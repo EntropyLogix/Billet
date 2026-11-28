@@ -13,7 +13,7 @@ uses statuses, the history, notes, and the issue's documents directory.
 | 0 | optional: `/blt-crew architect ID` on a proposal, then `blt approve ID` | the contract, `architecture.md`, subtasks |
 | 1 | `/blt-crew dev ID claude-dev` | the issue is claimed, implemented, handed over with `blt review` |
 | 2 | `/blt-crew audit ID codex-1` (any number, in parallel) | `audit-codex-1.md` |
-| 3 | `/blt-crew audit ID --lead` (interactive) | `audit-lead.md`, `decision.md` |
+| 3 | `/blt-crew audit ID claude --lead` (interactive) | `audit-claude.md` (reused if it exists), `decision.md` |
 | 3a | optional: `/blt-crew audit ID claude-2 --cross-check` | a report on the lead's decision |
 | 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
 | 5 | the person runs `blt close ID --reason ...` | done |
@@ -43,9 +43,13 @@ handoff, and auditors and the lead are warned when the code no longer
 matches it.
 
 Labels name agents (`claude-dev`, `codex-1`). They are required by crew and
-map to Billet's `claim --by`; `lead` and `architect` are fixed labels of
-their roles. Invoking the lead for an issue is the person's permission for
-that one `blt rework`; closing an issue is always the person's decision.
+map to Billet's `claim --by`; `architect` is the fixed label of its role.
+The lead auditor also gives a label: its own audit is `audit-LABEL.md`, so
+an auditor who already reported can lead the round from the same report,
+and `decision.md` records who led. A round has one lead: crew refuses a
+second label and lets the same one continue. Invoking the lead for an issue
+is the person's permission for that one `blt rework`; closing an issue is
+always the person's decision.
 
 Instructions are in English. Agents talk to the person, and write their
 documents, in the person's language.
@@ -80,5 +84,5 @@ explicitly (`disable-model-invocation` for Claude Code,
 - `templates/`: `architecture.md`, `handoff.md`, `audit.md`, `decision.md`.
 
 `bin/crew` can also be run directly: `crew architect ID`, `crew dev ID LABEL`,
-`crew audit ID LABEL [--cross-check]`, `crew audit ID --lead`,
+`crew audit ID LABEL [--cross-check | --lead]`,
 `crew status ID`, `crew fingerprint`.

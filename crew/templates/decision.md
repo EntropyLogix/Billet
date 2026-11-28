@@ -1,4 +1,4 @@
-# Decision: {{ID}}, round {{ROUND}}
+# Decision: {{ID}}, round {{ROUND}} ({{LABEL}})
 
 ## Verdict
 

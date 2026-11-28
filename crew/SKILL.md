@@ -1,7 +1,7 @@
 ---
 name: blt-crew
 description: Runs one role of the blt-crew loop (architect, dev, audit) or shows its status for a Billet issue. Use only when the person invokes blt-crew explicitly.
-argument-hint: "architect ID | dev ID LABEL | audit ID LABEL [--cross-check] | audit ID --lead | status ID"
+argument-hint: "architect ID | dev ID LABEL | audit ID LABEL [--cross-check | --lead] | status ID"
 disable-model-invocation: true
 allowed-tools: Bash(~/.claude/skills/blt-crew/bin/crew:*)
 ---

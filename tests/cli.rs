@@ -5330,7 +5330,13 @@ fn crew_review_loop() {
     crew_refused(&sub, &["dev", &id], "usage: crew dev ID LABEL");
     crew_refused(&sub, &["dev", &id, "bad label"], "invalid label");
     crew_refused(&sub, &["audit", &id, "a1"], "nothing to audit");
-    crew_refused(&sub, &["audit", &id, "--lead"], "is open");
+    crew_refused(
+        &sub,
+        &["audit", &id, "--lead"],
+        "usage: crew audit ID LABEL [--cross-check | --lead]",
+    );
+    crew_refused(&sub, &["audit", &id, "a1", "--bogus"], "usage: crew audit");
+    crew_refused(&sub, &["audit", &id, "a1", "--lead"], "is open");
     crew_refused(&sub, &["status"], "usage: crew status ID");
     assert_eq!(
         crew_ok(&sub, &["status", &id]),
@@ -5403,7 +5409,6 @@ fn crew_review_loop() {
         &["audit", &id, "a1", "--cross-check"],
         "no decision.md yet",
     );
-    crew_refused(&sub, &["audit", &id, "lead"], "reserved");
     crew_refused(&sub, &["audit", &id, "architect"], "reserved");
 
     let out = crew_ok(&sub, &["audit", &id, "a1"]);
@@ -5445,12 +5450,37 @@ fn crew_review_loop() {
             .contains("audit-a1.md (existing, verdict: changes needed)")
     );
 
-    let out = crew_ok(&sub, &["audit", &id, "--lead"]);
+    let out = crew_ok(&sub, &["audit", &id, "a1", "--lead"]);
     only_role(&out, "lead");
     assert!(out.contains("Code:  matches the handoff"), "{out}");
-    for report in ["audit-a1.md", "audit-a2.md"] {
-        assert!(out.contains(&format!("{}/{report} (auditor report)", round(1))));
-    }
+    assert!(
+        out.contains(&format!(
+            "Write: {}/audit-a1.md (existing, verdict: changes needed)",
+            round(1)
+        )),
+        "the lead reuses its own report: {out}"
+    );
+    assert!(out.contains(&format!("{}/audit-a2.md (auditor report)", round(1))));
+    assert!(!out.contains("audit-a1.md (auditor report)"), "{out}");
+    assert!(out.contains(&format!("{}/decision.md (created)", round(1))));
+    assert!(
+        fs::read_to_string(d.join(format!("{}/decision.md", round(1))))
+            .unwrap()
+            .starts_with(&format!("# Decision: {id}, round 01 (a1)\n"))
+    );
+    crew_refused(
+        &sub,
+        &["audit", &id, "a2", "--lead"],
+        &format!("round 01 is led by a1: run crew audit {id} a1 --lead"),
+    );
+    let again = crew_ok(&sub, &["audit", &id, "a1", "--lead"]);
+    assert!(
+        again.contains(&format!(
+            "{}/decision.md (existing, verdict: in progress)",
+            round(1)
+        )),
+        "{again}"
+    );
     assert!(out.contains(&format!(
         "blt rework {id} --reason \"round 01: see {}/decision.md\"",
         round(1)
@@ -5467,8 +5497,11 @@ fn crew_review_loop() {
     assert!(out.contains("round 02: <one line>"));
     ok(&d, &["review", &id, "--summary", "round 02: fixed"]);
     let status = crew_ok(&sub, &["status", &id]);
-    assert!(status.contains("  decision: in progress, "), "{status}");
-    assert!(status.contains("  report lead: in progress, "), "{status}");
+    assert!(
+        status.contains("  decision by a1: in progress, "),
+        "{status}"
+    );
+    assert!(!status.contains("report lead"), "{status}");
     assert!(
         status.contains(&format!("Round 02: {}\n  handoff: 20", round(2)))
             && status.ends_with("\n  reports: none\n  decision: none\n"),

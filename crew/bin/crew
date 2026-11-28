@@ -13,7 +13,7 @@ usage() {
 Usage:
   crew dev ID LABEL                     developer: implement or fix the issue
   crew audit ID LABEL [--cross-check]   auditor: audit the current review round
-  crew audit ID --lead                  lead auditor: merge the round into a decision
+  crew audit ID LABEL --lead            lead auditor: merge the round into a decision
   crew architect ID                     architect: turn a proposal into a contract
   crew status ID                        list review rounds, reports, and decisions
   crew fingerprint                      print the code fingerprint for a handoff
@@ -106,6 +106,10 @@ create() {
         render "$SKILL_DIR/templates/$1" >"$ROOT/$2"
         printf 'created'
     fi
+}
+
+lead_of() {
+    sed -n '1s/^# Decision: .* (\(.*\))$/\1/p' "$1"
 }
 
 verdict() {
@@ -289,20 +293,33 @@ role_dev() {
 }
 
 role_audit() {
-    if [ $# -eq 2 ] && [ "$2" = --lead ]; then
+    mode=invalid
+    case $# in
+        2) mode=audit ;;
+        3)
+            case $3 in
+                --cross-check) mode=cross ;;
+                --lead) mode=lead ;;
+            esac
+            ;;
+    esac
+    case ${2:-} in
+        -*) mode=invalid ;;
+    esac
+    if [ "$mode" = invalid ]; then
+        refuse "usage: crew audit ID LABEL [--cross-check | --lead]" "Give the auditor a label, e.g. claude or codex."
+    fi
+    LABEL=$2
+    check_label "$LABEL"
+    if [ "$LABEL" = architect ]; then
+        refuse "the label architect is reserved for its role"
+    fi
+    if [ "$mode" = lead ]; then
         role_lead "$1"
         return
     fi
     cross=no
-    [ $# -eq 3 ] && [ "$3" = --cross-check ] && cross=yes
-    if [ $# -ne 2 ] && [ "$cross" = no ]; then
-        refuse "usage: crew audit ID LABEL [--cross-check] | crew audit ID --lead" "Give the auditor a label, e.g. codex-audit."
-    fi
-    LABEL=$2
-    check_label "$LABEL"
-    case $LABEL in
-        lead | architect) refuse "the label $LABEL is reserved for its role" ;;
-    esac
+    [ "$mode" = cross ] && cross=yes
     load "$1"
     [ "$STATUS" = review ] ||
         refuse "$ID is $STATUS: there is nothing to audit (an issue is audited while it is in review)."
@@ -347,15 +364,20 @@ role_audit() {
 }
 
 role_lead() {
-    LABEL=lead
     load "$1"
     [ "$STATUS" = review ] ||
         refuse "$ID is $STATUS: a review round is led while the issue is in review."
     ROUND=$(printf '%02d' "$ROUNDS")
     dir="$DOCS/review/round-$ROUND"
     HANDOFF="$dir/handoff.md"
-    REPORT="$dir/audit-lead.md"
+    REPORT="$dir/audit-$LABEL.md"
     DECISION="$dir/decision.md"
+    if [ -f "$ROOT/$DECISION" ]; then
+        owner=$(lead_of "$ROOT/$DECISION")
+        if [ -n "$owner" ] && [ "$owner" != "$LABEL" ]; then
+            refuse "round $ROUND is led by $owner: run crew audit $ID $owner --lead to continue it."
+        fi
+    fi
     if [ "$ROUNDS" -gt 1 ]; then
         PREVIOUS="$DOCS/review/$(round_name $((ROUNDS - 1)))/decision.md"
         [ -f "$ROOT/$PREVIOUS" ] || PREVIOUS=none
@@ -411,7 +433,8 @@ role_status() {
         done
         [ "$found" = no ] && printf '  reports: none\n'
         if [ -f "$ROOT/$dir/decision.md" ]; then
-            printf '  decision: %s, %s\n' "$(verdict "$ROOT/$dir/decision.md")" "$(modified "$ROOT/$dir/decision.md")"
+            owner=$(lead_of "$ROOT/$dir/decision.md")
+            printf '  decision%s: %s, %s\n' "${owner:+ by $owner}" "$(verdict "$ROOT/$dir/decision.md")" "$(modified "$ROOT/$dir/decision.md")"
         else
             printf '  decision: none\n'
         fi

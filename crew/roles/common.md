@@ -28,6 +28,9 @@ to read, and the files you may write.
   `recall`). Of the commands that change the registry, run only those your
   role names. Approving, revising, closing, reopening, and releasing issues
   belong to people.
+- **Process questions.** When the person asks how the review loop works or
+  what comes next, run `{{CREW}} flow` and `{{CREW}} status {{ID}}` and show
+  their output instead of answering from memory.
 - **Refusal.** If crew refuses, tell the person its message and stop.
   Continue only if the person explicitly tells you to, and say so in your
   document.

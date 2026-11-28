@@ -22,7 +22,9 @@ only role that gives the developer a decision. You do not change code.
    else, so it must stand on its own. Each change has an ID (`D1`, `D2`, …),
    what to change and where, and an acceptance criterion: the behavior, the
    test that must exist, or the mutant it must kill. List rejected points
-   with their reasons, so the developer does not redo them.
+   with their reasons, so the developer does not redo them. If the `Code:`
+   line says the round has no handoff, add a change that the next round is
+   handed over through `blt-crew dev {{ID}} LABEL`, so it has one.
 5. **Cross-check.** Ask the person whether to run a cross-check before you
    hand over. If they want one, wait for its report and revise the decision
    for every point you confirm.

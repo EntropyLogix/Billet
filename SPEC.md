@@ -98,8 +98,9 @@ contract and acceptance checks for v1.
 - The lifecycle is `proposed` → `open` → `claimed` → `review` → `closed`.
   `proposed` means the contract is not approved yet and the issue is not
   work. `add` creates a `proposed` issue, including subtasks created with
-  `--parent`; `add --approved` creates it directly as `open`. Agents create
-  issues without `--approved`; approving is a human action.
+  `--parent`; `add --approved` creates it directly as `open` and records
+  the same `approved` history entry as `approve`. Agents create issues
+  without `--approved`; approving is a human action.
 - `proposed` is where an issue is defined. Discussion and analysis happen
   while the issue is `proposed`; their outcome is folded into the
   description, which states the current contract (problem, decisions,
@@ -529,7 +530,8 @@ contract and acceptance checks for v1.
   bodies into agent context.
 - Walk the full lifecycle: `add` creates `proposed`, which neither `ready`
   nor `claim` (also with `--force`) accepts; `approve` makes it ready;
-  `revise` returns it to `proposed`; `add --approved` starts at `open`;
+  `revise` returns it to `proposed`; `add --approved` starts at `open`
+  with the same `approved` history entry as `approve`;
   `rework` returns `review` to `claimed`; a rejected proposal closes.
 - Run `init` against existing `.claude/settings.json` and
   `.codex/hooks.json` with custom key order and formatting, and verify that

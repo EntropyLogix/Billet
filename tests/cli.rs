@@ -2828,6 +2828,22 @@ fn lifecycle_lists_and_release(d: &Path) {
         "add without -p stores 2: {file}"
     );
     assert_eq!(show_value(d, &proposed)["priority"], json!(2));
+    let events = |dir: &Path, id: &str| -> Vec<String> {
+        show_value(dir, id)["history"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .map(|l| l.splitn(5, ' ').nth(4).unwrap().to_string())
+            .collect()
+    };
+    let approval = dir("approval");
+    ok(&approval, &["init", "--no-hooks"]);
+    let direct = add(&approval, "added as approved");
+    let later = ok(&approval, &["add", "approved later"]).trim().to_string();
+    assert!(events(&approval, &later).is_empty(), "add records nothing");
+    ok(&approval, &["approve", &later]);
+    assert_eq!(events(&approval, &direct), vec!["approved".to_string()]);
+    assert_eq!(events(&approval, &direct), events(&approval, &later));
     let open = add(d, "open");
     let claimed = add(d, "claimed");
     ok(d, &["claim", &claimed]);

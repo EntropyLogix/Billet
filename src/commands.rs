@@ -1425,11 +1425,12 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         }
     };
     let now = clock::now_iso();
+    let approved = flag(&p, "approved");
     let new = Issue {
         id: id.clone(),
         number,
         title: title.clone(),
-        status: if flag(&p, "approved") {
+        status: if approved {
             Status::Open
         } else {
             Status::Proposed
@@ -1445,7 +1446,11 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         release: None,
         claim_id: None,
         body,
-        history: String::new(),
+        history: if approved {
+            hist_entry("approved")
+        } else {
+            String::new()
+        },
         notes: String::new(),
         closing_summary: None,
     };

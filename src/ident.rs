@@ -1,12 +1,45 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::Hasher;
-use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
 fn urandom(buf: &mut [u8]) -> Result<(), String> {
     let mut f = fs::File::open("/dev/urandom").map_err(|e| e.to_string())?;
     f.read_exact(buf).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn urandom(buf: &mut [u8]) -> Result<(), String> {
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(
+            algorithm: *mut std::ffi::c_void,
+            buffer: *mut u8,
+            length: u32,
+            flags: u32,
+        ) -> i32;
+    }
+    if buf.len() > u32::MAX as usize {
+        return Err("random buffer is too large".to_string());
+    }
+    // BCRYPT_USE_SYSTEM_PREFERRED_RNG
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            0x0000_0002,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(format!("BCryptGenRandom failed: 0x{status:08x}"))
+    }
 }
 
 fn hex(b: &[u8]) -> String {

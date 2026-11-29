@@ -23,8 +23,8 @@ pub(crate) fn install(root: &Path, with_hooks: bool) -> Result<(), String> {
             let dir = root.join(directory);
             store::metadata_of(&dir, true)?;
             let path = dir.join(filename);
-            if let Some(text) =
-                hook_update(&read(&path)?).map_err(|e| format!("{}: {e}", path.display()))?
+            if let Some(text) = hook_update(&read(&path)?)
+                .map_err(|e| format!("{}: {e}", store::path_text(&path)))?
             {
                 changes.push(Change { path, text });
             }
@@ -32,7 +32,8 @@ pub(crate) fn install(root: &Path, with_hooks: bool) -> Result<(), String> {
     }
     for Change { path, text } in changes {
         let parent = path.parent().unwrap();
-        fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("create {}: {e}", store::path_text(parent)))?;
         store::atomic_write(&path, text.as_bytes())?;
     }
     Ok(())
@@ -42,7 +43,7 @@ fn read(path: &Path) -> Result<String, String> {
     if store::metadata_of(path, false)?.is_none() {
         return Ok(String::new());
     }
-    fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))
+    fs::read_to_string(path).map_err(|e| format!("read {}: {e}", store::path_text(path)))
 }
 
 fn skip_ws(bytes: &[u8], mut i: usize) -> usize {

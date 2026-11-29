@@ -325,7 +325,9 @@ pub(crate) fn scan(billet: &Path) -> Snapshot {
                 .push(path.clone());
             match store::read_issue_file(&ent.path()) {
                 Err(e) => {
-                    let (kind, hint) = if e.starts_with(crate::issue::BAD_PRIORITY)
+                    let (kind, hint) = if e == "CRLF line endings" {
+                        (ProblemKind::IssueUnreadable, "git add --renormalize .blt")
+                    } else if e.starts_with(crate::issue::BAD_PRIORITY)
                         || e == "missing frontmatter key \"priority\""
                     {
                         (
@@ -712,19 +714,29 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
             "config.json is missing",
             "run `blt init` to write the default configuration",
         )),
-        Ok(Some(_)) => match config::read(billet) {
-            Ok(loaded) => prefix = Some(loaded.prefix),
-            Err(e) => problems.push(Problem::at(
-                ProblemKind::ConfigInvalid,
-                rel_config,
-                e,
-                format!(
-                    "write {{\"prefix\": \"{}\"}} or another valid prefix ({})",
-                    config::DEFAULT_PREFIX,
-                    config::PREFIX_RULE
-                ),
-            )),
-        },
+        Ok(Some(_)) => {
+            if store::has_crlf(&billet.join(config::FILE)).unwrap_or(false) {
+                problems.push(Problem::at(
+                    ProblemKind::ConfigInvalid,
+                    rel_config.clone(),
+                    "CRLF line endings",
+                    "git add --renormalize .blt",
+                ));
+            }
+            match config::read(billet) {
+                Ok(loaded) => prefix = Some(loaded.prefix),
+                Err(e) => problems.push(Problem::at(
+                    ProblemKind::ConfigInvalid,
+                    rel_config,
+                    e,
+                    format!(
+                        "write {{\"prefix\": \"{}\"}} or another valid prefix ({})",
+                        config::DEFAULT_PREFIX,
+                        config::PREFIX_RULE
+                    ),
+                )),
+            }
+        }
     }
     let names = match &prefix {
         Some(prefix) => snap.names(prefix),
@@ -736,7 +748,7 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                 let others = roots
                     .iter()
                     .filter(|other| other.key != root.key)
-                    .map(|other| other.path.display().to_string())
+                    .map(|other| store::path_text(&other.path))
                     .collect::<Vec<_>>()
                     .join(", ");
                 problems.push(Problem::at(
@@ -774,7 +786,16 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                 "fix file permissions or restore memory.md",
             )),
             Ok(text) => {
-                if let Err(e) = memory::parse(&text) {
+                let has_crlf = text.as_bytes().windows(2).any(|pair| pair == b"\r\n");
+                if has_crlf {
+                    problems.push(Problem::at(
+                        ProblemKind::MemoryMalformed,
+                        rel_mem.clone(),
+                        "CRLF line endings",
+                        "git add --renormalize .blt",
+                    ));
+                }
+                if !has_crlf && let Err(e) = memory::parse(&text) {
                     problems.push(Problem::at(
                         ProblemKind::MemoryMalformed,
                         rel_mem,
@@ -783,6 +804,39 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                     ));
                 }
             }
+        },
+    }
+
+    let rel_ga = PathBuf::from(".blt/.gitattributes");
+    match store::metadata_cause(&billet.join(".gitattributes"), false) {
+        Err(e) => problems.push(Problem::at(
+            ProblemKind::GitignoreFile,
+            rel_ga.clone(),
+            e,
+            "restore .blt/.gitattributes as a regular file",
+        )),
+        Ok(None) => problems.push(Problem::at(
+            ProblemKind::GitignoreMissing,
+            rel_ga.clone(),
+            ".gitattributes is missing",
+            "run `blt init` to write `* text eol=lf`",
+        )),
+        Ok(Some(_)) => match fs::read_to_string(billet.join(".gitattributes")) {
+            Err(e) => problems.push(Problem::at(
+                ProblemKind::GitignoreUnreadable,
+                rel_ga.clone(),
+                format!("cannot read: {e}"),
+                "fix file permissions or restore .blt/.gitattributes",
+            )),
+            Ok(text) if !text.lines().any(|line| line == "* text eol=lf") => {
+                problems.push(Problem::at(
+                    ProblemKind::GitignoreLegacyRule,
+                    rel_ga,
+                    "required line `* text eol=lf` is missing",
+                    "run `blt init` to repair .blt/.gitattributes",
+                ));
+            }
+            Ok(_) => {}
         },
     }
 
@@ -853,7 +907,7 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                 ProblemKind::FieldConflict,
                 rec.path.clone(),
                 problem,
-                format!("{hint} in {}", rec.path.display()),
+                format!("{hint} in {}", store::path_text(&rec.path)),
             ));
         }
         if let Some(parent) = &rec.issue.parent
@@ -866,7 +920,7 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                 format!(
                     "restore the issue file for {} or edit parent in {}",
                     names.name(parent),
-                    rec.path.display()
+                    store::path_text(&rec.path)
                 ),
             ));
         }
@@ -892,7 +946,7 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
         .records
         .iter()
         .filter(|child| !crate::domain::field_problems(&child.issue).is_empty())
-        .map(|child| child.path.display().to_string())
+        .map(|child| store::path_text(&child.path))
         .collect();
     for rec in &snap.records {
         if !rec.usable {
@@ -917,7 +971,7 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
         if !eligibility.unresolved.is_empty() {
             for reference in eligibility.unresolved {
                 if let crate::domain::Unresolved::Subtask { path } = &reference
-                    && field_problem_paths.contains(&path.display().to_string())
+                    && field_problem_paths.contains(&store::path_text(path))
                 {
                     continue;
                 }

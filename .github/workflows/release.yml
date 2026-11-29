@@ -9,10 +9,14 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Check that the tag matches the package version
+        shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           [ "v$version" = "$GITHUB_REF_NAME" ] || {
@@ -20,6 +24,7 @@ jobs:
             exit 1
           }
       - run: sudo apt-get install -y jq
+        if: runner.os == 'Linux'
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -38,6 +43,10 @@ jobs:
             os: macos-latest
           - target: aarch64-apple-darwin
             os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +55,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package
+      - name: Package Unix archive
+        if: runner.os != 'Windows'
+        shell: bash
         run: |
           version=${GITHUB_REF_NAME#v}
           name=blt-$version-${{ matrix.target }}
@@ -54,10 +65,21 @@ jobs:
           cp "target/${{ matrix.target }}/release/blt" LICENSE "dist/$name/"
           cp -R licenses "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - name: Package Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $name = "blt-$version-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/blt.exe" "dist/$name/blt.exe"
+          Copy-Item LICENSE "dist/$name/LICENSE"
+          Copy-Item licenses "dist/$name/licenses" -Recurse
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: dist/*
 
   release:
     needs: build
@@ -71,12 +93,13 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+        shell: bash
+        run: cd dist && sha256sum *.tar.gz *.zip 2>/dev/null > SHA256SUMS && cat SHA256SUMS
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/SHA256SUMS \
             --title "Billet $GITHUB_REF_NAME" --generate-notes
       - name: Update the Homebrew formula
         env:

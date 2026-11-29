@@ -208,6 +208,126 @@ fn init_and_nested_discovery() {
 }
 
 #[test]
+fn crlf_and_gitattributes_are_reported_and_repaired() {
+    let d = dir("line-endings");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "crlf issue");
+    let key = key_of(&d, &id);
+    let issue = d.join(format!(".blt/open/{key}.md"));
+    let to_crlf = |bytes: Vec<u8>| {
+        bytes
+            .into_iter()
+            .flat_map(|byte| {
+                if byte == b'\n' {
+                    vec![b'\r', b'\n']
+                } else {
+                    vec![byte]
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    fs::write(&issue, to_crlf(fs::read(&issue).unwrap())).unwrap();
+    let output = run(&d, &["--json", "check"]);
+    assert!(!output.status.success());
+    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(problems.as_array().unwrap().iter().any(|problem| {
+        problem["path"] == format!(".blt/open/{key}.md")
+            && problem["problem"] == "CRLF line endings"
+            && problem["hint"] == "git add --renormalize .blt"
+    }));
+    let normalized = String::from_utf8(fs::read(&issue).unwrap())
+        .unwrap()
+        .replace("\r\n", "\n");
+    fs::write(&issue, normalized).unwrap();
+
+    let config = d.join(".blt/config.json");
+    fs::write(&config, to_crlf(fs::read(&config).unwrap())).unwrap();
+    let output = run(&d, &["--json", "check"]);
+    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(problems.as_array().unwrap().iter().any(|problem| {
+        problem["path"] == ".blt/config.json"
+            && problem["problem"] == "CRLF line endings"
+            && problem["hint"] == "git add --renormalize .blt"
+    }));
+    fs::write(
+        &config,
+        String::from_utf8(fs::read(&config).unwrap())
+            .unwrap()
+            .replace("\r\n", "\n"),
+    )
+    .unwrap();
+
+    let memory = d.join(".blt/memory.md");
+    fs::write(&memory, to_crlf(fs::read(&memory).unwrap())).unwrap();
+    let output = run(&d, &["--json", "check"]);
+    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(problems.as_array().unwrap().iter().any(|problem| {
+        problem["path"] == ".blt/memory.md"
+            && problem["problem"] == "CRLF line endings"
+            && problem["hint"] == "git add --renormalize .blt"
+    }));
+    let error = bad(&d, &["remember", "topic", "value"]);
+    assert!(error.contains("CRLF line endings"));
+    fs::write(
+        &memory,
+        String::from_utf8(fs::read(&memory).unwrap())
+            .unwrap()
+            .replace("\r\n", "\n"),
+    )
+    .unwrap();
+    fs::write(&memory, b"# Project Memory\r\n").unwrap();
+    let output = run(&d, &["--json", "check"]);
+    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(problems.as_array().unwrap().iter().any(|problem| {
+        problem["path"] == ".blt/memory.md" && problem["problem"] == "CRLF line endings"
+    }));
+    fs::write(&memory, b"# Project Memory\n").unwrap();
+
+    let attributes = d.join(".blt/.gitattributes");
+    fs::write(&attributes, "*.bin binary\n* text\n").unwrap();
+    let output = run(&d, &["--json", "check"]);
+    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(problems.as_array().unwrap().iter().any(|problem| {
+        problem["path"] == ".blt/.gitattributes"
+            && problem["hint"] == "run `blt init` to repair .blt/.gitattributes"
+    }));
+    ok(&d, &["init", "--no-hooks"]);
+    assert_eq!(
+        fs::read_to_string(&attributes).unwrap(),
+        "*.bin binary\n* text\n* text eol=lf\n"
+    );
+    assert_eq!(ok(&d, &["--json", "check"]), "[]\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_output_preserves_backslashes_in_filenames() {
+    let d = dir("unix-paths");
+    ok(&d, &["init", "--no-hooks"]);
+    fs::write(d.join(".blt/open/name\\with.txt"), "x").unwrap();
+    let output = run(&d, &["check"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(".blt/open/name\\with.txt"));
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_document_paths_preserve_backslashes() {
+    let d = dir("unix-doc-paths");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "document");
+    let docs = d.join(format!(".blt/docs/{}", key_of(&d, &id)));
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("a\\b.md"), "body").unwrap();
+    assert!(ok(&d, &["show", &id]).contains("a\\b.md"));
+    let json: Value = serde_json::from_str(&ok(&d, &["--json", "show", &id])).unwrap();
+    assert_eq!(
+        json["docs"][0],
+        format!(".blt/docs/{}/a\\b.md", key_of(&d, &id))
+    );
+}
+
+#[test]
 fn git_boundary_stops_discovery() {
     let d = dir("gitb");
     let outer = d.join("outer");
@@ -431,6 +551,7 @@ fn add_dep_many_preserves_order() {
     assert!(e.contains("missing value"), "{e}");
 }
 
+#[cfg(unix)]
 #[test]
 fn symlink_registry_and_dirs_refuse() {
     let d = dir("links");
@@ -469,6 +590,81 @@ fn symlink_registry_and_dirs_refuse() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_registry_reports_crlf_and_requires_gitattributes() {
+    let d = dir("windows-lines");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "crlf");
+    let issue = d.join(format!(".blt/open/{}.md", key_of(&d, &id)));
+    fs::write(
+        &issue,
+        fs::read(&issue)
+            .unwrap()
+            .iter()
+            .flat_map(|b| {
+                if *b == b'\n' {
+                    vec![b'\r', b'\n']
+                } else {
+                    vec![*b]
+                }
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let output = run(&d, &["--json", "check"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("CRLF line endings"));
+    fs::remove_file(d.join(".blt/.gitattributes")).unwrap();
+    let output = bad(&d, &["check"]);
+    assert!(output.contains(".blt/.gitattributes"));
+    assert!(output.contains("hint: run `blt init`"));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_output_uses_forward_slashes() {
+    let d = dir("windows-paths");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "path");
+    let path = d.join(format!(".blt/open/{}.md", key_of(&d, &id)));
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("---\n", "---\r\n");
+    fs::write(&path, text).unwrap();
+    let output = run(&d, &["check"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(".blt/open/"));
+    assert!(!stdout.contains(".blt\\open\\"));
+    let output = run(&d, &["--json", "check"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(".blt/open/"));
+    assert!(!stdout.contains(".blt\\open\\"));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_replace_reports_target_held_open() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = dir("windows-replace");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "held");
+    let path = d.join(format!(".blt/open/{}.md", key_of(&d, &id)));
+    let _held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let output = run(&d, &["update", &id, "--title", "changed"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("rename") || stderr.contains("write"),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn permissions_preserved_on_rewrite() {
     use std::os::unix::fs::PermissionsExt;
@@ -614,6 +810,7 @@ fn init_no_hooks_and_integration_preflight() {
     assert!(!d2.join(".claude").exists() && !d2.join(".codex").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn init_refuses_linked_agent_configuration() {
     let d = dir("linkcfg");
@@ -2336,11 +2533,17 @@ fn check_text_field(s: &Seeded, index: usize, field: &TextField) -> Option<Strin
             if let Some(stored) = text_read_back(&d, field, s, &stdout) {
                 assert_eq!(stored, value, "{label} must be stored exactly");
             }
-            assert_eq!(
-                ok(&d, &["--json", "check"]),
-                "[]\n",
-                "{label} left a problem"
-            );
+            let check = run(&d, &["--json", "check"]);
+            if field.command == "remember" && value.contains("\r\n") {
+                assert!(!check.status.success(), "{label} must report CRLF");
+                assert!(String::from_utf8_lossy(&check.stdout).contains("CRLF line endings"));
+            } else {
+                assert_eq!(
+                    String::from_utf8(check.stdout).unwrap(),
+                    "[]\n",
+                    "{label} left a problem"
+                );
+            }
         } else {
             let message = field
                 .kind
@@ -3750,6 +3953,8 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                     },
                 ),
             ];
+            #[cfg(not(unix))]
+            let _ = &mut list;
             #[cfg(unix)]
             list.push(damage(
                 "symbolic link",
@@ -4187,6 +4392,8 @@ fn set_mode(path: &Path, mode: u32) {
 }
 
 fn restore_modes(root: &Path) {
+    #[cfg(not(unix))]
+    let _ = root;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -5238,6 +5445,7 @@ fn grouped_and_flat_lists(s: &Seeded) {
     );
 }
 
+#[cfg(unix)]
 fn crew(dir: &Path, args: &[&str]) -> Output {
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
@@ -5251,6 +5459,7 @@ fn crew(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+#[cfg(unix)]
 fn crew_ok(dir: &Path, args: &[&str]) -> String {
     let o = crew(dir, args);
     assert!(
@@ -5266,6 +5475,7 @@ fn crew_ok(dir: &Path, args: &[&str]) -> String {
     out
 }
 
+#[cfg(unix)]
 fn crew_refused(dir: &Path, args: &[&str], message: &str) {
     let o = crew(dir, args);
     let err = String::from_utf8_lossy(&o.stderr);
@@ -5285,6 +5495,7 @@ fn crew_refused(dir: &Path, args: &[&str], message: &str) {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn crew_review_loop() {
     for tool in ["git", "jq"] {
@@ -5584,6 +5795,7 @@ fn crew_review_loop() {
     );
 }
 
+#[cfg(unix)]
 fn sha256_of(path: &Path) -> String {
     let tool = if Command::new("sha256sum").arg("--version").output().is_ok() {
         vec!["sha256sum"]
@@ -5599,6 +5811,7 @@ fn sha256_of(path: &Path) -> String {
     String::from_utf8(o.stdout).unwrap()[..64].to_string()
 }
 
+#[cfg(unix)]
 #[test]
 fn release_scripts_trust_only_published_checksums() {
     let d = dir("release");
@@ -5735,6 +5948,7 @@ fn release_scripts_trust_only_published_checksums() {
     assert!(missing.stdout.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn crew_install_and_uninstall() {
     let home = dir("crewhome");

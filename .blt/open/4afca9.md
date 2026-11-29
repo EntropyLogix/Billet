@@ -1,0 +1,40 @@
+---
+id: "4afca9"
+number: 9
+title: "Verify native Windows support on Windows"
+status: open
+priority: 2
+parent: null
+depends_on: ["14cc8f"]
+assignee: null
+defer_until: null
+created_at: "2026-11-28T20:16:47Z"
+updated_at: "2026-11-28T20:16:55Z"
+closed_at: null
+release: null
+claim_id: null
+---
+
+Verify native Windows support (B6) on real Windows and fix what fails there. B6 is built and tested on Linux only; this issue runs it on Windows. Adam and Claude do it together.
+
+## Scope
+
+1. Run `ci.yml` on `windows-latest` (and Linux, macOS) for the B6 code and make it green: Windows-only tests (`/` in output from Windows paths, a replace that fails while another process holds the target open), the rest of the suite, fmt, and clippy.
+2. Release from a tag with the Windows targets: the `test` job passes on `windows-latest`, both `blt-<version>-<target>.zip` archives and their lines in `SHA256SUMS` are published, and the Homebrew formula is still updated.
+3. Adam's manual check on Windows:
+   - `irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex` in Windows PowerShell 5.1 and in PowerShell 7 installs a `blt --version` that matches the tag, also without `-Version`, and adds the directory to the user `PATH`;
+   - in a repository cloned with `core.autocrlf=true`, `blt init`, `blt list`, and `blt check` work and report no problems;
+   - two `blt add` processes run at once both succeed;
+   - `blt init` installs the hooks, and `blt start --hook-json` runs from Claude Code or Codex on Windows.
+4. Fixes found along the way go into this issue; anything larger becomes its own issue.
+
+## Done when
+
+CI is green on all three systems, the release contains the Windows archives, and every manual check in point 3 passes.
+
+
+## History
+
+- 2026-11-28 20:16:55 UTC approved
+
+## Notes

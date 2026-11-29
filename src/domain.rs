@@ -2,6 +2,17 @@ use crate::issue::{Issue, Status};
 use crate::names::Names;
 use std::path::PathBuf;
 
+fn path_text(path: &std::path::Path) -> String {
+    #[cfg(windows)]
+    {
+        path.to_string_lossy().replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ResolveError {
     Missing {
@@ -21,7 +32,7 @@ impl ResolveError {
             ResolveError::Unusable { id, path, reason } => format!(
                 "issue {} is unusable: {reason} ({})",
                 names.name(id),
-                path.display()
+                path_text(path)
             ),
         }
     }
@@ -49,10 +60,10 @@ impl Unresolved {
         match self {
             Unresolved::Missing { role, id } => format!("{role} {} (missing)", names.name(id)),
             Unresolved::Unusable { role, id, path } => {
-                format!("{role} {} (unusable {})", names.name(id), path.display())
+                format!("{role} {} (unusable {})", names.name(id), path_text(path))
             }
-            Unresolved::Subtask { path } => format!("subtask {} (unusable)", path.display()),
-            Unresolved::Own(path) => path.display().to_string(),
+            Unresolved::Subtask { path } => format!("subtask {} (unusable)", path_text(path)),
+            Unresolved::Own(path) => path_text(path),
         }
     }
 
@@ -60,8 +71,8 @@ impl Unresolved {
         match self {
             Unresolved::Missing { role, id } => format!("{role} {id}"),
             Unresolved::Unusable { role, id, .. } => format!("{role} {id}"),
-            Unresolved::Subtask { path } => format!("subtask {}", path.display()),
-            Unresolved::Own(path) => path.display().to_string(),
+            Unresolved::Subtask { path } => format!("subtask {}", path_text(path)),
+            Unresolved::Own(path) => path_text(path),
         }
     }
 }

@@ -11,8 +11,8 @@ lives at [EntropyLogix/Billet](https://github.com/EntropyLogix/Billet).
 
 ## Install
 
-Billet runs on macOS and Linux, and on Windows inside WSL. With Homebrew, on
-macOS or Linux:
+Billet runs natively on macOS, Linux, and Windows. With Homebrew, on macOS or
+Linux:
 
 ```sh
 brew install entropylogix/tap/blt
@@ -29,6 +29,17 @@ the release's `SHA256SUMS`, and installs `blt` into `~/.local/bin`. Pass
 `--version X.Y.Z` or `--dir DIR` after `sh -s --` to choose another release or
 directory. It installs nothing when the checksum does not match.
 
+On Windows, run PowerShell as your user:
+
+```powershell
+irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
+```
+
+Use `-Version X.Y.Z` or `-Dir C:\Tools\blt` to select a release or install
+directory. The installer verifies `SHA256SUMS` before it writes `blt.exe` and
+adds the directory to the user `PATH` when needed. The `blt-<version>-<target>.zip`
+archive contains `blt.exe`, `LICENSE`, and `licenses/`.
+
 From source, with Rust 1.89 or newer:
 
 ```sh
@@ -36,13 +47,17 @@ cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.0.3
 cargo install --path . --locked    # from a checkout
 ```
 
-Every release on GitHub carries `blt` for macOS (arm64 and x86_64) and Linux
-(x86_64 and arm64, statically linked) with a `SHA256SUMS` file. Pushing a `v*`
+Every release on GitHub carries `blt` for macOS (arm64 and x86_64), Linux
+(x86_64 and arm64, statically linked), and Windows (x86_64 and arm64) with a
+`SHA256SUMS` file. Pushing a `v*`
 tag runs `.github/workflows/release.yml`: it checks that the tag matches the
-package version, runs the tests, builds the four archives, publishes the
+package version, runs the tests, builds the six archives (four Unix and two Windows), publishes the
 release, and updates the Homebrew formula when the `TAP_TOKEN` secret is set;
 without it, `packaging/homebrew/formula.sh VERSION SHA256SUMS` prints the
 formula to commit by hand.
+
+The crew skill uses POSIX shell scripts; on Windows run it from Git Bash or
+WSL.
 
 The `blt` binary needs no other checkout at runtime. Its only direct third-party
 dependency is pinned `serde_json`, used for editing agent configuration during

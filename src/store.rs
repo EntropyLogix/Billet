@@ -2,6 +2,7 @@ use crate::domain;
 use crate::issue::{self, Issue, Status};
 use std::fs;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -45,6 +46,7 @@ pub struct Loaded {
 const MOVE_MAGIC: &str = "BLT-MOVE-1";
 const GITIGNORE: &str = "/.lock\n/.move\n.*.tmp-*\n";
 const MEMORY_INIT: &str = "# Project Memory\n";
+const GITATTRIBUTES: &str = "* text eol=lf\n";
 
 pub(crate) fn diagnostic_path(path: &Path) -> &Path {
     path.ancestors()
@@ -52,6 +54,17 @@ pub(crate) fn diagnostic_path(path: &Path) -> &Path {
         .and_then(|billet| billet.parent())
         .and_then(|root| path.strip_prefix(root).ok())
         .unwrap_or(path)
+}
+
+pub(crate) fn path_text(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        path.to_string_lossy().replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
 }
 
 pub(crate) fn metadata_cause(path: &Path, directory: bool) -> Result<Option<fs::Metadata>, String> {
@@ -71,14 +84,20 @@ pub(crate) fn metadata_cause(path: &Path, directory: bool) -> Result<Option<fs::
 }
 
 pub(crate) fn metadata_of(path: &Path, directory: bool) -> Result<Option<fs::Metadata>, String> {
-    metadata_cause(path, directory).map_err(|e| format!("{}: {e}", diagnostic_path(path).display()))
+    metadata_cause(path, directory)
+        .map_err(|e| format!("{}: {e}", path_text(diagnostic_path(path))))
+}
+
+pub(crate) fn has_crlf(path: &Path) -> Result<bool, String> {
+    let bytes = fs::read(path).map_err(|e| format!("cannot read: {e}"))?;
+    Ok(bytes.windows(2).any(|pair| pair == b"\r\n"))
 }
 
 fn validate_registry(billet: &Path) -> Result<(), String> {
     if metadata_of(&billet.join("memory.md"), false)?.is_none() {
         return Err(format!(
             "partial .blt registry at {}; run `blt init` to repair it",
-            diagnostic_path(billet).display()
+            path_text(diagnostic_path(billet))
         ));
     }
     for place in [Place::Open, Place::Closed] {
@@ -130,6 +149,7 @@ fn validate_children(billet: &Path) -> Result<(), String> {
         metadata_of(&billet.join(place.dir()), true)?;
     }
     metadata_of(&billet.join(".gitignore"), false)?;
+    metadata_of(&billet.join(".gitattributes"), false)?;
     metadata_of(&billet.join("memory.md"), false)?;
     metadata_of(&billet.join(crate::config::FILE), false)?;
     Ok(())
@@ -153,7 +173,7 @@ pub fn init(cwd: &Path, prefix: Option<&str>) -> Result<bool, String> {
                 if registry_at(&dir)?.is_some() {
                     return Err(format!(
                         "refusing to nest .blt under existing registry at {}",
-                        diagnostic_path(&dir.join(".blt")).display()
+                        path_text(diagnostic_path(&dir.join(".blt")))
                     ));
                 }
                 if dir.join(".git").exists() {
@@ -169,7 +189,7 @@ pub fn init(cwd: &Path, prefix: Option<&str>) -> Result<bool, String> {
             Err(e) => {
                 return Err(format!(
                     "create {}: {e}",
-                    diagnostic_path(&billet).display()
+                    path_text(diagnostic_path(&billet))
                 ));
             }
         }
@@ -183,13 +203,30 @@ pub fn init(cwd: &Path, prefix: Option<&str>) -> Result<bool, String> {
             Ok(()) => created = true,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => {
-                return Err(format!("create {}: {e}", diagnostic_path(&dir).display()));
+                return Err(format!("create {}: {e}", path_text(diagnostic_path(&dir))));
             }
         }
     }
     if metadata_of(&billet.join(".gitignore"), false)?.is_none() {
         atomic_write(&billet.join(".gitignore"), GITIGNORE.as_bytes())?;
         created = true;
+    }
+    let gitattributes = billet.join(".gitattributes");
+    if metadata_of(&gitattributes, false)?.is_none() {
+        atomic_write(&gitattributes, GITATTRIBUTES.as_bytes())?;
+        created = true;
+    } else {
+        let text = fs::read_to_string(&gitattributes)
+            .map_err(|e| format!("read .blt/.gitattributes: {e}"))?;
+        if !text.lines().any(|line| line == "* text eol=lf") {
+            let mut repaired = text;
+            if !repaired.ends_with('\n') {
+                repaired.push('\n');
+            }
+            repaired.push_str(GITATTRIBUTES);
+            atomic_write(&gitattributes, repaired.as_bytes())?;
+            created = true;
+        }
     }
     if metadata_of(&billet.join("memory.md"), false)?.is_none() {
         atomic_write(&billet.join("memory.md"), MEMORY_INIT.as_bytes())?;
@@ -215,7 +252,7 @@ pub fn init(cwd: &Path, prefix: Option<&str>) -> Result<bool, String> {
 fn sync_dir(dir: &Path) -> Result<(), String> {
     fs::File::open(dir)
         .and_then(|f| f.sync_all())
-        .map_err(|e| format!("sync {}: {e}", diagnostic_path(dir).display()))
+        .map_err(|e| format!("sync {}: {e}", path_text(diagnostic_path(dir))))
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -224,10 +261,13 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("bad file name")?;
+    #[cfg(unix)]
     let permissions = metadata_of(path, false)?.map(|m| m.permissions().mode() & 0o777);
+    #[cfg(unix)]
     let private = name == ".move";
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
+    #[cfg(unix)]
     if permissions.is_some() || private {
         options.mode(0o600);
     }
@@ -239,32 +279,32 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
             Err(e) => {
                 return Err(format!(
                     "create temp for {}: {e}",
-                    diagnostic_path(path).display()
+                    path_text(diagnostic_path(path))
                 ));
             }
         };
-        if let Err(e) = f
-            .write_all(bytes)
-            .and_then(|()| match permissions {
-                Some(mode) if !private => f.set_permissions(fs::Permissions::from_mode(mode)),
-                _ => Ok(()),
-            })
-            .and_then(|()| f.sync_all())
-        {
+        let write_result = f.write_all(bytes);
+        #[cfg(unix)]
+        let write_result = write_result.and_then(|()| match permissions {
+            Some(mode) if !private => f.set_permissions(fs::Permissions::from_mode(mode)),
+            _ => Ok(()),
+        });
+        let write_result = write_result.and_then(|()| f.sync_all());
+        if let Err(e) = write_result {
             drop(f);
             let _ = fs::remove_file(&tmp);
-            return Err(format!("write {}: {e}", diagnostic_path(path).display()));
+            return Err(format!("write {}: {e}", path_text(diagnostic_path(path))));
         }
         if let Err(e) = fs::rename(&tmp, path) {
             drop(f);
             let _ = fs::remove_file(&tmp);
-            return Err(format!("rename {}: {e}", diagnostic_path(path).display()));
+            return Err(format!("rename {}: {e}", path_text(diagnostic_path(path))));
         }
         return sync_dir(dir);
     }
     Err(format!(
         "could not create temp file for {}",
-        diagnostic_path(path).display()
+        path_text(diagnostic_path(path))
     ))
 }
 
@@ -314,7 +354,7 @@ fn move_present(billet: &Path) -> Result<bool, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!(
             "inspect {}: {e}",
-            diagnostic_path(&billet.join(".move")).display()
+            path_text(diagnostic_path(&billet.join(".move")))
         )),
     }
 }
@@ -449,9 +489,9 @@ enum MoveStep {
 
 fn move_step(plan: &MovePlan) -> Result<MoveStep, String> {
     let src_b = read_opt(&plan.src)
-        .map_err(|e| format!("{}: {e}", diagnostic_path(&plan.src).display()))?;
+        .map_err(|e| format!("{}: {e}", path_text(diagnostic_path(&plan.src))))?;
     let dst_b = read_opt(&plan.dst)
-        .map_err(|e| format!("{}: {e}", diagnostic_path(&plan.dst).display()))?;
+        .map_err(|e| format!("{}: {e}", path_text(diagnostic_path(&plan.dst))))?;
     match (src_b.as_deref(), dst_b.as_deref()) {
         (Some(s), None) if s == plan.old.as_slice() => Ok(MoveStep::Rename),
         (None, Some(d)) if d == plan.old.as_slice() => Ok(MoveStep::Rewrite),
@@ -501,13 +541,17 @@ pub(crate) fn read_issue_file(path: &Path) -> Result<(Issue, String), String> {
     if metadata_cause(path, false)?.is_none() {
         return Err("file not found".to_string());
     }
-    let text = fs::read_to_string(path).map_err(|e| format!("cannot read issue: {e}"))?;
+    let bytes = fs::read(path).map_err(|e| format!("cannot read issue: {e}"))?;
+    if bytes.windows(2).any(|pair| pair == b"\r\n") {
+        return Err("CRLF line endings".to_string());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "cannot read issue: invalid UTF-8")?;
     let issue = issue::decode(&text)?;
     Ok((issue, text))
 }
 
 fn load_file(place: Place, path: PathBuf) -> Result<Loaded, String> {
-    let rel = diagnostic_path(&path).display().to_string();
+    let rel = path_text(diagnostic_path(&path)).to_string();
     let (issue, text) = read_issue_file(&path).map_err(|e| format!("{rel}: {e}"))?;
     let want_name = format!("{}.md", issue.id);
     if path.file_name().and_then(|n| n.to_str()) != Some(want_name.as_str()) {
@@ -538,7 +582,7 @@ pub fn load_place(billet: &Path, place: Place) -> Result<Vec<Loaded>, String> {
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
         Err(e) => {
-            return Err(format!("read {}: {e}", diagnostic_path(&dir).display()));
+            return Err(format!("read {}: {e}", path_text(diagnostic_path(&dir))));
         }
     };
     for ent in rd {
@@ -595,7 +639,7 @@ fn ensure_consistent(loaded: &Loaded) -> Result<(), String> {
     if let Some((problem, _)) = domain::field_problems(&loaded.issue).first() {
         return Err(format!(
             "{}: {problem}; run `blt check`",
-            diagnostic_path(&loaded.path).display()
+            path_text(diagnostic_path(&loaded.path))
         ));
     }
     Ok(())
@@ -615,7 +659,7 @@ pub fn write_new(billet: &Path, issue: &Issue) -> Result<PathBuf, String> {
     if metadata_of(&path, false)?.is_some() {
         return Err(format!(
             "issue file {} already exists",
-            diagnostic_path(&path).display()
+            path_text(diagnostic_path(&path))
         ));
     }
     let text = issue::encode(issue)?;
@@ -631,7 +675,7 @@ pub fn move_issue(billet: &Path, loaded: &Loaded, new_issue: &Issue) -> Result<(
     if metadata_of(&dst, false)?.is_some() {
         return Err(format!(
             "destination {} already exists",
-            diagnostic_path(&dst).display()
+            path_text(diagnostic_path(&dst))
         ));
     }
     let new_text = issue::encode(new_issue)?;

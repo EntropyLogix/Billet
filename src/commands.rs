@@ -713,7 +713,7 @@ fn duplicate_warnings(names: &Names) -> Vec<String> {
         .map(|(number, roots)| {
             let paths = roots
                 .iter()
-                .map(|root| root.path.display().to_string())
+                .map(|root| store::path_text(&root.path))
                 .collect::<Vec<_>>()
                 .join(" and ");
             format!(
@@ -733,7 +733,13 @@ fn resolve(names: &Names, raw: &str) -> R<String> {
         Resolved::Ambiguous(shown, roots) => {
             let matches = roots
                 .iter()
-                .map(|root| format!("{} {}", root.path.display(), issue::esc(&root.title)))
+                .map(|root| {
+                    format!(
+                        "{} {}",
+                        store::path_text(&root.path),
+                        issue::esc(&root.title)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             Err(fail(format!(
@@ -780,6 +786,11 @@ fn state_dir() -> R<PathBuf> {
         && !h.is_empty()
     {
         return Ok(Path::new(&h).join(".local/state"));
+    }
+    if let Ok(a) = std::env::var("LOCALAPPDATA")
+        && !a.is_empty()
+    {
+        return Ok(PathBuf::from(a));
     }
     Err(fail("cannot locate a state directory"))
 }
@@ -1471,7 +1482,7 @@ fn next_child(billet: &Path, parent: &str) -> R<String> {
             Err(e) => {
                 return Err(fail(format!(
                     "read {}: {e}",
-                    store::diagnostic_path(&dir).display()
+                    store::path_text(store::diagnostic_path(&dir))
                 )));
             }
         };
@@ -1517,7 +1528,7 @@ fn file_warnings(
         }
         warnings.push(format!(
             "skipping {}: {}; run `blt check`",
-            problem.path.display(),
+            store::path_text(&problem.path),
             problem.problem
         ));
     }
@@ -1530,7 +1541,7 @@ fn file_warnings(
             warned.insert(rec.path.clone());
             warnings.push(format!(
                 "{prefix}{}: {problem}; run `blt check`",
-                rec.path.display()
+                store::path_text(&rec.path)
             ));
         }
     }
@@ -1620,7 +1631,7 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
             .map(|p| {
                 format!(
                     "{{\"path\":{},\"problem\":{},\"hint\":{}}}",
-                    issue::esc(&p.path.display().to_string()),
+                    issue::esc(&store::path_text(&p.path)),
                     issue::esc(&p.problem),
                     issue::esc(&p.hint)
                 )
@@ -1632,7 +1643,7 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         for p in &problems {
             out.push_str(&format!(
                 "{}: {}\n  hint: {}\n",
-                p.path.display(),
+                store::path_text(&p.path),
                 p.problem,
                 p.hint
             ));
@@ -1713,8 +1724,8 @@ fn issue_docs(billet: &Path, id: &str) -> Result<(Vec<String>, Vec<String>), Fai
             Err(error) => {
                 let rel = dir
                     .strip_prefix(root)
-                    .map(|path| path.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| dir.to_string_lossy().replace('\\', "/"));
+                    .map(store::path_text)
+                    .unwrap_or_else(|_| store::path_text(dir));
                 warnings.push(format!("{rel}: cannot read: {error}; run `blt check`"));
                 return;
             }
@@ -1725,8 +1736,8 @@ fn issue_docs(billet: &Path, id: &str) -> Result<(Vec<String>, Vec<String>), Fai
                 Err(error) => {
                     let rel = dir
                         .strip_prefix(root)
-                        .map(|path| path.to_string_lossy().replace('\\', "/"))
-                        .unwrap_or_else(|_| dir.to_string_lossy().replace('\\', "/"));
+                        .map(store::path_text)
+                        .unwrap_or_else(|_| store::path_text(dir));
                     warnings.push(format!(
                         "{rel}: cannot read entry: {error}; run `blt check`"
                     ));
@@ -1739,8 +1750,8 @@ fn issue_docs(billet: &Path, id: &str) -> Result<(Vec<String>, Vec<String>), Fai
                 Err(error) => {
                     let rel = path
                         .strip_prefix(root)
-                        .map(|path| path.to_string_lossy().replace('\\', "/"))
-                        .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
+                        .map(store::path_text)
+                        .unwrap_or_else(|_| store::path_text(&path));
                     warnings.push(format!("{rel}: cannot inspect: {error}; run `blt check`"));
                     continue;
                 }
@@ -1749,12 +1760,12 @@ fn issue_docs(billet: &Path, id: &str) -> Result<(Vec<String>, Vec<String>), Fai
                 walk(root, &path, paths, warnings);
             } else if metadata.is_file() {
                 let relative = path.strip_prefix(root).unwrap_or(path.as_path());
-                paths.push(relative.to_string_lossy().replace('\\', "/"));
+                paths.push(store::path_text(relative));
             } else {
                 let rel = path
                     .strip_prefix(root)
-                    .map(|path| path.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
+                    .map(store::path_text)
+                    .unwrap_or_else(|_| store::path_text(&path));
                 warnings.push(format!(
                     "{rel}: must be a regular file or directory; run `blt check`"
                 ));
@@ -2148,8 +2159,8 @@ fn write_markdown(
         .unwrap_or(cwd);
     let parent = std::fs::canonicalize(parent)
         .map_err(|e| fail(format!("--markdown {file}: cannot use its directory: {e}")))?;
-    let registry =
-        std::fs::canonicalize(billet).map_err(|e| fail(format!("{}: {e}", billet.display())))?;
+    let registry = std::fs::canonicalize(billet)
+        .map_err(|e| fail(format!("{}: {e}", store::path_text(billet))))?;
     if parent.starts_with(&registry) {
         return Err(usage(format!(
             "--markdown {file}: the snapshot must not be written inside .blt/"
@@ -2746,6 +2757,17 @@ fn cmd_defer(args: &[String], cwd: &Path) -> R<String> {
 fn load_memory(billet: &Path) -> R<memory::Memory> {
     let text = std::fs::read_to_string(billet.join("memory.md"))
         .map_err(|e| fail(format!("read memory.md: {e}")))?;
+    if text.as_bytes().windows(2).any(|pair| pair == b"\r\n") {
+        return Err(fail(
+            "memory.md: CRLF line endings; run `git add --renormalize .blt`",
+        ));
+    }
+    memory::parse(&text).map_err(|e| fail(format!("memory.md: {e}")))
+}
+
+fn load_memory_for_read(billet: &Path) -> R<memory::Memory> {
+    let text = std::fs::read_to_string(billet.join("memory.md"))
+        .map_err(|e| fail(format!("read memory.md: {e}")))?;
     memory::parse(&text).map_err(|e| fail(format!("memory.md: {e}")))
 }
 
@@ -2773,7 +2795,7 @@ fn cmd_recall(args: &[String], cwd: &Path, json: bool) -> R<String> {
     }
     let json = json || flag(&p, "json");
     with_registry(cwd, |billet| {
-        let mem = load_memory(billet)?;
+        let mem = load_memory_for_read(billet)?;
         match p.pos.first() {
             None => {
                 let mut names: Vec<String> = mem.entries.iter().map(|(t, _)| t.clone()).collect();

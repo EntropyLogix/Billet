@@ -503,8 +503,12 @@ contract and acceptance checks for v1.
   hours. Use `null` for unknown timestamps, preserving the original wording
   in the body, and sort unknown dates after known ones. An importer sets a
   missing or unrecognized priority to 2.
-- **Platform and dependencies.** Start with macOS and Linux. Use Rust's
-  standard file locking, with no extra locking dependency. Choose and
+- **Platform and dependencies.** Billet builds and runs natively on macOS,
+  Linux, and Windows. `.blt/.gitattributes` contains `* text eol=lf`, so Git
+  checkouts use LF for registry files. `blt check` reports CRLF in issue files,
+  `config.json`, or `memory.md` and tolerant scans skip those files. Registry
+  paths in text and JSON output always use `/` separators. Use Rust's standard
+  file locking, with no extra locking dependency. Choose and
   approve any external argument, serialization, or hashing libraries before
   adding them. The only approved dependency is pinned `serde_json`
   (`=1.0.154`, `arbitrary_precision`), used for editing agent

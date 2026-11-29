@@ -423,8 +423,9 @@ executables.
 [`crew/`](crew/) is an optional skill for Claude Code, Codex, and Devin that runs a
 review loop on top of Billet:
 
-1. Optionally, an architect turns a proposal into a contract, with an
-   `architecture.md` and subtasks, before a person approves it.
+1. Optionally, before a person approves a proposal, a designer designs
+   what the user sees in a `design.md`, and an architect turns it into a
+   contract, with an `architecture.md` and subtasks.
 2. A developer claims the issue, implements it, and hands it over with
    `blt review`.
 3. Any number of auditors check the work independently, each writing its own

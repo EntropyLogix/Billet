@@ -5606,6 +5606,7 @@ fn crew_review_loop() {
         ("auditor", "# Role: auditor\n"),
         ("lead", "# Role: lead auditor"),
         ("architect", "# Role: architect"),
+        ("designer", "# Role: designer"),
     ];
     let only_role = |out: &str, role: &str| {
         for (name, heading) in roles {
@@ -5679,22 +5680,49 @@ fn crew_review_loop() {
         "without blt-crew on PATH the next step names the script: {direct:?}"
     );
     crew_refused(&sub, &["lead", &id], "unknown role");
-    crew_refused(&sub, &["architect", &id], "already approved");
+    for role in ["designer", "architect"] {
+        crew_refused(&sub, &[role, &id], "already approved");
+        crew_refused(
+            &sub,
+            &[role, &id, "extra"],
+            &format!("usage: blt-crew {role} ID"),
+        );
+    }
 
     let proposal = ok(&d, &["add", "Proposal"]).trim().to_string();
     assert!(crew_ok(&sub, &["status", &proposal]).ends_with(&format!(
-        "\nNext: a person approves it (blt approve {proposal}), or blt-crew architect {proposal} first\n"
+        "\nNext: a person approves it (blt approve {proposal}), optionally after blt-crew designer {proposal} and blt-crew architect {proposal}\n"
     )));
     let gone = ok(&d, &["add", "Gone"]).trim().to_string();
     ok(&d, &["close", &gone, "--reason", "not needed"]);
     assert!(!crew_ok(&sub, &["status", &gone]).contains("Next:"));
+    let design = format!(".blt/docs/{}/design.md", key_of(&d, &proposal));
+    let architecture = format!(".blt/docs/{}/architecture.md", key_of(&d, &proposal));
+    let out = crew_ok(&sub, &["designer", &proposal]);
+    only_role(&out, "designer");
+    assert!(!out.contains("Round:"), "{out}");
+    assert!(out.contains(&format!("Write: {design} (created)")), "{out}");
+    assert!(!out.contains(&format!("{design} (design)")), "{out}");
+    assert!(
+        fs::read_to_string(d.join(&design))
+            .unwrap()
+            .starts_with(&format!("# Design: {proposal}\n")),
+        "{design}"
+    );
+    ok(
+        &d,
+        &["note", &proposal, "--by", "designer", "design ready: views"],
+    );
     let out = crew_ok(&sub, &["architect", &proposal]);
     only_role(&out, "architect");
     assert!(!out.contains("Round:"), "{out}");
-    let architecture = format!(".blt/docs/{}/architecture.md", key_of(&d, &proposal));
     assert!(
         out.contains(&format!("Write: {architecture} (created)")),
         "{out}"
+    );
+    assert!(
+        out.contains(&format!("       {design} (design)\n")),
+        "the architect builds on the design: {out}"
     );
     assert!(d.join(&architecture).is_file());
     ok(
@@ -5707,6 +5735,16 @@ fn crew_review_loop() {
             "contract ready: split",
         ],
     );
+    let again = crew_ok(&sub, &["designer", &proposal]);
+    assert!(
+        again.contains(&format!("Write: {design} (existing)")),
+        "{again}"
+    );
+    assert!(again.contains("Designer: earlier note ("), "{again}");
+    assert!(
+        again.contains(&format!("       {architecture} (architecture)\n")),
+        "{again}"
+    );
     let part = ok(&d, &["add", "Part", "--parent", &proposal])
         .trim()
         .to_string();
@@ -5717,8 +5755,14 @@ fn crew_review_loop() {
         out.contains(&format!("{architecture} (architecture of {proposal})")),
         "{out}"
     );
+    assert!(
+        out.contains(&format!("{design} (design of {proposal})")),
+        "{out}"
+    );
     assert!(out.contains("Architect: reviewed ("), "{out}");
     assert!(out.contains("contract ready: split)"), "{out}");
+    assert!(out.contains("Designer: reviewed ("), "{out}");
+    assert!(out.contains("design ready: views)"), "{out}");
 
     let taken = add(&d, "Taken");
     ok(&d, &["claim", &taken, "--by", "root"]);
@@ -5740,6 +5784,7 @@ fn crew_review_loop() {
     );
     assert!(out.contains("Mode:  new work"), "{out}");
     assert!(out.contains("Architect: not reviewed"), "{out}");
+    assert!(out.contains("Designer: not reviewed"), "{out}");
     assert!(out.contains(&format!("Write: {}/handoff.md (created)", round(1))));
     assert_eq!(show_value(&d, &id)["assignee"], "dev");
     let again = crew_ok(&sub, &["dev", &id]);
@@ -6190,7 +6235,9 @@ fn crew_install_and_uninstall() {
             "roles/audit.md",
             "roles/lead.md",
             "roles/architect.md",
+            "roles/designer.md",
             "templates/architecture.md",
+            "templates/design.md",
             "templates/handoff.md",
             "templates/audit.md",
             "templates/decision.md",

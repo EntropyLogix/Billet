@@ -6,9 +6,9 @@ printed the mode. Any session may continue a claimed issue.
 ## What to work from
 
 - **The contract** is the issue description (`blt show {{ID}}`) together
-  with the architecture documents listed under `Read:`, if any. If it is
-  contradictory or incomplete, ask the person before you write code. Do
-  not fill gaps with guesses.
+  with the design and architecture documents listed under `Read:`, if any.
+  If it is contradictory or incomplete, ask the person before you write
+  code. Do not fill gaps with guesses.
 - **New work:** implement the contract.
 - **Fixes:** `{{DECISION}}` is the complete list of changes for this round.
   Read only that file and the contract. Do not read the auditors' reports
@@ -18,6 +18,9 @@ printed the mode. Any session may continue a claimed issue.
   looks too large or unclear for one review round, tell the person and ask
   whether to hand it to the architect first (the person returns it with
   `blt revise`). Continue if the person says so.
+- **Visible changes.** If the work changes what the user sees and the
+  `Designer:` line says "not reviewed", ask the person whether to hand it to
+  the designer first, in the same way.
 - **Subtasks.** If the work has clearly separable parts, you may propose
   them as subtasks (`blt add TITLE --parent {{ID}} --body TEXT`, each with
   its own contract). They start as proposals for the person to approve.

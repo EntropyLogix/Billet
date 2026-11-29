@@ -1,7 +1,8 @@
 # blt-crew
 
-An optional review loop for coding agents on top of Billet. An architect turns
-a proposal into a contract, a developer implements it, one or more auditors
+An optional review loop for coding agents on top of Billet. A designer
+designs what the user sees and an architect turns a proposal into a
+contract, a developer implements it, one or more auditors
 check it independently, and a lead auditor merges their reports into the
 single decision the developer works from. Billet itself is unchanged: crew
 uses statuses, the history, notes, and the issue's documents directory.
@@ -10,7 +11,8 @@ uses statuses, the history, notes, and the issue's documents directory.
 
 | Step | The person runs | Result |
 | --- | --- | --- |
-| 0 | optional: `/blt-crew architect ID` on a proposal, then `blt approve ID` | the contract, `architecture.md`, subtasks |
+| 0a | optional: `/blt-crew designer ID` on a proposal | `design.md`, criteria for what the user sees |
+| 0b | optional: `/blt-crew architect ID` on a proposal, then `blt approve ID` | the contract, `architecture.md`, subtasks |
 | 1 | `/blt-crew dev ID` | the issue is claimed, implemented, handed over with `blt review` |
 | 2 | optional: `/blt-crew audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
 | 3 | `/blt-crew audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
@@ -31,13 +33,20 @@ Running the lead again reopens its report and decision and prints their
 verdicts. An extra auditor prints a `Continue:` line with its number;
 `/blt-crew audit ID --extra N` reopens report N.
 
-The architect works only on `proposed` issues and writes no code: it
-rewrites the description as the contract, keeps the analysis in
-`.blt/docs/KEY/architecture.md`, may split the work into subtasks, and
-leaves a `blt note --by architect`. The developer, auditors, and lead see
-the issue's and its ancestors' `architecture.md` under `Read:`; the
-developer also sees whether the architect reviewed the issue, and on large
-unreviewed work asks the person whether to hand it to the architect first.
+The designer and the architect work only on `proposed` issues and write no
+code. The designer settles with the person what the user sees (views and
+their states, exact texts, interactions, accessibility) against the
+project's guidelines, keeps it in `.blt/docs/KEY/design.md`, adds criteria
+for the visible behaviour to the description, and leaves a
+`blt note --by designer`. The architect rewrites the description as the
+contract, keeps the analysis in `.blt/docs/KEY/architecture.md`, may split
+the work into subtasks, and leaves a `blt note --by architect`. Both are
+optional; when both run, the designer goes first and the architect builds
+on the design. The developer, auditors, and lead see the issue's and its
+ancestors' `design.md` and `architecture.md` under `Read:`. The developer
+also sees whether each role reviewed the issue, and asks the person whether
+to hand the work over first when it is large and unanalysed or changes
+what the user sees without a design.
 
 A round is one `blt review`; its number is the count of review submissions
 in the issue's history. Documents live in
@@ -90,7 +99,8 @@ skill explicitly (`/blt-crew` in Claude Code, `$blt-crew` in Codex,
   of the rounds, or this loop (`blt-crew flow` prints the section above).
 - `roles/`: `common.md` for every role, `auditing.md` for auditors and the
   lead, and one file per role.
-- `templates/`: `architecture.md`, `handoff.md`, `audit.md`, `decision.md`.
+- `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
+  `decision.md`.
 
 `bin/crew` is what the `blt-crew` command runs, for example
 `blt-crew status ID` or `blt-crew fingerprint`. When `blt-crew` on PATH is

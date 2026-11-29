@@ -1,7 +1,7 @@
 ---
 name: blt-crew
-description: "Review loop for Billet issues (architect, developer, auditors, lead). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly. Syntax: dev ID | audit ID | audit ID --extra [N] | architect ID | status ID | flow"
-argument-hint: "dev ID | audit ID | audit ID --extra [N] | architect ID | status ID | flow"
+description: "Review loop for Billet issues (designer, architect, developer, auditors, lead). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly. Syntax: dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | status ID | flow"
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | status ID | flow"
 allowed-tools: Bash(blt-crew:*), Bash(~/.claude/skills/blt-crew/bin/crew:*)
 ---
 
@@ -24,7 +24,7 @@ line, and stop. Without arguments, show the usage it printed and stop.
 **Your own choice.** If you loaded this skill yourself with a tool call,
 run only `blt-crew status ID` (or `blt-crew flow`), show the result, and
 propose the command from its `Next:` line for the person to run. Never
-start a role (`architect`, `dev`, `audit`) yourself.
+start a role (`designer`, `architect`, `dev`, `audit`) yourself.
 
 **Showing `status` and `flow`.** Present the output in the person's
 language. Keep commands, paths, issue IDs, report numbers, and verdicts

@@ -37,6 +37,7 @@ Usage:
   blt-crew dev ID                 developer: implement or fix
   blt-crew audit ID               lead auditor: audit and decide the round
   blt-crew audit ID --extra [N]   extra auditor N (the next free one without N)
+  blt-crew designer ID            designer: design what the user sees
   blt-crew architect ID           architect: write the contract
   blt-crew status ID              rounds, reports, and the next step
   blt-crew flow                   the review loop, step by step
@@ -109,7 +110,7 @@ render() {
         -e "s|{{REPORT}}|$(escape "$REPORT")|g" \
         -e "s|{{DECISION}}|$(escape "$DECISION")|g" \
         -e "s|{{PREVIOUS}}|$(escape "$PREVIOUS")|g" \
-        -e "s|{{ARCHITECTURE}}|$(escape "$ARCHITECTURE_DOC")|g" \
+        -e "s|{{DOCUMENT}}|$(escape "$DOCUMENT")|g" \
         "$1"
 }
 
@@ -154,7 +155,7 @@ next_step() {
             fi
             ;;
         claimed | open) printf '%s dev %s' "$CREW" "$ID" ;;
-        proposed) printf 'a person approves it (blt approve %s), or %s architect %s first' "$ID" "$CREW" "$ID" ;;
+        proposed) printf 'a person approves it (blt approve %s), optionally after %s designer %s and %s architect %s' "$ID" "$CREW" "$ID" "$CREW" "$ID" ;;
         *) printf 'none' ;;
     esac
 }
@@ -227,41 +228,49 @@ code_state() {
     fi
 }
 
-architect_note() {
-    printf '%s\n' "$1" | grep '^- [^ ]* [^ ]* UTC architect: ' | tail -n 1 | sed -E 's/^- ([^ ]* [^ ]*) UTC architect: /\1: /'
+role_note() {
+    printf '%s\n' "$2" | grep "^- [^ ]* [^ ]* UTC $1: " | tail -n 1 | sed -E "s/^- ([^ ]* [^ ]*) UTC $1: /\\1: /"
+}
+
+add_document() {
+    if [ -n "$DOCUMENTS" ]; then
+        DOCUMENTS="$DOCUMENTS
+$1"
+    else
+        DOCUMENTS=$1
+    fi
+}
+
+collect() {
+    [ -f "$ROOT/$1/design.md" ] && add_document "$1/design.md (design$2)"
+    [ -f "$ROOT/$1/architecture.md" ] && add_document "$1/architecture.md (architecture$2)"
+    if [ -z "$DESIGNER" ]; then
+        note=$(role_note designer "$3")
+        [ -n "$note" ] && DESIGNER="$4 $note"
+    fi
+    if [ -z "$ARCHITECT" ]; then
+        note=$(role_note architect "$3")
+        [ -n "$note" ] && ARCHITECT="$4 $note"
+    fi
 }
 
 lineage() {
-    ARCHITECTURES=
+    DOCUMENTS=
     ARCHITECT=
-    [ -f "$ROOT/$DOCS/architecture.md" ] && ARCHITECTURES="$DOCS/architecture.md (architecture)"
-    note=$(architect_note "$NOTES")
-    [ -n "$note" ] && ARCHITECT="$ID $note"
+    DESIGNER=
+    collect "$DOCS" "" "$NOTES" "$ID"
     ancestor=$PARENT
     while [ -n "$ancestor" ]; do
         ancestor_info=$(blt show "$ancestor" --json 2>/dev/null) || break
         ancestor_docs=$(printf '%s' "$ancestor_info" | jq -r '.docs_dir')
-        ancestor_docs=${ancestor_docs%/}
-        if [ -f "$ROOT/$ancestor_docs/architecture.md" ]; then
-            entry="$ancestor_docs/architecture.md (architecture of $ancestor)"
-            if [ -n "$ARCHITECTURES" ]; then
-                ARCHITECTURES="$ARCHITECTURES
-$entry"
-            else
-                ARCHITECTURES=$entry
-            fi
-        fi
-        if [ -z "$ARCHITECT" ]; then
-            note=$(architect_note "$(printf '%s' "$ancestor_info" | jq -r '.notes')")
-            [ -n "$note" ] && ARCHITECT="$ancestor $note"
-        fi
+        collect "${ancestor_docs%/}" " of $ancestor" "$(printf '%s' "$ancestor_info" | jq -r '.notes')" "$ancestor"
         ancestor=$(printf '%s' "$ancestor_info" | jq -r '.parent // ""')
     done
 }
 
-print_architectures() {
-    [ -n "$ARCHITECTURES" ] || return 0
-    printf '%s\n' "$ARCHITECTURES" | while IFS= read -r line; do
+print_documents() {
+    [ -n "$DOCUMENTS" ] || return 0
+    printf '%s\n' "$DOCUMENTS" | while IFS= read -r line; do
         printf '       %s\n' "$line"
     done
 }
@@ -283,7 +292,7 @@ instructions() {
 
 AUDITOR=
 PREVIOUS=none
-ARCHITECTURE_DOC=none
+DOCUMENT=none
 ROUND=
 HANDOFF=none
 REPORT=none
@@ -329,6 +338,11 @@ role_dev() {
     else
         printf 'Claimed by: %s\n' "${ASSIGNEE:-(no name)}"
     fi
+    if [ -n "$DESIGNER" ]; then
+        printf 'Designer: reviewed (%s)\n' "$DESIGNER"
+    else
+        printf 'Designer: not reviewed\n'
+    fi
     if [ -n "$ARCHITECT" ]; then
         printf 'Architect: reviewed (%s)\n' "$ARCHITECT"
     else
@@ -342,7 +356,7 @@ role_dev() {
         printf 'Mode:  new work\n'
         printf 'Read:  blt show %s (the contract)\n' "$ID"
     fi
-    print_architectures
+    print_documents
     printf 'Write: %s (%s)\n' "$HANDOFF" "$state"
     instructions common.md dev.md
 }
@@ -406,7 +420,7 @@ role_audit() {
     printf 'Continue: %s audit %s --extra %s\n' "$CREW" "$ID" "$number"
     printf 'Code:  %s\n' "$(code_state)"
     printf 'Read:  blt show %s (the contract)\n' "$ID"
-    print_architectures
+    print_documents
     printf '       %s\n' "$HANDOFF"
     [ "$PREVIOUS" != none ] && printf '       %s (previous decision)\n' "$PREVIOUS"
     printf 'Write: %s (%s)\n' "$REPORT" "$(described "$state" "$ROOT/$REPORT")"
@@ -433,7 +447,7 @@ role_lead() {
     header "lead auditor"
     printf 'Code:  %s\n' "$(code_state)"
     printf 'Read:  blt show %s (the contract)\n' "$ID"
-    print_architectures
+    print_documents
     printf '       %s\n' "$HANDOFF"
     [ "$PREVIOUS" != none ] && printf '       %s (previous decision)\n' "$PREVIOUS"
     found=no
@@ -487,8 +501,12 @@ role_status() {
     status_next
 }
 
-role_architect() {
-    [ $# -eq 1 ] || refuse "usage: blt-crew architect ID"
+role_proposal() {
+    role=$1
+    file=$2
+    kind=$3
+    shift 3
+    [ $# -eq 1 ] || refuse "usage: blt-crew $role ID"
     load "$1"
     case $STATUS in
         proposed) ;;
@@ -497,25 +515,27 @@ role_architect() {
                 "A person returns it for analysis with: blt revise $ID --reason TEXT"
             ;;
         *)
-            refuse "$ID is $STATUS: the architect works on proposals, before implementation starts."
+            refuse "$ID is $STATUS: the $role works on proposals, before implementation starts."
             ;;
     esac
-    ARCHITECTURE_DOC="$DOCS/architecture.md"
-    state=$(create architecture.md "$ARCHITECTURE_DOC")
+    DOCUMENT="$DOCS/$file"
+    state=$(create "$file" "$DOCUMENT")
     lineage
-    header "architect"
-    if [ -n "$ARCHITECT" ]; then
-        printf 'Architect: earlier note (%s)\n' "$ARCHITECT"
-    fi
+    header "$role"
+    case $role in
+        designer) earlier=$DESIGNER label=Designer ;;
+        *) earlier=$ARCHITECT label=Architect ;;
+    esac
+    [ -n "$earlier" ] && printf '%s: earlier note (%s)\n' "$label" "$earlier"
     printf 'Read:  blt show %s (the proposal)\n' "$ID"
     printf '       blt tree %s (existing subtasks)\n' "$ID"
-    printf '%s\n' "$ARCHITECTURES" | grep -v '^$' | grep -v -F -x "$ARCHITECTURE_DOC (architecture)" | while IFS= read -r line; do
+    printf '%s\n' "$DOCUMENTS" | grep -v '^$' | grep -v -F -x "$DOCUMENT ($kind)" | while IFS= read -r line; do
         printf '       %s\n' "$line"
     done
-    printf 'Write: %s (%s)\n' "$ARCHITECTURE_DOC" "$state"
+    printf 'Write: %s (%s)\n' "$DOCUMENT" "$state"
     printf '       the description of %s (blt update %s --body -)\n' "$ID" "$ID"
     printf '       subtasks (blt add TITLE --parent %s --body TEXT) and blockers (blt dep add)\n' "$ID"
-    instructions common.md architect.md
+    instructions common.md "$role.md"
 }
 
 [ $# -ge 1 ] || {
@@ -545,9 +565,13 @@ case $command in
         need
         role_audit "$@"
         ;;
+    designer)
+        need
+        role_proposal designer design.md design "$@"
+        ;;
     architect)
         need
-        role_architect "$@"
+        role_proposal architect architecture.md architecture "$@"
         ;;
     status)
         need

@@ -7,13 +7,14 @@ not change code, tests, or project documentation, and you never approve an
 issue.
 
 1. **Understand.** Read the proposal, the code it touches, and the
-   repository's AGENTS.md and guidelines. Ask the person about goals,
-   constraints, and anything ambiguous before you decide. Do not fill gaps
-   with guesses.
+   repository's AGENTS.md and guidelines. A design document listed above
+   settles what the user sees; build on it and do not change its
+   decisions. Ask the person about goals, constraints, and anything
+   ambiguous before you decide. Do not fill gaps with guesses.
 2. **Agree on the approach.** Present the options that matter, with your
    recommendation, and let the person decide. Record decisions, not the
    conversation.
-3. **Write the architecture** in `{{ARCHITECTURE}}`: the decisions, the
+3. **Write the architecture** in `{{DOCUMENT}}`: the decisions, the
    approach, the parts of the code involved, and the risks. Keep it one
    current document: rewrite it when a decision changes, do not append.
 4. **Write the contract.** Rewrite the issue description with

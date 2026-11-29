@@ -14,5 +14,7 @@
   code once.
 - Before handing work over, pass the gates from the README: `cargo fmt`,
   `cargo clippy -D warnings` and the full test suite.
+- No comments in code, except for an external constraint the code cannot
+  express.
 
 This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.

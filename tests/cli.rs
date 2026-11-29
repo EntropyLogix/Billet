@@ -6293,6 +6293,9 @@ fn crew_linked_worktree() {
     );
     let sub = wt.join("sub");
     fs::create_dir(&sub).unwrap();
+    let inherited_root = d.join("inherited-root");
+    fs::create_dir(&inherited_root).unwrap();
+    fs::create_dir(inherited_root.join(".blt")).unwrap();
     let rooted = format!("cd {} && blt ", main.display());
     let only_rooted = |out: &str| {
         let mut commands = 0;
@@ -6306,7 +6309,7 @@ fn crew_linked_worktree() {
         assert!(commands > 0, "{out}");
     };
 
-    let rooted_out = crew_with_root(&sub, &["dev", &id], true, Some(Path::new("/tmp")));
+    let rooted_out = crew_with_root(&sub, &["dev", &id], true, Some(&inherited_root));
     assert!(
         rooted_out.status.success(),
         "crew with ROOT failed: {rooted_out:?}"
@@ -6348,7 +6351,7 @@ fn crew_linked_worktree() {
     );
     let round = format!(".blt/docs/{}/review/round-01", key_of(&main, &id));
     assert!(!wt.join(&round).exists());
-    let rooted_status = crew_with_root(&sub, &["status", &id], true, Some(Path::new("/tmp")));
+    let rooted_status = crew_with_root(&sub, &["status", &id], true, Some(&inherited_root));
     assert!(
         rooted_status.status.success(),
         "status with ROOT failed: {rooted_status:?}"

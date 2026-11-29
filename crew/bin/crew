@@ -92,10 +92,6 @@ quote() {
     esac
 }
 
-# Sets ROOT (the checkout whose registry crew uses), CODE (the top of the git
-# working tree crew was started in) and BRANCH, then enters ROOT so that every
-# blt call reads that registry. In a linked worktree ROOT is the main checkout:
-# the worktree's own .blt is the branch's copy and is never used.
 locate() {
     [ -n "${ROOT:-}" ] && return 0
     here=$(pwd -P)
@@ -265,8 +261,6 @@ recorded() {
     grep "^$1: " "$ROOT/$HANDOFF" | tail -n 1 | sed "s/^$1: //"
 }
 
-# The worktree holding the code of the round, as the developer's crew recorded
-# it in the handoff; Root for a handoff from before crew recorded it.
 code_dir() {
     code_dir=$(recorded Worktree)
     printf '%s' "${code_dir:-$ROOT}"
@@ -451,8 +445,6 @@ role_dev() {
     instructions common.md dev.md splitting.md
 }
 
-# Records in the handoff the worktree and the branch crew was started in: the
-# developer starts crew where the code of the issue is written.
 record_code() {
     previous=
     [ -n "$CODE" ] || { WORKTREE=$ROOT; return 0; }

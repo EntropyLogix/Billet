@@ -462,6 +462,7 @@ review loop on top of Billet:
 verdicts, and decision.
 
 In Google Antigravity (`agy`), start a role with `/blt-crew dev ID`.
+
 With linked git worktrees, the registry is always the main checkout's. crew
 started in a worktree uses the main checkout's registry and prints every
 `blt` command of a role as `cd ROOT && blt ...`; `blt-crew dev ID` records

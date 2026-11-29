@@ -36,3 +36,6 @@ to read, and the files you may write.
   document.
 - **Reporting.** Keep messages to the person short: the result first, then
   what needs their decision, then the path of your document.
+- **Next step.** When your role's work is done, run `{{CREW}} status {{ID}}`
+  and end your last message with its `Next:` line, without waiting to be
+  asked. Translate the explanation, keep the command exactly as printed.

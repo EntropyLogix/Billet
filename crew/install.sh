@@ -4,10 +4,12 @@ set -eu
 SRC=$(cd "$(dirname "$0")" && pwd)
 CLAUDE_SKILL="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/blt-crew"
 CODEX_SKILL="$HOME/.agents/skills/blt-crew"
+BIN_DIR="$HOME/.local/bin"
 
 usage() {
-    echo "usage: $0 [--claude | --codex] [--uninstall]"
-    echo "Installs the blt-crew skill for Claude Code and Codex (both by default)."
+    echo "usage: $0 [--claude | --codex] [--bin=DIR] [--uninstall]"
+    echo "Installs the blt-crew skill for Claude Code and Codex (both by default)"
+    echo "and the blt-crew command in DIR (default ~/.local/bin)."
     exit 1
 }
 
@@ -56,6 +58,51 @@ install_skill() {
     echo "installed blt-crew for $2: $1"
 }
 
+ours() {
+    [ -L "$1" ] || return 1
+    case $(readlink "$1") in
+        */skills/blt-crew/bin/crew) return 0 ;;
+    esac
+    return 1
+}
+
+check_link() {
+    link="$BIN_DIR/blt-crew"
+    if [ -e "$link" ] || [ -L "$link" ]; then
+        ours "$link" && return 0
+        echo "refusing to replace $link: it is not a blt-crew link"
+        exit 1
+    fi
+}
+
+link_command() {
+    link="$BIN_DIR/blt-crew"
+    linked=no
+    if ours "$link"; then
+        rm "$link"
+        linked=yes
+    elif [ -e "$link" ] || [ -L "$link" ]; then
+        return 0
+    fi
+    target=
+    if [ -f "$CLAUDE_SKILL/bin/crew" ]; then
+        target="$CLAUDE_SKILL/bin/crew"
+    elif [ -f "$CODEX_SKILL/bin/crew" ]; then
+        target="$CODEX_SKILL/bin/crew"
+    fi
+    if [ -z "$target" ]; then
+        [ "$linked" = yes ] && echo "removed the blt-crew command: $link"
+        return 0
+    fi
+    mkdir -p "$BIN_DIR"
+    ln -s "$target" "$link"
+    echo "installed the blt-crew command: $link"
+    case ":$PATH:" in
+        *":$BIN_DIR:"*) ;;
+        *) echo "add $BIN_DIR to PATH so that blt-crew runs as a command" ;;
+    esac
+}
+
 claude=yes
 codex=yes
 mode=install
@@ -64,6 +111,7 @@ for arg in "$@"; do
         --claude) codex=no ;;
         --codex) claude=no ;;
         --uninstall) mode=uninstall ;;
+        --bin=?*) BIN_DIR=${arg#--bin=} ;;
         *) usage ;;
     esac
 done
@@ -72,6 +120,7 @@ done
 if [ "$mode" = uninstall ]; then
     [ "$claude" = yes ] && remove_skill "$CLAUDE_SKILL" && echo "removed blt-crew for Claude Code: $CLAUDE_SKILL"
     [ "$codex" = yes ] && remove_skill "$CODEX_SKILL" && echo "removed blt-crew for Codex: $CODEX_SKILL"
+    link_command
     exit 0
 fi
 
@@ -91,6 +140,8 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 
+check_link
 [ "$claude" = yes ] && install_skill "$CLAUDE_SKILL" "Claude Code"
 [ "$codex" = yes ] && install_skill "$CODEX_SKILL" "Codex"
+link_command
 echo "start a role in a new session: /blt-crew ... (Claude Code) or \$blt-crew ... (Codex)"

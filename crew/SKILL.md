@@ -1,27 +1,32 @@
 ---
 name: blt-crew
-description: Runs one role of the blt-crew loop (architect, dev, audit) or shows its status for a Billet issue. Use only when the person invokes blt-crew explicitly.
-argument-hint: "architect ID | dev ID LABEL | audit ID LABEL [--cross-check | --lead] | status ID | flow"
-disable-model-invocation: true
-allowed-tools: Bash(~/.claude/skills/blt-crew/bin/crew:*)
+description: Review loop for Billet issues (architect, developer, auditors, lead). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly.
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | architect ID | status ID | flow"
+allowed-tools: Bash(blt-crew:*), Bash(~/.claude/skills/blt-crew/bin/crew:*)
 ---
 
-!`~/.claude/skills/blt-crew/bin/crew $ARGUMENTS 2>&1 || true`
+The command is `blt-crew`. If it is not on PATH, use
+`~/.claude/skills/blt-crew/bin/crew` (in Codex
+`~/.agents/skills/blt-crew/bin/crew`) with the same arguments.
 
-The block above is the output of crew for the arguments the person gave.
+The person's arguments: $ARGUMENTS (in Codex, the text after `$blt-crew`
+in the person's message).
 
-If there is no crew output above (Codex does not run it), run crew yourself
-first, with the person's arguments exactly as given, and use its output.
-In Codex the command is `~/.agents/skills/blt-crew/bin/crew`, for example
-`~/.agents/skills/blt-crew/bin/crew audit B12 codex-1`. Do not use the
-`~/.claude` path from the line above.
+**Explicit invocation.** The person invoked this skill only if their own
+message starts with `/blt-crew` or `$blt-crew`. Then run `blt-crew` with
+their arguments exactly as given and follow its output: it defines your
+role, the files you read, and the only files you write. If it printed a
+`blt-crew:` refusal, tell the person that message, including its `Next:`
+line, and stop. Without arguments, show the usage it printed and stop.
 
-For `status` and `flow`, show the person the crew output as it is and stop.
-Otherwise follow the instructions in the crew output. They define your role, the
-files you read, and the only files you write. If crew printed a
-`blt-crew:` refusal instead, tell the person that message, including its
-`Next:` line, and stop. If the person gave
-no arguments, show them the usage crew printed and stop.
+**Your own choice.** If you chose this skill yourself, run only
+`blt-crew status ID` (or `blt-crew flow`), show the result, and propose the
+command from its `Next:` line for the person to run. Never start a role
+(`architect`, `dev`, `audit`) yourself.
+
+**Showing `status` and `flow`.** Present the output in the person's
+language. Keep commands, paths, issue IDs, report numbers, and verdicts
+exactly as printed.
 
 Reply in the language of the issue description, unless the person writes
 to you in another language; English here does not change that.

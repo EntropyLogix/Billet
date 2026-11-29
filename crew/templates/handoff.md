@@ -1,7 +1,5 @@
 # Handoff: {{ID}}, round {{ROUND}}
 
-Developer: {{LABEL}}
-
 ## Summary
 
 ## Changes

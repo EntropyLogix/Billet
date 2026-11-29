@@ -9,7 +9,7 @@ only role that gives the developer a decision. You do not change code.
    shows "in progress" until its verdict is filled in. Never treat a report
    in progress as finished.
    - Every other report has a verdict: use them without asking.
-   - Some are in progress: ask the person once, naming their labels,
+   - Some are in progress: ask the person once, naming their numbers,
      whether to wait for them or to decide with the finished ones. Ask
      again only when `{{CREW}} status {{ID}}` lists a report that was not
      there when you asked.
@@ -34,11 +34,8 @@ only role that gives the developer a decision. You do not change code.
    test that must exist, or the mutant it must kill. List rejected points
    with their reasons, so the developer does not redo them. If the `Code:`
    line says the round has no handoff, add a change that the next round is
-   handed over through `blt-crew dev {{ID}} LABEL`, so it has one.
-5. **Cross-check.** Ask the person whether to run a cross-check before you
-   hand over. If they want one, wait for its report and revise the decision
-   for every point you confirm.
-6. **Hand over.**
+   handed over through `{{CREW}} dev {{ID}}`, so it has one.
+5. **Hand over.**
    - Changes needed: run
      `blt rework {{ID}} --reason "round {{ROUND}}: see {{DECISION}}"`.
      The person invoking this role for {{ID}} is their permission for this

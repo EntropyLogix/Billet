@@ -434,7 +434,8 @@ review loop on top of Billet:
 verdicts, and decision.
 
 Crew uses only Billet's statuses, history, notes, and issue documents; the
-`blt` binary does not depend on it. Install it with `crew/install.sh`. See
+`blt` binary does not depend on it. Install it with `crew/install.sh`, which
+also links the `blt-crew` command into `~/.local/bin`. See
 [`crew/README.md`](crew/README.md) for the full loop, rounds, and layout.
 
 ## Issue file format

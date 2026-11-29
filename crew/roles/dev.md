@@ -1,7 +1,7 @@
 # Role: developer
 
-You implement {{ID}}. crew has checked that the issue is claimed under your
-label and printed the mode.
+You implement {{ID}}. crew has claimed the issue, or found it claimed, and
+printed the mode. Any session may continue a claimed issue.
 
 ## What to work from
 

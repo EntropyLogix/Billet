@@ -1,25 +1,47 @@
 #!/bin/sh
 set -u
 
-SELF_DIR=$(cd "$(dirname "$0")" && pwd)
-CREW="$SELF_DIR/crew"
-case $CREW in
-    "$HOME"/*) CREW="~${CREW#"$HOME"}" ;;
-esac
+resolve() {
+    file=$1
+    while [ -L "$file" ]; do
+        target=$(readlink "$file")
+        case $target in
+            /*) file=$target ;;
+            *) file=$(dirname "$file")/$target ;;
+        esac
+    done
+    printf '%s/%s\n' "$(cd "$(dirname "$file")" && pwd -P)" "$(basename "$file")"
+}
+
+SELF=$(resolve "$0")
+SELF_DIR=$(dirname "$SELF")
 SKILL_DIR=$(cd "$SELF_DIR/.." && pwd)
+CREW=blt-crew
+on_path=$(command -v blt-crew 2>/dev/null) || on_path=
+if [ -n "$on_path" ]; then
+    case $(resolve "$on_path") in
+        "$SELF" | */skills/blt-crew/bin/crew) ;;
+        *) on_path= ;;
+    esac
+fi
+if [ -z "$on_path" ]; then
+    CREW=$SELF
+    case $CREW in
+        "$HOME"/*) CREW="~${CREW#"$HOME"}" ;;
+    esac
+fi
 
 usage() {
     cat <<'EOF'
 Usage:
-  blt-crew dev ID LABEL                     developer: implement or fix
-  blt-crew audit ID LABEL [--cross-check]   auditor: audit the current round
-  blt-crew audit ID LABEL --lead            lead: decide the round
-  blt-crew architect ID                     architect: write the contract
-  blt-crew status ID                        rounds, reports, and the next step
-  blt-crew flow                             the review loop, step by step
-  blt-crew fingerprint                      code fingerprint for a handoff
+  blt-crew dev ID                 developer: implement or fix
+  blt-crew audit ID               lead auditor: audit and decide the round
+  blt-crew audit ID --extra [N]   extra auditor N (the next free one without N)
+  blt-crew architect ID           architect: write the contract
+  blt-crew status ID              rounds, reports, and the next step
+  blt-crew flow                   the review loop, step by step
+  blt-crew fingerprint            code fingerprint for a handoff
 
-LABEL names the agent (letters, digits, '.', '_', '-'), e.g. claude-dev.
 Run blt-crew inside the project that holds the Billet registry.
 EOF
 }
@@ -37,14 +59,6 @@ need() {
     for tool in blt jq git; do
         command -v "$tool" >/dev/null 2>&1 || refuse "$tool is required but not installed"
     done
-}
-
-check_label() {
-    case $1 in
-        '' | .* | *[!A-Za-z0-9._-]*)
-            refuse "invalid label \"$1\": use letters, digits, '.', '_' or '-'"
-            ;;
-    esac
 }
 
 round_name() {
@@ -88,7 +102,7 @@ escape() {
 render() {
     sed -e "s|{{ID}}|$(escape "$ID")|g" \
         -e "s|{{ROUND}}|$(escape "$ROUND")|g" \
-        -e "s|{{LABEL}}|$(escape "$LABEL")|g" \
+        -e "s|{{AUDITOR}}|$(escape "$AUDITOR")|g" \
         -e "s|{{CREW}}|$(escape "$CREW")|g" \
         -e "s|{{DOCS}}|$(escape "$DOCS")|g" \
         -e "s|{{HANDOFF}}|$(escape "$HANDOFF")|g" \
@@ -124,30 +138,37 @@ next_step() {
     case $STATUS in
         review)
             if [ -f "$round_dir/decision.md" ]; then
-                printf 'the lead runs blt rework %s --reason TEXT, or a person closes %s' "$ID" "$ID"
+                case $(verdict "$round_dir/decision.md") in
+                    'in progress') printf '%s audit %s (the lead continues the round)' "$CREW" "$ID" ;;
+                    accepted*) printf 'a person closes it: blt close %s --reason TEXT' "$ID" ;;
+                    *) printf '%s audit %s (the lead returns it with blt rework)' "$CREW" "$ID" ;;
+                esac
                 return
             fi
-            labels=
-            for report in "$round_dir"/audit-*.md; do
-                [ -f "$report" ] || continue
-                label=$(basename "$report" .md)
-                labels="${labels:+$labels, }${label#audit-}"
-            done
-            if [ -n "$labels" ]; then
-                printf 'blt-crew audit %s LABEL --lead (reports: %s)' "$ID" "$labels"
+            reports=$(extra_reports "$round_dir")
+            if [ -n "$reports" ]; then
+                printf '%s audit %s (the lead; reports: %s)' "$CREW" "$ID" "$reports"
             else
-                printf 'blt-crew audit %s LABEL' "$ID"
+                printf '%s audit %s (the lead; extra auditors in parallel: %s audit %s --extra)' \
+                    "$CREW" "$ID" "$CREW" "$ID"
             fi
             ;;
-        claimed) printf 'blt-crew dev %s %s' "$ID" "${ASSIGNEE:-LABEL}" ;;
-        open) printf 'blt-crew dev %s LABEL' "$ID" ;;
-        proposed) printf 'a person approves it (blt approve %s), or blt-crew architect %s first' "$ID" "$ID" ;;
+        claimed | open) printf '%s dev %s' "$CREW" "$ID" ;;
+        proposed) printf 'a person approves it (blt approve %s), or %s architect %s first' "$ID" "$CREW" "$ID" ;;
         *) printf 'none' ;;
     esac
 }
 
-lead_of() {
-    sed -n '1s/^# Decision: .* (\(.*\))$/\1/p' "$1"
+extra_reports() {
+    numbers=
+    for report in "$1"/audit-*.md; do
+        [ -f "$report" ] || continue
+        name=$(basename "$report" .md)
+        name=${name#audit-}
+        [ "$name" = lead ] && continue
+        numbers="${numbers:+$numbers, }$name"
+    done
+    printf '%s' "$numbers"
 }
 
 verdict() {
@@ -260,6 +281,7 @@ instructions() {
     done
 }
 
+AUDITOR=
 PREVIOUS=none
 ARCHITECTURE_DOC=none
 ROUND=
@@ -268,13 +290,11 @@ REPORT=none
 DECISION=none
 
 role_dev() {
-    [ $# -eq 2 ] || refuse "usage: blt-crew dev ID LABEL" "Give the developer a label, e.g. claude-dev."
-    LABEL=$2
-    check_label "$LABEL"
+    [ $# -eq 1 ] || refuse "usage: blt-crew dev ID"
     load "$1"
     case $STATUS in
         open)
-            claimed=$(blt claim "$ID" --by "$LABEL") || exit 2
+            claimed=$(blt claim "$ID" --by dev) || exit 2
             load "$ID"
             ;;
         claimed) ;;
@@ -289,13 +309,6 @@ role_dev() {
             refuse "$ID is $STATUS: there is no work to do."
             ;;
     esac
-    if [ -z "$ASSIGNEE" ]; then
-        refuse "$ID is claimed without a label." \
-            "A person decides whether to take it over: blt unclaim $ID, then run blt-crew dev $ID LABEL again."
-    fi
-    if [ "$ASSIGNEE" != "$LABEL" ]; then
-        refuse "$ID is claimed by $ASSIGNEE, not by $LABEL." "Next: $(next_step)"
-    fi
     ROUND=$(printf '%02d' $((ROUNDS + 1)))
     HANDOFF="$DOCS/review/round-$ROUND/handoff.md"
     case $LAST_EVENT in
@@ -310,8 +323,12 @@ role_dev() {
     esac
     state=$(create handoff.md "$HANDOFF")
     lineage
-    header "developer ($LABEL)"
-    [ -n "${claimed:-}" ] && printf 'Claim: %s\n' "$claimed"
+    header "developer"
+    if [ -n "${claimed:-}" ]; then
+        printf 'Claim: %s\n' "$claimed"
+    else
+        printf 'Claimed by: %s\n' "${ASSIGNEE:-(no name)}"
+    fi
     if [ -n "$ARCHITECT" ]; then
         printf 'Architect: reviewed (%s)\n' "$ARCHITECT"
     else
@@ -330,95 +347,82 @@ role_dev() {
     instructions common.md dev.md
 }
 
+allocate() {
+    mkdir -p "$ROOT/$1" || exit 2
+    n=2
+    until (set -C && : >"$ROOT/$1/audit-$n.md") 2>/dev/null; do
+        [ -e "$ROOT/$1/audit-$n.md" ] || refuse "cannot create $1/audit-$n.md"
+        n=$((n + 1))
+    done
+    printf '%s' "$n"
+}
+
 role_audit() {
     mode=invalid
+    number=
     case $# in
-        2) mode=audit ;;
-        3)
-            case $3 in
-                --cross-check) mode=cross ;;
-                --lead) mode=lead ;;
-            esac
+        1) mode=lead ;;
+        2 | 3)
+            [ "$2" = --extra ] && mode=extra
+            number=${3:-}
+            if [ $# -eq 3 ]; then
+                case $number in
+                    '' | 0* | 1 | *[!0-9]*) mode=invalid ;;
+                esac
+            fi
             ;;
     esac
-    case ${2:-} in
-        -*) mode=invalid ;;
-    esac
-    if [ "$mode" = invalid ]; then
-        refuse "usage: blt-crew audit ID LABEL [--cross-check | --lead]" "Give the auditor a label, e.g. claude or codex."
-    fi
-    LABEL=$2
-    check_label "$LABEL"
-    if [ "$LABEL" = architect ]; then
-        refuse "the label architect is reserved for its role"
-    fi
+    [ "$mode" = invalid ] && refuse "usage: blt-crew audit ID [--extra [N]]" \
+        "Without a flag it runs the lead; extra auditors are numbered from 2."
+    load "$1"
     if [ "$mode" = lead ]; then
-        role_lead "$1"
+        role_lead
         return
     fi
-    cross=no
-    [ "$mode" = cross ] && cross=yes
-    load "$1"
     [ "$STATUS" = review ] ||
         refuse "$ID is $STATUS: there is nothing to audit (an issue is audited while it is in review)." \
             "Next: $(next_step)"
     ROUND=$(printf '%02d' "$ROUNDS")
     dir="$DOCS/review/round-$ROUND"
     HANDOFF="$dir/handoff.md"
-    DECISION="$dir/decision.md"
-    REPORT="$dir/audit-$LABEL.md"
-    if [ "$cross" = yes ] && [ ! -f "$ROOT/$DECISION" ]; then
-        refuse "round $ROUND has no decision.md yet: a cross-check reviews the lead's decision." \
-            "Next: $(next_step)"
+    if [ -n "$number" ]; then
+        [ -f "$ROOT/$dir/audit-$number.md" ] ||
+            refuse "round $ROUND has no report of auditor $number." \
+                "Start a new auditor with: $CREW audit $ID --extra"
+        state=existing
+    else
+        number=$(allocate "$dir") || exit 2
+        state=created
     fi
+    AUDITOR=$number
+    REPORT="$dir/audit-$number.md"
+    [ "$state" = created ] && render "$SKILL_DIR/templates/audit.md" >"$ROOT/$REPORT"
     if [ "$ROUNDS" -gt 1 ]; then
         PREVIOUS="$DOCS/review/$(round_name $((ROUNDS - 1)))/decision.md"
         [ -f "$ROOT/$PREVIOUS" ] || PREVIOUS=none
     fi
-    state=$(create audit.md "$REPORT")
     lineage
-    if [ "$cross" = yes ]; then
-        header "auditor ($LABEL), cross-check"
-    else
-        header "auditor ($LABEL)"
-    fi
+    header "auditor $number"
+    printf 'Continue: %s audit %s --extra %s\n' "$CREW" "$ID" "$number"
     printf 'Code:  %s\n' "$(code_state)"
     printf 'Read:  blt show %s (the contract)\n' "$ID"
     print_architectures
     printf '       %s\n' "$HANDOFF"
     [ "$PREVIOUS" != none ] && printf '       %s (previous decision)\n' "$PREVIOUS"
-    if [ "$cross" = yes ]; then
-        printf '       %s\n' "$DECISION"
-        for other in "$ROOT/$dir"/audit-*.md; do
-            [ -f "$other" ] || continue
-            [ "$other" = "$ROOT/$REPORT" ] && continue
-            printf '       %s\n' "$dir/$(basename "$other")"
-        done
-    fi
     printf 'Write: %s (%s)\n' "$REPORT" "$(described "$state" "$ROOT/$REPORT")"
-    if [ "$cross" = yes ]; then
-        instructions common.md auditing.md cross-check.md
-    else
-        instructions common.md auditing.md audit.md
-    fi
+    instructions common.md auditing.md audit.md
 }
 
 role_lead() {
-    load "$1"
     [ "$STATUS" = review ] ||
         refuse "$ID is $STATUS: a review round is led while the issue is in review." \
             "Next: $(next_step)"
+    AUDITOR=lead
     ROUND=$(printf '%02d' "$ROUNDS")
     dir="$DOCS/review/round-$ROUND"
     HANDOFF="$dir/handoff.md"
-    REPORT="$dir/audit-$LABEL.md"
+    REPORT="$dir/audit-lead.md"
     DECISION="$dir/decision.md"
-    if [ -f "$ROOT/$DECISION" ]; then
-        owner=$(lead_of "$ROOT/$DECISION")
-        if [ -n "$owner" ] && [ "$owner" != "$LABEL" ]; then
-            refuse "round $ROUND is led by $owner: run blt-crew audit $ID $owner --lead to continue it."
-        fi
-    fi
     if [ "$ROUNDS" -gt 1 ]; then
         PREVIOUS="$DOCS/review/$(round_name $((ROUNDS - 1)))/decision.md"
         [ -f "$ROOT/$PREVIOUS" ] || PREVIOUS=none
@@ -468,15 +472,13 @@ role_status() {
         found=no
         for report in "$ROOT/$dir"/audit-*.md; do
             [ -f "$report" ] || continue
-            label=$(basename "$report" .md)
-            label=${label#audit-}
-            printf '  report %s: %s, %s\n' "$label" "$(verdict "$report")" "$(modified "$report")"
+            name=$(basename "$report" .md)
+            printf '  report %s: %s, %s\n' "${name#audit-}" "$(verdict "$report")" "$(modified "$report")"
             found=yes
         done
         [ "$found" = no ] && printf '  reports: none\n'
         if [ -f "$ROOT/$dir/decision.md" ]; then
-            owner=$(lead_of "$ROOT/$dir/decision.md")
-            printf '  decision%s: %s, %s\n' "${owner:+ by $owner}" "$(verdict "$ROOT/$dir/decision.md")" "$(modified "$ROOT/$dir/decision.md")"
+            printf '  decision: %s, %s\n' "$(verdict "$ROOT/$dir/decision.md")" "$(modified "$ROOT/$dir/decision.md")"
         else
             printf '  decision: none\n'
         fi
@@ -487,7 +489,6 @@ role_status() {
 
 role_architect() {
     [ $# -eq 1 ] || refuse "usage: blt-crew architect ID"
-    LABEL=architect
     load "$1"
     case $STATUS in
         proposed) ;;

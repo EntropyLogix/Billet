@@ -1,4 +1,4 @@
-# Audit: {{ID}}, round {{ROUND}} ({{LABEL}})
+# Audit: {{ID}}, round {{ROUND}} ({{AUDITOR}})
 
 ## Verdict
 
@@ -6,7 +6,7 @@
 
 ## Findings
 
-### {{LABEL}}-1 (P?) Title
+### {{AUDITOR}}-1 (P?) Title
 
 - Where:
 - Problem:

@@ -5446,10 +5446,30 @@ fn grouped_and_flat_lists(s: &Seeded) {
 }
 
 #[cfg(unix)]
-fn crew(dir: &Path, args: &[&str]) -> Output {
+fn crew_script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/bin/crew")
+}
+
+#[cfg(unix)]
+fn crew_with(dir: &Path, args: &[&str], command_on_path: bool) -> Output {
+    static SHIM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/bin/crew"))
+    let system: Vec<String> = std::env::var("PATH")
+        .unwrap()
+        .split(':')
+        .filter(|entry| !Path::new(entry).join("blt-crew").exists())
+        .map(str::to_string)
+        .collect();
+    let mut path = format!("{}:{}", bin.display(), system.join(":"));
+    if command_on_path {
+        let shim = SHIM.get_or_init(|| {
+            let shim = dir_path("crewpath");
+            std::os::unix::fs::symlink(crew_script(), shim.join("blt-crew")).unwrap();
+            shim
+        });
+        path = format!("{}:{path}", shim.display());
+    }
+    Command::new(crew_script())
         .args(args)
         .current_dir(dir)
         .env("PATH", path)
@@ -5457,6 +5477,19 @@ fn crew(dir: &Path, args: &[&str]) -> Output {
         .stdin(Stdio::null())
         .output()
         .unwrap()
+}
+
+#[cfg(unix)]
+fn dir_path(name: &str) -> PathBuf {
+    let d = dir(name);
+    let p = d.0.clone();
+    std::mem::forget(d);
+    p
+}
+
+#[cfg(unix)]
+fn crew(dir: &Path, args: &[&str]) -> Output {
+    crew_with(dir, args, true)
 }
 
 #[cfg(unix)]
@@ -5491,8 +5524,16 @@ fn crew_refused(dir: &Path, args: &[&str], message: &str) {
     );
     assert!(
         !err.replace("blt-crew", "").contains("crew"),
-        "crew {args:?} names the script instead of the skill: {err:?}"
+        "crew {args:?} names the script instead of the command: {err:?}"
     );
+}
+
+#[cfg(unix)]
+fn set_verdict(path: &Path, verdict: &str) {
+    let text = fs::read_to_string(path).unwrap();
+    let (head, rest) = text.split_once("## Verdict\n").unwrap();
+    let rest = rest.split_once("\n## ").map(|(_, tail)| tail).unwrap();
+    fs::write(path, format!("{head}## Verdict\n\n{verdict}\n\n## {rest}")).unwrap();
 }
 
 #[cfg(unix)]
@@ -5527,7 +5568,6 @@ fn crew_review_loop() {
     let roles = [
         ("developer", "# Role: developer"),
         ("auditor", "# Role: auditor\n"),
-        ("cross-check", "# Role: auditor, cross-check"),
         ("lead", "# Role: lead auditor"),
         ("architect", "# Role: architect"),
     ];
@@ -5540,33 +5580,42 @@ fn crew_review_loop() {
             );
         }
         assert!(out.contains("# blt-crew: rules for every role"));
-        assert!(out.contains("/bin/crew flow` and `"), "{out}");
+        assert!(out.contains("`blt-crew flow` and `"), "{out}");
+        assert!(
+            out.contains("status ")
+                && out.contains("`\n  and end your last message with its `Next:` line"),
+            "every role ends with the next step: {out}"
+        );
         assert_eq!(
             out.contains("# Auditing rules"),
-            ["auditor", "cross-check", "lead"].contains(&role)
+            ["auditor", "lead"].contains(&role)
         );
     };
+    let lead_first = format!(
+        "Next: blt-crew audit {id} (the lead; extra auditors in parallel: blt-crew audit {id} --extra)\n"
+    );
 
-    crew_refused(&sub, &["dev", &id], "usage: blt-crew dev ID LABEL");
-    crew_refused(&sub, &["dev", &id, "bad label"], "invalid label");
+    crew_refused(&sub, &["dev", &id, "extra"], "usage: blt-crew dev ID\n");
+    crew_refused(&sub, &["dev"], "usage: blt-crew dev ID\n");
+    let audit_usage = "usage: blt-crew audit ID [--extra [N]]";
+    for args in [
+        vec!["audit", &id, "a1"],
+        vec!["audit", &id, "--bogus"],
+        vec!["audit", &id, "--extra", "1"],
+        vec!["audit", &id, "--extra", "02"],
+        vec!["audit", &id, "--extra", "x"],
+        vec!["audit", &id, "--extra", "2", "3"],
+    ] {
+        crew_refused(&sub, &args, audit_usage);
+    }
     crew_refused(
         &sub,
-        &["audit", &id, "a1"],
+        &["audit", &id, "--extra"],
         &format!(
-            "nothing to audit (an issue is audited while it is in review).\nNext: blt-crew dev {id} LABEL\n"
+            "nothing to audit (an issue is audited while it is in review).\nNext: blt-crew dev {id}\n"
         ),
     );
-    crew_refused(
-        &sub,
-        &["audit", &id, "--lead"],
-        "usage: blt-crew audit ID LABEL [--cross-check | --lead]",
-    );
-    crew_refused(
-        &sub,
-        &["audit", &id, "a1", "--bogus"],
-        "usage: blt-crew audit",
-    );
-    crew_refused(&sub, &["audit", &id, "a1", "--lead"], "is open");
+    crew_refused(&sub, &["audit", &id], "is open");
     crew_refused(&sub, &["status"], "usage: blt-crew status ID");
     let readme =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/README.md")).unwrap();
@@ -5586,7 +5635,12 @@ fn crew_review_loop() {
     crew_refused(&sub, &["flow", "x"], "usage: blt-crew flow");
     assert_eq!(
         crew_ok(&sub, &["status", &id]),
-        format!("Issue: {id} (open)\nNo review rounds yet.\n\nNext: blt-crew dev {id} LABEL\n")
+        format!("Issue: {id} (open)\nNo review rounds yet.\n\nNext: blt-crew dev {id}\n")
+    );
+    let direct = crew_with(&sub, &["status", &id], false);
+    assert!(
+        String::from_utf8_lossy(&direct.stdout).ends_with(&format!("/crew/bin/crew dev {id}\n")),
+        "without blt-crew on PATH the next step names the script: {direct:?}"
     );
     crew_refused(&sub, &["lead", &id], "unknown role");
     crew_refused(&sub, &["architect", &id], "already approved");
@@ -5622,7 +5676,7 @@ fn crew_review_loop() {
         .to_string();
     ok(&d, &["approve", &proposal]);
     ok(&d, &["approve", &part]);
-    let out = crew_ok(&sub, &["dev", &part, "dev3"]);
+    let out = crew_ok(&sub, &["dev", &part]);
     assert!(
         out.contains(&format!("{architecture} (architecture of {proposal})")),
         "{out}"
@@ -5630,13 +5684,31 @@ fn crew_review_loop() {
     assert!(out.contains("Architect: reviewed ("), "{out}");
     assert!(out.contains("contract ready: split)"), "{out}");
 
-    let out = crew_ok(&sub, &["dev", &id, "dev1"]);
+    let taken = add(&d, "Taken");
+    ok(&d, &["claim", &taken, "--by", "root"]);
+    let out = crew_ok(&sub, &["dev", &taken]);
+    assert!(
+        out.contains("Claimed by: root\n"),
+        "any session continues: {out}"
+    );
+    assert_eq!(show_value(&d, &taken)["assignee"], "root");
+    assert!(
+        crew_ok(&sub, &["status", &taken]).ends_with(&format!("\nNext: blt-crew dev {taken}\n"))
+    );
+
+    let out = crew_ok(&sub, &["dev", &id]);
     only_role(&out, "developer");
+    assert!(
+        out.contains(&format!("Claim: claimed {id} as dev\n")),
+        "{out}"
+    );
     assert!(out.contains("Mode:  new work"), "{out}");
     assert!(out.contains("Architect: not reviewed"), "{out}");
     assert!(out.contains(&format!("Write: {}/handoff.md (created)", round(1))));
-    assert_eq!(show_value(&d, &id)["assignee"], "dev1");
-    crew_refused(&sub, &["dev", &id, "dev2"], "claimed by dev1, not by dev2");
+    assert_eq!(show_value(&d, &id)["assignee"], "dev");
+    let again = crew_ok(&sub, &["dev", &id]);
+    assert!(again.contains("Claimed by: dev\n"), "{again}");
+    assert!(again.contains(&format!("Write: {}/handoff.md (existing)", round(1))));
 
     fs::write(d.join("code.txt"), "b\n").unwrap();
     let fingerprint = crew_ok(&sub, &["fingerprint"]);
@@ -5657,29 +5729,42 @@ fn crew_review_loop() {
     ok(&d, &["review", &id, "--summary", "round 01: done"]);
     crew_refused(
         &sub,
-        &["dev", &id, "dev1"],
-        &format!(
-            "code is frozen until the lead auditor returns it with blt rework.\nNext: blt-crew audit {id} LABEL\n"
-        ),
+        &["dev", &id],
+        &format!("code is frozen until the lead auditor returns it with blt rework.\n{lead_first}"),
     );
     crew_refused(
         &sub,
-        &["audit", &id, "a1", "--cross-check"],
-        "no decision.md yet",
+        &["audit", &id, "--extra", "2"],
+        &format!(
+            "round 01 has no report of auditor 2.\nStart a new auditor with: blt-crew audit {id} --extra\n"
+        ),
     );
-    crew_refused(&sub, &["audit", &id, "architect"], "reserved");
 
-    let out = crew_ok(&sub, &["audit", &id, "a1"]);
+    let out = crew_ok(&sub, &["audit", &id, "--extra"]);
     only_role(&out, "auditor");
-    assert!(out.contains("Code:  matches the handoff"), "{out}");
-    assert!(out.contains(&format!("Write: {}/audit-a1.md (created)", round(1))));
+    assert!(out.contains("Role:  auditor 2\n"), "{out}");
     assert!(
-        crew_ok(&sub, &["audit", &id, "a1"])
-            .contains("audit-a1.md (existing, verdict: in progress)")
+        out.contains(&format!("Continue: blt-crew audit {id} --extra 2\n")),
+        "{out}"
+    );
+    assert!(out.contains("Code:  matches the handoff"), "{out}");
+    assert!(out.contains("Number them `2-1`, `2-2`"), "{out}");
+    assert!(out.contains(&format!("Write: {}/audit-2.md (created)", round(1))));
+    let a2 = d.join(format!("{}/audit-2.md", round(1)));
+    let report = fs::read_to_string(&a2).unwrap();
+    assert!(
+        report.starts_with(&format!("# Audit: {id}, round 01 (2)\n"))
+            && report.contains("### 2-1 (P?)"),
+        "{report}"
+    );
+    assert!(
+        crew_ok(&sub, &["audit", &id, "--extra", "2"])
+            .contains("audit-2.md (existing, verdict: in progress)")
     );
 
     fs::write(d.join("new.txt"), "x\n").unwrap();
-    let changed = crew_ok(&sub, &["audit", &id, "a2"]);
+    let changed = crew_ok(&sub, &["audit", &id, "--extra"]);
+    assert!(changed.contains("Role:  auditor 3\n"), "{changed}");
     assert!(
         changed.contains("WARNING: CHANGED since the handoff"),
         "{changed}"
@@ -5691,64 +5776,60 @@ fn crew_review_loop() {
         status.contains(&format!("Round 01: {}\n", round(1))),
         "{status}"
     );
-    assert!(status.contains("  report a1: in progress, "), "{status}");
-    assert!(status.contains("  report a2: in progress, "), "{status}");
+    assert!(status.contains("  report 2: in progress, "), "{status}");
+    assert!(status.contains("  report 3: in progress, "), "{status}");
     assert!(status.contains("  decision: none\n"), "{status}");
     assert!(
         status.ends_with(&format!(
-            "\nNext: blt-crew audit {id} LABEL --lead (reports: a1, a2)\n"
+            "\nNext: blt-crew audit {id} (the lead; reports: 2, 3)\n"
         )),
         "{status}"
     );
     assert!(!status.contains("handoff: missing"), "{status}");
-    let a1 = d.join(format!("{}/audit-a1.md", round(1)));
-    let text = fs::read_to_string(&a1).unwrap();
-    fs::write(
-        &a1,
-        text.replace("## Verdict\n", "## Verdict\n\nchanges needed\n"),
-    )
-    .unwrap();
-    assert!(crew_ok(&sub, &["status", &id]).contains("  report a1: changes needed, "));
+    set_verdict(&a2, "changes needed");
+    assert!(crew_ok(&sub, &["status", &id]).contains("  report 2: changes needed, "));
     assert!(
-        crew_ok(&sub, &["audit", &id, "a1"])
-            .contains("audit-a1.md (existing, verdict: changes needed)")
+        crew_ok(&sub, &["audit", &id, "--extra", "2"])
+            .contains("audit-2.md (existing, verdict: changes needed)")
     );
 
-    let out = crew_ok(&sub, &["audit", &id, "a1", "--lead"]);
+    let out = crew_ok(&sub, &["audit", &id]);
     only_role(&out, "lead");
     assert!(out.contains("Code:  matches the handoff"), "{out}");
     assert!(
-        out.contains("After your own audit, run `")
-            && out.contains(&format!("/crew/bin/crew status {id}`.\n")),
+        out.contains(&format!(
+            "After your own audit, run `blt-crew status {id}`.\n"
+        )),
         "the lead reads auditor progress from status: {out}"
     );
     assert!(out.contains("use them without asking"), "{out}");
-    assert!(out.contains("ask the person once"), "{out}");
-    assert!(!out.contains("whether every auditor has"), "{out}");
     assert!(
-        out.contains(&format!(
-            "Write: {}/audit-a1.md (existing, verdict: changes needed)",
-            round(1)
-        )),
-        "the lead reuses its own report: {out}"
+        out.contains("ask the person once, naming their numbers"),
+        "{out}"
     );
-    assert!(out.contains(&format!("{}/audit-a2.md (auditor report)", round(1))));
-    assert!(!out.contains("audit-a1.md (auditor report)"), "{out}");
+    assert!(out.contains("Number them `lead-1`, `lead-2`"), "{out}");
+    assert!(
+        out.contains(&format!("Write: {}/audit-lead.md (created)", round(1))),
+        "{out}"
+    );
+    assert!(out.contains(&format!("{}/audit-2.md (auditor report)", round(1))));
+    assert!(out.contains(&format!("{}/audit-3.md (auditor report)", round(1))));
+    assert!(!out.contains("audit-lead.md (auditor report)"), "{out}");
     assert!(out.contains(&format!("{}/decision.md (created)", round(1))));
+    let decision = d.join(format!("{}/decision.md", round(1)));
     assert!(
-        fs::read_to_string(d.join(format!("{}/decision.md", round(1))))
+        fs::read_to_string(&decision)
             .unwrap()
-            .starts_with(&format!("# Decision: {id}, round 01 (a1)\n"))
+            .starts_with(&format!("# Decision: {id}, round 01\n"))
     );
-    crew_refused(
-        &sub,
-        &["audit", &id, "a2", "--lead"],
-        &format!("round 01 is led by a1: run blt-crew audit {id} a1 --lead"),
-    );
-    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
-        "\nNext: the lead runs blt rework {id} --reason TEXT, or a person closes {id}\n"
+    assert!(out.contains(&format!(
+        "blt rework {id} --reason \"round 01: see {}/decision.md\"",
+        round(1)
     )));
-    let again = crew_ok(&sub, &["audit", &id, "a1", "--lead"]);
+    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
+        "\nNext: blt-crew audit {id} (the lead continues the round)\n"
+    )));
+    let again = crew_ok(&sub, &["audit", &id]);
     assert!(
         again.contains(&format!(
             "{}/decision.md (existing, verdict: in progress)",
@@ -5756,43 +5837,90 @@ fn crew_review_loop() {
         )),
         "{again}"
     );
-    assert!(out.contains(&format!(
-        "blt rework {id} --reason \"round 01: see {}/decision.md\"",
-        round(1)
+    set_verdict(&decision, "accepted");
+    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
+        "\nNext: a person closes it: blt close {id} --reason TEXT\n"
     )));
-    let out = crew_ok(&sub, &["audit", &id, "a3", "--cross-check"]);
-    only_role(&out, "cross-check");
-    assert!(out.contains(&format!("{}/decision.md", round(1))));
+    set_verdict(&decision, "changes needed");
+    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
+        "\nNext: blt-crew audit {id} (the lead returns it with blt rework)\n"
+    )));
 
     ok(&d, &["rework", &id, "--reason", "round 01: see decision"]);
-    let out = crew_ok(&sub, &["dev", &id, "dev1"]);
+    let out = crew_ok(&sub, &["dev", &id]);
     assert!(out.contains("Mode:  fixes after round-01"), "{out}");
     assert!(out.contains(&format!("Read:  {}/decision.md", round(1))));
     assert!(out.contains(&format!("Write: {}/handoff.md (created)", round(2))));
     assert!(out.contains("round 02: <one line>"));
-    assert!(
-        crew_ok(&sub, &["status", &id]).ends_with(&format!("\nNext: blt-crew dev {id} dev1\n"))
-    );
+    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!("\nNext: blt-crew dev {id}\n")));
     ok(&d, &["review", &id, "--summary", "round 02: fixed"]);
     let status = crew_ok(&sub, &["status", &id]);
-    assert!(
-        status.contains("  decision by a1: in progress, "),
-        "{status}"
-    );
-    assert!(!status.contains("report lead"), "{status}");
+    assert!(status.contains("  report lead: in progress, "), "{status}");
+    assert!(status.contains("  decision: changes needed, "), "{status}");
     assert!(
         status.contains(&format!("Round 02: {}\n  handoff: 20", round(2)))
             && status.ends_with(&format!(
-                "\n  reports: none\n  decision: none\n\nNext: blt-crew audit {id} LABEL\n"
+                "\n  reports: none\n  decision: none\n\n{lead_first}"
             )),
         "{status}"
     );
-    let out = crew_ok(&sub, &["audit", &id, "a1"]);
+    let out = crew_ok(&sub, &["audit", &id, "--extra"]);
+    assert!(
+        out.contains("Role:  auditor 2\n"),
+        "numbering restarts each round: {out}"
+    );
     assert!(out.contains(&format!("{}/decision.md (previous decision)", round(1))));
     assert!(
         out.contains("WARNING: the handoff has no fingerprint"),
         "{out}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_shows_people_only_the_usage_forms() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let usage = String::from_utf8(Command::new(crew_script()).output().unwrap().stdout).unwrap();
+    let forms: Vec<String> = usage
+        .lines()
+        .filter_map(|line| line.strip_prefix("  blt-crew "))
+        .map(|line| line.split("  ").next().unwrap().trim().to_string())
+        .collect();
+    assert!(forms.len() > 1, "{usage}");
+    let spellings: Vec<String> = forms
+        .iter()
+        .flat_map(|form| match form.strip_suffix(" [N]") {
+            Some(short) => vec![short.to_string(), format!("{short} N")],
+            None => vec![form.clone()],
+        })
+        .collect();
+    let skill = fs::read_to_string(root.join("crew/SKILL.md")).unwrap();
+    let hint = skill
+        .lines()
+        .find_map(|line| line.strip_prefix("argument-hint: "))
+        .unwrap()
+        .trim_matches('"');
+    let person_forms: Vec<&str> = forms
+        .iter()
+        .map(String::as_str)
+        .filter(|form| *form != "fingerprint")
+        .collect();
+    assert_eq!(hint.split(" | ").collect::<Vec<_>>(), person_forms);
+    for doc in ["crew/README.md", "crew/SKILL.md", "README.md"] {
+        let text = fs::read_to_string(root.join(doc)).unwrap();
+        for code in text.split('`').skip(1).step_by(2) {
+            let Some(command) = ["/blt-crew ", "$blt-crew ", "blt-crew "]
+                .iter()
+                .find_map(|prefix| code.strip_prefix(prefix))
+            else {
+                continue;
+            };
+            assert!(
+                spellings.iter().any(|spelling| spelling == command),
+                "{doc} shows `{code}`, which is not a usage form: {forms:?}"
+            );
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -5970,6 +6098,7 @@ fn crew_install_and_uninstall() {
     };
     let claude = home.join(".claude/skills/blt-crew");
     let codex = home.join(".agents/skills/blt-crew");
+    let link = home.join(".local/bin/blt-crew");
 
     fs::create_dir_all(&codex).unwrap();
     fs::write(codex.join("notes.md"), "mine\n").unwrap();
@@ -5982,6 +6111,7 @@ fn crew_install_and_uninstall() {
     std::os::unix::fs::symlink(&source, &codex).unwrap();
     let o = install(&[], None);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(fs::read_link(&link).unwrap(), claude.join("bin/crew"));
     for skill in [&claude, &codex] {
         assert!(
             !fs::symlink_metadata(skill)
@@ -5997,7 +6127,6 @@ fn crew_install_and_uninstall() {
             "roles/auditing.md",
             "roles/dev.md",
             "roles/audit.md",
-            "roles/cross-check.md",
             "roles/lead.md",
             "roles/architect.md",
             "templates/architecture.md",
@@ -6016,7 +6145,7 @@ fn crew_install_and_uninstall() {
             fs::read_to_string(source.join("SKILL.md")).unwrap()
         );
         let usage = Command::new(skill.join("bin/crew")).output().unwrap();
-        assert!(String::from_utf8_lossy(&usage.stdout).contains("crew dev ID LABEL"));
+        assert!(String::from_utf8_lossy(&usage.stdout).contains("blt-crew dev ID "));
     }
     assert!(
         source.join("SKILL.md").is_file(),
@@ -6028,18 +6157,82 @@ fn crew_install_and_uninstall() {
     let skill = fs::read_to_string(custom.join("skills/blt-crew/SKILL.md")).unwrap();
     let crew_path = format!("{}/skills/blt-crew/bin/crew", custom.display());
     assert!(
-        skill.contains(&format!("allowed-tools: Bash({crew_path}:*)")),
+        skill.contains(&format!(
+            "allowed-tools: Bash(blt-crew:*), Bash({crew_path}:*)"
+        )),
         "{skill}"
     );
-    assert!(
-        skill.contains(&format!("!`{crew_path} $ARGUMENTS")),
-        "{skill}"
-    );
+    assert!(skill.contains(&format!("`{crew_path}`")), "{skill}");
     assert!(!skill.contains("~/.claude/skills"), "{skill}");
+    assert_eq!(
+        fs::read_link(&link).unwrap(),
+        Path::new(&crew_path),
+        "the command follows the last install"
+    );
 
+    let o = install(&["--uninstall", "--claude"], Some(&custom));
+    assert!(o.status.success());
+    assert_eq!(fs::read_link(&link).unwrap(), codex.join("bin/crew"));
     let o = install(&["--uninstall"], None);
     assert!(o.status.success());
+    assert!(String::from_utf8_lossy(&o.stdout).contains("removed the blt-crew command"));
     assert!(!claude.exists() && !codex.exists());
+    assert!(
+        fs::symlink_metadata(&link).is_err(),
+        "the command is removed"
+    );
+    assert!(
+        !String::from_utf8_lossy(&install(&["--uninstall"], None).stdout).contains("command"),
+        "nothing to remove is not reported"
+    );
+
+    let other = dir("crewbin");
+    let o = install(&["--codex", &format!("--bin={}", other.display())], None);
+    assert!(o.status.success());
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains(&format!("add {} to PATH", other.display())),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_link(other.join("blt-crew")).unwrap(),
+        codex.join("bin/crew")
+    );
+    let run = Command::new(other.join("blt-crew"))
+        .arg("flow")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success() && String::from_utf8_lossy(&run.stdout).contains("| Step |"),
+        "the linked command finds its skill: {run:?}"
+    );
+    assert!(
+        install(
+            &["--uninstall", &format!("--bin={}", other.display())],
+            None
+        )
+        .status
+        .success()
+    );
+
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/true", &link).unwrap();
+    assert!(install(&["--uninstall"], None).status.success());
+    assert_eq!(
+        fs::read_link(&link).unwrap(),
+        Path::new("/usr/bin/true"),
+        "uninstall keeps a link it does not own"
+    );
+    let refused = install(&[], None);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("is not a blt-crew link"));
+    fs::remove_file(&link).unwrap();
+    fs::write(&link, "mine\n").unwrap();
+    let refused = install(&[], None);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("is not a blt-crew link"));
+    assert!(!claude.exists(), "a refused install changes nothing");
+    assert_eq!(fs::read_to_string(&link).unwrap(), "mine\n");
     assert_eq!(install(&["--bogus"], None).status.code(), Some(1));
 }
 

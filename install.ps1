@@ -7,7 +7,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $releases = if ($env:BLT_RELEASES_URL) { $env:BLT_RELEASES_URL.TrimEnd('/') } else { 'https://github.com/EntropyLogix/Billet/releases' }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('blt-install-' + [guid]::NewGuid().ToString('N'))
-$created = $false
 
 try {
     New-Item -ItemType Directory -Path $work | Out-Null
@@ -65,7 +64,6 @@ try {
     $temp = Join-Path $Dir ('.blt-' + [guid]::NewGuid().ToString('N') + '.exe')
     Copy-Item $binary.FullName $temp
     Move-Item -Force $temp $destination
-    $created = $true
 
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $parts = @($userPath -split ';' | Where-Object { $_ })
@@ -74,12 +72,6 @@ try {
     }
     $env:Path = "$Dir;$env:Path"
     Write-Output "installed blt $Version to $destination"
-} catch {
-    if ($created) {
-        # The final move is the only mutation; leave a valid previous install intact on errors.
-        throw
-    }
-    throw
 } finally {
     if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 }

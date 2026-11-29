@@ -23,16 +23,16 @@ fn urandom(buf: &mut [u8]) -> Result<(), String> {
             flags: u32,
         ) -> i32;
     }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
     if buf.len() > u32::MAX as usize {
         return Err("random buffer is too large".to_string());
     }
-    // BCRYPT_USE_SYSTEM_PREFERRED_RNG
     let status = unsafe {
         BCryptGenRandom(
             std::ptr::null_mut(),
             buf.as_mut_ptr(),
             buf.len() as u32,
-            0x0000_0002,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
         )
     };
     if status == 0 {

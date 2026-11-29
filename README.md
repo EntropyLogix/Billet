@@ -105,9 +105,10 @@ review, for example as a duplicate or as obsolete.
 `blt add` creates a proposal (`--approved` starts at `open`). Discussion and
 analysis are folded into its description as the contract changes, and long
 material belongs in its issue documents. Agents add without `--approved` and
-do not treat a proposal as work. Approving, revising, returning for rework,
-and closing issues are human decisions unless a person explicitly instructs
-an agent for that issue.
+do not treat a proposal as work. A subtask follows its parent's approval
+(see [Subtasks and dependencies](#subtasks-and-dependencies)). Approving,
+revising, returning for rework, and closing issues are human decisions unless
+a person explicitly instructs an agent for that issue.
 
 ## Issue numbers
 
@@ -315,13 +316,22 @@ is active, and returns after all subtasks close. A closed blocker stays in
 `depends_on` and stops blocking until it is reopened. `blt show ID` reports the
 same decision on its `Ready:` line.
 
+A subtask divides its parent's contract, so it follows the parent's
+approval. Under an approved parent (`open`, `claimed`, or `review`) it starts
+`open`, with `approved via <parent>` in its history, so splitting approved
+work does not wait for another approval. Under a `proposed` parent it starts
+`proposed`, and `blt approve` of the parent approves it too. `blt revise` of a
+parent returns its `open` descendants to `proposed` as well, and refuses while
+any descendant is `claimed` or in `review`. New scope is never a subtask: add
+it as a separate proposal without `--parent`.
+
 For a work breakdown, create the subtasks under the parent and express order
 inside that tree when one part must precede another:
 
 ```sh
 parent=$(blt add "Implement renderer" --approved)
-first=$(blt add "Prepare data" --parent "$parent" --approved)
-second=$(blt add "Render data" --parent "$parent" --approved)
+first=$(blt add "Prepare data" --parent "$parent")
+second=$(blt add "Render data" --parent "$parent")
 blt dep add "$second" "$first"
 ```
 

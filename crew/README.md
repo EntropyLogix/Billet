@@ -49,6 +49,15 @@ also sees whether each role reviewed the issue, and asks the person whether
 to hand the work over first when it is large and unanalysed or changes
 what the user sees without a design.
 
+The designer, architect, developer, and lead share one splitting guideline
+(`roles/splitting.md`): splitting is good practice where a part has its own
+acceptance criteria and can be reviewed and integrated on its own, not an
+obligation. The developer considers it before writing code and proposes a
+split to the person; the lead may propose one instead of another fix round
+and checks that subtasks stay within the parent's contract. Subtasks follow
+their parent's approval, so splitting approved work does not wait for
+another approval.
+
 A round is one `blt review`; its number is the count of review submissions
 in the issue's history. Documents live in
 `.blt/docs/KEY/review/round-NN/`. While an issue is in `review` its code is

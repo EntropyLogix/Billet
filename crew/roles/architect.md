@@ -22,10 +22,11 @@ issue.
    with acceptance criteria a developer can prove (behavior, tests,
    checks) and an auditor can verify. Refer to the architecture document
    for details instead of repeating them.
-5. **Split when it helps.** If the work has clearly separable parts, create
+5. **Split when it helps.** If the splitting guideline below fits, create
    subtasks with `blt add TITLE --parent {{ID}} --body TEXT`, each with its
    own contract (it may refer to this architecture document). Record work
-   that must happen first with `blt dep add`. Subtasks start as proposals.
+   that must happen first with `blt dep add`. Subtasks start as proposals
+   and are approved together with {{ID}}.
    A subtask needs its own architecture document only for details of its
    part. Such a document adds details and never changes a decision of an
    ancestor: a decision is written in one place, and when it changes you

@@ -1416,9 +1416,19 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
     let billet = lock.billet.clone();
     let names = names(&billet)?;
     let parent = match opt(&p, "parent") {
-        Some(raw) => Some(load(&billet, &names, raw)?.issue.id),
+        Some(raw) => Some(load(&billet, &names, raw)?.issue),
         None => None,
     };
+    let inherited = parent
+        .as_ref()
+        .filter(|parent| {
+            matches!(
+                parent.status,
+                Status::Open | Status::Claimed | Status::Review
+            )
+        })
+        .map(|parent| names.name(&parent.id));
+    let parent = parent.map(|parent| parent.id);
     let mut depends_on = Vec::new();
     for raw in p.opts.get("dep").into_iter().flatten() {
         let id = load(&billet, &names, raw)?.issue.id;
@@ -1436,12 +1446,16 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         }
     };
     let now = clock::now_iso();
-    let approved = flag(&p, "approved");
+    let history = if flag(&p, "approved") {
+        Some(hist_entry("approved"))
+    } else {
+        inherited.map(|parent| hist_entry(&format!("approved via {parent}")))
+    };
     let new = Issue {
         id: id.clone(),
         number,
         title: title.clone(),
-        status: if approved {
+        status: if history.is_some() {
             Status::Open
         } else {
             Status::Proposed
@@ -1457,11 +1471,7 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         release: None,
         claim_id: None,
         body,
-        history: if approved {
-            hist_entry("approved")
-        } else {
-            String::new()
-        },
+        history: history.unwrap_or_default(),
         notes: String::new(),
         closing_summary: None,
     };
@@ -2368,11 +2378,28 @@ fn cmd_approve(args: &[String], cwd: &Path) -> R<String> {
     let names = names(&lock.billet)?;
     let l = load(&lock.billet, &names, &p.pos[0])?;
     let mut i = l.issue.clone();
-    i.status = domain::transition(&i, &names.name(&i.id), Action::Approve).map_err(fail)?;
+    let shown = names.name(&i.id);
+    i.status = domain::transition(&i, &shown, Action::Approve).map_err(fail)?;
+    let proposed: Vec<String> = subtree(&lock.billet, &names, &i.id, "approve")?
+        .into_iter()
+        .filter(|(_, status)| *status == Status::Proposed)
+        .map(|(id, _)| id)
+        .collect();
+    let mut approved = vec![shown.clone()];
+    approved.extend(cascade(
+        &lock.billet,
+        &names,
+        &proposed,
+        Action::Approve,
+        &format!("approved via {shown}"),
+    )?);
     i.updated_at = Some(clock::now_iso());
     hist_push(&mut i, hist_entry("approved"));
     store::write_issue(&l, &i).map_err(fail)?;
-    Ok(format!("approved {}\n", names.name(&i.id)))
+    Ok(approved
+        .iter()
+        .map(|name| format!("approved {name}\n"))
+        .collect())
 }
 
 fn cmd_revise(args: &[String], cwd: &Path) -> R<String> {
@@ -2383,11 +2410,99 @@ fn cmd_revise(args: &[String], cwd: &Path) -> R<String> {
     let names = names(&lock.billet)?;
     let l = load(&lock.billet, &names, &p.pos[0])?;
     let mut i = l.issue.clone();
-    i.status = domain::transition(&i, &names.name(&i.id), Action::Revise).map_err(fail)?;
+    let shown = names.name(&i.id);
+    i.status = domain::transition(&i, &shown, Action::Revise).map_err(fail)?;
+    let descendants = subtree(&lock.billet, &names, &i.id, "revise")?;
+    let started: Vec<&(String, Status)> = descendants
+        .iter()
+        .filter(|(_, status)| matches!(status, Status::Claimed | Status::Review))
+        .collect();
+    if !started.is_empty() {
+        let listed = started
+            .iter()
+            .map(|(id, status)| format!("{} ({})", names.name(id), status.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut hints = Vec::new();
+        if started.iter().any(|(_, status)| *status == Status::Claimed) {
+            hints.push("unclaim or close the claimed ones");
+        }
+        if started.iter().any(|(_, status)| *status == Status::Review) {
+            hints.push("close the ones in review, or rework and then unclaim them");
+        }
+        return Err(fail(format!(
+            "issue {shown} has subtasks in progress: {listed}; first {}",
+            hints.join("; ")
+        )));
+    }
+    let open: Vec<String> = descendants
+        .into_iter()
+        .filter(|(_, status)| *status == Status::Open)
+        .map(|(id, _)| id)
+        .collect();
+    let mut revised = vec![shown.clone()];
+    revised.extend(cascade(
+        &lock.billet,
+        &names,
+        &open,
+        Action::Revise,
+        &history_text(&format!("revised via {shown}:"), reason),
+    )?);
     i.updated_at = Some(clock::now_iso());
     hist_push(&mut i, hist_entry(&history_text("revised:", reason)));
     store::write_issue(&l, &i).map_err(fail)?;
-    Ok(format!("returned {} to proposed\n", names.name(&i.id)))
+    Ok(revised
+        .iter()
+        .map(|name| format!("returned {name} to proposed\n"))
+        .collect())
+}
+
+fn subtree(billet: &Path, names: &Names, id: &str, verb: &str) -> R<Vec<(String, Status)>> {
+    let snap = check::scan(billet);
+    let unresolved = snap.unresolved_descendants(id);
+    if !unresolved.is_empty() {
+        let files = unresolved
+            .into_iter()
+            .map(|path| domain::Unresolved::Subtask { path }.text(names))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(fail(format!(
+            "issue {} cannot {verb}: unresolved {files} (run `blt check`)",
+            names.name(id)
+        )));
+    }
+    let mut descendants = snap.descendants(id);
+    descendants.sort_by_key(|(id, _)| {
+        id.split('.')
+            .skip(1)
+            .map(|n| n.parse::<u64>().unwrap_or(u64::MAX))
+            .collect::<Vec<_>>()
+    });
+    Ok(descendants)
+}
+
+fn cascade(
+    billet: &Path,
+    names: &Names,
+    ids: &[String],
+    action: Action,
+    entry: &str,
+) -> R<Vec<String>> {
+    let now = clock::now_iso();
+    let mut changed = Vec::new();
+    for id in ids {
+        let shown = names.name(id);
+        let loaded = store::find(billet, id)
+            .map_err(fail)?
+            .ok_or_else(|| fail(format!("issue {shown} not found")))?;
+        let mut issue = loaded.issue.clone();
+        issue.status = domain::transition(&issue, &shown, action).map_err(fail)?;
+        issue.updated_at = Some(now.clone());
+        hist_push(&mut issue, hist_entry(entry));
+        store::write_issue(&loaded, &issue).map_err(fail)?;
+        changed.push(shown);
+    }
+    Ok(changed)
 }
 
 fn cmd_unclaim(args: &[String], cwd: &Path) -> R<String> {

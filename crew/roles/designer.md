@@ -27,10 +27,11 @@ and you never approve an issue.
    Refer to the design document for details instead of repeating them.
    Keep every decision in one place: if an architecture document already
    exists, do not restate or change its decisions.
-5. **Split when it helps.** If the work has clearly separable parts, create
+5. **Split when it helps.** If the splitting guideline below fits, create
    subtasks with `blt add TITLE --parent {{ID}} --body TEXT`, each with its
-   own contract. Subtasks start as proposals. A subtask's design document
-   adds details and never changes a decision of an ancestor.
+   own contract. Subtasks start as proposals and are approved together
+   with {{ID}}. A subtask's design document adds details and never changes
+   a decision of an ancestor.
 6. **Finish.** Run
    `blt note {{ID}} --by designer "design ready: <one line>"`, then tell the
    person whether the architect should look at the issue next, or which

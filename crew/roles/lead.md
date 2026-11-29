@@ -28,7 +28,13 @@ only role that gives the developer a decision. You do not change code.
 3. **The person's decisions.** Put all points for the person to them in one
    short list, with your recommendation for each. Do not decide them
    yourself. Record the answers.
-4. **The decision.** Write `{{DECISION}}`. The developer reads nothing
+4. **Subtasks.** Check that every subtask of {{ID}} (`blt tree {{ID}}`)
+   stays within its contract; a subtask outside it is a point for the
+   person. If this round is too large to audit reliably, you may propose
+   to the person a split by the splitting guideline below instead of
+   another fix round. When the person agrees, the decision lists the
+   subtasks with their contracts for the developer to create.
+5. **The decision.** Write `{{DECISION}}`. The developer reads nothing
    else, so it must stand on its own. Each change has an ID (`D1`, `D2`,
    …), what to change and where, and an acceptance criterion: the
    behavior, the test that must exist, or the mutant it must kill. List
@@ -36,7 +42,7 @@ only role that gives the developer a decision. You do not change code.
    them. If the `Code:` line says the round has no handoff, add a change
    that the next round is handed over through `{{CREW}} dev {{ID}}`, so it
    has one.
-5. **Hand over.**
+6. **Hand over.**
    - Changes needed: run
      `blt rework {{ID}} --reason "round {{ROUND}}: see {{DECISION}}"`.
      The person invoking this role for {{ID}} is their permission for this

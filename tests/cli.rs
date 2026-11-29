@@ -434,6 +434,230 @@ fn child_numbering_and_tree() {
     assert!(e.contains("not found"), "{e}");
 }
 
+fn issue_in(d: &Path, parent: Option<&str>, status: &str) -> String {
+    let mut args = vec!["add", status];
+    if let Some(parent) = parent {
+        args.extend(["--parent", parent]);
+    }
+    if status != "proposed" {
+        args.push("--approved");
+    }
+    let id = ok(d, &args).trim().to_string();
+    if status == "proposed" && show_value(d, &id)["status"] == "open" {
+        ok(d, &["revise", &id, "--reason", "rework"]);
+    }
+    if matches!(status, "claimed" | "review") {
+        ok(d, &["claim", &id, "--by", "bot"]);
+    }
+    if status == "review" {
+        ok(d, &["review", &id]);
+    }
+    if status == "closed" {
+        ok(d, &["close", &id, "--reason", "done"]);
+    }
+    id
+}
+
+fn in_tree_order(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort_by_key(|id| {
+        id.split('.')
+            .skip(1)
+            .map(|n| n.parse::<u64>().unwrap())
+            .collect::<Vec<_>>()
+    });
+    ids
+}
+
+fn cascade_case(
+    d: &Path,
+    argv: &[&str],
+    descendants: &[String],
+    from: &str,
+    to: &str,
+    entry: &str,
+    stdout: &str,
+) {
+    let before: Vec<Value> = descendants.iter().map(|id| show_value(d, id)).collect();
+    let changed = in_tree_order(
+        descendants
+            .iter()
+            .zip(&before)
+            .filter(|(_, v)| v["status"] == from)
+            .map(|(id, _)| id.clone())
+            .collect(),
+    );
+    let mut expected = format!("{stdout}\n");
+    for id in &changed {
+        expected.push_str(&stdout.replacen(argv[1], id, 1));
+        expected.push('\n');
+    }
+    assert_eq!(ok(d, argv), expected, "{argv:?}");
+    for (id, old) in descendants.iter().zip(before) {
+        let mut want = old.clone();
+        if changed.contains(id) {
+            want["status"] = json!(to);
+            let history = old["history"].as_str().unwrap();
+            let sep = if history.is_empty() { "" } else { "\n" };
+            want["history"] = json!(format!("{history}{sep}- <stamp> {entry}"));
+        }
+        let mut got = show_value(d, id);
+        let stamped = without_stamps(got["history"].as_str().unwrap());
+        got["history"] = json!(stamped);
+        want["history"] = json!(without_stamps(want["history"].as_str().unwrap()));
+        for v in [&mut got, &mut want] {
+            v["updated_at"] = Value::Null;
+            v["readiness"] = Value::Null;
+        }
+        assert_eq!(got, want, "{argv:?} {id}");
+    }
+}
+
+#[test]
+fn subtasks_inherit_their_parents_approval() {
+    let d = dir("inherit");
+    ok(&d, &["init", "--no-hooks"]);
+    for status in every_status() {
+        let name = status.as_str();
+        let parent = issue_in(&d, None, name);
+        let approved = matches!(name, "open" | "claimed" | "review");
+        for (explicit, want_status, want_history) in [
+            (
+                false,
+                if approved { "open" } else { "proposed" },
+                if approved {
+                    format!("- <stamp> approved via {parent}")
+                } else {
+                    String::new()
+                },
+            ),
+            (true, "open", "- <stamp> approved".to_string()),
+        ] {
+            let sub = child(&d, &parent, "part", explicit);
+            let v = show_value(&d, &sub);
+            assert_eq!(
+                v["status"], want_status,
+                "{name} parent, --approved {explicit}"
+            );
+            assert_eq!(
+                without_stamps(v["history"].as_str().unwrap()),
+                want_history,
+                "{name} parent, --approved {explicit}"
+            );
+        }
+    }
+
+    let p = issue_in(&d, None, "proposed");
+    let mut subtree: Vec<String> = Vec::new();
+    for (parent, status) in [
+        (None, "proposed"),
+        (Some(0), "proposed"),
+        (Some(0), "closed"),
+        (None, "open"),
+        (Some(3), "proposed"),
+        (Some(3), "open"),
+        (Some(3), "claimed"),
+        (None, "review"),
+        (None, "closed"),
+    ] {
+        let under = parent.map_or(p.clone(), |i: usize| subtree[i].clone());
+        subtree.push(issue_in(&d, Some(&under), status));
+    }
+    cascade_case(
+        &d,
+        &["approve", &p],
+        &subtree,
+        "proposed",
+        "open",
+        &format!("approved via {p}"),
+        &format!("approved {p}"),
+    );
+    assert_eq!(show_value(&d, &p)["status"], "open");
+
+    let registry = tree_bytes(&d.join(".blt"));
+    let e = bad(&d, &["revise", &p, "--reason", "changed scope"]);
+    assert_eq!(
+        e,
+        format!(
+            "blt: issue {p} has subtasks in progress: {} (claimed), {} (review); first unclaim or close the claimed ones; close the ones in review, or rework and then unclaim them\n",
+            subtree[6], subtree[7]
+        )
+    );
+    assert_eq!(
+        tree_bytes(&d.join(".blt")),
+        registry,
+        "a refused revise changes nothing"
+    );
+    ok(&d, &["unclaim", &subtree[6]]);
+    let e = bad(&d, &["revise", &p, "--reason", "changed scope"]);
+    assert_eq!(
+        e,
+        format!(
+            "blt: issue {p} has subtasks in progress: {} (review); first close the ones in review, or rework and then unclaim them\n",
+            subtree[7]
+        )
+    );
+    ok(&d, &["rework", &subtree[7], "--reason", "scope changes"]);
+    let e = bad(&d, &["revise", &p, "--reason", "changed scope"]);
+    assert_eq!(
+        e,
+        format!(
+            "blt: issue {p} has subtasks in progress: {} (claimed); first unclaim or close the claimed ones\n",
+            subtree[7]
+        )
+    );
+    ok(&d, &["unclaim", &subtree[7]]);
+    cascade_case(
+        &d,
+        &["revise", &p, "--reason", "changed scope"],
+        &subtree,
+        "open",
+        "proposed",
+        &format!("revised via {p}: changed scope"),
+        &format!("returned {p} to proposed"),
+    );
+    assert_eq!(show_value(&d, &p)["status"], "proposed");
+
+    let wide = issue_in(&d, None, "proposed");
+    for n in 1..=11 {
+        child(&d, &wide, &format!("part {n}"), false);
+    }
+    let lines = |verb: &str, tail: &str| -> String {
+        std::iter::once(wide.clone())
+            .chain((1..=11).map(|n| format!("{wide}.{n}")))
+            .map(|id| format!("{verb} {id}{tail}\n"))
+            .collect()
+    };
+    assert_eq!(
+        ok(&d, &["approve", &wide]),
+        lines("approved", ""),
+        "subtasks in tree order, not text order"
+    );
+    assert_eq!(
+        ok(&d, &["revise", &wide, "--reason", "r"]),
+        lines("returned", " to proposed"),
+        "subtasks in tree order, not text order"
+    );
+
+    for (status, argv) in [("proposed", "approve"), ("open", "revise")] {
+        let q = issue_in(&d, None, status);
+        let file = format!(".blt/open/{}.9.md", key_of(&d, &q));
+        fs::write(d.join(&file), "garbage\n").unwrap();
+        let registry = tree_bytes(&d.join(".blt"));
+        let e = bad(
+            &d,
+            &[argv, &q, "--reason", "r"][..if argv == "approve" { 2 } else { 4 }],
+        );
+        assert_eq!(
+            e,
+            format!(
+                "blt: issue {q} cannot {argv}: unresolved subtask {file} (unusable) (run `blt check`)\n"
+            )
+        );
+        assert_eq!(tree_bytes(&d.join(".blt")), registry, "{argv}");
+        fs::remove_file(d.join(&file)).unwrap();
+    }
+}
+
 #[test]
 fn show_documents_directory_and_files() {
     let d = dir("showdocs");
@@ -1205,6 +1429,7 @@ fn list_markdown_writes_a_snapshot_outside_the_registry() {
     let second = ok(&d, &["add", "Second task", "--parent", &third])
         .trim()
         .to_string();
+    ok(&d, &["revise", &second, "--reason", "not yet"]);
     ok(&d, &["dep", "add", &third, &first]);
     ok(&d, &["claim", &first, "--by", "agent-1"]);
     ok(&d, &["review", &first, "--summary", "done"]);
@@ -1419,6 +1644,9 @@ fn start_covers_workflow_rules_in_order() {
         "for people unless a person explicitly tells you otherwise",
         "blt add TITLE --body TEXT",
         "blt note ID TEXT",
+        "blt add TITLE --parent ID --body TEXT",
+        "divides the issue's scope and inherits its approval",
+        "new scope is a separate proposal without `--parent`",
         "blt unclaim ID",
         "blt recall [TOPIC]",
         "blt remember TOPIC TEXT",
@@ -3350,11 +3578,7 @@ fn readiness_rows_subtasks(d: &Path) -> Vec<Row> {
     let parent = ok(d, &["add", "parent"]).trim().to_string();
     let sub = child(d, &parent, "child", false);
     ok(d, &["approve", &parent]);
-    assert_eq!(
-        show_value(d, &sub)["status"],
-        "proposed",
-        "approve must not cascade"
-    );
+    ok(d, &["revise", &sub, "--reason", "rework"]);
     rows.push(row(
         "subtask",
         &parent,
@@ -3370,8 +3594,9 @@ fn readiness_rows_subtasks(d: &Path) -> Vec<Row> {
     let all = add(d, "parent of every active status");
     let subs: Vec<String> = ["proposed", "open", "claimed", "review", "nested"]
         .iter()
-        .map(|s| child(d, &all, s, *s != "proposed"))
+        .map(|s| child(d, &all, s, false))
         .collect();
+    ok(d, &["revise", &subs[0], "--reason", "rework"]);
     ok(d, &["claim", &subs[2]]);
     ok(d, &["claim", &subs[3]]);
     ok(d, &["review", &subs[3]]);
@@ -5624,6 +5849,11 @@ fn crew_review_loop() {
             "every role ends with the next step: {out}"
         );
         assert_eq!(
+            out.contains("# Splitting into subtasks"),
+            role != "auditor",
+            "{role} and the splitting guideline:\n{out}"
+        );
+        assert_eq!(
             out.contains("# Auditing rules"),
             ["auditor", "lead"].contains(&role)
         );
@@ -5748,8 +5978,10 @@ fn crew_review_loop() {
     let part = ok(&d, &["add", "Part", "--parent", &proposal])
         .trim()
         .to_string();
-    ok(&d, &["approve", &proposal]);
-    ok(&d, &["approve", &part]);
+    assert_eq!(
+        ok(&d, &["approve", &proposal]),
+        format!("approved {proposal}\napproved {part}\n")
+    );
     let out = crew_ok(&sub, &["dev", &part]);
     assert!(
         out.contains(&format!("{architecture} (architecture of {proposal})")),
@@ -6381,7 +6613,7 @@ fn numbers_follow_the_configured_prefix() {
     assert_eq!(ok(&d, &["update", "B1", "--number", "10"]), "updated B10\n");
     assert_eq!(
         ok(&d, &["tree", "B10"]),
-        "B10 open first\n  B10.1 proposed part\n"
+        "B10 open first\n  B10.1 open part\n"
     );
     let history = show_value(&d, "B10")["history"]
         .as_str()

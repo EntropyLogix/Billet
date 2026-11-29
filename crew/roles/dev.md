@@ -21,10 +21,14 @@ printed the mode. Any session may continue a claimed issue.
 - **Visible changes.** If the work changes what the user sees and the
   `Designer:` line says "not reviewed", ask the person whether to hand it to
   the designer first, in the same way.
-- **Subtasks.** If the work has clearly separable parts, you may propose
-  them as subtasks (`blt add TITLE --parent {{ID}} --body TEXT`, each with
-  its own contract). They start as proposals for the person to approve.
-  This is a suggestion, not a requirement.
+- **Subtasks.** While you read the contract, before you write code,
+  check it against the splitting guideline below. If the guideline fits,
+  propose the split to the person: the parts and why. Create the subtasks
+  only when the person agrees; they start `open`, because {{ID}} is
+  approved. Then leave a `blt note`, run `blt unclaim {{ID}}`, and tell the
+  person to run the loop on each subtask; {{ID}} returns for its final
+  check when they close. If the guideline does not fit, continue without
+  mentioning it.
 
 ## While you work
 

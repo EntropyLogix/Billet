@@ -358,7 +358,7 @@ role_dev() {
     fi
     print_documents
     printf 'Write: %s (%s)\n' "$HANDOFF" "$state"
-    instructions common.md dev.md
+    instructions common.md dev.md splitting.md
 }
 
 allocate() {
@@ -460,7 +460,7 @@ role_lead() {
     [ "$found" = no ] && printf '       (no auditor reports yet)\n'
     printf 'Write: %s (%s)\n' "$REPORT" "$(described "$report_state" "$ROOT/$REPORT")"
     printf '       %s (%s)\n' "$DECISION" "$(described "$decision_state" "$ROOT/$DECISION")"
-    instructions common.md auditing.md lead.md
+    instructions common.md auditing.md lead.md splitting.md
 }
 
 role_status() {
@@ -535,7 +535,7 @@ role_proposal() {
     printf 'Write: %s (%s)\n' "$DOCUMENT" "$state"
     printf '       the description of %s (blt update %s --body -)\n' "$ID" "$ID"
     printf '       subtasks (blt add TITLE --parent %s --body TEXT) and blockers (blt dep add)\n' "$ID"
-    instructions common.md "$role.md"
+    instructions common.md "$role.md" splitting.md
 }
 
 [ $# -ge 1 ] || {

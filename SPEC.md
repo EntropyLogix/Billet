@@ -97,10 +97,17 @@ contract and acceptance checks for v1.
 
 - The lifecycle is `proposed` → `open` → `claimed` → `review` → `closed`.
   `proposed` means the contract is not approved yet and the issue is not
-  work. `add` creates a `proposed` issue, including subtasks created with
-  `--parent`; `add --approved` creates it directly as `open` and records
-  the same `approved` history entry as `approve`. Agents create issues
-  without `--approved`; approving is a human action.
+  work. `add` creates a `proposed` issue; `add --approved` creates it
+  directly as `open` and records the same `approved` history entry as
+  `approve`. Agents create issues without `--approved`; approving is a
+  human action.
+- A subtask only divides its parent's contract, so its approval follows
+  the parent; approving stays a human act on the parent, and `blt` applies
+  it to the parts. `add --parent ID` under an approved parent (`open`,
+  `claimed`, or `review`) creates the subtask as `open` with the history
+  entry `approved via <parent>`. Under a `proposed` or `closed` parent the
+  subtask starts `proposed`. New scope is never a subtask: it is a separate
+  proposal created without `--parent`.
 - `proposed` is where an issue is defined. Discussion and analysis happen
   while the issue is `proposed`; their outcome is folded into the
   description, which states the current contract (problem, decisions,
@@ -114,11 +121,24 @@ contract and acceptance checks for v1.
   priority with `update ID -p N`, typically when approving. `update -p`
   works in every status and adds no history entry.
 - `approve ID` moves a `proposed` issue to `open` and records a history
-  entry. `revise ID --reason TEXT` returns an `open` issue to `proposed`
-  when its approved contract has to be reworked before anyone starts on
-  it. Both are workflow rules for humans, not an access-control boundary.
-  The status applies to one issue only: a `proposed` parent does not hide
-  its subtree, and approving a parent does not approve its children.
+  entry. It also approves every `proposed` descendant, each with the entry
+  `approved via <ID>`, and prints one `approved` line per issue, the issue
+  first and its descendants in tree order. `revise ID --reason TEXT`
+  returns an `open` issue to `proposed` when its approved contract has to
+  be reworked before anyone starts on it. It also returns every `open`
+  descendant to `proposed`, each with the entry `revised via <ID>:` and the
+  reason, and prints one line per issue in the same order. If any
+  descendant is `claimed` or `review`, `revise` refuses, names those
+  descendants with their status, and changes nothing. Its hint names only
+  commands that work for the listed statuses: a `claimed` descendant is
+  unclaimed or closed first, and one in `review` is closed, or returned
+  with `rework` and then unclaimed. Descendants in other statuses are left
+  unchanged. Both commands refuse and change nothing while a descendant
+  file is unusable, naming it as `unresolved subtask <path> (unusable)`
+  with the `blt check` hint. They write the descendants before the issue
+  itself, so after an interruption the same command completes the rest.
+  Both are workflow rules for humans, not an access-control boundary. A
+  `proposed` parent does not hide its subtree.
 - `ready` shows only `open` issues that are not deferred and whose blockers
   are all closed. A missing blocker is not a closed blocker. `depends_on`
   records blockers on the waiting issue; `dep add` rejects cycles. A
@@ -325,7 +345,9 @@ contract and acceptance checks for v1.
     write long analyses and reports directly in the `Documents:` directory
     from `blt show ID`, not in other directories;
   - a part of an issue's work becomes a subtask (`blt add TITLE --parent ID
-    --body TEXT`), separate work that must happen first becomes a blocker
+    --body TEXT`), which divides the issue's scope and inherits its
+    approval, so new scope is a separate proposal created without
+    `--parent`; separate work that must happen first becomes a blocker
     (`blt dep add`); a parent is ready only after its subtasks close; `blt dep add ID BLOCKER`
     means ID waits for BLOCKER, and a closed blocker stops blocking without
     removing the link; when the agent's issue needs other work first, it
@@ -538,6 +560,17 @@ contract and acceptance checks for v1.
   `revise` returns it to `proposed`; `add --approved` starts at `open`
   with the same `approved` history entry as `approve`;
   `rework` returns `review` to `claimed`; a rejected proposal closes.
+- `add --parent` under a parent in every status: the subtask starts `open`
+  with `approved via <parent>` under `open`, `claimed`, and `review`, and
+  `proposed` without history under `proposed` and `closed`;
+  `--approved` always starts it `open` with `approved`. On a subtree with
+  descendants in every status across two levels, `approve` opens exactly
+  the `proposed` descendants and `revise` returns exactly the `open` ones,
+  each with its history entry and output line in tree order, and leaves
+  the others unchanged; `revise` with a `claimed` and a `review`
+  descendant on different levels, and both commands with an unusable
+  descendant file, refuse with the exact message and leave the registry
+  byte-for-byte.
 - Run `init` against existing `.claude/settings.json` and
   `.codex/hooks.json` with custom key order and formatting, and verify that
   every byte outside the inserted hook group is unchanged.

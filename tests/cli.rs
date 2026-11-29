@@ -2134,6 +2134,9 @@ fn cli_as_tool_result(output: &Output) -> (bool, String) {
             .strip_prefix("blt: ")
             .and_then(|message| message.strip_suffix('\n'))
             .unwrap_or_else(|| panic!("refusal is not one `blt: ` line: {stderr:?}"));
+        let message = message
+            .split_once("\nUsage: blt ")
+            .map_or(message, |(message, _)| message);
         return (true, message.to_string());
     }
     assert!(
@@ -2242,6 +2245,11 @@ fn mcp_cli_parity_all_tools() {
                 "--",
                 "--force",
             ],
+        ),
+        (
+            "add",
+            json!({"title":"--help","body":"-h","parent":a}),
+            vec!["add", "--body", "-h", "--parent", &a, "--", "--help"],
         ),
         (
             "add",
@@ -2469,6 +2477,13 @@ fn mcp_cli_parity_all_tools() {
         refused > 0 && warned > 0,
         "refused {refused}, warned {warned}"
     );
+    assert!(
+        tree_bytes(&via_mcp).iter().any(|(_, bytes)| {
+            let text = String::from_utf8_lossy(bytes);
+            text.contains("\ntitle: \"--help\"\n") && text.contains("\n-h\n")
+        }),
+        "add with the title --help creates the issue through MCP"
+    );
     without_registry.join().unwrap();
 }
 
@@ -2498,52 +2513,6 @@ fn text_fields() -> Vec<TextField> {
         })
         .collect()
 }
-
-const HELP: &str = concat!(
-    "Billet - file-based issue tracker and project memory\n\n",
-    "Usage: blt [--json] COMMAND [ARGS]\n\n",
-    "Browse\n",
-    "  list [--status S] [--release NAME] [--sort oldest|newest] [--markdown FILE]\n",
-    "                                  grouped rows: ID/status/P0-P4/assignee/title\n",
-    "  show ID                         one full issue and its documents\n",
-    "  tree ID                         issue with its subtasks\n",
-    "  ready                           open, unblocked work for agents\n\n",
-    "Create and edit\n",
-    "  add TITLE [--approved] [-p N] [--body TEXT|-] [--parent ID] [--dep ID...]\n",
-    "                                  new issue (proposed unless --approved)\n",
-    "  update ID [--title T] [-p N] [--body TEXT|-] [--release NAME] [--number N]\n",
-    "                                  change the given fields\n",
-    "  note ID TEXT [--by NAME]        one-line note\n",
-    "  dep add|rm ID BLOCKER           manage blockers\n",
-    "  defer ID --until YYYY-MM-DD | --clear\n",
-    "                                  hide an issue until a date\n\n",
-    "Work (agents)\n",
-    "  claim ID [--by NAME] [--force]  start work on an open issue\n",
-    "  unclaim ID                      give a claimed issue back\n",
-    "  review ID [--summary TEXT]      submit for review\n\n",
-    "Decide (people)\n",
-    "  approve ID                      proposed -> open\n",
-    "  revise ID --reason TEXT         open -> proposed\n",
-    "  rework ID --reason TEXT         review -> claimed\n",
-    "  close ID --reason TEXT [--summary TEXT]\n",
-    "                                  archive an issue\n",
-    "  reopen ID --reason TEXT         reactivate a closed issue\n",
-    "  release NAME                    seal closed issues with a release name\n\n",
-    "Memory\n",
-    "  remember TOPIC TEXT             record a project fact\n",
-    "  recall [TOPIC]                  read project facts\n\n",
-    "Setup\n",
-    "  init [--no-hooks] [--prefix P]  create .blt/, AGENTS.md and project hooks\n",
-    "  start                           workflow summary for agents\n",
-    "  check                           report registry problems\n",
-    "  mcp                             MCP server over stdio (started by the client)\n\n",
-    "Options\n",
-    "  --json             machine output for read commands\n",
-    "  -p, --priority N   0 (highest) to 4, default 2\n",
-    "  S                  proposed|open|claimed|review|closed|all\n",
-    "  --                 end of options; what follows is text\n",
-    "  --help, --version\n",
-);
 
 struct Seeded {
     dir: TestDir,
@@ -2664,10 +2633,12 @@ fn text_representatives(s: &Seeded, field: &TextField) -> Vec<(String, bool)> {
                 ("B-zzzzzz".to_string(), false),
                 ("B012".to_string(), false),
                 ("--force".to_string(), false),
+                ("-h".to_string(), false),
             ]
         }
         TextKind::Label => owned(&[
             ("zażółć 🎲 --force", true),
+            ("--help", true),
             ("", false),
             ("   ", false),
             ("a\nb", false),
@@ -2688,6 +2659,7 @@ fn text_representatives(s: &Seeded, field: &TextField) -> Vec<(String, bool)> {
         ]),
         TextKind::Note => vec![
             ("-n 🎲".to_string(), true),
+            ("-h".to_string(), true),
             ("ą".repeat(500), true),
             (String::new(), false),
             ("a\nb".to_string(), false),
@@ -2696,6 +2668,7 @@ fn text_representatives(s: &Seeded, field: &TextField) -> Vec<(String, bool)> {
         ],
         TextKind::Multiline => owned(&[
             ("line1\n--line2", true),
+            ("-h", true),
             ("   ", !field.required),
             ("tab\tx", false),
             ("## History", false),
@@ -2706,6 +2679,7 @@ fn text_representatives(s: &Seeded, field: &TextField) -> Vec<(String, bool)> {
             ("x\n```\n## Notes\n```\n\u{1b}", true),
             ("", true),
             ("--", true),
+            ("--help", true),
             ("## History", false),
             ("```\nopen", false),
         ]),
@@ -2716,6 +2690,7 @@ fn text_representatives(s: &Seeded, field: &TextField) -> Vec<(String, bool)> {
             ("first\n\n> quoted\r\n## History\u{1b}", true),
             ("", true),
             ("--x", true),
+            ("--help", true),
         ]),
     }
 }
@@ -2823,7 +2798,7 @@ fn check_text_field(s: &Seeded, index: usize, field: &TextField) -> Option<Strin
                 Some(2),
                 "{label} must be a usage error: {stderr}"
             );
-            assert_eq!(stderr, format!("blt: {message}\n"), "{label}");
+            assert_eq!(stderr, usage_stderr(field.command, &message), "{label}");
             assert_eq!(
                 tree_bytes(&d.join(".blt")),
                 before,
@@ -3431,7 +3406,7 @@ fn lifecycle_lists_and_release(d: &Path) {
     assert_eq!(e.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&e.stderr),
-        "blt: --release requires --status closed or all\n"
+        usage_stderr("list", "--release requires --status closed or all")
     );
     let third = add(d, "third");
     ok(d, &["close", &third, "--reason", "done"]);
@@ -3985,7 +3960,7 @@ fn dependency_edits(d: &Path) {
         assert_eq!(o.status.code(), Some(2));
         assert_eq!(
             String::from_utf8_lossy(&o.stderr),
-            "blt: defer requires exactly one of --until or --clear\n"
+            usage_stderr("defer", "defer requires exactly one of --until or --clear",)
         );
     }
 
@@ -5403,6 +5378,78 @@ fn usage_head(syntax: &str) -> String {
         .join(" ")
 }
 
+fn usage_stderr(command: &str, message: &str) -> String {
+    let spec = billet::commands::COMMANDS
+        .iter()
+        .find(|spec| spec.name == command)
+        .unwrap();
+    format!(
+        "blt: {message}\n{}See 'blt help {}'.\n",
+        wrapped_usage(spec.syntax),
+        spec.name
+    )
+}
+
+fn wrapped_usage(syntax: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for token in syntax.split(' ') {
+        match parts.last_mut() {
+            Some(last) if !token.starts_with('[') => {
+                last.push(' ');
+                last.push_str(token);
+            }
+            _ => parts.push(token.to_string()),
+        }
+    }
+    let mut out = String::new();
+    let mut line = String::from("Usage: blt ");
+    let mut fresh = true;
+    for part in parts {
+        if !fresh && line.len() + 1 + part.len() > 80 {
+            out.push_str(&line);
+            out.push('\n');
+            line = String::from("           ");
+            fresh = true;
+        }
+        if !fresh {
+            line.push(' ');
+        }
+        line.push_str(&part);
+        fresh = false;
+    }
+    out.push_str(&line);
+    out.push('\n');
+    out
+}
+
+fn assert_wrapped_usage(stderr: &str, command: &billet::commands::CommandSpec) {
+    let lines: Vec<&str> = stderr.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| line.starts_with("Usage: blt "))
+        .unwrap();
+    let end = lines[start..]
+        .iter()
+        .position(|line| line.starts_with("See 'blt help "))
+        .unwrap()
+        + start;
+    assert!(
+        lines[start..end].iter().all(|line| line.len() <= 80),
+        "{} usage fits 80 columns: {stderr:?}",
+        command.name
+    );
+    assert_eq!(
+        lines[start..end]
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        format!("Usage: blt {}", command.syntax),
+        "{} usage synopsis",
+        command.name
+    );
+}
+
 fn sample_argv(command: &billet::commands::CommandSpec, id: &str) -> Vec<String> {
     use billet::commands::ArgType;
     use billet::text::TextKind;
@@ -5435,6 +5482,115 @@ fn sample_argv(command: &billet::commands::CommandSpec, id: &str) -> Vec<String>
     argv
 }
 
+fn placeholder(token: &str) -> Option<&str> {
+    let token = token.trim_start_matches('[').trim_end_matches(']');
+    let capital = token.starts_with(|c: char| c.is_ascii_uppercase())
+        && token
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || matches!(c, '|' | '-' | '.' | '_'));
+    capital.then_some(token)
+}
+
+fn check_command_page(reg: &Path, command: &billet::commands::CommandSpec, argv: &[String]) {
+    use billet::commands::{ArgType, JSON_CMDS};
+    let name = command.name;
+    let label = |what: &str| format!("{name} page: {what}");
+    let o = run(reg, &["help", name]);
+    assert_eq!(o.status.code(), Some(0), "{}", label("exit code"));
+    assert!(o.stderr.is_empty(), "{}", label("stderr"));
+    let page = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(page, ok(reg, &[name, "--help"]), "{}", label("--help"));
+    assert_eq!(page, ok(reg, &[name, "-h"]), "{}", label("-h"));
+    let mut with_help: Vec<&str> = argv.iter().map(String::as_str).collect();
+    with_help.insert(1, "-h");
+    assert_eq!(page, ok(reg, &with_help), "{}", label("-h among arguments"));
+    assert!(
+        page.lines().all(|line| line.len() <= 80),
+        "{}",
+        label("fits 80 columns")
+    );
+
+    let (synopsis, rest) = page.split_once("\n\n").unwrap();
+    let synopsis: Vec<&str> = synopsis.split_whitespace().collect();
+    assert_eq!(
+        synopsis.join(" "),
+        format!("Usage: blt {}", command.syntax),
+        "{}",
+        label("synopsis")
+    );
+    for token in &synopsis {
+        if let Some(word) = placeholder(token) {
+            assert!(word.len() > 1, "{}", label(&format!("placeholder {word}")));
+        }
+    }
+    let (_, options) = rest.split_once("\nOptions:\n").unwrap();
+    let (options, examples) = options.split_once("\nExamples:\n").unwrap();
+    let lines: Vec<&str> = options.lines().collect();
+    let mut expected: Vec<(String, Option<String>, String)> = Vec::new();
+    if JSON_CMDS.contains(&name) {
+        expected.push(("--json".to_string(), None, "json".to_string()));
+    }
+    for arg in command.args {
+        let Some(option) = arg.cli else { continue };
+        let value = match arg.kind {
+            ArgType::Boolean => None,
+            _ => {
+                let at = synopsis
+                    .iter()
+                    .position(|token| {
+                        let token = token.trim_start_matches('[');
+                        token == option || Some(token) == arg.alias
+                    })
+                    .unwrap_or_else(|| panic!("{}", label(&format!("synopsis lacks {option}"))));
+                Some(placeholder(synopsis[at + 1]).unwrap().to_string())
+            }
+        };
+        let names = match arg.alias {
+            Some(alias) => format!("{alias}, {option}"),
+            None => option.to_string(),
+        };
+        expected.push((names, value, arg.name.replace('_', " ")));
+    }
+    expected.push(("--help, -h".to_string(), None, "help".to_string()));
+    assert_eq!(
+        lines.len(),
+        expected.len(),
+        "{}",
+        label("one line per option")
+    );
+    for (line, (names, value, own)) in lines.iter().zip(&expected) {
+        let text = line
+            .strip_prefix(&format!("  {names}"))
+            .unwrap_or_else(|| panic!("{}", label(&format!("no line for {names}: {line:?}"))));
+        let text = match value {
+            Some(value) => text
+                .strip_prefix(&format!(" {value} "))
+                .unwrap_or_else(|| panic!("{}", label(&format!("{names} placeholder: {line:?}")))),
+            None => text,
+        };
+        let description = text.trim();
+        assert!(
+            !description.is_empty() && description != own,
+            "{}",
+            label(&format!("{names} has no description of its own: {line:?}"))
+        );
+    }
+    let examples: Vec<&str> = examples.lines().collect();
+    assert!(
+        (1..=2).contains(&examples.len()),
+        "{}",
+        label("one or two examples")
+    );
+    for example in examples {
+        let example = example.strip_prefix("  ").unwrap();
+        assert!(
+            example == format!("blt {name}") || example.starts_with(&format!("blt {name} ")),
+            "{}",
+            label(&format!("example {example:?}"))
+        );
+    }
+}
+
 fn check_command_contract(
     s: &Seeded,
     reg: &Path,
@@ -5458,10 +5614,23 @@ fn check_command_contract(
         );
         assert_eq!(
             String::from_utf8_lossy(&o.stderr),
-            stderr,
+            if code == 2 {
+                format!(
+                    "{}{}See 'blt help {}'.\n",
+                    stderr,
+                    wrapped_usage(command.syntax),
+                    name
+                )
+            } else {
+                stderr.to_string()
+            },
             "{} {refs:?}",
             label(what)
         );
+        let actual = String::from_utf8_lossy(&o.stderr);
+        if code == 2 && actual.contains("\nUsage: blt") {
+            assert_wrapped_usage(&actual, command);
+        }
         assert_eq!(tree_bytes(dir), before, "{} changed files", label(what));
     };
     let with = |argv: &[String], extra: &[&str]| -> Vec<String> {
@@ -5470,14 +5639,9 @@ fn check_command_contract(
         out
     };
 
-    assert!(
-        help.lines()
-            .any(|line| line.starts_with(&format!("  {}", command.syntax))),
-        "{}",
-        label("help has no line for the syntax")
-    );
-
     let argv = sample_argv(command, &s.open);
+    check_command_page(reg, command, &argv);
+
     let mcp = name == "mcp";
     let mcp_refusal = "blt: mcp does not accept arguments\n";
     if !matches!(name, "init" | "mcp") {
@@ -5579,7 +5743,11 @@ fn check_command_contract(
                 );
                 assert_eq!(
                     String::from_utf8_lossy(&o.stderr),
-                    format!("blt: invalid priority {value:?}; expected 0..=4\n"),
+                    format!(
+                        "blt: invalid priority {value:?}; expected 0..=4\n{}See 'blt help {}'.\n",
+                        wrapped_usage(command.syntax),
+                        name
+                    ),
                     "{}",
                     label(flag)
                 );
@@ -5650,13 +5818,97 @@ fn every_command_contract() {
 }
 
 fn command_contract_globals(reg: &Path, help: &str) {
-    assert_eq!(help, HELP, "help is part of the contract, byte for byte");
     assert!(
         help.lines().all(|line| line.len() <= 80),
         "help fits 80 columns"
     );
+    assert!(help.contains("blt help CMD"));
+    assert!(help.contains("  -p, --priority PRIORITY"));
+    assert!(help.contains("  STATUS             proposed|open|claimed|review|closed|all"));
+    for (line_number, line) in help.lines().enumerate() {
+        for token in line.split_whitespace() {
+            if let Some(word) = placeholder(token) {
+                assert!(
+                    word.len() > 1,
+                    "general help line {} has a single-letter placeholder {word}",
+                    line_number + 1
+                );
+            }
+        }
+    }
+    let lines: Vec<&str> = help.lines().collect();
+    for command in billet::commands::COMMANDS {
+        let command_line = format!("  {}", command.name);
+        let index = lines
+            .iter()
+            .position(|line| line.starts_with(&command_line))
+            .unwrap();
+        let line = lines[index];
+        if let Some(description) = line.find(command.description) {
+            let spaces = line[..description]
+                .chars()
+                .rev()
+                .take_while(|character| *character == ' ')
+                .count();
+            assert!(
+                spaces >= 2,
+                "{} description has only {spaces} spaces before it",
+                command.name
+            );
+        }
+        if format!("  {}", command.syntax).len() > 80 {
+            let mut next = index + 1;
+            while next < lines.len() && !lines[next].contains(command.description) {
+                assert!(
+                    lines[next].starts_with("    "),
+                    "{} continuation is not indented deeper than a command: {:?}",
+                    command.name,
+                    lines[next]
+                );
+                next += 1;
+            }
+            assert!(
+                next < lines.len(),
+                "{} description is missing",
+                command.name
+            );
+        }
+    }
     for args in [&[][..], &["help"][..], &["-h"][..]] {
         assert_eq!(ok(reg, args), help, "{args:?}");
+    }
+    for (args, stderr) in [
+        (
+            &["help", "UNKNOWN"][..],
+            "blt: unknown command UNKNOWN; try `blt --help`\n",
+        ),
+        (
+            &["help", "update", "extra", "junk"][..],
+            "blt: unexpected argument extra; try `blt help update`\n",
+        ),
+    ] {
+        let o = run(reg, args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        assert!(o.stdout.is_empty(), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&o.stderr), stderr, "{args:?}");
+    }
+    assert_eq!(ok(reg, &["add", "X", "-h"]), ok(reg, &["help", "add"]));
+    let readme = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert!(
+        readme.contains("`blt help CMD`, `blt CMD --help`, or `blt CMD -h`"),
+        "README names the command help"
+    );
+    for (command, sentence) in [
+        ("approve", "It also approves every proposed subtask.\n"),
+        (
+            "revise",
+            "It also returns every open subtask to proposed, and refuses while any\nsubtask is claimed or in review.\n",
+        ),
+    ] {
+        let page = ok(reg, &["help", command]);
+        assert!(page.contains(sentence), "{command} page: {page}");
     }
     assert_eq!(
         ok(reg, &["--version"]),
@@ -5692,7 +5944,7 @@ fn command_contract_globals(reg: &Path, help: &str) {
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
-        "blt: update requires at least one change\n"
+        usage_stderr("update", "update requires at least one change")
     );
 
     let d = reg.parent().unwrap().join("wire");
@@ -5824,7 +6076,10 @@ fn grouped_and_flat_lists(s: &Seeded) {
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
-        "blt: invalid status filter \"active\"; expected proposed|open|claimed|review|closed|all\n"
+        usage_stderr(
+            "list",
+            "invalid status filter \"active\"; expected proposed|open|claimed|review|closed|all",
+        )
     );
 }
 
@@ -7093,7 +7348,8 @@ fn numbers_follow_the_configured_prefix() {
     assert!(ok(&d, &["list"]).contains("  AN-11 open P2 - fourth\n"));
 
     let other = dir("numbersprefix");
-    assert_eq!(bad(&other, &["init", "--prefix", "an"]).lines().count(), 1);
+    let invalid = bad(&other, &["init", "--prefix", "an"]);
+    assert!(invalid.contains("Usage: blt init [--no-hooks] [--prefix PREFIX]"));
     ok(&other, &["init", "--no-hooks", "--prefix", "AN"]);
     assert_eq!(add(&other, "x"), "AN1");
     let e = bad(&other, &["init", "--no-hooks", "--prefix", "B"]);

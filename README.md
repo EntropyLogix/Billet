@@ -219,10 +219,11 @@ blt mcp
 ```
 
 A bare `blt` prints a grouped summary of these commands (same as `blt help`,
-`blt --help`, or `blt -h`). `--json` may appear before or after the command for
-read commands. `--` stops option parsing. `--body -` reads standard input;
-omitting `--body` never reads stdin. `ID` is a handle (`B12`, `B12.3`), a bare
-number, or a key (see Issue numbers).
+`blt --help`, or `blt -h`). `blt help CMD`, `blt CMD --help`, or `blt CMD -h`
+prints one command's options and examples. `--json` may appear before or after
+the command for read commands. `--` stops option parsing. `--body -` reads
+standard input; omitting `--body` never reads stdin. `ID` is a handle (`B12`,
+`B12.3`), a bare number, or a key (see Issue numbers).
 
 Text `blt list` without arguments groups issues by status in the order `review`,
 `proposed`, `claimed`, `open`, `blocked`. An `open` issue appears in `blocked`

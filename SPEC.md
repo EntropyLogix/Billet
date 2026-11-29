@@ -506,7 +506,20 @@ contract and acceptance checks for v1.
   A command whose syntax does not fit puts its description on the next
   line in that column. Options shared by several commands (`--json`,
   `-p`/`--priority`, the status values, `--`) are explained once, not on
-  every command. No line is longer than 80 columns.
+  every command. No line is longer than 80 columns. Synopses use
+  self-describing placeholders (`-p PRIORITY`, `--by NAME`), never a single
+  letter, and the general help ends by pointing to `blt help CMD`.
+- **Command help.** `blt help CMD`, `blt CMD --help`, and `blt CMD -h` print
+  the same page for the command on stdout and exit 0: the synopsis, one
+  line per option with the synopsis placeholder and a description of what
+  it does, and one or two examples that run the command. No line is longer
+  than 80 columns. `--help` and `-h` ask for the page only where they stand
+  as an option of a CLI command: after `--` or as the value of an option
+  they stay text (`blt add -- --help` creates an issue titled `--help`), and
+  an MCP tool call never returns the page. `blt help UNKNOWN` and `blt help
+  CMD EXTRA` are usage errors (exit 2). A usage error in a command prints
+  the error, then `Usage: blt` with the command's synopsis, then
+  `See 'blt help CMD'.`, all on stderr, and still exits 2.
 - **Chronological lists.** `list --sort oldest|newest` sorts by `created_at`
   regardless of priority, keeping unknown dates last and breaking ties by ID.
   Text includes the stored date (`-` when missing); JSON changes only row
@@ -633,6 +646,15 @@ contract and acceptance checks for v1.
   `--json`, and a missing directory.
 - `blt --help` names every command, has no line longer than 80 columns,
   and indents every command line.
+- For every command, `blt help CMD`, `blt CMD --help`, `blt CMD -h`, and
+  `-h` among the command's arguments print the same page with exit 0 and
+  nothing on stderr; the page fits 80 columns, has a line for every option
+  with the synopsis placeholder (none a single letter) and a description
+  other than the option's name, and examples starting with `blt CMD`. A
+  usage error of the command ends with its synopsis and
+  `See 'blt help CMD'.`; `blt help UNKNOWN` and `blt help CMD EXTRA` exit 2.
+- `--help` and `-h` as a title, a note, an option value, or an MCP argument
+  are stored as text, never answered with the help page.
 - Seed one instance of every `check` problem: a single `check` run reports
   all of them with hints and changes no byte in the registry.
 - Remove write access from a freshly cloned registry without `.lock`: all

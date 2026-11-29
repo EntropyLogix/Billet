@@ -28,7 +28,7 @@ it.
 
 | Family | Source of members | One test checks |
 | --- | --- | --- |
-| Commands | `COMMANDS` | help line, refusal without a registry, `--json` accepted exactly for read commands, usage errors name the command |
+| Commands | `COMMANDS` | help line and per-command page, refusal without a registry, `--json` accepted exactly for read commands, usage errors name the command and its synopsis |
 | Arguments and text fields | argument declarations in `COMMANDS` | every text argument accepts and rejects inputs according to its declared kind (single line, multiline, exact body, ID, release name), and a value that looks like an option stays text |
 | Lifecycle | statuses × commands | allowed and refused transitions, the history line each one writes, and the files it moves |
 | Readiness | readiness reasons | one table of registry shapes. For every row: the `Ready:` line, JSON `readiness`, `ready` membership and warning, and the `claim` refusal agree. |

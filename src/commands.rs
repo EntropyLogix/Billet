@@ -609,14 +609,12 @@ fn parse_tail(args: &[String], spec: &[(&str, Arity, &str)], repeat: &[&str]) ->
     Ok(p)
 }
 
-fn parse_command_tail(args: &[String], name: &str) -> R<Parsed> {
-    let command = COMMANDS
-        .iter()
-        .find(|spec| spec.name == name)
-        .ok_or_else(|| usage(format!("unknown command {name}")))?;
+type OptionTable = (Vec<(&'static str, Arity, &'static str)>, Vec<&'static str>);
+
+fn option_table(command: &CommandSpec) -> OptionTable {
     let mut spec = Vec::new();
     let mut repeat = Vec::new();
-    if JSON_CMDS.contains(&name) {
+    if JSON_CMDS.contains(&command.name) {
         spec.push(("--json", Arity::Switch, "json"));
     }
     for arg in command.args {
@@ -636,6 +634,33 @@ fn parse_command_tail(args: &[String], name: &str) -> R<Parsed> {
             spec.push((alias, arity, arg.name));
         }
     }
+    (spec, repeat)
+}
+
+fn asks_for_help(command: &CommandSpec, args: &[String]) -> bool {
+    let (spec, _) = option_table(command);
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--" => return false,
+            "--help" | "-h" => return true,
+            _ => {}
+        }
+        if let Some((_, Arity::One | Arity::Many, _)) = spec.iter().find(|(s, _, _)| *s == a) {
+            i += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn parse_command_tail(args: &[String], name: &str) -> R<Parsed> {
+    let command = COMMANDS
+        .iter()
+        .find(|spec| spec.name == name)
+        .ok_or_else(|| usage(format!("unknown command {name}")))?;
+    let (spec, repeat) = option_table(command);
     let parsed = parse_tail(args, &spec, &repeat)?;
     check_text_args(command, &parsed)?;
     Ok(parsed)
@@ -966,7 +991,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "list",
         group: HelpGroup::Browse,
-        syntax: "list [--status S] [--release NAME] [--sort oldest|newest] [--markdown FILE]",
+        syntax: "list [--status STATUS] [--release RELEASE] [--sort SORT] [--markdown FILE]",
         description: "grouped rows: ID/status/P0-P4/assignee/title",
         args: ARGS_LIST,
         handler: handle_list,
@@ -1006,7 +1031,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "add",
         group: HelpGroup::CreateAndEdit,
-        syntax: "add TITLE [--approved] [-p N] [--body TEXT|-] [--parent ID] [--dep ID...]",
+        syntax: "add TITLE [--approved] [-p PRIORITY] [--body BODY|-] [--parent ID] [--dep ID...]",
         description: "new issue (proposed unless --approved)",
         args: ARGS_ADD,
         handler: handle_add,
@@ -1016,7 +1041,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "update",
         group: HelpGroup::CreateAndEdit,
-        syntax: "update ID [--title T] [-p N] [--body TEXT|-] [--release NAME] [--number N]",
+        syntax: "update ID [--title TITLE] [-p PRIORITY] [--body BODY|-] [--release RELEASE] [--number NUMBER]",
         description: "change the given fields",
         args: ARGS_UPDATE,
         handler: handle_update,
@@ -1046,7 +1071,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "defer",
         group: HelpGroup::CreateAndEdit,
-        syntax: "defer ID --until YYYY-MM-DD | --clear",
+        syntax: "defer ID --until DATE | --clear",
         description: "hide an issue until a date",
         args: ARGS_DEFER,
         handler: handle_defer,
@@ -1076,7 +1101,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "review",
         group: HelpGroup::Work,
-        syntax: "review ID [--summary TEXT]",
+        syntax: "review ID [--summary SUMMARY]",
         description: "submit for review",
         args: ARGS_REVIEW,
         handler: handle_review,
@@ -1096,7 +1121,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "revise",
         group: HelpGroup::Decide,
-        syntax: "revise ID --reason TEXT",
+        syntax: "revise ID --reason REASON",
         description: "open -> proposed",
         args: ARGS_REASON,
         handler: handle_revise,
@@ -1106,7 +1131,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "rework",
         group: HelpGroup::Decide,
-        syntax: "rework ID --reason TEXT",
+        syntax: "rework ID --reason REASON",
         description: "review -> claimed",
         args: ARGS_REASON,
         handler: handle_rework,
@@ -1116,7 +1141,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "close",
         group: HelpGroup::Decide,
-        syntax: "close ID --reason TEXT [--summary TEXT]",
+        syntax: "close ID --reason REASON [--summary SUMMARY]",
         description: "archive an issue",
         args: ARGS_CLOSE,
         handler: handle_close,
@@ -1126,7 +1151,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "reopen",
         group: HelpGroup::Decide,
-        syntax: "reopen ID --reason TEXT",
+        syntax: "reopen ID --reason REASON",
         description: "reactivate a closed issue",
         args: ARGS_REASON,
         handler: handle_reopen,
@@ -1166,7 +1191,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "init",
         group: HelpGroup::Setup,
-        syntax: "init [--no-hooks] [--prefix P]",
+        syntax: "init [--no-hooks] [--prefix PREFIX]",
         description: "create .blt/, AGENTS.md and project hooks",
         args: ARGS_INIT,
         handler: handle_init,
@@ -1248,6 +1273,190 @@ pub fn command_names() -> impl Iterator<Item = &'static str> {
     COMMANDS.iter().map(|spec| spec.name)
 }
 
+fn command_for_name(name: &str) -> Option<&'static CommandSpec> {
+    COMMANDS.iter().find(|spec| spec.name == name)
+}
+
+fn synopsis_placeholder(spec: &CommandSpec, arg: &ArgSpec) -> &'static str {
+    let tokens: Vec<&'static str> = spec.syntax.split(' ').collect();
+    tokens
+        .windows(2)
+        .find(|pair| {
+            let option = pair[0].trim_start_matches('[');
+            Some(option) == arg.cli || Some(option) == arg.alias
+        })
+        .map(|pair| pair[1].trim_end_matches(']'))
+        .unwrap_or_else(|| panic!("the {} synopsis names no value for {}", spec.name, arg.name))
+}
+
+fn option_label(spec: &CommandSpec, arg: &ArgSpec) -> String {
+    let option = arg.cli.expect("option arguments have a CLI name");
+    let option = match arg.kind {
+        ArgType::Boolean => option.to_string(),
+        _ => format!("{option} {}", synopsis_placeholder(spec, arg)),
+    };
+    match arg.alias {
+        Some(alias) => format!("{alias}, {option}"),
+        None => option,
+    }
+}
+
+fn option_description(command: &str, option: &str) -> String {
+    match (command, option) {
+        ("add", "approved") => "create the issue as open instead of proposed".to_string(),
+        ("add", "priority") => "0 (highest) to 4, default 2".to_string(),
+        ("update", "priority") => "0 (highest) to 4".to_string(),
+        (_, "body") => "description text, or - to read standard input".to_string(),
+        ("add", "parent") => "create the issue as a subtask of ID".to_string(),
+        ("add", "dep") => "issues that must be closed first".to_string(),
+        ("list", "status") => format!("filter by status: {}", STATUS_VALUES.join("|")),
+        ("list", "release") => "closed issues sealed with RELEASE".to_string(),
+        ("list", "sort") => format!("order by creation date: {}", SORT_VALUES.join("|")),
+        ("list", "markdown") => "write a Markdown snapshot to FILE".to_string(),
+        ("claim", "by") => "assignee: your role or session name".to_string(),
+        ("note", "by") => "author: your role or session name".to_string(),
+        ("claim", "force") => "bypass unfinished blockers and active subtasks".to_string(),
+        ("review", "summary") => "what was done, recorded in the history".to_string(),
+        ("close", "summary") => "closing summary stored in the issue".to_string(),
+        (_, "reason") => "why, recorded in the history".to_string(),
+        ("update", "title") => "replace the title".to_string(),
+        ("update", "release") => "move a closed issue to RELEASE".to_string(),
+        ("update", "number") => "renumber the issue to an unused NUMBER".to_string(),
+        ("defer", "until") => "hide the issue until DATE (YYYY-MM-DD)".to_string(),
+        ("defer", "clear") => "remove the deferral".to_string(),
+        ("init", "no_hooks") => "do not install the project hooks".to_string(),
+        ("init", "prefix") => "letters that start every issue ID".to_string(),
+        ("start", "hook_json") => "print the summary as SessionStart hook JSON".to_string(),
+        _ => panic!("option {option} of {command} has no description"),
+    }
+}
+
+fn command_examples(name: &str) -> &'static [&'static str] {
+    match name {
+        "list" => &["blt list", "blt list --status open"],
+        "show" => &["blt show B12", "blt show 12"],
+        "tree" => &["blt tree B12", "blt tree 12"],
+        "ready" => &["blt ready", "blt ready --json"],
+        "add" => &["blt add \"Fix login\"", "blt add \"Fix login\" -p 1"],
+        "update" => &[
+            "blt update B12 -p 1",
+            "blt update B12 --title \"New title\"",
+        ],
+        "note" => &[
+            "blt note B12 \"Investigate logs\"",
+            "blt note B12 \"Ready\" --by dev",
+        ],
+        "dep" => &["blt dep add B12 B13", "blt dep rm B12 B13"],
+        "defer" => &["blt defer B12 --until 2026-12-31", "blt defer B12 --clear"],
+        "claim" => &["blt claim B12 --by dev", "blt claim B12"],
+        "unclaim" => &["blt unclaim B12", "blt unclaim 12"],
+        "review" => &["blt review B12", "blt review B12 --summary \"Ready\""],
+        "approve" => &["blt approve B12", "blt approve 12"],
+        "revise" => &[
+            "blt revise B12 --reason \"Needs detail\"",
+            "blt revise 12 --reason \"Needs detail\"",
+        ],
+        "rework" => &[
+            "blt rework B12 --reason \"Fix test\"",
+            "blt rework 12 --reason \"Fix test\"",
+        ],
+        "close" => &[
+            "blt close B12 --reason \"Done\"",
+            "blt close B12 --reason \"Done\" --summary \"Shipped\"",
+        ],
+        "reopen" => &[
+            "blt reopen B12 --reason \"Regression\"",
+            "blt reopen 12 --reason \"Regression\"",
+        ],
+        "release" => &["blt release 1.0", "blt release 2026.11"],
+        "remember" => &[
+            "blt remember deploy \"Use staging\"",
+            "blt remember owner \"Team A\"",
+        ],
+        "recall" => &["blt recall", "blt recall deploy"],
+        "init" => &["blt init", "blt init --no-hooks"],
+        "start" => &["blt start", "blt start --hook-json"],
+        "check" => &["blt check", "blt check --json"],
+        "mcp" => &["blt mcp"],
+        _ => panic!("command {name} has no examples"),
+    }
+}
+
+fn command_details(name: &str) -> Option<&'static str> {
+    match name {
+        "approve" => Some("It also approves every proposed subtask."),
+        "revise" => Some(
+            "It also returns every open subtask to proposed, and refuses while any\nsubtask is claimed or in review.",
+        ),
+        _ => None,
+    }
+}
+
+fn wrap_synopsis(prefix: &str, indent: &str, syntax: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for token in syntax.split(' ') {
+        match parts.last_mut() {
+            Some(last) if !token.starts_with('[') => {
+                last.push(' ');
+                last.push_str(token);
+            }
+            _ => parts.push(token.to_string()),
+        }
+    }
+    let mut out = String::new();
+    let mut line = prefix.to_string();
+    let mut fresh = true;
+    for part in parts {
+        if !fresh && line.len() + 1 + part.len() > 80 {
+            out.push_str(&line);
+            out.push('\n');
+            line = indent.to_string();
+            fresh = true;
+        }
+        if !fresh {
+            line.push(' ');
+        }
+        line.push_str(&part);
+        fresh = false;
+    }
+    out.push_str(&line);
+    out.push('\n');
+    out
+}
+
+fn command_help(spec: &CommandSpec) -> String {
+    let mut out = wrap_synopsis("Usage: blt ", "           ", spec.syntax);
+    out.push_str(&format!("\n{}\n", spec.description));
+    if let Some(details) = command_details(spec.name) {
+        out.push_str(&format!("{details}\n"));
+    }
+    let mut options: Vec<(String, String)> = Vec::new();
+    if JSON_CMDS.contains(&spec.name) {
+        options.push(("--json".to_string(), "machine-readable output".to_string()));
+    }
+    for arg in spec.args.iter().filter(|arg| arg.cli.is_some()) {
+        options.push((
+            option_label(spec, arg),
+            option_description(spec.name, arg.name),
+        ));
+    }
+    options.push(("--help, -h".to_string(), "show this help page".to_string()));
+    let width = options
+        .iter()
+        .map(|(label, _)| label.len())
+        .max()
+        .unwrap_or(0);
+    out.push_str("\nOptions:\n");
+    for (label, description) in options {
+        out.push_str(&format!("  {label:<width$}  {description}\n"));
+    }
+    out.push_str("\nExamples:\n");
+    for example in command_examples(spec.name) {
+        out.push_str(&format!("  {example}\n"));
+    }
+    out
+}
+
 fn help_text() -> String {
     let mut out = String::from(
         "Billet - file-based issue tracker and project memory\n\nUsage: blt [--json] COMMAND [ARGS]\n\n",
@@ -1257,7 +1466,10 @@ fn help_text() -> String {
         out.push('\n');
         for spec in COMMANDS.iter().filter(|spec| spec.group == *group) {
             let line = format!("  {}", spec.syntax);
-            if line.len() <= 34 && line.len() + 2 + spec.description.len() <= 80 {
+            if line.len() > 80 {
+                out.push_str(&wrap_synopsis("  ", "    ", spec.syntax));
+                out.push_str(&format!("{:34}{}\n", "", spec.description));
+            } else if line.len() <= 32 && line.len() + 2 + spec.description.len() <= 80 {
                 out.push_str(&format!("{line:<34}{}\n", spec.description));
             } else {
                 out.push_str(&line);
@@ -1269,19 +1481,41 @@ fn help_text() -> String {
             out.push('\n');
         }
     }
-    out.push_str("\nOptions\n  --json             machine output for read commands\n  -p, --priority N   0 (highest) to 4, default 2\n  S                  proposed|open|claimed|review|closed|all\n  --                 end of options; what follows is text\n  --help, --version");
+    out.push_str(
+        "\nFor command options and examples, run: blt help CMD\n\nOptions\n  --json             machine output for read commands\n  -p, --priority PRIORITY\n                     0 (highest) to 4, default 2\n  STATUS             proposed|open|claimed|review|closed|all\n  --                 end of options; what follows is text\n  --help, --version",
+    );
     out
 }
 
+fn command_usage(error: Fail, spec: &CommandSpec) -> Fail {
+    if error.code != 2 {
+        return error;
+    }
+    Fail {
+        code: error.code,
+        msg: format!(
+            "{}\n{}See 'blt help {}'.",
+            error.msg,
+            wrap_synopsis("Usage: blt ", "           ", spec.syntax),
+            spec.name
+        ),
+    }
+}
+
 pub fn run(args: &[String], cwd: &Path) -> Result<CommandOutput, Fail> {
-    run_inner(args, cwd, true)
+    run_inner(args, cwd, true, true)
 }
 
 pub(crate) fn run_mcp(args: &[String], cwd: &Path) -> Result<CommandOutput, Fail> {
-    run_inner(args, cwd, false)
+    run_inner(args, cwd, false, false)
 }
 
-fn run_inner(args: &[String], cwd: &Path, allow_stdin: bool) -> Result<CommandOutput, Fail> {
+fn run_inner(
+    args: &[String],
+    cwd: &Path,
+    allow_stdin: bool,
+    cli: bool,
+) -> Result<CommandOutput, Fail> {
     if args.is_empty() {
         return Ok(CommandOutput::plain(format!("{}\n", help_text())));
     }
@@ -1304,8 +1538,22 @@ fn run_inner(args: &[String], cwd: &Path, allow_stdin: bool) -> Result<CommandOu
                 };
                 break a.to_string();
             }
-            "--help" | "-h" | "help" => {
+            "--help" | "-h" => {
                 return Ok(CommandOutput::plain(format!("{}\n", help_text())));
+            }
+            "help" => {
+                let Some(name) = args.get(i + 1) else {
+                    return Ok(CommandOutput::plain(format!("{}\n", help_text())));
+                };
+                let Some(spec) = command_for_name(name) else {
+                    return Err(usage(format!("unknown command {name}; try `blt --help`")));
+                };
+                if let Some(extra) = args.get(i + 2) {
+                    return Err(usage(format!(
+                        "unexpected argument {extra}; try `blt help {name}`"
+                    )));
+                }
+                return Ok(CommandOutput::plain(command_help(spec)));
             }
             "--version" => {
                 return Ok(CommandOutput::plain(format!(
@@ -1320,13 +1568,25 @@ fn run_inner(args: &[String], cwd: &Path, allow_stdin: bool) -> Result<CommandOu
         };
     };
     let tail: Vec<String> = args[i + 1..].to_vec();
-    if json && !JSON_CMDS.contains(&cmd.as_str()) {
-        return Err(usage(format!("--json is not valid for `{cmd}`")));
-    }
-    let Some(spec) = COMMANDS.iter().find(|spec| spec.name == cmd) else {
+    let Some(spec) = command_for_name(&cmd) else {
         return Err(usage(format!("unknown command {cmd}; try `blt --help`")));
     };
-    (spec.handler)(&tail, cwd, json, allow_stdin)
+    if cli && asks_for_help(spec, &tail) {
+        return Ok(CommandOutput::plain(command_help(spec)));
+    }
+    if json && !JSON_CMDS.contains(&cmd.as_str()) {
+        let error = usage(format!("--json is not valid for `{cmd}`"));
+        return if cli {
+            Err(command_usage(error, spec))
+        } else {
+            Err(error)
+        };
+    }
+    match (spec.handler)(&tail, cwd, json, allow_stdin) {
+        Ok(output) => Ok(output),
+        Err(error) if cli => Err(command_usage(error, spec)),
+        Err(error) => Err(error),
+    }
 }
 
 fn handle_init(args: &[String], cwd: &Path, _: bool, _: bool) -> R<CommandOutput> {

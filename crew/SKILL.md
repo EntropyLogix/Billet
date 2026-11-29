@@ -1,6 +1,6 @@
 ---
 name: blt-crew
-description: Review loop for Billet issues (architect, developer, auditors, lead). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly.
+description: "Review loop for Billet issues (architect, developer, auditors, lead). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly. Syntax: dev ID | audit ID | audit ID --extra [N] | architect ID | status ID | flow"
 argument-hint: "dev ID | audit ID | audit ID --extra [N] | architect ID | status ID | flow"
 allowed-tools: Bash(blt-crew:*), Bash(~/.claude/skills/blt-crew/bin/crew:*)
 ---

@@ -5907,6 +5907,26 @@ fn crew_shows_people_only_the_usage_forms() {
         .filter(|form| *form != "fingerprint")
         .collect();
     assert_eq!(hint.split(" | ").collect::<Vec<_>>(), person_forms);
+    let frontmatter = skill.split("---\n").nth(1).unwrap();
+    for line in frontmatter.lines() {
+        let (key, value) = line.split_once(": ").unwrap();
+        assert!(
+            (value.starts_with('"')
+                && value.ends_with('"')
+                && !value[1..value.len() - 1].contains('"'))
+                || !(value.contains(": ") || value.contains(" #")),
+            "SKILL.md {key} is not a valid YAML plain scalar: {value}"
+        );
+    }
+    let description = skill
+        .lines()
+        .find_map(|line| line.strip_prefix("description: "))
+        .unwrap()
+        .trim_matches('"');
+    assert!(
+        description.ends_with(&format!(" Syntax: {hint}")),
+        "the description ends with the argument-hint forms: {description}"
+    );
     for doc in ["crew/README.md", "crew/SKILL.md", "README.md"] {
         let text = fs::read_to_string(root.join(doc)).unwrap();
         for code in text.split('`').skip(1).step_by(2) {

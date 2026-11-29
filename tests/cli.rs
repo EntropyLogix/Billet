@@ -5507,6 +5507,14 @@ fn crew_review_loop() {
     only_role(&out, "lead");
     assert!(out.contains("Code:  matches the handoff"), "{out}");
     assert!(
+        out.contains("After your own audit, run `")
+            && out.contains(&format!("/crew/bin/crew status {id}`.\n")),
+        "the lead reads auditor progress from status: {out}"
+    );
+    assert!(out.contains("use them without asking"), "{out}");
+    assert!(out.contains("ask the person once"), "{out}");
+    assert!(!out.contains("whether every auditor has"), "{out}");
+    assert!(
         out.contains(&format!(
             "Write: {}/audit-a1.md (existing, verdict: changes needed)",
             round(1)

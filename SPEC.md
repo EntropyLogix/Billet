@@ -304,16 +304,17 @@ contract and acceptance checks for v1.
     Markdown or TODO files; the agent's built-in todo or plan tool holds
     only the steps of the current task, and anything that must outlive the
     session goes to `blt`;
-  - `blt` comes from `https://github.com/EntropyLogix/Billet`; if it is not
-    installed, ask a person to install it with
-    `cargo install --locked --git https://github.com/EntropyLogix/Billet --tag vX.Y.Z`,
-    where `X.Y.Z` is the version of `blt`;
+  - if `blt` is not installed, ask a person to install it, pointing to the
+    install section of the README
+    (`https://github.com/EntropyLogix/Billet#install`); the text names no
+    version, so it does not change between releases;
   - run `blt start`; `blt ready` lists approved, unblocked work; `blt show ID`
     reads one issue; an issue authorizes only its described scope; refer to
     issues by the handle `blt` prints, in commands and in messages, and a
     person may give only the number;
-  - claim before working with `blt claim ID --by NAME` using the agent's
-    name; `--force` only on a person's explicit instruction for that issue;
+  - claim before working with `blt claim ID --by NAME`, where NAME is the
+    agent's role or session name, never the account or machine name;
+    `--force` only on a person's explicit instruction for that issue;
   - submit with `blt review ID --summary TEXT`; approving, revising,
     returning for rework, and closing are for people unless a person
     explicitly says otherwise for that issue;

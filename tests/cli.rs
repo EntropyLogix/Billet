@@ -1435,17 +1435,14 @@ fn start_covers_workflow_rules_in_order() {
         "Do not keep task lists",
         "built-in todo or plan tool",
         "anything that must outlive this session in `blt`",
-        concat!(
-            "cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v",
-            env!("CARGO_PKG_VERSION")
-        ),
-        "https://github.com/EntropyLogix/Billet",
+        "ask a person to install it",
+        "https://github.com/EntropyLogix/Billet#install",
         "blt start` for the workflow",
         "blt ready` lists approved, unblocked work",
         "blt show ID` reads one issue",
         "authorizes only its described scope",
         "blt claim ID --by NAME",
-        "your agent name",
+        "your role or session name, never the account or machine name",
         "blt review ID --summary TEXT",
         "returning for rework",
         "for people unless a person explicitly tells you otherwise",
@@ -1457,6 +1454,10 @@ fn start_covers_workflow_rules_in_order() {
         "your own memory",
         "blt check` and report to a person",
     ];
+    assert!(
+        !workflow.contains(env!("CARGO_PKG_VERSION")),
+        "the workflow text must not change between releases: {workflow}"
+    );
     let agents = fs::read_to_string(d.join("AGENTS.md")).unwrap();
     let mut at = 0;
     for token in tokens {

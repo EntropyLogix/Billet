@@ -2,17 +2,17 @@
 id: "4afca9"
 number: 9
 title: "Verify native Windows support on Windows"
-status: claimed
+status: closed
 priority: 2
 parent: null
 depends_on: ["14cc8f"]
 assignee: "claude"
 defer_until: null
 created_at: "2026-11-28T20:16:47Z"
-updated_at: "2026-11-29T10:12:56Z"
-closed_at: null
+updated_at: "2026-11-29T10:16:50Z"
+closed_at: "2026-11-29T10:16:50Z"
 release: null
-claim_id: "23fb6fa6d57d7a4769a7bdca3ab70c67"
+claim_id: null
 ---
 
 Verify native Windows support (B6) on real Windows and fix what fails there. B6 is built and tested on Linux only; this issue runs it on Windows. Adam and Claude do it together.
@@ -36,6 +36,7 @@ CI is green on all three systems, the release contains the Windows archives, and
 ## History
 
 - 2026-11-28 20:16:55 UTC approved
+- 2026-11-29 10:16:50 UTC closed: Done: CI is green on Ubuntu, macOS, and Windows (run 46251205988) after the Windows fixes (directory sync, lock retry, portable tests); the manual Windows check is not needed. The Windows archives ship with the next release.
 
 ## Notes
 

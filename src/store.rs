@@ -319,16 +319,31 @@ pub struct Lock {
     _file: fs::File,
 }
 
+fn open_lock(options: &fs::OpenOptions, path: &Path) -> io::Result<fs::File> {
+    #[cfg(windows)]
+    for _ in 0..50 {
+        match options.open(path) {
+            Err(e) if e.raw_os_error() == Some(32) => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    }
+    options.open(path)
+}
+
 fn exclusive_lock(billet: &Path) -> Result<fs::File, String> {
     let path = billet.join(".lock");
     metadata_of(&path, false)?;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(|e| format!("open lock: {e}"))?;
+    let file = open_lock(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false),
+        &path,
+    )
+    .map_err(|e| format!("open lock: {e}"))?;
     file.lock().map_err(|e| format!("acquire lock: {e}"))?;
     Ok(file)
 }
@@ -347,7 +362,7 @@ fn optional_read_lock(billet: &Path) -> Result<Option<fs::File>, String> {
     if metadata_of(&path, false)?.is_none() {
         return Ok(None);
     }
-    match fs::File::open(&path) {
+    match open_lock(fs::OpenOptions::new().read(true), &path) {
         Ok(f) => Ok(Some(f)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("open lock: {e}")),

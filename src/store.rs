@@ -249,10 +249,16 @@ pub fn init(cwd: &Path, prefix: Option<&str>) -> Result<bool, String> {
     Ok(created)
 }
 
+#[cfg(not(windows))]
 fn sync_dir(dir: &Path) -> Result<(), String> {
     fs::File::open(dir)
         .and_then(|f| f.sync_all())
         .map_err(|e| format!("sync {}: {e}", path_text(diagnostic_path(dir))))
+}
+
+#[cfg(windows)]
+fn sync_dir(_: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {

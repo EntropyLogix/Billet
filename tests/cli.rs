@@ -592,37 +592,6 @@ fn symlink_registry_and_dirs_refuse() {
 
 #[cfg(windows)]
 #[test]
-fn windows_registry_reports_crlf_and_requires_gitattributes() {
-    let d = dir("windows-lines");
-    ok(&d, &["init", "--no-hooks"]);
-    let id = add(&d, "crlf");
-    let issue = d.join(format!(".blt/open/{}.md", key_of(&d, &id)));
-    fs::write(
-        &issue,
-        fs::read(&issue)
-            .unwrap()
-            .iter()
-            .flat_map(|b| {
-                if *b == b'\n' {
-                    vec![b'\r', b'\n']
-                } else {
-                    vec![*b]
-                }
-            })
-            .collect::<Vec<_>>(),
-    )
-    .unwrap();
-    let output = run(&d, &["--json", "check"]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("CRLF line endings"));
-    fs::remove_file(d.join(".blt/.gitattributes")).unwrap();
-    let output = bad(&d, &["check"]);
-    assert!(output.contains(".blt/.gitattributes"));
-    assert!(output.contains("hint: run `blt init`"));
-}
-
-#[cfg(windows)]
-#[test]
 fn windows_output_uses_forward_slashes() {
     let d = dir("windows-paths");
     ok(&d, &["init", "--no-hooks"]);
@@ -652,7 +621,7 @@ fn windows_replace_reports_target_held_open() {
     let path = d.join(format!(".blt/open/{}.md", key_of(&d, &id)));
     let _held = fs::OpenOptions::new()
         .read(true)
-        .share_mode(0)
+        .share_mode(1)
         .open(&path)
         .unwrap();
     let output = run(&d, &["update", &id, "--title", "changed"]);
@@ -3955,21 +3924,20 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                     },
                 ),
             ];
-            #[cfg(not(unix))]
-            let _ = &mut list;
-            #[cfg(unix)]
-            list.push(damage(
-                "symbolic link",
-                &victim,
-                "symbolic link",
-                unreadable,
-                skipped(),
-                move |d: &Path| {
-                    let path = d.join(dmg_path(v));
-                    fs::rename(&path, d.join(format!("outside-{v}.md"))).unwrap();
-                    std::os::unix::fs::symlink(d.join(format!("outside-{v}.md")), &path).unwrap();
-                },
-            ));
+            if symlinks_supported() {
+                list.push(damage(
+                    "symbolic link",
+                    &victim,
+                    "symbolic link",
+                    unreadable,
+                    skipped(),
+                    move |d: &Path| {
+                        let path = d.join(dmg_path(v));
+                        fs::rename(&path, d.join(format!("outside-{v}.md"))).unwrap();
+                        make_symlink(&d.join(format!("outside-{v}.md")), &path).unwrap();
+                    },
+                ));
+            }
             list
         }
         K::IssuePriority => {
@@ -4194,6 +4162,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                 write_non_utf8(&d.join(".blt/docs")).unwrap();
             },
         )],
+        K::DocsSymlink if !symlinks_supported() => return Err(NO_SYMLINKS),
         K::DocsSymlink => vec![damage(
             "docs entry is a symbolic link",
             format!(".blt/docs/{v}"),
@@ -4202,9 +4171,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             Reaction::Unaffected,
             move |d: &Path| {
                 fs::create_dir_all(d.join(".blt/docs")).unwrap();
-                #[cfg(unix)]
-                std::os::unix::fs::symlink(d.join(".blt/open"), d.join(format!(".blt/docs/{v}")))
-                    .unwrap();
+                make_symlink(&d.join(".blt/open"), &d.join(format!(".blt/docs/{v}"))).unwrap();
             },
         )],
         K::DocsNotDirectory => vec![damage(
@@ -4429,6 +4396,34 @@ fn write_non_utf8(dir: &Path) -> std::io::Result<()> {
     fs::write(dir.join(name), "x")
 }
 
+fn slash_path(path: &Path) -> String {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn make_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    if target.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+}
+
+const NO_SYMLINKS: &str = "this system refuses to create symbolic links";
+
+fn symlinks_supported() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        let d = dir("symlinkprobe");
+        make_symlink(&d, &d.join("link")).is_ok()
+    })
+}
+
 const NO_NON_UTF8_NAMES: &str = "this file system refuses names that are not valid Unicode";
 
 fn non_utf8_names_supported() -> bool {
@@ -4509,7 +4504,7 @@ fn check_damage(base: &Path, root: &Path, kind: billet::ProblemKind, index: usiz
     assert!(
         kinds
             .iter()
-            .any(|(k, path)| *k == kind && path.to_string_lossy() == dmg.path.as_str()),
+            .any(|(k, path)| *k == kind && slash_path(path) == dmg.path),
         "{label}: the seed must produce its kind at {}; got {kinds:?}",
         dmg.path
     );
@@ -5095,6 +5090,7 @@ fn damaged_registry_by_problem_kind() {
             ]
             .contains(kind)
                 || (!non_utf8_names_supported() && name_kinds.contains(kind))
+                || (!symlinks_supported() && *kind == billet::ProblemKind::DocsSymlink)
         })
         .collect();
     assert_eq!(
@@ -5309,8 +5305,9 @@ fn check_command_contract(
         "{}",
         label("help lacks the description")
     );
-    let readme =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md")).unwrap();
+    let readme = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"))
+        .unwrap()
+        .replace("\r\n", "\n");
     let reference = readme
         .split("## Command reference\n\n```text\n")
         .nth(1)

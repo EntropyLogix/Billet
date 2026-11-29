@@ -8,7 +8,7 @@ BIN_DIR="$HOME/.local/bin"
 
 usage() {
     echo "usage: $0 [--claude | --codex] [--bin=DIR] [--uninstall]"
-    echo "Installs the blt-crew skill for Claude Code and Codex (both by default)"
+    echo "Installs the blt-crew skill for Claude Code and for Codex and Devin (both by default)"
     echo "and the blt-crew command in DIR (default ~/.local/bin)."
     exit 1
 }
@@ -119,7 +119,7 @@ done
 
 if [ "$mode" = uninstall ]; then
     [ "$claude" = yes ] && remove_skill "$CLAUDE_SKILL" && echo "removed blt-crew for Claude Code: $CLAUDE_SKILL"
-    [ "$codex" = yes ] && remove_skill "$CODEX_SKILL" && echo "removed blt-crew for Codex: $CODEX_SKILL"
+    [ "$codex" = yes ] && remove_skill "$CODEX_SKILL" && echo "removed blt-crew for Codex and Devin: $CODEX_SKILL"
     link_command
     exit 0
 fi
@@ -142,6 +142,6 @@ fi
 
 check_link
 [ "$claude" = yes ] && install_skill "$CLAUDE_SKILL" "Claude Code"
-[ "$codex" = yes ] && install_skill "$CODEX_SKILL" "Codex"
+[ "$codex" = yes ] && install_skill "$CODEX_SKILL" "Codex and Devin"
 link_command
-echo "start a role in a new session: /blt-crew ... (Claude Code) or \$blt-crew ... (Codex)"
+echo "start a role in a new session: /blt-crew ... (Claude Code), \$blt-crew ... (Codex), or /agents:blt-crew ... (Devin)"

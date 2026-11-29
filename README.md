@@ -410,6 +410,9 @@ it in an already-initialized checkout is the opt-in path:
 - `blt init --no-hooks` skips the hook configuration (it does not remove
   existing hooks) but still updates `AGENTS.md`.
 
+Devin CLI needs no integration of its own: it reads `AGENTS.md` and imports
+the hooks in `.claude/settings.json`, including this SessionStart hook.
+
 The hook payload is the static `blt start` workflow text wrapped as
 `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":…}}`.
 It reads no issue or memory contents, takes no lock, and runs no other
@@ -417,7 +420,7 @@ executables.
 
 ## Optional: blt-crew
 
-[`crew/`](crew/) is an optional skill for Claude Code and Codex that runs a
+[`crew/`](crew/) is an optional skill for Claude Code, Codex, and Devin that runs a
 review loop on top of Billet:
 
 1. Optionally, an architect turns a proposal into a contract, with an

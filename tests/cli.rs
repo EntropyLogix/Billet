@@ -5965,10 +5965,15 @@ fn crew_shows_people_only_the_usage_forms() {
     for doc in ["crew/README.md", "crew/SKILL.md", "README.md"] {
         let text = fs::read_to_string(root.join(doc)).unwrap();
         for code in text.split('`').skip(1).step_by(2) {
-            let Some(command) = ["/blt-crew ", "$blt-crew ", "blt-crew "]
-                .iter()
-                .find_map(|prefix| code.strip_prefix(prefix))
-            else {
+            let Some(command) = [
+                "/blt-crew ",
+                "$blt-crew ",
+                "/agents:blt-crew ",
+                "/claude:blt-crew ",
+                "blt-crew ",
+            ]
+            .iter()
+            .find_map(|prefix| code.strip_prefix(prefix)) else {
                 continue;
             };
             assert!(

@@ -17,9 +17,9 @@ uses statuses, the history, notes, and the issue's documents directory.
 | 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
 | 5 | the person runs `blt close ID --reason ...` | done |
 
-In Codex, start a role with `$blt-crew dev ID` and so on. In a terminal,
-or when an agent proposes the next step, the same command is
-`blt-crew dev ID`.
+In Codex, start a role with `$blt-crew dev ID`, and in Devin with
+`/agents:blt-crew dev ID`. In a terminal, or when an agent proposes the
+next step, the same command is `blt-crew dev ID`.
 
 `/blt-crew status ID` shows every round so far: whether the developer handed
 it over, each audit report with its verdict, and the decision. It ends with
@@ -62,9 +62,9 @@ Requirements: `blt`, `git`, `jq`, and a POSIX shell. The installer checks
 them and says how to get a missing one; it installs nothing else.
 
 ```sh
-crew/install.sh              # Claude Code and Codex
+crew/install.sh              # Claude Code, Codex, and Devin
 crew/install.sh --claude     # only Claude Code
-crew/install.sh --codex      # only Codex
+crew/install.sh --codex      # only Codex and Devin
 crew/install.sh --uninstall  # remove (combine with --claude or --codex)
 ```
 
@@ -72,15 +72,18 @@ The skill is copied to `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/blt-crew`
 and `~/.agents/skills/blt-crew`, and the `blt-crew` command is linked into
 `~/.local/bin` (`--bin=DIR` picks another directory on PATH); rerun the
 installer after updating the checkout. It touches no settings or hooks.
+Devin reads the `~/.agents` copy, the same as Codex, and also lists the
+Claude Code copy as `/claude:blt-crew`.
 
 An agent may pick the skill on its own when the person talks about a
 review or the next step of an issue. It then runs only `status` or `flow`
 and proposes the command; a role starts only when the person invokes the
-skill explicitly (`/blt-crew` in Claude Code, `$blt-crew` in Codex).
+skill explicitly (`/blt-crew` in Claude Code, `$blt-crew` in Codex,
+`/agents:blt-crew` in Devin).
 
 ## Layout
 
-- `SKILL.md`: entry point for both clients.
+- `SKILL.md`: entry point for every client.
 - `bin/crew`: checks the issue's status, computes the round,
   creates the round's files from `templates/`, verifies the code
   fingerprint, and prints the instructions of exactly one role, the status

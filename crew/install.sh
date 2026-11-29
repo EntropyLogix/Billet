@@ -4,11 +4,13 @@ set -eu
 SRC=$(cd "$(dirname "$0")" && pwd)
 CLAUDE_SKILL="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/blt-crew"
 CODEX_SKILL="$HOME/.agents/skills/blt-crew"
+ANTIGRAVITY_CLI_SKILL="$HOME/.gemini/antigravity-cli/skills/blt-crew"
+ANTIGRAVITY_CONFIG_SKILL="$HOME/.gemini/config/skills/blt-crew"
 BIN_DIR="$HOME/.local/bin"
 
 usage() {
-    echo "usage: $0 [--claude | --codex] [--bin=DIR] [--uninstall]"
-    echo "Installs the blt-crew skill for Claude Code and for Codex and Devin (both by default)"
+    echo "usage: $0 [--claude | --codex | --agy] [--bin=DIR] [--uninstall]"
+    echo "Installs the blt-crew skill for Claude Code, Codex, Devin, and Google Antigravity (all by default)"
     echo "and the blt-crew command in DIR (default ~/.local/bin)."
     exit 1
 }
@@ -54,6 +56,8 @@ install_skill() {
     install -m 0644 "$SRC/README.md" "$1/README.md"
     sed -e "s|~/.claude/skills/blt-crew|$(escape "$(display "$CLAUDE_SKILL")")|g" \
         -e "s|~/.agents/skills/blt-crew|$(escape "$(display "$CODEX_SKILL")")|g" \
+        -e "s|~/.gemini/antigravity-cli/skills/blt-crew|$(escape "$(display "$ANTIGRAVITY_CLI_SKILL")")|g" \
+        -e "s|~/.gemini/config/skills/blt-crew|$(escape "$(display "$ANTIGRAVITY_CONFIG_SKILL")")|g" \
         "$SRC/SKILL.md" >"$1/SKILL.md"
     echo "installed blt-crew for $2: $1"
 }
@@ -89,6 +93,10 @@ link_command() {
         target="$CLAUDE_SKILL/bin/crew"
     elif [ -f "$CODEX_SKILL/bin/crew" ]; then
         target="$CODEX_SKILL/bin/crew"
+    elif [ -f "$ANTIGRAVITY_CLI_SKILL/bin/crew" ]; then
+        target="$ANTIGRAVITY_CLI_SKILL/bin/crew"
+    elif [ -f "$ANTIGRAVITY_CONFIG_SKILL/bin/crew" ]; then
+        target="$ANTIGRAVITY_CONFIG_SKILL/bin/crew"
     fi
     if [ -z "$target" ]; then
         [ "$linked" = yes ] && echo "removed the blt-crew command: $link"
@@ -105,21 +113,29 @@ link_command() {
 
 claude=yes
 codex=yes
+antigravity=yes
 mode=install
 for arg in "$@"; do
     case $arg in
-        --claude) codex=no ;;
-        --codex) claude=no ;;
+        --claude) codex=no; antigravity=no ;;
+        --codex) claude=no; antigravity=no ;;
+        --agy|--antigravity) claude=no; codex=no ;;
         --uninstall) mode=uninstall ;;
         --bin=?*) BIN_DIR=${arg#--bin=} ;;
         *) usage ;;
     esac
 done
-[ "$claude" = no ] && [ "$codex" = no ] && usage
+[ "$claude" = no ] && [ "$codex" = no ] && [ "$antigravity" = no ] && usage
 
 if [ "$mode" = uninstall ]; then
     [ "$claude" = yes ] && remove_skill "$CLAUDE_SKILL" && echo "removed blt-crew for Claude Code: $CLAUDE_SKILL"
     [ "$codex" = yes ] && remove_skill "$CODEX_SKILL" && echo "removed blt-crew for Codex and Devin: $CODEX_SKILL"
+    if [ "$antigravity" = yes ]; then
+        remove_skill "$ANTIGRAVITY_CLI_SKILL"
+        echo "removed blt-crew for Google Antigravity CLI: $ANTIGRAVITY_CLI_SKILL"
+        remove_skill "$ANTIGRAVITY_CONFIG_SKILL"
+        echo "removed blt-crew for Antigravity 2.0: $ANTIGRAVITY_CONFIG_SKILL"
+    fi
     link_command
     exit 0
 fi
@@ -143,5 +159,9 @@ fi
 check_link
 [ "$claude" = yes ] && install_skill "$CLAUDE_SKILL" "Claude Code"
 [ "$codex" = yes ] && install_skill "$CODEX_SKILL" "Codex and Devin"
+if [ "$antigravity" = yes ]; then
+    install_skill "$ANTIGRAVITY_CLI_SKILL" "Google Antigravity CLI"
+    install_skill "$ANTIGRAVITY_CONFIG_SKILL" "Antigravity 2.0"
+fi
 link_command
-echo "start a role in a new session: /blt-crew ... (Claude Code), \$blt-crew ... (Codex), or /agents:blt-crew ... (Devin)"
+echo "start a role in a new session: /blt-crew ... (Claude Code or agy), \$blt-crew ... (Codex), or /agents:blt-crew ... (Devin)"

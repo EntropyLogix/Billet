@@ -1611,6 +1611,56 @@ fn agent_instruction_line_states_preserve_outside_bytes() {
 }
 
 #[test]
+fn readme_documents_antigravity_integration_contract() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = fs::read_to_string(root.join("README.md")).unwrap();
+    let prose = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for fragment in [
+        "Google Antigravity (`agy`) reads `AGENTS.md`",
+        "Since `AGENTS.md` already tells `agy` to run `blt start`",
+        "It has its own SessionStart hooks in `.agents/hooks.json`",
+        "agy mcp add blt blt mcp",
+        "In Google Antigravity (`agy`), start a role with `/blt-crew dev ID`",
+    ] {
+        assert!(prose.contains(fragment), "README.md lacks {fragment:?}");
+    }
+    assert!(
+        prose.contains("does not import `.claude/settings.json` or `.codex/hooks.json`"),
+        "README.md must document that Antigravity imports neither existing hook file"
+    );
+}
+
+#[test]
+fn init_keeps_antigravity_on_agents_without_a_hook() {
+    let d = dir("antigravity-init");
+    assert_eq!(ok(&d, &["init"]), "initialized .blt/\n");
+    assert_eq!(
+        fs::read_to_string(d.join("AGENTS.md")).unwrap(),
+        format!("{AGENTS_LINE}\n")
+    );
+    assert!(
+        fs::read_to_string(d.join("AGENTS.md"))
+            .unwrap()
+            .contains("run `blt start`"),
+        "AGENTS.md must give Antigravity the Billet workflow entry point"
+    );
+    assert!(
+        !d.join(".agents/hooks.json").exists(),
+        "blt init must not create an Antigravity hook"
+    );
+
+    let readme =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md")).unwrap();
+    let prose = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for fragment in [
+        "Since `AGENTS.md` already tells `agy` to run `blt start`",
+        "`blt init` does not add an Antigravity hook.",
+    ] {
+        assert!(prose.contains(fragment), "README.md lacks {fragment:?}");
+    }
+}
+
+#[test]
 fn start_covers_workflow_rules_in_order() {
     let d = dir("agentrules");
     ok(&d, &["init", "--no-hooks"]);
@@ -6220,6 +6270,13 @@ fn crew_shows_people_only_the_usage_forms() {
         .collect();
     assert_eq!(hint.split(" | ").collect::<Vec<_>>(), person_forms);
     let frontmatter = skill.split("---\n").nth(1).unwrap();
+    assert_eq!(
+        frontmatter
+            .lines()
+            .find_map(|line| line.strip_prefix("name: ")),
+        Some("blt-crew"),
+        "the SKILL.md name matches the installed skill directory"
+    );
     for line in frontmatter.lines() {
         let (key, value) = line.split_once(": ").unwrap();
         assert!(
@@ -6238,6 +6295,13 @@ fn crew_shows_people_only_the_usage_forms() {
     assert!(
         description.ends_with(&format!(" Syntax: {hint}")),
         "the description ends with the argument-hint forms: {description}"
+    );
+    assert!(skill.contains("Antigravity `agy`"), "{skill}");
+    let crew_readme = fs::read_to_string(root.join("crew/README.md")).unwrap();
+    let crew_prose = crew_readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        crew_prose.contains("In Antigravity (`agy`), start a role with `/blt-crew dev ID`."),
+        "crew/README.md must name Antigravity (`agy`) and its explicit invocation"
     );
     for doc in ["crew/README.md", "crew/SKILL.md", "README.md"] {
         let text = fs::read_to_string(root.join(doc)).unwrap();
@@ -6436,6 +6500,8 @@ fn crew_install_and_uninstall() {
     };
     let claude = home.join(".claude/skills/blt-crew");
     let codex = home.join(".agents/skills/blt-crew");
+    let antigravity_cli = home.join(".gemini/antigravity-cli/skills/blt-crew");
+    let antigravity_config = home.join(".gemini/config/skills/blt-crew");
     let link = home.join(".local/bin/blt-crew");
 
     fs::create_dir_all(&codex).unwrap();
@@ -6450,7 +6516,7 @@ fn crew_install_and_uninstall() {
     let o = install(&[], None);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
     assert_eq!(fs::read_link(&link).unwrap(), claude.join("bin/crew"));
-    for skill in [&claude, &codex] {
+    for skill in [&claude, &codex, &antigravity_cli, &antigravity_config] {
         assert!(
             !fs::symlink_metadata(skill)
                 .unwrap()
@@ -6492,8 +6558,20 @@ fn crew_install_and_uninstall() {
         "the source checkout survives"
     );
 
+    let o = install(&["--uninstall", "--agy"], None);
+    assert!(o.status.success());
+    assert!(!antigravity_cli.exists() && !antigravity_config.exists());
+    assert!(
+        claude.join("SKILL.md").is_file() && codex.join("SKILL.md").is_file(),
+        "--uninstall --agy keeps the other clients"
+    );
+
     let o = install(&["--claude"], Some(&custom));
     assert!(o.status.success());
+    assert!(
+        !antigravity_cli.exists() && !antigravity_config.exists(),
+        "--claude does not install Antigravity"
+    );
     let skill = fs::read_to_string(custom.join("skills/blt-crew/SKILL.md")).unwrap();
     let crew_path = format!("{}/skills/blt-crew/bin/crew", custom.display());
     assert!(
@@ -6517,6 +6595,7 @@ fn crew_install_and_uninstall() {
     assert!(o.status.success());
     assert!(String::from_utf8_lossy(&o.stdout).contains("removed the blt-crew command"));
     assert!(!claude.exists() && !codex.exists());
+    assert!(!antigravity_cli.exists() && !antigravity_config.exists());
     assert!(
         fs::symlink_metadata(&link).is_err(),
         "the command is removed"
@@ -6526,9 +6605,30 @@ fn crew_install_and_uninstall() {
         "nothing to remove is not reported"
     );
 
+    let empty = |dir: &Path| fs::read_dir(dir).map_or(true, |mut d| d.next().is_none());
+    let o = install(&["--agy"], None);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    for skill in [&antigravity_cli, &antigravity_config] {
+        assert_eq!(
+            fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+            fs::read_to_string(source.join("SKILL.md")).unwrap()
+        );
+    }
+    assert!(
+        empty(&home.join(".claude/skills")) && empty(&home.join(".agents/skills")),
+        "--agy installs nothing for Claude Code, Codex, or Devin"
+    );
+    let o = install(&["--uninstall", "--agy"], None);
+    assert!(o.status.success());
+    assert!(!antigravity_cli.exists() && !antigravity_config.exists());
+
     let other = dir("crewbin");
     let o = install(&["--codex", &format!("--bin={}", other.display())], None);
     assert!(o.status.success());
+    assert!(
+        !antigravity_cli.exists() && !antigravity_config.exists(),
+        "--codex does not install Antigravity"
+    );
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(
         out.contains(&format!("add {} to PATH", other.display())),

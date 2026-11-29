@@ -397,9 +397,9 @@ it in an already-initialized checkout is the opt-in path:
 
   The line never changes between versions, so there are no markers to
   maintain. `init` appends it when missing and leaves every other byte
-  alone; `blt check` reports a file without it. The workflow rules
-  themselves come from `blt start` through the hook below, so they are not
-  repeated in `AGENTS.md`.
+  alone; `blt check` reports a file without it. For clients with a
+  SessionStart hook, the workflow rules themselves come from `blt start` through
+  the hook below, so they are not repeated in `AGENTS.md`.
 - `.claude/settings.json` and `.codex/hooks.json` each gain one SessionStart
   hook group running `blt start --hook-json` (no matcher: it fires for every
   session source, including after `/clear` and compaction). Codex 0.133 added the compact
@@ -423,6 +423,19 @@ it in an already-initialized checkout is the opt-in path:
 Devin CLI needs no integration of its own: it reads `AGENTS.md` and imports
 the hooks in `.claude/settings.json`, including this SessionStart hook.
 
+Google Antigravity (`agy`) reads `AGENTS.md` and project customizations from
+`.agents/`. Its CLI also reads skills from
+`~/.gemini/antigravity-cli/skills/`, while Antigravity 2.0 reads the shared
+personal directory `~/.gemini/config/skills/`; the current `agy` CLI does not
+read the global `~/.agents/skills/` copy. It has its own SessionStart hooks in
+`.agents/hooks.json` and does not import `.claude/settings.json` or
+`.codex/hooks.json`. Since `AGENTS.md` already tells `agy` to run `blt start`,
+`blt init` does not add an Antigravity hook. The Antigravity hook protocol uses
+`injectSteps`, so the Claude Code and Codex `--hook-json` payload is not reused.
+Register the MCP server with `agy mcp add blt blt mcp`; the command stores the
+personal server in `~/.gemini/config/mcp_config.json`, and a project can keep
+its own server configuration in `.agents/mcp_config.json`.
+
 The hook payload is the static `blt start` workflow text wrapped as
 `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":…}}`.
 It reads no issue or memory contents, takes no lock, and runs no other
@@ -430,7 +443,8 @@ executables.
 
 ## Optional: blt-crew
 
-[`crew/`](crew/) is an optional skill for Claude Code, Codex, and Devin that runs a
+[`crew/`](crew/) is an optional skill for Claude Code, Codex, Devin, and Google
+Antigravity that runs a
 review loop on top of Billet:
 
 1. Optionally, before a person approves a proposal, a designer designs
@@ -446,6 +460,8 @@ review loop on top of Billet:
 
 `/blt-crew status ID` lists each round's handoff, audit reports with their
 verdicts, and decision.
+
+In Google Antigravity (`agy`), start a role with `/blt-crew dev ID`.
 
 Crew uses only Billet's statuses, history, notes, and issue documents; the
 `blt` binary does not depend on it. Install it with `crew/install.sh`, which

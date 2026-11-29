@@ -2,18 +2,20 @@
 name: blt-crew
 description: "Review loop for Billet issues (designer, architect, developer, auditors, lead). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly. Syntax: dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | status ID | flow"
 argument-hint: "dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | status ID | flow"
-allowed-tools: Bash(blt-crew:*), Bash(~/.claude/skills/blt-crew/bin/crew:*)
+allowed-tools: Bash(blt-crew:*), Bash(~/.claude/skills/blt-crew/bin/crew:*), Bash(~/.agents/skills/blt-crew/bin/crew:*), Bash(~/.gemini/antigravity-cli/skills/blt-crew/bin/crew:*), Bash(~/.gemini/config/skills/blt-crew/bin/crew:*)
 ---
 
 The command is `blt-crew`. If it is not on PATH, use
 `~/.claude/skills/blt-crew/bin/crew` (in Codex and Devin
-`~/.agents/skills/blt-crew/bin/crew`) with the same arguments.
+`~/.agents/skills/blt-crew/bin/crew`, in Antigravity CLI
+`~/.gemini/antigravity-cli/skills/blt-crew/bin/crew`, or in Antigravity 2.0
+`~/.gemini/config/skills/blt-crew/bin/crew`) with the same arguments.
 
 The person's arguments: $ARGUMENTS (where this is not replaced, the text
 after the skill's command in the person's message).
 
 **Explicit invocation.** The person invoked this skill when they typed its
-command: `/blt-crew` (Claude Code), `$blt-crew` (Codex), or
+command: `/blt-crew` (Claude Code or Antigravity `agy`), `$blt-crew` (Codex), or
 `/agents:blt-crew` or `/claude:blt-crew` (Devin). This is the case
 whenever you did not load the skill yourself with a tool call. Then run
 `blt-crew` with their arguments exactly as given and follow its output: it

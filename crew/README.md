@@ -19,9 +19,10 @@ uses statuses, the history, notes, and the issue's documents directory.
 | 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
 | 5 | the person runs `blt close ID --reason ...` | done |
 
-In Codex, start a role with `$blt-crew dev ID`, and in Devin with
-`/agents:blt-crew dev ID`. In a terminal, or when an agent proposes the
-next step, the same command is `blt-crew dev ID`.
+In Antigravity (`agy`), start a role with `/blt-crew dev ID`. In Codex, use
+`$blt-crew dev ID`, and in Devin use `/agents:blt-crew dev ID`. In a
+terminal, or when an agent proposes the next step, the same command is
+`blt-crew dev ID`.
 
 `/blt-crew status ID` shows every round so far: whether the developer handed
 it over, each audit report with its verdict, and the decision. It ends with
@@ -81,24 +82,28 @@ Requirements: `blt`, `git`, `jq`, and a POSIX shell. The installer checks
 them and says how to get a missing one; it installs nothing else.
 
 ```sh
-crew/install.sh              # Claude Code, Codex, and Devin
+crew/install.sh              # Claude Code, Codex, Devin, and Antigravity (agy)
 crew/install.sh --claude     # only Claude Code
 crew/install.sh --codex      # only Codex and Devin
-crew/install.sh --uninstall  # remove (combine with --claude or --codex)
+crew/install.sh --agy        # only Google Antigravity
+crew/install.sh --uninstall  # remove (combine with --claude, --codex, or --agy)
 ```
 
 The skill is copied to `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/blt-crew`
-and `~/.agents/skills/blt-crew`, and the `blt-crew` command is linked into
-`~/.local/bin` (`--bin=DIR` picks another directory on PATH); rerun the
-installer after updating the checkout. It touches no settings or hooks.
-Devin reads the `~/.agents` copy, the same as Codex, and also lists the
-Claude Code copy as `/claude:blt-crew`.
+and `~/.agents/skills/blt-crew`, and to
+`~/.gemini/antigravity-cli/skills/blt-crew` and
+`~/.gemini/config/skills/blt-crew` for Google Antigravity. The
+`blt-crew` command is linked into `~/.local/bin` (`--bin=DIR` picks another
+directory on PATH); rerun the installer after updating the checkout. It
+touches no settings or hooks. Devin reads the `~/.agents` copy, the same as
+Codex, and also lists the Claude Code copy as `/claude:blt-crew`. Antigravity
+can also load a project copy from `.agents/skills/blt-crew`.
 
 An agent may pick the skill on its own when the person talks about a
 review or the next step of an issue. It then runs only `status` or `flow`
 and proposes the command; a role starts only when the person invokes the
-skill explicitly (`/blt-crew` in Claude Code, `$blt-crew` in Codex,
-`/agents:blt-crew` in Devin).
+skill explicitly (`/blt-crew` in Claude Code or Antigravity (`agy`),
+`$blt-crew` in Codex, `/agents:blt-crew` in Devin).
 
 ## Layout
 

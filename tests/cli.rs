@@ -5153,7 +5153,13 @@ fn check_command_contract(
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let before = tree_bytes(dir);
         let o = run(dir, &refs);
-        assert_eq!(o.status.code(), Some(code), "{} {refs:?}", label(what));
+        assert_eq!(
+            o.status.code(),
+            Some(code),
+            "{} {refs:?}: {}",
+            label(what),
+            String::from_utf8_lossy(&o.stderr)
+        );
         assert_eq!(
             String::from_utf8_lossy(&o.stderr),
             stderr,
@@ -5268,7 +5274,13 @@ fn check_command_contract(
                 let args = with(&argv, &[flag, value]);
                 let refs: Vec<&str> = args.iter().map(String::as_str).collect();
                 let o = run(reg, &refs);
-                assert_eq!(o.status.code(), Some(2), "{} {value:?}", label(flag));
+                assert_eq!(
+                    o.status.code(),
+                    Some(2),
+                    "{} {value:?}: {}",
+                    label(flag),
+                    String::from_utf8_lossy(&o.stderr)
+                );
                 assert_eq!(
                     String::from_utf8_lossy(&o.stderr),
                     format!("blt: invalid priority {value:?}; expected 0..=4\n"),

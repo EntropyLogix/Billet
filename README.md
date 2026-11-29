@@ -43,7 +43,7 @@ archive contains `blt.exe`, `LICENSE`, and `licenses/`.
 From source, with Rust 1.89 or newer:
 
 ```sh
-cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.0.3
+cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.1.0
 cargo install --path . --locked    # from a checkout
 ```
 

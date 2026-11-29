@@ -9,9 +9,9 @@ depends_on: ["14cc8f"]
 assignee: "claude"
 defer_until: null
 created_at: "2026-11-28T20:16:47Z"
-updated_at: "2026-11-29T10:16:50Z"
+updated_at: "2026-11-29T10:24:58Z"
 closed_at: "2026-11-29T10:16:50Z"
-release: null
+release: "1.1.0"
 claim_id: null
 ---
 

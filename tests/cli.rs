@@ -947,6 +947,8 @@ fn tree_bytes(root: &Path) -> Vec<(String, Vec<u8>)> {
             let ft = e.file_type().unwrap();
             if ft.is_dir() {
                 walk(&e.path(), &p, out);
+            } else if ft.is_file() && e.file_name() == ".lock" {
+                out.push((p.to_string_lossy().to_string(), b"LOCK".to_vec()));
             } else if ft.is_file() {
                 out.push((p.to_string_lossy().to_string(), fs::read(e.path()).unwrap()));
             } else {

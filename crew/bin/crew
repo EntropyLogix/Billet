@@ -43,7 +43,9 @@ Usage:
   blt-crew flow                   the review loop, step by step
   blt-crew fingerprint            code fingerprint for a handoff
 
-Run blt-crew inside the project that holds the Billet registry.
+Run blt-crew inside the project that holds the Billet registry. In a linked
+git worktree it uses the main checkout's registry and records the worktree
+as the place of the code.
 EOF
 }
 
@@ -66,19 +68,67 @@ round_name() {
     printf 'round-%02d' "$1"
 }
 
-find_root() {
-    dir=$PWD
+find_registry() {
+    dir=$1
     while :; do
         if [ -d "$dir/.blt" ]; then
             printf '%s\n' "$dir"
             return 0
         fi
         [ "$dir" = / ] && return 1
+        [ "$dir" = "${2:-}" ] && return 1
         dir=$(dirname "$dir")
     done
 }
 
+absolute() {
+    (cd "$1" 2>/dev/null && pwd -P)
+}
+
+quote() {
+    case $1 in
+        '' | *[!A-Za-z0-9_./~+,:@%=-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# Sets ROOT (the checkout whose registry crew uses), CODE (the top of the git
+# working tree crew was started in) and BRANCH, then enters ROOT so that every
+# blt call reads that registry. In a linked worktree ROOT is the main checkout:
+# the worktree's own .blt is the branch's copy and is never used.
+locate() {
+    [ -n "${ROOT:-}" ] && return 0
+    here=$(pwd -P)
+    CODE=
+    BRANCH=
+    main=
+    if top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
+        CODE=$(absolute "$top")
+        BRANCH=$(git symbolic-ref -q --short HEAD) ||
+            BRANCH="detached at $(git rev-parse --short HEAD 2>/dev/null || printf 'no commit')"
+        git_dir=$(absolute "$(git rev-parse --git-dir)")
+        common=$(absolute "$(git rev-parse --git-common-dir)")
+        if [ "$git_dir" != "$common" ]; then
+            list=$(git worktree list --porcelain)
+            main=$(printf '%s\n' "$list" | sed -n '1s/^worktree //p')
+            printf '%s\n' "$list" | sed -n '2p' | grep -qx bare &&
+                refuse "$CODE is a linked worktree of a bare repository: there is no main checkout with the registry."
+            main=$(absolute "$main") || refuse "the main checkout of $CODE is missing."
+        fi
+    fi
+    if [ -n "$main" ]; then
+        ROOT=$(find_registry "$main${here#"$CODE"}" "$main") ||
+            refuse "the main checkout $main has no .blt registry." \
+                "Next: cd $(quote "$main") && blt init"
+    else
+        ROOT=$(find_registry "$here") || refuse "no .blt registry found above $PWD"
+    fi
+    BLT="cd $(quote "$ROOT") && blt"
+    cd "$ROOT" || exit 2
+}
+
 load() {
+    locate
     info=$(blt show "$1" --json) || exit 2
     ID=$(printf '%s' "$info" | jq -r '.id')
     STATUS=$(printf '%s' "$info" | jq -r '.status')
@@ -93,7 +143,6 @@ load() {
         grep -E '^- [^ ]* [^ ]* UTC (submitted for review|rework requested|reopened)' |
         tail -n 1 |
         sed -E 's/^- [^ ]* [^ ]* UTC //')
-    ROOT=$(find_root) || refuse "no .blt registry found above $PWD"
 }
 
 escape() {
@@ -111,6 +160,8 @@ render() {
         -e "s|{{DECISION}}|$(escape "$DECISION")|g" \
         -e "s|{{PREVIOUS}}|$(escape "$PREVIOUS")|g" \
         -e "s|{{DOCUMENT}}|$(escape "$DOCUMENT")|g" \
+        -e "s|{{BLT}}|$(escape "$BLT")|g" \
+        -e "s|{{WORKTREE}}|$(escape "$(quote "$WORKTREE")")|g" \
         "$1"
 }
 
@@ -210,6 +261,27 @@ fingerprint() {
         "$(printf '%s' "$untracked" | cut -c1-12)"
 }
 
+recorded() {
+    grep "^$1: " "$ROOT/$HANDOFF" | tail -n 1 | sed "s/^$1: //"
+}
+
+# The worktree holding the code of the round, as the developer's crew recorded
+# it in the handoff; Root for a handoff from before crew recorded it.
+code_dir() {
+    code_dir=$(recorded Worktree)
+    printf '%s' "${code_dir:-$ROOT}"
+}
+
+code_place() {
+    [ -f "$ROOT/$HANDOFF" ] || return 0
+    code_dir=$(recorded Worktree)
+    if [ -n "$code_dir" ]; then
+        printf 'Worktree: %s (branch %s)\n' "$code_dir" "$(recorded Branch)"
+    else
+        printf 'Worktree: not recorded in the handoff; the code is read in Root\n'
+    fi
+}
+
 code_state() {
     if [ ! -f "$ROOT/$HANDOFF" ]; then
         printf 'WARNING: %s is missing; the developer did not hand over this round.' "$HANDOFF"
@@ -220,7 +292,12 @@ code_state() {
         printf 'WARNING: the handoff has no fingerprint; the audited code state is unknown.'
         return
     fi
-    current=$(cd "$ROOT" && fingerprint)
+    code_dir=$(code_dir)
+    if [ ! -d "$code_dir" ]; then
+        printf 'WARNING: the recorded worktree %s does not exist.' "$code_dir"
+        return
+    fi
+    current=$(cd "$code_dir" && fingerprint)
     if [ "$recorded" = "$current" ]; then
         printf 'matches the handoff (%s)' "$current"
     else
@@ -291,6 +368,11 @@ instructions() {
 }
 
 AUDITOR=
+ROOT=
+CODE=
+BRANCH=
+BLT=blt
+WORKTREE=none
 PREVIOUS=none
 DOCUMENT=none
 ROUND=
@@ -324,13 +406,14 @@ role_dev() {
         'rework requested'*)
             MODE=fixes
             DECISION="$DOCS/review/$(round_name "$ROUNDS")/decision.md"
-            [ -f "$ROOT/$DECISION" ] || DECISION="none (read the rework reason in blt show $ID)"
+            [ -f "$ROOT/$DECISION" ] || DECISION="none (read the rework reason in $BLT show $ID)"
             ;;
         *)
             MODE=new
             ;;
     esac
     state=$(create handoff.md "$HANDOFF")
+    record_code
     lineage
     header "developer"
     if [ -n "${claimed:-}" ]; then
@@ -348,17 +431,41 @@ role_dev() {
     else
         printf 'Architect: not reviewed\n'
     fi
+    if [ -n "$CODE" ]; then
+        printf 'Worktree: %s (branch %s), recorded in the handoff' "$WORKTREE" "$BRANCH"
+        [ -n "$previous" ] && [ "$previous" != "$WORKTREE (branch $BRANCH)" ] && printf ' (was: %s)' "$previous"
+        printf '\n'
+    else
+        printf 'Worktree: none recorded: %s is not in a git repository\n' "$here"
+    fi
     if [ "$MODE" = fixes ]; then
         printf 'Mode:  fixes after %s\n' "$(round_name "$ROUNDS")"
         printf 'Read:  %s\n' "$DECISION"
-        printf '       blt show %s (the contract)\n' "$ID"
+        printf '       %s show %s (the contract)\n' "$BLT" "$ID"
     else
         printf 'Mode:  new work\n'
-        printf 'Read:  blt show %s (the contract)\n' "$ID"
+        printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
     fi
     print_documents
     printf 'Write: %s (%s)\n' "$HANDOFF" "$state"
     instructions common.md dev.md splitting.md
+}
+
+# Records in the handoff the worktree and the branch crew was started in: the
+# developer starts crew where the code of the issue is written.
+record_code() {
+    previous=
+    [ -n "$CODE" ] || { WORKTREE=$ROOT; return 0; }
+    WORKTREE=$CODE
+    handoff_file=$ROOT/$HANDOFF
+    old_worktree=$(recorded Worktree)
+    [ -n "$old_worktree" ] && previous="$old_worktree (branch $(recorded Branch))"
+    WORKTREE_LINE="Worktree: $WORKTREE" BRANCH_LINE="Branch: $BRANCH" awk '
+        /^(Worktree|Branch): / { next }
+        /^Fingerprint:/ && !done { print ENVIRON["WORKTREE_LINE"]; print ENVIRON["BRANCH_LINE"]; done = 1 }
+        { print }
+        END { if (!done) { print ENVIRON["WORKTREE_LINE"]; print ENVIRON["BRANCH_LINE"] } }
+    ' "$handoff_file" >"$handoff_file.crew-tmp" && mv "$handoff_file.crew-tmp" "$handoff_file" || exit 2
 }
 
 allocate() {
@@ -418,8 +525,9 @@ role_audit() {
     lineage
     header "auditor $number"
     printf 'Continue: %s audit %s --extra %s\n' "$CREW" "$ID" "$number"
+    code_place
     printf 'Code:  %s\n' "$(code_state)"
-    printf 'Read:  blt show %s (the contract)\n' "$ID"
+    printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
     print_documents
     printf '       %s\n' "$HANDOFF"
     [ "$PREVIOUS" != none ] && printf '       %s (previous decision)\n' "$PREVIOUS"
@@ -445,8 +553,9 @@ role_lead() {
     decision_state=$(create decision.md "$DECISION")
     lineage
     header "lead auditor"
+    code_place
     printf 'Code:  %s\n' "$(code_state)"
-    printf 'Read:  blt show %s (the contract)\n' "$ID"
+    printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
     print_documents
     printf '       %s\n' "$HANDOFF"
     [ "$PREVIOUS" != none ] && printf '       %s (previous decision)\n' "$PREVIOUS"
@@ -469,6 +578,12 @@ role_status() {
     printf 'Issue: %s (%s' "$ID" "$STATUS"
     [ -n "$ASSIGNEE" ] && printf ', %s' "$ASSIGNEE"
     printf ')\n'
+    HANDOFF="$DOCS/review/$(round_name "$ROUNDS")/handoff.md"
+    if [ "$STATUS" = claimed ] && [ -f "$ROOT/$DOCS/review/$(round_name $((ROUNDS + 1)))/handoff.md" ]; then
+        HANDOFF="$DOCS/review/$(round_name $((ROUNDS + 1)))/handoff.md"
+    fi
+    code_place
+    [ "$STATUS" = review ] && printf 'Code:  %s\n' "$(code_state)"
     if [ "$ROUNDS" -eq 0 ]; then
         printf 'No review rounds yet.\n'
         status_next
@@ -527,14 +642,14 @@ role_proposal() {
         *) earlier=$ARCHITECT label=Architect ;;
     esac
     [ -n "$earlier" ] && printf '%s: earlier note (%s)\n' "$label" "$earlier"
-    printf 'Read:  blt show %s (the proposal)\n' "$ID"
-    printf '       blt tree %s (existing subtasks)\n' "$ID"
+    printf 'Read:  %s show %s (the proposal)\n' "$BLT" "$ID"
+    printf '       %s tree %s (existing subtasks)\n' "$BLT" "$ID"
     printf '%s\n' "$DOCUMENTS" | grep -v '^$' | grep -v -F -x "$DOCUMENT ($kind)" | while IFS= read -r line; do
         printf '       %s\n' "$line"
     done
     printf 'Write: %s (%s)\n' "$DOCUMENT" "$state"
-    printf '       the description of %s (blt update %s --body -)\n' "$ID" "$ID"
-    printf '       subtasks (blt add TITLE --parent %s --body TEXT) and blockers (blt dep add)\n' "$ID"
+    printf '       the description of %s (%s update %s --body -)\n' "$ID" "$BLT" "$ID"
+    printf '       subtasks (%s add TITLE --parent %s --body TEXT) and blockers (%s dep add)\n' "$BLT" "$ID" "$BLT"
     instructions common.md "$role.md" splitting.md
 }
 

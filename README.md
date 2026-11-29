@@ -462,6 +462,14 @@ review loop on top of Billet:
 verdicts, and decision.
 
 In Google Antigravity (`agy`), start a role with `/blt-crew dev ID`.
+With linked git worktrees, the registry is always the main checkout's. crew
+started in a worktree uses the main checkout's registry and prints every
+`blt` command of a role as `cd ROOT && blt ...`; `blt-crew dev ID` records
+the worktree and branch that hold the code in the handoff, and the auditors
+compute the code fingerprint there. A branch named `bN-short-slug` is
+recommended. The issue's `.blt` files are committed on `main` in the main
+checkout after the branch is integrated; see
+[`crew/README.md`](crew/README.md#worktrees).
 
 Crew uses only Billet's statuses, history, notes, and issue documents; the
 `blt` binary does not depend on it. Install it with `crew/install.sh`, which

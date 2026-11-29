@@ -18,25 +18,29 @@ issue.
    approach, the parts of the code involved, and the risks. Keep it one
    current document: rewrite it when a decision changes, do not append.
 4. **Write the contract.** Rewrite the issue description with
-   `blt update {{ID}} --body -`: what must be true when the work is done,
+   `{{BLT}} update {{ID}} --body -`: what must be true when the work is
+   done,
    with acceptance criteria a developer can prove (behavior, tests,
    checks) and an auditor can verify. Refer to the architecture document
    for details instead of repeating them.
 5. **Split when it helps.** If the splitting guideline below fits, create
-   subtasks with `blt add TITLE --parent {{ID}} --body TEXT`, each with its
+   subtasks with `{{BLT}} add TITLE --parent {{ID}} --body TEXT`, each with
+   its
    own contract (it may refer to this architecture document). Record work
-   that must happen first with `blt dep add`. Subtasks start as proposals
+   that must happen first with `{{BLT}} dep add`. Subtasks start as
+   proposals
    and are approved together with {{ID}}.
    A subtask needs its own architecture document only for details of its
    part. Such a document adds details and never changes a decision of an
    ancestor: a decision is written in one place, and when it changes you
    update it where it is written.
 6. **Finish.** Run
-   `blt note {{ID}} --by architect "contract ready: <one line>"`, then tell
+   `{{BLT}} note {{ID}} --by architect "contract ready: <one line>"`, then
+   tell
    the person which issues are ready for their approval
-   (`blt approve ID`). Developers see this note as a sign that the issue
+   (`{{BLT}} approve ID`). Developers see this note as a sign that the issue
    was analysed.
 
-Of the commands that change the registry, you may run only `blt update`
-(description), `blt add` (subtasks and proposals), `blt dep add`, and
-`blt note`.
+Of the commands that change the registry, you may run only `{{BLT}} update`
+(description), `{{BLT}} add` (subtasks and proposals), `{{BLT}} dep add`,
+and `{{BLT}} note`.

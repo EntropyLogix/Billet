@@ -76,6 +76,36 @@ closing an issue is always the person's decision.
 Instructions are in English. Agents talk to the person, and write their
 documents, in the person's language.
 
+## Worktrees
+
+The registry is always the main checkout's: claims, handoffs, audit
+reports, and decisions are written there, never in a branch. The code of an
+issue may live in a linked worktree on its own branch, for example
+`git worktree add -b b21-crew-worktrees ../Billet-b21 main` next to the
+main checkout. Naming the branch `bN-short-slug` after the issue number is
+recommended, not enforced.
+
+- crew started in a linked worktree uses the main checkout's registry, not
+  the branch's copy of `.blt`: its `Root:` line names the main checkout,
+  and every `blt` command in the role's instructions is printed as
+  `cd ROOT && blt ...`, because `blt` run in the worktree would read the
+  branch's copy.
+- `blt-crew dev ID` records in the round's handoff the worktree and the
+  branch it was started in (`Worktree:` and `Branch:` lines). Start it in
+  the worktree that holds the code, or run it there again to correct the
+  record; run `blt-crew fingerprint` in that worktree before handing over.
+- `blt-crew status ID` and the auditors show the recorded worktree in the
+  header and compute the fingerprint there, so the `Code:` line matches
+  while the code is unchanged, whatever else changes in the main checkout.
+  For a handoff without a `Worktree:` line, the code is read in Root.
+
+The branch carries only code. The issue's registry files change in the main
+checkout's working tree and reach `main` from there: after the branch is
+integrated (`git rebase main` in the worktree, then `git merge --ff-only`
+in the main checkout), commit the issue's `.blt` files on `main`. Keep
+`.blt` out of the branch's commits, so the merge never meets the main
+checkout's uncommitted registry changes.
+
 ## Install
 
 Requirements: `blt`, `git`, `jq`, and a POSIX shell. The installer checks
@@ -108,7 +138,8 @@ skill explicitly (`/blt-crew` in Claude Code or Antigravity (`agy`),
 ## Layout
 
 - `SKILL.md`: entry point for every client.
-- `bin/crew`: checks the issue's status, computes the round,
+- `bin/crew`: finds the registry (the main checkout's in a linked
+  worktree), checks the issue's status, computes the round,
   creates the round's files from `templates/`, verifies the code
   fingerprint, and prints the instructions of exactly one role, the status
   of the rounds, or this loop (`blt-crew flow` prints the section above).

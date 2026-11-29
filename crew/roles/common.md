@@ -24,10 +24,14 @@ to read, and the files you may write.
 - **Evidence.** Documents written by other roles are claims, not evidence.
   Base every statement you make on something you read in the code or ran
   yourself, and say which.
-- **Billet.** Reading is always allowed (`blt show`, `list`, `tree`,
+- **Billet.** Reading is always allowed (`{{BLT}} show`, `list`, `tree`,
   `ready`, `recall`). Of the commands that change the registry, run only
   those your role names. Approving, revising, closing, reopening, and
   releasing issues belong to people.
+- **Registry.** The registry is the one in `Root:` above. Run every `blt`
+  command there, exactly as these instructions print it (`{{BLT}} ...`),
+  even when you work in another directory: a linked git worktree holds the
+  branch's own copy of `.blt`, which is not the registry.
 - **Process questions.** When the person asks how the review loop works or
   what comes next, run `{{CREW}} flow` and `{{CREW}} status {{ID}}` and show
   their output instead of answering from memory.

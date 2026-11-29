@@ -15,4 +15,4 @@
 
 ## Unrelated problems recorded
 
-Fingerprint: run `{{CREW}} fingerprint` last and replace this text with its output
+Fingerprint: run `{{CREW}} fingerprint` in the worktree above last and replace this text with its output

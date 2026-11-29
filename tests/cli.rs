@@ -5763,6 +5763,11 @@ fn crew_script() -> PathBuf {
 
 #[cfg(unix)]
 fn crew_with(dir: &Path, args: &[&str], command_on_path: bool) -> Output {
+    crew_with_root(dir, args, command_on_path, None)
+}
+
+#[cfg(unix)]
+fn crew_with_root(dir: &Path, args: &[&str], command_on_path: bool, root: Option<&Path>) -> Output {
     static SHIM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
     let system: Vec<String> = std::env::var("PATH")
@@ -5780,14 +5785,16 @@ fn crew_with(dir: &Path, args: &[&str], command_on_path: bool) -> Output {
         });
         path = format!("{}:{path}", shim.display());
     }
-    Command::new(crew_script())
+    let mut command = Command::new(crew_script());
+    command
         .args(args)
         .current_dir(dir)
         .env("PATH", path)
-        .env("XDG_STATE_HOME", dir.join("xdg"))
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+        .env("XDG_STATE_HOME", dir.join("xdg"));
+    if let Some(root) = root {
+        command.env("ROOT", root);
+    }
+    command.stdin(Stdio::null()).output().unwrap()
 }
 
 #[cfg(unix)]
@@ -6078,6 +6085,13 @@ fn crew_review_loop() {
     assert!(fingerprint.starts_with("HEAD "), "{fingerprint}");
     let handoff = d.join(round(1)).join("handoff.md");
     let text = fs::read_to_string(&handoff).unwrap();
+    assert!(
+        text.contains(&format!(
+            "\nWorktree: {}\nBranch: ",
+            fs::canonicalize(&*d).unwrap().display()
+        )),
+        "dev records the checkout it was started in: {text}"
+    );
     let text: Vec<String> = text
         .lines()
         .map(|line| {
@@ -6236,6 +6250,265 @@ fn crew_review_loop() {
     assert!(
         out.contains("WARNING: the handoff has no fingerprint"),
         "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_linked_worktree() {
+    let d = dir("worktrees");
+    let main = fs::canonicalize(&*d).unwrap().join("main");
+    fs::create_dir(&main).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    git(&main, &["init", "-q", "-b", "main"]);
+    fs::write(main.join("code.txt"), "a\n").unwrap();
+    ok(&main, &["init", "--no-hooks"]);
+    let id = add(&main, "Worktree issue");
+    let proposal = ok(&main, &["add", "Proposal"]).trim().to_string();
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-qm", "init"]);
+    let wt = main.with_file_name("main-b1");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "b1-worktree",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let sub = wt.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let rooted = format!("cd {} && blt ", main.display());
+    let only_rooted = |out: &str| {
+        let mut commands = 0;
+        for (at, _) in out.match_indices("blt ") {
+            assert!(
+                out[..at].ends_with(&format!("cd {} && ", main.display())),
+                "a blt command without cd to the main checkout at byte {at}:\n{out}"
+            );
+            commands += 1;
+        }
+        assert!(commands > 0, "{out}");
+    };
+
+    let rooted_out = crew_with_root(&sub, &["dev", &id], true, Some(Path::new("/tmp")));
+    assert!(
+        rooted_out.status.success(),
+        "crew with ROOT failed: {rooted_out:?}"
+    );
+    let out = String::from_utf8(rooted_out.stdout).unwrap();
+    assert!(
+        out.contains(&format!("Root:  {} (paths", main.display())),
+        "the environment cannot override the main registry: {out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Worktree: {} (branch b1-worktree), recorded in the handoff\n",
+            wt.display()
+        )),
+        "{out}"
+    );
+    for command in [
+        format!("show {id}"),
+        format!("review {id} --summary \"round 01: <one line>\""),
+        "note`".to_string(),
+        "add TITLE --body TEXT".to_string(),
+        format!("unclaim {id}"),
+    ] {
+        assert!(
+            out.contains(&format!("`{rooted}{command}")),
+            "{command}: {out}"
+        );
+    }
+    assert!(
+        out.contains(&format!("`cd {} && blt-crew fingerprint`", wt.display())),
+        "{out}"
+    );
+    only_rooted(&out);
+    assert_eq!(show_value(&main, &id)["status"], "claimed");
+    assert_eq!(
+        show_value(&wt, &id)["status"],
+        "open",
+        "the branch's copy of the registry is not used"
+    );
+    let round = format!(".blt/docs/{}/review/round-01", key_of(&main, &id));
+    assert!(!wt.join(&round).exists());
+    let rooted_status = crew_with_root(&sub, &["status", &id], true, Some(Path::new("/tmp")));
+    assert!(
+        rooted_status.status.success(),
+        "status with ROOT failed: {rooted_status:?}"
+    );
+    let rooted_status = String::from_utf8(rooted_status.stdout).unwrap();
+    assert!(
+        rooted_status.starts_with(&format!("Issue: {id} (claimed, dev)\n")),
+        "ROOT must select the main registry: {rooted_status}"
+    );
+    assert_eq!(rooted_status, crew_ok(&sub, &["status", &id]));
+    let handoff = main.join(&round).join("handoff.md");
+    let recorded = format!(
+        "\nWorktree: {}\nBranch: b1-worktree\nFingerprint: ",
+        wt.display()
+    );
+    assert!(fs::read_to_string(&handoff).unwrap().contains(&recorded));
+
+    let moved = crew_ok(&main, &["dev", &id]);
+    assert!(
+        moved.contains(&format!(
+            "Worktree: {} (branch main), recorded in the handoff (was: {} (branch b1-worktree))\n",
+            main.display(),
+            wt.display()
+        )),
+        "{moved}"
+    );
+    let back = crew_ok(&wt, &["dev", &id]);
+    assert!(
+        back.contains(&format!("(was: {} (branch main))\n", main.display())),
+        "{back}"
+    );
+    let text = fs::read_to_string(&handoff).unwrap();
+    assert!(text.contains(&recorded), "{text}");
+    assert_eq!(text.matches("Worktree: ").count(), 1, "{text}");
+
+    fs::write(wt.join("code.txt"), "b\n").unwrap();
+    let fingerprint = crew_ok(&wt, &["fingerprint"]);
+    let text: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("Fingerprint:") {
+                format!("Fingerprint: {}", fingerprint.trim())
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    fs::write(&handoff, text.join("\n")).unwrap();
+    ok(&main, &["review", &id, "--summary", "round 01: done"]);
+    let restored_handoff = fs::read_to_string(&handoff).unwrap();
+    let missing = wt.with_file_name("missing-worktree");
+    let missing_text: Vec<String> = restored_handoff
+        .lines()
+        .map(|line| {
+            if line.starts_with("Worktree:") {
+                format!("Worktree: {}", missing.display())
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    fs::write(&handoff, missing_text.join("\n")).unwrap();
+    let missing_place = format!("Worktree: {} (branch b1-worktree)\n", missing.display());
+    let missing_warning = format!(
+        "{missing_place}Code:  WARNING: the recorded worktree {} does not exist.",
+        missing.display()
+    );
+    for dir in [&main, &sub] {
+        assert!(crew_ok(dir, &["status", &id]).contains(&missing_warning));
+    }
+    let missing_audit = crew_ok(&sub, &["audit", &id, "--extra"]);
+    assert!(missing_audit.contains(&missing_warning), "{missing_audit}");
+    fs::remove_file(main.join(&round).join("audit-2.md")).unwrap();
+    fs::write(&handoff, restored_handoff).unwrap();
+    fs::write(main.join("other.txt"), "another issue's work\n").unwrap();
+    let place = format!("Worktree: {} (branch b1-worktree)\n", wt.display());
+    let matches = format!(
+        "{place}Code:  matches the handoff ({})\n",
+        fingerprint.trim()
+    );
+    for dir in [&main, &sub] {
+        let status = crew_ok(dir, &["status", &id]);
+        assert!(
+            status.starts_with(&format!("Issue: {id} (review, dev)\n{matches}")),
+            "{status}"
+        );
+    }
+    let out = crew_ok(&sub, &["audit", &id, "--extra"]);
+    assert!(out.contains(&matches), "{out}");
+    assert!(main.join(&round).join("audit-2.md").is_file());
+    only_rooted(&out);
+    let out = crew_ok(&sub, &["audit", &id]);
+    assert!(out.contains(&matches), "{out}");
+    assert!(
+        out.contains(&format!("`{rooted}rework {id} --reason")),
+        "{out}"
+    );
+    only_rooted(&out);
+    assert!(!wt.join(&round).exists());
+
+    fs::write(wt.join("code.txt"), "c\n").unwrap();
+    let changed = format!("{place}Code:  WARNING: CHANGED since the handoff.\n");
+    assert!(crew_ok(&main, &["status", &id]).contains(&changed));
+    assert!(crew_ok(&sub, &["audit", &id, "--extra", "2"]).contains(&changed));
+
+    for role in ["designer", "architect"] {
+        let out = crew_ok(&sub, &[role, &proposal]);
+        assert!(
+            out.contains(&format!("({rooted}update {proposal} --body -)")),
+            "{out}"
+        );
+        only_rooted(&out);
+    }
+
+    let bare = dir("unregistered-main");
+    git(&bare, &["init", "-q", "-b", "main"]);
+    git(&bare, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let linked = bare.join("linked");
+    git(&bare, &["worktree", "add", "-q", "-b", "b2-x", "linked"]);
+    ok(&linked, &["init", "--no-hooks"]);
+    let own = add(&linked, "Only in the branch");
+    let unregistered = fs::canonicalize(&*bare).unwrap();
+    crew_refused(
+        &linked,
+        &["status", &own],
+        &format!(
+            "the main checkout {} has no .blt registry.\nNext: cd {} && blt init\n",
+            unregistered.display(),
+            unregistered.display()
+        ),
+    );
+
+    let source = dir("bare-main");
+    git(&source, &["init", "-q", "-b", "main"]);
+    fs::write(source.join("code.txt"), "a\n").unwrap();
+    git(&source, &["add", "code.txt"]);
+    git(&source, &["commit", "-qm", "init"]);
+    let repository = source.join("repo.git");
+    git(
+        &source,
+        &["clone", "-q", "--bare", ".", repository.to_str().unwrap()],
+    );
+    let linked = source.join("linked");
+    git(
+        &repository,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "b3-x",
+            linked.to_str().unwrap(),
+        ],
+    );
+    ok(&linked, &["init", "--no-hooks"]);
+    let own = add(&linked, "Only in the bare worktree");
+    crew_refused(
+        &linked,
+        &["status", &own],
+        "is a linked worktree of a bare repository: there is no main checkout with the registry.",
     );
 }
 

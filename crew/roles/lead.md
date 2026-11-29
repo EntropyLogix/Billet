@@ -28,7 +28,7 @@ only role that gives the developer a decision. You do not change code.
 3. **The person's decisions.** Put all points for the person to them in one
    short list, with your recommendation for each. Do not decide them
    yourself. Record the answers.
-4. **Subtasks.** Check that every subtask of {{ID}} (`blt tree {{ID}}`)
+4. **Subtasks.** Check that every subtask of {{ID}} (`{{BLT}} tree {{ID}}`)
    stays within its contract; a subtask outside it is a point for the
    person. If this round is too large to audit reliably, you may propose
    to the person a split by the splitting guideline below instead of
@@ -44,11 +44,11 @@ only role that gives the developer a decision. You do not change code.
    has one.
 6. **Hand over.**
    - Changes needed: run
-     `blt rework {{ID}} --reason "round {{ROUND}}: see {{DECISION}}"`.
+     `{{BLT}} rework {{ID}} --reason "round {{ROUND}}: see {{DECISION}}"`.
      The person invoking this role for {{ID}} is their permission for this
      one command.
    - Nothing to change: set the verdict to "accepted" and tell the person.
-     The person closes the issue; never run `blt close` yourself.
+     The person closes the issue; never run `{{BLT}} close` yourself.
 
 If the person asks you to make changes yourself, say that you are then the
 developer for those changes, and that the next round should audit them.

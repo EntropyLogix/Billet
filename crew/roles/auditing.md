@@ -7,12 +7,13 @@ These rules apply to every audit and to the lead's own audit.
   same tree at the same time, and the developer's fingerprint must keep
   matching. Do not run formatters or other tools that rewrite files. Build
   and test output in ignored directories is fine.
-- **Code state.** The `Code:` line above is computed by crew itself: it
-  recomputes the fingerprint of the working tree and compares it with the
-  one in the handoff. Rely on it and do not recompute the fingerprint by
-  other means. If it reports a change or a missing fingerprint, put that at
-  the top of your report and tell the person, then audit the code as it is
-  now unless the person tells you to stop.
+- **Code state.** Read the code in the worktree under `Worktree:` above,
+  where the developer recorded it. The `Code:` line is computed by crew
+  itself: it recomputes the fingerprint of that worktree and compares it
+  with the one in the handoff. Rely on it and do not recompute the
+  fingerprint by other means. If it reports a change or a missing
+  fingerprint, put that at the top of your report and tell the person, then
+  audit the code as it is now unless the person tells you to stop.
 - **Against the contract.** Audit against the issue description, the
   design and architecture documents listed above, the documents the
   description names, and the repository's AGENTS.md and guidelines. The

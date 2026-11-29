@@ -9,7 +9,7 @@ depends_on: ["14cc8f"]
 assignee: "claude"
 defer_until: null
 created_at: "2026-11-28T20:16:47Z"
-updated_at: "2026-11-29T10:03:28Z"
+updated_at: "2026-11-29T10:12:56Z"
 closed_at: null
 release: null
 claim_id: "23fb6fa6d57d7a4769a7bdca3ab70c67"
@@ -42,4 +42,5 @@ CI is green on all three systems, the release contains the Windows archives, and
 - 2026-11-29 09:55:01 UTC claude: Work happens on main: CI now runs on pushes to main and on demand (workflow_dispatch); the b9-windows branch is removed.
 - 2026-11-29 09:59:07 UTC claude: CI round 1: Windows failed every atomic write (FlushFileBuffers on a read-only directory handle is denied), fixed by skipping directory sync on Windows; macOS APFS refuses non-UTF-8 names, so the damage test now seeds them per platform (lone surrogate on Windows) and lists them as unseedable where the file system refuses them.
 - 2026-11-29 10:03:28 UTC claude: CI round 2 (Windows CLI tests ran for the first time): damage test compared paths with the platform separator and could not seed symlinks; the README check missed CRLF from the Windows checkout; the held-target test locked reading too; a Windows-only CRLF/gitattributes test duplicated cross-platform tests and read stderr instead of stdout, removed.
+- 2026-11-29 10:12:56 UTC claude: CI round 4: .lock opens on Windows hit transient sharing violations (error 32, another process such as a scanner holds the new file), now retried for about a second; tree snapshots in tests no longer read .lock, which Windows blocks while another blt process holds the lock (error 33).
 

@@ -3859,13 +3859,14 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
         K::IssueEntryUnlistable => {
             return Err("a directory entry that fails while listing cannot be created on purpose");
         }
+        K::IssueNameNotUtf8 if !non_utf8_names_supported() => return Err(NO_NON_UTF8_NAMES),
         K::IssueNameNotUtf8 => vec![damage(
             "issue file name is not UTF-8",
             ".blt/open/\u{fffd}",
             "unexpected file with a non-UTF-8 name",
             "remove or rename the file",
             Reaction::Unaffected,
-            move |d: &Path| write_non_utf8(&d.join(".blt/open")),
+            move |d: &Path| write_non_utf8(&d.join(".blt/open")).unwrap(),
         )],
         K::TemporaryFile => vec![damage(
             "abandoned temporary file",
@@ -4181,6 +4182,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
         K::DocsEntryUninspectable => {
             return Err("an entry that disappears between listing and inspection needs a race");
         }
+        K::DocsNameNotUtf8 if !non_utf8_names_supported() => return Err(NO_NON_UTF8_NAMES),
         K::DocsNameNotUtf8 => vec![damage(
             "docs entry name is not UTF-8",
             ".blt/docs/\u{fffd}",
@@ -4189,7 +4191,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             Reaction::Unaffected,
             move |d: &Path| {
                 fs::create_dir_all(d.join(".blt/docs")).unwrap();
-                write_non_utf8(&d.join(".blt/docs"));
+                write_non_utf8(&d.join(".blt/docs")).unwrap();
             },
         )],
         K::DocsSymlink => vec![damage(
@@ -4413,14 +4415,25 @@ fn restore_modes(root: &Path) {
     }
 }
 
-fn write_non_utf8(dir: &Path) {
+fn write_non_utf8(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
-    {
+    let name = {
         use std::os::unix::ffi::OsStringExt;
-        fs::write(dir.join(std::ffi::OsString::from_vec(vec![0xff])), "x").unwrap();
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
+        std::ffi::OsString::from_vec(vec![0xff])
+    };
+    #[cfg(windows)]
+    let name = {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(&[0xd800])
+    };
+    fs::write(dir.join(name), "x")
+}
+
+const NO_NON_UTF8_NAMES: &str = "this file system refuses names that are not valid Unicode";
+
+fn non_utf8_names_supported() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| write_non_utf8(&dir("nonutf8probe")).is_ok())
 }
 
 fn permission_seed_works(path: &Path) -> bool {
@@ -5068,13 +5081,24 @@ fn damaged_registry_by_problem_kind() {
         }
     });
     let kinds: Vec<_> = unseedable.iter().map(|(kind, _)| *kind).collect();
+    let name_kinds = [
+        billet::ProblemKind::IssueNameNotUtf8,
+        billet::ProblemKind::DocsNameNotUtf8,
+    ];
+    let allowed: Vec<_> = billet::ProblemKind::ALL
+        .into_iter()
+        .filter(|kind| {
+            [
+                billet::ProblemKind::IssueEntryUnlistable,
+                billet::ProblemKind::DocsEntryUnlistable,
+                billet::ProblemKind::DocsEntryUninspectable,
+            ]
+            .contains(kind)
+                || (!non_utf8_names_supported() && name_kinds.contains(kind))
+        })
+        .collect();
     assert_eq!(
-        kinds,
-        [
-            billet::ProblemKind::IssueEntryUnlistable,
-            billet::ProblemKind::DocsEntryUnlistable,
-            billet::ProblemKind::DocsEntryUninspectable,
-        ],
+        kinds, allowed,
         "only these kinds may lack a seeded case: {unseedable:?}"
     );
 }

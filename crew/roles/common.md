@@ -24,10 +24,10 @@ to read, and the files you may write.
 - **Evidence.** Documents written by other roles are claims, not evidence.
   Base every statement you make on something you read in the code or ran
   yourself, and say which.
-- **Billet.** Reading is always allowed (`blt show`, `list`, `tree`, `ready`,
-  `recall`). Of the commands that change the registry, run only those your
-  role names. Approving, revising, closing, reopening, and releasing issues
-  belong to people.
+- **Billet.** Reading is always allowed (`blt show`, `list`, `tree`,
+  `ready`, `recall`). Of the commands that change the registry, run only
+  those your role names. Approving, revising, closing, reopening, and
+  releasing issues belong to people.
 - **Process questions.** When the person asks how the review loop works or
   what comes next, run `{{CREW}} flow` and `{{CREW}} status {{ID}}` and show
   their output instead of answering from memory.

@@ -27,8 +27,9 @@ next step, the same command is `blt-crew dev ID`.
 it over, each audit report with its verdict, and the decision. It ends with
 a `Next:` line naming the next step and its command, and every refusal
 carries the same line. Every role ends its work with that line, so the
-person does not have to ask what comes next. A report or decision counts as finished once its
-`## Verdict` section is filled in; until then it shows as in progress.
+person does not have to ask what comes next. A report or decision counts
+as finished once its `## Verdict` section is filled in; until then it
+shows as in progress.
 Running the lead again reopens its report and decision and prints their
 verdicts. An extra auditor prints a `Continue:` line with its number;
 `/blt-crew audit ID --extra N` reopens report N.

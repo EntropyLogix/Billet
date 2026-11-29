@@ -14,12 +14,13 @@ after the skill's command in the person's message).
 
 **Explicit invocation.** The person invoked this skill when they typed its
 command: `/blt-crew` (Claude Code), `$blt-crew` (Codex), or
-`/agents:blt-crew` or `/claude:blt-crew` (Devin). This is the case whenever
-you did not load the skill yourself with a tool call. Then run `blt-crew` with
-their arguments exactly as given and follow its output: it defines your
-role, the files you read, and the only files you write. If it printed a
-`blt-crew:` refusal, tell the person that message, including its `Next:`
-line, and stop. Without arguments, show the usage it printed and stop.
+`/agents:blt-crew` or `/claude:blt-crew` (Devin). This is the case
+whenever you did not load the skill yourself with a tool call. Then run
+`blt-crew` with their arguments exactly as given and follow its output: it
+defines your role, the files you read, and the only files you write. If
+it printed a `blt-crew:` refusal, tell the person that message, including
+its `Next:` line, and stop. Without arguments, show the usage it printed
+and stop.
 
 **Your own choice.** If you loaded this skill yourself with a tool call,
 run only `blt-crew status ID` (or `blt-crew flow`), show the result, and

@@ -5879,7 +5879,7 @@ fn crew_review_loop() {
     assert!(out.contains("Code:  matches the handoff"), "{out}");
     assert!(
         out.contains(&format!(
-            "After your own audit, run `blt-crew status {id}`.\n"
+            "After your own audit, run\n   `blt-crew status {id}`."
         )),
         "the lead reads auditor progress from status: {out}"
     );

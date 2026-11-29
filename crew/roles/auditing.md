@@ -33,9 +33,9 @@ These rules apply to every audit and to the lead's own audit.
   result under "Verified claims" or as a finding. Do this only in a copy of
   the repository in a temporary directory, never in the shared working
   tree, and delete the copy afterwards.
-- **Findings.** Number them `{{AUDITOR}}-1`, `{{AUDITOR}}-2`, … Each finding has
-  a priority, a location (file:line or command), what is wrong, how to
-  reproduce it, and the expected result.
+- **Findings.** Number them `{{AUDITOR}}-1`, `{{AUDITOR}}-2`, … Each
+  finding has a priority, a location (file:line or command), what is
+  wrong, how to reproduce it, and the expected result.
   - P1: wrong behavior, data loss, a crash, or a broken gate.
   - P2: a contract violation or a missing required test.
   - P3: a minor inconsistency.

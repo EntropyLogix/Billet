@@ -1,1 +1,18 @@
+# Working in this repository
+
+- Commit only when explicitly asked in the current conversation; push only
+  when asked separately. A commit contains only the current task. Subject: a
+  short English imperative, capitalized, no trailing period, no prefix, no
+  issue number.
+- Every issue is worked on its own branch in a linked worktree next to the
+  main checkout (`../Billet-bN`), created from the current `main`, and
+  integrated with `git rebase main` and `git merge --ff-only`. Create new
+  issues with `blt add` in the `main` checkout, so numbers are not duplicated.
+- Put temporary files in the project's `tmp/`, not in `/tmp`. Send nothing from
+  the repository off this machine without an explicit request.
+- Wait for a long process to finish instead of polling it; then check its exit
+  code once.
+- Before handing work over, pass the gates from the README: `cargo fmt`,
+  `cargo clippy -D warnings` and the full test suite.
+
 This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.

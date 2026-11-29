@@ -2,17 +2,17 @@
 id: "4afca9"
 number: 9
 title: "Verify native Windows support on Windows"
-status: open
+status: claimed
 priority: 2
 parent: null
 depends_on: ["14cc8f"]
-assignee: null
+assignee: "claude"
 defer_until: null
 created_at: "2026-11-28T20:16:47Z"
-updated_at: "2026-11-28T20:16:55Z"
+updated_at: "2026-11-29T09:55:01Z"
 closed_at: null
 release: null
-claim_id: null
+claim_id: "23fb6fa6d57d7a4769a7bdca3ab70c67"
 ---
 
 Verify native Windows support (B6) on real Windows and fix what fails there. B6 is built and tested on Linux only; this issue runs it on Windows. Adam and Claude do it together.
@@ -38,3 +38,6 @@ CI is green on all three systems, the release contains the Windows archives, and
 - 2026-11-28 20:16:55 UTC approved
 
 ## Notes
+
+- 2026-11-29 09:55:01 UTC claude: Work happens on main: CI now runs on pushes to main and on demand (workflow_dispatch); the b9-windows branch is removed.
+

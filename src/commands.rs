@@ -832,15 +832,77 @@ fn jopt(v: &Option<String>) -> String {
     }
 }
 
-fn row_json(names: &Names, i: &Issue) -> String {
+fn readiness_for(
+    snap: &check::Snapshot,
+    issue: &Issue,
+    own_path: Option<&Path>,
+) -> domain::Eligibility {
+    let mut readiness = domain::eligibility(
+        issue,
+        &clock::today(),
+        |id| snap.resolve(id),
+        |id| snap.descendants(id),
+        |id| snap.unresolved_descendants(id),
+    );
+    if !domain::field_problems(issue).is_empty()
+        && let Some(path) = own_path
+    {
+        readiness.unresolved.push(domain::Unresolved::Own(
+            store::diagnostic_path(path).to_path_buf(),
+        ));
+    }
+    readiness
+}
+
+fn readiness_json(names: &Names, readiness: &domain::Eligibility) -> String {
+    let unresolved = format!(
+        "[{}]",
+        readiness
+            .unresolved
+            .iter()
+            .map(|reference| issue::esc(&reference.text(names)))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let blockers = format!(
+        "[{}]",
+        readiness
+            .blockers
+            .iter()
+            .map(|key| issue::esc(&names.name(key)))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let subtasks = format!(
+        "[{}]",
+        readiness
+            .subtasks
+            .iter()
+            .map(|key| issue::esc(&names.name(key)))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
     format!(
-        "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\"assignee\":{}}}",
+        "{{\"ready\":{},\"deferred_until\":{},\"deferred_by\":{},\"unresolved\":{},\"blockers\":{},\"subtasks\":{}}}",
+        readiness.ready(),
+        jopt(&readiness.deferred_until),
+        jopt(&readiness.deferred_by.as_ref().map(|key| names.name(key))),
+        unresolved,
+        blockers,
+        subtasks,
+    )
+}
+
+fn row_json(names: &Names, i: &Issue, readiness: &domain::Eligibility) -> String {
+    format!(
+        "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\"assignee\":{},\"readiness\":{}}}",
         issue::esc(&names.name(&i.id)),
         issue::esc(&i.id),
         issue::esc(&i.title),
         issue::esc(i.status.as_str()),
         i.priority,
-        jopt(&i.assignee)
+        jopt(&i.assignee),
+        readiness_json(names, readiness),
     )
 }
 
@@ -905,7 +967,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "list",
         group: HelpGroup::Browse,
         syntax: "list [--status S] [--release NAME] [--sort oldest|newest] [--markdown FILE]",
-        description: "issues grouped by status (default)",
+        description: "grouped rows: ID/status/P0-P4/assignee/title",
         args: ARGS_LIST,
         handler: handle_list,
         decision: false,
@@ -1565,7 +1627,6 @@ fn cmd_ready(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
     with_registry(cwd, |billet| {
         let snap = check::scan(billet);
         let names = snapshot_names(billet, &snap)?;
-        let today = clock::today();
         let mut warnings = file_warnings(&snap, |p| p.starts_with(".blt/open"), true);
         warnings.extend(duplicate_warnings(&names));
         let mut rows = Vec::new();
@@ -1573,13 +1634,7 @@ fn cmd_ready(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
             if !domain::field_problems(i).is_empty() {
                 continue;
             }
-            let eligibility = domain::eligibility(
-                i,
-                &today,
-                |id| snap.resolve(id),
-                |id| snap.descendants(id),
-                |id| snap.unresolved_descendants(id),
-            );
+            let eligibility = readiness_for(&snap, i, None);
             if eligibility.ready() {
                 rows.push(i.clone());
             } else if !eligibility.unresolved.is_empty() {
@@ -1597,13 +1652,16 @@ fn cmd_ready(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         }
         sort_rows(&mut rows);
         let stdout = if json {
-            let items: Vec<String> = rows.iter().map(|i| row_json(&names, i)).collect();
+            let items: Vec<String> = rows
+                .iter()
+                .map(|i| row_json(&names, i, &readiness_for(&snap, i, None)))
+                .collect();
             format!("[{}]\n", items.join(","))
         } else {
             let mut out = String::new();
             for i in &rows {
                 out.push_str(&format!(
-                    "{} {} {}\n",
+                    "{} P{} {}\n",
                     names.name(&i.id),
                     i.priority,
                     i.title
@@ -1850,40 +1908,10 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         };
         let (docs, doc_warnings) = issue_docs(billet, &i.id)?;
         let docs_dir = format!(".blt/docs/{}/", i.id);
-        let mut readiness = domain::eligibility(
-            i,
-            &clock::today(),
-            |id| snap.resolve(id),
-            |id| snap.descendants(id),
-            |id| snap.unresolved_descendants(id),
-        );
-        if !domain::field_problems(i).is_empty() {
-            readiness.unresolved.push(domain::Unresolved::Own(
-                store::diagnostic_path(&l.path).to_path_buf(),
-            ));
-        }
+        let readiness = readiness_for(&snap, i, Some(&l.path));
         if json {
             let deps = named(&i.depends_on);
-            let unresolved = format!(
-                "[{}]",
-                readiness
-                    .unresolved
-                    .iter()
-                    .map(|s| issue::esc(&s.text(&names)))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            );
-            let blockers = named(&readiness.blockers);
-            let subtasks = named(&readiness.subtasks);
-            let readiness_json = format!(
-                "{{\"ready\":{},\"deferred_until\":{},\"deferred_by\":{},\"unresolved\":{},\"blockers\":{},\"subtasks\":{}}}",
-                readiness.ready(),
-                jopt(&readiness.deferred_until),
-                jopt(&readiness.deferred_by.as_ref().map(|key| names.name(key))),
-                unresolved,
-                blockers,
-                subtasks
-            );
+            let readiness_value = readiness_json(&names, &readiness);
             Ok(CommandOutput {
                 stdout: format!(
                     "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\"parent\":{},\
@@ -1907,7 +1935,7 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                     issue::esc(&i.history),
                     issue::esc(&i.notes),
                     jopt(&i.closing_summary),
-                    readiness_json,
+                    readiness_value,
                     issue::esc(&docs_dir),
                     docs.iter()
                         .map(|path| issue::esc(path))
@@ -2010,6 +2038,17 @@ fn cmd_list(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
             Some(order) => sort_chronologically(&mut rows, order),
             None => sort_rows(&mut rows),
         }
+        let readiness: HashMap<String, domain::Eligibility> = rows
+            .iter()
+            .map(|i| {
+                let path = snap
+                    .records
+                    .iter()
+                    .find(|record| record.issue.id == i.id)
+                    .map(|record| record.path.as_path());
+                (i.id.clone(), readiness_for(&snap, i, path))
+            })
+            .collect();
         let grouped = !json && order.is_none() && release.is_none() && opt(&p, "status").is_none();
         let stdout = if let Some(file) = &markdown {
             let shown: Vec<&Issue> = if grouped {
@@ -2023,12 +2062,20 @@ fn cmd_list(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
             write_markdown(cwd, billet, file, &names, &shown)?;
             format!("wrote {} issues to {file}\n", shown.len())
         } else if json {
-            let items: Vec<String> = rows.iter().map(|i| row_json(&names, i)).collect();
+            let items: Vec<String> = rows
+                .iter()
+                .map(|i| row_json(&names, i, &readiness[&i.id]))
+                .collect();
             format!("[{}]\n", items.join(","))
         } else if grouped {
             let mut out = String::new();
             for (status, label) in GROUPS {
-                let group: Vec<&Issue> = rows.iter().filter(|i| i.status == status).collect();
+                let group: Vec<&Issue> = rows
+                    .iter()
+                    .filter(|i| {
+                        i.status == status && (status != Status::Open || readiness[&i.id].ready())
+                    })
+                    .collect();
                 if group.is_empty() {
                     continue;
                 }
@@ -2036,7 +2083,25 @@ fn cmd_list(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                 for i in group {
                     let who = i.assignee.as_deref().unwrap_or("-");
                     out.push_str(&format!(
-                        "  {} {} {} {who} {}\n",
+                        "  {} {} P{} {who} {}\n",
+                        names.name(&i.id),
+                        i.status.as_str(),
+                        i.priority,
+                        i.title
+                    ));
+                }
+            }
+            let blocked: Vec<&Issue> = rows
+                .iter()
+                .filter(|i| i.status == Status::Open && !readiness[&i.id].ready())
+                .collect();
+            if !blocked.is_empty() {
+                out.push_str(&format!("BLOCKED ({})\n", blocked.len()));
+                for i in blocked {
+                    let who = i.assignee.as_deref().unwrap_or("-");
+                    let reason = readiness[&i.id].reason_text(&names, false);
+                    out.push_str(&format!(
+                        "  {} {} P{} {who} {} ({reason})\n",
                         names.name(&i.id),
                         i.status.as_str(),
                         i.priority,
@@ -2054,7 +2119,7 @@ fn cmd_list(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                     .map(|_| format!(" {}", i.created_at.as_deref().unwrap_or("-")))
                     .unwrap_or_default();
                 out.push_str(&format!(
-                    "{} {} {pri} {who}{created} {}\n",
+                    "{} {} P{pri} {who}{created} {}\n",
                     names.name(&i.id),
                     i.status.as_str(),
                     i.title
@@ -2272,9 +2337,10 @@ fn tree_text(
 ) {
     out.push_str(&"  ".repeat(depth));
     out.push_str(&format!(
-        "{} {} {}\n",
+        "{} {} P{} {}\n",
         names.name(&i.id),
         i.status.as_str(),
+        i.priority,
         i.title
     ));
     if !seen.insert(i.id.clone()) {

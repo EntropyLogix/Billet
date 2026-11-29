@@ -425,9 +425,9 @@ fn child_numbering_and_tree() {
         .to_string();
     assert_eq!(g, format!("{c2}.1"));
     let t = ok(&d, &["tree", &p]);
-    assert!(t.contains(&format!("{p} open parent")));
-    assert!(t.contains(&format!("  {c1} closed c1")));
-    assert!(t.contains(&format!("    {g} open gc")));
+    assert!(t.contains(&format!("{p} open P2 parent")));
+    assert!(t.contains(&format!("  {c1} closed P2 c1")));
+    assert!(t.contains(&format!("    {g} open P2 gc")));
     let j = ok(&d, &["tree", &p, "--json"]);
     assert!(j.contains("\"children\":[") && j.contains(&format!("\"id\":\"{g}\"")));
     let e = bad(&d, &["add", "orphan", "--parent", "1e0000"]);
@@ -1105,7 +1105,26 @@ fn list_sort_by_creation_date() {
     let def = ok(&d, &["list"]);
     assert_eq!(ids(&def), ["B103", "B101", "B100", "B102"]);
     assert_eq!(def.lines().next().unwrap(), "OPEN (4)");
-    assert_eq!(ids(&ok(&d, &["ready"])), ["B103", "B101", "B100", "B102"]);
+    let ready = ok(&d, &["ready"]);
+    assert_eq!(ids(&ready), ["B103", "B101", "B100", "B102"]);
+    let ready_priorities: Vec<(&str, &str)> = ready
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let id = fields.next()?;
+            let priority = fields.next()?;
+            id.starts_with('B').then_some((id, priority))
+        })
+        .collect();
+    assert_eq!(
+        ready_priorities,
+        vec![
+            ("B103", "P0"),
+            ("B101", "P1"),
+            ("B100", "P3"),
+            ("B102", "P4")
+        ]
+    );
     assert_eq!(
         ids(&ok(&d, &["list", "--sort", "oldest"])),
         ["B100", "B101", "B102", "B103"]
@@ -1117,9 +1136,9 @@ fn list_sort_by_creation_date() {
 
     let oldest = ok(&d, &["list", "--sort", "oldest"]);
     let lines: Vec<&str> = oldest.lines().collect();
-    assert_eq!(lines[0], "B100 open 3 - 2026-04-03 T B100");
-    assert_eq!(lines[1], "B101 open 1 - 2026-04-12T06:30:00Z T B101");
-    assert_eq!(lines[3], "B103 open 0 - - T B103");
+    assert_eq!(lines[0], "B100 open P3 - 2026-04-03 T B100");
+    assert_eq!(lines[1], "B101 open P1 - 2026-04-12T06:30:00Z T B101");
+    assert_eq!(lines[3], "B103 open P0 - - T B103");
 
     let j: Value = serde_json::from_str(&ok(
         &d,
@@ -1131,7 +1150,7 @@ fn list_sort_by_creation_date() {
     assert_eq!(jids, ["B104", "B100", "B101", "B102", "B103"]);
     assert_eq!(
         arr[0],
-        json!({"id":"B104","key":"00104a","title":"T B104","status":"closed","priority":2,"assignee":null})
+        json!({"id":"B104","key":"00104a","title":"T B104","status":"closed","priority":2,"assignee":null,"readiness":{"ready":false,"deferred_until":null,"deferred_by":null,"unresolved":[],"blockers":[],"subtasks":[]}})
     );
 
     let e = bad(&d, &["list", "--sort", "closing"]);
@@ -2485,7 +2504,7 @@ const HELP: &str = concat!(
     "Usage: blt [--json] COMMAND [ARGS]\n\n",
     "Browse\n",
     "  list [--status S] [--release NAME] [--sort oldest|newest] [--markdown FILE]\n",
-    "                                  issues grouped by status (default)\n",
+    "                                  grouped rows: ID/status/P0-P4/assignee/title\n",
     "  show ID                         one full issue and its documents\n",
     "  tree ID                         issue with its subtasks\n",
     "  ready                           open, unblocked work for agents\n\n",
@@ -4940,7 +4959,7 @@ fn check_damage(base: &Path, root: &Path, kind: billet::ProblemKind, index: usiz
             assert!(
                 text_tree
                     .lines()
-                    .any(|l| l == format!("  {} open T {DMG_LEAF}", h(DMG_LEAF))),
+                    .any(|l| l == format!("  {} open P2 T {DMG_LEAF}", h(DMG_LEAF))),
                 "{label}: the orphan is indented under the root: {text_tree}"
             );
             for args in [
@@ -5703,11 +5722,27 @@ fn command_contract_globals(reg: &Path, help: &str) {
 
 fn grouped_and_flat_lists(s: &Seeded) {
     let d = &s.base;
+    let blocker = add(d, "blocker");
+    let blocked = add(d, "blocked");
+    ok(d, &["dep", "add", &blocked, &blocker]);
+    let deferred = add(d, "deferred");
+    ok(d, &["defer", &deferred, "--until", LATER]);
+    let waiting = add(d, "waiting");
+    let waiting_child = child(d, &waiting, "child", true);
     let grouped = ok(d, &["list"]);
-    let headers: Vec<&str> = grouped.lines().filter(|line| line.ends_with(')')).collect();
+    let headers: Vec<&str> = grouped
+        .lines()
+        .filter(|line| !line.starts_with(' ') && line.ends_with(')'))
+        .collect();
     assert_eq!(
         headers,
-        ["REVIEW (1)", "PROPOSED (1)", "CLAIMED (1)", "OPEN (2)"]
+        [
+            "REVIEW (1)",
+            "PROPOSED (1)",
+            "CLAIMED (1)",
+            "OPEN (4)",
+            "BLOCKED (3)"
+        ]
     );
     for (id, status) in [
         (&s.review, "review"),
@@ -5729,6 +5764,43 @@ fn grouped_and_flat_lists(s: &Seeded) {
     assert!(
         !grouped.contains(s.closed.as_str()),
         "closed issues are not grouped"
+    );
+    assert!(
+        grouped.contains(&format!(
+            "  {blocked} open P2 - blocked (blocked by {blocker})"
+        )),
+        "blocked row includes its reason: {grouped}"
+    );
+    assert!(grouped.contains(&format!(
+        "  {deferred} open P2 - deferred (deferred until {LATER})"
+    )));
+    assert!(grouped.contains(&format!(
+        "  {waiting} open P2 - waiting (waiting for subtasks {waiting_child})"
+    )));
+    let open_flat = ok(d, &["list", "--status", "open"]);
+    assert!(
+        open_flat
+            .lines()
+            .any(|line| line.starts_with(&format!("{blocked} open P2 ")))
+    );
+    let listed: Value = serde_json::from_str(&ok(d, &["list", "--json"])).unwrap();
+    let blocked_json = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == blocked)
+        .unwrap();
+    assert_eq!(blocked_json["status"], "open");
+    assert_eq!(blocked_json["priority"], 2);
+    assert_eq!(blocked_json["readiness"]["ready"], false);
+    assert_eq!(blocked_json["readiness"]["blockers"], json!([blocker]));
+    let ready_json: Value = serde_json::from_str(&ok(d, &["ready", "--json"])).unwrap();
+    assert!(
+        ready_json
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["readiness"]["ready"] == true)
     );
     let sealed = s.dir.join("lists");
     copy_tree(d, &sealed);
@@ -6989,7 +7061,7 @@ fn numbers_follow_the_configured_prefix() {
     assert_eq!(ok(&d, &["update", "B1", "--number", "10"]), "updated B10\n");
     assert_eq!(
         ok(&d, &["tree", "B10"]),
-        "B10 open first\n  B10.1 open part\n"
+        "B10 open P2 first\n  B10.1 open P2 part\n"
     );
     let history = show_value(&d, "B10")["history"]
         .as_str()
@@ -7018,7 +7090,7 @@ fn numbers_follow_the_configured_prefix() {
 
     fs::write(d.join(".blt/config.json"), "{\"prefix\": \"AN-\"}\n").unwrap();
     assert_eq!(show_value(&d, "an-10.1")["id"], "AN-10.1");
-    assert!(ok(&d, &["list"]).contains("  AN-11 open 2 - fourth\n"));
+    assert!(ok(&d, &["list"]).contains("  AN-11 open P2 - fourth\n"));
 
     let other = dir("numbersprefix");
     assert_eq!(bad(&other, &["init", "--prefix", "an"]).lines().count(), 1);

@@ -467,7 +467,9 @@ contract and acceptance checks for v1.
   Files, IDs, And Concurrent Work.
 - **Read JSON.** `id` is always the handle and `key` the key; `parent`,
   `depends_on`, and readiness lists hold handles. `ready` and `list` return
-  arrays of `{id,key,title,status,priority,assignee}`. `tree` returns a
+  arrays of `{id,key,title,status,priority,assignee,readiness}`. `readiness`
+  has the same `{ready,deferred_until,deferred_by,unresolved,blockers,subtasks}`
+  shape as `show`. `tree` returns a
   recursive `{id,key,title,status,children}` object. `show` returns the
   issue's metadata (excluding internal `claim_id`)
   and `body`, `history`, `notes`, and `closing_summary` as separate Markdown
@@ -484,14 +486,18 @@ contract and acceptance checks for v1.
   before; where they cannot, a pending move is reported as an error.
 - **Grouped lists.** Only `blt list` without arguments (apart from
   `--json`) is an overview: its text output groups the active issues by
-  status in the order `review`, `proposed`, `claimed`, `open`, so the work
-  waiting for a person comes first. Each group starts with a `STATUS (N)`
+  status in the order `review`, `proposed`, `claimed`, `open`, `blocked`, so
+  the work waiting for a person comes first. Open issues that are not ready
+  are in `blocked`, and each such row ends with its readiness reason in
+  parentheses. The `open` group contains exactly the issues from `blt ready`.
+  Each group starts with a `STATUS (N)`
   header line, followed by its rows indented by two spaces, in the usual
   `list` order. Empty groups are omitted; when nothing matches, the output
   is empty. Any argument (`--status`, `--release`, `--sort`) makes it a
-  query with a flat list. A row has the same columns in both forms,
-  including the status. JSON is never grouped: it stays a flat array in
-  the usual order. `--status` takes one of `proposed`, `open`, `claimed`,
+  query with a flat list. Text rows show priorities as `P0` through `P4`. A
+  row has the same columns in both forms, including the status. JSON is never
+  grouped: it stays a flat array in the usual order, keeps numeric priorities,
+  and includes `readiness`. `--status` takes one of `proposed`, `open`, `claimed`,
   `review`, `closed`, or `all`; there is no `active` value, since the
   default already shows the active issues.
 - **Help text.** `blt --help` groups commands by purpose (browsing,

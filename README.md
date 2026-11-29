@@ -225,9 +225,12 @@ omitting `--body` never reads stdin. `ID` is a handle (`B12`, `B12.3`), a bare
 number, or a key (see Issue numbers).
 
 Text `blt list` without arguments groups issues by status in the order `review`,
-`proposed`, `claimed`, `open`. A status, release, or chronological sort filter
-keeps the flat list format; `--status all` is flat too. JSON is always a flat
-array.
+`proposed`, `claimed`, `open`, `blocked`. An `open` issue appears in `blocked`
+when it is not ready, and its row ends with the readiness reason in parentheses.
+The `open` group contains exactly the issues shown by `blt ready`. A status,
+release, or chronological sort filter keeps the flat list format; `--status all`
+is flat too. Rows label priorities as `P0` through `P4`. JSON is always a flat
+array, keeps numeric priorities, and adds each issue's `readiness` object.
 
 `blt list --markdown FILE` writes the same selection to FILE as one Markdown
 document for reading: a contents list followed by every issue with its status

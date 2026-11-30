@@ -11,34 +11,86 @@ lives at [EntropyLogix/Billet](https://github.com/EntropyLogix/Billet).
 
 ## Install
 
-Billet runs natively on macOS, Linux, and Windows. With Homebrew, on macOS or
-Linux:
+Billet runs natively on macOS, Linux, and Windows.
+
+With Homebrew, on macOS or Linux:
 
 ```sh
 brew install entropylogix/tap/blt
 ```
 
-`brew upgrade blt` installs later releases. Without Homebrew:
+With the shell installer, on macOS or Linux without Homebrew:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh
 ```
 
-The script downloads the latest release for your platform, checks it against
-the release's `SHA256SUMS`, and installs `blt` into `~/.local/bin`. Pass
-`--version X.Y.Z` or `--dir DIR` after `sh -s --` to choose another release or
-directory. It installs nothing when the checksum does not match.
-
-On Windows, run PowerShell as your user:
+With PowerShell, on Windows:
 
 ```powershell
 irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
 ```
 
-Use `-Version X.Y.Z` or `-Dir C:\Tools\blt` to select a release or install
-directory. The installer verifies `SHA256SUMS` before it writes `blt.exe` and
-adds the directory to the user `PATH` when needed. The `blt-<version>-<target>.zip`
-archive contains `blt.exe`, `LICENSE`, and `licenses/`.
+To build from source, see [Installation details](#installation-details); to
+set up tab completion, see [Shell completion](#shell-completion).
+
+## Quick start
+
+From a project directory, initialize Billet, then take one issue through the
+normal lifecycle:
+
+```sh
+cd myproject
+blt init
+blt start
+id=$(blt add "Fix flaky test" -p 1 --body "details here")
+blt approve "$id"
+blt ready
+blt show "$id"
+blt claim "$id" --by agent-1
+blt review "$id" --summary "approach: quarantine the test"
+blt close "$id" --reason "verified fixed" --summary "quarantined"
+```
+
+## Everyday workflow
+
+An issue moves through five statuses:
+
+| Status | Meaning | Next step |
+| --- | --- | --- |
+| `proposed` | definition: the contract is being worked out, not work yet | `approve` → `open`; `close` rejects it |
+| `open` | the contract is agreed and can be implemented | `claim` → `claimed`; `revise` → `proposed` |
+| `claimed` | one agent or person is working on it | `review` → `review`; `unclaim` → `open` |
+| `review` | the work is handed over for review | `rework` → `claimed` (same assignee); `close` → `closed` |
+| `closed` | done or rejected; the file moves to `.blt/closed/` | `reopen` → `open` |
+
+A person may close an issue from any active status, with or without a review.
+`blt add` creates a proposal unless `--approved` is supplied. Approving,
+revising, returning for rework, and closing issues are human decisions unless
+a person explicitly instructs an agent for that issue.
+
+Billet also keeps project memory: `blt remember TOPIC TEXT` records a durable
+project fact, and `blt recall [TOPIC]` reads one fact or, without a topic,
+lists the topic names.
+
+## Reference
+
+The sections below cover commands, file formats, integrations, and other
+reference material.
+
+### Installation details
+
+`brew upgrade blt` installs later releases. The shell installer downloads the
+latest release for the platform, checks it against the release's `SHA256SUMS`,
+and installs `blt` into `~/.local/bin`. Pass `--version X.Y.Z` or `--dir DIR`
+after `sh -s --` to choose another release or directory. It installs nothing
+when the checksum does not match.
+
+On Windows, the installer accepts `-Version X.Y.Z` or `-Dir C:\Tools\blt` to
+select a release or install directory. It verifies `SHA256SUMS` before it
+writes `blt.exe` and adds the directory to the user `PATH` when needed. The
+`blt-<version>-<target>.zip` archive contains `blt.exe`, `LICENSE`, and
+`licenses/`.
 
 From source, with Rust 1.89 or newer:
 
@@ -56,15 +108,12 @@ release, and updates the Homebrew formula when the `TAP_TOKEN` secret is set;
 without it, `packaging/homebrew/formula.sh VERSION SHA256SUMS` prints the
 formula to commit by hand.
 
-The crew skill uses POSIX shell scripts; on Windows run it from Git Bash or
-WSL.
-
 The `blt` binary needs no other checkout at runtime. Its only direct third-party
 dependency is pinned `serde_json`, used for editing agent configuration during
 `init` and for JSON-RPC messages in `blt mcp`. License texts for the resolved
 runtime crates live in `licenses/`.
 
-## Shell completion
+### Shell completion
 
 `blt completion bash|zsh|fish|powershell` prints a completion script for that
 shell. It completes command names, the options of each command, the
@@ -98,53 +147,7 @@ For PowerShell, add this line to the profile file named by `$PROFILE`:
 blt completion powershell | Out-String | Invoke-Expression
 ```
 
-## Quick start
-
-```sh
-cd myproject
-blt init                    # creates the registry and sets up agent integration
-blt start                   # short workflow summary
-id=$(blt add "Fix flaky test" -p 1 --body "details here")
-blt approve "$id"           # a proposal becomes open work (human action)
-blt ready                   # unblocked open issues
-blt show "$id"              # full issue (works from subdirectories)
-blt claim "$id" --by agent-1
-blt note "$id" "reproduced on linux"
-blt review "$id" --summary "approach: quarantine the test"
-blt close "$id" --reason "verified fixed" --summary "quarantined"
-blt remember build.cmd "cargo build --locked"
-blt recall                  # list remembered topics
-```
-
-Files may be browsed and hand-edited directly; agents use `blt` for registry
-changes so that mutations are serialized by `.blt/.lock` and cross-directory
-moves are journaled through `.blt/.move` (a crashed move is finished on the
-next command). Agents write issue documents directly under `.blt/docs/KEY/`.
-
-## Workflow
-
-An issue moves through five statuses:
-
-| Status | Meaning | Next step |
-| --- | --- | --- |
-| `proposed` | definition: the contract is being worked out, not work yet | `approve` → `open`; `close` rejects it |
-| `open` | the contract is agreed and can be implemented | `claim` → `claimed`; `revise` → `proposed` |
-| `claimed` | one agent or person is working on it | `review` → `review`; `unclaim` → `open` |
-| `review` | the work is handed over for review | `rework` → `claimed` (same assignee); `close` → `closed` |
-| `closed` | done or rejected; the file moves to `.blt/closed/` | `reopen` → `open` |
-
-A person may also `close` an issue from any active status, with or without a
-review, for example as a duplicate or as obsolete.
-
-`blt add` creates a proposal (`--approved` starts at `open`). Discussion and
-analysis are folded into its description as the contract changes, and long
-material belongs in its issue documents. Agents add without `--approved` and
-do not treat a proposal as work. A subtask follows its parent's approval
-(see [Subtasks and dependencies](#subtasks-and-dependencies)). Approving,
-revising, returning for rework, and closing issues are human decisions unless
-a person explicitly instructs an agent for that issue.
-
-## Issue numbers
+### Issue numbers
 
 People and agents refer to an issue by its handle: the project prefix and a
 number, `B1`, `B2`, … in order of creation, and `B1.1` for a subtask of `B1`.
@@ -162,7 +165,7 @@ a person gives one of them a free number with `blt update KEY --number N`.
 An issue whose number cannot be read, such as a blocker whose file is gone,
 is shown by its key.
 
-## MCP server
+### MCP server
 
 `blt mcp` is an optional Model Context Protocol server over stdio. The client
 starts it for a session and ends it; `blt` does not run a daemon. Use it for an
@@ -223,7 +226,7 @@ in the repository of the session. Set the client permission at the top level:
 }
 ```
 
-## Command reference
+### Command reference
 
 ```text
 blt init [--no-hooks] [--prefix P]
@@ -323,14 +326,17 @@ A file whose `priority` is missing, `null`, or outside 0–4 is invalid:
 `blt check` reports it, `ready`, `list`, and `tree` skip it with a warning,
 `show` and writes refuse it, and a person fixes the field by hand.
 
-## Issue documents
+### Issue documents
 
 Long analyses, measurements, implementation instructions, and review or audit
 reports for one issue live under `.blt/docs/KEY/`, named by the issue's key.
-The directory stays put across status changes and renumbering. People and agents
-write these document files directly, while `blt` does not create, edit, move, or
-remove them. The issue description keeps the current contract and can reference
-the documents that support it.
+Files may be browsed and hand-edited directly. Agents use `blt` for registry
+changes so mutations are serialized by `.blt/.lock` and cross-directory moves
+are journaled through `.blt/.move`. People and agents write issue documents
+directly under `.blt/docs/KEY/`. The directory stays put across status changes
+and renumbering. `blt` does not create, edit, move, or remove these files. The
+issue description keeps the current contract and can reference the documents
+that support it.
 
 For example:
 
@@ -346,7 +352,7 @@ file paths by two spaces. JSON `show` returns the directory in `docs_dir` and
 the files in `docs`. `blt check` reports a file directly under
 `.blt/docs/` or a directory that is not named after an existing issue.
 
-## Subtasks and dependencies
+### Subtasks and dependencies
 
 Choose the relationship first. A part of an issue's work is a subtask created
 with `--parent`. Separate work that must happen first is a blocker added with
@@ -390,7 +396,7 @@ blt unclaim CURRENT
 Use `blt dep rm ID BLOCKER` only to undo a dependency added by mistake, and
 leave a note explaining the correction.
 
-## Releases
+### Releases
 
 Plan a release with an ordinary issue and dependencies. Approve the release
 issue, then add each planned issue as a dependency:
@@ -423,7 +429,7 @@ unsealed closed issue. Correct an individual issue with
 `release` records where an issue actually shipped. It does not record planned
 scope, so it is set only on closed issues.
 
-## Agent integrations
+### Agent integrations
 
 `blt init` installs agent integration into the project by default, so running
 it in an already-initialized checkout is the opt-in path:
@@ -480,44 +486,18 @@ The hook payload is the static `blt start` workflow text wrapped as
 It reads no issue or memory contents, takes no lock, and runs no other
 executables.
 
-## Optional: blt-crew
+### Optional: blt-crew
 
-[`crew/`](crew/) is an optional skill for Claude Code, Codex, Devin, and Google
-Antigravity that runs a
-review loop on top of Billet:
+[`crew/`](crew/) is an optional review skill for Claude Code, Codex, Devin,
+and Google Antigravity that runs a review loop on top of Billet; the `blt`
+binary does not depend on it. Install it with `crew/install.sh`. In Google
+Antigravity (`agy`), start a role with `/blt-crew dev ID`.
 
-1. Optionally, before a person approves a proposal, a designer designs
-   what the user sees in a `design.md`, and an architect turns it into a
-   contract, with an `architecture.md` and subtasks.
-2. A developer claims the issue, implements it, and hands it over with
-   `blt review`.
-3. Any number of auditors check the work independently, each writing its own
-   report.
-4. A lead auditor merges the reports into one decision. On `blt rework` the
-   developer works only from that decision, and the loop repeats.
-5. A person closes the issue.
+[`crew/README.md`](crew/README.md#the-loop) describes the loop, and its
+[Worktrees](crew/README.md#worktrees) section how crew works with linked git
+worktrees.
 
-`/blt-crew status ID` lists each round's handoff, audit reports, and
-decision with their verdicts and findings by priority;
-`/blt-crew status ID ROUND` shows one round's verdicts and findings in full.
-
-In Google Antigravity (`agy`), start a role with `/blt-crew dev ID`.
-
-With linked git worktrees, the registry is always the main checkout's. crew
-started in a worktree uses the main checkout's registry and prints every
-`blt` command of a role as `cd ROOT && blt ...`; `blt-crew dev ID` records
-the worktree and branch that hold the code in the handoff, and the auditors
-compute the code fingerprint there. A branch named `bN-short-slug` is
-recommended. The issue's `.blt` files are committed on `main` in the main
-checkout after the branch is integrated; see
-[`crew/README.md`](crew/README.md#worktrees).
-
-Crew uses only Billet's statuses, history, notes, and issue documents; the
-`blt` binary does not depend on it. Install it with `crew/install.sh`, which
-also links the `blt-crew` command into `~/.local/bin`. See
-[`crew/README.md`](crew/README.md) for the full loop, rounds, and layout.
-
-## Issue file format
+### Issue file format
 
 Each issue is `<id>.md` under `.blt/open` or `.blt/closed`: a
 `---`-delimited block of fixed-order one-line YAML fields (quoted scalars,
@@ -527,7 +507,7 @@ Each issue is `<id>.md` under `.blt/open` or `.blt/closed`: a
 column 0 outside fenced code; everything else in the body is preserved
 byte-for-byte.
 
-## Scope notes
+### Scope notes
 
 - Coordination is per-checkout via the local `.blt/.lock` file lock. There is
   no global arbitration between independently edited copies; conflicts surface

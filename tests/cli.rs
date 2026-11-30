@@ -5793,7 +5793,7 @@ fn check_command_contract(
         .unwrap()
         .replace("\r\n", "\n");
     let reference = readme
-        .split("## Command reference\n\n```text\n")
+        .split("### Command reference\n\n```text\n")
         .nth(1)
         .and_then(|rest| rest.split("```").next())
         .unwrap();
@@ -6349,11 +6349,29 @@ fn crew_review_loop() {
         .next()
         .unwrap()
         .trim_start_matches('\n');
-    assert_eq!(crew_ok(&d.join(".."), &["flow"]), format!("{section}\n"));
-    assert!(
-        section.contains("| Step | The person runs | Result |"),
-        "{section}"
-    );
+    let flow = crew_ok(&d.join(".."), &["flow"]);
+    assert_eq!(flow, format!("{section}\n"));
+    let flow_prose = flow.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "| Step | The person runs | Result |",
+        "Start each role in a new session for each round",
+        "The person closes an issue after the lead's decision.",
+        "`blt-crew status ID` shows every round so far",
+        "`blt-crew flow` prints this person-facing loop.",
+    ] {
+        assert!(flow_prose.contains(rule), "flow lacks {rule:?}: {flow}");
+    }
+    for internal in [
+        "worktree",
+        "registry",
+        "install.sh",
+        "Requirements:",
+        "bin/crew",
+        "templates/",
+        "roles/",
+    ] {
+        assert!(!flow.contains(internal), "flow shows {internal:?}: {flow}");
+    }
     crew_refused(&sub, &["flow", "x"], "usage: blt-crew flow");
     assert_eq!(
         crew_ok(&sub, &["status", &id]),
@@ -8164,9 +8182,16 @@ fn readme_documents_shell_completion() {
         .unwrap()
         .replace("\r\n", "\n");
     let section = readme
-        .split("\n## Shell completion\n")
+        .split("\n### Shell completion\n")
         .nth(1)
-        .and_then(|rest| rest.split("\n## ").next())
+        .map(|rest| {
+            let end = ["\n## ", "\n### "]
+                .iter()
+                .filter_map(|heading| rest.find(heading))
+                .min()
+                .unwrap_or(rest.len());
+            &rest[..end]
+        })
         .expect("README has a Shell completion section");
     for fragment in [
         "`blt completion bash|zsh|fish|powershell`",

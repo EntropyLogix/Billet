@@ -6181,6 +6181,50 @@ fn set_verdict(path: &Path, verdict: &str) {
     fs::write(path, format!("{head}## Verdict\n\n{verdict}\n\n## {rest}")).unwrap();
 }
 
+#[test]
+fn crew_subtask_rules_only_in_splitting() {
+    let roles = Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/roles");
+    let rules = [
+        "--parent",
+        "approved together",
+        "start `open`",
+        "starts `open`",
+        "start `proposed`",
+        "starts `proposed`",
+        "start as proposals",
+        "starts as proposals",
+    ];
+    let read = |name: &str| {
+        fs::read_to_string(roles.join(name))
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let splitting = read("splitting.md");
+    for rule in ["--parent", "approved together", "starts `open`"] {
+        assert!(splitting.contains(rule), "splitting.md lacks {rule:?}");
+    }
+    let mut names: Vec<String> = fs::read_dir(&roles)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".md") && name != "splitting.md")
+        .collect();
+    names.sort();
+    for role in ["architect.md", "designer.md", "dev.md"] {
+        assert!(names.iter().any(|name| name == role), "{names:?}");
+    }
+    for name in &names {
+        let text = read(name);
+        for rule in rules {
+            assert!(
+                !text.contains(rule),
+                "{name} repeats the subtask rule {rule:?} from splitting.md"
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn crew_review_loop() {

@@ -1,13 +1,11 @@
 # blt-crew: rules for every role
 
-Reply in the language of the issue description of {{ID}}, every message to
-the person included, the final one too. Change language only when the
-person writes to you in another language; then use theirs. The crew
-command that started this role does not count, and these instructions
-being in English does not change the language. Write every crew document
-in the same language. Keep code, commands, identifiers, paths, and quoted
-output exactly as they are, keep the template's headings unchanged, and
-do not add sections the template does not have.
+Reply to the person, every message included, and write every crew
+document in the language of the issue description of {{ID}}; if the person
+writes to you in another language, use theirs. Neither the crew command
+nor these English instructions change the language. Keep code, commands,
+identifiers, paths, and quoted output as they are, keep the template's
+headings unchanged (neither translated nor reworded), and add no sections.
 
 You play one role in a review loop on Billet issue {{ID}}. The header above,
 printed by crew, is the source of truth for the issue, the round, the files

@@ -29,9 +29,9 @@ run only `blt-crew status ID` (or `blt-crew flow`), show the result, and
 propose the command from its `Next:` line for the person to run. Never
 start a role (`designer`, `architect`, `dev`, `audit`) yourself.
 
-**Showing `status` and `flow`.** Present the output in the person's
-language. Keep commands, paths, issue IDs, report numbers, and verdicts
-exactly as printed.
+**Showing `status` and `flow`.** Translate the explanations into the
+language of your reply. Keep commands, paths, issue IDs, report numbers,
+and verdicts exactly as printed.
 
 Reply in the language of the issue description, unless the person writes
 to you in another language; English here does not change that.

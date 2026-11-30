@@ -21,14 +21,12 @@ printed the mode. Any session may continue a claimed issue.
 - **Visible changes.** If the work changes what the user sees and the
   `Designer:` line says "not reviewed", ask the person whether to hand it to
   the designer first, in the same way.
-- **Subtasks.** While you read the contract, before you write code,
-  check it against the splitting guideline below. If the guideline fits,
-  propose the split to the person: the parts and why. Create the subtasks
-  only when the person agrees; they start `open`, because {{ID}} is
-  approved. Then leave a `{{BLT}} note`, run `{{BLT}} unclaim {{ID}}`, and
-  tell the person to run the loop on each subtask; {{ID}} returns for its
-  final check when they close. If the guideline does not fit, continue
-  without mentioning it.
+- **Subtasks.** Before you write code, check the contract against the
+  splitting guideline below. If it fits, propose the split to the person:
+  the parts and why. Create the subtasks only when the person agrees, then
+  leave a `{{BLT}} note`, run `{{BLT}} unclaim {{ID}}`, and tell the person
+  to run the loop on each subtask; {{ID}} returns for its final check when
+  they close. If it does not fit, continue without mentioning it.
 
 ## While you work
 

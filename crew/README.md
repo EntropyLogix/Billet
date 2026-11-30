@@ -84,7 +84,9 @@ developer may continue a small session whose context is still current; an
 auditor or the lead never carries a session into the next round.
 
 Instructions are in English. Agents talk to the person, and write their
-documents, in the person's language.
+documents, in the language of the issue description; if the person writes
+to them in another language, they use the person's language. The English
+instructions do not change that.
 
 ## Worktrees
 

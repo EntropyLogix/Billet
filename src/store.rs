@@ -341,7 +341,12 @@ fn unusable_worktree(linked: &Linked) -> Option<String> {
 
 fn discover_linked(cwd: &Path, linked: Linked) -> Result<PathBuf, String> {
     if let Some(reason) = unusable_worktree(&linked) {
-        return Err(reason);
+        return Err(match linked {
+            Linked::Unlocated(_) => format!(
+                "{reason}; set {DIR_VARIABLE} to the registry's .blt directory to use it from here"
+            ),
+            _ => reason,
+        });
     }
     let Linked::Main { worktree, main } = linked else {
         unreachable!("only a worktree with a main checkout is usable");
@@ -420,7 +425,83 @@ pub fn redirected_from(cwd: &Path) -> Option<PathBuf> {
     }
 }
 
+pub const DIR_VARIABLE: &str = "BLT_DIR";
+
+pub fn dir_variable() -> Option<std::ffi::OsString> {
+    std::env::var_os(DIR_VARIABLE).filter(|value| !value.is_empty())
+}
+
+#[cfg(unix)]
+fn resolve_os(path: &Path) -> io::Result<PathBuf> {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out = fs::canonicalize(&out)?;
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(unix))]
+fn resolve_os(path: &Path) -> io::Result<PathBuf> {
+    Ok(normalize(path))
+}
+
+fn named_registry(cwd: &Path, value: &std::ffi::OsStr) -> Result<PathBuf, String> {
+    let given = Path::new(value);
+    let refuse = |why: String| {
+        Err(format!(
+            "{DIR_VARIABLE}={} {why}; {DIR_VARIABLE} must name an existing registry's .blt \
+             directory, or be unset",
+            path_text(given)
+        ))
+    };
+    let joined = cwd.join(given);
+    let billet = match resolve_os(&joined) {
+        Ok(path) => path,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return refuse(format!(
+                "names {}, which does not exist",
+                path_text(&joined)
+            ));
+        }
+        Err(e) => return refuse(format!("names {}: cannot resolve: {e}", path_text(&joined))),
+    };
+    if billet.file_name().is_none_or(|name| name != ".blt") {
+        if fs::symlink_metadata(billet.join(".blt")).is_ok_and(|m| m.is_dir()) {
+            return refuse(format!(
+                "names the directory that holds the registry, not the registry; set it to {}",
+                path_text(&billet.join(".blt"))
+            ));
+        }
+        return refuse("does not name a .blt directory".to_string());
+    }
+    match metadata_cause(&billet, true) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return refuse(format!(
+                "names {}, which does not exist",
+                path_text(&billet)
+            ));
+        }
+        Err(cause) => return refuse(format!("names {}: {cause}", path_text(&billet))),
+    }
+    if let Err(cause) = validate_registry(&billet) {
+        return refuse(format!("does not name a valid registry: {cause}"));
+    }
+    Ok(billet)
+}
+
 pub(crate) fn discover_raw(cwd: &Path) -> Result<PathBuf, String> {
+    if let Some(value) = dir_variable() {
+        return named_registry(cwd, &value);
+    }
     if let Some(linked) = linked_worktree(cwd)? {
         return discover_linked(cwd, linked);
     }

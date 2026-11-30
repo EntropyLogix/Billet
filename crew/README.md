@@ -57,6 +57,16 @@ recommended, not enforced.
   header and compute the fingerprint there, so the `Code:` line matches
   while the code is unchanged, whatever else changes in the main checkout.
   For a handoff without a `Worktree:` line, the code is read in Root.
+- With `BLT_DIR` set and not empty, crew uses the registry it names, as
+  `blt` resolves it (see "Registry location" in the main README): `Root:`
+  is the directory that holds that `.blt`, the crew documents are created
+  and read there, and the printed commands are
+  `cd ROOT && BLT_DIR=REGISTRY blt ...`, where REGISTRY is the absolute path
+  of that `.blt`, so they read the same registry after `cd ROOT` also when
+  the value of `BLT_DIR` is relative. An
+  invalid `BLT_DIR` is refused with `blt`'s message; crew never falls back
+  to the registry found from the current directory. The worktree, the
+  branch, and the fingerprint still come from Git in the current directory.
 
 The branch carries only code. The issue's registry files change in the main
 checkout's working tree and reach `main` from there: after the branch is
@@ -97,8 +107,8 @@ skill explicitly, as shown in [The loop](#the-loop).
 ## Layout
 
 - `SKILL.md`: entry point for every client.
-- `bin/crew`: finds the registry (the main checkout's in a linked
-  worktree), checks the issue's status, computes the round,
+- `bin/crew`: finds the registry (the one `BLT_DIR` names, or the main
+  checkout's in a linked worktree), checks the issue's status, computes the round,
   creates the round's files from `templates/`, verifies the code
   fingerprint, and prints the instructions of exactly one role, the status
   of the rounds, or the person's part of the loop (`blt-crew flow` prints

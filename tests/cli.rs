@@ -46,8 +46,14 @@ fn dir(name: &str) -> TestDir {
     }
 }
 
+fn blt_command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_blt"));
+    command.env_remove("BLT_DIR");
+    command
+}
+
 fn spawn(dir: &Path, args: &[&str]) -> std::process::Child {
-    Command::new(env!("CARGO_BIN_EXE_blt"))
+    blt_command()
         .args(args)
         .current_dir(dir)
         .env("XDG_STATE_HOME", dir.join("xdg"))
@@ -63,7 +69,7 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 }
 
 fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Output {
-    let mut ch = Command::new(env!("CARGO_BIN_EXE_blt"))
+    let mut ch = blt_command()
         .args(args)
         .current_dir(dir)
         .env("XDG_STATE_HOME", dir.join("xdg"))
@@ -229,8 +235,8 @@ fn crlf_and_gitattributes_are_reported_and_repaired() {
     fs::write(&issue, to_crlf(fs::read(&issue).unwrap())).unwrap();
     let output = run(&d, &["--json", "check"]);
     assert!(!output.status.success());
-    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(problems.as_array().unwrap().iter().any(|problem| {
+    let problems = check_problems(&d, &output);
+    assert!(problems.iter().any(|problem| {
         problem["path"] == format!(".blt/open/{key}.md")
             && problem["problem"] == "CRLF line endings"
             && problem["hint"] == "git add --renormalize .blt"
@@ -243,8 +249,8 @@ fn crlf_and_gitattributes_are_reported_and_repaired() {
     let config = d.join(".blt/config.json");
     fs::write(&config, to_crlf(fs::read(&config).unwrap())).unwrap();
     let output = run(&d, &["--json", "check"]);
-    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(problems.as_array().unwrap().iter().any(|problem| {
+    let problems = check_problems(&d, &output);
+    assert!(problems.iter().any(|problem| {
         problem["path"] == ".blt/config.json"
             && problem["problem"] == "CRLF line endings"
             && problem["hint"] == "git add --renormalize .blt"
@@ -260,8 +266,8 @@ fn crlf_and_gitattributes_are_reported_and_repaired() {
     let memory = d.join(".blt/memory.md");
     fs::write(&memory, to_crlf(fs::read(&memory).unwrap())).unwrap();
     let output = run(&d, &["--json", "check"]);
-    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(problems.as_array().unwrap().iter().any(|problem| {
+    let problems = check_problems(&d, &output);
+    assert!(problems.iter().any(|problem| {
         problem["path"] == ".blt/memory.md"
             && problem["problem"] == "CRLF line endings"
             && problem["hint"] == "git add --renormalize .blt"
@@ -277,8 +283,8 @@ fn crlf_and_gitattributes_are_reported_and_repaired() {
     .unwrap();
     fs::write(&memory, b"# Project Memory\r\n").unwrap();
     let output = run(&d, &["--json", "check"]);
-    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(problems.as_array().unwrap().iter().any(|problem| {
+    let problems = check_problems(&d, &output);
+    assert!(problems.iter().any(|problem| {
         problem["path"] == ".blt/memory.md" && problem["problem"] == "CRLF line endings"
     }));
     fs::write(&memory, b"# Project Memory\n").unwrap();
@@ -286,8 +292,8 @@ fn crlf_and_gitattributes_are_reported_and_repaired() {
     let attributes = d.join(".blt/.gitattributes");
     fs::write(&attributes, "*.bin binary\n* text\n").unwrap();
     let output = run(&d, &["--json", "check"]);
-    let problems: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(problems.as_array().unwrap().iter().any(|problem| {
+    let problems = check_problems(&d, &output);
+    assert!(problems.iter().any(|problem| {
         problem["path"] == ".blt/.gitattributes"
             && problem["hint"] == "run `blt init` to repair .blt/.gitattributes"
     }));
@@ -296,7 +302,7 @@ fn crlf_and_gitattributes_are_reported_and_repaired() {
         fs::read_to_string(&attributes).unwrap(),
         "*.bin binary\n* text\n* text eol=lf\n"
     );
-    assert_eq!(ok(&d, &["--json", "check"]), "[]\n");
+    assert_eq!(check_json(&d), (0, Vec::new()));
 }
 
 #[cfg(unix)]
@@ -457,7 +463,7 @@ fn linked_worktree_cli_and_mcp_use_main_registry() {
     let json_show = show_value(&sub, &id);
     assert_eq!(json_show["registry"], format!("{main_text}/tools/app/.blt"));
 
-    let inherited = Command::new(env!("CARGO_BIN_EXE_blt"))
+    let inherited = blt_command()
         .args(["show", &id, "--json"])
         .current_dir(&sub)
         .env("GIT_DIR", main.join(".git"))
@@ -816,7 +822,7 @@ fn unresolvable_git_is_refused() {
     );
     let without_git = |args: &[&str]| {
         let before = tree_bytes_b23(&wt);
-        let output = Command::new(env!("CARGO_BIN_EXE_blt"))
+        let output = blt_command()
             .args(args)
             .current_dir(&wt)
             .env("PATH", d.join("missing-bin"))
@@ -935,7 +941,7 @@ fn plain_checkout_does_not_run_git_for_discovery() {
     let d = dir("b23-plain");
     fs::create_dir(d.join(".git")).unwrap();
     ok(&d, &["init", "--no-hooks"]);
-    let output = Command::new(env!("CARGO_BIN_EXE_blt"))
+    let output = blt_command()
         .args(["ready"])
         .current_dir(&d)
         .env("PATH", d.join("missing-bin"))
@@ -943,6 +949,539 @@ fn plain_checkout_does_not_run_git_for_discovery() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+}
+
+fn run_blt_dir(dir: &Path, value: &str, args: &[&str]) -> Output {
+    blt_command()
+        .args(args)
+        .current_dir(dir)
+        .env("BLT_DIR", value)
+        .env("XDG_STATE_HOME", dir.join("xdg"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn ok_blt_dir(dir: &Path, value: &str, args: &[&str]) -> String {
+    let o = run_blt_dir(dir, value, args);
+    assert!(
+        o.status.success(),
+        "BLT_DIR={value} {args:?} failed: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8(o.stdout).unwrap()
+}
+
+fn bad_blt_dir(dir: &Path, value: &str, args: &[&str]) -> String {
+    let o = run_blt_dir(dir, value, args);
+    assert!(
+        !o.status.success(),
+        "BLT_DIR={value} {args:?} unexpectedly succeeded"
+    );
+    String::from_utf8_lossy(&o.stderr).to_string()
+}
+
+fn mcp_text(response: &Value) -> &str {
+    response["result"]["content"][0]["text"].as_str().unwrap()
+}
+
+#[test]
+fn blt_dir_names_registry_from_unrelated_directory() {
+    let d = dir("b24-unrelated");
+    let proj = d.join("proj");
+    let other = d.join("other");
+    let elsewhere = d.join("elsewhere/deep");
+    for path in [&proj, &other, &elsewhere] {
+        fs::create_dir_all(path).unwrap();
+    }
+    ok(&proj, &["init", "--no-hooks"]);
+    let id = add(&proj, "named by BLT_DIR");
+    ok(&other, &["init", "--no-hooks"]);
+    add(&other, "other registry");
+    let billet = proj.join(".blt");
+    let value = billet.to_str().unwrap();
+    let registry = format!("Registry: {value} (from BLT_DIR)");
+
+    assert_eq!(
+        ok_blt_dir(&elsewhere, value, &["ready"]),
+        format!("{id} P2 named by BLT_DIR\n")
+    );
+    assert_eq!(
+        ok_blt_dir(&other, value, &["ready"]),
+        format!("{id} P2 named by BLT_DIR\n")
+    );
+    assert_eq!(
+        ok_blt_dir(&elsewhere, "../../proj/.blt", &["ready"]),
+        format!("{id} P2 named by BLT_DIR\n")
+    );
+    let created = ok_blt_dir(
+        &elsewhere,
+        value,
+        &["add", "created elsewhere", "--approved"],
+    );
+    assert_eq!(
+        show_value(&proj, created.trim())["title"],
+        "created elsewhere"
+    );
+    assert!(!d.join("elsewhere/deep/.blt").exists());
+    assert!(!d.join("elsewhere/.blt").exists());
+    assert_eq!(ok(&other, &["ready"]), "B1 P2 other registry\n");
+
+    let shown = ok_blt_dir(&elsewhere, value, &["show", &id]);
+    assert!(
+        shown.contains(&format!("\n{registry}\nDocuments: {value}/docs/")),
+        "{shown}"
+    );
+    assert!(ok_blt_dir(&elsewhere, "../../proj/.blt", &["show", &id]).contains(&registry));
+    assert_eq!(
+        ok_blt_dir(&elsewhere, value, &["check"]),
+        format!("{registry}\nregistry is clean\n")
+    );
+    let start = ok_blt_dir(&elsewhere, value, &["start"]);
+    assert!(start.ends_with(&format!("\n\n{registry}\n")), "{start}");
+    let hook: Value =
+        serde_json::from_str(&ok_blt_dir(&elsewhere, value, &["start", "--hook-json"])).unwrap();
+    let context = hook["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.ends_with(&format!("\n\n{registry}")), "{context}");
+    let json_start: Value =
+        serde_json::from_str(&ok_blt_dir(&elsewhere, value, &["start", "--json"])).unwrap();
+    assert_eq!(json_start["registry"], value);
+    let json_show: Value =
+        serde_json::from_str(&ok_blt_dir(&elsewhere, value, &["show", &id, "--json"])).unwrap();
+    assert_eq!(json_show["registry"], value);
+    for place in [&elsewhere, &other] {
+        let check: Value =
+            serde_json::from_str(&ok_blt_dir(place, value, &["check", "--json"])).unwrap();
+        assert_eq!(check, json!({"registry": value, "problems": []}));
+    }
+    let sub = proj.join("sub/deep");
+    fs::create_dir_all(&sub).unwrap();
+    for place in [&proj, &sub] {
+        let check: Value = serde_json::from_str(&ok(place, &["check", "--json"])).unwrap();
+        assert_check_registry(&check, &billet);
+        assert_eq!(check["problems"], json!([]));
+    }
+
+    let unset = bad(&elsewhere, &["ready"]);
+    assert_eq!(
+        unset,
+        "blt: no .blt registry found; run `blt init` in the project root\n"
+    );
+    assert_eq!(bad_blt_dir(&elsewhere, "", &["ready"]), unset);
+    for args in [
+        &["show", &id][..],
+        &["show", &id, "--json"][..],
+        &["check"][..],
+        &["start"][..],
+        &["start", "--json"][..],
+        &["start", "--hook-json"][..],
+    ] {
+        let plain = ok(&proj, args);
+        assert!(!plain.contains("Registry"), "{args:?}: {plain}");
+        assert!(!plain.contains("\"registry\""), "{args:?}: {plain}");
+        assert_eq!(ok_blt_dir(&proj, "", args), plain, "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn blt_dir_refuses_invalid_values_without_fallback() {
+    let d = dir("b24-invalid");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    ok(&proj, &["init", "--no-hooks"]);
+    let id = add(&proj, "must not be read");
+    let partial = d.join("partial/.blt");
+    fs::create_dir_all(&partial).unwrap();
+    let plain = d.join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    let file = d.join("file/.blt");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "").unwrap();
+    let missing = d.join("missing/.blt");
+    let text = |path: &Path| path.to_str().unwrap().to_string();
+    let rule = "BLT_DIR must name an existing registry's .blt directory, or be unset";
+    let cases = [
+        (
+            text(&missing),
+            vec![format!(
+                "BLT_DIR={} names {}, which does not exist",
+                text(&missing),
+                text(&missing)
+            )],
+        ),
+        (
+            "nowhere/.blt".to_string(),
+            vec![format!(
+                "BLT_DIR=nowhere/.blt names {}/nowhere/.blt, which does not exist",
+                text(&proj)
+            )],
+        ),
+        (
+            text(&proj),
+            vec![format!(
+                "BLT_DIR={} names the directory that holds the registry, not the registry; set \
+                 it to {}/.blt",
+                text(&proj),
+                text(&proj)
+            )],
+        ),
+        (
+            text(&plain),
+            vec![format!(
+                "BLT_DIR={} does not name a .blt directory",
+                text(&plain)
+            )],
+        ),
+        (
+            text(&partial),
+            vec![format!(
+                "BLT_DIR={} does not name a valid registry: partial .blt registry",
+                text(&partial)
+            )],
+        ),
+        (
+            text(&file),
+            vec![format!(
+                "BLT_DIR={} names {}: must be a real directory",
+                text(&file),
+                text(&file)
+            )],
+        ),
+    ];
+    let before = tree_bytes_b23(&proj);
+    for (value, expected) in &cases {
+        for args in [
+            &["ready"][..],
+            &["show", &id][..],
+            &["check"][..],
+            &["start"][..],
+            &["start", "--hook-json"][..],
+            &["add", "stray"][..],
+        ] {
+            let error = bad_blt_dir(&proj, value, args);
+            for fragment in expected {
+                assert!(
+                    error.contains(fragment.as_str()),
+                    "{value} {args:?}: {error}"
+                );
+            }
+            assert!(error.contains(rule), "{value} {args:?}: {error}");
+            assert!(!error.contains("must not be read"), "{error}");
+        }
+    }
+    assert_eq!(tree_bytes_b23(&proj), before);
+    assert!(!partial.join("open").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn blt_dir_resolves_parent_after_symbolic_link_like_the_os() {
+    let d = dir("b24-symlink");
+    let s = fs::canonicalize(&*d).unwrap();
+    fs::create_dir_all(s.join("real/x")).unwrap();
+    std::os::unix::fs::symlink(s.join("real/x"), s.join("link")).unwrap();
+    let proj = s.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    ok(&proj, &["init", "--no-hooks"]);
+    add(&proj, "lexical target");
+    let value = s.join("link/../proj/.blt").to_str().unwrap().to_string();
+    let before = tree_bytes_b23(&proj);
+
+    let error = bad_blt_dir(&s, &value, &["ready"]);
+    assert!(
+        error.contains(&format!(
+            "BLT_DIR={value} names {}, which does not exist",
+            s.join("real/proj/.blt").display()
+        )),
+        "{error}"
+    );
+    assert!(!error.contains("lexical target"), "{error}");
+    assert_eq!(tree_bytes_b23(&proj), before);
+
+    let real = s.join("real/proj");
+    fs::create_dir_all(&real).unwrap();
+    ok(&real, &["init", "--no-hooks"]);
+    let id = add(&real, "resolved target");
+    assert_eq!(
+        ok_blt_dir(&s, &value, &["ready"]),
+        format!("{id} P2 resolved target\n")
+    );
+    let check: Value = serde_json::from_str(&ok_blt_dir(&s, &value, &["check", "--json"])).unwrap();
+    assert_eq!(
+        check["registry"],
+        s.join("real/proj/.blt").to_str().unwrap()
+    );
+    assert!(ok_blt_dir(&s, &value, &["show", &id]).contains(&format!(
+        "Registry: {} (from BLT_DIR)",
+        s.join("real/proj/.blt").display()
+    )));
+
+    let linked = s.join("linked");
+    fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(proj.join(".blt"), linked.join(".blt")).unwrap();
+    let error = bad_blt_dir(&s, linked.join(".blt").to_str().unwrap(), &["ready"]);
+    assert!(error.contains("must be a real directory"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn blt_dir_precedes_linked_worktree_redirection() {
+    let d = dir("b24-linked");
+    let (main, wt) = branch_with_registry(&d);
+    git_repo(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let other = d.join("other");
+    fs::create_dir_all(&other).unwrap();
+    ok(&other, &["init", "--no-hooks"]);
+    let id = add(&other, "other registry");
+    let value = other.join(".blt").to_str().unwrap().to_string();
+    let sub = wt.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let main_before = tree_bytes_b23(&main.join(".blt"));
+    let branch_before = tree_bytes_b23(&wt.join(".blt"));
+
+    assert_eq!(show_value(&sub, &id)["title"], "committed issue");
+    for place in [&wt, &sub] {
+        let shown: Value =
+            serde_json::from_str(&ok_blt_dir(place, &value, &["show", &id, "--json"])).unwrap();
+        assert_eq!(shown["title"], "other registry");
+        assert_eq!(shown["registry"], value.as_str());
+        let text = ok_blt_dir(place, &value, &["show", &id]);
+        assert!(
+            text.contains(&format!("Registry: {value} (from BLT_DIR)")),
+            "{text}"
+        );
+        assert!(!text.contains("linked worktree"), "{text}");
+    }
+    let redirected: Value = serde_json::from_str(&ok(&sub, &["check", "--json"])).unwrap();
+    assert_check_registry(&redirected, &main.join(".blt"));
+    let named: Value =
+        serde_json::from_str(&ok_blt_dir(&sub, &value, &["check", "--json"])).unwrap();
+    assert_eq!(named["registry"], value.as_str());
+    let created = ok_blt_dir(&sub, &value, &["add", "from the worktree", "--approved"]);
+    assert_eq!(
+        show_value(&other, created.trim())["title"],
+        "from the worktree"
+    );
+
+    let without_git = blt_command()
+        .args(["ready"])
+        .current_dir(&sub)
+        .env("BLT_DIR", &value)
+        .env("PATH", d.join("missing-bin"))
+        .env("XDG_STATE_HOME", d.join("xdg"))
+        .output()
+        .unwrap();
+    assert!(without_git.status.success(), "{without_git:?}");
+    assert!(String::from_utf8_lossy(&without_git.stdout).contains("other registry"));
+    assert_eq!(tree_bytes_b23(&main.join(".blt")), main_before);
+    assert_eq!(tree_bytes_b23(&wt.join(".blt")), branch_before);
+
+    let sep = d.join("sep");
+    git_repo(
+        &d,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            d.join("sep.gitdir").to_str().unwrap(),
+            sep.to_str().unwrap(),
+        ],
+    );
+    ok(&sep, &["init", "--no-hooks"]);
+    add(&sep, "separate registry");
+    git_repo(&sep, &["add", "-A"]);
+    git_repo(&sep, &["commit", "-qm", "registry"]);
+    let sep_wt = d.join("sep-wt");
+    git_repo(
+        &sep,
+        &["worktree", "add", "-q", "-b", "f", sep_wt.to_str().unwrap()],
+    );
+    refused_without_change(
+        &sep_wt,
+        &["ready"],
+        &[
+            "cannot be located",
+            "; set BLT_DIR to the registry's .blt directory to use it from here",
+        ],
+    );
+    let sep_value = sep.join(".blt").to_str().unwrap().to_string();
+    assert_eq!(
+        ok_blt_dir(&sep_wt, &sep_value, &["ready"]),
+        "B1 P2 separate registry\n"
+    );
+    let created = ok_blt_dir(&sep_wt, &sep_value, &["add", "via BLT_DIR", "--approved"]);
+    assert_eq!(show_value(&sep, created.trim())["title"], "via BLT_DIR");
+    let init_refusal = bad(&sep_wt, &["init", "--no-hooks"]);
+    assert!(!init_refusal.contains("BLT_DIR"), "{init_refusal}");
+}
+
+#[cfg(unix)]
+#[test]
+fn init_ignores_blt_dir() {
+    let d = dir("b24-init");
+    let proj = d.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    ok(&proj, &["init", "--no-hooks"]);
+    add(&proj, "untouched");
+    let value = proj.join(".blt").to_str().unwrap().to_string();
+    let before = tree_bytes_b23(&proj);
+    let warning = format!(
+        "blt: warning: BLT_DIR={value} is ignored; `blt init` initializes the current directory only\n"
+    );
+
+    let fresh = d.join("fresh");
+    fs::create_dir_all(&fresh).unwrap();
+    let o = run_blt_dir(&fresh, &value, &["init", "--no-hooks"]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "initialized .blt/\n");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), warning);
+    assert!(fresh.join(".blt/open").is_dir());
+    assert_eq!(ok(&fresh, &["ready"]), "");
+    let again = run_blt_dir(&fresh, &value, &["init", "--no-hooks"]);
+    assert!(again.status.success(), "{again:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout),
+        ".blt/ already initialized\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&again.stderr), warning);
+    assert_eq!(tree_bytes_b23(&proj), before);
+
+    let missing = d.join("missing/.blt").to_str().unwrap().to_string();
+    let second = d.join("second");
+    fs::create_dir_all(&second).unwrap();
+    let o = run_blt_dir(&second, &missing, &["init", "--no-hooks"]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains(&format!("BLT_DIR={missing} is ignored")));
+    assert!(second.join(".blt/open").is_dir());
+
+    let third = d.join("third");
+    fs::create_dir_all(&third).unwrap();
+    let o = run_blt_dir(&third, "", &["init", "--no-hooks"]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "");
+    assert!(third.join(".blt/open").is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn init_names_ignored_blt_dir_when_it_refuses() {
+    let d = dir("b24-init-refused");
+    let proj = d.join("proj");
+    let sub = proj.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    ok(&proj, &["init", "--no-hooks"]);
+    let value = proj.join(".blt").to_str().unwrap().to_string();
+    let nested = "refusing to nest .blt under existing registry at .blt";
+    let ignored = format!(
+        "blt: warning: BLT_DIR={value} is ignored; `blt init` initializes the current directory only"
+    );
+    let before = tree_bytes_b23(&proj);
+
+    let o = run_blt_dir(&sub, &value, &["init", "--no-hooks"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(o.stdout.is_empty(), "{o:?}");
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert!(stderr.contains(nested), "{stderr}");
+    assert!(stderr.contains(&ignored), "{stderr}");
+    assert!(!sub.join(".blt").exists());
+    assert_eq!(tree_bytes_b23(&proj), before);
+
+    let o = run_blt_dir(&sub, "", &["init", "--no-hooks"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        !String::from_utf8_lossy(&o.stderr).contains("BLT_DIR"),
+        "{o:?}"
+    );
+
+    let mut command = blt_command();
+    command.env("BLT_DIR", &value);
+    let mut session = McpSession::start_with(&sub, command);
+    let init = session.request(mcp_call(1, "init", json!({"no_hooks": true})));
+    assert_eq!(init["result"]["isError"], true, "{init}");
+    assert!(mcp_text(&init).contains(nested), "{init}");
+    assert!(mcp_text(&init).contains(&ignored), "{init}");
+    assert!(session.finish().success());
+    assert!(!sub.join(".blt").exists());
+    assert_eq!(tree_bytes_b23(&proj), before);
+}
+
+#[test]
+fn mcp_uses_blt_dir() {
+    let d = dir("b24-mcp");
+    let proj = d.join("proj");
+    let elsewhere = d.join("elsewhere");
+    fs::create_dir_all(&proj).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    ok(&proj, &["init", "--no-hooks"]);
+    let id = add(&proj, "over MCP");
+    let value = proj.join(".blt").to_str().unwrap().to_string();
+
+    let mut command = blt_command();
+    command.env("BLT_DIR", &value);
+    let mut session = McpSession::start_with(&elsewhere, command);
+    let shown = session.request(mcp_call(1, "show", json!({"id": id})));
+    let shown: Value = serde_json::from_str(mcp_text(&shown)).unwrap();
+    assert_eq!(shown["title"], "over MCP");
+    assert_eq!(shown["registry"], value.as_str());
+    let note = session.request(mcp_call(
+        2,
+        "note",
+        json!({"id": id, "text": "via BLT_DIR"}),
+    ));
+    assert!(mcp_text(&note).contains("noted"), "{note}");
+    let start = session.request(mcp_call(3, "start", json!({})));
+    let start: Value = serde_json::from_str(mcp_text(&start)).unwrap();
+    assert_eq!(start["registry"], value.as_str());
+    let check = session.request(mcp_call(5, "check", json!({})));
+    assert_eq!(check["result"]["isError"], false, "{check}");
+    let check: Value = serde_json::from_str(mcp_text(&check)).unwrap();
+    assert_eq!(check, json!({"registry": value, "problems": []}));
+    let init = session.request(mcp_call(4, "init", json!({"no_hooks": true})));
+    assert_eq!(init["result"]["isError"], false, "{init}");
+    assert!(
+        mcp_text(&init).contains(&format!(
+            "blt: warning: BLT_DIR={value} is ignored; `blt init` initializes the current \
+             directory only"
+        )),
+        "{init}"
+    );
+    assert!(session.finish().success());
+    assert!(elsewhere.join(".blt/open").is_dir());
+    assert!(
+        show_value(&proj, &id)["notes"]
+            .as_str()
+            .unwrap()
+            .contains("via BLT_DIR")
+    );
+
+    let missing = d.join("missing/.blt").to_str().unwrap().to_string();
+    let mut command = blt_command();
+    command.env("BLT_DIR", &missing);
+    let mut session = McpSession::start_with(&proj, command);
+    let refused = session.request(mcp_call(1, "show", json!({"id": id})));
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(
+        mcp_text(&refused).contains(&format!(
+            "BLT_DIR={missing} names {missing}, which does not exist"
+        )),
+        "{refused}"
+    );
+    assert!(session.finish().success());
 }
 
 #[test]
@@ -1316,7 +1855,7 @@ fn stdin_body_does_not_hold_lock() {
     let d = dir("stdlock");
     ok(&d, &["init"]);
     let id = add(&d, "t");
-    let mut writer = Command::new(env!("CARGO_BIN_EXE_blt"))
+    let mut writer = blt_command()
         .args(["update", &id, "--body", "-"])
         .current_dir(&d)
         .env("XDG_STATE_HOME", d.join("xdg"))
@@ -1484,7 +2023,7 @@ fn stdout_write_failure_exits_one() {
     ok(&d, &["init"]);
     let id = add(&d, "s");
     let devfull = fs::File::options().write(true).open("/dev/full").unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_blt"))
+    let o = blt_command()
         .args(["show", &id, "--json"])
         .current_dir(&d)
         .env("XDG_STATE_HOME", d.join("xdg"))
@@ -1768,7 +2307,7 @@ fn broken_pipe_stdout_exits_zero() {
     let (a, b) = UnixStream::pair().unwrap();
     drop(b);
     let fd: OwnedFd = a.into();
-    let o = Command::new(env!("CARGO_BIN_EXE_blt"))
+    let o = blt_command()
         .args(["show", &id, "--json"])
         .current_dir(&d)
         .env("XDG_STATE_HOME", d.join("xdg"))
@@ -1904,7 +2443,7 @@ fn read_only_registry_reads_without_lock() {
         fs::remove_file(d.join(".blt/.probe")).unwrap();
     }
     let blt_cmd = |args: &[&str]| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_blt"));
+        let mut cmd = blt_command();
         cmd.args(args)
             .current_dir(&d)
             .env("XDG_STATE_HOME", &xdg)
@@ -2363,7 +2902,7 @@ fn set_priority_null(d: &Path, id: &str) {
 }
 
 fn mcp_run_bytes(dir: &Path, input: &[u8]) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_blt"))
+    let mut child = blt_command()
         .arg("mcp")
         .current_dir(dir)
         .env("XDG_STATE_HOME", dir.join("xdg"))
@@ -2503,7 +3042,11 @@ struct McpSession {
 
 impl McpSession {
     fn start(dir: &Path) -> McpSession {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_blt"))
+        McpSession::start_with(dir, blt_command())
+    }
+
+    fn start_with(dir: &Path, mut command: Command) -> McpSession {
+        let mut child = command
             .arg("mcp")
             .current_dir(dir)
             .env("XDG_STATE_HOME", dir.join("xdg"))
@@ -3049,8 +3592,22 @@ fn mcp_cli_parity_all_tools() {
         warned += usize::from(expected.contains("blt: warning: "));
         assert_eq!(result["isError"], is_error, "{case}: isError");
         let text = result["content"][0]["text"].as_str().unwrap();
+        let (text, expected) = if *tool == "check" {
+            let without_registry = |out: &str, root: &Path| {
+                let mut report: Value = serde_json::from_str(out).unwrap();
+                assert_check_registry(&report, &root.join(".blt"));
+                report.as_object_mut().unwrap().remove("registry");
+                format!("{report}\n")
+            };
+            (
+                without_registry(text, &via_mcp),
+                without_registry(&expected, &via_cli),
+            )
+        } else {
+            (text.to_string(), expected)
+        };
         assert_eq!(
-            normalize(text, &[]),
+            normalize(&text, &[]),
             normalize(&expected, &ids),
             "{case}: result text"
         );
@@ -3377,16 +3934,12 @@ fn check_text_field(s: &Seeded, index: usize, field: &TextField) -> Option<Strin
             if let Some(stored) = text_read_back(&d, field, s, &stdout) {
                 assert_eq!(stored, value, "{label} must be stored exactly");
             }
-            let check = run(&d, &["--json", "check"]);
+            let (code, problems) = check_json(&d);
             if field.command == "remember" && value.contains("\r\n") {
-                assert!(!check.status.success(), "{label} must report CRLF");
-                assert!(String::from_utf8_lossy(&check.stdout).contains("CRLF line endings"));
+                assert_eq!(code, 1, "{label} must report CRLF");
+                assert!(problems.iter().any(|p| p["problem"] == "CRLF line endings"));
             } else {
-                assert_eq!(
-                    String::from_utf8(check.stdout).unwrap(),
-                    "[]\n",
-                    "{label} left a problem"
-                );
+                assert_eq!((code, problems), (0, Vec::new()), "{label} left a problem");
             }
         } else {
             let message = field
@@ -3795,11 +4348,7 @@ fn check_lifecycle_action(root: &Path, index: usize, argv: &[&str]) {
                     issue.updated_at = None;
                 }
                 assert_eq!(actual, expected, "{label} fields");
-                assert_eq!(
-                    ok(&d, &["--json", "check"]),
-                    "[]\n",
-                    "{label} left a problem"
-                );
+                assert_eq!(check_json(&d), (0, Vec::new()), "{label} left a problem");
             }
         }
         fs::remove_dir_all(&d).unwrap();
@@ -5396,12 +5945,12 @@ fn check_damage(base: &Path, root: &Path, kind: billet::ProblemKind, index: usiz
     let before = readable_snapshot(&d);
     let o = run(&d, &["--json", "check"]);
     assert_eq!(o.status.code(), Some(1), "{label}");
-    let stdout = String::from_utf8(o.stdout).unwrap();
+    let problems = check_problems(&d, &o);
+    let stdout = Value::Array(problems.clone()).to_string();
     assert!(
         !stdout.contains(&abs),
-        "{label}: absolute path in check: {stdout}"
+        "{label}: absolute path in a problem: {stdout}"
     );
-    let problems: Vec<Value> = serde_json::from_str(&stdout).unwrap();
     for p in &problems {
         let (path, problem, hint) = (
             p["path"].as_str().unwrap(),
@@ -5730,7 +6279,7 @@ fn check_journal(d: &Path, label: &str, dmg: &Damage) {
     );
     assert!(!journal_file.exists() && !src.exists(), "{label}");
     assert_eq!(fs::read_to_string(&dst).unwrap(), new, "{label}");
-    assert_eq!(ok(d, &["--json", "check"]), "[]\n", "{label}");
+    assert_eq!(check_json(d), (0, Vec::new()), "{label}");
 
     fs::write(&dst, &old).unwrap();
     fs::write(&journal_file, &pending).unwrap();
@@ -5756,9 +6305,31 @@ fn check_journal(d: &Path, label: &str, dmg: &Damage) {
     assert!(!journal_file.exists(), "{label}");
 }
 
+fn assert_check_registry(report: &Value, billet: &Path) {
+    let registry = report["registry"].as_str().unwrap();
+    assert!(Path::new(registry).is_absolute(), "{report}");
+    assert_eq!(
+        fs::canonicalize(registry).unwrap(),
+        fs::canonicalize(billet).unwrap(),
+        "{report}"
+    );
+    assert_eq!(report.as_object().unwrap().len(), 2, "{report}");
+}
+
+fn check_problems(d: &Path, o: &Output) -> Vec<Value> {
+    let report: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_check_registry(&report, &d.join(".blt"));
+    report["problems"].as_array().unwrap().clone()
+}
+
+fn check_json(d: &Path) -> (i32, Vec<Value>) {
+    let o = run(d, &["--json", "check"]);
+    (o.status.code().unwrap(), check_problems(d, &o))
+}
+
 fn check_entries(d: &Path) -> Vec<(String, String, String)> {
     let o = run(d, &["--json", "check"]);
-    let problems: Vec<Value> = serde_json::from_slice(&o.stdout).unwrap();
+    let problems = check_problems(d, &o);
     problems
         .iter()
         .map(|p| {
@@ -5926,8 +6497,8 @@ fn damaged_registry_by_problem_kind() {
         fs::write(base.join(dmg_path(id)), dmg_text(id, "open", parent)).unwrap();
     }
     assert_eq!(
-        ok(&base, &["--json", "check"]),
-        "[]\n",
+        check_json(&base),
+        (0, Vec::new()),
         "the base registry is healthy"
     );
     let mut unseedable = Vec::new();
@@ -6703,6 +7274,15 @@ fn crew_with(dir: &Path, args: &[&str], command_on_path: bool) -> Output {
 
 #[cfg(unix)]
 fn crew_with_root(dir: &Path, args: &[&str], command_on_path: bool, root: Option<&Path>) -> Output {
+    let mut command = crew_command(dir, args, command_on_path);
+    if let Some(root) = root {
+        command.env("ROOT", root);
+    }
+    command.output().unwrap()
+}
+
+#[cfg(unix)]
+fn crew_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
     static SHIM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
     let system: Vec<String> = std::env::var("PATH")
@@ -6722,14 +7302,13 @@ fn crew_with_root(dir: &Path, args: &[&str], command_on_path: bool, root: Option
     }
     let mut command = Command::new(crew_script());
     command
+        .env_remove("BLT_DIR")
         .args(args)
         .current_dir(dir)
         .env("PATH", path)
-        .env("XDG_STATE_HOME", dir.join("xdg"));
-    if let Some(root) = root {
-        command.env("ROOT", root);
-    }
-    command.stdin(Stdio::null()).output().unwrap()
+        .env("XDG_STATE_HOME", dir.join("xdg"))
+        .stdin(Stdio::null());
+    command
 }
 
 #[cfg(unix)]
@@ -7474,6 +8053,249 @@ fn crew_status_reads_rounds_past_07() {
 }
 
 #[cfg(unix)]
+#[test]
+fn crew_follows_blt_dir() {
+    let d = dir("b24-crew");
+    let s = fs::canonicalize(&*d).unwrap();
+    let (a, b) = (s.join("a"), s.join("b"));
+    for place in [&a, &b] {
+        fs::create_dir_all(place).unwrap();
+        git_repo(place, &["init", "-q", "-b", "main"]);
+        ok(place, &["init", "--no-hooks"]);
+    }
+    let id = ok(&b, &["add", "only in b", "--approved"])
+        .trim()
+        .to_string();
+    git_repo(&a, &["add", "-A"]);
+    git_repo(&a, &["commit", "-qm", "registry"]);
+    let wt = s.join("a-wt");
+    git_repo(
+        &a,
+        &["worktree", "add", "-q", "-b", "b1", wt.to_str().unwrap()],
+    );
+    let value = b.join(".blt").to_str().unwrap().to_string();
+    let with_dir = |place: &Path, value: &str, args: &[&str]| {
+        crew_command(place, args, true)
+            .env("BLT_DIR", value)
+            .output()
+            .unwrap()
+    };
+    let a_before = tree_bytes_b23(&a.join(".blt"));
+
+    let missing = s.join("missing/.blt").to_str().unwrap().to_string();
+    let b_before = tree_bytes_b23(&b.join(".blt"));
+    let refused = with_dir(&a, &missing, &["dev", &id]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains(&format!(
+            "BLT_DIR={missing} names {missing}, which does not exist"
+        )),
+        "{refused:?}"
+    );
+    assert_eq!(tree_bytes_b23(&a.join(".blt")), a_before);
+    assert_eq!(tree_bytes_b23(&b.join(".blt")), b_before);
+
+    let out = with_dir(&a, &value, &["dev", &id]);
+    assert!(out.status.success(), "{out:?}");
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        out.contains(&format!("Root:  {} (paths", b.display())),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Worktree: {} (branch main), recorded in the handoff\n",
+            a.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "`cd {} && BLT_DIR={value} blt show {id}",
+            b.display()
+        )),
+        "{out}"
+    );
+    let round = format!(".blt/docs/{}/review/round-01", key_of(&b, &id));
+    let handoff = b.join(&round).join("handoff.md");
+    assert!(handoff.is_file(), "{out}");
+    assert_eq!(tree_bytes_b23(&a.join(".blt")), a_before);
+    assert!(!a.join(".blt/docs").exists());
+    assert_eq!(show_value(&b, &id)["status"], "claimed");
+
+    let status = with_dir(&a, "../b/.blt", &["status", &id]);
+    assert!(status.status.success(), "{status:?}");
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        status.starts_with(&format!("Issue: {id} (claimed, dev)\n")),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!("\nWorktree: {} (branch main)\n", a.display())),
+        "{status}"
+    );
+
+    let moved = with_dir(&wt, &value, &["dev", &id]);
+    assert!(moved.status.success(), "{moved:?}");
+    let moved = String::from_utf8(moved.stdout).unwrap();
+    assert!(
+        moved.contains(&format!("Root:  {} (paths", b.display())),
+        "{moved}"
+    );
+    assert!(
+        moved.contains(&format!(
+            "Worktree: {} (branch b1), recorded in the handoff (was: {} (branch main))\n",
+            wt.display(),
+            a.display()
+        )),
+        "{moved}"
+    );
+    assert!(
+        fs::read_to_string(&handoff)
+            .unwrap()
+            .contains(&format!("\nWorktree: {}\nBranch: b1\n", wt.display()))
+    );
+    assert_eq!(tree_bytes_b23(&a.join(".blt")), a_before);
+    assert!(!wt.join(".blt/docs").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_prints_commands_for_relative_blt_dir() {
+    let d = dir("b24-crew-relative");
+    let s = fs::canonicalize(&*d).unwrap();
+    git_repo(&s, &["init", "-q", "-b", "main"]);
+    let (a, b) = (s.join("a"), s.join("b"));
+    for place in [&a, &b] {
+        fs::create_dir_all(place).unwrap();
+        ok(place, &["init", "--no-hooks"]);
+    }
+    add(&a, "only in a");
+    let id = add(&b, "only in b");
+    let a_before = tree_bytes_b23(&a.join(".blt"));
+    let with_dir = |args: &[&str]| {
+        crew_command(&s, args, true)
+            .env("BLT_DIR", "b/.blt")
+            .output()
+            .unwrap()
+    };
+
+    let out = with_dir(&["dev", &id]);
+    assert!(out.status.success(), "{out:?}");
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        out.contains(&format!("Root:  {} (paths", b.display())),
+        "{out}"
+    );
+    let read = out
+        .lines()
+        .find_map(|line| line.strip_prefix("Read:  "))
+        .and_then(|line| line.strip_suffix(" (the contract)"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(read.ends_with(&format!("blt show {id}")), "{read}");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let shown = Command::new("sh")
+        .args(["-c", read])
+        .current_dir(&s)
+        .env("BLT_DIR", "b/.blt")
+        .env("PATH", path)
+        .env("XDG_STATE_HOME", s.join("xdg"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(shown.status.success(), "{read}: {shown:?}");
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    assert!(shown.contains("title: \"only in b\""), "{shown}");
+    assert!(
+        out.contains(&format!("`{read}`")),
+        "the instructions print another command:\n{out}"
+    );
+    assert!(b.join(".blt/docs").is_dir());
+    assert_eq!(tree_bytes_b23(&a.join(".blt")), a_before);
+
+    let status = with_dir(&["status", &id]);
+    assert!(status.status.success(), "{status:?}");
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        status.starts_with(&format!("Issue: {id} (claimed, dev)\n")),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!("\nWorktree: {} (branch main)\n", s.display())),
+        "{status}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_follows_blt_dir_from_bare_repository_worktree() {
+    let d = dir("b24-crew-bare");
+    let s = fs::canonicalize(&*d).unwrap();
+    let (main, _) = branch_with_registry(&s);
+    let bare = s.join("bare.git");
+    git_repo(
+        &s,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            main.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    let wt = s.join("bare-wt");
+    git_repo(
+        &bare,
+        &["worktree", "add", "-q", "-b", "x", wt.to_str().unwrap()],
+    );
+    let registry = s.join("registry");
+    fs::create_dir_all(&registry).unwrap();
+    ok(&registry, &["init", "--no-hooks"]);
+    let id = add(&registry, "named by BLT_DIR");
+    let main_before = tree_bytes_b23(&main.join(".blt"));
+    let wt_before = tree_bytes_b23(&wt.join(".blt"));
+
+    let refused = crew(&wt, &["dev", &id]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("linked worktree of a bare repository"),
+        "{refused:?}"
+    );
+
+    let value = registry.join(".blt").to_str().unwrap().to_string();
+    let out = crew_command(&wt, &["dev", &id], true)
+        .env("BLT_DIR", &value)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        out.contains(&format!("Root:  {} (paths", registry.display())),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Worktree: {} (branch x), recorded in the handoff\n",
+            wt.display()
+        )),
+        "{out}"
+    );
+    let handoff = registry
+        .join(".blt/docs")
+        .join(key_of(&registry, &id))
+        .join("review/round-01/handoff.md");
+    assert!(
+        fs::read_to_string(&handoff)
+            .unwrap()
+            .contains(&format!("\nWorktree: {}\nBranch: x\n", wt.display()))
+    );
+    assert_eq!(show_value(&registry, &id)["status"], "claimed");
+    assert_eq!(tree_bytes_b23(&main.join(".blt")), main_before);
+    assert_eq!(tree_bytes_b23(&wt.join(".blt")), wt_before);
+}
+
 #[test]
 fn crew_linked_worktree() {
     let d = dir("worktrees");
@@ -8574,6 +9396,7 @@ fn bash_completion_script_completes_in_bash() {
     let (d, ids) = completion_registry();
     let probe = |words: &[&str]| -> Vec<String> {
         let o = Command::new("bash")
+            .env_remove("BLT_DIR")
             .arg("-c")
             .arg(
                 "eval \"$(blt completion bash)\"; COMP_WORDS=(\"$@\"); COMP_CWORD=$(($# - 1)); \
@@ -8640,6 +9463,7 @@ fn powershell_completion_script_completes_in_powershell() {
         ));
     }
     let o = Command::new("pwsh")
+        .env_remove("BLT_DIR")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .current_dir(&d)
         .env("PATH", path_with_blt())
@@ -8730,6 +9554,7 @@ fn zsh_completion_script_completes_in_zsh() {
         ));
     }
     let o = Command::new("zsh")
+        .env_remove("BLT_DIR")
         .args(["-f", "-c", &script])
         .current_dir(&d)
         .env("PATH", path_with_blt())
@@ -8758,6 +9583,7 @@ fn fish_completion_script_completes_in_fish() {
         ));
     }
     let o = Command::new("fish")
+        .env_remove("BLT_DIR")
         .args(["--no-config", "-c", &script])
         .current_dir(&d)
         .env("PATH", path_with_blt())

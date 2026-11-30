@@ -147,6 +147,32 @@ For PowerShell, add this line to the profile file named by `$PROFILE`:
 blt completion powershell | Out-String | Invoke-Expression
 ```
 
+### Registry location
+
+`blt` finds its registry by walking up from the current directory. To name
+it explicitly, for a script, a cron job, an MCP client started outside the
+project, or code that is not below the registry, set `BLT_DIR` to the
+registry's `.blt` directory itself, not the directory that holds it:
+
+```sh
+BLT_DIR=/path/to/project/.blt blt ready
+```
+
+When `BLT_DIR` is set and not empty, every `blt` command except `init`,
+including MCP commands, uses that registry. A relative value is resolved
+against the current directory. The precedence is `BLT_DIR`, then the
+linked-worktree redirection below, then the upward search. A value that does
+not name an existing, valid `.blt` directory is refused with a message naming
+`BLT_DIR` and its value; `blt` never falls back to the search. A `..` after
+a symbolic link is resolved as the operating system resolves it, against the
+link's target. `show`, `check`, and `start` print
+`Registry: PATH (from BLT_DIR)`, so a value inherited from a shell profile is
+visible, and `check --json` always names the absolute path of the registry it
+read. `blt init` ignores `BLT_DIR`, initializes the current directory only,
+and warns that the variable is ignored. An unset or empty `BLT_DIR` changes
+nothing. `blt-crew` follows `BLT_DIR` in the same way: its `Root:` and the
+crew documents are in the named registry.
+
 ### Linked worktrees
 
 A linked Git worktree has no registry of its own. When a `.git` file identifies
@@ -175,7 +201,9 @@ that checkout. A `.git` file that Git cannot resolve, including when Git is
 missing, is refused with the `.git` file and Git's error. `blt init` refuses
 in all of these cases before changing files, and in a usable linked worktree
 prints `Next: cd MAIN && blt init`. The rooted commands printed by blt-crew run
-from the main checkout and therefore use this same registry.
+from the main checkout and therefore use this same registry. `BLT_DIR` takes
+precedence over this redirection and is the way to use a registry from a
+linked worktree whose main checkout cannot be located.
 
 ### Issue numbers
 
@@ -204,8 +232,9 @@ agent with a shell can use the CLI and its hooks, which use less context than
 the MCP tool schemas.
 
 The server searches for `.blt/` upward from its working directory for every
-tool call, so the client must start it in the project. `blt init` does not
-register the server with a client.
+tool call, so the client must start it in the project, or set `BLT_DIR` (see
+[Registry location](#registry-location)) in the server's environment. `blt init`
+does not register the server with a client.
 
 Claude Code, using the project scope, can register it with:
 
@@ -239,6 +268,22 @@ for a trusted project:
 [mcp_servers.blt]
 command = "blt"
 args = ["mcp"]
+```
+
+A client that starts the server outside the project names the registry with
+`BLT_DIR` in the server's environment, for example in Claude Code's
+`.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "blt": {
+      "command": "blt",
+      "args": ["mcp"],
+      "env": {"BLT_DIR": "/path/to/project/.blt"}
+    }
+  }
+}
 ```
 
 EntropyForge uses this server entry in `config/config.json`. The server runs
@@ -319,8 +364,10 @@ duplicate IDs, conflict markers, missing blockers or ancestors, dependency
 cycles, inconsistent fields, a pending or mismatched `.blt/.move` journal, an
 unreadable `memory.md`, unexpected files, and a leftover legacy `/.*.tmp-*` rule
 in `.blt/.gitignore` (the anchored form never ignored nested temporary
-files). Each problem prints as `{path,problem,hint}` (JSON or text); exit is 1
-when problems exist, 0 when clean. `check` only reports — it never modifies
+files). Each problem prints as `path: problem` with a `hint:` line in text;
+`check --json` prints `{"registry": PATH, "problems": [{path,problem,hint}]}`,
+where `registry` is the absolute path of the `.blt` directory it read. Exit is
+1 when problems exist, 0 when clean. `check` only reports — it never modifies
 `.blt/`, finishes a pending move, or creates `.blt/.lock`. Agents do not
 repair registries: when `blt ready` warns, run `blt check` and report the result
 to a human instead of removing dependencies or editing files.
@@ -514,8 +561,9 @@ its own server configuration in `.agents/mcp_config.json`.
 The hook payload is the static `blt start` workflow text wrapped as
 `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":…}}`.
 It reads no issue or memory contents and takes no lock. In a plain checkout
-it runs no other executables; in a linked worktree it runs Git to find the
-main checkout's registry and appends the `Registry:` line naming it.
+or with `BLT_DIR` it runs no other executables; in a linked worktree it runs
+Git to find the main checkout's registry. With `BLT_DIR` or in a linked
+worktree it appends the `Registry:` line naming the registry.
 
 ### Optional: blt-crew
 

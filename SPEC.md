@@ -14,9 +14,29 @@ contract and acceptance checks for v1.
   `$XDG_STATE_HOME/blt` (or `~/.local/state/blt`).
 - `blt init`, run in the project root, creates `.blt/`. Subsequent commands
   find it by walking up from the current directory. Without a registry in the
-  current project, report an error. No path argument, project override,
-  or machine-local project config is needed. `blt start` does not need to
-  print the absolute path on each run.
+  current project, report an error. No path argument or machine-local
+  project config is needed; the only override is `BLT_DIR`. `blt start` does
+  not need to print the absolute path on each run.
+- The environment variable `BLT_DIR`, when set and not empty, names the
+  registry's `.blt` directory itself (not the directory that holds it); a
+  relative value is resolved against the current directory. Every command
+  except `init`, in the CLI and over MCP, then uses that registry without
+  walking up from the current directory and without running Git. The
+  precedence is `BLT_DIR`, then the linked-worktree redirection, then the
+  upward search. A value whose last component is not `.blt`, a path that does
+  not exist or is not a real directory, and a partial registry are refused
+  with a message naming `BLT_DIR` and its value, never falling back to the
+  search; a value naming the directory that holds a registry is refused with
+  the `.blt` path to use instead. A `..` component is resolved as the
+  operating system resolves it, so after a symbolic link it refers to the
+  parent of the link's target. With `BLT_DIR`, text `show`, text `check`,
+  text `start`, and `start --hook-json` print the line
+  `Registry: PATH (from BLT_DIR)`; JSON `show` and JSON `start` carry the
+  absolute registry path in `registry`; JSON `check` carries it in
+  `registry` with or without `BLT_DIR`; text `show` reports document paths in
+  that registry. `blt init` ignores `BLT_DIR`, initializes the current directory
+  only, and warns `BLT_DIR=VALUE is ignored`. An unset or empty `BLT_DIR`
+  changes nothing.
 - A linked Git worktree has no registry of its own. A `.git` file is resolved
   with Git's stable plumbing, including `git rev-parse` and
   `git worktree list --porcelain`, and all inherited `GIT_*` variables are
@@ -27,17 +47,20 @@ contract and acceptance checks for v1.
   discovery and `init`. Every
   command except `init`, in the CLI and over MCP, uses the main checkout's
   registry at the same path relative to the repository root. The branch's
-  `.blt` is never read or written. `show`, `check`, and `start` identify the
-  registry they read. Text `show` reports document paths from the main
-  checkout, while JSON `show` and JSON `start` include the absolute registry
-  path when redirection occurs.
+  `.blt` is never read or written. Text `show`, text `check`, text `start`,
+  and `start --hook-json` print the line
+  `Registry: PATH (the main checkout's; this is a linked worktree)`; JSON
+  `show` and JSON `start` carry the absolute registry path in `registry`
+  when redirection occurs, and JSON `check` always does. Text `show` reports
+  document paths from the main checkout.
 - Discovery refuses a linked worktree of a bare repository, a linked
   worktree whose main checkout Git does not list as a checkout (for example
   one of a `--separate-git-dir` checkout), and a linked worktree that its
   main checkout does not list, such as one moved without
   `git worktree repair`. It names the bare repository, the listed main
   worktree, or the main checkout, and never falls back to the branch's
-  registry. A main checkout without a registry at the selected relative path
+  registry. The refusal of a worktree whose main checkout cannot be located
+  points to `BLT_DIR`. A main checkout without a registry at the selected relative path
   is refused and named. A `.git` file that Git cannot resolve, including a
   missing Git executable, an unreadable Git directory, or an ambiguous Git
   result, is refused with the `.git` file and Git's error, without calling
@@ -432,7 +455,10 @@ contract and acceptance checks for v1.
   new `claim_id` and invents no assignee.
 - Each problem names the file, what is wrong, and a concrete way to
   resolve it (a `blt` command or the manual edit or Git action). JSON is an
-  array of `{path,problem,hint}`. Exit 0 when clean, 1 otherwise.
+  object `{registry, problems}`: `registry` is the absolute path of the
+  `.blt` directory that was read, always present, and `problems` is an
+  array of `{path,problem,hint}` (`[]` when clean). Exit 0 when clean, 1
+  otherwise.
 - `check` only reports. It never modifies, repairs, or finishes a pending
   move; every resolution is an explicit human decision. Agents run `check`
   when `ready` warns and report the result to a person instead of removing
@@ -625,6 +651,12 @@ contract and acceptance checks for v1.
   plain discovery, that a linked worktree of a `--separate-git-dir` checkout
   is refused, and that a plain checkout with a `.git` directory does not run
   Git.
+- With `BLT_DIR`, verify CLI reads and writes from an unrelated directory,
+  from a directory with another registry, and from a linked worktree
+  (including one whose main checkout cannot be located, and without a Git
+  executable); every refusal for an invalid value with the registry
+  unchanged; identical output for an unset and an empty value; `init` with
+  `BLT_DIR` set; and MCP calls with `BLT_DIR`.
 - Race two real `claim` processes against one registry and verify exactly
   one winner. Verify that forced claims bypass only the agreed blockers.
 - Exercise multiple review rounds, closure without a code change, reopening,

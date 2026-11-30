@@ -727,6 +727,13 @@ fn with_registry<T>(cwd: &Path, mut read: impl FnMut(&Path) -> R<T>) -> R<T> {
 }
 
 fn redirection(cwd: &Path, billet: &Path) -> Option<String> {
+    if store::dir_variable().is_some() {
+        return Some(format!(
+            "Registry: {} (from {})",
+            store::path_text(billet),
+            store::DIR_VARIABLE
+        ));
+    }
     store::redirected_from(cwd).map(|_| {
         format!(
             "Registry: {} (the main checkout's; this is a linked worktree)",
@@ -1627,7 +1634,26 @@ fn run_inner(
 }
 
 fn handle_init(args: &[String], cwd: &Path, _: bool, _: bool) -> R<CommandOutput> {
-    cmd_init(args, cwd).map(CommandOutput::plain)
+    let ignored = store::dir_variable().map(|value| {
+        format!(
+            "{}={} is ignored; `blt init` initializes the current directory only",
+            store::DIR_VARIABLE,
+            store::path_text(Path::new(&value))
+        )
+    });
+    match cmd_init(args, cwd) {
+        Ok(stdout) => {
+            let mut output = CommandOutput::plain(stdout);
+            output.warnings.extend(ignored);
+            Ok(output)
+        }
+        Err(mut error) => {
+            if let Some(warning) = ignored {
+                error.msg = format!("{}\nblt: warning: {warning}", error.msg);
+            }
+            Err(error)
+        }
+    }
 }
 
 fn handle_ready(args: &[String], cwd: &Path, json: bool, _: bool) -> R<CommandOutput> {
@@ -1744,7 +1770,7 @@ fn cmd_init(args: &[String], cwd: &Path) -> R<String> {
     pos_n(&p, 0, "no positional arguments")?;
     store::refuse_init_in_worktree(cwd).map_err(fail)?;
     let created = store::init(cwd, opt(&p, "prefix")).map_err(fail)?;
-    let _lock = registry(cwd)?;
+    let _lock = store::lock(&cwd.join(".blt")).map_err(fail)?;
     integration::install(cwd, !flag(&p, "no_hooks")).map_err(fail)?;
     Ok(if created {
         "initialized .blt/\n".to_string()
@@ -2012,17 +2038,7 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         check::collect(&billet)
     })
     .map_err(fail)?;
-    let header = match redirection(cwd, &billet) {
-        Some(line) if !json => format!("{line}\n"),
-        _ => String::new(),
-    };
-    if problems.is_empty() {
-        return Ok(CommandOutput::plain(if json {
-            "[]\n".to_string()
-        } else {
-            format!("{header}registry is clean\n")
-        }));
-    }
+    let code = if problems.is_empty() { 0 } else { 1 };
     let stdout = if json {
         let items: Vec<String> = problems
             .iter()
@@ -2035,9 +2051,17 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                 )
             })
             .collect();
-        format!("[{}]\n", items.join(","))
+        format!(
+            "{{\"registry\":{},\"problems\":[{}]}}\n",
+            issue::esc(&store::path_text(&billet)),
+            items.join(",")
+        )
     } else {
-        let mut out = header;
+        let mut out =
+            redirection(cwd, &billet).map_or_else(String::new, |line| format!("{line}\n"));
+        if problems.is_empty() {
+            out.push_str("registry is clean\n");
+        }
         for p in &problems {
             out.push_str(&format!(
                 "{}: {}\n  hint: {}\n",
@@ -2051,7 +2075,7 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
     Ok(CommandOutput {
         stdout,
         warnings: Vec::new(),
-        code: 1,
+        code,
     })
 }
 

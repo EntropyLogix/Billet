@@ -46,7 +46,8 @@ Usage:
 
 Run blt-crew inside the project that holds the Billet registry. In a linked
 git worktree it uses the main checkout's registry and records the worktree
-as the place of the code.
+as the place of the code. When BLT_DIR is set and not empty, it uses the
+registry BLT_DIR names, as blt does.
 EOF
 }
 
@@ -105,7 +106,7 @@ locate() {
             BRANCH="detached at $(git rev-parse --short HEAD 2>/dev/null || printf 'no commit')"
         git_dir=$(absolute "$(git rev-parse --git-dir)")
         common=$(absolute "$(git rev-parse --git-common-dir)")
-        if [ "$git_dir" != "$common" ]; then
+        if [ -z "${BLT_DIR:-}" ] && [ "$git_dir" != "$common" ]; then
             list=$(git worktree list --porcelain)
             main=$(printf '%s\n' "$list" | sed -n '1s/^worktree //p')
             printf '%s\n' "$list" | sed -n '2p' | grep -qx bare &&
@@ -113,7 +114,14 @@ locate() {
             main=$(absolute "$main") || refuse "the main checkout of $CODE is missing."
         fi
     fi
-    if [ -n "$main" ]; then
+    if [ -n "${BLT_DIR:-}" ]; then
+        named=$(blt start --json) || exit 2
+        registry=$(printf '%s' "$named" | jq -r '.registry // ""')
+        [ -n "$registry" ] || refuse "blt did not report the registry that BLT_DIR names."
+        BLT_DIR=$registry
+        export BLT_DIR
+        ROOT=$(dirname "$registry")
+    elif [ -n "$main" ]; then
         ROOT=$(find_registry "$main${here#"$CODE"}" "$main") ||
             refuse "the main checkout $main has no .blt registry." \
                 "Next: cd $(quote "$main") && blt init"
@@ -121,6 +129,7 @@ locate() {
         ROOT=$(find_registry "$here") || refuse "no .blt registry found above $PWD"
     fi
     BLT="cd $(quote "$ROOT") && blt"
+    [ -n "${BLT_DIR:-}" ] && BLT="cd $(quote "$ROOT") && BLT_DIR=$(quote "$BLT_DIR") blt"
     cd "$ROOT" || exit 2
 }
 

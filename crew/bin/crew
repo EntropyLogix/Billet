@@ -40,6 +40,7 @@ Usage:
   blt-crew designer ID            designer: design what the user sees
   blt-crew architect ID           architect: write the contract
   blt-crew close ID               closer: integrate and close an accepted issue
+  blt-crew config                 configurator: set how the project uses worktrees
   blt-crew status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
   blt-crew flow                   the review loop, step by step
@@ -140,6 +141,7 @@ load() {
     ID=$(printf '%s' "$info" | jq -r '.id')
     KEY=$(printf '%s' "$info" | jq -r '.key')
     STATUS=$(printf '%s' "$info" | jq -r '.status')
+    TITLE=$(printf '%s' "$info" | jq -r '.title')
     ASSIGNEE=$(printf '%s' "$info" | jq -r '.assignee // ""')
     DOCS=$(printf '%s' "$info" | jq -r '.docs_dir')
     DOCS=${DOCS%/}
@@ -176,6 +178,7 @@ render() {
         -e "s|{{ROOT}}|$(escape "$(quote "$ROOT")")|g" \
         -e "s|{{BASE}}|$(escape "$BASE")|g" \
         -e "s|{{FILES}}|$(escape "${FILES:-}")|g" \
+        -e "s|{{CONFIG}}|$(escape "$CONFIG_SHOWN")|g" \
         "$1"
 }
 
@@ -331,7 +334,7 @@ fingerprint() {
 }
 
 recorded() {
-    grep "^$1: " "$ROOT/$HANDOFF" | tail -n 1 | sed "s/^$1: //"
+    grep "^$1: " "${2:-$ROOT/$HANDOFF}" | tail -n 1 | sed "s/^$1: //"
 }
 
 code_dir() {
@@ -438,17 +441,150 @@ DECISION=none
 MAIN=none
 MAIN_BRANCH=none
 KEY=
+ID=
+DOCS=
 BASE=none
+TITLE=
+CONFIG_SHOWN=.blt/config.json
+
+MODE_FILTER='
+    if (type) != "object" then "problem: the file is not a JSON object"
+    elif has("crew") | not then "unset"
+    else .crew as $crew
+        | if ($crew | type) != "object" then "problem: the section is not a JSON object"
+          else
+            [($crew | keys_unsorted[] | select(. != "mode") | "problem: unknown key \(tojson)")]
+            + (if ($crew | has("mode") | not) then ["problem: no \"mode\" key"]
+               elif ($crew.mode | type) != "string" or ($crew.mode | IN("worktree", "checkout") | not)
+               then ["problem: unknown mode \($crew.mode | tojson); use \"worktree\" or \"checkout\""]
+               else [] end)
+            | if length > 0 then .[] else "mode \($crew.mode)" end
+          end
+    end'
+
+read_mode() {
+    CONFIG_FILE="${BLT_DIR:-$ROOT/.blt}/config.json"
+    CONFIG_SHOWN=.blt/config.json
+    [ -n "${BLT_DIR:-}" ] && CONFIG_SHOWN=$CONFIG_FILE
+    PROJECT_MODE=
+    MODE_PROBLEMS=
+    if [ ! -f "$CONFIG_FILE" ]; then
+        MODE_PROBLEMS="- $CONFIG_SHOWN is missing"
+        return
+    fi
+    result=$(jq -r "$MODE_FILTER" "$CONFIG_FILE" 2>/dev/null) || {
+        MODE_PROBLEMS="- $CONFIG_SHOWN is not valid JSON"
+        return
+    }
+    case $result in
+        unset) ;;
+        'mode '*) PROJECT_MODE=${result#mode } ;;
+        *) MODE_PROBLEMS=$(printf '%s\n' "$result" | sed 's/^problem: /- /') ;;
+    esac
+}
+
+mode_line() {
+    if [ -n "$PROJECT_MODE" ]; then
+        printf 'Crew mode: %s (%s)\n' "$PROJECT_MODE" "$CONFIG_SHOWN"
+    else
+        printf 'Crew mode: not set in %s, so crew works as in checkout; %s config sets it\n' "$CONFIG_SHOWN" "$CREW"
+    fi
+}
+
+valid_mode() {
+    read_mode
+    [ -z "$MODE_PROBLEMS" ] ||
+        refuse "the blt-crew section of $CONFIG_SHOWN is not valid:" "$MODE_PROBLEMS" \
+            "Next: a person runs $CREW config, or corrects the section by hand"
+}
+
+kept_place() {
+    KEPT_WORKTREE=
+    KEPT_BRANCH=
+    KEPT_IN=
+    n=$((ROUNDS + 1))
+    while [ "$n" -ge 1 ]; do
+        file="$DOCS/review/$(round_name "$n")/handoff.md"
+        if [ -f "$ROOT/$file" ]; then
+            KEPT_WORKTREE=$(recorded Worktree "$ROOT/$file")
+            if [ -n "$KEPT_WORKTREE" ]; then
+                KEPT_BRANCH=$(recorded Branch "$ROOT/$file")
+                KEPT_IN=$file
+                return 0
+            fi
+        fi
+        n=$((n - 1))
+    done
+}
+
+slug() {
+    printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' |
+        LC_ALL=C sed -e 's/[^a-z0-9][^a-z0-9]*/-/g' -e 's/^-//' -e 's/-$//'
+}
+
+plan_worktree() {
+    top=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ] ||
+        refuse "the blt-crew mode is worktree, but the registry $ROOT is not in a git repository." \
+            "Next: a person sets the mode to checkout with $CREW config"
+    list=$(git -C "$ROOT" worktree list --porcelain)
+    printf '%s\n' "$list" | sed -n '2p' | grep -qx bare &&
+        refuse "the blt-crew mode is worktree, but the registry $ROOT is in a linked worktree of a bare repository: there is no main checkout." \
+            "Next: a person sets the mode to checkout with $CREW config"
+    MAIN=$(absolute "$(printf '%s\n' "$list" | sed -n '1s/^worktree //p')") ||
+        refuse "the main checkout of $ROOT is missing."
+    MAIN_BRANCH=$(git -C "$MAIN" symbolic-ref -q --short HEAD) ||
+        refuse "the blt-crew mode is worktree, but the main checkout $MAIN is not on a branch." \
+            "Next: check out a branch in $(quote "$MAIN"), then run $CREW dev $ID again"
+    lower=$(printf '%s' "$ID" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+    NEW_WORKTREE="$(dirname "$MAIN")/$(basename "$MAIN")-$lower"
+    title=$(slug "$TITLE")
+    NEW_BRANCH=$lower${title:+-$title}
+    found=
+    verb=exists
+    it=it
+    if [ -e "$NEW_WORKTREE" ] || [ -L "$NEW_WORKTREE" ]; then
+        found="the path $NEW_WORKTREE"
+    elif printf '%s\n' "$list" | grep -qxF "worktree $NEW_WORKTREE"; then
+        refuse "the blt-crew mode is worktree, and no handoff of $ID records a worktree, but git still registers the worktree $NEW_WORKTREE, whose directory is gone. blt-crew does not reuse or remove it." \
+            "Next: a person runs git worktree prune in $(quote "$MAIN"), then runs $CREW dev $ID again"
+    fi
+    if git -C "$MAIN" show-ref --verify -q "refs/heads/$NEW_BRANCH"; then
+        [ -n "$found" ] && verb=exist it=them
+        found="${found:+$found and }the branch $NEW_BRANCH"
+    fi
+    [ -z "$found" ] ||
+        refuse "the blt-crew mode is worktree, and no handoff of $ID records a worktree, but $found already $verb. blt-crew does not reuse or remove $it." \
+            "Next: a person removes or renames $it, then runs $CREW dev $ID again"
+}
+
+place_code() {
+    kept_place
+    if [ -n "$KEPT_WORKTREE" ]; then
+        [ -d "$KEPT_WORKTREE" ] ||
+            refuse "the worktree recorded for $ID in $KEPT_IN does not exist: $KEPT_WORKTREE." \
+                "Next: a person restores it, or writes the place of the code in the Worktree: and Branch: lines of $KEPT_IN, then runs $CREW dev $ID again"
+        PLACE=kept
+    elif [ "$PROJECT_MODE" = worktree ]; then
+        plan_worktree
+        PLACE=new
+    else
+        PLACE=here
+    fi
+}
+
+make_worktree() {
+    made=$(git -C "$MAIN" worktree add -q -b "$NEW_BRANCH" "$NEW_WORKTREE" "$MAIN_BRANCH" 2>&1) ||
+        refuse "git could not make the worktree $NEW_WORKTREE of $ID:" "$made" \
+            "Next: a person fixes the cause, removes what git left, and runs $CREW dev $ID again"
+    WORKTREE=$(absolute "$NEW_WORKTREE")
+    BRANCH=$NEW_BRANCH
+}
 
 role_dev() {
     [ $# -eq 1 ] || refuse "usage: blt-crew dev ID"
     load "$1"
     case $STATUS in
-        open)
-            claimed=$(blt claim "$ID" --by dev) || exit 2
-            load "$ID"
-            ;;
-        claimed) ;;
+        open | claimed) ;;
         review)
             refuse "$ID is in review: the code is frozen until the lead auditor returns it with blt rework." \
                 "Next: $(next_step)"
@@ -460,6 +596,12 @@ role_dev() {
             refuse "$ID is $STATUS: there is no work to do."
             ;;
     esac
+    valid_mode
+    place_code
+    if [ "$STATUS" = open ]; then
+        claimed=$(blt claim "$ID" --by dev) || exit 2
+        load "$ID"
+    fi
     ROUND=$(printf '%02d' $((ROUNDS + 1)))
     HANDOFF="$DOCS/review/round-$ROUND/handoff.md"
     case $LAST_EVENT in
@@ -472,8 +614,17 @@ role_dev() {
             MODE=new
             ;;
     esac
+    started=${CODE:-$here}
+    case $PLACE in
+        kept)
+            WORKTREE=$KEPT_WORKTREE
+            BRANCH=$KEPT_BRANCH
+            ;;
+        new) make_worktree ;;
+        here) WORKTREE=${CODE:-$ROOT} ;;
+    esac
     state=$(create handoff.md "$HANDOFF")
-    record_code
+    [ "$PLACE" = here ] && [ -z "$CODE" ] || record_code
     lineage
     header "developer"
     if [ -n "${claimed:-}" ]; then
@@ -491,13 +642,29 @@ role_dev() {
     else
         printf 'Architect: not reviewed\n'
     fi
-    if [ -n "$CODE" ]; then
-        printf 'Worktree: %s (branch %s), recorded in the handoff' "$WORKTREE" "$BRANCH"
-        [ -n "$previous" ] && [ "$previous" != "$WORKTREE (branch $BRANCH)" ] && printf ' (was: %s)' "$previous"
-        printf '\n'
-    else
-        printf 'Worktree: none recorded: %s is not in a git repository\n' "$here"
-    fi
+    mode_line
+    case $PLACE in
+        kept)
+            printf 'Worktree: %s (branch %s), recorded in the handoff' "$WORKTREE" "$BRANCH"
+            [ "$started" = "$WORKTREE" ] ||
+                printf '; work there, not in %s where crew was started' "$started"
+            printf '\n'
+            ;;
+        new)
+            printf 'Worktree: %s (branch %s), made by crew from %s, recorded in the handoff' \
+                "$WORKTREE" "$BRANCH" "$MAIN_BRANCH"
+            [ "$started" = "$WORKTREE" ] ||
+                printf '; work there, not in %s where crew was started' "$started"
+            printf '\n'
+            ;;
+        *)
+            if [ -n "$CODE" ]; then
+                printf 'Worktree: %s (branch %s), recorded in the handoff\n' "$WORKTREE" "$BRANCH"
+            else
+                printf 'Worktree: none recorded: %s is not in a git repository\n' "$here"
+            fi
+            ;;
+    esac
     if [ "$MODE" = fixes ]; then
         printf 'Mode:  fixes after %s\n' "$(round_name "$ROUNDS")"
         printf 'Read:  %s\n' "$DECISION"
@@ -512,18 +679,30 @@ role_dev() {
 }
 
 record_code() {
-    previous=
-    [ -n "$CODE" ] || { WORKTREE=$ROOT; return 0; }
-    WORKTREE=$CODE
     handoff_file=$ROOT/$HANDOFF
-    old_worktree=$(recorded Worktree)
-    [ -n "$old_worktree" ] && previous="$old_worktree (branch $(recorded Branch))"
     WORKTREE_LINE="Worktree: $WORKTREE" BRANCH_LINE="Branch: $BRANCH" awk '
         /^(Worktree|Branch): / { next }
         /^Fingerprint:/ && !done { print ENVIRON["WORKTREE_LINE"]; print ENVIRON["BRANCH_LINE"]; done = 1 }
         { print }
         END { if (!done) { print ENVIRON["WORKTREE_LINE"]; print ENVIRON["BRANCH_LINE"] } }
     ' "$handoff_file" >"$handoff_file.crew-tmp" && mv "$handoff_file.crew-tmp" "$handoff_file" || exit 2
+}
+
+role_config() {
+    [ $# -eq 0 ] || refuse "usage: blt-crew config"
+    locate
+    read_mode
+    printf 'Role:  configurator\n'
+    printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
+    if [ -n "$MODE_PROBLEMS" ]; then
+        printf 'Crew mode: the crew section of %s is not valid:\n' "$CONFIG_SHOWN"
+        printf '%s\n' "$MODE_PROBLEMS" | sed 's/^/  /'
+    else
+        mode_line
+    fi
+    printf 'Read:  %s\n' "$CONFIG_SHOWN"
+    printf 'Write: %s (only its crew section, after the person confirms)\n' "$CONFIG_SHOWN"
+    instructions config.md
 }
 
 allocate() {
@@ -1153,6 +1332,10 @@ case $command in
     status)
         need
         role_status "$@"
+        ;;
+    config)
+        need
+        role_config "$@"
         ;;
     *)
         usage >&2

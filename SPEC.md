@@ -499,8 +499,11 @@ contract and acceptance checks for v1.
   every file has the key, and a file without it is invalid like one without
   any other fixed key. Reserve
   top-level `## Closing Summary`, `## History`, and `## Notes` for the managed
-  sections. `.blt/config.json` holds the per-project settings; today only
-  `prefix`, and an unknown key makes it invalid.
+  sections. `.blt/config.json` holds the per-project settings: `prefix`,
+  and an optional `crew` object with the settings of blt-crew
+  (`{"prefix": "B", "crew": {"mode": "worktree"}}`). The core accepts any
+  `crew` object and does not read it; blt-crew validates it. A `crew` value
+  that is not an object, or any other unknown key, makes the file invalid.
 - **Dates and readiness.** New timestamps use UTC. `defer_until` is a UTC
   calendar date; the issue is eligible on that day. Sort `ready` by priority
   (0 highest; new issues default to 2), then creation date, then ID. `list`

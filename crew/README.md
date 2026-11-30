@@ -41,10 +41,38 @@ the same `Next:` line.
 
 The registry is always the main checkout's: claims, handoffs, audit
 reports, and decisions are written there, never in a branch. The code of an
-issue may live in a linked worktree on its own branch, for example
-`git worktree add -b b21-crew-worktrees ../Billet-b21 main` next to the
-main checkout. Naming the branch `bN-short-slug` after the issue number is
-recommended, not enforced.
+issue lives in a linked worktree on its own branch, or in a checkout where
+crew is started. The project chooses which, in a `crew` section of
+`.blt/config.json`:
+
+```json
+{"prefix": "B", "crew": {"mode": "worktree"}}
+```
+
+- `"mode": "worktree"`: on the first round, when no handoff of the issue
+  records a worktree, `blt-crew dev ID` makes a linked worktree and a
+  branch for the issue from the branch checked out in the main checkout,
+  and prints that directory. The path is next to the main checkout,
+  `../<checkout dir>-<id>`, and the branch is `<id>-<slug of the title>`,
+  with the ID and the slug in lower case: for `B21` "Crew worktrees" in
+  `Billet`, `../Billet-b21` on branch `b21-crew-worktrees`. When that path
+  or branch already exists, or git still registers that path as a worktree
+  after its directory is gone, crew refuses and says what exists; it never
+  reuses or removes them (`git worktree prune` clears such a registration).
+- `"mode": "checkout"`: crew works in the checkout where `blt-crew dev ID`
+  is started, on the branch checked out there (`main` or any other).
+- Without a `crew` section crew works as in `checkout`, and `blt-crew dev ID`
+  prints one line: the mode is not set, and `blt-crew config` sets it. A
+  `crew` section with an unknown key, without `mode`, or with another
+  value is an error that lists every problem at once.
+
+The mode is a convention of the repository, not of one person.
+`blt-crew config` starts the configurator: it shows the section, asks the
+person for the mode, and writes `.blt/config.json` only after the person
+confirms; it does not commit it. Editing the file by hand stays supported.
+The mode applies when an issue starts: an issue in progress keeps the
+worktree and the branch that its handoff records, also when the mode
+changes.
 
 - crew started in a linked worktree uses the main checkout's registry, not
   the branch's copy of `.blt`: its `Root:` line names the main checkout,
@@ -52,9 +80,12 @@ recommended, not enforced.
   `cd ROOT && blt ...`, because `blt` run in the worktree would read the
   branch's copy.
 - `blt-crew dev ID` records in the round's handoff the worktree and the
-  branch it was started in (`Worktree:` and `Branch:` lines). Start it in
-  the worktree that holds the code, or run it there again to correct the
-  record; run `blt-crew fingerprint` in that worktree before handing over.
+  branch of the code (`Worktree:` and `Branch:` lines). In every round it
+  keeps the place that a handoff of the issue already records, in both
+  modes, wherever it is started; when it is started in another directory,
+  it says so and names the recorded worktree. Only a person moves the code
+  to another place, by editing these two lines of the handoff. Run
+  `blt-crew fingerprint` in the recorded worktree before handing over.
 - `blt-crew status ID` and the auditors show the recorded worktree in the
   header and compute the fingerprint there, so the `Code:` line matches
   while the code is unchanged, whatever else changes in the main checkout.
@@ -112,13 +143,16 @@ skill explicitly, as shown in [The loop](#the-loop).
 - `SKILL.md`: entry point for every client.
 - `bin/crew`: finds the registry (the one `BLT_DIR` names, or the main
   checkout's in a linked worktree), checks the issue's status, computes the round,
+  reads the crew mode and makes the issue's worktree in `worktree` mode,
   creates the round's files from `templates/`, verifies the code
   fingerprint, and prints the instructions of exactly one role, the status
   of the rounds, or the person's part of the loop (`blt-crew flow` prints
   [The loop](#the-loop)).
-- `roles/`: `common.md` for every role, `auditing.md` for auditors and the
-  lead, and one file per role; `close` adds `closer-branch.md` or
-  `closer-main.md` to `closer.md`, by where the code is.
+- `roles/`: `common.md` for every role of an issue, `auditing.md` for
+  auditors and the lead, and one file per role; `close` adds
+  `closer-branch.md` or `closer-main.md` to `closer.md`, by where the code
+  is. `config.md` is the configurator; it works on the project, not on an
+  issue.
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
   `decision.md`.
 

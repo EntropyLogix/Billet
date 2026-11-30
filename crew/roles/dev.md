@@ -24,10 +24,14 @@ printed the mode. Any session may continue a claimed issue.
 
 ## While you work
 
-- Write the code in the worktree under `Worktree:` above. crew recorded it
-  in the handoff, and the auditors read the code and compute the
-  fingerprint there. If the code is in another worktree, run
-  `{{CREW}} dev {{ID}}` again from that worktree to record it.
+- Write the code in the worktree under `Worktree:` above, also when you
+  started crew in another directory. crew recorded it in the handoff, and
+  the auditors read the code and compute the fingerprint there. In every
+  round crew keeps the worktree that a handoff of {{ID}} records, wherever
+  you start it. Only a person moves the code to another place: they edit
+  the `Worktree:` and `Branch:` lines of the handoff. Do not make another
+  worktree or branch for {{ID}}. When the `Worktree:` line says "made by
+  crew", crew made that worktree and its branch for {{ID}} in this run.
 - Change what the contract or the decision requires, and nothing else.
   When you find an unrelated problem, record it with
   `{{BLT}} add TITLE --body TEXT` (it starts as a proposal) and list it in

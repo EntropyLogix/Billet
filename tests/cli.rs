@@ -7915,16 +7915,16 @@ fn crew_follows_blt_dir() {
     );
     assert!(
         moved.contains(&format!(
-            "Worktree: {} (branch b1), recorded in the handoff (was: {} (branch main))\n",
-            wt.display(),
-            a.display()
+            "Worktree: {} (branch main), recorded in the handoff; work there, not in {} where crew was started\n",
+            a.display(),
+            wt.display()
         )),
-        "{moved}"
+        "the recorded worktree wins: {moved}"
     );
     assert!(
         fs::read_to_string(&handoff)
             .unwrap()
-            .contains(&format!("\nWorktree: {}\nBranch: b1\n", wt.display()))
+            .contains(&format!("\nWorktree: {}\nBranch: main\n", a.display()))
     );
     assert_eq!(tree_bytes_b23(&a.join(".blt")), a_before);
     assert!(!wt.join(".blt/docs").exists());
@@ -8179,19 +8179,22 @@ fn crew_linked_worktree() {
     );
     assert!(fs::read_to_string(&handoff).unwrap().contains(&recorded));
 
-    let moved = crew_ok(&main, &["dev", &id]);
+    let elsewhere = crew_ok(&main, &["dev", &id]);
     assert!(
-        moved.contains(&format!(
-            "Worktree: {} (branch main), recorded in the handoff (was: {} (branch b1-worktree))\n",
-            main.display(),
+        elsewhere.contains(&format!(
+            "Worktree: {} (branch b1-worktree), recorded in the handoff; work there, not in {} where crew was started\n",
+            wt.display(),
+            main.display()
+        )),
+        "the recorded worktree wins: {elsewhere}"
+    );
+    let again = crew_ok(&wt, &["dev", &id]);
+    assert!(
+        again.contains(&format!(
+            "Worktree: {} (branch b1-worktree), recorded in the handoff\n",
             wt.display()
         )),
-        "{moved}"
-    );
-    let back = crew_ok(&wt, &["dev", &id]);
-    assert!(
-        back.contains(&format!("(was: {} (branch main))\n", main.display())),
-        "{back}"
+        "{again}"
     );
     let text = fs::read_to_string(&handoff).unwrap();
     assert!(text.contains(&recorded), "{text}");
@@ -8769,6 +8772,509 @@ impl Closer {
         }
         self.assert_closed();
     }
+}
+
+#[cfg(unix)]
+fn mode_project(name: &str) -> (PathBuf, impl Fn(&Path, &[&str]) -> String) {
+    let d = dir_path(name);
+    let main = fs::canonicalize(&d).unwrap().join("Proj");
+    fs::create_dir(&main).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    git(&main, &["init", "-q", "-b", "main"]);
+    fs::write(main.join("code.txt"), "a\n").unwrap();
+    ok(&main, &["init", "--no-hooks"]);
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-qm", "init"]);
+    (main, git)
+}
+
+#[cfg(unix)]
+fn set_crew(main: &Path, crew: &str) {
+    let text = if crew.is_empty() {
+        "{\n  \"prefix\": \"B\"\n}\n".to_string()
+    } else {
+        format!("{{\n  \"prefix\": \"B\",\n  \"crew\": {crew}\n}}\n")
+    };
+    fs::write(main.join(".blt/config.json"), text).unwrap();
+}
+
+#[cfg(unix)]
+fn round_handoff(main: &Path, id: &str, round: u32) -> PathBuf {
+    main.join(format!(
+        ".blt/docs/{}/review/round-{round:02}/handoff.md",
+        key_of(main, id)
+    ))
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_project_mode_without_a_section_and_in_checkout_mode() {
+    let (main, _git) = mode_project("pmode-checkout");
+    let id = add(&main, "Plain work");
+    let out = crew_ok(&main, &["dev", &id]);
+    assert!(
+        out.contains(
+            "\nCrew mode: not set in .blt/config.json, so crew works as in checkout; blt-crew config sets it\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(out.matches("\nCrew mode: ").count(), 1, "{out}");
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch main), recorded in the handoff\n",
+            main.display()
+        )),
+        "{out}"
+    );
+    assert!(!main.with_file_name("Proj-b1").exists());
+
+    set_crew(&main, "{\"mode\": \"checkout\"}");
+    let other = add(&main, "Checkout work");
+    let sub = main.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let out = crew_ok(&sub, &["dev", &other]);
+    assert!(
+        out.contains("\nCrew mode: checkout (.blt/config.json)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch main), recorded in the handoff\n",
+            main.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        fs::read_to_string(round_handoff(&main, &other, 1))
+            .unwrap()
+            .contains(&format!(
+                "\nWorktree: {}\nBranch: main\nFingerprint: ",
+                main.display()
+            ))
+    );
+    assert!(
+        !main
+            .with_file_name(format!("Proj-{}", other.to_lowercase()))
+            .exists()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
+    let (main, git) = mode_project("pmode-worktree");
+    set_crew(&main, "{\"mode\": \"worktree\"}");
+    let id = add(&main, "Make  Żółw's API, v2!");
+    git(&main, &["checkout", "-q", "-b", "trunk"]);
+    fs::write(main.join("code.txt"), "trunk\n").unwrap();
+    git(&main, &["commit", "-qam", "trunk"]);
+    let trunk = git(&main, &["rev-parse", "HEAD"]);
+    let wt = main.with_file_name("Proj-b1");
+    let branch = "b1-make-w-s-api-v2";
+    let sub = main.join("sub");
+    fs::create_dir(&sub).unwrap();
+
+    let out = crew_ok(&sub, &["dev", &id]);
+    assert!(
+        out.contains("\nCrew mode: worktree (.blt/config.json)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch {branch}), made by crew from trunk, recorded in the handoff; work there, not in {} where crew was started\n",
+            wt.display(),
+            main.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("`cd {} && blt-crew fingerprint`", wt.display())),
+        "{out}"
+    );
+    assert_eq!(show_value(&main, &id)["status"], "claimed");
+    assert_eq!(
+        git(&wt, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        branch
+    );
+    assert_eq!(git(&wt, &["rev-parse", "HEAD"]), trunk);
+    assert_eq!(
+        git(&main, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "trunk"
+    );
+    let handoff = round_handoff(&main, &id, 1);
+    let recorded = format!(
+        "\nWorktree: {}\nBranch: {branch}\nFingerprint: ",
+        wt.display()
+    );
+    assert!(fs::read_to_string(&handoff).unwrap().contains(&recorded));
+
+    let again = crew_ok(&main, &["dev", &id]);
+    assert!(
+        again.contains(&format!(
+            "\nWorktree: {} (branch {branch}), recorded in the handoff; work there, not in {} where crew was started\n",
+            wt.display(),
+            main.display()
+        )),
+        "{again}"
+    );
+    let inside = crew_ok(&wt, &["dev", &id]);
+    assert!(
+        inside.contains(&format!(
+            "\nWorktree: {} (branch {branch}), recorded in the handoff\n",
+            wt.display()
+        )),
+        "{inside}"
+    );
+    assert_eq!(
+        fs::read_to_string(&handoff)
+            .unwrap()
+            .matches("Worktree: ")
+            .count(),
+        1
+    );
+
+    ok(&main, &["review", &id, "--summary", "round 01: done"]);
+    ok(&main, &["rework", &id, "--reason", "again"]);
+    let fixes = crew_ok(&main, &["dev", &id]);
+    assert!(fixes.contains("Mode:  fixes after round-01"), "{fixes}");
+    assert!(
+        fixes.contains(&format!(
+            "\nWorktree: {} (branch {branch}), recorded in the handoff; work there",
+            wt.display()
+        )),
+        "a later round uses the recorded worktree: {fixes}"
+    );
+    assert!(
+        fs::read_to_string(round_handoff(&main, &id, 2))
+            .unwrap()
+            .contains(&recorded)
+    );
+    assert_eq!(
+        git(&main, &["worktree", "list", "--porcelain"])
+            .matches("\nworktree ")
+            .count(),
+        1,
+        "crew made exactly one worktree"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_project_mode_worktree_starts_from_the_main_checkout_branch() {
+    let (main, git) = mode_project("pmode-base");
+    set_crew(&main, "{\"mode\": \"worktree\"}");
+    let id = add(&main, "Base");
+    let tip = git(&main, &["rev-parse", "HEAD"]);
+    let side = main.with_file_name("Side");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            side.to_str().unwrap(),
+        ],
+    );
+    fs::write(side.join("code.txt"), "side\n").unwrap();
+    git(&side, &["commit", "-qam", "side"]);
+    assert_ne!(git(&side, &["rev-parse", "HEAD"]), tip);
+
+    let out = crew_ok(&side, &["dev", &id]);
+    let wt = main.with_file_name("Proj-b1");
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch b1-base), made by crew from main, recorded in the handoff; work there, not in {} where crew was started\n",
+            wt.display(),
+            side.display()
+        )),
+        "{out}"
+    );
+    assert_eq!(git(&wt, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(
+        git(&wt, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "b1-base"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_project_mode_refuses_a_path_git_still_registers() {
+    let (main, git) = mode_project("pmode-stale");
+    set_crew(&main, "{\"mode\": \"worktree\"}");
+    let id = add(&main, "Stale");
+    let key = key_of(&main, &id);
+    let wt = main.with_file_name("Proj-b1");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "other",
+            wt.to_str().unwrap(),
+            "main",
+        ],
+    );
+    fs::remove_dir_all(&wt).unwrap();
+    crew_refused(
+        &main,
+        &["dev", &id],
+        &format!(
+            "blt-crew: the blt-crew mode is worktree, and no handoff of {id} records a worktree, but git still registers the worktree {}, whose directory is gone. blt-crew does not reuse or remove it.\nNext: a person runs git worktree prune in {}, then runs blt-crew dev {id} again\n",
+            wt.display(),
+            main.display()
+        ),
+    );
+    assert_eq!(show_value(&main, &id)["status"], "open");
+    assert!(!main.join(format!(".blt/docs/{key}")).exists());
+    assert_eq!(
+        git(&main, &["branch", "--list", "b1-*"]).trim(),
+        "",
+        "no branch of {id} was made"
+    );
+
+    git(&main, &["worktree", "prune"]);
+    let out = crew_ok(&main, &["dev", &id]);
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch b1-stale), made by crew from main,",
+            wt.display()
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&main, &id)["status"], "claimed");
+    assert!(wt.join("code.txt").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_project_mode_refuses_an_invalid_section_with_every_problem() {
+    let (main, _git) = mode_project("pmode-invalid");
+    let id = add(&main, "Work");
+    let key = key_of(&main, &id);
+    for (section, problems) in [
+        (
+            "{\"mode\": \"branches\", \"base\": \"main\", \"extra\": 1}",
+            vec![
+                "- unknown key \"base\"\n",
+                "- unknown key \"extra\"\n",
+                "- unknown mode \"branches\"; use \"worktree\" or \"checkout\"\n",
+            ],
+        ),
+        ("{}", vec!["- no \"mode\" key\n"]),
+        (
+            "{\"mode\": 2}",
+            vec!["- unknown mode 2; use \"worktree\" or \"checkout\"\n"],
+        ),
+    ] {
+        set_crew(&main, section);
+        let err = crew_checked_refused(
+            crew(&main, &["dev", &id]),
+            &["dev", &id],
+            "blt-crew: the blt-crew section of .blt/config.json is not valid:\n",
+        );
+        for problem in &problems {
+            assert!(err.contains(problem), "{section}: {problem:?} in {err}");
+        }
+        assert!(
+            err.ends_with("Next: a person runs blt-crew config, or corrects the section by hand\n"),
+            "{err}"
+        );
+        assert_eq!(show_value(&main, &id)["status"], "open", "{section}");
+        assert!(!main.join(format!(".blt/docs/{key}")).exists(), "{section}");
+        let config = crew_ok(&main, &["config"]);
+        assert!(
+            config.contains("\nCrew mode: the crew section of .blt/config.json is not valid:\n"),
+            "{config}"
+        );
+        for problem in &problems {
+            assert!(config.contains(&format!("  {problem}")), "{config}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_project_mode_refuses_an_existing_path_or_branch() {
+    let (main, git) = mode_project("pmode-exists");
+    set_crew(&main, "{\"mode\": \"worktree\"}");
+    let id = add(&main, "Busy");
+    let key = key_of(&main, &id);
+    let wt = main.with_file_name("Proj-b1");
+    fs::create_dir(&wt).unwrap();
+    fs::write(wt.join("mine.txt"), "keep\n").unwrap();
+    crew_refused(
+        &main,
+        &["dev", &id],
+        &format!(
+            "but the path {} already exists. blt-crew does not reuse or remove it.\nNext: a person removes or renames it, then runs blt-crew dev {id} again\n",
+            wt.display()
+        ),
+    );
+    git(&main, &["branch", "b1-busy"]);
+    crew_refused(
+        &main,
+        &["dev", &id],
+        &format!(
+            "but the path {} and the branch b1-busy already exist. blt-crew does not reuse or remove them.\nNext: a person removes or renames them, then runs blt-crew dev {id} again\n",
+            wt.display()
+        ),
+    );
+    fs::remove_dir_all(&wt).unwrap();
+    crew_refused(
+        &main,
+        &["dev", &id],
+        "no handoff of B1 records a worktree, but the branch b1-busy already exists.",
+    );
+    assert_eq!(show_value(&main, &id)["status"], "open");
+    assert!(!main.join(format!(".blt/docs/{key}")).exists());
+    assert!(!wt.exists());
+    assert_eq!(
+        git(&main, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    git(&main, &["branch", "-D", "b1-busy"]);
+    assert!(crew_ok(&main, &["dev", &id]).contains("made by crew from main"));
+    assert!(wt.join("code.txt").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_project_mode_change_keeps_an_issue_in_progress() {
+    let (main, _git) = mode_project("pmode-change");
+    let early = add(&main, "Early");
+    let late = add(&main, "Late");
+    set_crew(&main, "{\"mode\": \"checkout\"}");
+    crew_ok(&main, &["dev", &early]);
+    set_crew(&main, "{\"mode\": \"worktree\"}");
+    let out = crew_ok(&main, &["dev", &early]);
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch main), recorded in the handoff\n",
+            main.display()
+        )),
+        "an issue started in checkout keeps it: {out}"
+    );
+    assert!(!out.contains("made by crew from"), "{out}");
+    assert!(!out.contains("crew made this worktree"), "{out}");
+    assert!(
+        out.contains("When the `Worktree:` line says \"made by\n  crew\", crew made that worktree"),
+        "{out}"
+    );
+    assert!(!main.with_file_name("Proj-b1").exists());
+
+    let wt = main.with_file_name("Proj-b2");
+    crew_ok(&main, &["dev", &late]);
+    assert!(wt.is_dir());
+    set_crew(&main, "{\"mode\": \"checkout\"}");
+    let out = crew_ok(&main, &["dev", &late]);
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch b2-late), recorded in the handoff; work there, not in {} where crew was started\n",
+            wt.display(),
+            main.display()
+        )),
+        "an issue started in a worktree keeps it: {out}"
+    );
+    set_crew(&main, "");
+    let out = crew_ok(&main, &["dev", &late]);
+    assert!(out.contains("not set in .blt/config.json"), "{out}");
+    assert!(
+        out.contains(&format!("\nWorktree: {} (branch b2-late)", wt.display())),
+        "{out}"
+    );
+    let handoff = round_handoff(&main, &late, 1);
+    assert!(
+        fs::read_to_string(&handoff)
+            .unwrap()
+            .contains(&format!("\nWorktree: {}\nBranch: b2-late\n", wt.display()))
+    );
+
+    let moved = fs::read_to_string(&handoff)
+        .unwrap()
+        .replace(
+            &format!("Worktree: {}", wt.display()),
+            &format!("Worktree: {}", main.display()),
+        )
+        .replace("Branch: b2-late", "Branch: main");
+    fs::write(&handoff, moved).unwrap();
+    let out = crew_ok(&wt, &["dev", &late]);
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch main), recorded in the handoff;",
+            main.display()
+        )),
+        "a person moves the code by editing the handoff: {out}"
+    );
+    let gone = main.with_file_name("gone");
+    let text = fs::read_to_string(&handoff).unwrap().replace(
+        &format!("Worktree: {}", main.display()),
+        &format!("Worktree: {}", gone.display()),
+    );
+    fs::write(&handoff, text).unwrap();
+    let relative = format!(
+        ".blt/docs/{}/review/round-01/handoff.md",
+        key_of(&main, &late)
+    );
+    crew_refused(
+        &main,
+        &["dev", &late],
+        &format!(
+            "the worktree recorded for {late} in {relative} does not exist: {}.\nNext: a person restores it, or writes the place of the code in the Worktree: and Branch: lines of {relative}, then runs blt-crew dev {late} again\n",
+            gone.display()
+        ),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_config_role() {
+    let (main, _git) = mode_project("pconfig");
+    let out = crew_ok(&main, &["config"]);
+    assert!(
+        out.starts_with(&format!(
+            "Role:  configurator\nRoot:  {} (paths below are relative to it)\nCrew mode: not set in .blt/config.json, so crew works as in checkout; blt-crew config sets it\nRead:  .blt/config.json\nWrite: .blt/config.json (only its crew section, after the person confirms)\n\n--- instructions ---\n\n# Role: configurator\n",
+            main.display()
+        )),
+        "{out}"
+    );
+    for text in [
+        "Write `.blt/config.json` only after the person confirms",
+        "Run `blt-crew config` again",
+        "Do not commit, push, or tag.",
+        &format!("`cd {} && blt check`", main.display()),
+    ] {
+        assert!(out.contains(text), "{text}: {out}");
+    }
+    assert!(!out.contains("# blt-crew: rules for every role"), "{out}");
+    set_crew(&main, "{\"mode\": \"worktree\"}");
+    let sub = main.join("sub");
+    fs::create_dir(&sub).unwrap();
+    assert!(crew_ok(&sub, &["config"]).contains("\nCrew mode: worktree (.blt/config.json)\n"));
+    crew_refused(&main, &["config", "x"], "usage: blt-crew config\n");
+    assert_eq!(
+        fs::read_to_string(main.join(".blt/config.json")).unwrap(),
+        "{\n  \"prefix\": \"B\",\n  \"crew\": {\"mode\": \"worktree\"}\n}\n",
+        "the role writes nothing itself"
+    );
 }
 
 #[cfg(unix)]
@@ -9702,9 +10208,9 @@ fn crew_shows_people_only_the_usage_forms() {
             .collect::<Vec<_>>()
             .join(" ")
             .contains(
-                "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`) yourself."
+                "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `config`) yourself."
             ),
-        "an agent never starts the closer on its own choice: {skill}"
+        "an agent never starts the closer or the configurator on its own choice: {skill}"
     );
     let hint = skill
         .lines()
@@ -10248,6 +10754,45 @@ fn numbers_follow_the_configured_prefix() {
     assert_eq!(add(&other, "x"), "AN1");
     let e = bad(&other, &["init", "--no-hooks", "--prefix", "B"]);
     assert!(e.contains("this registry uses prefix \"AN\""), "{e}");
+}
+
+#[test]
+fn config_accepts_a_crew_object_and_no_other_key() {
+    let d = dir("configcrew");
+    ok(&d, &["init", "--no-hooks"]);
+    let config = d.join(".blt/config.json");
+    for text in [
+        "{\"prefix\": \"B\", \"crew\": {\"mode\": \"worktree\"}}\n",
+        "{\"prefix\": \"B\", \"crew\": {\"anything\": [1]}}\n",
+        "{\"prefix\": \"B\", \"crew\": {}}\n",
+    ] {
+        fs::write(&config, text).unwrap();
+        assert!(add(&d, "x").starts_with('B'), "{text}");
+        assert!(!ok(&d, &["check"]).contains("config.json"), "{text}");
+    }
+    for (text, problem) in [
+        (
+            "{\"prefix\": \"B\", \"crew\": \"worktree\"}\n",
+            "crew must be a JSON object",
+        ),
+        (
+            "{\"prefix\": \"B\", \"crew\": null}\n",
+            "crew must be a JSON object",
+        ),
+        (
+            "{\"prefix\": \"B\", \"other\": {}}\n",
+            "unknown key \"other\"",
+        ),
+    ] {
+        fs::write(&config, text).unwrap();
+        let e = bad(&d, &["list"]);
+        assert!(e.contains(problem), "{text}: {e}");
+        let o = run(&d, &["check"]);
+        assert!(
+            String::from_utf8_lossy(&o.stdout).contains(problem),
+            "{text}: {o:?}"
+        );
+    }
 }
 
 fn complete_words(dir: &Path, words: &[&str]) -> Vec<String> {

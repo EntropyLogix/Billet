@@ -17,8 +17,14 @@ pub fn parse(text: &str) -> Result<Config, String> {
     let Value::Object(map) = value else {
         return Err("must be a JSON object".to_string());
     };
-    if let Some(key) = map.keys().find(|key| key.as_str() != "prefix") {
+    if let Some(key) = map
+        .keys()
+        .find(|key| !matches!(key.as_str(), "prefix" | "crew"))
+    {
         return Err(format!("unknown key {key:?}"));
+    }
+    if map.get("crew").is_some_and(|crew| !crew.is_object()) {
+        return Err("crew must be a JSON object".to_string());
     }
     let prefix = match map.get("prefix") {
         Some(Value::String(prefix)) => prefix.clone(),

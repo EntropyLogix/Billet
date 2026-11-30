@@ -1,7 +1,7 @@
 ---
 name: blt-crew
-description: "Review loop for Billet issues (designer, architect, developer, auditors, lead, closer). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly. Syntax: dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | close ID | status ID [ROUND] | flow"
-argument-hint: "dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | close ID | status ID [ROUND] | flow"
+description: "Review loop for Billet issues (designer, architect, developer, auditors, lead, closer, configurator). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly. Syntax: dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | close ID | config | status ID [ROUND] | flow"
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | close ID | config | status ID [ROUND] | flow"
 allowed-tools: Bash(blt-crew:*), Bash(~/.claude/skills/blt-crew/bin/crew:*), Bash(~/.agents/skills/blt-crew/bin/crew:*), Bash(~/.gemini/antigravity-cli/skills/blt-crew/bin/crew:*), Bash(~/.gemini/config/skills/blt-crew/bin/crew:*)
 ---
 
@@ -27,7 +27,8 @@ and stop.
 **Your own choice.** If you loaded this skill yourself with a tool call,
 run only `blt-crew status ID` (or `blt-crew flow`), show the result, and
 propose the command from its `Next:` line for the person to run. Never
-start a role (`designer`, `architect`, `dev`, `audit`, `close`) yourself.
+start a role (`designer`, `architect`, `dev`, `audit`, `close`,
+`config`) yourself.
 
 **Showing `status` and `flow`.** Translate the explanations into the
 language of your reply. Keep commands, paths, issue IDs, report numbers,

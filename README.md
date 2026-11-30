@@ -216,6 +216,12 @@ The prefix is set once with `blt init --prefix AN-` (default `B`) and lives in
 `.blt/config.json`; changing it there changes every handle at once. Commands
 also take the bare number (`blt show 12`) and ignore case (`b12`).
 
+`.blt/config.json` may also hold a `crew` object with the project settings of
+[blt-crew](#optional-blt-crew), for example
+`{"prefix": "B", "crew": {"mode": "worktree"}}`. `blt` accepts that object and
+does not read it; blt-crew checks it (see
+[Worktrees](crew/README.md#worktrees)). Any other key makes the file invalid.
+
 Behind every handle is a random six-character key (`5a3f35`) that names the
 issue's file and documents directory and that `depends_on` stores. It keeps
 copies of a registry edited on different machines from ever merging two

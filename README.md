@@ -208,16 +208,16 @@ linked worktree whose main checkout cannot be located.
 ### Issue numbers
 
 People and agents refer to an issue by its handle: the project prefix and a
-number, `B1`, `B2`, … in order of creation, and `B1.1` for a subtask of `B1`.
+number, `B1`, `B2`, … in order of creation.
 The prefix is set once with `blt init --prefix AN-` (default `B`) and lives in
 `.blt/config.json`; changing it there changes every handle at once. Commands
 also take the bare number (`blt show 12`) and ignore case (`b12`).
 
 Behind every handle is a random six-character key (`5a3f35`) that names the
-issue's file and documents directory and that `parent` and `depends_on`
-store. It keeps copies of a registry edited on different machines from ever
-merging two issues into one. Two copies can still give the same number to
-different issues before they are synchronized: `list`, `ready`, and `tree` then
+issue's file and documents directory and that `depends_on` stores. It keeps
+copies of a registry edited on different machines from ever merging two
+issues into one. Two copies can still give the same number to
+different issues before they are synchronized: `list` and `ready` then
 warn, the handle is refused as ambiguous, `blt check` reports both files, and
 a person gives one of them a free number with `blt update KEY --number N`.
 An issue whose number cannot be read, such as a blocker whose file is gone,
@@ -306,11 +306,10 @@ in the repository of the session. Set the client permission at the top level:
 ```text
 blt init [--no-hooks] [--prefix P]
 blt start [--json|--hook-json]
-blt add TITLE [--approved] [-p|--priority N] [--body TEXT|-] [--parent ID] [--dep ID ...]
+blt add TITLE [--approved] [-p|--priority N] [--body TEXT|-] [--dep ID ...]
 blt ready [--json]
 blt show ID [--json]
 blt list [--status proposed|open|claimed|review|closed|all] [--release NAME] [--sort oldest|newest] [--json | --markdown FILE]
-blt tree ID [--json]
 blt approve ID
 blt revise ID --reason TEXT
 blt claim ID [--by NAME] [--force]
@@ -360,7 +359,7 @@ blt list --markdown ~/closed.md --status closed --sort newest
 
 `blt check` audits the registry and reports every problem in one run —
 unreadable issue files, name/ID mismatches, statuses in the wrong directory,
-duplicate IDs, conflict markers, missing blockers or ancestors, dependency
+duplicate IDs, conflict markers, missing blockers, dependency
 cycles, inconsistent fields, a pending or mismatched `.blt/.move` journal, an
 unreadable `memory.md`, unexpected files, and a leftover legacy `/.*.tmp-*` rule
 in `.blt/.gitignore` (the anchored form never ignored nested temporary
@@ -374,22 +373,19 @@ to a human instead of removing dependencies or editing files.
 
 `blt ready` is tolerant: a corrupt or inconsistent open record is skipped with
 one `blt: warning:` line on stderr while valid issues are still listed and the
-exit stays 0. `blt list` and `blt tree` are tolerant the same way — every
-readable issue is listed and each skipped file (unreadable, conflicted,
-duplicated, or in the wrong directory) produces one warning; `tree` reattaches
-children of an unusable intermediate node under the nearest visible dotted
-ancestor. Pointed reads still fail on an unusable record: `show ID` and
-`tree ID` refuse an ID whose own file is unusable, as does `claim`. Read
-commands (`start`, `ready`, `show`, `list`, `tree`, `recall`, `check`) also
-work on a checkout without write access to `.blt/`; they never need to create
-`.blt/.lock`. On a writable registry a read command may finish an interrupted
-move under an upgraded lock; where it cannot write, a pending move is reported
-as an error.
+exit stays 0. `blt list` is tolerant the same way — every readable issue is
+listed and each skipped file (unreadable, conflicted, duplicated, or in the
+wrong directory) produces one warning. Pointed reads still fail on an
+unusable record: `show ID` refuses an ID whose own file is unusable, as does
+`claim`. Read commands (`start`, `ready`, `show`, `list`, `recall`, `check`)
+also work on a checkout without write access to `.blt/`; they never need to
+create `.blt/.lock`. On a writable registry a read command may finish an
+interrupted move under an upgraded lock; where it cannot write, a pending move
+is reported as an error.
 
 `blt defer ID --until YYYY-MM-DD` hides an issue from `ready` until that date
 (a deferral ending today no longer hides it); `blt defer ID --clear` removes
-the marker and is allowed on a closed issue. Closed ancestors never defer
-their descendants.
+the marker and is allowed on a closed issue.
 
 Use `blt list --sort oldest` or `blt list --sort newest` to order by creation
 date rather than priority. Unknown creation dates sort last in either
@@ -400,7 +396,7 @@ Every issue has a `priority` from 0 (highest) to 4; `blt add` without `-p`
 sets 2. `ready` and the default `list` order issues by priority.
 `blt update ID -p N` changes it in any status and records no history entry.
 A file whose `priority` is missing, `null`, or outside 0–4 is invalid:
-`blt check` reports it, `ready`, `list`, and `tree` skip it with a warning,
+`blt check` reports it, `ready` and `list` skip it with a warning,
 `show` and writes refuse it, and a person fixes the field by hand.
 
 ### Issue documents
@@ -429,38 +425,19 @@ file paths by two spaces. JSON `show` returns the directory in `docs_dir` and
 the files in `docs`. `blt check` reports a file directly under
 `.blt/docs/` or a directory that is not named after an existing issue.
 
-### Subtasks and dependencies
+### Dependencies
 
-Choose the relationship first. A part of an issue's work is a subtask created
-with `--parent`. Separate work that must happen first is a blocker added with
-`blt dep add ID BLOCKER`. A parent is absent from `ready` while any descendant
-is active, and returns after all subtasks close. A closed blocker stays in
+Work that must happen before an issue is a separate issue and a blocker,
+added with `blt dep add ID BLOCKER`: ID waits for BLOCKER. An issue is absent
+from `ready` while any of its blockers is active. A closed blocker stays in
 `depends_on` and stops blocking until it is reopened. `blt show ID` reports the
 same decision on its `Ready:` line.
 
-A subtask divides its parent's contract, so it follows the parent's
-approval. Under an approved parent (`open`, `claimed`, or `review`) it starts
-`open`, with `approved via <parent>` in its history, so splitting approved
-work does not wait for another approval. Under a `proposed` parent it starts
-`proposed`, and `blt approve` of the parent approves it too. `blt revise` of a
-parent returns its `open` descendants to `proposed` as well, and refuses while
-any descendant is `claimed` or in `review`. New scope is never a subtask: add
-it as a separate proposal without `--parent`.
+Billet has no subtasks. Large work stays in one issue, and its steps go in
+the issue's documents. A blocker is only for work that already exists or is
+outside the issue's scope and must happen first.
 
-For a work breakdown, create the subtasks under the parent and express order
-inside that tree when one part must precede another:
-
-```sh
-parent=$(blt add "Implement renderer" --approved)
-first=$(blt add "Prepare data" --parent "$parent")
-second=$(blt add "Render data" --parent "$parent")
-blt dep add "$second" "$first"
-```
-
-For example, within the `B312` tree, `blt dep add B312.2 B312.1` records that
-subtask `B312.2` waits for `B312.1`.
-
-When an agent discovers separate prerequisite work, it creates the issue,
+When an agent discovers such prerequisite work, it creates the issue,
 adds the dependency, records a note, and releases its claim:
 
 ```sh

@@ -1153,7 +1153,7 @@ mod tests {
         fs::create_dir(&billet).unwrap();
         fs::create_dir(billet.join("open")).unwrap();
         fs::create_dir(billet.join("closed")).unwrap();
-        let old = "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"T\"\nstatus: open\npriority: 2\nparent: null\n\
+        let old = "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"T\"\nstatus: open\npriority: 2\n\
             depends_on: []\nassignee: null\ndefer_until: null\ncreated_at: null\n\
             updated_at: null\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n";
         let new = old.replace("status: open", "status: closed");

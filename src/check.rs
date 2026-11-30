@@ -1,8 +1,7 @@
-use crate::clock;
 use crate::config;
 use crate::domain;
 use crate::instructions;
-use crate::issue::{Issue, Status};
+use crate::issue::Issue;
 use crate::memory;
 use crate::names::Names;
 use crate::store::{self, Place};
@@ -44,9 +43,7 @@ pub enum ProblemKind {
     PendingMove,
     MoveJournal,
     FieldConflict,
-    MissingParent,
     MissingBlocker,
-    UnresolvedReference,
     ConfigFile,
     ConfigMissing,
     ConfigInvalid,
@@ -54,7 +51,7 @@ pub enum ProblemKind {
 }
 
 impl ProblemKind {
-    pub const ALL: [ProblemKind; 39] = [
+    pub const ALL: [ProblemKind; 37] = [
         ProblemKind::IssueDirectory,
         ProblemKind::IssueDirectoryUnlistable,
         ProblemKind::IssueEntryUnlistable,
@@ -87,9 +84,7 @@ impl ProblemKind {
         ProblemKind::PendingMove,
         ProblemKind::MoveJournal,
         ProblemKind::FieldConflict,
-        ProblemKind::MissingParent,
         ProblemKind::MissingBlocker,
-        ProblemKind::UnresolvedReference,
         ProblemKind::ConfigFile,
         ProblemKind::ConfigMissing,
         ProblemKind::ConfigInvalid,
@@ -132,7 +127,6 @@ pub(crate) struct Snapshot {
     reserved: Vec<u64>,
     usable: BTreeMap<String, Issue>,
     unavailable: BTreeMap<String, Unavailable>,
-    children: BTreeMap<String, Vec<ChildRef>>,
     pub records: Vec<Record>,
     pub problems: Vec<Problem>,
 }
@@ -140,14 +134,6 @@ pub(crate) struct Snapshot {
 struct Unavailable {
     reason: String,
     path: PathBuf,
-}
-
-#[derive(Clone)]
-struct ChildRef {
-    id: String,
-    status: Option<Status>,
-    path: PathBuf,
-    usable: bool,
 }
 
 impl Snapshot {
@@ -178,57 +164,6 @@ impl Snapshot {
 
     pub(crate) fn issues(&self) -> impl Iterator<Item = &Issue> {
         self.usable.values()
-    }
-
-    pub(crate) fn descendants(&self, id: &str) -> Vec<(String, Status)> {
-        let mut result = Vec::new();
-        let mut stack = self
-            .children
-            .get(id)
-            .into_iter()
-            .flat_map(|issues| issues.iter())
-            .collect::<Vec<_>>();
-        let mut seen = BTreeSet::new();
-        while let Some(child) = stack.pop() {
-            if !seen.insert(child.id.as_str()) {
-                continue;
-            }
-            if child.usable
-                && child.status.is_some()
-                && let Some(issue) = self.usable.get(&child.id)
-            {
-                result.push((issue.id.clone(), issue.status));
-            }
-            if let Some(nested) = self.children.get(child.id.as_str()) {
-                stack.extend(nested.iter());
-            }
-        }
-        result.sort_by(|a, b| a.0.cmp(&b.0));
-        result
-    }
-
-    pub(crate) fn unresolved_descendants(&self, id: &str) -> Vec<PathBuf> {
-        let mut result = Vec::new();
-        let mut stack = self
-            .children
-            .get(id)
-            .into_iter()
-            .flat_map(|children| children.iter())
-            .collect::<Vec<_>>();
-        let mut seen = BTreeSet::new();
-        while let Some(child) = stack.pop() {
-            if !seen.insert(child.id.clone()) {
-                continue;
-            }
-            if !child.usable {
-                result.push(child.path.clone());
-            }
-            if let Some(nested) = self.children.get(&child.id) {
-                stack.extend(nested.iter());
-            }
-        }
-        result.sort();
-        result
     }
 }
 
@@ -341,11 +276,10 @@ pub(crate) fn scan(billet: &Path) -> Snapshot {
                         )
                     };
                     problems.push(Problem::at(kind, path, e, hint));
-                    if !stem.contains('.')
-                        && let Some(number) = fs::read_to_string(ent.path())
-                            .ok()
-                            .as_deref()
-                            .and_then(stray_number)
+                    if let Some(number) = fs::read_to_string(ent.path())
+                        .ok()
+                        .as_deref()
+                        .and_then(stray_number)
                     {
                         reserved.push(number);
                     }
@@ -451,49 +385,11 @@ pub(crate) fn scan(billet: &Path) -> Snapshot {
             path,
         });
     }
-    let mut children: BTreeMap<String, Vec<ChildRef>> = BTreeMap::new();
-    for rec in &records {
-        if let Some(parent) = rec.issue.parent.as_deref() {
-            let child_usable = rec.usable && crate::domain::field_problems(&rec.issue).is_empty();
-            children
-                .entry(parent.to_string())
-                .or_default()
-                .push(ChildRef {
-                    id: rec.issue.id.clone(),
-                    status: Some(rec.issue.status),
-                    path: rec.path.clone(),
-                    usable: child_usable,
-                });
-        }
-    }
-    for (stem, Unavailable { path, .. }) in unavailable.iter() {
-        let mut child = stem.as_str();
-        while let Some((parent, _)) = child.rsplit_once('.') {
-            if !children
-                .entry(parent.to_string())
-                .or_default()
-                .iter()
-                .any(|existing| existing.id == *stem && existing.path == *path)
-            {
-                children
-                    .entry(parent.to_string())
-                    .or_default()
-                    .push(ChildRef {
-                        id: stem.clone(),
-                        status: None,
-                        path: path.clone(),
-                        usable: false,
-                    });
-            }
-            child = parent;
-        }
-    }
     problems.sort_by(|a, b| a.path.cmp(&b.path).then(a.problem.cmp(&b.problem)));
     Snapshot {
         reserved,
         usable,
         unavailable,
-        children,
         records,
         problems,
     }
@@ -910,20 +806,6 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                 format!("{hint} in {}", store::path_text(&rec.path)),
             ));
         }
-        if let Some(parent) = &rec.issue.parent
-            && let Err(e) = snap.resolve(parent)
-        {
-            problems.push(Problem::at(
-                ProblemKind::MissingParent,
-                rec.path.clone(),
-                format!("parent {}: {}", names.name(parent), e.text(&names)),
-                format!(
-                    "restore the issue file for {} or edit parent in {}",
-                    names.name(parent),
-                    store::path_text(&rec.path)
-                ),
-            ));
-        }
         for dep in &rec.issue.depends_on {
             if let Err(e) = snap.resolve(dep) {
                 problems.push(Problem::at(
@@ -936,50 +818,6 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                         names.name(&rec.issue.id),
                         names.name(dep)
                     ),
-                ));
-            }
-        }
-    }
-
-    let today = clock::today();
-    let field_problem_paths: BTreeSet<String> = snap
-        .records
-        .iter()
-        .filter(|child| !crate::domain::field_problems(&child.issue).is_empty())
-        .map(|child| store::path_text(&child.path))
-        .collect();
-    for rec in &snap.records {
-        if !rec.usable {
-            continue;
-        }
-        let direct_ok = rec
-            .issue
-            .parent
-            .as_deref()
-            .is_none_or(|p| snap.resolve(p).is_ok())
-            && rec.issue.depends_on.iter().all(|d| snap.resolve(d).is_ok());
-        if !direct_ok {
-            continue;
-        }
-        let eligibility = domain::eligibility(
-            &rec.issue,
-            &today,
-            |id| snap.resolve(id),
-            |id| snap.descendants(id),
-            |id| snap.unresolved_descendants(id),
-        );
-        if !eligibility.unresolved.is_empty() {
-            for reference in eligibility.unresolved {
-                if let crate::domain::Unresolved::Subtask { path } = &reference
-                    && field_problem_paths.contains(&store::path_text(path))
-                {
-                    continue;
-                }
-                problems.push(Problem::at(
-                    ProblemKind::UnresolvedReference,
-                    rec.path.clone(),
-                    format!("unresolved {}", reference.text(&names)),
-                    "fix or restore the referenced issue; see the other reported problems",
                 ));
             }
         }

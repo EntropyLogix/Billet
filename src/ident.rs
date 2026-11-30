@@ -121,7 +121,7 @@ pub fn new_issue_id(salt: &[u8; 16], taken: impl Fn(&str) -> bool) -> Result<Str
         h.write(salt);
         h.write(&rand);
         let key = format!("{:06x}", h.finish() & 0x00ff_ffff);
-        if crate::issue::valid_root_key(&key) && !taken(&key) {
+        if crate::issue::valid_key(&key) && !taken(&key) {
             return Ok(key);
         }
     }

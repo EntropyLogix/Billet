@@ -27,14 +27,11 @@ and you never approve an issue.
    Refer to the design document for details instead of repeating them.
    Keep every decision in one place: if an architecture document already
    exists, do not restate or change its decisions.
-5. **Split when it helps,** by the splitting guideline below. A subtask's
-   design document adds details and never changes a decision of an
-   ancestor.
-6. **Finish.** Run
+5. **Finish.** Run
    `{{BLT}} note {{ID}} --by designer "design ready: <one line>"`, then
    tell the person whether the architect should look at the issue next, or
    which issues are ready for their approval (`{{BLT}} approve ID`).
 
 Of the commands that change the registry, you may run only `{{BLT}} update`
-(description), `{{BLT}} add` (subtasks and proposals), `{{BLT}} dep add`,
-and `{{BLT}} note`.
+(description), `{{BLT}} add` (only for proposals outside this issue's
+scope), `{{BLT}} dep add`, and `{{BLT}} note`.

@@ -330,17 +330,15 @@ mod tests {
             if !stem.bytes().any(|c| c.is_ascii_alphabetic()) {
                 stem.replace_range(5..6, "e");
             }
-            let suffix: String = (0..rng.below(3))
-                .map(|_| format!(".{}", 1 + rng.below(30)))
-                .collect();
+            let suffix = format!(".{}", 1 + rng.below(30));
             let number = 1 + rng.below(99_999);
-            let key = format!("{stem}{suffix}");
+            let key = stem.clone();
             for valid in [
                 key.clone(),
-                format!("B{number}{suffix}"),
-                format!("b{number}{suffix}"),
-                format!("AN-{number}{suffix}"),
-                format!("{number}{suffix}"),
+                format!("B{number}"),
+                format!("b{number}"),
+                format!("AN-{number}"),
+                format!("{number}"),
             ] {
                 assert_eq!(
                     TextKind::Id.check("id", true, &valid),
@@ -353,6 +351,9 @@ mod tests {
                 format!("{stem}.0"),
                 format!("{stem}.07"),
                 format!("{stem}."),
+                format!("{stem}{suffix}"),
+                format!("B{number}{suffix}"),
+                format!("{number}{suffix}"),
                 format!("B-{stem}"),
                 format!("B0{number}"),
                 format!("B{number}x"),

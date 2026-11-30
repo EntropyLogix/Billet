@@ -8,6 +8,6 @@
 
 ## Affected code
 
-## Subtasks
+## Steps
 
 ## Risks and open questions

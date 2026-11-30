@@ -141,7 +141,6 @@ load() {
     ASSIGNEE=$(printf '%s' "$info" | jq -r '.assignee // ""')
     DOCS=$(printf '%s' "$info" | jq -r '.docs_dir')
     DOCS=${DOCS%/}
-    PARENT=$(printf '%s' "$info" | jq -r '.parent // ""')
     NOTES=$(printf '%s' "$info" | jq -r '.notes')
     history=$(printf '%s' "$info" | jq -r '.history')
     ROUNDS=$(printf '%s\n' "$history" | grep -c '^- [^ ]* [^ ]* UTC submitted for review' || true)
@@ -378,30 +377,19 @@ $1"
 }
 
 collect() {
-    [ -f "$ROOT/$1/design.md" ] && add_document "$1/design.md (design$2)"
-    [ -f "$ROOT/$1/architecture.md" ] && add_document "$1/architecture.md (architecture$2)"
-    if [ -z "$DESIGNER" ]; then
-        note=$(role_note designer "$3")
-        [ -n "$note" ] && DESIGNER="$4 $note"
-    fi
-    if [ -z "$ARCHITECT" ]; then
-        note=$(role_note architect "$3")
-        [ -n "$note" ] && ARCHITECT="$4 $note"
-    fi
+    [ -f "$ROOT/$1/design.md" ] && add_document "$1/design.md (design)"
+    [ -f "$ROOT/$1/architecture.md" ] && add_document "$1/architecture.md (architecture)"
+    note=$(role_note designer "$2")
+    [ -n "$note" ] && DESIGNER="$3 $note"
+    note=$(role_note architect "$2")
+    [ -n "$note" ] && ARCHITECT="$3 $note"
 }
 
 lineage() {
     DOCUMENTS=
     ARCHITECT=
     DESIGNER=
-    collect "$DOCS" "" "$NOTES" "$ID"
-    ancestor=$PARENT
-    while [ -n "$ancestor" ]; do
-        ancestor_info=$(blt show "$ancestor" --json 2>/dev/null) || break
-        ancestor_docs=$(printf '%s' "$ancestor_info" | jq -r '.docs_dir')
-        collect "${ancestor_docs%/}" " of $ancestor" "$(printf '%s' "$ancestor_info" | jq -r '.notes')" "$ancestor"
-        ancestor=$(printf '%s' "$ancestor_info" | jq -r '.parent // ""')
-    done
+    collect "$DOCS" "$NOTES" "$ID"
 }
 
 print_documents() {
@@ -507,7 +495,7 @@ role_dev() {
     fi
     print_documents
     printf 'Write: %s (%s)\n' "$HANDOFF" "$state"
-    instructions common.md dev.md splitting.md
+    instructions common.md dev.md
 }
 
 record_code() {
@@ -626,7 +614,7 @@ role_lead() {
     [ "$found" = no ] && printf '       (no auditor reports yet)\n'
     printf 'Write: %s (%s)\n' "$REPORT" "$(described "$report_state" "$ROOT/$REPORT")"
     printf '       %s (%s)\n' "$DECISION" "$(described "$decision_state" "$ROOT/$DECISION")"
-    instructions common.md auditing.md lead.md splitting.md
+    instructions common.md auditing.md lead.md
 }
 
 detail() {
@@ -748,14 +736,13 @@ role_proposal() {
     esac
     [ -n "$earlier" ] && printf '%s: earlier note (%s)\n' "$label" "$earlier"
     printf 'Read:  %s show %s (the proposal)\n' "$BLT" "$ID"
-    printf '       %s tree %s (existing subtasks)\n' "$BLT" "$ID"
     printf '%s\n' "$DOCUMENTS" | grep -v '^$' | grep -v -F -x "$DOCUMENT ($kind)" | while IFS= read -r line; do
         printf '       %s\n' "$line"
     done
     printf 'Write: %s (%s)\n' "$DOCUMENT" "$state"
     printf '       the description of %s (%s update %s --body -)\n' "$ID" "$BLT" "$ID"
-    printf '       subtasks (%s add TITLE --parent %s --body TEXT) and blockers (%s dep add)\n' "$BLT" "$ID" "$BLT"
-    instructions common.md "$role.md" splitting.md
+    printf '       proposals outside the scope of %s (%s add TITLE --body TEXT) and blockers (%s dep add)\n' "$ID" "$BLT" "$BLT"
+    instructions common.md "$role.md"
 }
 
 [ $# -ge 1 ] || {

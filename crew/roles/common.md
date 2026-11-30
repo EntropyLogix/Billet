@@ -22,7 +22,7 @@ to read, and the files you may write.
 - **Evidence.** Documents written by other roles are claims, not evidence.
   Base every statement you make on something you read in the code or ran
   yourself, and say which.
-- **Billet.** Reading is always allowed (`{{BLT}} show`, `list`, `tree`,
+- **Billet.** Reading is always allowed (`{{BLT}} show`, `list`,
   `ready`, `recall`). Of the commands that change the registry, run only
   those your role names. Approving, revising, closing, reopening, and
   releasing issues belong to people.

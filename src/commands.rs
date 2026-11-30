@@ -180,15 +180,6 @@ const ARGS_ADD: &[ArgSpec] = &[
         mcp: true,
     },
     ArgSpec {
-        name: "parent",
-        kind: ArgType::Text(TextKind::Id),
-        required: false,
-        positional: false,
-        cli: Some("--parent"),
-        alias: None,
-        mcp: true,
-    },
-    ArgSpec {
         name: "dep",
         kind: ArgType::TextList(TextKind::Id),
         required: false,
@@ -888,13 +879,7 @@ fn readiness_for(
     issue: &Issue,
     own_path: Option<&Path>,
 ) -> domain::Eligibility {
-    let mut readiness = domain::eligibility(
-        issue,
-        &clock::today(),
-        |id| snap.resolve(id),
-        |id| snap.descendants(id),
-        |id| snap.unresolved_descendants(id),
-    );
+    let mut readiness = domain::eligibility(issue, &clock::today(), |id| snap.resolve(id));
     if !domain::field_problems(issue).is_empty()
         && let Some(path) = own_path
     {
@@ -924,23 +909,12 @@ fn readiness_json(names: &Names, readiness: &domain::Eligibility) -> String {
             .collect::<Vec<_>>()
             .join(",")
     );
-    let subtasks = format!(
-        "[{}]",
-        readiness
-            .subtasks
-            .iter()
-            .map(|key| issue::esc(&names.name(key)))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
     format!(
-        "{{\"ready\":{},\"deferred_until\":{},\"deferred_by\":{},\"unresolved\":{},\"blockers\":{},\"subtasks\":{}}}",
+        "{{\"ready\":{},\"deferred_until\":{},\"unresolved\":{},\"blockers\":{}}}",
         readiness.ready(),
         jopt(&readiness.deferred_until),
-        jopt(&readiness.deferred_by.as_ref().map(|key| names.name(key))),
         unresolved,
         blockers,
-        subtasks,
     )
 }
 
@@ -1011,7 +985,7 @@ impl CommandOutput {
     }
 }
 
-pub const JSON_CMDS: [&str; 7] = ["start", "ready", "show", "list", "tree", "recall", "check"];
+pub const JSON_CMDS: [&str; 6] = ["start", "ready", "show", "list", "recall", "check"];
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
@@ -1035,16 +1009,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         mcp: true,
     },
     CommandSpec {
-        name: "tree",
-        group: HelpGroup::Browse,
-        syntax: "tree ID",
-        description: "issue with its subtasks",
-        args: ARGS_SHOW,
-        handler: handle_tree,
-        decision: false,
-        mcp: true,
-    },
-    CommandSpec {
         name: "ready",
         group: HelpGroup::Browse,
         syntax: "ready",
@@ -1057,7 +1021,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "add",
         group: HelpGroup::CreateAndEdit,
-        syntax: "add TITLE [--approved] [-p PRIORITY] [--body BODY|-] [--parent ID] [--dep ID...]",
+        syntax: "add TITLE [--approved] [-p PRIORITY] [--body BODY|-] [--dep ID...]",
         description: "new issue (proposed unless --approved)",
         args: ARGS_ADD,
         handler: handle_add,
@@ -1343,7 +1307,6 @@ fn option_description(command: &str, option: &str) -> String {
         ("add", "priority") => "0 (highest) to 4, default 2".to_string(),
         ("update", "priority") => "0 (highest) to 4".to_string(),
         (_, "body") => "description text, or - to read standard input".to_string(),
-        ("add", "parent") => "create the issue as a subtask of ID".to_string(),
         ("add", "dep") => "issues that must be closed first".to_string(),
         ("list", "status") => format!("filter by status: {}", STATUS_VALUES.join("|")),
         ("list", "release") => "closed issues sealed with RELEASE".to_string(),
@@ -1351,7 +1314,7 @@ fn option_description(command: &str, option: &str) -> String {
         ("list", "markdown") => "write a Markdown snapshot to FILE".to_string(),
         ("claim", "by") => "assignee: your role or session name".to_string(),
         ("note", "by") => "author: your role or session name".to_string(),
-        ("claim", "force") => "bypass unfinished blockers and active subtasks".to_string(),
+        ("claim", "force") => "bypass unfinished blockers".to_string(),
         ("review", "summary") => "what was done, recorded in the history".to_string(),
         ("close", "summary") => "closing summary stored in the issue".to_string(),
         (_, "reason") => "why, recorded in the history".to_string(),
@@ -1371,7 +1334,6 @@ fn command_examples(name: &str) -> &'static [&'static str] {
     match name {
         "list" => &["blt list", "blt list --status open"],
         "show" => &["blt show B12", "blt show 12"],
-        "tree" => &["blt tree B12", "blt tree 12"],
         "ready" => &["blt ready", "blt ready --json"],
         "add" => &["blt add \"Fix login\"", "blt add \"Fix login\" -p 1"],
         "update" => &[
@@ -1421,11 +1383,7 @@ fn command_examples(name: &str) -> &'static [&'static str] {
 
 fn command_details(name: &str) -> Option<&'static str> {
     match name {
-        "approve" => Some("It also approves every proposed subtask."),
         "completion" => Some("SHELL is bash, zsh, fish, or powershell."),
-        "revise" => Some(
-            "It also returns every open subtask to proposed, and refuses while any\nsubtask is claimed or in review.",
-        ),
         _ => None,
     }
 }
@@ -1676,10 +1634,6 @@ fn handle_list(args: &[String], cwd: &Path, json: bool, _: bool) -> R<CommandOut
     cmd_list(args, cwd, json)
 }
 
-fn handle_tree(args: &[String], cwd: &Path, json: bool, _: bool) -> R<CommandOutput> {
-    cmd_tree(args, cwd, json)
-}
-
 fn handle_add(args: &[String], cwd: &Path, _: bool, allow_stdin: bool) -> R<CommandOutput> {
     cmd_add(args, cwd, allow_stdin).map(CommandOutput::plain)
 }
@@ -1829,20 +1783,6 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
     let lock = registry(cwd)?;
     let billet = lock.billet.clone();
     let names = names(&billet)?;
-    let parent = match opt(&p, "parent") {
-        Some(raw) => Some(load(&billet, &names, raw)?.issue),
-        None => None,
-    };
-    let inherited = parent
-        .as_ref()
-        .filter(|parent| {
-            matches!(
-                parent.status,
-                Status::Open | Status::Claimed | Status::Review
-            )
-        })
-        .map(|parent| names.name(&parent.id));
-    let parent = parent.map(|parent| parent.id);
     let mut depends_on = Vec::new();
     for raw in p.opts.get("dep").into_iter().flatten() {
         let id = load(&billet, &names, raw)?.issue.id;
@@ -1851,31 +1791,20 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         }
         depends_on.push(id);
     }
-    let (id, number) = match &parent {
-        Some(p) => (next_child(&billet, p)?, None),
-        None => {
-            let salt = ident::install_salt(&state_dir()?).map_err(fail)?;
-            let key = ident::new_issue_id(&salt, |id| store::exists(&billet, id)).map_err(fail)?;
-            (key, Some(names.next_number()))
-        }
-    };
+    let salt = ident::install_salt(&state_dir()?).map_err(fail)?;
+    let id = ident::new_issue_id(&salt, |id| store::exists(&billet, id)).map_err(fail)?;
     let now = clock::now_iso();
-    let history = if flag(&p, "approved") {
-        Some(hist_entry("approved"))
-    } else {
-        inherited.map(|parent| hist_entry(&format!("approved via {parent}")))
-    };
+    let approved = flag(&p, "approved");
     let new = Issue {
         id: id.clone(),
-        number,
+        number: names.next_number(),
         title: title.clone(),
-        status: if history.is_some() {
+        status: if approved {
             Status::Open
         } else {
             Status::Proposed
         },
         priority,
-        parent,
         depends_on,
         assignee: None,
         defer_until: None,
@@ -1885,7 +1814,11 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         release: None,
         claim_id: None,
         body,
-        history: history.unwrap_or_default(),
+        history: if approved {
+            hist_entry("approved")
+        } else {
+            String::new()
+        },
         notes: String::new(),
         closing_summary: None,
     };
@@ -1893,50 +1826,6 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
     let mut names = names;
     names.add(&new, PathBuf::new());
     Ok(format!("{}\n", names.name(&id)))
-}
-
-fn next_child(billet: &Path, parent: &str) -> R<String> {
-    let prefix = format!("{parent}.");
-    let mut max: u64 = 0;
-    for place in [Place::Open, Place::Closed] {
-        let dir = billet.join(place.dir());
-        let rd = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                return Err(fail(format!(
-                    "read {}: {e}",
-                    store::path_text(store::diagnostic_path(&dir))
-                )));
-            }
-        };
-        for ent in rd {
-            let ent = ent.map_err(|e| fail(e.to_string()))?;
-            let Some(name) = ent.file_name().to_str().map(|s| s.to_string()) else {
-                continue;
-            };
-            let Some(rest) = name.strip_prefix(&prefix) else {
-                continue;
-            };
-            let Some(idx) = rest.strip_suffix(".md") else {
-                continue;
-            };
-            if idx.contains('.') || idx.is_empty() || !idx.bytes().all(|b| b.is_ascii_digit()) {
-                continue;
-            }
-            if idx.starts_with('0') {
-                return Err(fail(format!("non-canonical child index in {name}")));
-            }
-            let n: u64 = idx
-                .parse()
-                .map_err(|_| fail(format!("malformed child index in {name}")))?;
-            max = max.max(n);
-        }
-    }
-    let next = max
-        .checked_add(1)
-        .ok_or_else(|| fail("child index overflow"))?;
-    Ok(format!("{parent}.{next}"))
 }
 
 fn file_warnings(
@@ -2219,10 +2108,6 @@ fn named_text(names: &Names, issue: &Issue, text: &str) -> String {
         match key {
             Some("number") => continue,
             Some("id") => out.push_str(&format!("id: {}", names.name(&issue.id))),
-            Some("parent") => match &issue.parent {
-                Some(parent) => out.push_str(&format!("parent: {}", names.name(parent))),
-                None => out.push_str("parent: null"),
-            },
             Some("depends_on") => out.push_str(&format!(
                 "depends_on: [{}]",
                 issue
@@ -2271,7 +2156,7 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
             });
             Ok(CommandOutput {
                 stdout: format!(
-                    "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\"parent\":{},\
+                    "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\
                  \"depends_on\":{},\"assignee\":{},\"defer_until\":{},\"created_at\":{},\
                  \"updated_at\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
                  \"closing_summary\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]{registry}}}\n",
@@ -2280,7 +2165,6 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                     issue::esc(&i.title),
                     issue::esc(i.status.as_str()),
                     i.priority,
-                    jopt(&i.parent.as_ref().map(|key| names.name(key))),
                     deps,
                     jopt(&i.assignee),
                     jopt(&i.defer_until),
@@ -2532,9 +2416,6 @@ fn markdown_text(names: &Names, issues: &[&Issue]) -> String {
         if let Some(who) = &i.assignee {
             facts.push(format!("Assignee: {who}"));
         }
-        if let Some(parent) = &i.parent {
-            facts.push(format!("Parent: {}", names.name(parent)));
-        }
         if !i.depends_on.is_empty() {
             let blockers: Vec<String> = i.depends_on.iter().map(|d| names.name(d)).collect();
             facts.push(format!("Depends on: {}", blockers.join(", ")));
@@ -2612,111 +2493,6 @@ fn write_markdown(
         .map_err(|e| fail(format!("--markdown {file}: {e}")))
 }
 
-fn child_key(issue: &Issue) -> (u8, u64, String) {
-    match issue.id.rsplit_once('.') {
-        Some((_, n)) => n
-            .parse::<u64>()
-            .map(|n| (0, n, issue.id.clone()))
-            .unwrap_or((1, 0, issue.id.clone())),
-        None => (1, 0, issue.id.clone()),
-    }
-}
-
-fn cmd_tree(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
-    let p = parse_command_tail(args, "tree")?;
-    pos_n(&p, 1, "tree ID")?;
-    let json = json || flag(&p, "json");
-    with_registry(cwd, |billet| {
-        let snap = check::scan(billet);
-        let names = snapshot_names(billet, &snap)?;
-        let id = resolve(&names, &p.pos[0])?;
-        let root = snap.resolve(&id).map_err(|e| fail(e.text(&names)))?;
-        let available: HashSet<&str> = snap.issues().map(|i| i.id.as_str()).collect();
-        let mut kids: HashMap<String, Vec<Issue>> = HashMap::new();
-        for i in snap.issues() {
-            let mut anc = i.parent.as_deref();
-            while let Some(a) = anc {
-                if available.contains(a) {
-                    break;
-                }
-                anc = a.rsplit_once('.').map(|(id, _)| id);
-            }
-            if let Some(a) = anc {
-                kids.entry(a.to_string()).or_default().push(i.clone());
-            }
-        }
-        for v in kids.values_mut() {
-            v.sort_by_key(child_key);
-        }
-        let stdout = if json {
-            format!("{}\n", tree_json(&names, &root, &kids, &mut HashSet::new()))
-        } else {
-            let mut out = String::new();
-            tree_text(&names, &mut out, &root, &kids, 0, &mut HashSet::new());
-            out
-        };
-        let mut warnings = file_warnings(&snap, |_| true, false);
-        warnings.extend(duplicate_warnings(&names));
-        Ok(CommandOutput {
-            stdout,
-            warnings,
-            code: 0,
-        })
-    })
-}
-
-fn tree_json(
-    names: &Names,
-    i: &Issue,
-    kids: &HashMap<String, Vec<Issue>>,
-    seen: &mut HashSet<String>,
-) -> String {
-    let mut out = format!(
-        "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"children\":[",
-        issue::esc(&names.name(&i.id)),
-        issue::esc(&i.id),
-        issue::esc(&i.title),
-        issue::esc(i.status.as_str())
-    );
-    if seen.insert(i.id.clone())
-        && let Some(list) = kids.get(&i.id)
-    {
-        let parts: Vec<String> = list
-            .iter()
-            .map(|c| tree_json(names, c, kids, seen))
-            .collect();
-        out.push_str(&parts.join(","));
-    }
-    out.push_str("]}");
-    out
-}
-
-fn tree_text(
-    names: &Names,
-    out: &mut String,
-    i: &Issue,
-    kids: &HashMap<String, Vec<Issue>>,
-    depth: usize,
-    seen: &mut HashSet<String>,
-) {
-    out.push_str(&"  ".repeat(depth));
-    out.push_str(&format!(
-        "{} {} P{} {}\n",
-        names.name(&i.id),
-        i.status.as_str(),
-        i.priority,
-        i.title
-    ));
-    if !seen.insert(i.id.clone()) {
-        return;
-    }
-    if let Some(list) = kids.get(&i.id) {
-        for c in list {
-            tree_text(names, out, c, kids, depth + 1, seen);
-        }
-    }
-}
-
 fn cmd_claim(args: &[String], cwd: &Path) -> R<String> {
     let p = parse_command_tail(args, "claim")?;
     pos_n(&p, 1, "claim ID")?;
@@ -2736,14 +2512,8 @@ fn cmd_claim(args: &[String], cwd: &Path) -> R<String> {
         )));
     }
     let today = clock::today();
-    let eligibility = domain::eligibility(
-        &l.issue,
-        &today,
-        |id| snap.resolve(id),
-        |id| snap.descendants(id),
-        |id| snap.unresolved_descendants(id),
-    );
-    let blocked = !eligibility.blockers.is_empty() || !eligibility.subtasks.is_empty();
+    let eligibility = domain::eligibility(&l.issue, &today, |id| snap.resolve(id));
+    let blocked = !eligibility.blockers.is_empty();
     if !eligibility.ready()
         && (!force
             || !blocked
@@ -2763,36 +2533,22 @@ fn cmd_claim(args: &[String], cwd: &Path) -> R<String> {
             eligibility.reason_text(&names, true)
         )));
     }
-    let bypassed = eligibility.bypassed();
     let by = opt(&p, "by").map(|s| s.to_string());
     let mut i = l.issue.clone();
     i.status = domain::transition(&i, &names.name(&i.id), Action::Claim).map_err(fail)?;
     i.assignee = by.clone();
     i.claim_id = Some(ident::new_claim_id().map_err(fail)?);
     i.updated_at = Some(clock::now_iso());
-    if force && !bypassed.is_empty() {
+    if force && blocked {
         let who = by
             .as_deref()
             .map(|b| format!(" by {b}"))
             .unwrap_or_default();
-        let mut parts = Vec::new();
-        if !eligibility.blockers.is_empty() {
-            parts.push(format!(
-                "blockers {}",
-                joined(&names, &eligibility.blockers)
-            ));
-        }
-        if !eligibility.subtasks.is_empty() {
-            parts.push(format!(
-                "subtasks {}",
-                joined(&names, &eligibility.subtasks)
-            ));
-        }
         hist_push(
             &mut i,
             hist_entry(&format!(
-                "claimed --force{who} bypassing {}",
-                parts.join("; ")
+                "claimed --force{who} bypassing blockers {}",
+                joined(&names, &eligibility.blockers)
             )),
         );
     }
@@ -2810,26 +2566,10 @@ fn cmd_approve(args: &[String], cwd: &Path) -> R<String> {
     let mut i = l.issue.clone();
     let shown = names.name(&i.id);
     i.status = domain::transition(&i, &shown, Action::Approve).map_err(fail)?;
-    let proposed: Vec<String> = subtree(&lock.billet, &names, &i.id, "approve")?
-        .into_iter()
-        .filter(|(_, status)| *status == Status::Proposed)
-        .map(|(id, _)| id)
-        .collect();
-    let mut approved = vec![shown.clone()];
-    approved.extend(cascade(
-        &lock.billet,
-        &names,
-        &proposed,
-        Action::Approve,
-        &format!("approved via {shown}"),
-    )?);
     i.updated_at = Some(clock::now_iso());
     hist_push(&mut i, hist_entry("approved"));
     store::write_issue(&l, &i).map_err(fail)?;
-    Ok(approved
-        .iter()
-        .map(|name| format!("approved {name}\n"))
-        .collect())
+    Ok(format!("approved {shown}\n"))
 }
 
 fn cmd_revise(args: &[String], cwd: &Path) -> R<String> {
@@ -2842,97 +2582,10 @@ fn cmd_revise(args: &[String], cwd: &Path) -> R<String> {
     let mut i = l.issue.clone();
     let shown = names.name(&i.id);
     i.status = domain::transition(&i, &shown, Action::Revise).map_err(fail)?;
-    let descendants = subtree(&lock.billet, &names, &i.id, "revise")?;
-    let started: Vec<&(String, Status)> = descendants
-        .iter()
-        .filter(|(_, status)| matches!(status, Status::Claimed | Status::Review))
-        .collect();
-    if !started.is_empty() {
-        let listed = started
-            .iter()
-            .map(|(id, status)| format!("{} ({})", names.name(id), status.as_str()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut hints = Vec::new();
-        if started.iter().any(|(_, status)| *status == Status::Claimed) {
-            hints.push("unclaim or close the claimed ones");
-        }
-        if started.iter().any(|(_, status)| *status == Status::Review) {
-            hints.push("close the ones in review, or rework and then unclaim them");
-        }
-        return Err(fail(format!(
-            "issue {shown} has subtasks in progress: {listed}; first {}",
-            hints.join("; ")
-        )));
-    }
-    let open: Vec<String> = descendants
-        .into_iter()
-        .filter(|(_, status)| *status == Status::Open)
-        .map(|(id, _)| id)
-        .collect();
-    let mut revised = vec![shown.clone()];
-    revised.extend(cascade(
-        &lock.billet,
-        &names,
-        &open,
-        Action::Revise,
-        &history_text(&format!("revised via {shown}:"), reason),
-    )?);
     i.updated_at = Some(clock::now_iso());
     hist_push(&mut i, hist_entry(&history_text("revised:", reason)));
     store::write_issue(&l, &i).map_err(fail)?;
-    Ok(revised
-        .iter()
-        .map(|name| format!("returned {name} to proposed\n"))
-        .collect())
-}
-
-fn subtree(billet: &Path, names: &Names, id: &str, verb: &str) -> R<Vec<(String, Status)>> {
-    let snap = check::scan(billet);
-    let unresolved = snap.unresolved_descendants(id);
-    if !unresolved.is_empty() {
-        let files = unresolved
-            .into_iter()
-            .map(|path| domain::Unresolved::Subtask { path }.text(names))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(fail(format!(
-            "issue {} cannot {verb}: unresolved {files} (run `blt check`)",
-            names.name(id)
-        )));
-    }
-    let mut descendants = snap.descendants(id);
-    descendants.sort_by_key(|(id, _)| {
-        id.split('.')
-            .skip(1)
-            .map(|n| n.parse::<u64>().unwrap_or(u64::MAX))
-            .collect::<Vec<_>>()
-    });
-    Ok(descendants)
-}
-
-fn cascade(
-    billet: &Path,
-    names: &Names,
-    ids: &[String],
-    action: Action,
-    entry: &str,
-) -> R<Vec<String>> {
-    let now = clock::now_iso();
-    let mut changed = Vec::new();
-    for id in ids {
-        let shown = names.name(id);
-        let loaded = store::find(billet, id)
-            .map_err(fail)?
-            .ok_or_else(|| fail(format!("issue {shown} not found")))?;
-        let mut issue = loaded.issue.clone();
-        issue.status = domain::transition(&issue, &shown, action).map_err(fail)?;
-        issue.updated_at = Some(now.clone());
-        hist_push(&mut issue, hist_entry(entry));
-        store::write_issue(&loaded, &issue).map_err(fail)?;
-        changed.push(shown);
-    }
-    Ok(changed)
+    Ok(format!("returned {shown} to proposed\n"))
 }
 
 fn cmd_unclaim(args: &[String], cwd: &Path) -> R<String> {
@@ -2986,13 +2639,7 @@ fn cmd_update(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         let number: u64 = raw
             .parse()
             .map_err(|_| usage(format!("invalid issue number {raw:?}")))?;
-        if i.number.is_none() {
-            return Err(fail(format!(
-                "{} is a subtask; its number comes from its root",
-                names.name(&i.id)
-            )));
-        }
-        if i.number != Some(number) {
+        if i.number != number {
             if names.taken(number) {
                 return Err(fail(format!(
                     "number {}{number} is already used",
@@ -3000,7 +2647,7 @@ fn cmd_update(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
                 )));
             }
             let old = names.name(&i.id);
-            i.number = Some(number);
+            i.number = number;
             names.add(&i, l.path.clone());
             let new = names.name(&i.id);
             hist_push(&mut i, hist_entry(&format!("number: {old} -> {new}")));
@@ -3381,11 +3028,10 @@ mod tests {
     fn issue(status: Status) -> Issue {
         Issue {
             id: "1abcde".into(),
-            number: Some(1),
+            number: 1,
             title: "t".into(),
             status,
             priority: 2,
-            parent: None,
             depends_on: Vec::new(),
             assignee: None,
             defer_until: None,

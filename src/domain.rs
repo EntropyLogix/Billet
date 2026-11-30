@@ -49,9 +49,6 @@ pub(crate) enum Unresolved {
         id: String,
         path: PathBuf,
     },
-    Subtask {
-        path: PathBuf,
-    },
     Own(PathBuf),
 }
 
@@ -62,7 +59,6 @@ impl Unresolved {
             Unresolved::Unusable { role, id, path } => {
                 format!("{role} {} (unusable {})", names.name(id), path_text(path))
             }
-            Unresolved::Subtask { path } => format!("subtask {} (unusable)", path_text(path)),
             Unresolved::Own(path) => path_text(path),
         }
     }
@@ -71,7 +67,6 @@ impl Unresolved {
         match self {
             Unresolved::Missing { role, id } => format!("{role} {id}"),
             Unresolved::Unusable { role, id, .. } => format!("{role} {id}"),
-            Unresolved::Subtask { path } => format!("subtask {}", path_text(path)),
             Unresolved::Own(path) => path_text(path),
         }
     }
@@ -191,10 +186,8 @@ pub(crate) fn field_problems(issue: &Issue) -> Vec<(&'static str, &'static str)>
 pub(crate) struct Eligibility {
     pub status: Option<String>,
     pub deferred_until: Option<String>,
-    pub deferred_by: Option<String>,
     pub unresolved: Vec<Unresolved>,
     pub blockers: Vec<String>,
-    pub subtasks: Vec<String>,
 }
 
 impl Eligibility {
@@ -203,7 +196,6 @@ impl Eligibility {
             && self.deferred_until.is_none()
             && self.unresolved.is_empty()
             && self.blockers.is_empty()
-            && self.subtasks.is_empty()
     }
 
     pub(crate) fn reason_text(&self, names: &Names, check_hint: bool) -> String {
@@ -212,26 +204,19 @@ impl Eligibility {
             parts.push(format!("status {status}"));
         }
         if let Some(until) = &self.deferred_until {
-            let mut text = format!("deferred until {until}");
-            if let Some(by) = &self.deferred_by {
-                text.push_str(&format!(" by ancestor {}", names.name(by)));
-            }
-            parts.push(text);
+            parts.push(format!("deferred until {until}"));
         }
         for reference in &self.unresolved {
             parts.push(format!("unresolved {}", reference.text(names)));
         }
-        let named = |keys: &[String]| {
-            keys.iter()
+        if !self.blockers.is_empty() {
+            let named = self
+                .blockers
+                .iter()
                 .map(|key| names.name(key))
                 .collect::<Vec<_>>()
-                .join(", ")
-        };
-        if !self.blockers.is_empty() {
-            parts.push(format!("blocked by {}", named(&self.blockers)));
-        }
-        if !self.subtasks.is_empty() {
-            parts.push(format!("waiting for subtasks {}", named(&self.subtasks)));
+                .join(", ");
+            parts.push(format!("blocked by {named}"));
         }
         let mut result = parts.join("; ");
         if check_hint && !self.unresolved.is_empty() {
@@ -239,22 +224,12 @@ impl Eligibility {
         }
         result
     }
-
-    pub(crate) fn bypassed(&self) -> Vec<String> {
-        self.blockers
-            .iter()
-            .cloned()
-            .chain(self.subtasks.iter().cloned())
-            .collect()
-    }
 }
 
 pub(crate) fn eligibility(
     issue: &Issue,
     today: &str,
     mut resolve: impl FnMut(&str) -> Result<Issue, ResolveError>,
-    descendants: impl Fn(&str) -> Vec<(String, Status)>,
-    unresolved_descendants: impl Fn(&str) -> Vec<PathBuf>,
 ) -> Eligibility {
     let mut out = Eligibility::default();
     if issue.status != Status::Open {
@@ -263,33 +238,6 @@ pub(crate) fn eligibility(
     if issue.defer_until.as_deref().is_some_and(|d| d > today) {
         out.deferred_until = issue.defer_until.clone();
     }
-    let mut parent = issue.parent.clone();
-    let mut seen = std::collections::HashSet::new();
-    while let Some(id) = parent {
-        if !seen.insert(id.clone()) {
-            out.unresolved.push(Unresolved::Missing {
-                role: "ancestor",
-                id,
-            });
-            break;
-        }
-        let ancestor = match resolve(&id) {
-            Ok(ancestor) => ancestor,
-            Err(error) => {
-                out.unresolved
-                    .push(unresolved_from_error("ancestor", error));
-                break;
-            }
-        };
-        if out.deferred_until.is_none()
-            && ancestor.status.active()
-            && ancestor.defer_until.as_deref().is_some_and(|d| d > today)
-        {
-            out.deferred_until = ancestor.defer_until.clone();
-            out.deferred_by = Some(ancestor.id.clone());
-        }
-        parent = ancestor.parent;
-    }
     for id in &issue.depends_on {
         match resolve(id) {
             Ok(blocker) if blocker.status.active() => out.blockers.push(id.clone()),
@@ -297,16 +245,6 @@ pub(crate) fn eligibility(
             Err(error) => out.unresolved.push(unresolved_from_error("blocker", error)),
         }
     }
-    out.subtasks = descendants(&issue.id)
-        .into_iter()
-        .filter(|(_, status)| status.active())
-        .map(|(id, _)| id)
-        .collect();
-    out.unresolved.extend(
-        unresolved_descendants(&issue.id)
-            .into_iter()
-            .map(|path| Unresolved::Subtask { path }),
-    );
     out.unresolved.sort_by_key(Unresolved::sort_key);
     out.unresolved.dedup();
     out

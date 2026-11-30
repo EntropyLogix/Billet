@@ -39,11 +39,10 @@ impl Status {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Issue {
     pub id: String,
-    pub number: Option<u64>,
+    pub number: u64,
     pub title: String,
     pub status: Status,
     pub priority: u8,
-    pub parent: Option<String>,
     pub depends_on: Vec<String>,
     pub assignee: Option<String>,
     pub defer_until: Option<String>,
@@ -60,13 +59,12 @@ pub struct Issue {
 
 pub(crate) const BAD_PRIORITY: &str = "field priority must be an integer from 0 to 4";
 
-const KEYS: [&str; 14] = [
+const KEYS: [&str; 13] = [
     "id",
     "number",
     "title",
     "status",
     "priority",
-    "parent",
     "depends_on",
     "assignee",
     "defer_until",
@@ -88,40 +86,19 @@ pub fn valid_release(text: &str) -> bool {
     valid_label(text) && text.trim() == text
 }
 
-fn dotted_suffix_ok(rest: Option<&str>) -> bool {
-    match rest {
-        None => true,
-        Some(rest) => rest.split('.').all(|part| {
-            !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()) && !part.starts_with('0')
-        }),
-    }
-}
-
-pub fn valid_root_key(stem: &str) -> bool {
-    stem.len() == 6
-        && stem.as_bytes()[0].is_ascii_digit()
-        && stem
+pub fn valid_key(key: &str) -> bool {
+    key.len() == 6
+        && key.as_bytes()[0].is_ascii_digit()
+        && key
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        && stem.bytes().any(|c| (b'a'..=b'f').contains(&c))
-}
-
-pub fn valid_key(key: &str) -> bool {
-    let (stem, suffix) = match key.split_once('.') {
-        Some((s, t)) => (s, Some(t)),
-        None => (key, None),
-    };
-    valid_root_key(stem) && dotted_suffix_ok(suffix)
-}
-
-pub fn root_key(key: &str) -> &str {
-    key.split_once('.').map_or(key, |(stem, _)| stem)
+        && key.bytes().any(|c| (b'a'..=b'f').contains(&c))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Reference {
     Key(String),
-    Number { number: u64, suffix: String },
+    Number(u64),
 }
 
 fn valid_number(digits: &str) -> Option<u64> {
@@ -138,18 +115,7 @@ pub fn parse_reference(raw: &str, prefix: &str) -> Option<Reference> {
     let lowered = raw.to_ascii_lowercase();
     let wanted = prefix.to_ascii_lowercase();
     let rest = lowered.strip_prefix(&wanted).unwrap_or(&lowered);
-    let (stem, suffix) = match rest.split_once('.') {
-        Some((stem, tail)) => (stem, Some(tail)),
-        None => (rest, None),
-    };
-    let number = valid_number(stem)?;
-    if !dotted_suffix_ok(suffix) {
-        return None;
-    }
-    Some(Reference::Number {
-        number,
-        suffix: suffix.map(|tail| format!(".{tail}")).unwrap_or_default(),
-    })
+    valid_number(rest).map(Reference::Number)
 }
 
 pub fn reference_syntax(raw: &str) -> bool {
@@ -163,14 +129,7 @@ pub fn reference_syntax(raw: &str) -> bool {
     } else {
         rest
     };
-    if letters > 8 {
-        return false;
-    }
-    let (stem, suffix) = match rest.split_once('.') {
-        Some((stem, tail)) => (stem, Some(tail)),
-        None => (rest, None),
-    };
-    valid_number(stem).is_some() && dotted_suffix_ok(suffix)
+    letters <= 8 && valid_number(rest).is_some()
 }
 
 pub fn valid_prefix(prefix: &str) -> bool {
@@ -178,12 +137,8 @@ pub fn valid_prefix(prefix: &str) -> bool {
     (1..=8).contains(&letters.len()) && letters.bytes().all(|c| c.is_ascii_uppercase())
 }
 
-pub fn handle(prefix: &str, number: u64, key: &str) -> String {
-    let suffix = key.split_once('.').map(|(_, tail)| tail);
-    match suffix {
-        Some(tail) => format!("{prefix}{number}.{tail}"),
-        None => format!("{prefix}{number}"),
-    }
+pub fn handle(prefix: &str, number: u64) -> String {
+    format!("{prefix}{number}")
 }
 
 pub fn esc(s: &str) -> String {
@@ -230,16 +185,12 @@ pub fn encode(issue: &Issue) -> Result<String, String> {
     }
     let mut out = String::from("---\n");
     field_str(&mut out, "id", &issue.id);
-    match issue.number {
-        Some(number) => out.push_str(&format!("number: {number}\n")),
-        None => out.push_str("number: null\n"),
-    }
+    out.push_str(&format!("number: {}\n", issue.number));
     field_str(&mut out, "title", &issue.title);
     out.push_str("status: ");
     out.push_str(issue.status.as_str());
     out.push('\n');
     out.push_str(&format!("priority: {}\n", issue.priority));
-    field_opt(&mut out, "parent", &issue.parent);
     if issue.depends_on.is_empty() {
         out.push_str("depends_on: []\n");
     } else {
@@ -291,10 +242,8 @@ fn validate(issue: &Issue) -> Result<(), String> {
     if !valid_key(&issue.id) {
         return Err(format!("invalid issue key {:?}", issue.id));
     }
-    match (issue.id.contains('.'), issue.number) {
-        (false, None) => return Err("field number must be a positive integer".to_string()),
-        (true, Some(_)) => return Err("field number must be null on a subtask".to_string()),
-        _ => {}
+    if issue.number == 0 {
+        return Err("field number must be a positive integer".to_string());
     }
     if !valid_label(&issue.title) {
         return Err("title must be a non-empty single line".to_string());
@@ -313,14 +262,6 @@ fn validate(issue: &Issue) -> Result<(), String> {
         return Err(
             "release must be a non-empty single line without surrounding whitespace".to_string(),
         );
-    }
-    if issue.parent.as_deref() != issue.id.rsplit_once('.').map(|(parent, _)| parent) {
-        return Err("parent must match the dotted issue key".to_string());
-    }
-    if let Some(parent) = &issue.parent
-        && !valid_key(parent)
-    {
-        return Err(format!("invalid parent key {parent:?}"));
     }
     let mut seen_deps = std::collections::HashSet::new();
     for dep in &issue.depends_on {
@@ -453,12 +394,9 @@ enum Value {
 fn parse_value(raw: &str, key: &str) -> Result<Value, String> {
     let s = raw.trim_matches([' ', '\t']);
     if key == "number" {
-        if s == "null" {
-            return Ok(Value::Null);
-        }
         return valid_number(s)
             .map(Value::Number)
-            .ok_or_else(|| format!("field number must be a positive integer or null; got {s:?}"));
+            .ok_or_else(|| format!("field number must be a positive integer; got {s:?}"));
     }
     if key == "priority" {
         return match s.as_bytes() {
@@ -755,9 +693,8 @@ pub fn decode(markdown: &str) -> Result<Issue, String> {
     let get = |name: &str| fields.iter().find(|(k, _)| k == name).unwrap().1.clone();
 
     let id = want_str(get("id"), "id")?;
-    let number = match get("number") {
-        Value::Number(n) => Some(n),
-        _ => None,
+    let Value::Number(number) = get("number") else {
+        return Err("field number must be a positive integer".to_string());
     };
     let title = want_str(get("title"), "title")?;
     let status_raw = match get("status") {
@@ -768,7 +705,6 @@ pub fn decode(markdown: &str) -> Result<Issue, String> {
     let Value::Priority(priority) = get("priority") else {
         return Err(BAD_PRIORITY.to_string());
     };
-    let parent = want_opt(get("parent"), "parent")?;
     let depends_on = match get("depends_on") {
         Value::List(items) => items,
         _ => return Err("field depends_on must be a list".to_string()),
@@ -828,7 +764,6 @@ pub fn decode(markdown: &str) -> Result<Issue, String> {
         title,
         status,
         priority,
-        parent,
         depends_on,
         assignee,
         defer_until,
@@ -854,11 +789,10 @@ mod tests {
     fn open_issue(body: &str) -> Issue {
         Issue {
             id: "1abc23".into(),
-            number: Some(1),
+            number: 1,
             title: "t".into(),
             status: Status::Open,
             priority: 2,
-            parent: None,
             depends_on: Vec::new(),
             assignee: None,
             defer_until: None,
@@ -893,7 +827,6 @@ mod tests {
             ("title", "\"a\\zb\""),
             ("title", "\"a\" # c"),
             ("title", "[B1]"),
-            ("parent", "B440"),
             ("number", "0"),
             ("number", "\"1\""),
             ("number", "null"),
@@ -914,21 +847,39 @@ mod tests {
                 "{field}: {value} must name the field, got {error}"
             );
         }
+        let mut unnumbered = open_issue("b");
+        unnumbered.number = 0;
+        assert_eq!(
+            encode(&unnumbered).unwrap_err(),
+            "field number must be a positive integer"
+        );
         let escaped = text.replace("title: \"t\"", "title: \"a\\u0142b\"");
         assert_eq!(decode(&escaped).unwrap().title, "a\u{0142}b");
-        let subtask = text
-            .replace("id: \"1abc23\"", "id: \"1abc23.2\"")
-            .replace("number: 1", "number: null")
-            .replace("parent: null", "parent: \"1abc23\"")
-            .replace(
-                "created_at: \"2026-01-02T03:04:05Z\"",
-                "created_at: \"2020-05-04\"",
-            );
-        let issue = decode(&subtask).unwrap();
-        assert_eq!((issue.id.as_str(), issue.number), ("1abc23.2", None));
-        assert_eq!(issue.created_at.as_deref(), Some("2020-05-04"));
-        let numbered_subtask = subtask.replace("number: null", "number: 3");
-        assert!(decode(&numbered_subtask).unwrap_err().contains("number"));
+        let day_only = text.replace(
+            "created_at: \"2026-01-02T03:04:05Z\"",
+            "created_at: \"2020-05-04\"",
+        );
+        assert_eq!(
+            decode(&day_only).unwrap().created_at.as_deref(),
+            Some("2020-05-04")
+        );
+        for (case, old_format) in [
+            (
+                "parent null",
+                text.replace("priority: 2\n", "priority: 2\nparent: null\n"),
+            ),
+            (
+                "parent key",
+                text.replace("priority: 2\n", "priority: 2\nparent: \"1abc23\"\n"),
+            ),
+            (
+                "dotted key",
+                text.replace("id: \"1abc23\"", "id: \"1abc23.2\""),
+            ),
+        ] {
+            assert_ne!(old_format, text, "{case}");
+            assert!(decode(&old_format).is_err(), "{case} must be invalid");
+        }
     }
 
     #[test]
@@ -936,7 +887,7 @@ mod tests {
         let canonical = encode(&open_issue("body")).unwrap();
         let mut lines: Vec<&str> = canonical.lines().collect();
         lines.swap(1, 2);
-        lines.swap(4, 12);
+        lines.swap(4, 11);
         let reordered = format!("{}\n", lines.join("\n"));
         assert_ne!(reordered, canonical);
         let issue = decode(&reordered).unwrap();
@@ -950,40 +901,39 @@ mod tests {
 
     #[test]
     fn keys_references_and_handles() {
-        for key in ["1abcde", "9f0000.2.10", "0a1b2c"] {
+        for key in ["1abcde", "9f0000", "0a1b2c"] {
             assert!(valid_key(key), "{key}");
         }
         for key in [
             "abcdef",
             "123456",
-            "1abcde.0",
-            "1abcde.02",
+            "1abcde.1",
+            "9f0000.2.10",
             "1ABCDE",
             "B-1abcde",
             "B440",
         ] {
             assert!(!valid_key(key), "{key}");
         }
-        let number = |number, suffix: &str| Reference::Number {
-            number,
-            suffix: suffix.to_string(),
-        };
-        assert_eq!(parse_reference("B12", "B"), Some(number(12, "")));
-        assert_eq!(parse_reference("b12.3", "B"), Some(number(12, ".3")));
-        assert_eq!(parse_reference("12", "B"), Some(number(12, "")));
-        assert_eq!(parse_reference("AN-7", "AN-"), Some(number(7, "")));
-        assert_eq!(parse_reference("an-7", "AN-"), Some(number(7, "")));
+        let number = Reference::Number;
+        assert_eq!(parse_reference("B12", "B"), Some(number(12)));
+        assert_eq!(parse_reference("b12", "B"), Some(number(12)));
+        assert_eq!(parse_reference("12", "B"), Some(number(12)));
+        assert_eq!(parse_reference("AN-7", "AN-"), Some(number(7)));
+        assert_eq!(parse_reference("an-7", "AN-"), Some(number(7)));
         assert_eq!(
-            parse_reference("1abcde.2", "B"),
-            Some(Reference::Key("1abcde.2".into()))
+            parse_reference("1abcde", "B"),
+            Some(Reference::Key("1abcde".into()))
         );
-        for raw in ["B012", "B-12", "AN7", "X12", "B12.0", "B", ""] {
+        for raw in [
+            "B012", "B-12", "AN7", "X12", "B12.3", "B12.0", "12.3", "1abcde.2", "B", "",
+        ] {
             let prefix = if raw.starts_with("AN") { "AN-" } else { "B" };
             assert_eq!(parse_reference(raw, prefix), None, "{raw}");
         }
-        assert_eq!(parse_reference("A12345", "A"), Some(number(12345, "")));
-        assert_eq!(handle("B", 12, "1abcde"), "B12");
-        assert_eq!(handle("AN-", 12, "1abcde.3.1"), "AN-12.3.1");
+        assert_eq!(parse_reference("A12345", "A"), Some(number(12345)));
+        assert_eq!(handle("B", 12), "B12");
+        assert_eq!(handle("AN-", 12), "AN-12");
     }
 
     #[test]

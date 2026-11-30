@@ -119,42 +119,41 @@ contract and acceptance checks for v1.
   can be browsed without `blt`. Closing and reopening move the file, not its ID.
 - Every issue has two identifiers with separate jobs. The **key** is the
   internal, random identity: it names the file, the documents directory,
-  and every reference in `parent` and `depends_on`. The **handle** is what
-  people and agents read and write: the project's prefix followed by the
-  issue's number (`B494`), and for a subtask its root's handle plus the
-  dotted part of its key (`B494.2`). Billet shows handles everywhere except
-  inside paths; an issue whose number cannot be read (a missing or
-  unreadable root) is shown by its key.
-- A top-level key is six lowercase hex digits that start with a digit and
+  and every reference in `depends_on`. The **handle** is what people and
+  agents read and write: the project's prefix followed by the issue's
+  number (`B494`). Billet shows handles everywhere except inside paths; an
+  issue whose number cannot be read (a missing or unreadable file) is shown
+  by its key.
+- Billet has no subtasks. Every issue is top-level and numbered. Large work
+  stays in one issue, and its steps go in the issue's documents. Work that
+  must happen first, and that already exists or is outside the issue's
+  scope, is a separate issue and a blocker (`dep add`).
+- A key is six lowercase hex digits that start with a digit and
   contain at least one letter (`5a3f35`). Generate it from a hash of a
   random local installation identifier and fresh system randomness, and
   retry values of any other shape. The installation identifier stays out
   of the project; do not use the IP, MAC, or hostname. Check both
   directories under the lock and retry on a local collision.
-- `add` gives a top-level issue the largest number in the registry, open
+- `add` gives an issue the largest number in the registry, open
   and closed, plus one, under the lock; numbers are never reused. The
   `number:` line of a file Billet cannot read still counts, so repairing that
   file never creates a duplicate. Copies edited independently may assign
   the same number; identity stays intact because keys differ. A handle
-  that matches two issues is refused and names every match; `list`,
-  `ready`, and `tree` warn once per duplicate; `check` reports it. A person
-  fixes it with `blt update ID --number N` (an unused number, on a
-  top-level issue, recorded in the history); agents do not renumber.
+  that matches two issues is refused and names every match; `list` and
+  `ready` warn once per duplicate; `check` reports it. A person fixes it
+  with `blt update ID --number N` (an unused number, recorded in the
+  history); agents do not renumber.
 - The prefix is the project setting `prefix` in `.blt/config.json`
   (`{"prefix": "B"}`), written by `blt init [--prefix P]` with default `B`:
   1 to 8 uppercase ASCII letters, optionally followed by `-` (`B`, `AN`,
   `AN-`). Handles are derived, so changing the prefix changes every handle
   at once. A missing or invalid configuration stops every command except
   `check`, which reports it, and `init`, which writes a missing one.
-- Commands take an issue as a handle (case-insensitive: `B494`, `b494.2`),
+- Commands take an issue as a handle (case-insensitive: `B494`, `b494`),
   a bare number (`494`), or a key (`5a3f35`, for tools that read paths and
   for references whose issue no longer exists). A handle always starts with
   a letter, a number has none, and a key starts with a digit and has one,
   so no input is ambiguous between the forms.
-- Subtasks use dotted keys (`5a3f35.1`, `5a3f35.1.1`) and store no number.
-  Allocate the next
-  number after the largest direct child under the lock, including closed
-  children. A closed child does not free its number.
 - Writes use a local lock and atomic file replacement. Processes using the
   same `.blt/` cannot both claim the same issue. Independently edited copies
   may conflict after synchronization; we accept that rather than partition
@@ -173,13 +172,6 @@ contract and acceptance checks for v1.
   directly as `open` and records the same `approved` history entry as
   `approve`. Agents create issues without `--approved`; approving is a
   human action.
-- A subtask only divides its parent's contract, so its approval follows
-  the parent; approving stays a human act on the parent, and `blt` applies
-  it to the parts. `add --parent ID` under an approved parent (`open`,
-  `claimed`, or `review`) creates the subtask as `open` with the history
-  entry `approved via <parent>`. Under a `proposed` or `closed` parent the
-  subtask starts `proposed`. New scope is never a subtask: it is a separate
-  proposal created without `--parent`.
 - `proposed` is where an issue is defined. Discussion and analysis happen
   while the issue is `proposed`; their outcome is folded into the
   description, which states the current contract (problem, decisions,
@@ -192,85 +184,58 @@ contract and acceptance checks for v1.
   without a priority. `add` without `-p` sets 2. People set the intended
   priority with `update ID -p N`, typically when approving. `update -p`
   works in every status and adds no history entry.
-- `approve ID` moves a `proposed` issue to `open` and records a history
-  entry. It also approves every `proposed` descendant, each with the entry
-  `approved via <ID>`, and prints one `approved` line per issue, the issue
-  first and its descendants in tree order. `revise ID --reason TEXT`
-  returns an `open` issue to `proposed` when its approved contract has to
-  be reworked before anyone starts on it. It also returns every `open`
-  descendant to `proposed`, each with the entry `revised via <ID>:` and the
-  reason, and prints one line per issue in the same order. If any
-  descendant is `claimed` or `review`, `revise` refuses, names those
-  descendants with their status, and changes nothing. Its hint names only
-  commands that work for the listed statuses: a `claimed` descendant is
-  unclaimed or closed first, and one in `review` is closed, or returned
-  with `rework` and then unclaimed. Descendants in other statuses are left
-  unchanged. Both commands refuse and change nothing while a descendant
-  file is unusable, naming it as `unresolved subtask <path> (unusable)`
-  with the `blt check` hint. They write the descendants before the issue
-  itself, so after an interruption the same command completes the rest.
-  Both are workflow rules for humans, not an access-control boundary. A
-  `proposed` parent does not hide its subtree.
+- `approve ID` moves a `proposed` issue to `open`, records a history
+  entry, and prints `approved ID`. `revise ID --reason TEXT` returns an
+  `open` issue to `proposed` when its approved contract has to be reworked
+  before anyone starts on it, and prints `returned ID to proposed`. Both
+  change only the named issue. Both are workflow rules for humans, not an
+  access-control boundary.
 - `ready` shows only `open` issues that are not deferred and whose blockers
   are all closed. A missing blocker is not a closed blocker. `depends_on`
   records blockers on the waiting issue; `dep add` rejects cycles. A
   closed blocker stays in `depends_on`: it no longer blocks, and blocks
   again if it is reopened. `dep rm` removes a link that was added by
-  mistake. A parent is not ready while any of its descendants is active
-  (`proposed`, `open`, `claimed`, or `review`); this is derived from the
-  tree and adds nothing to `depends_on`. Subtasks are the parts of the
-  parent's scope, and the parent returns to `ready` for the final check
-  once they are closed. Deferring a parent hides the entire subtree
-  without editing the children; their own blockers and deferrals still apply.
-- An issue whose blocker or ancestor is missing or unreadable is not ready.
-  The same holds for an issue with an unusable descendant: a file whose
-  `parent` field places it under the issue or, when the file cannot be
-  parsed, whose dotted ID in the file name does. `ready` skips such an
-  issue, still lists every other eligible issue, prints one
+  mistake. Deferring an issue hides only that issue.
+- An issue whose blocker is missing or unreadable is not ready. `ready`
+  skips such an issue, still lists every other eligible issue, prints one
   warning per skipped issue to stderr naming the unresolved reference and
   pointing to `blt check`, and exits 0. JSON on stdout keeps its normal
   shape. `claim` of such an issue fails as before, naming the unusable
   file; `--force` does not bypass it.
 - Every refusal and every skip names its cause, so it never has to be
-  guessed: blocker IDs and active subtask IDs as separate lists, and the
-  path of an unusable file.
+  guessed: the blocker IDs, and the path of an unusable file.
 - `show ID` states readiness without claiming, on a `Ready:` line just
   before the `Documents:` line: `Ready: yes`, or `Ready: no — ` followed by
   every reason, in this order and joined by `; `: `status S` when the
-  issue is not `open`, `deferred until DATE` (with `by ancestor ID` when
-  inherited), `unresolved REF` for a missing or unusable blocker, ancestor,
-  or descendant (followed once by a pointer to `blt check`), where REF
-  names the role and the cause: `blocker ID (missing)`, `ancestor ID
-  (missing)`, `blocker ID (unusable PATH)`, `ancestor ID (unusable PATH)`,
-  or `subtask PATH (unusable)`, with PATH relative to the project root;
-  JSON `unresolved` carries the same REF strings,
-  `blocked by IDS`, and `waiting for subtasks IDS`. `ready`, `claim`, and
-  `show` derive this from one rule, and `claim` refuses with the same
-  reasons. JSON `show` adds `readiness`: `{ready, deferred_until,
-  deferred_by, unresolved, blockers, subtasks}` with `null` or `[]` where a
-  reason is absent.
-- `list` and `tree` never fail as a whole because of one bad issue file
-  (unreadable, conflicted, duplicated, or in the wrong directory). They
-  list every readable issue, print one warning per skipped file to stderr
-  pointing to `blt check`, and exit 0 with JSON on stdout in its normal
-  shape. `tree` of an ID whose own file is unusable fails, and `show` of
-  such an ID fails as before. An issue with inconsistent fields (see
-  Registry Check) is readable: `list`, `tree`, and `show` include it, and
-  `list` and `tree` warn about it; `ready` skips it and `claim` refuses it.
+  issue is not `open`, `deferred until DATE`, `unresolved REF` for a
+  missing or unusable blocker (followed once by a pointer to `blt check`),
+  where REF names the cause: `blocker ID (missing)` or `blocker ID
+  (unusable PATH)`, with PATH relative to the project root; JSON
+  `unresolved` carries the same REF strings, and `blocked by IDS`. `ready`,
+  `claim`, and `show` derive this from one rule, and `claim` refuses with
+  the same reasons. JSON `show` adds `readiness`: `{ready, deferred_until,
+  unresolved, blockers}` with `null` or `[]` where a reason is absent.
+- `list` never fails as a whole because of one bad issue file
+  (unreadable, conflicted, duplicated, or in the wrong directory). It
+  lists every readable issue, prints one warning per skipped file to stderr
+  pointing to `blt check`, and exits 0 with JSON on stdout in its normal
+  shape. `show` of an ID whose own file is unusable fails. An issue with
+  inconsistent fields (see Registry Check) is readable: `list` and `show`
+  include it, and `list` warns about it; `ready` skips it and `claim`
+  refuses it.
 - `claim ID` rechecks eligibility under the lock before switching to
   `claimed`. It refuses `proposed` issues, also with `--force`.
   `--by` is an optional label, not identity or authentication.
   Do not infer a label from the account or machine. `ready` and `show` never
   reserve work. Agents read the issue and start work only after `claim`
   succeeds. There is no separate read receipt.
-- `claim ID --force` bypasses only existing unfinished blockers and active
-  descendants (any active status: `proposed`, `open`, `claimed`, or
-  `review`), not the issue's own
-  `proposed` status, deferral, malformed or missing dependencies, or a
-  claim held by someone else. It
-  does not change dependencies or make the issue appear in `ready`. It
-  records one short history entry with the time, supplied assignee (if any),
-  and bypassed blocker and subtask IDs. No `--reason` is required. Agents use `--force`
+- `claim ID --force` bypasses only existing unfinished blockers (any
+  active status: `proposed`, `open`, `claimed`, or `review`), not the
+  issue's own `proposed` status, deferral, malformed or missing
+  dependencies, or a claim held by someone else. It does not change
+  dependencies or make the issue appear in `ready`. It records one short
+  history entry with the time, supplied assignee (if any), and bypassed
+  blocker IDs. No `--reason` is required. Agents use `--force`
   only at a person's explicit instruction for that issue.
 - `unclaim` releases a `claimed` issue back to `open`. `review` submits
   the work for verification, preserves the assignment, and does not unblock
@@ -336,11 +301,10 @@ contract and acceptance checks for v1.
 
 - Long material that belongs to one issue — analyses, review or audit
   reports, measurements, instructions for an implementer — lives in
-  `.blt/docs/KEY/`, where `KEY` is the issue's key (dotted subtask keys
-  included), so renumbering never moves documents. Any files and
-  subdirectories may be stored there; Markdown is
-  the convention. The description references the documents that matter;
-  it stays the contract.
+  `.blt/docs/KEY/`, where `KEY` is the issue's key, so renumbering never
+  moves documents. Any files and subdirectories may be stored there;
+  Markdown is the convention. The description references the documents
+  that matter; it stays the contract.
 - `blt` has no command that creates, edits, or removes documents; people
   and agents write the files directly. `init` does not create `docs/`, and
   a missing `docs/` is not a problem.
@@ -363,8 +327,8 @@ contract and acceptance checks for v1.
 
 ### Agent Context And Project Memory
 
-- `start` gives short workflow instructions. `ready`, `list`, and `tree`
-  show compact views, including in JSON. `show ID` opens one full issue,
+- `start` gives short workflow instructions. `ready` and `list` show
+  compact views, including in JSON. `show ID` opens one full issue,
   regardless of whether it is in `open/` or `closed/`. Keep results,
   decisions, and references to evidence, not session transcripts or logs.
 - `.blt/memory.md` is a human-readable store of current facts, not a cache
@@ -416,16 +380,15 @@ contract and acceptance checks for v1.
     `blt update ID --body -` as decisions change instead of appending, and
     write long analyses and reports directly in the `Documents:` directory
     from `blt show ID`, not in other directories;
-  - a part of an issue's work becomes a subtask (`blt add TITLE --parent ID
-    --body TEXT`), which divides the issue's scope and inherits its
-    approval, so new scope is a separate proposal created without
-    `--parent`; separate work that must happen first becomes a blocker
-    (`blt dep add`); a parent is ready only after its subtasks close; `blt dep add ID BLOCKER`
-    means ID waits for BLOCKER, and a closed blocker stops blocking without
-    removing the link; when the agent's issue needs other work first, it
-    adds that work as a subtask or as a blocker, leaves a `blt note`, and
-    runs `blt unclaim ID`; it removes a dependency with `blt dep rm` only to
-    undo its own mistake, with a `blt note`;
+  - large work stays in one issue, and its steps go in the issue's
+    documents, not in new issues; work that must happen first, and that
+    already exists or is outside the issue's scope, is a separate issue and
+    a blocker: if that work has no issue yet, the agent creates one with
+    `blt add TITLE --body TEXT`, then runs `blt dep add ID BLOCKER` (ID
+    waits for BLOCKER), leaves a `blt note` on its issue, and runs
+    `blt unclaim ID`; a closed blocker stops blocking without removing the
+    link; the agent removes a dependency with `blt dep rm` only to undo its
+    own mistake, with a `blt note`;
   - when stopping before the work is done, leave a `blt note` and run
     `blt unclaim ID` if the agent will not continue;
   - read project facts with `blt recall [TOPIC]`, record durable project
@@ -439,7 +402,7 @@ contract and acceptance checks for v1.
 - `blt check [--json]` reports every integrity problem in one run instead
   of stopping at the first: unreadable issue files, a file name that does
   not match the ID, a status that does not belong in its directory,
-  duplicate IDs, merge conflict markers, missing blockers or ancestors,
+  duplicate IDs, merge conflict markers, missing blockers,
   dependency cycles, inconsistent fields (for example a `proposed` or
   `open` issue with `claim_id` or `assignee`, a `claimed` issue without
   `claim_id`, or `closed_at`, `release`, or a closing summary on an active
@@ -491,7 +454,7 @@ contract and acceptance checks for v1.
   command returns `isError: true` with the CLI's error message; JSON-RPC
   errors are reserved for protocol faults (malformed message, unknown
   method or tool).
-- Read tools (`ready`, `show`, `list`, `tree`, `check`, `recall`, `start`)
+- Read tools (`ready`, `show`, `list`, `check`, `recall`, `start`)
   carry `readOnlyHint: true`. The description of every tool for a person's
   decision (`approve`, `revise`, `rework`, `close`, `reopen`, `release`,
   `init`) starts with "A person's decision:". Billet enforces no permissions;
@@ -517,15 +480,18 @@ contract and acceptance checks for v1.
   verbatim in `## History` and remove the top section on `reopen`. That way
   the active issue does not present an old outcome as its current summary.
 - **On-disk format.** Fixed, one-line YAML fields: `id` (the key), `number`
-  (a positive integer on a top-level issue, `null` on a subtask),
-  `title`, `status`,
-  `priority`, `parent`, `depends_on`, `assignee`, `defer_until`, `created_at`,
-  `updated_at`, `closed_at`, and `release`. Add a nullable `claim_id` to
-  distinguish independent claims, even with identical or absent assignee
-  labels. Billet always writes the fields in this order and reads them in any
-  order, so a hand edit or a resolved merge conflict that reorders lines
-  stays valid, and the next write restores the order. Use `null` for unset
-  scalar fields and `[]` for no dependencies.
+  (always a positive integer), `title`, `status`, `priority`, `depends_on`,
+  `assignee`, `defer_until`, `created_at`, `updated_at`, `closed_at`, and
+  `release`. Add a nullable `claim_id` to distinguish independent claims,
+  even with identical or absent assignee labels. Billet always writes the
+  fields in this order and reads them in any order, so a hand edit or a
+  resolved merge conflict that reorders lines stays valid, and the next
+  write restores the order. Use `null` for unset scalar fields and `[]` for
+  no dependencies. Any other key is invalid, `parent` included (with any
+  value, `null` too), and so is a dotted key such as `5a3f35.1` in `id` or
+  in the file name; `check` reports such a file as unreadable. There is no
+  read tolerance, fallback, migration command, or conversion hint for these
+  older files.
   `priority` is never `null`: it is always an integer from 0 to 4, and any
   other value, `null` included, makes the file invalid like any other invalid
   field. `check` names the field and hints to set it to 0–4. `release` is
@@ -540,22 +506,19 @@ contract and acceptance checks for v1.
   (0 highest; new issues default to 2), then creation date, then ID. `list`
   without a filter shows all active statuses. Issue references follow
   Files, IDs, And Concurrent Work.
-- **Read JSON.** `id` is always the handle and `key` the key; `parent`,
-  `depends_on`, and readiness lists hold handles. `ready` and `list` return
-  arrays of `{id,key,title,status,priority,assignee,readiness}`. `readiness`
-  has the same `{ready,deferred_until,deferred_by,unresolved,blockers,subtasks}`
-  shape as `show`. `tree` returns a
-  recursive `{id,key,title,status,children}` object. `show` returns the
-  issue's metadata (excluding internal `claim_id`)
-  and `body`, `history`, `notes`, and `closing_summary` as separate Markdown
-  values (`closing_summary` is `null` when absent), plus `readiness` (see
-  Issue Workflow) and `docs_dir` and `docs` (see Issue Documents). `start`
-  returns
-  `{workflow}`; `recall` returns an array of topic names or `{topic,value}`
-  for one topic. Successful output goes to stdout; errors go to stderr
-  with a nonzero exit code and no partial JSON.
+- **Read JSON.** `id` is always the handle and `key` the key; `depends_on`
+  and readiness lists hold handles. `ready` and `list` return arrays of
+  `{id,key,title,status,priority,assignee,readiness}`. `readiness` has the
+  same `{ready,deferred_until,unresolved,blockers}` shape as `show`. `show`
+  returns the issue's metadata (excluding internal `claim_id`) and `body`,
+  `history`, `notes`, and `closing_summary` as separate Markdown values
+  (`closing_summary` is `null` when absent), plus `readiness` (see Issue
+  Workflow) and `docs_dir` and `docs` (see Issue Documents). `start`
+  returns `{workflow}`; `recall` returns an array of topic names or
+  `{topic,value}` for one topic. Successful output goes to stdout; errors
+  go to stderr with a nonzero exit code and no partial JSON.
 - **Read-only access.** Read commands (`start`, `ready`, `show`, `list`,
-  `tree`, `recall`, `check`) work in a checkout without write access to
+  `recall`, `check`) work in a checkout without write access to
   `.blt/`; they do not need to create or write `.blt/.lock`. Where they
   can write, the non-`check` read commands may finish an interrupted move as
   before; where they cannot, a pending move is reported as an error.
@@ -604,7 +567,7 @@ contract and acceptance checks for v1.
   title, a line saying when `blt list` generated it and that issues are
   edited with `blt`, a contents list of `ID [status] title`, and then each
   issue as `## ID. Title` with a line of its status, priority, assignee,
-  parent, dependencies, deferral, and release, followed by its description
+  dependencies, deferral, and release, followed by its description
   with Markdown headings outside code fences lowered by one level. History,
   notes, and closing summaries are left out. Standard output is only
   `wrote N issues to FILE`, so running it costs an agent one line. The file
@@ -635,10 +598,10 @@ contract and acceptance checks for v1.
 ## Acceptance Checks
 
 - A new registry numbers issues from `B1` (or the configured prefix);
-  subtasks show their root's number; closed issues keep their numbers; a
-  changed prefix changes every handle; no output outside paths contains a
-  key of an issue whose number is readable; a duplicated number is warned,
-  refused when used, reported by `check`, and fixed with `update --number`.
+  closed issues keep their numbers; a changed prefix changes every handle;
+  no output outside paths contains a key of an issue whose number is
+  readable; a duplicated number is warned, refused when used, reported by
+  `check`, and fixed with `update --number`.
 - Initialize and use a registry without Git. Discover it from a subdirectory
   without silently picking a different checkout.
 - From a linked worktree and its subdirectories, verify that CLI and MCP read
@@ -670,24 +633,13 @@ contract and acceptance checks for v1.
   `revise` returns it to `proposed`; `add --approved` starts at `open`
   with the same `approved` history entry as `approve`;
   `rework` returns `review` to `claimed`; a rejected proposal closes.
-- `add --parent` under a parent in every status: the subtask starts `open`
-  with `approved via <parent>` under `open`, `claimed`, and `review`, and
-  `proposed` without history under `proposed` and `closed`;
-  `--approved` always starts it `open` with `approved`. On a subtree with
-  descendants in every status across two levels, `approve` opens exactly
-  the `proposed` descendants and `revise` returns exactly the `open` ones,
-  each with its history entry and output line in tree order, and leaves
-  the others unchanged; `revise` with a `claimed` and a `review`
-  descendant on different levels, and both commands with an unusable
-  descendant file, refuse with the exact message and leave the registry
-  byte-for-byte.
 - Run `init` against existing `.claude/settings.json` and
   `.codex/hooks.json` with custom key order and formatting, and verify that
   every byte outside the inserted hook group is unchanged.
-- Seed a missing blocker and a missing parent: `ready` lists the other
-  eligible issues, warns on stderr, and exits 0; `claim` of the affected
-  issue fails. Add a file with merge conflict markers: `ready`, `list`, and
-  `tree` still list every other issue, warn, and exit 0.
+- Seed a missing blocker: `ready` lists the other eligible issues, warns on
+  stderr, and exits 0; `claim` of the affected issue fails. Add a file with
+  merge conflict markers: `ready` and `list` still list every other issue,
+  warn, and exit 0.
 - Run `init` on an `AGENTS.md` with the line, with the line twice, without
   it, and with near misses (indented, edited, inside a list item), in LF and
   CRLF: files with the line stay byte-for-byte and `check` is clean; the
@@ -697,7 +649,7 @@ contract and acceptance checks for v1.
 - `add` without `-p` stores priority 2. An issue file with
   `priority: null` or a value outside 0–4 is reported by `check` as
   invalid with a hint naming the field, is skipped with a warning by
-  `ready`, `list`, and `tree`, and is refused by `show` and every write.
+  `ready` and `list`, and is refused by `show` and every write.
 - `release 1.0` stamps every closed issue with `release: null` and prints
   their IDs; a second `release 1.0` stamps nothing. After closing one more
   issue, `release 1.1` stamps only it. `update ID --release 1.0` moves it
@@ -705,19 +657,19 @@ contract and acceptance checks for v1.
   `reopen` clears `release` with the former value in history. `list
   --release 1.0` lists exactly the stamped issues. `check` reports
   `release` on an active issue and a file without the `release` key.
-- A parent with an active subtask is absent from `ready` and refused by
-  `claim`; `claim --force` takes it and names the bypassed subtasks in
-  history. Once every subtask is closed, the parent is ready. A closed
-  blocker keeps its `depends_on` link; reopening it blocks the dependent
-  again. The refusal, the forced-claim history entry, and `show` list
-  blockers and subtasks separately.
-- A parent whose subtask file is unusable (an invalid field, and
-  separately a file that cannot be parsed) is skipped by `ready` with a
-  warning naming the file, refused by `claim` also with `--force`, and
-  shown by `show` as `Ready: no — unresolved …`.
+- An issue with an active blocker is absent from `ready` and refused by
+  `claim`; `claim --force` takes it and names the bypassed blockers in
+  history. A closed blocker keeps its `depends_on` link; reopening it
+  blocks the dependent again.
+- An issue whose blocker file is unusable is skipped by `ready` with a
+  warning, refused by `claim` also with `--force`, and shown by `show` as
+  `Ready: no — unresolved …`.
 - `show` gives `Ready: yes` for a ready issue and, for one issue that is
-  deferred, blocked, and waiting for a subtask at once, `Ready: no` with all
-  three reasons in the agreed order; JSON `readiness` carries the same.
+  deferred and blocked at once, `Ready: no` with both reasons in the agreed
+  order; JSON `readiness` carries the same.
+- An issue file with a `parent` line (`null` or a key), with `number:
+  null`, or with a dotted key is reported by `check` as unreadable and
+  skipped with a warning by `ready` and `list`; `blt` does not read it.
 - `show` of an issue without documents prints `Documents: .blt/docs/KEY/
   (none)` and JSON `docs: []` with `docs_dir`. Put files, including one in
   a subdirectory, in `.blt/docs/KEY/`: `show` lists their paths in text and

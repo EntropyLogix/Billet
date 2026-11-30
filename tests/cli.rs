@@ -107,22 +107,17 @@ fn add(dir: &Path, title: &str) -> String {
 }
 
 fn number_of(key: &str) -> u64 {
-    u64::from_str_radix(key.split('.').next().unwrap(), 16).unwrap()
+    u64::from_str_radix(key, 16).unwrap()
 }
 
 fn h(key: &str) -> String {
-    let root = key.split('.').next().unwrap();
-    format!("B{}{}", number_of(root), &key[root.len()..])
+    format!("B{}", number_of(key))
 }
 
 fn fm(id: &str, status: &str, extra: &str) -> String {
-    let number = if id.contains('.') {
-        "null".to_string()
-    } else {
-        number_of(id).to_string()
-    };
+    let number = number_of(id);
     format!(
-        "---\nid: \"{id}\"\nnumber: {number}\ntitle: \"T {id}\"\nstatus: {status}\npriority: 2\nparent: null\n\
+        "---\nid: \"{id}\"\nnumber: {number}\ntitle: \"T {id}\"\nstatus: {status}\npriority: 2\n\
          depends_on: []\nassignee: null\ndefer_until: null\ncreated_at: null\nupdated_at: null\n\
          closed_at: null\nrelease: null\nclaim_id: null\n{extra}---\n\n## History\n\n## Notes\n\n"
     )
@@ -132,13 +127,11 @@ fn render_key(d: &Path, token: &str) -> String {
     if !billet::issue::valid_key(token) {
         return token.to_string();
     }
-    let root = token.split('.').next().unwrap();
     for place in ["open", "closed"] {
-        if let Ok(text) = fs::read_to_string(d.join(format!(".blt/{place}/{root}.md")))
+        if let Ok(text) = fs::read_to_string(d.join(format!(".blt/{place}/{token}.md")))
             && let Ok(issue) = billet::issue::decode(&text)
-            && let Some(number) = issue.number
         {
-            return format!("B{number}{}", &token[root.len()..]);
+            return format!("B{}", issue.number);
         }
     }
     token.to_string()
@@ -1542,262 +1535,6 @@ fn same_name_copies_get_distinct_claim_ids() {
 }
 
 #[test]
-fn child_numbering_and_tree() {
-    let d = dir("children");
-    ok(&d, &["init"]);
-    let p = add(&d, "parent");
-    let c1 = ok(&d, &["add", "c1", "--parent", &p, "--approved"])
-        .trim()
-        .to_string();
-    let c2 = ok(&d, &["add", "c2", "--parent", &p, "--approved"])
-        .trim()
-        .to_string();
-    assert_eq!(c1, format!("{p}.1"));
-    assert_eq!(c2, format!("{p}.2"));
-    ok(&d, &["close", &c1, "--reason", "done"]);
-    let c3 = ok(&d, &["add", "c3", "--parent", &p, "--approved"])
-        .trim()
-        .to_string();
-    assert_eq!(c3, format!("{p}.3"), "closed child slot must not be reused");
-    let g = ok(&d, &["add", "gc", "--parent", &c2, "--approved"])
-        .trim()
-        .to_string();
-    assert_eq!(g, format!("{c2}.1"));
-    let t = ok(&d, &["tree", &p]);
-    assert!(t.contains(&format!("{p} open P2 parent")));
-    assert!(t.contains(&format!("  {c1} closed P2 c1")));
-    assert!(t.contains(&format!("    {g} open P2 gc")));
-    let j = ok(&d, &["tree", &p, "--json"]);
-    assert!(j.contains("\"children\":[") && j.contains(&format!("\"id\":\"{g}\"")));
-    let e = bad(&d, &["add", "orphan", "--parent", "1e0000"]);
-    assert!(e.contains("not found"), "{e}");
-}
-
-fn issue_in(d: &Path, parent: Option<&str>, status: &str) -> String {
-    let mut args = vec!["add", status];
-    if let Some(parent) = parent {
-        args.extend(["--parent", parent]);
-    }
-    if status != "proposed" {
-        args.push("--approved");
-    }
-    let id = ok(d, &args).trim().to_string();
-    if status == "proposed" && show_value(d, &id)["status"] == "open" {
-        ok(d, &["revise", &id, "--reason", "rework"]);
-    }
-    if matches!(status, "claimed" | "review") {
-        ok(d, &["claim", &id, "--by", "bot"]);
-    }
-    if status == "review" {
-        ok(d, &["review", &id]);
-    }
-    if status == "closed" {
-        ok(d, &["close", &id, "--reason", "done"]);
-    }
-    id
-}
-
-fn in_tree_order(mut ids: Vec<String>) -> Vec<String> {
-    ids.sort_by_key(|id| {
-        id.split('.')
-            .skip(1)
-            .map(|n| n.parse::<u64>().unwrap())
-            .collect::<Vec<_>>()
-    });
-    ids
-}
-
-fn cascade_case(
-    d: &Path,
-    argv: &[&str],
-    descendants: &[String],
-    from: &str,
-    to: &str,
-    entry: &str,
-    stdout: &str,
-) {
-    let before: Vec<Value> = descendants.iter().map(|id| show_value(d, id)).collect();
-    let changed = in_tree_order(
-        descendants
-            .iter()
-            .zip(&before)
-            .filter(|(_, v)| v["status"] == from)
-            .map(|(id, _)| id.clone())
-            .collect(),
-    );
-    let mut expected = format!("{stdout}\n");
-    for id in &changed {
-        expected.push_str(&stdout.replacen(argv[1], id, 1));
-        expected.push('\n');
-    }
-    assert_eq!(ok(d, argv), expected, "{argv:?}");
-    for (id, old) in descendants.iter().zip(before) {
-        let mut want = old.clone();
-        if changed.contains(id) {
-            want["status"] = json!(to);
-            let history = old["history"].as_str().unwrap();
-            let sep = if history.is_empty() { "" } else { "\n" };
-            want["history"] = json!(format!("{history}{sep}- <stamp> {entry}"));
-        }
-        let mut got = show_value(d, id);
-        let stamped = without_stamps(got["history"].as_str().unwrap());
-        got["history"] = json!(stamped);
-        want["history"] = json!(without_stamps(want["history"].as_str().unwrap()));
-        for v in [&mut got, &mut want] {
-            v["updated_at"] = Value::Null;
-            v["readiness"] = Value::Null;
-        }
-        assert_eq!(got, want, "{argv:?} {id}");
-    }
-}
-
-#[test]
-fn subtasks_inherit_their_parents_approval() {
-    let d = dir("inherit");
-    ok(&d, &["init", "--no-hooks"]);
-    for status in every_status() {
-        let name = status.as_str();
-        let parent = issue_in(&d, None, name);
-        let approved = matches!(name, "open" | "claimed" | "review");
-        for (explicit, want_status, want_history) in [
-            (
-                false,
-                if approved { "open" } else { "proposed" },
-                if approved {
-                    format!("- <stamp> approved via {parent}")
-                } else {
-                    String::new()
-                },
-            ),
-            (true, "open", "- <stamp> approved".to_string()),
-        ] {
-            let sub = child(&d, &parent, "part", explicit);
-            let v = show_value(&d, &sub);
-            assert_eq!(
-                v["status"], want_status,
-                "{name} parent, --approved {explicit}"
-            );
-            assert_eq!(
-                without_stamps(v["history"].as_str().unwrap()),
-                want_history,
-                "{name} parent, --approved {explicit}"
-            );
-        }
-    }
-
-    let p = issue_in(&d, None, "proposed");
-    let mut subtree: Vec<String> = Vec::new();
-    for (parent, status) in [
-        (None, "proposed"),
-        (Some(0), "proposed"),
-        (Some(0), "closed"),
-        (None, "open"),
-        (Some(3), "proposed"),
-        (Some(3), "open"),
-        (Some(3), "claimed"),
-        (None, "review"),
-        (None, "closed"),
-    ] {
-        let under = parent.map_or(p.clone(), |i: usize| subtree[i].clone());
-        subtree.push(issue_in(&d, Some(&under), status));
-    }
-    cascade_case(
-        &d,
-        &["approve", &p],
-        &subtree,
-        "proposed",
-        "open",
-        &format!("approved via {p}"),
-        &format!("approved {p}"),
-    );
-    assert_eq!(show_value(&d, &p)["status"], "open");
-
-    let registry = tree_bytes(&d.join(".blt"));
-    let e = bad(&d, &["revise", &p, "--reason", "changed scope"]);
-    assert_eq!(
-        e,
-        format!(
-            "blt: issue {p} has subtasks in progress: {} (claimed), {} (review); first unclaim or close the claimed ones; close the ones in review, or rework and then unclaim them\n",
-            subtree[6], subtree[7]
-        )
-    );
-    assert_eq!(
-        tree_bytes(&d.join(".blt")),
-        registry,
-        "a refused revise changes nothing"
-    );
-    ok(&d, &["unclaim", &subtree[6]]);
-    let e = bad(&d, &["revise", &p, "--reason", "changed scope"]);
-    assert_eq!(
-        e,
-        format!(
-            "blt: issue {p} has subtasks in progress: {} (review); first close the ones in review, or rework and then unclaim them\n",
-            subtree[7]
-        )
-    );
-    ok(&d, &["rework", &subtree[7], "--reason", "scope changes"]);
-    let e = bad(&d, &["revise", &p, "--reason", "changed scope"]);
-    assert_eq!(
-        e,
-        format!(
-            "blt: issue {p} has subtasks in progress: {} (claimed); first unclaim or close the claimed ones\n",
-            subtree[7]
-        )
-    );
-    ok(&d, &["unclaim", &subtree[7]]);
-    cascade_case(
-        &d,
-        &["revise", &p, "--reason", "changed scope"],
-        &subtree,
-        "open",
-        "proposed",
-        &format!("revised via {p}: changed scope"),
-        &format!("returned {p} to proposed"),
-    );
-    assert_eq!(show_value(&d, &p)["status"], "proposed");
-
-    let wide = issue_in(&d, None, "proposed");
-    for n in 1..=11 {
-        child(&d, &wide, &format!("part {n}"), false);
-    }
-    let lines = |verb: &str, tail: &str| -> String {
-        std::iter::once(wide.clone())
-            .chain((1..=11).map(|n| format!("{wide}.{n}")))
-            .map(|id| format!("{verb} {id}{tail}\n"))
-            .collect()
-    };
-    assert_eq!(
-        ok(&d, &["approve", &wide]),
-        lines("approved", ""),
-        "subtasks in tree order, not text order"
-    );
-    assert_eq!(
-        ok(&d, &["revise", &wide, "--reason", "r"]),
-        lines("returned", " to proposed"),
-        "subtasks in tree order, not text order"
-    );
-
-    for (status, argv) in [("proposed", "approve"), ("open", "revise")] {
-        let q = issue_in(&d, None, status);
-        let file = format!(".blt/open/{}.9.md", key_of(&d, &q));
-        fs::write(d.join(&file), "garbage\n").unwrap();
-        let registry = tree_bytes(&d.join(".blt"));
-        let e = bad(
-            &d,
-            &[argv, &q, "--reason", "r"][..if argv == "approve" { 2 } else { 4 }],
-        );
-        assert_eq!(
-            e,
-            format!(
-                "blt: issue {q} cannot {argv}: unresolved subtask {file} (unusable) (run `blt check`)\n"
-            )
-        );
-        assert_eq!(tree_bytes(&d.join(".blt")), registry, "{argv}");
-        fs::remove_file(d.join(&file)).unwrap();
-    }
-}
-
-#[test]
 fn show_documents_directory_and_files() {
     let d = dir("showdocs");
     ok(&d, &["init", "--no-hooks"]);
@@ -2289,7 +2026,7 @@ fn list_sort_by_creation_date() {
     assert_eq!(jids, ["B104", "B100", "B101", "B102", "B103"]);
     assert_eq!(
         arr[0],
-        json!({"id":"B104","key":"00104a","title":"T B104","status":"closed","priority":2,"assignee":null,"readiness":{"ready":false,"deferred_until":null,"deferred_by":null,"unresolved":[],"blockers":[],"subtasks":[]}})
+        json!({"id":"B104","key":"00104a","title":"T B104","status":"closed","priority":2,"assignee":null,"readiness":{"ready":false,"deferred_until":null,"unresolved":[],"blockers":[]}})
     );
 
     let e = bad(&d, &["list", "--sort", "closing"]);
@@ -2418,7 +2155,6 @@ fn read_only_registry_reads_without_lock() {
         vec!["ready"],
         vec!["show", &id],
         vec!["list"],
-        vec!["tree", &id],
         vec!["recall"],
         vec!["check"],
     ] {
@@ -2584,10 +2320,7 @@ fn list_markdown_writes_a_snapshot_outside_the_registry() {
         .trim()
         .to_string();
     let third = add(&d, "Third task");
-    let second = ok(&d, &["add", "Second task", "--parent", &third])
-        .trim()
-        .to_string();
-    ok(&d, &["revise", &second, "--reason", "not yet"]);
+    let second = ok(&d, &["add", "Second task"]).trim().to_string();
     ok(&d, &["dep", "add", &third, &first]);
     ok(&d, &["claim", &first, "--by", "agent-1"]);
     ok(&d, &["review", &first, "--summary", "done"]);
@@ -2615,7 +2348,7 @@ fn list_markdown_writes_a_snapshot_outside_the_registry() {
     )), "{text}");
     assert!(
         text.contains(&format!(
-            "## {second}. Second task\n\nStatus: proposed · Priority: 2 · Parent: {third}\n"
+            "## {second}. Second task\n\nStatus: proposed · Priority: 2\n"
         )),
         "{text}"
     );
@@ -2852,10 +2585,7 @@ fn start_covers_workflow_rules_in_order() {
         "for people unless a person explicitly tells you otherwise",
         "blt add TITLE --body TEXT",
         "blt note ID TEXT",
-        "blt add TITLE --parent ID --body TEXT",
-        "divides the issue's scope and inherits its approval",
-        "new scope is a separate proposal without `--parent`",
-        "blt unclaim ID",
+        "- Large work stays in one issue",
         "blt recall [TOPIC]",
         "blt remember TOPIC TEXT",
         "your own memory",
@@ -2873,6 +2603,10 @@ fn start_covers_workflow_rules_in_order() {
             .unwrap_or_else(|| panic!("{token:?} missing at {at} in {workflow:?}"));
         at += i + token.len();
     }
+    assert_eq!(
+        passage(workflow, "- Large work stays in one issue", "\n"),
+        "- Large work stays in one issue: write its steps in the issue's documents, not in new issues. Work that must happen before your issue, and that already exists or is outside your issue's scope, is a separate issue and a blocker: if that work has no issue yet, create one with `blt add TITLE --body TEXT`; then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER; then leave a `blt note` on your issue and run `blt unclaim ID`. A closed blocker stops blocking without removing the link. Use `blt dep rm` only to undo your own mistake, with a note."
+    );
     for hay in [workflow, agents.as_str()] {
         for gone in [
             ["Entro", "pyJig"].concat(),
@@ -2881,10 +2615,27 @@ fn start_covers_workflow_rules_in_order() {
             ["J", "ig"].concat(),
             "not approval to implement a contract".to_string(),
             "Readiness is not approval".to_string(),
+            "subtask".to_string(),
+            "--parent".to_string(),
         ] {
             assert!(!hay.contains(&gone), "{gone} leaked into {hay}");
         }
+        for gone in ["split", "separate issues", "each need approval"] {
+            assert!(
+                !hay.to_lowercase().contains(gone),
+                "{gone} tells agents to divide one issue's work: {hay}"
+            );
+        }
     }
+}
+
+fn passage(text: &str, from: &str, to: &str) -> String {
+    let start = text
+        .find(from)
+        .unwrap_or_else(|| panic!("{from:?} missing in {text}"));
+    let rest = &text[start..];
+    let end = rest.find(to).unwrap_or(rest.len());
+    rest[..end].split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn file_key(d: &Path, id: &str) -> String {
@@ -3011,7 +2762,7 @@ fn mcp_tools_list_dispatcher_consistency() {
         })
         .collect();
     assert_eq!(names, expected);
-    let read = ["ready", "show", "list", "tree", "check", "recall", "start"];
+    let read = ["ready", "show", "list", "check", "recall", "start"];
     let decisions = [
         "approve", "revise", "rework", "close", "reopen", "release", "init",
     ];
@@ -3261,7 +3012,7 @@ fn issue_ids(root: &Path) -> Vec<String> {
         .filter_map(|(path, _)| {
             let name = Path::new(&path).file_name()?.to_str()?.to_string();
             let id = name.strip_suffix(".md")?;
-            id.starts_with("B-").then(|| id.to_string())
+            billet::issue::valid_key(id).then(|| id.to_string())
         })
         .collect();
     ids.sort();
@@ -3345,9 +3096,7 @@ fn mcp_cli_parity_all_tools() {
     ok(&base, &["init", "--no-hooks"]);
     let a = add(&base, "a");
     let b = add(&base, "b");
-    let c = ok(&base, &["add", "--approved", "--parent", &a, "c"])
-        .trim()
-        .to_string();
+    let c = add(&base, "c");
     let dangling = fm("3deadb", "open", "").replace("depends_on: []", "depends_on: [\"2dead1\"]");
     fs::write(base.join(".blt/open/3deadb.md"), dangling).unwrap();
     let via_mcp = d.join("mcp");
@@ -3364,7 +3113,6 @@ fn mcp_cli_parity_all_tools() {
         ),
         ("start", json!({}), vec!["--json", "start"]),
         ("show", json!({"id":a}), vec!["--json", "show", &a]),
-        ("tree", json!({"id":a}), vec!["--json", "tree", &a]),
         (
             "list",
             json!({"status":"all","sort":"newest"}),
@@ -3373,7 +3121,7 @@ fn mcp_cli_parity_all_tools() {
         ("ready", json!({}), vec!["--json", "ready"]),
         (
             "add",
-            json!({"title":"--force","approved":true,"priority":1,"body":"line1\nline2","parent":a,"dep":[b]}),
+            json!({"title":"--force","approved":true,"priority":1,"body":"line1\nline2","dep":[b]}),
             vec![
                 "add",
                 "--approved",
@@ -3381,8 +3129,6 @@ fn mcp_cli_parity_all_tools() {
                 "1",
                 "--body",
                 "line1\nline2",
-                "--parent",
-                &a,
                 "--dep",
                 &b,
                 "--",
@@ -3391,8 +3137,8 @@ fn mcp_cli_parity_all_tools() {
         ),
         (
             "add",
-            json!({"title":"--help","body":"-h","parent":a}),
-            vec!["add", "--body", "-h", "--parent", &a, "--", "--help"],
+            json!({"title":"--help","body":"-h"}),
+            vec!["add", "--body", "-h", "--", "--help"],
         ),
         (
             "add",
@@ -3722,7 +3468,6 @@ fn text_case_argv(s: &Seeded, command: &str, name: &str, value: &str) -> Option<
     let argv: Vec<&str> = match (command, name) {
         ("add", "title") => vec!["add", "--", value],
         ("add", "body") => vec!["add", "x", "--body", value],
-        ("add", "parent") => vec!["add", "x", "--parent", value],
         ("add", "dep") => vec!["add", "x", "--dep", value],
         ("update", "id") => vec!["update", "-p", "1", "--", value],
         ("update", "title") => vec!["update", &s.open, "--title", value],
@@ -3732,7 +3477,7 @@ fn text_case_argv(s: &Seeded, command: &str, name: &str, value: &str) -> Option<
         ("init", "prefix") => vec!["init", "--no-hooks", "--prefix", value],
         ("list", "release") => vec!["list", "--release", value],
         ("list", "markdown") => vec!["list", "--markdown", value],
-        ("show" | "tree", "id") => vec![command, "--", value],
+        ("show", "id") => vec![command, "--", value],
         ("approve", "id") => vec!["approve", "--", value],
         ("unclaim", "id") => vec!["unclaim", "--", value],
         ("claim", "id") => vec!["claim", "--", value],
@@ -3969,10 +3714,8 @@ fn every_text_argument_by_kind() {
     let contract: &[(&str, &str, TextKind)] = &[
         ("list", "release", TextKind::Release),
         ("show", "id", TextKind::Id),
-        ("tree", "id", TextKind::Id),
         ("add", "title", TextKind::Label),
         ("add", "body", TextKind::Body),
-        ("add", "parent", TextKind::Id),
         ("add", "dep", TextKind::Id),
         ("update", "id", TextKind::Id),
         ("update", "title", TextKind::Label),
@@ -4068,11 +3811,10 @@ fn lifecycle_seed(status: billet::issue::Status) -> billet::issue::Issue {
     let closed = status == Status::Closed;
     billet::issue::Issue {
         id: LIFECYCLE_ID.into(),
-        number: Some(number_of(LIFECYCLE_ID)),
+        number: number_of(LIFECYCLE_ID),
         title: "seeded".into(),
         status,
         priority: 1,
-        parent: None,
         depends_on: Vec::new(),
         assignee: (active_claim || closed).then(|| "bot".into()),
         defer_until: None,
@@ -4260,7 +4002,30 @@ fn check_lifecycle_action(root: &Path, index: usize, argv: &[&str]) {
     for from in every_status() {
         let d = root.join(format!("a{index}-{}", from.as_str()));
         copy_tree(&root.join("base"), &d);
-        let seed = lifecycle_seed(from);
+        let mut seed = lifecycle_seed(from);
+        let linked = matches!(argv[0], "approve" | "revise");
+        if linked {
+            for (id, status, blocks_target) in [
+                ("1a2001", Status::Proposed, true),
+                ("1a2002", Status::Open, true),
+                ("1a2003", Status::Proposed, false),
+                ("1a2004", Status::Open, false),
+            ] {
+                let mut neighbor = lifecycle_seed(status);
+                neighbor.id = id.into();
+                neighbor.number = number_of(id);
+                if blocks_target {
+                    seed.depends_on.push(id.into());
+                } else {
+                    neighbor.depends_on.push(LIFECYCLE_ID.into());
+                }
+                fs::write(
+                    d.join(format!(".blt/open/{id}.md")),
+                    billet::issue::encode(&neighbor).unwrap(),
+                )
+                .unwrap();
+            }
+        }
         let path = d.join(format!(".blt/{}/{LIFECYCLE_ID}.md", place_of(from)));
         fs::write(&path, billet::issue::encode(&seed).unwrap()).unwrap();
         let mut args = vec![argv[0], LIFECYCLE_ID];
@@ -4308,6 +4073,19 @@ fn check_lifecycle_action(root: &Path, index: usize, argv: &[&str]) {
                     ".blt/{}/{LIFECYCLE_ID}.md",
                     place_of(expected.status)
                 ));
+                if linked {
+                    let target = format!("{LIFECYCLE_ID}.md");
+                    let others = |tree: Vec<(String, Vec<u8>)>| -> Vec<(String, Vec<u8>)> {
+                        tree.into_iter()
+                            .filter(|(path, _)| !path.ends_with(&target))
+                            .collect()
+                    };
+                    assert_eq!(
+                        others(tree_bytes(&d.join(".blt"))),
+                        others(before.clone()),
+                        "{label} changed another issue"
+                    );
+                }
                 if place_of(expected.status) != place_of(from) {
                     assert!(!path.exists(), "{label} left the old file");
                 }
@@ -4589,27 +4367,12 @@ fn row(
     }
 }
 
-fn readiness_of(
-    deferred: Option<(&str, Option<&str>)>,
-    unresolved: &[String],
-    blockers: &[&str],
-    subtasks: &[&str],
-) -> Value {
+fn readiness_of(deferred: Option<&str>, unresolved: &[String], blockers: &[&str]) -> Value {
     json!({
-        "deferred_until": deferred.map(|(until, _)| until),
-        "deferred_by": deferred.and_then(|(_, by)| by),
+        "deferred_until": deferred,
         "unresolved": unresolved,
         "blockers": blockers,
-        "subtasks": subtasks,
     })
-}
-
-fn child(d: &Path, parent: &str, title: &str, approved: bool) -> String {
-    let mut args = vec!["add", title, "--parent", parent];
-    if approved {
-        args.push("--approved");
-    }
-    ok(d, &args).trim().to_string()
 }
 
 fn seed_file(d: &Path, id: &str, status: &str, edit: impl Fn(String) -> String) {
@@ -4623,7 +4386,7 @@ fn seed_file(d: &Path, id: &str, status: &str, edit: impl Fn(String) -> String) 
 }
 
 fn readiness_rows_status(d: &Path) -> Vec<Row> {
-    let none = || readiness_of(None, &[], &[], &[]);
+    let none = || readiness_of(None, &[], &[]);
     let ready = |name, id: String| row(name, &id, String::new(), none(), Some(String::new()));
     let status = |name, id: String, s: &str| row(name, &id, format!("status {s}"), none(), None);
     let mut rows = Vec::new();
@@ -4646,7 +4409,7 @@ fn readiness_rows_status(d: &Path) -> Vec<Row> {
 }
 
 fn readiness_rows_deferred(d: &Path) -> Vec<Row> {
-    let none = || readiness_of(None, &[], &[], &[]);
+    let none = || readiness_of(None, &[], &[]);
     let ready = |name, id: String| row(name, &id, String::new(), none(), Some(String::new()));
     let mut rows = Vec::new();
     let deferred = add(d, "deferred");
@@ -4655,40 +4418,29 @@ fn readiness_rows_deferred(d: &Path) -> Vec<Row> {
         "deferred",
         &deferred,
         format!("deferred until {LATER}"),
-        readiness_of(Some((LATER, None)), &[], &[], &[]),
+        readiness_of(Some(LATER), &[], &[]),
         None,
     ));
     let today = add(d, "deferred until today");
     ok(d, &["defer", &today, "--until", &billet::clock::today()]);
     rows.push(ready("deferred until today", today));
-    let parent = add(d, "deferred parent");
-    let kid = child(d, &parent, "child", true);
-    let middle = child(d, &parent, "middle", true);
-    let grandkid = child(d, &middle, "grandchild", true);
-    ok(d, &["defer", &parent, "--until", LATER]);
-    for (name, id) in [
-        ("deferred by ancestor", &kid),
-        ("deferred by grandparent", &grandkid),
-    ] {
-        rows.push(row(
-            name,
-            id,
-            format!("deferred until {LATER} by ancestor {parent}"),
-            readiness_of(Some((LATER, Some(&parent))), &[], &[], &[]),
-            None,
-        ));
-    }
-    let gone = add(d, "closed deferred parent");
-    let orphan = child(d, &gone, "child", true);
-    ok(d, &["defer", &gone, "--until", LATER]);
-    ok(d, &["close", &gone, "--reason", "cancelled"]);
-    rows.push(ready("closed deferred ancestor", orphan));
+    let both = add(d, "deferred and blocked");
+    let both_blocker = add(d, "its blocker");
+    ok(d, &["dep", "add", &both, &both_blocker]);
+    ok(d, &["defer", &both, "--until", LATER]);
+    rows.push(row(
+        "deferred and blocked",
+        &both,
+        format!("deferred until {LATER}; blocked by {both_blocker}"),
+        readiness_of(Some(LATER), &[], &[&both_blocker]),
+        None,
+    ));
 
     rows
 }
 
 fn readiness_rows_blockers(d: &Path) -> Vec<Row> {
-    let none = || readiness_of(None, &[], &[], &[]);
+    let none = || readiness_of(None, &[], &[]);
     let ready = |name, id: String| row(name, &id, String::new(), none(), Some(String::new()));
     let mut rows = Vec::new();
     let blocker = add(d, "blocker");
@@ -4698,7 +4450,7 @@ fn readiness_rows_blockers(d: &Path) -> Vec<Row> {
         "blocker",
         &blocked,
         format!("blocked by {blocker}"),
-        readiness_of(None, &[], &[&blocker], &[]),
+        readiness_of(None, &[], &[&blocker]),
         Some(format!("blockers {blocker}")),
     ));
     let unfinished = ["1f0000", "1f0001", "1f0002"];
@@ -4713,7 +4465,7 @@ fn readiness_rows_blockers(d: &Path) -> Vec<Row> {
         "blockers in every unfinished status",
         &waits,
         format!("blocked by {}", unfinished.join(", ")),
-        readiness_of(None, &[], &unfinished, &[]),
+        readiness_of(None, &[], &unfinished),
         Some(format!("blockers {}", unfinished.join(", "))),
     ));
     let done = add(d, "closed blocker");
@@ -4735,7 +4487,7 @@ fn readiness_rows_blockers(d: &Path) -> Vec<Row> {
         "reopened blocker",
         &after_again,
         format!("blocked by {again}"),
-        readiness_of(None, &[], &[&again], &[]),
+        readiness_of(None, &[], &[&again]),
         Some(format!("blockers {again}")),
     ));
     seed_file(d, "1bad0f", "open", |t| {
@@ -4748,91 +4500,18 @@ fn readiness_rows_blockers(d: &Path) -> Vec<Row> {
         "inconsistent blocker is an ordinary blocker",
         "1de002",
         "blocked by 1bad0f".into(),
-        readiness_of(None, &[], &["1bad0f"], &[]),
+        readiness_of(None, &[], &["1bad0f"]),
         Some("blockers 1bad0f".into()),
     ));
 
     rows
 }
 
-fn readiness_rows_subtasks(d: &Path) -> Vec<Row> {
-    let none = || readiness_of(None, &[], &[], &[]);
-    let status = |name, id: String, s: &str| row(name, &id, format!("status {s}"), none(), None);
-    let mut rows = Vec::new();
-    let proposed_parent = ok(d, &["add", "proposed parent"]).trim().to_string();
-    let approved_sub = child(d, &proposed_parent, "approved child", true);
-    rows.push(row(
-        "open subtask of a proposed parent",
-        &approved_sub,
-        String::new(),
-        none(),
-        Some(String::new()),
-    ));
-    let parent = ok(d, &["add", "parent"]).trim().to_string();
-    let sub = child(d, &parent, "child", false);
-    ok(d, &["approve", &parent]);
-    ok(d, &["revise", &sub, "--reason", "rework"]);
-    rows.push(row(
-        "subtask",
-        &parent,
-        format!("waiting for subtasks {sub}"),
-        readiness_of(None, &[], &[], &[&sub]),
-        Some(format!("subtasks {sub}")),
-    ));
-    rows.push(status(
-        "proposed subtask of an approved parent",
-        sub,
-        "proposed",
-    ));
-    let all = add(d, "parent of every active status");
-    let subs: Vec<String> = ["proposed", "open", "claimed", "review", "nested"]
-        .iter()
-        .map(|s| child(d, &all, s, false))
-        .collect();
-    ok(d, &["revise", &subs[0], "--reason", "rework"]);
-    ok(d, &["claim", &subs[2]]);
-    ok(d, &["claim", &subs[3]]);
-    ok(d, &["review", &subs[3]]);
-    let deep = child(d, &subs[4], "grandchild", true);
-    let mut waiting: Vec<&str> = subs.iter().map(String::as_str).collect();
-    waiting.push(&deep);
-    rows.push(row(
-        "subtasks in every active status",
-        &all,
-        format!("waiting for subtasks {}", waiting.join(", ")),
-        readiness_of(None, &[], &[], &waiting),
-        Some(format!("subtasks {}", waiting.join(", "))),
-    ));
-    let both = add(d, "deferred, blocked and waiting");
-    let both_blocker = add(d, "its blocker");
-    let both_child = child(d, &both, "its child", false);
-    ok(d, &["dep", "add", &both, &both_blocker]);
-    ok(d, &["defer", &both, "--until", LATER]);
-    rows.push(row(
-        "deferred, blocked and waiting",
-        &both,
-        format!(
-            "deferred until {LATER}; blocked by {both_blocker}; waiting for subtasks {both_child}"
-        ),
-        readiness_of(Some((LATER, None)), &[], &[&both_blocker], &[&both_child]),
-        None,
-    ));
-
-    rows
-}
-
 fn readiness_rows_unresolved(d: &Path) -> Vec<Row> {
-    let unresolved =
-        |name, id: &str, reason: String, blockers: &[&str], subtasks: &[&str], extra: &str| {
-            let readiness = readiness_of(None, std::slice::from_ref(&reason), blockers, subtasks);
-            row(
-                name,
-                id,
-                format!("unresolved {reason}{extra}"),
-                readiness,
-                None,
-            )
-        };
+    let unresolved = |name, id: &str, reason: String| {
+        let readiness = readiness_of(None, std::slice::from_ref(&reason), &[]);
+        row(name, id, format!("unresolved {reason}"), readiness, None)
+    };
     let mut rows = Vec::new();
     for id in ["1a0001", "1a0002"] {
         seed_file(d, id, "open", |t| {
@@ -4842,22 +4521,8 @@ fn readiness_rows_unresolved(d: &Path) -> Vec<Row> {
             "missing blocker shared by two issues",
             id,
             "blocker 1dead0 (missing)".into(),
-            &[],
-            &[],
-            "",
         ));
     }
-    seed_file(d, "1ca000.1", "open", |t| {
-        t.replace("parent: null", "parent: \"1ca000\"")
-    });
-    rows.push(unresolved(
-        "missing ancestor",
-        "1ca000.1",
-        "ancestor 1ca000 (missing)".into(),
-        &[],
-        &[],
-        "",
-    ));
     let bad_blocker = add(d, "unusable blocker");
     let behind = add(d, "behind unusable blocker");
     ok(d, &["dep", "add", &behind, &bad_blocker]);
@@ -4867,43 +4532,6 @@ fn readiness_rows_unresolved(d: &Path) -> Vec<Row> {
         "unusable blocker",
         &behind,
         format!("blocker {bad_blocker} (unusable .blt/open/{bad_blocker}.md)"),
-        &[],
-        &[],
-        "",
-    ));
-    let host = add(d, "parent of invalid subtask");
-    let invalid = key_of(d, &child(d, &host, "child", true));
-    set_priority_null(d, &invalid);
-    rows.push(unresolved(
-        "subtask with an invalid field",
-        &host,
-        format!("subtask .blt/open/{invalid}.md (unusable)"),
-        &[],
-        &[],
-        "",
-    ));
-    let host = add(d, "parent of unparseable subtask");
-    let broken = key_of(d, &child(d, &host, "child", true));
-    fs::write(d.join(format!(".blt/open/{broken}.md")), "not parseable").unwrap();
-    rows.push(unresolved(
-        "unparseable subtask",
-        &host,
-        format!("subtask .blt/open/{broken}.md (unusable)"),
-        &[],
-        &[],
-        "",
-    ));
-    let host = add(d, "grandparent of unparseable");
-    let middle = child(d, &host, "child", true);
-    let leaf = key_of(d, &child(d, &middle, "grandchild", true));
-    fs::write(d.join(format!(".blt/open/{leaf}.md")), "not parseable").unwrap();
-    rows.push(unresolved(
-        "unparseable grandchild",
-        &host,
-        format!("subtask .blt/open/{leaf}.md (unusable)"),
-        &[],
-        &[&middle],
-        &format!("; waiting for subtasks {middle}"),
     ));
     rows
 }
@@ -4939,7 +4567,7 @@ fn check_readiness_row(base: &Path, scratch: &Path, row: &Row, listed: &[Value],
         "{name}: one warning per unresolved issue\n{warnings}"
     );
 
-    let d = scratch.join(row.id.replace('.', "_"));
+    let d = scratch.join(&row.id);
     copy_tree(base, &d);
     let prefix = if reasons == "status proposed" {
         "awaits approval; "
@@ -5023,11 +4651,10 @@ fn check_readiness_group(root: &Path, name: &str, build: fn(&Path) -> Vec<Row>) 
 fn readiness_table() {
     let root = dir("readiness");
     type Rows = fn(&Path) -> Vec<Row>;
-    let groups: [(&str, Rows); 5] = [
+    let groups: [(&str, Rows); 4] = [
         ("status", readiness_rows_status),
         ("deferred", readiness_rows_deferred),
         ("blockers", readiness_rows_blockers),
-        ("subtasks", readiness_rows_subtasks),
         ("unresolved", readiness_rows_unresolved),
     ];
     let readiness: Vec<Value> = std::thread::scope(|scope| {
@@ -5138,18 +4765,11 @@ fn dependency_edits(d: &Path) {
     );
 }
 
-const DMG_ROOT: &str = "1a0000";
-const DMG_GOOD: &str = "1a0000.1";
-const DMG_VICTIM: &str = "1a0000.2";
-const DMG_LEAF: &str = "1a0000.2.1";
+const DMG_GOOD: &str = "1a0001";
+const DMG_VICTIM: &str = "1a0002";
 const DMG_HEALTHY: &str = "1b0000";
 const DMG_TWIN: &str = "9d0000";
 const DMG_DOUBLE: &str = "9e0000";
-
-fn dmg_text(id: &str, status: &str, parent: Option<&str>) -> String {
-    let parent = parent.map_or("null".to_string(), |p| format!("\"{p}\""));
-    fm(id, status, "").replace("parent: null", &format!("parent: {parent}"))
-}
 
 fn dmg_path(id: &str) -> String {
     format!(".blt/open/{id}.md")
@@ -5332,6 +4952,53 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                     }),
                 ),
                 damage(
+                    "legacy parent null",
+                    &victim,
+                    "unknown frontmatter key \"parent\"",
+                    unreadable,
+                    skipped(),
+                    victim_with(v, |t| {
+                        t.replace("priority: 2\n", "priority: 2\nparent: null\n")
+                    }),
+                ),
+                damage(
+                    "legacy parent key",
+                    &victim,
+                    "unknown frontmatter key \"parent\"",
+                    unreadable,
+                    skipped(),
+                    victim_with(v, |t| {
+                        t.replace("priority: 2\n", "priority: 2\nparent: \"1b0000\"\n")
+                    }),
+                ),
+                damage(
+                    "legacy number null",
+                    &victim,
+                    "field number must be a positive integer",
+                    unreadable,
+                    skipped(),
+                    victim_with(v, move |t| {
+                        t.replace(&format!("number: {}\n", number_of(v)), "number: null\n")
+                    }),
+                ),
+                damage(
+                    "legacy dotted key",
+                    format!(".blt/open/{v}.1.md"),
+                    format!("invalid issue key \"{v}.1\""),
+                    unreadable,
+                    Reaction::Skipped(vec![format!(".blt/open/{v}.1.md")]),
+                    move |d: &Path| {
+                        let path = d.join(dmg_path(v));
+                        let text = fs::read_to_string(&path).unwrap();
+                        fs::remove_file(&path).unwrap();
+                        fs::write(
+                            d.join(format!(".blt/open/{v}.1.md")),
+                            text.replace(&format!("id: \"{v}\""), &format!("id: \"{v}.1\"")),
+                        )
+                        .unwrap();
+                    },
+                ),
+                damage(
                     "directory instead of a file",
                     &victim,
                     "regular file",
@@ -5425,9 +5092,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             "file name does not match issue key 1c0000",
             "rename the file to 1c0000.md or fix the id field",
             skipped(),
-            move |d: &Path| {
-                fs::write(d.join(dmg_path(v)), dmg_text("1c0000", "open", None)).unwrap()
-            },
+            move |d: &Path| fs::write(d.join(dmg_path(v)), fm("1c0000", "open", "")).unwrap(),
         )],
         K::WrongDirectory => vec![damage(
             "open issue in closed/",
@@ -5480,23 +5145,6 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                 |t| t.replace("## History\n", "## Closing Summary\n\n> s\n\n## History\n"),
             ),
         ],
-        K::MissingParent => vec![damage(
-            "parent missing",
-            dmg_path("1f00d0.1"),
-            "parent 1f00d0: missing issue 1f00d0",
-            format!(
-                "restore the issue file for 1f00d0 or edit parent in {}",
-                dmg_path("1f00d0.1")
-            ),
-            Reaction::Unresolved("1f00d0.1"),
-            move |d: &Path| {
-                fs::write(
-                    d.join(dmg_path("1f00d0.1")),
-                    dmg_text("1f00d0.1", "open", Some("1f00d0")),
-                )
-                .unwrap()
-            },
-        )],
         K::MissingBlocker => vec![damage(
             "blocker missing",
             dmg_path(v),
@@ -5512,14 +5160,6 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                 )
                 .unwrap();
             },
-        )],
-        K::UnresolvedReference => vec![damage(
-            "unusable subtask",
-            &victim,
-            format!("unresolved subtask .blt/open/{DMG_LEAF}.md (unusable)"),
-            "fix or restore the referenced issue; see the other reported problems",
-            Reaction::Unresolved(v),
-            move |d: &Path| fs::write(d.join(dmg_path(DMG_LEAF)), "not an issue").unwrap(),
         )],
         K::DependencyCycle => vec![damage(
             "two-issue cycle",
@@ -5537,7 +5177,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                 .unwrap();
                 fs::write(
                     d.join(dmg_path("2e0000")),
-                    dmg_text("2e0000", "open", None).replace(
+                    fm("2e0000", "open", "").replace(
                         "depends_on: []",
                         &format!("depends_on: [\"{DMG_HEALTHY}\"]"),
                     ),
@@ -6027,11 +5667,7 @@ fn check_damage(base: &Path, root: &Path, kind: billet::ProblemKind, index: usiz
     };
     match &dmg.reaction {
         Reaction::Skipped(paths) => {
-            for args in [
-                vec!["--json", "list"],
-                vec!["--json", "ready"],
-                vec!["--json", "tree", DMG_ROOT],
-            ] {
+            for args in [vec!["--json", "list"], vec!["--json", "ready"]] {
                 let o = run(&d, &args);
                 assert!(
                     o.status.success(),
@@ -6053,42 +5689,15 @@ fn check_damage(base: &Path, root: &Path, kind: billet::ProblemKind, index: usiz
                     !has_id(&stdout, DMG_VICTIM),
                     "{label} {args:?}: damaged issue listed: {stdout}"
                 );
-                assert_eq!(
-                    has_id(&stdout, DMG_ROOT),
-                    args[1] != "ready",
-                    "{label} {args:?}: the root is listed but waits for its subtasks"
-                );
-                assert!(
-                    has_id(&stdout, DMG_GOOD),
-                    "{label} {args:?}: sibling missing"
-                );
-                if args[1] == "tree" {
-                    let tree: Value = serde_json::from_str(&stdout).unwrap();
+                for healthy in [DMG_GOOD, DMG_HEALTHY] {
                     assert!(
-                        tree["children"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|c| c["id"] == h(DMG_LEAF).as_str()),
-                        "{label}: the orphan reattaches under the nearest visible ancestor: {stdout}"
-                    );
-                } else {
-                    assert!(
-                        has_id(&stdout, DMG_HEALTHY),
-                        "{label} {args:?}: healthy issue missing"
+                        has_id(&stdout, healthy),
+                        "{label} {args:?}: healthy issue {healthy} missing"
                     );
                 }
             }
-            let text_tree = ok(&d, &["tree", DMG_ROOT]);
-            assert!(
-                text_tree
-                    .lines()
-                    .any(|l| l == format!("  {} open P2 T {DMG_LEAF}", h(DMG_LEAF))),
-                "{label}: the orphan is indented under the root: {text_tree}"
-            );
             for args in [
                 vec!["show", DMG_VICTIM],
-                vec!["tree", DMG_VICTIM],
                 vec!["claim", DMG_VICTIM],
                 vec!["update", DMG_VICTIM, "-p", "1"],
             ] {
@@ -6097,7 +5706,8 @@ fn check_damage(base: &Path, root: &Path, kind: billet::ProblemKind, index: usiz
                     stderr.contains(&victim) || stderr.contains(DMG_VICTIM),
                     "{label} {args:?}: {stderr}"
                 );
-                if args[0] == "show" && !problem_text.is_empty() {
+                if args[0] == "show" && !problem_text.is_empty() && dmg.path == dmg_path(DMG_VICTIM)
+                {
                     assert!(
                         stderr.contains(&problem_text),
                         "{label}: show names the cause: {stderr}"
@@ -6111,7 +5721,8 @@ fn check_damage(base: &Path, root: &Path, kind: billet::ProblemKind, index: usiz
                 "{label}: an inconsistent record is not an unresolved reference: {stdout}"
             );
             let path = dmg_path(DMG_VICTIM);
-            for args in [vec!["--json", "list"], vec!["--json", "tree", DMG_ROOT]] {
+            {
+                let args = ["--json", "list"];
                 let o = run(&d, &args);
                 assert!(o.status.success(), "{label} {args:?}");
                 warnings_ok(&args, &o);
@@ -6222,11 +5833,7 @@ fn check_damage(base: &Path, root: &Path, kind: billet::ProblemKind, index: usiz
         Reaction::Journal => check_journal(&d, &label, dmg),
         Reaction::Ambiguous(handle) => {
             let warning = format!("number {handle} is used by");
-            for args in [
-                vec!["--json", "list"],
-                vec!["--json", "ready"],
-                vec!["--json", "tree", DMG_ROOT],
-            ] {
+            for args in [vec!["--json", "list"], vec!["--json", "ready"]] {
                 let o = run(&d, &args);
                 assert!(o.status.success(), "{label} {args:?}");
                 warnings_ok(&args, &o);
@@ -6378,12 +5985,8 @@ fn check_all_damages_at_once(base: &Path, root: &Path) {
             continue;
         };
         for index in 0..list.len() {
-            let victim: &'static str = if kind == billet::ProblemKind::UnresolvedReference {
-                DMG_VICTIM
-            } else {
-                next += 1;
-                Box::leak(format!("{DMG_ROOT}.{next}").into_boxed_str())
-            };
+            next += 1;
+            let victim: &'static str = Box::leak(format!("1c{next:04}").into_boxed_str());
             let dmg = damages(kind, victim).unwrap().remove(index);
             plan.push((kind, victim, dmg));
         }
@@ -6412,11 +6015,7 @@ fn check_all_damages_at_once(base: &Path, root: &Path) {
     let prepare = |d: &Path, victims: &[&str]| {
         copy_tree(base, d);
         for victim in victims.iter().filter(|v| **v != DMG_VICTIM) {
-            fs::write(
-                d.join(dmg_path(victim)),
-                dmg_text(victim, "open", Some(DMG_ROOT)),
-            )
-            .unwrap();
+            fs::write(d.join(dmg_path(victim)), fm(victim, "open", "")).unwrap();
         }
     };
     let singles: Vec<Vec<(String, String, String)>> = std::thread::scope(|scope| {
@@ -6487,14 +6086,8 @@ fn damaged_registry_by_problem_kind() {
     let base = root.join("base");
     fs::create_dir(&base).unwrap();
     ok(&base, &["init", "--no-hooks"]);
-    for (id, parent) in [
-        (DMG_ROOT, None),
-        (DMG_GOOD, Some(DMG_ROOT)),
-        (DMG_VICTIM, Some(DMG_ROOT)),
-        (DMG_LEAF, Some(DMG_VICTIM)),
-        (DMG_HEALTHY, None),
-    ] {
-        fs::write(base.join(dmg_path(id)), dmg_text(id, "open", parent)).unwrap();
+    for id in [DMG_GOOD, DMG_VICTIM, DMG_HEALTHY] {
+        fs::write(base.join(dmg_path(id)), fm(id, "open", "")).unwrap();
     }
     assert_eq!(
         check_json(&base),
@@ -7079,16 +6672,16 @@ fn command_contract_globals(reg: &Path, help: &str) {
         readme.contains("`blt help CMD`, `blt CMD --help`, or `blt CMD -h`"),
         "README names the command help"
     );
-    for (command, sentence) in [
-        ("approve", "It also approves every proposed subtask.\n"),
-        (
-            "revise",
-            "It also returns every open subtask to proposed, and refuses while any\nsubtask is claimed or in review.\n",
-        ),
-    ] {
-        let page = ok(reg, &["help", command]);
-        assert!(page.contains(sentence), "{command} page: {page}");
+    for command in billet::commands::COMMANDS {
+        let page = ok(reg, &["help", command.name]);
+        for gone in ["subtask", "--parent", "tree"] {
+            assert!(!page.contains(gone), "{} page: {page}", command.name);
+        }
     }
+    assert!(
+        !help.contains("subtask") && !help.contains("tree"),
+        "{help}"
+    );
     assert_eq!(
         ok(reg, &["--version"]),
         format!("blt {}\n", env!("CARGO_PKG_VERSION"))
@@ -7158,8 +6751,6 @@ fn grouped_and_flat_lists(s: &Seeded) {
     ok(d, &["dep", "add", &blocked, &blocker]);
     let deferred = add(d, "deferred");
     ok(d, &["defer", &deferred, "--until", LATER]);
-    let waiting = add(d, "waiting");
-    let waiting_child = child(d, &waiting, "child", true);
     let grouped = ok(d, &["list"]);
     let headers: Vec<&str> = grouped
         .lines()
@@ -7171,8 +6762,8 @@ fn grouped_and_flat_lists(s: &Seeded) {
             "REVIEW (1)",
             "PROPOSED (1)",
             "CLAIMED (1)",
-            "OPEN (4)",
-            "BLOCKED (3)"
+            "OPEN (3)",
+            "BLOCKED (2)"
         ]
     );
     for (id, status) in [
@@ -7204,9 +6795,6 @@ fn grouped_and_flat_lists(s: &Seeded) {
     );
     assert!(grouped.contains(&format!(
         "  {deferred} open P2 - deferred (deferred until {LATER})"
-    )));
-    assert!(grouped.contains(&format!(
-        "  {waiting} open P2 - waiting (waiting for subtasks {waiting_child})"
     )));
     let open_flat = ok(d, &["list", "--status", "open"]);
     assert!(
@@ -7383,48 +6971,39 @@ fn set_verdict(path: &Path, verdict: &str) {
 }
 
 #[test]
-fn crew_subtask_rules_only_in_splitting() {
-    let roles = Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/roles");
-    let rules = [
-        "--parent",
-        "approved together",
-        "start `open`",
-        "starts `open`",
-        "start `proposed`",
-        "starts `proposed`",
-        "start as proposals",
-        "starts as proposals",
+fn crew_has_no_subtask_rules() {
+    let crew = Path::new(env!("CARGO_MANIFEST_DIR")).join("crew");
+    assert!(!crew.join("roles/splitting.md").exists());
+    let mut files = vec![
+        crew.join("README.md"),
+        crew.join("SKILL.md"),
+        crew.join("bin/crew"),
     ];
-    let read = |name: &str| {
-        fs::read_to_string(roles.join(name))
-            .unwrap()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let splitting = read("splitting.md");
-    for rule in ["--parent", "approved together", "starts `open`"] {
-        assert!(splitting.contains(rule), "splitting.md lacks {rule:?}");
+    for dir in ["roles", "templates"] {
+        for entry in fs::read_dir(crew.join(dir)).unwrap() {
+            files.push(entry.unwrap().path());
+        }
     }
-    let mut names: Vec<String> = fs::read_dir(&roles)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.ends_with(".md") && name != "splitting.md")
-        .collect();
-    names.sort();
-    for role in ["architect.md", "designer.md", "dev.md"] {
-        assert!(names.iter().any(|name| name == role), "{names:?}");
-    }
-    for name in &names {
-        let text = read(name);
-        for rule in rules {
+    for path in files {
+        let text = fs::read_to_string(&path).unwrap().to_lowercase();
+        for rule in CREW_REMOVED_RULES {
             assert!(
                 !text.contains(rule),
-                "{name} repeats the subtask rule {rule:?} from splitting.md"
+                "{} still names {rule:?}",
+                path.display()
             );
         }
     }
 }
+
+const CREW_REMOVED_RULES: [&str; 6] = [
+    "subtask",
+    "--parent",
+    "splitting",
+    "ancestor",
+    "blt tree",
+    "`tree`",
+];
 
 #[cfg(unix)]
 #[test]
@@ -7477,11 +7056,10 @@ fn crew_review_loop() {
                 && out.contains("`\n  and end your last message with its `Next:` line"),
             "every role ends with the next step: {out}"
         );
-        assert_eq!(
-            out.contains("# Splitting into subtasks"),
-            role != "auditor",
-            "{role} and the splitting guideline:\n{out}"
-        );
+        let lower = out.to_lowercase();
+        for rule in CREW_REMOVED_RULES {
+            assert!(!lower.contains(rule), "{role} names {rule:?}:\n{out}");
+        }
         assert_eq!(
             out.contains("# Auditing rules"),
             ["auditor", "lead"].contains(&role)
@@ -7583,6 +7161,12 @@ fn crew_review_loop() {
     let out = crew_ok(&sub, &["designer", &proposal]);
     only_role(&out, "designer");
     assert!(!out.contains("Round:"), "{out}");
+    let blt = format!("cd {} && blt", d.display());
+    let permission = format!(
+        "Of the commands that change the registry, you may run only `{blt} update` (description), `{blt} add` (only for proposals outside this issue's scope), `{blt} dep add`, and `{blt} note`."
+    );
+    let registry_rule = "Of the commands that change the registry, you may";
+    assert_eq!(passage(&out, registry_rule, "\n\n"), permission);
     assert!(out.contains(&format!("Write: {design} (created)")), "{out}");
     assert!(!out.contains(&format!("{design} (design)")), "{out}");
     assert!(
@@ -7598,6 +7182,20 @@ fn crew_review_loop() {
     let out = crew_ok(&sub, &["architect", &proposal]);
     only_role(&out, "architect");
     assert!(!out.contains("Round:"), "{out}");
+    assert_eq!(
+        passage(&out, "5. **Large work.**", "6. **Finish.**"),
+        format!(
+            "5. **Large work.** Large work stays in this issue. Never create issues for parts of this issue's work. If the work is large, divide it into steps in the `## Steps` section of the architecture document, in the order the developer does them. The developer does every step in this issue. If you find work outside this issue's contract, write it as a separate proposal with `{blt} add TITLE --body TEXT`, and do not link it as a part. Use `{blt} dep add {proposal} BLOCKER` only when other work must be done first and that work already exists or is outside this issue's scope."
+        )
+    );
+    assert_eq!(passage(&out, registry_rule, "\n\n"), permission);
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for split in ["split", "separate issues", "each part"] {
+        assert!(
+            !prose.to_lowercase().contains(split),
+            "architect tells the agent to create issues for parts ({split:?}):\n{out}"
+        );
+    }
     assert!(
         out.contains(&format!("Write: {architecture} (created)")),
         "{out}"
@@ -7606,7 +7204,12 @@ fn crew_review_loop() {
         out.contains(&format!("       {design} (design)\n")),
         "the architect builds on the design: {out}"
     );
-    assert!(d.join(&architecture).is_file());
+    assert!(
+        fs::read_to_string(d.join(&architecture))
+            .unwrap()
+            .contains("\n## Affected code\n\n## Steps\n\n## Risks"),
+        "{architecture}"
+    );
     ok(
         &d,
         &[
@@ -7627,20 +7230,17 @@ fn crew_review_loop() {
         again.contains(&format!("       {architecture} (architecture)\n")),
         "{again}"
     );
-    let part = ok(&d, &["add", "Part", "--parent", &proposal])
-        .trim()
-        .to_string();
     assert_eq!(
         ok(&d, &["approve", &proposal]),
-        format!("approved {proposal}\napproved {part}\n")
+        format!("approved {proposal}\n")
     );
-    let out = crew_ok(&sub, &["dev", &part]);
+    let out = crew_ok(&sub, &["dev", &proposal]);
     assert!(
-        out.contains(&format!("{architecture} (architecture of {proposal})")),
+        out.contains(&format!("       {architecture} (architecture)\n")),
         "{out}"
     );
     assert!(
-        out.contains(&format!("{design} (design of {proposal})")),
+        out.contains(&format!("       {design} (design)\n")),
         "{out}"
     );
     assert!(out.contains("Architect: reviewed ("), "{out}");
@@ -8371,9 +7971,7 @@ fn crew_linked_worktree() {
     for command in [
         format!("show {id}"),
         format!("review {id} --summary \"round 01: <one line>\""),
-        "note`".to_string(),
         "add TITLE --body TEXT".to_string(),
-        format!("unclaim {id}"),
     ] {
         assert!(
             out.contains(&format!("`{rooted}{command}")),
@@ -9043,35 +8641,43 @@ fn numbers_follow_the_configured_prefix() {
     );
     let first = add(&d, "first");
     let second = add(&d, "second");
-    let part = ok(&d, &["add", "part", "--parent", "1"]).trim().to_string();
-    assert_eq!(
-        [first.as_str(), second.as_str(), part.as_str()],
-        ["B1", "B2", "B1.1"]
-    );
+    assert_eq!([first.as_str(), second.as_str()], ["B1", "B2"]);
     let key = key_of(&d, "B1");
     assert!(billet::issue::valid_key(&key), "{key}");
     let file = fs::read_to_string(d.join(format!(".blt/open/{key}.md"))).unwrap();
     assert!(file.lines().any(|l| l == "number: 1"), "{file}");
-    let child = fs::read_to_string(d.join(format!(".blt/open/{}.md", key_of(&d, "B1.1")))).unwrap();
-    assert!(child.lines().any(|l| l == "number: null"), "{child}");
+    assert!(!file.lines().any(|l| l.starts_with("parent:")), "{file}");
+    for dotted in ["B1.1", "1.1", &format!("{key}.1")] {
+        let o = run(&d, &["show", dotted]);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{dotted} is not an issue reference"
+        );
+    }
     for reference in ["B1", "b1", "1", key.as_str()] {
         assert_eq!(show_value(&d, reference)["id"], "B1", "{reference}");
     }
+    assert_eq!(
+        normalize(
+            &ok(&d, &["show", "B1", "--json"]),
+            &[(key.clone(), "<key>".into())]
+        ),
+        "{\"id\":\"B1\",\"key\":\"<key>\",\"title\":\"first\",\"status\":\"open\",\
+         \"priority\":2,\"depends_on\":[],\"assignee\":null,\"defer_until\":null,\
+         \"created_at\":\"<time>Z\",\"updated_at\":\"<time>Z\",\"closed_at\":null,\
+         \"release\":null,\"body\":\"\",\"history\":\"- <time> UTC approved\",\
+         \"notes\":\"\",\"closing_summary\":null,\"readiness\":{\"ready\":true,\
+         \"deferred_until\":null,\"unresolved\":[],\"blockers\":[]},\
+         \"docs_dir\":\".blt/docs/<key>/\",\"docs\":[]}\n"
+    );
 
     ok(&d, &["close", &second, "--reason", "done"]);
     assert_eq!(add(&d, "third"), "B3", "closed issues keep their numbers");
     let e = bad(&d, &["update", "B1", "--number", "3"]);
     assert_eq!(e, "blt: number B3 is already used\n");
-    let e = bad(&d, &["update", "B1.1", "--number", "9"]);
-    assert_eq!(
-        e,
-        "blt: B1.1 is a subtask; its number comes from its root\n"
-    );
     assert_eq!(ok(&d, &["update", "B1", "--number", "10"]), "updated B10\n");
-    assert_eq!(
-        ok(&d, &["tree", "B10"]),
-        "B10 open P2 first\n  B10.1 open P2 part\n"
-    );
+    assert_eq!(show_value(&d, "B10")["key"], key.as_str());
     let history = show_value(&d, "B10")["history"]
         .as_str()
         .unwrap()
@@ -9098,7 +8704,7 @@ fn numbers_follow_the_configured_prefix() {
     fs::write(&fourth, text).unwrap();
 
     fs::write(d.join(".blt/config.json"), "{\"prefix\": \"AN-\"}\n").unwrap();
-    assert_eq!(show_value(&d, "an-10.1")["id"], "AN-10.1");
+    assert_eq!(show_value(&d, "an-10")["id"], "AN-10");
     assert!(ok(&d, &["list"]).contains("  AN-11 open P2 - fourth\n"));
 
     let other = dir("numbersprefix");
@@ -9135,15 +8741,14 @@ fn completion_registry() -> (TestDir, Vec<String>) {
     ok(&d, &["init", "--no-hooks"]);
     let first = add(&d, "First");
     let second = add(&d, "Second");
-    let sub = ok(&d, &["add", "Sub", "--parent", &first])
-        .trim()
-        .to_string();
-    ok(&d, &["close", &second, "--reason", "done"]);
+    let third = add(&d, "Third");
     assert_eq!(
-        (first.as_str(), sub.as_str(), second.as_str()),
-        ("B1", "B1.1", "B2")
+        ok(&d, &["update", &third, "--number", "12"]),
+        "updated B12\n"
     );
-    (d, vec![first, sub, second])
+    ok(&d, &["close", &second, "--reason", "done"]);
+    assert_eq!((first.as_str(), second.as_str()), ("B1", "B2"));
+    (d, vec![first, "B12".to_string(), second])
 }
 
 fn expected_values(kind: billet::commands::ArgType, ids: &[String]) -> Vec<String> {
@@ -9235,12 +8840,11 @@ fn completion_offers_ids_only_for_id_arguments() {
     let statuses = ["proposed", "open", "claimed", "review", "closed", "all"];
     for (words, expected) in [
         (&["show", ""][..], ids.clone()),
-        (&["show", "B1"][..], vec!["B1".into(), "B1.1".into()]),
-        (&["add", "--parent", ""][..], ids.clone()),
+        (&["show", "B1"][..], vec!["B1".into(), "B12".into()]),
         (&["add", "Title", "--dep", "B1", ""][..], ids.clone()),
         (&["add", "--dep", "B1", "B2", ""][..], ids.clone()),
         (
-            &["add", "Title", "--dep", "B1", "B2", "B1.1", ""][..],
+            &["add", "Title", "--dep", "B1", "B2", "B12", ""][..],
             ids.clone(),
         ),
         (&["dep", "add", ""][..], ids.clone()),
@@ -9317,7 +8921,7 @@ fn completion_offers_ids_only_for_id_arguments() {
     }
     assert_eq!(
         ok(&d, &["__complete", "1", "show"]),
-        "B1\nB1.1\nB2\n",
+        "B1\nB2\nB12\n",
         "a missing word at the index is empty"
     );
 }
@@ -9422,7 +9026,7 @@ fn bash_completion_script_completes_in_bash() {
     assert_eq!(sorted(probe(&["blt", ""])), sorted(commands));
     assert_eq!(sorted(probe(&["blt", "show", ""])), sorted(ids.clone()));
     assert_eq!(
-        sorted(probe(&["blt", "add", "--parent", ""])),
+        sorted(probe(&["blt", "add", "--dep", ""])),
         sorted(ids.clone())
     );
     assert_eq!(sorted(probe(&["blt", "dep", "add", "B1", ""])), sorted(ids));
@@ -9449,7 +9053,7 @@ fn powershell_completion_script_completes_in_powershell() {
         "blt show ",
         "blt dep ",
         "blt dep add B1 ",
-        "blt add \"a title\" --parent ",
+        "blt add \"a title\" --dep ",
         "blt list --status c",
         "blt note B1 ",
         "blt add --body ",

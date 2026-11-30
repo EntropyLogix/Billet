@@ -12,7 +12,7 @@ uses statuses, the history, notes, and the issue's documents directory.
 | Step | The person runs | Result |
 | --- | --- | --- |
 | 0a | optional: `/blt-crew designer ID` on a proposal | `design.md`, criteria for what the user sees |
-| 0b | optional: `/blt-crew architect ID` on a proposal, then `blt approve ID` | the contract, `architecture.md`, subtasks |
+| 0b | optional: `/blt-crew architect ID` on a proposal, then `blt approve ID` | the contract, `architecture.md` with the steps of large work |
 | 1 | `/blt-crew dev ID` | the issue is claimed, implemented, handed over with `blt review` |
 | 2 | optional: `/blt-crew audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
 | 3 | `/blt-crew audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
@@ -134,28 +134,20 @@ extra auditor prints a `Continue:` line with its number;
 `/blt-crew audit ID --extra N` reopens report N.
 
 The designer and the architect work only on `proposed` issues and write no
-code. The designer settles with the person what the user sees (views and
-their states, exact texts, interactions, accessibility) against the
-project's guidelines, keeps it in `.blt/docs/KEY/design.md`, adds criteria
-for the visible behaviour to the description, and leaves a
-`blt note --by designer`. The architect rewrites the description as the
-contract, keeps the analysis in `.blt/docs/KEY/architecture.md`, may split
-the work into subtasks, and leaves a `blt note --by architect`. Both are
-optional; when both run, the designer goes first and the architect builds
-on the design. The developer, auditors, and lead see the issue's and its
-ancestors' `design.md` and `architecture.md` under `Read:`. The developer
-also sees whether each role reviewed the issue, and asks the person whether
-to hand the work over first when it is large and unanalysed or changes
-what the user sees without a design.
-
-The designer, architect, developer, and lead share one splitting guideline
-(`roles/splitting.md`): splitting is good practice where a part has its own
-acceptance criteria and can be reviewed and integrated on its own, not an
-obligation. The developer considers it before writing code and proposes a
-split to the person; the lead may propose one instead of another fix round
-and checks that subtasks stay within the parent's contract. Subtasks follow
-their parent's approval, so splitting approved work does not wait for
-another approval.
+code. The designer settles with the person what the user sees (views and their
+states, exact texts, interactions, accessibility) against the project's
+guidelines, keeps it in `.blt/docs/KEY/design.md`, adds criteria for the
+visible behaviour to the description, and leaves a `blt note --by designer`.
+The architect rewrites the description as the contract, keeps the analysis in
+`.blt/docs/KEY/architecture.md`, divides large work into ordered steps in its
+`## Steps` section (the developer does them in the same issue), and leaves a
+`blt note --by architect`. Work outside the issue's scope becomes a separate
+proposal. Both are optional; when both run, the designer goes first and the
+architect builds on the design. The developer, auditors, and lead see the
+issue's `design.md` and `architecture.md` under `Read:`. The developer also
+sees whether each role reviewed the issue, and asks the person whether to hand
+the work over first when it is large and unanalysed or changes what the user
+sees without a design.
 
 A round is one `blt review`; its number is the count of review submissions
 in the issue's history. Documents live in

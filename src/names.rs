@@ -34,22 +34,20 @@ impl Names {
     }
 
     pub(crate) fn add(&mut self, issue: &Issue, path: PathBuf) {
-        if let Some(number) = issue.number {
-            self.numbers.insert(issue.id.clone(), number);
-            let roots = self.roots.entry(number).or_default();
-            if roots.iter().all(|root| root.key != issue.id) {
-                roots.push(Root {
-                    key: issue.id.clone(),
-                    title: issue.title.clone(),
-                    path,
-                });
-            }
+        self.numbers.insert(issue.id.clone(), issue.number);
+        let roots = self.roots.entry(issue.number).or_default();
+        if roots.iter().all(|root| root.key != issue.id) {
+            roots.push(Root {
+                key: issue.id.clone(),
+                title: issue.title.clone(),
+                path,
+            });
         }
     }
 
     pub(crate) fn name(&self, key: &str) -> String {
-        match self.numbers.get(issue::root_key(key)) {
-            Some(number) => issue::handle(&self.prefix, *number, key),
+        match self.numbers.get(key) {
+            Some(number) => issue::handle(&self.prefix, *number),
             None => key.to_string(),
         }
     }
@@ -80,11 +78,11 @@ impl Names {
     pub(crate) fn resolve(&self, reference: &Reference) -> Resolved {
         match reference {
             Reference::Key(key) => Resolved::Key(key.clone()),
-            Reference::Number { number, suffix } => {
-                let shown = format!("{}{number}{suffix}", self.prefix);
+            Reference::Number(number) => {
+                let shown = issue::handle(&self.prefix, *number);
                 match self.roots.get(number).map(Vec::as_slice) {
                     None | Some([]) => Resolved::Missing(shown),
-                    Some([root]) => Resolved::Key(format!("{}{suffix}", root.key)),
+                    Some([root]) => Resolved::Key(root.key.clone()),
                     Some(many) => Resolved::Ambiguous(shown, many.to_vec()),
                 }
             }

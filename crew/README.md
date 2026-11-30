@@ -194,6 +194,13 @@ frozen: the developer records a fingerprint of the working tree in the
 handoff, and auditors and the lead are warned when the code no longer
 matches it.
 
+Every auditor, the lead included, checks each handoff claim and chooses
+which contract points get mutants: points whose evidence is a new or
+changed test and where a mistake costs much. A mutant runs only the tests
+for its point, and the report lists the points with and without mutants
+and why. Roles run tests and gates with quiet output and read the code
+from its diff.
+
 `blt-crew close ID` starts the closer. crew refuses it unless the issue
 is in review, the last round's decision is accepted, the handoff records
 the code's worktree and branch, the code fingerprint is the one in the

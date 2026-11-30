@@ -4,7 +4,6 @@ number: 9
 title: "Verify native Windows support on Windows"
 status: closed
 priority: 2
-parent: null
 depends_on: ["14cc8f"]
 assignee: "claude"
 defer_until: null

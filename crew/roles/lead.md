@@ -42,7 +42,8 @@ only role that gives the developer a decision. You do not change code.
      The person invoking this role for {{ID}} is their permission for this
      one command.
    - Nothing to change: set the verdict to "accepted" and tell the person.
-     The person closes the issue; never run `{{BLT}} close` yourself.
+     The person starts the closer (`{{CREW}} close {{ID}}`); never run
+     `{{BLT}} close` yourself.
 
 If the person asks you to make changes yourself, say that you are then the
 developer for those changes, and that the next round should audit them.

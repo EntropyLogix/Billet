@@ -39,6 +39,7 @@ Usage:
   blt-crew audit ID --extra [N]   extra auditor N (the next free one without N)
   blt-crew designer ID            designer: design what the user sees
   blt-crew architect ID           architect: write the contract
+  blt-crew close ID               closer: integrate and close an accepted issue
   blt-crew status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
   blt-crew flow                   the review loop, step by step
@@ -137,6 +138,7 @@ load() {
     locate
     info=$(blt show "$1" --json) || exit 2
     ID=$(printf '%s' "$info" | jq -r '.id')
+    KEY=$(printf '%s' "$info" | jq -r '.key')
     STATUS=$(printf '%s' "$info" | jq -r '.status')
     ASSIGNEE=$(printf '%s' "$info" | jq -r '.assignee // ""')
     DOCS=$(printf '%s' "$info" | jq -r '.docs_dir')
@@ -167,6 +169,13 @@ render() {
         -e "s|{{DOCUMENT}}|$(escape "$DOCUMENT")|g" \
         -e "s|{{BLT}}|$(escape "$BLT")|g" \
         -e "s|{{WORKTREE}}|$(escape "$(quote "$WORKTREE")")|g" \
+        -e "s|{{BRANCH}}|$(escape "$(quote "$BRANCH")")|g" \
+        -e "s|{{MAIN}}|$(escape "$(quote "$MAIN")")|g" \
+        -e "s|{{MAIN_BRANCH}}|$(escape "$(quote "$MAIN_BRANCH")")|g" \
+        -e "s|{{KEY}}|$(escape "$KEY")|g" \
+        -e "s|{{ROOT}}|$(escape "$(quote "$ROOT")")|g" \
+        -e "s|{{BASE}}|$(escape "$BASE")|g" \
+        -e "s|{{FILES}}|$(escape "${FILES:-}")|g" \
         "$1"
 }
 
@@ -197,7 +206,7 @@ next_step() {
             if [ -f "$round_dir/decision.md" ]; then
                 case $(verdict "$round_dir/decision.md") in
                     'in progress' | 'unrecognized verdict') printf '%s audit %s (the lead continues the round)' "$CREW" "$ID" ;;
-                    accepted) printf 'a person closes it: blt close %s --reason TEXT' "$ID" ;;
+                    accepted) printf '%s close %s (the closer integrates and closes it)' "$CREW" "$ID" ;;
                     *) printf '%s audit %s (the lead returns it with blt rework)' "$CREW" "$ID" ;;
                 esac
                 return
@@ -426,6 +435,10 @@ ROUND=
 HANDOFF=none
 REPORT=none
 DECISION=none
+MAIN=none
+MAIN_BRANCH=none
+KEY=
+BASE=none
 
 role_dev() {
     [ $# -eq 1 ] || refuse "usage: blt-crew dev ID"
@@ -652,6 +665,359 @@ round_detail() {
     fi
 }
 
+CODE_EXCLUDE=':(glob,exclude)**/.blt/**'
+
+normalized() {
+    sed -e 's/^@@ .*/@@/' -e '/^index /d' | git hash-object --stdin
+}
+
+change_of() {
+    git diff-tree -p -U0 --no-renames --binary --full-index "$1" "$2" -- . "$CODE_EXCLUDE" | normalized
+}
+
+closer_lines() {
+    awk -v name="$1: " '
+        NR == FNR { if (/^Fingerprint:/) last = FNR; next }
+        last && FNR > last && index($0, name) == 1 { print substr($0, length(name) + 1) }
+    ' "$ROOT/$HANDOFF" "$ROOT/$HANDOFF"
+}
+
+accepted_list() {
+    closer_lines File
+}
+
+files_git() {
+    list=$(accepted_list)
+    while IFS= read -r file; do
+        [ -n "$file" ] && set -- "$@" "$file"
+    done <<EOF
+$list
+EOF
+    git --literal-pathspecs "$@"
+}
+
+joined() {
+    awk 'NR > 1 { printf ", " } { printf "%s", $0 }'
+}
+
+dirty() {
+    [ -n "$(cd "$1" && git status --porcelain -- . "$CODE_EXCLUDE")" ]
+}
+
+worktree_tree() {
+    index=$(git rev-parse --git-path crew-close-index) || exit 2
+    index=$(absolute "$(dirname "$index")")/$(basename "$index")
+    rm -f "$index"
+    tree=$(GIT_INDEX_FILE=$index git read-tree "$1" &&
+        GIT_INDEX_FILE=$index git add -A -- . "$CODE_EXCLUDE" &&
+        GIT_INDEX_FILE=$index git write-tree)
+    status=$?
+    rm -f "$index"
+    [ "$status" -eq 0 ] || exit 2
+    printf '%s\n' "$tree"
+}
+
+worktree_change() {
+    tree=$(worktree_tree "$HEAD0") || exit 2
+    change_of "$BASE" "$tree"
+}
+
+store_change() {
+    handoff_file=$ROOT/$HANDOFF
+    CHANGE_LINE="Change: $1" FILE_LINES="${2:-}" awk '
+        NR == FNR { if (/^Fingerprint:/) last = FNR; next }
+        FNR > last && (/^Change: / || /^File: /) { next }
+        { print }
+        FNR == last {
+            print ENVIRON["CHANGE_LINE"]
+            n = split(ENVIRON["FILE_LINES"], file, "\n")
+            for (i = 1; i <= n; i++) if (file[i] != "") print "File: " file[i]
+        }
+    ' "$handoff_file" "$handoff_file" >"$handoff_file.crew-tmp" && mv "$handoff_file.crew-tmp" "$handoff_file" || exit 2
+}
+
+changed_refusal() {
+    refuse "the code of $ID changed after the closer committed it: $1" \
+        "Next: a person makes $BRANCH the accepted change of round $ROUND again and runs $CREW close $ID, or returns it with blt rework $ID --reason TEXT"
+}
+
+handoff_code() {
+    current=
+    [ -d "$WORKTREE" ] && current=$(cd "$WORKTREE" && fingerprint)
+    if [ "$current" = "$RECORDED" ]; then
+        STATE="matches the handoff ($current)"
+        change=$(cd "$WORKTREE" && worktree_change) || exit 2
+        store_change "$change"
+        return 0
+    fi
+    accepted=$(closer_lines Change | tail -n 1)
+    if [ -z "$accepted" ] || { [ -d "$WORKTREE" ] && [ "$(cd "$WORKTREE" && git rev-parse -q --verify HEAD)" = "$HEAD0" ]; }; then
+        refuse "the code of $ID is not the code of the last handoff." "$(code_state)" \
+            "Next: restore the code of round $ROUND, or a person returns it with blt rework $ID --reason TEXT"
+    fi
+    if [ -d "$WORKTREE" ] && dirty "$WORKTREE"; then
+        changed_refusal "$(quote "$WORKTREE") has uncommitted changes outside .blt."
+    fi
+    return 1
+}
+
+check_code() {
+    tip=$1
+    handoff_code && return
+    limit=$(($(cd "$MAIN" && git rev-list --count "$BASE..$HEAD0") + 1))
+    [ "$limit" -lt 2 ] && limit=2
+    j=1
+    while [ "$j" -le "$limit" ]; do
+        base=$(cd "$MAIN" && git rev-parse -q --verify "$tip~$j") || break
+        if (cd "$MAIN" && git merge-base --is-ancestor "$base" "$MAIN_BRANCH") &&
+            [ "$(cd "$MAIN" && change_of "$base" "$tip")" = "$accepted" ]; then
+            STATE="the accepted change of round $ROUND, committed by the closer ($(cd "$MAIN" && git rev-parse --short "$tip"))"
+            return
+        fi
+        j=$((j + 1))
+    done
+    changed_refusal "the commits of $BRANCH are not the accepted change of round $ROUND."
+}
+
+accepted_on_main() {
+    floor=${1:-}
+    accepted=$(closer_lines Change | tail -n 1)
+    [ -n "$accepted" ] || return 1
+    limit=$(($(cd "$MAIN" && git rev-list --count "$BASE..$HEAD0") + 1))
+    [ "$limit" -lt 2 ] && limit=2
+    for candidate in $(cd "$MAIN" && git rev-list "$BASE..$MAIN_BRANCH"); do
+        j=1
+        while [ "$j" -le "$limit" ]; do
+            base=$(cd "$MAIN" && git rev-parse -q --verify "$candidate~$j") || break
+            if (cd "$MAIN" && git merge-base --is-ancestor "$base" "$MAIN_BRANCH") &&
+                { [ -z "$floor" ] || (cd "$MAIN" && git merge-base --is-ancestor "$floor" "$base"); } &&
+                [ "$(cd "$MAIN" && change_of "$base" "$candidate")" = "$accepted" ]; then
+                PROOF=$(cd "$MAIN" && git rev-parse --short "$candidate")
+                STATE="the accepted change of round $ROUND, on $MAIN_BRANCH ($PROOF)"
+                return 0
+            fi
+            j=$((j + 1))
+        done
+    done
+    return 1
+}
+
+closed_before_integration() {
+    refuse "$ID is closed, and its accepted code is not on $MAIN_BRANCH. A person reopens it with blt reopen $ID or integrates the code by hand." \
+        "Next: a person runs blt reopen $ID, or integrates the code and keeps the issue closed"
+}
+
+main_code() {
+    current=$(cd "$MAIN" && fingerprint)
+    if [ "$current" = "$RECORDED" ]; then
+        STATE="matches the handoff ($current)"
+        tree=$(cd "$MAIN" && worktree_tree "$HEAD0") || exit 2
+        files=$(cd "$MAIN" && git diff-tree -r --name-only -z --no-renames "$HEAD0" "$tree" -- . "$CODE_EXCLUDE" | tr '\0' '\n')
+        store_change "$(cd "$MAIN" && change_of "$HEAD0" "$tree")" "$files"
+    fi
+    accepted=$(closer_lines Change | tail -n 1)
+    not_handoff="Next: restore the code of round $ROUND, or a person returns it with blt rework $ID --reason TEXT"
+    [ -n "$accepted" ] ||
+        refuse "the code of $ID is not the code of the last handoff." "$(code_state)" "$not_handoff"
+    audited=$(cd "$MAIN" && git rev-parse -q --short --verify "$HEAD0^{commit}") || audited=$HEAD0
+    if ! (cd "$MAIN" && git merge-base --is-ancestor "$HEAD0" "$MAIN_BRANCH" 2>/dev/null); then
+        [ "$STATUS" = closed ] && closed_before_integration
+        refuse "the audited commit of $ID ($audited) is not on $MAIN_BRANCH: the branch was rewritten after the handoff." \
+            "Next: a person puts the audited commit and the accepted code back on $MAIN_BRANCH and runs $CREW close $ID again, or returns it with blt rework $ID --reason TEXT"
+    fi
+    start=2
+    if [ "$accepted" = "$(printf '' | git hash-object --stdin)" ]; then
+        [ "$current" = "$RECORDED" ] ||
+            STATE="the accepted change of round $ROUND is empty, and the audited commit ($audited) is on $MAIN_BRANCH"
+        return
+    fi
+    [ -n "$(accepted_list)" ] ||
+        refuse "the code of $ID is not the code of the last handoff." "$(code_state)" "$not_handoff"
+    if accepted_on_main "$HEAD0"; then
+        changed=$(cd "$MAIN" && files_git status --porcelain -z --no-renames -- | tr '\0' '\n' | cut -c4- | joined)
+        [ -z "$changed" ] ||
+            refuse "the code of $ID changed after the closer committed it: $(quote "$MAIN") has uncommitted changes in files of the accepted change: $changed." \
+                "Next: a person restores these files as they are in commit $PROOF and runs $CREW close $ID again, or returns the issue with blt rework $ID --reason TEXT"
+        return
+    fi
+    [ "$STATUS" = closed ] && closed_before_integration
+    later="Next: a person restores the accepted change of round $ROUND in these files and runs $CREW close $ID again, or returns it with blt rework $ID --reason TEXT"
+    changed=$(cd "$MAIN" && files_git -c core.quotePath=false diff --name-only "$HEAD0" "$MAIN_BRANCH" -- | joined)
+    [ -z "$changed" ] ||
+        refuse "files of the accepted change of $ID were changed by commits on $MAIN_BRANCH after the handoff: $changed." "$later"
+    tree=$(cd "$MAIN" && worktree_tree "$MAIN_BRANCH") || exit 2
+    [ "$(cd "$MAIN" && files_git diff-tree -p -U0 --no-renames --binary --full-index "$MAIN_BRANCH" "$tree" -- | normalized)" = "$accepted" ] ||
+        refuse "the uncommitted changes in the files of the accepted change of $ID ($(accepted_list | joined)) are not the accepted change of round $ROUND: they changed after the handoff." "$later"
+    [ "$current" = "$RECORDED" ] ||
+        STATE="the accepted change of round $ROUND, not yet committed; the audited commit ($audited) is on $MAIN_BRANCH"
+    start=1
+}
+
+worktree_listed() {
+    (cd "$MAIN" && git worktree list --porcelain) | sed -n 's/^worktree //p' | grep -Fqx -- "$WORKTREE"
+}
+
+registry_committed() {
+    [ "$STATUS" = closed ] &&
+        [ -z "$(git status --porcelain -- ":(glob).blt/*/$KEY.md" "$DOCS")" ]
+}
+
+check_registry() {
+    registry=${BLT_DIR:-$ROOT/.blt}
+    if [ -n "${BLT_DIR:-}" ]; then
+        source="named by BLT_DIR"
+    else
+        source="found from the current directory; BLT_DIR is not set"
+    fi
+    by_hand="Next: a person integrates the code and closes $ID by hand: blt close $ID --reason TEXT, then commits the registry"
+    top=$(git rev-parse --show-toplevel 2>/dev/null) && top=$(absolute "$top") ||
+        refuse "the registry $registry ($source) is not in a git repository, so the closer cannot commit it." "$by_hand"
+    [ -z "$MAIN" ] || [ "$top" = "$MAIN" ] ||
+        refuse "the registry $registry ($source) is not in the repository of the main checkout $MAIN, so the closer cannot commit it." "$by_hand"
+}
+
+role_close() {
+    [ $# -eq 1 ] || refuse "usage: blt-crew close ID"
+    load "$1"
+    case $STATUS in
+        review | closed) ;;
+        *)
+            refuse "$ID is $STATUS: the closer works on an issue in review whose last decision is accepted." \
+                "Next: $(next_step)"
+            ;;
+    esac
+    ROUND=$(printf '%02d' "$ROUNDS")
+    dir="$DOCS/review/round-$ROUND"
+    HANDOFF="$dir/handoff.md"
+    DECISION="$dir/decision.md"
+    decided=missing
+    [ -f "$ROOT/$DECISION" ] && decided=$(verdict "$ROOT/$DECISION")
+    if [ "$decided" != accepted ]; then
+        [ "$STATUS" = closed ] &&
+            refuse "$ID is closed, and the last decision (round $ROUND) is not accepted: $decided."
+        refuse "the last decision of $ID (round $ROUND) is not accepted: $decided." \
+            "Next: $(next_step)"
+    fi
+    WORKTREE=
+    BRANCH=
+    if [ -f "$ROOT/$HANDOFF" ]; then
+        WORKTREE=$(recorded Worktree)
+        BRANCH=$(recorded Branch)
+    fi
+    [ -n "$WORKTREE" ] && [ -n "$BRANCH" ] ||
+        refuse "the handoff of $ID does not record where the code is: $HANDOFF has no Worktree: and Branch: lines." \
+            "Next: a person writes the lines Worktree: PATH and Branch: NAME above Fingerprint: in $HANDOFF and runs $CREW close $ID again, or integrates the code and closes $ID by hand: blt close $ID --reason TEXT"
+    RECORDED=$(grep '^Fingerprint: HEAD ' "$ROOT/$HANDOFF" | tail -n 1 | sed 's/^Fingerprint: //')
+    [ -n "$RECORDED" ] ||
+        refuse "the code of $ID is not the code of the last handoff." "$(code_state)" \
+            "Next: a person returns it with blt rework $ID --reason TEXT"
+    HEAD0=${RECORDED#HEAD }
+    HEAD0=${HEAD0%% *}
+    MAIN=
+    if [ -d "$WORKTREE" ]; then
+        [ "$(cd "$WORKTREE" && git symbolic-ref -q --short HEAD)" = "$BRANCH" ] ||
+            refuse "the code of $ID is not on the branch the handoff names: $WORKTREE (branch $BRANCH)." \
+                "Next: check out $BRANCH in $(quote "$WORKTREE"), then run $CREW close $ID again"
+        list=$(cd "$WORKTREE" && git worktree list --porcelain)
+        if [ "$(cd "$WORKTREE" && absolute "$(git rev-parse --git-dir)")" = "$(cd "$WORKTREE" && absolute "$(git rev-parse --git-common-dir)")" ]; then
+            steps=closer-main.md
+            MAIN=$WORKTREE
+        fi
+    else
+        check_registry
+        list=$(git worktree list --porcelain)
+    fi
+    if [ -z "$MAIN" ]; then
+        steps=closer-branch.md
+        printf '%s\n' "$list" | sed -n '2p' | grep -qx bare &&
+            refuse "$WORKTREE is a linked worktree of a bare repository: there is no main checkout to merge into." \
+                "Next: a person integrates the code and closes it: blt close $ID --reason TEXT"
+        MAIN=$(absolute "$(printf '%s\n' "$list" | sed -n '1s/^worktree //p')") ||
+            refuse "the main checkout of $WORKTREE is missing." \
+                "Next: a person integrates the code and closes it: blt close $ID --reason TEXT"
+    fi
+    check_registry
+    MAIN_BRANCH=$(cd "$MAIN" && git symbolic-ref -q --short HEAD) ||
+        refuse "the main checkout $MAIN is not on a branch." \
+            "Next: check out the target branch in $(quote "$MAIN"), then run $CREW close $ID again"
+    BASE=$(cd "$MAIN" && git merge-base "$HEAD0" "$MAIN_BRANCH" 2>/dev/null) || BASE=$HEAD0
+    last=7
+    removed=
+    if [ "$steps" = closer-main.md ]; then
+        last=3
+        main_code
+        if [ "$STATUS" = closed ]; then
+            start=3
+            STATE="committed on $MAIN_BRANCH; $ID is closed"
+        fi
+        FILES=$(accepted_list | while IFS= read -r file; do printf '%s ' "$(quote "$file")"; done)
+        FILES=${FILES% }
+    else
+        tip=$(cd "$MAIN" && git rev-parse -q --verify "refs/heads/$BRANCH") || tip=
+        if [ -n "$tip" ]; then
+            check_code "$tip"
+            merged=no
+            if (cd "$MAIN" && git merge-base --is-ancestor "$tip" "$MAIN_BRANCH"); then
+                merged=yes
+            fi
+            uncommitted=no
+            [ -d "$WORKTREE" ] && dirty "$WORKTREE" && uncommitted=yes
+            if [ "$STATUS" = closed ] && { [ "$uncommitted" = yes ] || [ "$merged" = no ]; }; then
+                closed_before_integration
+            fi
+            if [ "$uncommitted" = yes ]; then
+                start=1
+            elif [ "$merged" = yes ]; then
+                start=5
+                worktree_listed && start=4
+            elif (cd "$MAIN" && git merge-base --is-ancestor "$MAIN_BRANCH" "$tip"); then
+                start=3
+            else
+                start=2
+            fi
+        else
+            accepted_on_main || {
+                [ "$STATUS" = closed ] && closed_before_integration
+                refuse "the accepted code of round $ROUND is not seen on $MAIN_BRANCH." \
+                    "Next: a person integrates the accepted code, or runs blt rework $ID --reason TEXT"
+            }
+            removed=", removed"
+            STATE="merged into $MAIN_BRANCH; the worktree and the branch are removed"
+            start=6
+            [ "$STATUS" = closed ] && start=7
+        fi
+    fi
+    if [ "$start" = "$last" ] && registry_committed; then
+        refuse "$ID is closed and its registry files are committed: the closer has nothing left to do."
+    fi
+    header "closer"
+    printf 'Worktree: %s (branch %s%s)\n' "$WORKTREE" "$BRANCH" "$removed"
+    printf 'Code:  %s\n' "$STATE"
+    printf 'Main:  %s (branch %s)\n' "$MAIN" "$MAIN_BRANCH"
+    if [ "$steps" = closer-main.md ]; then
+        printf 'Mode:  the code is in the main checkout: no rebase, merge, or removal\n'
+    else
+        printf 'Mode:  the code is on its own branch: rebase, merge, and removal\n'
+    fi
+    if [ "$start" -gt 1 ]; then
+        printf 'Start: step %s of %s (the steps before it are done)\n' "$start" "$last"
+    else
+        printf 'Start: step 1 of %s\n' "$last"
+    fi
+    printf 'Decision: accepted (%s)\n' "$DECISION"
+    printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
+    printf '       %s\n' "$HANDOFF"
+    printf 'Write: no crew documents\n'
+    instructions common.md closer.md
+    skip=
+    [ "$STATUS" = closed ] && [ "$steps" = closer-branch.md ] && skip=6
+    render "$SKILL_DIR/roles/$steps" | SKIP_STEP="$skip" awk -v start="$start" '
+        /^[0-9]+\. / { item = $0 + 0; print_item = item >= start && item != ENVIRON["SKIP_STEP"]; if (print_item) print; next }
+        item && /^   / { if (print_item) print; next }
+        { item = 0; print }'
+    printf '\n'
+}
+
 role_status() {
     [ $# -eq 1 ] || [ $# -eq 2 ] || refuse "usage: blt-crew status ID [ROUND]"
     if [ $# -eq 2 ]; then
@@ -779,6 +1145,10 @@ case $command in
     architect)
         need
         role_proposal architect architecture.md architecture "$@"
+        ;;
+    close)
+        need
+        role_close "$@"
         ;;
     status)
         need

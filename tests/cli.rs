@@ -7006,7 +7006,11 @@ fn crew(dir: &Path, args: &[&str]) -> Output {
 
 #[cfg(unix)]
 fn crew_ok(dir: &Path, args: &[&str]) -> String {
-    let o = crew(dir, args);
+    crew_checked_ok(crew(dir, args), args)
+}
+
+#[cfg(unix)]
+fn crew_checked_ok(o: Output, args: &[&str]) -> String {
     assert!(
         o.status.success(),
         "crew {args:?} failed: {}",
@@ -7022,7 +7026,11 @@ fn crew_ok(dir: &Path, args: &[&str]) -> String {
 
 #[cfg(unix)]
 fn crew_refused(dir: &Path, args: &[&str], message: &str) {
-    let o = crew(dir, args);
+    crew_checked_refused(crew(dir, args), args, message);
+}
+
+#[cfg(unix)]
+fn crew_checked_refused(o: Output, args: &[&str], message: &str) -> String {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(2), "crew {args:?} must refuse: {err}");
     assert!(o.stdout.is_empty(), "crew {args:?} refused with stdout");
@@ -7038,6 +7046,7 @@ fn crew_refused(dir: &Path, args: &[&str], message: &str) {
         !err.replace("blt-crew", "").contains("crew"),
         "crew {args:?} names the script instead of the command: {err:?}"
     );
+    err.to_string()
 }
 
 #[cfg(unix)]
@@ -7092,7 +7101,7 @@ const CREW_REMOVED_RULES: [&str; 6] = [
     "subtask",
     "--parent",
     "splitting",
-    "ancestor",
+    ".parent",
     "blt tree",
     "`tree`",
 ];
@@ -7132,6 +7141,7 @@ fn crew_review_loop() {
         ("lead", "# Role: lead auditor"),
         ("architect", "# Role: architect"),
         ("designer", "# Role: designer"),
+        ("closer", "# Role: closer"),
     ];
     let only_role = |out: &str, role: &str| {
         for (name, heading) in roles {
@@ -7182,6 +7192,15 @@ fn crew_review_loop() {
         ),
     );
     crew_refused(&sub, &["audit", &id], "is open");
+    crew_refused(&sub, &["close"], "usage: blt-crew close ID\n");
+    crew_refused(&sub, &["close", &id, "x"], "usage: blt-crew close ID\n");
+    crew_refused(
+        &sub,
+        &["close", &id],
+        &format!(
+            "{id} is open: the closer works on an issue in review whose last decision is accepted.\nNext: blt-crew dev {id}\n"
+        ),
+    );
     crew_refused(&sub, &["status"], "usage: blt-crew status ID [ROUND]");
     crew_refused(
         &sub,
@@ -7204,9 +7223,10 @@ fn crew_review_loop() {
     for rule in [
         "| Step | The person runs | Result |",
         "Start each role in a new session for each round",
-        "The person closes an issue after the lead's decision.",
+        "After the lead accepts a round, the person starts the closer; it closes the issue.",
         "`blt-crew status ID` shows every round so far",
         "`blt-crew flow` prints this person-facing loop.",
+        "| 5 | `/blt-crew close ID` after an accepted decision |",
     ] {
         assert!(flow_prose.contains(rule), "flow lacks {rule:?}: {flow}");
     }
@@ -7403,6 +7423,11 @@ fn crew_review_loop() {
             "round 01 has no report of auditor 2.\nStart a new auditor with: blt-crew audit {id} --extra\n"
         ),
     );
+    crew_refused(
+        &sub,
+        &["close", &id],
+        &format!("the last decision of {id} (round 01) is not accepted: missing.\n{lead_first}"),
+    );
 
     let out = crew_ok(&sub, &["audit", &id, "--extra"]);
     only_role(&out, "auditor");
@@ -7539,6 +7564,13 @@ fn crew_review_loop() {
     let out = crew_ok(&sub, &["audit", &id]);
     only_role(&out, "lead");
     assert!(out.contains("Code:  matches the handoff"), "{out}");
+    let lead_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        lead_prose.contains(&format!(
+            "The person starts the closer (`blt-crew close {id}`); never run `"
+        )) && !lead_prose.contains("The person closes the issue"),
+        "the lead hands an accepted issue to the closer: {out}"
+    );
     assert!(
         out.contains(&format!(
             "After your own audit, run\n   `blt-crew status {id}`."
@@ -7605,12 +7637,12 @@ fn crew_review_loop() {
         (
             "accepted",
             "accepted",
-            "a person closes it: blt close {id} --reason TEXT",
+            "blt-crew close {id} (the closer integrates and closes it)",
         ),
         (
             "accepted — all D items done,\nnothing left",
             "accepted",
-            "a person closes it: blt close {id} --reason TEXT",
+            "blt-crew close {id} (the closer integrates and closes it)",
         ),
         (
             "acceptable",
@@ -7635,7 +7667,53 @@ fn crew_review_loop() {
                 && status.ends_with(&format!("\nNext: {}\n", next.replace("{id}", &id))),
             "decision verdict {written:?}: {status}"
         );
+        if shown != "accepted" {
+            crew_refused(
+                &sub,
+                &["close", &id],
+                &format!(
+                    "the last decision of {id} (round 01) is not accepted: {shown}.\nNext: {}\n",
+                    next.replace("{id}", &id)
+                ),
+            );
+        }
     }
+    set_verdict(&decision, "accepted");
+    fs::write(d.join("code.txt"), "c\n").unwrap();
+    crew_refused(
+        &sub,
+        &["close", &id],
+        &format!(
+            "the code of {id} is not the code of the last handoff.\nWARNING: CHANGED since the handoff.\n"
+        ),
+    );
+    crew_refused(
+        &sub,
+        &["close", &id],
+        &format!(
+            "\nNext: restore the code of round 01, or a person returns it with blt rework {id} --reason TEXT\n"
+        ),
+    );
+    fs::write(d.join("code.txt"), "b\n").unwrap();
+    let out = crew_ok(&sub, &["close", &id]);
+    only_role(&out, "closer");
+    assert!(
+        out.contains("\nMode:  the code is in the main checkout: no rebase, merge, or removal\n")
+            && out.contains("# Steps: code in the main checkout")
+            && !out.contains("# Steps: code on its own branch")
+            && !out.contains("git rebase")
+            && !out.contains("git worktree remove"),
+        "a handoff in the main checkout is closed there: {out}"
+    );
+    fs::write(d.join("code.txt"), "c\n").unwrap();
+    crew_refused(
+        &sub,
+        &["close", &id],
+        &format!(
+            "are not the accepted change of round 01: they changed after the handoff.\nNext: a person restores the accepted change of round 01 in these files and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n"
+        ),
+    );
+    fs::write(d.join("code.txt"), "b\n").unwrap();
     set_verdict(&decision, "changes needed");
     assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
         "\nNext: blt-crew audit {id} (the lead returns it with blt rework)\n"
@@ -8244,6 +8322,1360 @@ fn crew_linked_worktree() {
 }
 
 #[cfg(unix)]
+fn closer_git(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8(o.stdout).unwrap()
+}
+
+#[cfg(unix)]
+struct Closer {
+    _dir: TestDir,
+    d: PathBuf,
+    main: PathBuf,
+    root: PathBuf,
+    code: PathBuf,
+    run: PathBuf,
+    linked: bool,
+    blt_dir: Option<PathBuf>,
+    prefix: String,
+    id: String,
+    key: String,
+    fingerprint: String,
+    other_file: String,
+}
+
+#[cfg(unix)]
+impl Closer {
+    fn new(name: &str, registry: &str, git_registry: bool, linked: bool, blt_dir: bool) -> Closer {
+        Self::new_with_committed_code(name, registry, git_registry, linked, blt_dir, false)
+    }
+
+    fn new_with_committed_code(
+        name: &str,
+        registry: &str,
+        git_registry: bool,
+        linked: bool,
+        blt_dir: bool,
+        committed_code: bool,
+    ) -> Closer {
+        let dir = dir(name);
+        let d = fs::canonicalize(&*dir).unwrap();
+        let main = d.join("main");
+        fs::create_dir(&main).unwrap();
+        closer_git(&main, &["init", "-q", "-b", "main"]);
+        let root = if registry.is_empty() {
+            d.clone()
+        } else {
+            d.join(registry)
+        };
+        fs::create_dir_all(&root).unwrap();
+        if git_registry {
+            closer_git(&root, &["init", "-q", "-b", "main"]);
+        }
+        fs::write(main.join("code.txt"), "a\n").unwrap();
+        ok(&root, &["init", "--no-hooks"]);
+        let id = add(&root, "Closer issue");
+        let key = key_of(&root, &id);
+        closer_git(&main, &["add", "-A"]);
+        closer_git(&main, &["commit", "-qm", "init"]);
+        let inner = root.strip_prefix(&main).ok().map(Path::to_path_buf);
+        let prefix = match &inner {
+            Some(path) if !path.as_os_str().is_empty() => format!("{}/", path.display()),
+            _ => String::new(),
+        };
+        let code = if linked {
+            let wt = d.join("main-b1");
+            closer_git(
+                &main,
+                &["worktree", "add", "-q", "-b", "b1", wt.to_str().unwrap()],
+            );
+            wt
+        } else {
+            main.clone()
+        };
+        let run = match &inner {
+            Some(path) if !blt_dir && !path.as_os_str().is_empty() => code.join(path),
+            _ => code.clone(),
+        };
+        let mut c = Closer {
+            _dir: dir,
+            d,
+            main,
+            root,
+            code,
+            run,
+            linked,
+            blt_dir: None,
+            prefix,
+            id,
+            key,
+            fingerprint: String::new(),
+            other_file: String::new(),
+        };
+        if blt_dir {
+            c.blt_dir = Some(c.root.join(".blt"));
+        }
+        if committed_code {
+            fs::write(c.code.join("code.txt"), "b\n").unwrap();
+            closer_git(&c.code, &["add", "code.txt"]);
+            closer_git(&c.code, &["commit", "-qm", "Add code"]);
+            fs::write(c.code.join("new.txt"), "n\n").unwrap();
+            closer_git(&c.code, &["add", "new.txt"]);
+            closer_git(&c.code, &["commit", "-qm", "Add new file"]);
+        }
+        c.crew_ok(&["dev", &c.id]);
+        if !committed_code {
+            fs::write(c.code.join("code.txt"), "b\n").unwrap();
+            fs::write(c.code.join("new.txt"), "n\n").unwrap();
+        }
+        c.record_fingerprint();
+        ok(&c.root, &["review", &c.id, "--summary", "round 01: done"]);
+        c.crew_ok(&["audit", &c.id]);
+        set_verdict(&c.round().join("decision.md"), "accepted");
+        if linked {
+            fs::write(c.main.join("other.txt"), "o\n").unwrap();
+            closer_git(&c.main, &["add", "other.txt"]);
+            closer_git(&c.main, &["commit", "-qm", "other"]);
+        }
+        let other = add(&c.root, "Other issue");
+        c.other_file = format!("{}.blt/open/{}.md", c.prefix, key_of(&c.root, &other));
+        c
+    }
+
+    fn record_fingerprint(&mut self) {
+        self.fingerprint = crew_ok(&self.code, &["fingerprint"]).trim().to_string();
+        let handoff = self.round().join("handoff.md");
+        let text: Vec<String> = fs::read_to_string(&handoff)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                if line.starts_with("Fingerprint:") {
+                    format!("Fingerprint: {}", self.fingerprint)
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        fs::write(&handoff, text.join("\n")).unwrap();
+    }
+
+    fn round(&self) -> PathBuf {
+        self.root
+            .join(format!(".blt/docs/{}/review/round-01", self.key))
+    }
+
+    fn crew(&self, args: &[&str]) -> Output {
+        let run = match self.run.strip_prefix(&self.code) {
+            Ok(inner) if !self.run.exists() => self.main.join(inner),
+            _ => self.run.clone(),
+        };
+        let mut command = crew_command(&run, args, true);
+        if let Some(blt_dir) = &self.blt_dir {
+            command.env("BLT_DIR", blt_dir);
+        }
+        command.output().unwrap()
+    }
+
+    fn crew_ok(&self, args: &[&str]) -> String {
+        crew_checked_ok(self.crew(args), args)
+    }
+
+    fn close(&self) -> String {
+        self.crew_ok(&["close", &self.id])
+    }
+
+    fn refused(&self, message: &str) -> String {
+        let err = crew_checked_refused(self.crew(&["close", &self.id]), &["close"], message);
+        assert!(
+            !err.contains("(branch )") && !err.contains("out  in"),
+            "a refusal with an empty branch name: {err}"
+        );
+        err
+    }
+
+    fn closed_by_hand(&self) {
+        ok(
+            &self.root,
+            &[
+                "close",
+                &self.id,
+                "--reason",
+                "accepted in round 01",
+                "--summary",
+                "done",
+            ],
+        );
+    }
+
+    fn state(&self) -> Vec<String> {
+        let handoff = fs::read_to_string(self.round().join("handoff.md"))
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with("Change: ") && !line.starts_with("File: "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut state = vec![
+            closer_git(&self.main, &["rev-parse", "HEAD"]),
+            closer_git(&self.main, &["for-each-ref", "refs/heads/"]),
+            closer_git(&self.main, &["worktree", "list", "--porcelain"]),
+            closer_git(&self.main, &["status", "--porcelain"]),
+            show_value(&self.root, &self.id)["status"].to_string(),
+            handoff,
+        ];
+        if self.code.exists() {
+            state.push(closer_git(&self.code, &["status", "--porcelain"]));
+        }
+        state
+    }
+
+    fn refused_closed_unchanged(&self) {
+        let before = self.state();
+        let err = self.refused("");
+        assert_eq!(
+            err,
+            format!(
+                "blt-crew: {id} is closed, and its accepted code is not on main. A person reopens it with blt reopen {id} or integrates the code by hand.\nNext: a person runs blt reopen {id}, or integrates the code and keeps the issue closed\n",
+                id = self.id
+            )
+        );
+        assert_eq!(self.state(), before);
+    }
+
+    fn total(&self) -> usize {
+        if self.linked { 7 } else { 3 }
+    }
+
+    fn expected(&self, n: usize) -> String {
+        let (m, w, r) = (
+            self.main.display(),
+            self.code.display(),
+            self.root.display(),
+        );
+        let blt = match &self.blt_dir {
+            Some(blt_dir) => format!("cd {r} && BLT_DIR={} blt", blt_dir.display()),
+            None => format!("cd {r} && blt"),
+        };
+        let commit_code = if self.linked {
+            format!("cd {w} && git add -A -- . ':(glob,exclude)**/.blt/**' && git commit")
+        } else {
+            format!(
+                "cd {w} && git --literal-pathspecs add -A -- code.txt new.txt && git --literal-pathspecs commit -m MESSAGE -- code.txt new.txt"
+            )
+        };
+        let close = format!("{blt} close {} --reason TEXT --summary TEXT", self.id);
+        let commit_registry = format!(
+            "cd {r} && git add -A -- ':(glob).blt/*/{k}.md' .blt/docs/{k} && git commit",
+            k = self.key
+        );
+        let steps = if self.linked {
+            vec![
+                commit_code,
+                format!("cd {w} && git rebase main"),
+                format!("cd {m} && git merge --ff-only b1"),
+                format!("cd {m} && git worktree remove {w}"),
+                format!("cd {m} && git branch -d b1"),
+                close,
+                commit_registry,
+            ]
+        } else {
+            vec![commit_code, close, commit_registry]
+        };
+        steps[n - 1].clone()
+    }
+
+    fn steps(&self, out: &str) -> Vec<(usize, String)> {
+        let instructions = &out[out.find("# Steps: ").unwrap_or_else(|| panic!("{out}"))..];
+        let mut blocks: Vec<(usize, String)> = Vec::new();
+        let mut open = false;
+        for line in instructions.lines() {
+            match line
+                .split_once(". **")
+                .and_then(|(n, _)| n.parse::<usize>().ok())
+            {
+                Some(n) => {
+                    blocks.push((n, line.to_string()));
+                    open = true;
+                }
+                None if open && line.starts_with("   ") => {
+                    let block = &mut blocks.last_mut().unwrap().1;
+                    block.push(' ');
+                    block.push_str(line.trim());
+                }
+                None => open = false,
+            }
+        }
+        blocks
+            .into_iter()
+            .map(|(n, block)| {
+                let commands: Vec<&str> = block
+                    .split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .filter(|code| code.starts_with("cd "))
+                    .collect();
+                assert_eq!(commands.len(), 1, "step {n}: {block}");
+                assert_eq!(commands[0], self.expected(n), "step {n}: {out}");
+                (n, commands[0].to_string())
+            })
+            .collect()
+    }
+
+    fn run_step(&self, n: usize, command: &str) {
+        let command = if command.ends_with("&& git commit") {
+            let subject = if n == 1 {
+                "Add code"
+            } else {
+                "Close the issue"
+            };
+            format!("{command} -qm '{subject}'")
+        } else if command.contains(" -m MESSAGE ") {
+            command.replace(" -m MESSAGE ", " -qm 'Add code' ")
+        } else {
+            command.replace(
+                "--reason TEXT --summary TEXT",
+                "--reason 'accepted in round 01' --summary done",
+            )
+        };
+        let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+        let o = Command::new("sh")
+            .arg("-c")
+            .arg(&command)
+            .env_remove("BLT_DIR")
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("XDG_STATE_HOME", self.d.join("xdg"))
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .current_dir(&self.d)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "step {n}: {command}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+
+    fn assert_closed(&self) {
+        let main = &self.main;
+        let log = if self.linked {
+            "Close the issue\nAdd code\nother\ninit\n"
+        } else {
+            "Close the issue\nAdd code\ninit\n"
+        };
+        assert_eq!(closer_git(main, &["log", "--format=%s", "main"]), log);
+        let committed = closer_git(main, &["show", "--name-only", "--format=", "main"]);
+        let issue_file = |status: &str| format!("{}.blt/{status}/{}.md", self.prefix, self.key);
+        assert!(
+            committed.contains(&format!("{}\n", issue_file("closed")))
+                && committed.contains(&format!(
+                    "{}.blt/docs/{}/review/round-01/decision.md\n",
+                    self.prefix, self.key
+                ))
+                && committed.lines().all(|path| path
+                    .starts_with(&format!("{}.blt/docs/{}/", self.prefix, self.key))
+                    || path == issue_file("open")
+                    || path == issue_file("closed")),
+            "the registry commit holds only the files of the issue: {committed}"
+        );
+        closer_git(
+            main,
+            &["cat-file", "-e", &format!("main:{}", issue_file("closed"))],
+        );
+        assert_eq!(closer_git(main, &["show", "main:code.txt"]), "b\n");
+        assert_eq!(closer_git(main, &["show", "main:new.txt"]), "n\n");
+        if self.linked {
+            assert!(!self.code.exists());
+            assert_eq!(closer_git(main, &["branch", "--list", "b1"]), "");
+        }
+        assert_eq!(
+            closer_git(main, &["status", "--porcelain", "--untracked-files=all"]),
+            format!("?? {}\n", self.other_file)
+        );
+        assert_eq!(show_value(&self.root, &self.id)["status"], "closed");
+        self.refused(&format!(
+            "blt-crew: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
+            self.id
+        ));
+    }
+
+    fn finish(&self, stop: usize) {
+        let total = self.total();
+        let out = self.close();
+        assert!(
+            out.contains(&format!("\nStart: step 1 of {total}\n")),
+            "{out}"
+        );
+        let steps = self.steps(&out);
+        assert_eq!(
+            steps.iter().map(|step| step.0).collect::<Vec<_>>(),
+            (1..=total).collect::<Vec<_>>(),
+            "{out}"
+        );
+        for (n, command) in &steps[..stop] {
+            self.run_step(*n, command);
+        }
+        if stop == 0 {
+            for (n, command) in &steps {
+                self.run_step(*n, command);
+            }
+        } else if stop < total {
+            let out = self.close();
+            assert!(
+                out.contains(&format!(
+                    "\nStart: step {} of {total} (the steps before it are done)\n",
+                    stop + 1
+                )),
+                "stopped after step {stop}: {out}"
+            );
+            let left = self.steps(&out);
+            assert_eq!(
+                left.iter().map(|step| step.0).collect::<Vec<_>>(),
+                (stop + 1..=total).collect::<Vec<_>>(),
+                "stopped after step {stop}: {out}"
+            );
+            for (n, done) in &steps[..stop] {
+                assert!(
+                    !out.contains(&format!("\n{n}. **")) && !out.contains(done.as_str()),
+                    "stopped after step {stop}, step {n} is printed again: {out}"
+                );
+            }
+            if self.linked && stop >= 5 {
+                assert!(
+                    out.contains(&format!(
+                        "\nWorktree: {} (branch b1, removed)\nCode:  merged into main; the worktree and the branch are removed\n",
+                        self.code.display()
+                    )),
+                    "{out}"
+                );
+            }
+            for (n, command) in &left {
+                self.run_step(*n, command);
+            }
+        }
+        self.assert_closed();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer() {
+    let c = Closer::new("closer", "main", false, true, false);
+    let (m, w) = (c.main.display(), c.code.display());
+    let id = &c.id;
+    let round = format!(".blt/docs/{}/review/round-01", c.key);
+    let decision = c.round().join("decision.md");
+    set_verdict(&decision, "");
+    c.refused(&format!(
+        "the last decision of {id} (round 01) is not accepted: in progress.\nNext: blt-crew audit {id} (the lead continues the round)\n"
+    ));
+    set_verdict(&decision, "accepted");
+    assert!(c.crew_ok(&["status", id]).ends_with(&format!(
+        "\nNext: blt-crew close {id} (the closer integrates and closes it)\n"
+    )));
+
+    closer_git(&c.code, &["checkout", "-q", "-b", "other"]);
+    c.refused(&format!(
+        "blt-crew: the code of {id} is not on the branch the handoff names: {w} (branch b1).\nNext: check out b1 in {w}, then run blt-crew close {id} again\n"
+    ));
+    closer_git(&c.code, &["checkout", "-q", "b1"]);
+    closer_git(&c.code, &["branch", "-q", "-D", "other"]);
+    closer_git(&c.main, &["checkout", "-q", "--detach"]);
+    c.refused(&format!(
+        "blt-crew: the main checkout {m} is not on a branch.\nNext: check out the target branch in {m}, then run blt-crew close {id} again\n"
+    ));
+    closer_git(&c.main, &["checkout", "-q", "main"]);
+
+    let handoff = c.round().join("handoff.md");
+    let text = fs::read_to_string(&handoff).unwrap();
+    fs::write(
+        &handoff,
+        text.lines()
+            .filter(|line| !line.starts_with("Worktree: ") && !line.starts_with("Branch: "))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        format!(
+            "blt-crew: the handoff of {id} does not record where the code is: {round}/handoff.md has no Worktree: and Branch: lines.\nNext: a person writes the lines Worktree: PATH and Branch: NAME above Fingerprint: in {round}/handoff.md and runs blt-crew close {id} again, or integrates the code and closes {id} by hand: blt close {id} --reason TEXT\n"
+        )
+    );
+    fs::write(&handoff, &text).unwrap();
+
+    let out = c.close();
+    let base = closer_git(&c.main, &["rev-parse", "main~1"]);
+    assert!(
+        out.starts_with(&format!(
+            "Role:  closer\nIssue: {id} (review)\nRound: 01\nRoot:  {m} (paths below are relative to it)\nWorktree: {w} (branch b1)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is on its own branch: rebase, merge, and removal\nStart: step 1 of 7\nDecision: accepted ({round}/decision.md)\nRead:  cd {m} && blt show {id} (the contract)\n       {round}/handoff.md\nWrite: no crew documents\n\n--- instructions ---\n",
+            f = c.fingerprint
+        )),
+        "{out}"
+    );
+    for heading in [
+        "# blt-crew: rules for every role",
+        "# Role: closer",
+        "# Steps: code on its own branch",
+    ] {
+        assert!(out.contains(heading), "{heading}: {out}");
+    }
+    for other_role in [
+        "# Steps: code in the main checkout",
+        "# Role: developer",
+        "# Role: lead auditor",
+        "# Splitting into subtasks",
+        "# Auditing rules",
+    ] {
+        assert!(!out.contains(other_role), "{other_role}: {out}");
+    }
+    for (at, _) in out.match_indices("blt ") {
+        assert!(
+            out[..at].ends_with(&format!("cd {m} && ")),
+            "a blt command without cd to the main checkout at byte {at}:\n{out}"
+        );
+    }
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "allows, for this issue only, the steps below",
+        "Never push, unless the person tells you to.",
+        "(a conflict, a failed gate, a git or Billet error, or anything you do not expect), stop at once.",
+        "On a conflict, run `git rebase --abort` so the branch is as before, and stop.",
+        &format!(
+            "If it does not print {} (the base of the audited code), the rebase moved the code onto a new base: run the repository's gates",
+            base.trim()
+        ),
+        "If a gate fails, stop.",
+        "If `git status --porcelain` still shows changes after the commit, stop.",
+        "Before the commit, `git diff --cached --name-only` must show only those files; other changes in the registry stay as they are.",
+        "Never use `--force` or `-D`.",
+    ] {
+        assert!(prose.contains(rule), "{rule}: {out}");
+    }
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    let changed = format!("blt-crew: the code of {id} changed after the closer committed it: ");
+    let changed_next = format!(
+        "\nNext: a person makes b1 the accepted change of round 01 again and runs blt-crew close {id}, or returns it with blt rework {id} --reason TEXT\n"
+    );
+    fs::write(c.code.join("code.txt"), "x\n").unwrap();
+    c.refused(&format!(
+        "{changed}{w} has uncommitted changes outside .blt.{changed_next}"
+    ));
+    closer_git(&c.code, &["checkout", "-q", "code.txt"]);
+    let good = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    fs::write(c.code.join("code.txt"), "y\n").unwrap();
+    closer_git(&c.code, &["commit", "-qam", "Amend", "--amend"]);
+    let not_accepted = format!(
+        "{changed}the commits of b1 are not the accepted change of round 01.{changed_next}"
+    );
+    c.refused(&not_accepted);
+    closer_git(&c.code, &["reset", "-q", "--hard", good.trim()]);
+    fs::write(c.code.join("extra.txt"), "e\n").unwrap();
+    closer_git(&c.code, &["add", "extra.txt"]);
+    closer_git(&c.code, &["commit", "-qm", "Extra"]);
+    c.refused(&not_accepted);
+    closer_git(&c.code, &["reset", "-q", "--hard", "HEAD~1"]);
+
+    let out = c.close();
+    assert!(
+        out.contains(&format!(
+            "\nCode:  the accepted change of round 01, committed by the closer ({})\n",
+            &good.trim()[..7]
+        )) && out.contains("\nStart: step 2 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    let left = c.steps(&out);
+    c.run_step(2, &left[0].1);
+    assert_ne!(
+        closer_git(&c.code, &["merge-base", "HEAD", "main"]),
+        base,
+        "the rebase moved the code onto a new base, so the gates run again"
+    );
+    c.run_step(3, &left[1].1);
+    fs::write(c.code.join("code.txt"), "z\n").unwrap();
+    c.refused(&format!(
+        "{changed}{w} has uncommitted changes outside .blt.{changed_next}"
+    ));
+    closer_git(&c.code, &["checkout", "-q", "code.txt"]);
+    fs::write(c.code.join("extra.txt"), "e\n").unwrap();
+    closer_git(&c.code, &["add", "extra.txt"]);
+    closer_git(&c.code, &["commit", "-qm", "Extra"]);
+    c.refused(&not_accepted);
+    closer_git(&c.code, &["reset", "-q", "--hard", "HEAD~1"]);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 4 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    c.assert_closed();
+    assert!(!c.crew_ok(&["status", id]).contains("Next:"));
+
+    let c = Closer::new("closer-main", "main", false, false, false);
+    let out = c.close();
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {m} (branch main)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is in the main checkout: no rebase, merge, or removal\nStart: step 1 of 3\n",
+            m = c.main.display(),
+            f = c.fingerprint
+        )) && out.contains("# Steps: code in the main checkout")
+            && !out.contains("# Steps: code on its own branch")
+            && !out.contains("git rebase")
+            && !out.contains("git worktree remove")
+            && !out.contains("git merge"),
+        "{out}"
+    );
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "It is the code of the audit, so do not run the gates again.",
+        "Put the commit message in place of MESSAGE, before `--`. The commit takes only these files.",
+        "Changes in other files are not the accepted work: they stay as they are, out of the commit, also when they are staged.",
+        "Before the commit, `git diff --cached --name-only` must show only those files; other changes in the registry stay as they are.",
+    ] {
+        assert!(prose.contains(rule), "{rule}: {out}");
+    }
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    let good = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    fs::write(c.main.join("code.txt"), "x\n").unwrap();
+    let before = c.state();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        format!(
+            "blt-crew: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: code.txt.\nNext: a person restores these files as they are in commit {hash} and runs blt-crew close {id} again, or returns the issue with blt rework {id} --reason TEXT\n",
+            id = c.id,
+            m = c.main.display(),
+            hash = &good.trim()[..7]
+        )
+    );
+    assert_eq!(c.state(), before);
+    closer_git(&c.main, &["checkout", "-q", "code.txt"]);
+    fs::write(c.main.join("code.txt"), "y\n").unwrap();
+    closer_git(
+        &c.main,
+        &["commit", "-qm", "Amend", "--amend", "--", "code.txt"],
+    );
+    c.refused(&format!(
+        "blt-crew: files of the accepted change of {} were changed by commits on main after the handoff: code.txt, new.txt.\n",
+        c.id
+    ));
+    closer_git(&c.main, &["reset", "-q", "--soft", good.trim()]);
+    closer_git(&c.main, &["checkout", "-q", "HEAD", "--", "code.txt"]);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 2 of 3 (the steps before it are done)\n"),
+        "{out}"
+    );
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    c.assert_closed();
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_resumes_committed_branch_after_main_moves() {
+    let c = Closer::new_with_committed_code("closer-committed", "main", false, true, false, true);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 2 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    let steps = c.steps(&out);
+    assert_eq!(
+        steps.iter().map(|step| step.0).collect::<Vec<_>>(),
+        (2..=7).collect::<Vec<_>>()
+    );
+    c.run_step(2, &steps[0].1);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 3 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    let steps = c.steps(&out);
+    c.run_step(3, &steps[0].1);
+    c.run_step(4, &steps[1].1);
+    c.run_step(5, &steps[2].1);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 6 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    c.run_step(6, &c.steps(&out)[0].1);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 7 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    c.run_step(7, &c.steps(&out)[0].1);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_a_base_outside_main() {
+    let c = Closer::new("closer-base", "main", false, true, false);
+    let out = c.close();
+    c.run_step(1, &c.steps(&out)[0].1);
+    closer_git(&c.main, &["checkout", "-q", "-b", "side"]);
+    fs::write(c.main.join("side.txt"), "side\n").unwrap();
+    closer_git(&c.main, &["add", "side.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "side"]);
+    closer_git(&c.main, &["checkout", "-q", "main"]);
+    closer_git(&c.code, &["rebase", "side"]);
+    let before = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    c.refused("the commits of b1 are not the accepted change of round 01.");
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), before);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_a_removed_branch_before_merge() {
+    let c = Closer::new("closer-before-merge", "main", false, true, false);
+    let out = c.close();
+    c.run_step(1, &c.steps(&out)[0].1);
+    closer_git(&c.main, &["worktree", "remove", c.code.to_str().unwrap()]);
+    closer_git(&c.main, &["branch", "-D", "b1"]);
+    let before = c.state();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        "blt-crew: the accepted code of round 01 is not seen on main.\nNext: a person integrates the accepted code, or runs blt rework B1 --reason TEXT\n"
+            .replace("B1", &c.id)
+    );
+    assert_eq!(c.state(), before);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_a_closed_issue_after_its_branch_was_removed() {
+    let c = Closer::new("closer-closed-removed", "main", false, true, false);
+    let out = c.close();
+    c.run_step(1, &c.steps(&out)[0].1);
+    closer_git(&c.main, &["worktree", "remove", c.code.to_str().unwrap()]);
+    closer_git(&c.main, &["branch", "-D", "b1"]);
+    c.closed_by_hand();
+    c.refused_closed_unchanged();
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_a_closed_issue_with_uncommitted_branch_code() {
+    let c = Closer::new("closer-closed-uncommitted", "main", false, true, false);
+    c.closed_by_hand();
+    c.refused_closed_unchanged();
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_resumes_after_removed_branch_was_merged() {
+    let c = Closer::new("closer-after-merge", "main", false, true, false);
+    let out = c.close();
+    let steps = c.steps(&out);
+    for (n, command) in &steps[..5] {
+        c.run_step(*n, command);
+    }
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 6 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    c.run_step(6, &c.steps(&out)[0].1);
+    c.run_step(7, &c.steps(&c.close())[0].1);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_removes_a_worktree_whose_directory_was_deleted() {
+    let c = Closer::new("closer-deleted-dir", "main", false, true, false);
+    let out = c.close();
+    let steps = c.steps(&out);
+    for (n, command) in &steps[..3] {
+        c.run_step(*n, command);
+    }
+    fs::remove_dir_all(&c.code).unwrap();
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 4 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    let left = c.steps(&out);
+    assert_eq!(
+        left.iter().map(|step| step.0).collect::<Vec<_>>(),
+        (4..=7).collect::<Vec<_>>(),
+        "{out}"
+    );
+    for (n, command) in &left {
+        c.run_step(*n, command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(closer_git(&c.main, &["branch", "--list", "b1"]), "");
+    assert_eq!(
+        closer_git(&c.main, &["worktree", "list", "--porcelain"])
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .collect::<Vec<_>>(),
+        vec![format!("worktree {}", c.main.display())]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_resumes_after_removed_branch_when_main_moved() {
+    let c = Closer::new("closer-removed-moved", "main", false, true, false);
+    let out = c.close();
+    let steps = c.steps(&out);
+    for (n, command) in &steps[..5] {
+        c.run_step(*n, command);
+    }
+    fs::write(c.main.join("later.txt"), "l\n").unwrap();
+    closer_git(&c.main, &["add", "later.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "later"]);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 6 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    c.run_step(6, &c.steps(&out)[0].1);
+    c.run_step(7, &c.steps(&c.close())[0].1);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_resumes_main_code_after_main_moved() {
+    let c = Closer::new("closer-main-moved", "main", false, false, false);
+    let out = c.close();
+    c.run_step(1, &c.steps(&out)[0].1);
+    fs::write(c.main.join("later.txt"), "l\n").unwrap();
+    closer_git(&c.main, &["add", "later.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "later"]);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 2 of 3 (the steps before it are done)\n"),
+        "{out}"
+    );
+    let left = c.steps(&out);
+    assert_eq!(
+        left.iter().map(|step| step.0).collect::<Vec<_>>(),
+        vec![2, 3],
+        "{out}"
+    );
+    for (n, command) in &left {
+        c.run_step(*n, command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["log", "--format=%s", "main"]),
+        "Close the issue\nlater\nAdd code\ninit\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["status", "--porcelain", "--untracked-files=all"]),
+        format!("?? {}\n", c.other_file)
+    );
+    c.refused(&format!(
+        "blt-crew: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
+        c.id
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_main_code_whose_commit_left_main() {
+    let c = Closer::new("closer-main-lost", "main", false, false, false);
+    let out = c.close();
+    c.run_step(1, &c.steps(&out)[0].1);
+    closer_git(&c.main, &["reset", "-q", "--keep", "HEAD~1"]);
+    fs::write(c.main.join("later.txt"), "l\n").unwrap();
+    closer_git(&c.main, &["add", "later.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "later"]);
+    let before = c.state();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        format!(
+            "blt-crew: the uncommitted changes in the files of the accepted change of {id} (code.txt, new.txt) are not the accepted change of round 01: they changed after the handoff.\nNext: a person restores the accepted change of round 01 in these files and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n",
+            id = c.id
+        )
+    );
+    assert_eq!(c.state(), before);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_closes_committed_main_code_after_main_moved() {
+    let c = Closer::new_with_committed_code("closer-main-done", "main", false, false, false, true);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 2 of 3 (the steps before it are done)\n"),
+        "{out}"
+    );
+    fs::write(c.main.join("later.txt"), "l\n").unwrap();
+    closer_git(&c.main, &["add", "later.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "later"]);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 2 of 3 (the steps before it are done)\n"),
+        "{out}"
+    );
+    let left = c.steps(&out);
+    assert_eq!(
+        left.iter().map(|step| step.0).collect::<Vec<_>>(),
+        vec![2, 3],
+        "{out}"
+    );
+    for (n, command) in &left {
+        c.run_step(*n, command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["log", "--format=%s", "main"]),
+        "Close the issue\nlater\nAdd new file\nAdd code\ninit\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["status", "--porcelain", "--untracked-files=all"]),
+        format!("?? {}\n", c.other_file)
+    );
+    c.refused(&format!(
+        "blt-crew: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
+        c.id
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_committed_main_code_after_main_was_rewritten() {
+    let c =
+        Closer::new_with_committed_code("closer-main-rewritten", "main", false, false, false, true);
+    let audited = closer_git(&c.main, &["rev-parse", "--short", "HEAD"]);
+    c.close();
+    closer_git(&c.main, &["reset", "-q", "--keep", "HEAD~2"]);
+    closer_git(&c.main, &["add", &c.other_file]);
+    closer_git(&c.main, &["commit", "-qm", "other issue"]);
+    let before = c.state();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        format!(
+            "blt-crew: the audited commit of {id} ({audited}) is not on main: the branch was rewritten after the handoff.\nNext: a person puts the audited commit and the accepted code back on main and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n",
+            id = c.id,
+            audited = audited.trim()
+        )
+    );
+    assert_eq!(c.state(), before);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_closed_main_code_whose_commit_left_main() {
+    let c = Closer::new("closer-main-closed-lost", "main", false, false, false);
+    let out = c.close();
+    c.run_step(1, &c.steps(&out)[0].1);
+    closer_git(&c.main, &["reset", "-q", "--keep", "HEAD~1"]);
+    fs::write(c.main.join("later.txt"), "l\n").unwrap();
+    closer_git(&c.main, &["add", "later.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "later"]);
+    c.closed_by_hand();
+    c.refused_closed_unchanged();
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_commits_only_accepted_files_after_main_moved() {
+    let c = Closer::new("closer-main-other-commit", "main", false, false, false);
+    let out = c.close();
+    assert!(out.contains("\nStart: step 1 of 3\n"), "{out}");
+    fs::write(c.main.join("later.txt"), "l\n").unwrap();
+    closer_git(&c.main, &["add", "later.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "later"]);
+    fs::write(c.main.join("draft.txt"), "d\n").unwrap();
+    let out = c.close();
+    assert!(out.contains("\nStart: step 1 of 3\n"), "{out}");
+    let steps = c.steps(&out);
+    assert_eq!(
+        steps.iter().map(|step| step.0).collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "{out}"
+    );
+    for (n, command) in &steps {
+        c.run_step(*n, command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["log", "--format=%s", "main"]),
+        "Close the issue\nAdd code\nlater\ninit\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["show", "--name-only", "--format=", "main~1"]),
+        "code.txt\nnew.txt\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["status", "--porcelain", "--untracked-files=all"]),
+        format!("?? {}\n?? draft.txt\n", c.other_file)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_main_code_whose_files_changed_on_main() {
+    let c = Closer::new("closer-main-file-commit", "main", false, false, false);
+    c.close();
+    fs::write(c.main.join("code.txt"), "c\n").unwrap();
+    closer_git(
+        &c.main,
+        &["commit", "-qm", "other session", "--", "code.txt"],
+    );
+    let before = c.state();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        format!(
+            "blt-crew: files of the accepted change of {id} were changed by commits on main after the handoff: code.txt.\nNext: a person restores the accepted change of round 01 in these files and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n",
+            id = c.id
+        )
+    );
+    assert_eq!(c.state(), before);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_leaves_other_uncommitted_files_in_main() {
+    let c = Closer::new("closer-main-other-file", "main", false, false, false);
+    c.close();
+    fs::write(c.main.join("session.txt"), "s\n").unwrap();
+    closer_git(&c.main, &["add", "session.txt"]);
+    let out = c.close();
+    assert!(out.contains("\nStart: step 1 of 3\n"), "{out}");
+    c.run_step(1, &c.steps(&out)[0].1);
+    assert_eq!(
+        closer_git(&c.main, &["show", "--name-only", "--format=", "HEAD"]),
+        "code.txt\nnew.txt\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["diff", "--cached", "--name-only"]),
+        "session.txt\n"
+    );
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 2 of 3 (the steps before it are done)\n"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_main_code_whose_audited_commit_was_reverted() {
+    let mut c = Closer::new("closer-main-reverted", "main", false, false, false);
+    fs::write(c.main.join("pre.txt"), "p\n").unwrap();
+    closer_git(&c.main, &["add", "pre.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "pre"]);
+    c.record_fingerprint();
+    c.close();
+    closer_git(&c.main, &["rm", "-q", "pre.txt"]);
+    closer_git(&c.main, &["add", "code.txt", "new.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Add code and revert pre"]);
+    let before = c.state();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        format!(
+            "blt-crew: files of the accepted change of {id} were changed by commits on main after the handoff: code.txt, new.txt.\nNext: a person restores the accepted change of round 01 in these files and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n",
+            id = c.id
+        )
+    );
+    assert_eq!(c.state(), before);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_closed_committed_main_code_whose_commit_left_main() {
+    let c = Closer::new_with_committed_code(
+        "closer-main-closed-rewritten",
+        "main",
+        false,
+        false,
+        false,
+        true,
+    );
+    c.close();
+    c.closed_by_hand();
+    closer_git(&c.main, &["reset", "-q", "--keep", "HEAD~2"]);
+    c.refused_closed_unchanged();
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_keeps_change_and_file_lines_of_the_handoff_body() {
+    let c = Closer::new("closer-main-body-lines", "main", false, false, false);
+    let handoff = c.round().join("handoff.md");
+    let body = "## Changes\n\nFile: notes about crew\nChange: not a hash\n";
+    let text = fs::read_to_string(&handoff)
+        .unwrap()
+        .replacen("## Changes\n", body, 1);
+    assert!(text.contains(body));
+    fs::write(&handoff, text).unwrap();
+    let out = c.close();
+    let text = fs::read_to_string(&handoff).unwrap();
+    let changes = &text[text.find("## Changes\n").unwrap()..];
+    let changes = &changes[..changes[1..].find("\n## ").unwrap() + 2];
+    assert_eq!(changes, format!("{body}\n"), "{text}");
+    let steps = c.steps(&out);
+    assert_eq!(
+        steps.iter().map(|step| step.0).collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "{out}"
+    );
+    for (n, command) in &steps {
+        c.run_step(*n, command);
+    }
+    c.assert_closed();
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_main_code_without_file_lines() {
+    let c = Closer::new("closer-main-no-files", "main", false, false, false);
+    c.close();
+    fs::write(c.main.join("session.txt"), "s\n").unwrap();
+    let handoff = c.round().join("handoff.md");
+    let text = fs::read_to_string(&handoff).unwrap();
+    assert!(text.contains("\nFile: code.txt\nFile: new.txt\n"), "{text}");
+    fs::write(
+        &handoff,
+        text.lines()
+            .filter(|line| !line.starts_with("File: "))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let before = c.state();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        format!(
+            "blt-crew: the code of {id} is not the code of the last handoff.\nWARNING: CHANGED since the handoff.\n  handoff: {before}\n  now:     {now}\nNext: restore the code of round 01, or a person returns it with blt rework {id} --reason TEXT\n",
+            id = c.id,
+            before = c.fingerprint,
+            now = crew_ok(&c.main, &["fingerprint"]).trim()
+        )
+    );
+    assert_eq!(c.state(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_names_a_changed_main_file_with_a_space() {
+    let mut c = Closer::new("closer-main-space", "main", false, false, false);
+    fs::write(c.main.join("new name.txt"), "s\n").unwrap();
+    c.record_fingerprint();
+    let out = c.close();
+    let step = &out[out.find("1. **Commit the code.**").unwrap()..];
+    let command = step.split('`').nth(1).unwrap();
+    assert!(
+        command.ends_with(" -- code.txt 'new name.txt' new.txt"),
+        "{command}"
+    );
+    c.run_step(1, command);
+    let good = closer_git(&c.main, &["rev-parse", "--short", "HEAD"]);
+    fs::write(c.main.join("new name.txt"), "x\n").unwrap();
+    let err = c.refused("");
+    assert_eq!(
+        err,
+        format!(
+            "blt-crew: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: new name.txt.\nNext: a person restores these files as they are in commit {hash} and runs blt-crew close {id} again, or returns the issue with blt rework {id} --reason TEXT\n",
+            id = c.id,
+            m = c.main.display(),
+            hash = good.trim()
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_skips_close_for_a_closed_merged_issue() {
+    let c = Closer::new("closer-closed-merged", "main", false, true, false);
+    let out = c.close();
+    let steps = c.steps(&out);
+    for (n, command) in &steps[..3] {
+        c.run_step(*n, command);
+    }
+    ok(
+        &c.root,
+        &[
+            "close",
+            &c.id,
+            "--reason",
+            "accepted in round 01",
+            "--summary",
+            "done",
+        ],
+    );
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 4 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    assert!(!out.contains("\n6. **Close."), "{out}");
+    assert!(out.contains("\n7. **Commit the registry."), "{out}");
+    c.run_step(4, &c.steps(&out)[0].1);
+    c.run_step(5, &c.steps(&c.close())[0].1);
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 7 of 7 (the steps before it are done)\n"),
+        "{out}"
+    );
+    c.run_step(7, &c.steps(&out)[0].1);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_a_closed_unmerged_issue() {
+    let c = Closer::new("closer-closed-unmerged", "main", false, true, false);
+    let out = c.close();
+    c.run_step(1, &c.steps(&out)[0].1);
+    c.closed_by_hand();
+    c.refused_closed_unchanged();
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_closed_main_code_with_uncommitted_changes() {
+    let c = Closer::new("closer-closed-dirty", "main", false, false, false);
+    ok(
+        &c.root,
+        &[
+            "close",
+            &c.id,
+            "--reason",
+            "accepted in round 01",
+            "--summary",
+            "done",
+        ],
+    );
+    c.refused("is closed, and its accepted code is not on main");
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_rejects_closed_issue_with_unaccepted_decision() {
+    let c = Closer::new("closer-closed-decision", "main", false, false, false);
+    set_verdict(&c.round().join("decision.md"), "changes needed");
+    ok(
+        &c.root,
+        &[
+            "close",
+            &c.id,
+            "--reason",
+            "accepted in round 01",
+            "--summary",
+            "done",
+        ],
+    );
+    c.refused(&format!(
+        "{} is closed, and the last decision (round 01) is not accepted: changes needed.",
+        c.id
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_resumes_after_each_step() {
+    for linked in [true, false] {
+        let total = if linked { 7 } else { 3 };
+        for stop in 1..=total {
+            Closer::new("closer-resume", "main", false, linked, false).finish(stop);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_commits_a_registry_in_a_subdirectory() {
+    for linked in [true, false] {
+        for blt_dir in [false, true] {
+            Closer::new("closer-sub", "main/sub", false, linked, blt_dir).finish(0);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closer_refuses_a_registry_outside_the_repository() {
+    for (registry, git_registry, linked, blt_dir) in [
+        ("reg", false, false, true),
+        ("reg", false, true, true),
+        ("reg", true, false, true),
+        ("", false, false, false),
+    ] {
+        let c = Closer::new("closer-outside", registry, git_registry, linked, blt_dir);
+        let snapshot = || {
+            (
+                closer_git(&c.main, &["status", "--porcelain", "--untracked-files=all"]),
+                closer_git(&c.main, &["rev-parse", "HEAD"]),
+                fs::read_to_string(c.round().join("handoff.md")).unwrap(),
+                show_value(&c.root, &c.id)["status"].clone(),
+                c.code.exists(),
+            )
+        };
+        let before = snapshot();
+        let source = if blt_dir {
+            "named by BLT_DIR"
+        } else {
+            "found from the current directory; BLT_DIR is not set"
+        };
+        let place = if git_registry {
+            format!(
+                "is not in the repository of the main checkout {}",
+                c.main.display()
+            )
+        } else {
+            "is not in a git repository".to_string()
+        };
+        let err = c.refused("");
+        assert_eq!(
+            err,
+            format!(
+                "blt-crew: the registry {}/.blt ({source}) {place}, so the closer cannot commit it.\nNext: a person integrates the code and closes {id} by hand: blt close {id} --reason TEXT, then commits the registry\n",
+                c.root.display(),
+                id = c.id
+            )
+        );
+        assert_eq!(snapshot(), before);
+        assert_eq!(before.3, "review");
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn crew_shows_people_only_the_usage_forms() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -8264,6 +9696,16 @@ fn crew_shows_people_only_the_usage_forms() {
         )
         .collect();
     let skill = fs::read_to_string(root.join("crew/SKILL.md")).unwrap();
+    assert!(
+        skill
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains(
+                "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`) yourself."
+            ),
+        "an agent never starts the closer on its own choice: {skill}"
+    );
     let hint = skill
         .lines()
         .find_map(|line| line.strip_prefix("argument-hint: "))

@@ -4,7 +4,8 @@ An optional review loop for coding agents on top of Billet. A designer
 designs what the user sees and an architect turns a proposal into a
 contract, a developer implements it, one or more auditors
 check it independently, and a lead auditor merges their reports into the
-single decision the developer works from. Billet itself is unchanged: crew
+single decision the developer works from. After the lead accepts a round,
+a closer integrates the code and closes the issue. Billet itself is unchanged: crew
 uses statuses, the history, notes, and the issue's documents directory.
 
 ## The loop
@@ -17,7 +18,7 @@ uses statuses, the history, notes, and the issue's documents directory.
 | 2 | optional: `/blt-crew audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
 | 3 | `/blt-crew audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
 | 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
-| 5 | the person runs `blt close ID --reason ...` | done |
+| 5 | `/blt-crew close ID` after an accepted decision | the code committed and merged into `main`, the issue's branch removed, the issue closed, its `.blt` files committed on `main` |
 
 In Antigravity (`agy`), start a role with `/blt-crew dev ID`. In Codex, use
 `$blt-crew dev ID`, and in Devin use `/agents:blt-crew dev ID`. In a
@@ -25,7 +26,8 @@ terminal, or when an agent proposes the next step, the same command is
 `blt-crew dev ID`.
 
 Start each role in a new session for each round and keep that session for the
-round. The person closes an issue after the lead's decision.
+round. After the lead accepts a round, the person starts the closer; it
+closes the issue.
 
 `blt-crew status ID` shows every round so far: the developer handoff, and each
 audit report and the decision with its verdict and the number of findings or
@@ -73,7 +75,8 @@ checkout's working tree and reach `main` from there: after the branch is
 integrated (`git rebase main` in the worktree, then `git merge --ff-only`
 in the main checkout), commit the issue's `.blt` files on `main`. Keep
 `.blt` out of the branch's commits, so the merge never meets the main
-checkout's uncommitted registry changes.
+checkout's uncommitted registry changes. `blt-crew close ID` does these
+steps for an accepted issue (see [Role details](#role-details)).
 
 ## Install
 
@@ -114,7 +117,8 @@ skill explicitly, as shown in [The loop](#the-loop).
   of the rounds, or the person's part of the loop (`blt-crew flow` prints
   [The loop](#the-loop)).
 - `roles/`: `common.md` for every role, `auditing.md` for auditors and the
-  lead, and one file per role.
+  lead, and one file per role; `close` adds `closer-branch.md` or
+  `closer-main.md` to `closer.md`, by where the code is.
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
   `decision.md`.
 
@@ -155,6 +159,88 @@ in the issue's history. Documents live in
 frozen: the developer records a fingerprint of the working tree in the
 handoff, and auditors and the lead are warned when the code no longer
 matches it.
+
+`blt-crew close ID` starts the closer. crew refuses it unless the issue
+is in review, the last round's decision is accepted, the handoff records
+the code's worktree and branch, the code fingerprint is the one in the
+last handoff, and the recorded checkout is still on the recorded branch;
+for a linked worktree, the main checkout must be on a branch. crew also
+refuses, before any step, when the registry's directory is not in the
+main checkout's repository or not in git: the message gives the registry's
+path, says whether BLT_DIR names it, and says that the issue must be
+closed by hand. A registry in a subdirectory of that repository works,
+with BLT_DIR and without it: the registry commit runs in the registry's
+directory. Invoking the closer for an issue is the person's permission,
+for that issue only, to do these steps without asking, in this order:
+
+- code in a linked worktree: commit the code on its branch, rebase it on
+  the main checkout's branch, merge it with `git merge --ff-only`, remove
+  the worktree, delete the branch, run `blt close`, and commit the issue's
+  `.blt` files on the main checkout's branch, so the issue is closed
+  there. If the rebase moved the code onto a new base, the closer runs
+  the repository's gates again before the merge;
+- code in the main checkout: commit the code on its branch, run
+  `blt close`, and commit the issue's `.blt` files; there is nothing to
+  rebase, merge, or remove.
+
+In a linked worktree the fingerprint check makes every change outside
+`.blt` the accepted work, so the code commit takes all of them. In the
+main checkout the code commit takes only the files of the accepted change
+(see below). On a conflict, a failed gate,
+or any other error the closer stops, does nothing more, and tells the
+person. It never pushes unless the person says so.
+
+When the closer stopped, `blt-crew close ID` again prints only the steps
+from the first one that is not done; it finds them from git and Billet
+(uncommitted code, a branch not yet on the main checkout's branch, a
+branch not yet merged, a worktree or branch not yet removed, an issue not
+yet closed, registry files not yet committed). For an issue that is
+already closed, crew first looks for proof that its accepted code is on
+the main branch (merged, or committed in the main checkout). With that
+proof, `blt close` counts as done and is not printed, and crew prints the
+other steps that are not done. Without it, for example when the worktree
+still has code that is not committed or the branch is not merged, crew
+refuses before any step: the issue was closed by hand before
+integration, and a person reopens it (`blt reopen ID`) or integrates the
+code by hand. The closer never integrates the code of a closed issue. On its
+first run crew writes a `Change:` line under `Fingerprint:` in the
+handoff: a hash of the accepted change relative to the base of the
+audited code. crew reads and replaces only the `Change:` and `File:`
+lines after the last `Fingerprint:` line; such lines in the body of the
+handoff are the developer's text. After the closer committed, rebased, or merged the code,
+crew accepts the branch only if its commits on top of a commit of the
+main checkout's branch give this same change, and the worktree has no
+other changes; it refuses any other change. After the worktree and the
+branch are removed, crew counts the merge as done only when it can prove
+that the accepted code is on the main branch. Without that proof it
+refuses before any step and says that the accepted code of the round is
+not seen on the main branch.
+
+For code in the main checkout, the base of the audited code is the HEAD
+recorded in the handoff, so the `Change:` line holds only the code that
+was not committed at the handoff. Under it, crew writes one `File:` line
+for each file of that change. The closer's code commit takes only these
+files (`git commit -- FILES`). Changes in other files, committed,
+staged, or not, belong to other sessions: they stay out of the commit
+and do not stop the closer. crew
+counts the code as accepted only when the recorded HEAD is an ancestor of
+the main branch; when it is not, the main branch was rewritten, and crew
+refuses before any step (for a closed issue, with the refusal above). An
+empty change needs no commit: the recorded HEAD on the main branch is the
+proof. Otherwise the code commit counts as done when a commit of the main
+branch after the recorded HEAD gives the accepted change, also when other
+sessions made commits after it; a commit with no code change is never
+that proof. Before the code commit, the code counts as accepted when no
+commit after the recorded HEAD changed the files of the accepted change,
+and their uncommitted changes give the accepted change. When files of
+the accepted change were changed after the handoff, committed or not,
+crew refuses before any step and names them. It says the code "changed
+after the closer committed it" only when the closer's commit is on the
+main branch and those files changed after it.
+
+A step counts as done only when crew can prove it: the
+worktree counts as removed only when `git worktree list` in the main
+checkout no longer lists it, not when only its directory is missing.
 
 Roles carry no names. The developer claims with `--by dev`, and any
 session continues a claimed issue, so work resumes after rework wherever

@@ -552,7 +552,7 @@ pub fn init(cwd: &Path, prefix: Option<&str>) -> Result<bool, String> {
                 if registry_at(&dir)?.is_some() {
                     return Err(format!(
                         "refusing to nest .blt under existing registry at {}",
-                        path_text(diagnostic_path(&dir.join(".blt")))
+                        path_text(&dir.join(".blt"))
                     ));
                 }
                 if dir.join(".git").exists() {

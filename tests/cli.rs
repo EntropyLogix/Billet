@@ -1379,7 +1379,7 @@ fn init_names_ignored_blt_dir_when_it_refuses() {
     fs::create_dir_all(&sub).unwrap();
     ok(&proj, &["init", "--no-hooks"]);
     let value = proj.join(".blt").to_str().unwrap().to_string();
-    let nested = "refusing to nest .blt under existing registry at .blt";
+    let nested = format!("refusing to nest .blt under existing registry at {value}");
     let ignored = format!(
         "blt: warning: BLT_DIR={value} is ignored; `blt init` initializes the current directory only"
     );
@@ -1389,7 +1389,7 @@ fn init_names_ignored_blt_dir_when_it_refuses() {
     assert!(!o.status.success(), "{o:?}");
     assert!(o.stdout.is_empty(), "{o:?}");
     let stderr = String::from_utf8_lossy(&o.stderr);
-    assert!(stderr.contains(nested), "{stderr}");
+    assert!(stderr.contains(&nested), "{stderr}");
     assert!(stderr.contains(&ignored), "{stderr}");
     assert!(!sub.join(".blt").exists());
     assert_eq!(tree_bytes_b23(&proj), before);
@@ -1406,7 +1406,7 @@ fn init_names_ignored_blt_dir_when_it_refuses() {
     let mut session = McpSession::start_with(&sub, command);
     let init = session.request(mcp_call(1, "init", json!({"no_hooks": true})));
     assert_eq!(init["result"]["isError"], true, "{init}");
-    assert!(mcp_text(&init).contains(nested), "{init}");
+    assert!(mcp_text(&init).contains(&nested), "{init}");
     assert!(mcp_text(&init).contains(&ignored), "{init}");
     assert!(session.finish().success());
     assert!(!sub.join(".blt").exists());

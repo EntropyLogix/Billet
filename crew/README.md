@@ -73,6 +73,12 @@ extra auditors are numbered from 2 in the order they start. Invoking the
 lead for an issue is the person's permission for that one `blt rework`;
 closing an issue is always the person's decision.
 
+Start each role in a new session for each round and keep that session for
+the round. The history lives in the contract, the decision, and the
+handoff; when a fresh session lacks something, complete the document. A
+developer may continue a small session whose context is still current; an
+auditor or the lead never carries a session into the next round.
+
 Instructions are in English. Agents talk to the person, and write their
 documents, in the person's language.
 

@@ -15,8 +15,40 @@ contract and acceptance checks for v1.
 - `blt init`, run in the project root, creates `.blt/`. Subsequent commands
   find it by walking up from the current directory. Without a registry in the
   current project, report an error. No path argument, project override,
-  machine-local project config, or redirect to another checkout is needed.
-  `blt start` does not need to print the absolute path on each run.
+  or machine-local project config is needed. `blt start` does not need to
+  print the absolute path on each run.
+- A linked Git worktree has no registry of its own. A `.git` file is resolved
+  with Git's stable plumbing, including `git rev-parse` and
+  `git worktree list --porcelain`, and all inherited `GIT_*` variables are
+  removed from those discovery calls. Git 2.7 or newer is required. A
+  checkout is a linked worktree when Git reports a Git directory that differs
+  from its common directory; any other checkout with a `.git` file, such as
+  one made with `git init --separate-git-dir` or a submodule, keeps plain
+  discovery and `init`. Every
+  command except `init`, in the CLI and over MCP, uses the main checkout's
+  registry at the same path relative to the repository root. The branch's
+  `.blt` is never read or written. `show`, `check`, and `start` identify the
+  registry they read. Text `show` reports document paths from the main
+  checkout, while JSON `show` and JSON `start` include the absolute registry
+  path when redirection occurs.
+- Discovery refuses a linked worktree of a bare repository, a linked
+  worktree whose main checkout Git does not list as a checkout (for example
+  one of a `--separate-git-dir` checkout), and a linked worktree that its
+  main checkout does not list, such as one moved without
+  `git worktree repair`. It names the bare repository, the listed main
+  worktree, or the main checkout, and never falls back to the branch's
+  registry. A main checkout without a registry at the selected relative path
+  is refused and named. A `.git` file that Git cannot resolve, including a
+  missing Git executable, an unreadable Git directory, or an ambiguous Git
+  result, is refused with the `.git` file and Git's error, without calling
+  the directory a linked worktree. `blt init` refuses in all of these cases
+  before changing any file. In a usable linked worktree it prints
+  `Next: cd MAIN && blt init`; otherwise its `Next:` line directs the user to
+  a non-bare clone, the repository's main checkout, or a working Git.
+- A plain checkout keeps upward `.blt` discovery. A `.git` directory does not
+  invoke Git, so discovery still works without a Git executable. The rooted
+  `cd ROOT && blt ...` commands printed by blt-crew remain valid for this
+  registry ownership model.
 - `blt init [--no-hooks]` also installs the approved agent integration by
   default: the fixed instructions line in the project's `AGENTS.md` (see
   Agent Instructions Line), and a
@@ -50,10 +82,11 @@ contract and acceptance checks for v1.
   `~/.local/share/bash-completion/completions/blt` and the fish script to
   `~/.config/fish/completions/blt.fish`; no installer edits shell startup
   files.
-- There is no database, central service, or mandatory Git integration.
-  Each checkout sees its own files. If you use Git, commit and synchronize
-  those files like any other project files. `blt` does not run Git, commit,
-  push, install Git hooks, or require a dedicated branch.
+- There is no database, central service, or mandatory Git integration for
+  plain checkouts. Linked-worktree discovery uses Git plumbing as described
+  above. Each plain checkout sees its own files. If you use Git, commit and
+  synchronize those files like any other project files. `blt` does not
+  commit, push, install Git hooks, or require a dedicated branch.
 
 ### Files, IDs, And Concurrent Work
 
@@ -582,6 +615,16 @@ contract and acceptance checks for v1.
   refused when used, reported by `check`, and fixed with `update --number`.
 - Initialize and use a registry without Git. Discover it from a subdirectory
   without silently picking a different checkout.
+- From a linked worktree and its subdirectories, verify that CLI and MCP read
+  and write the main checkout's registry at the same relative path, never the
+  branch's copy. Verify nested paths, inherited `GIT_*` variables, every
+  refusal message, and `init` refusal with its `Next:` line and unchanged
+  files. Verify bare repositories in both layouts, a moved worktree, a
+  missing Git executable, and a `.git` file pointing to a missing Git
+  directory. Verify that a `--separate-git-dir` checkout and a submodule keep
+  plain discovery, that a linked worktree of a `--separate-git-dir` checkout
+  is refused, and that a plain checkout with a `.git` directory does not run
+  Git.
 - Race two real `claim` processes against one registry and verify exactly
   one winner. Verify that forced claims bypass only the agreed blockers.
 - Exercise multiple review rounds, closure without a code change, reopening,

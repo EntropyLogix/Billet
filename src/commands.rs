@@ -726,6 +726,15 @@ fn with_registry<T>(cwd: &Path, mut read: impl FnMut(&Path) -> R<T>) -> R<T> {
     store::with_read(&billet, store::Recovery::Allow, || read(&billet)).map_err(fail)?
 }
 
+fn redirection(cwd: &Path, billet: &Path) -> Option<String> {
+    store::redirected_from(cwd).map(|_| {
+        format!(
+            "Registry: {} (the main checkout's; this is a linked worktree)",
+            store::path_text(billet)
+        )
+    })
+}
+
 fn names(billet: &Path) -> R<Names> {
     snapshot_names(billet, &check::scan(billet))
 }
@@ -1733,6 +1742,7 @@ fn handle_completion(args: &[String], _: &Path, _: bool, _: bool) -> R<CommandOu
 fn cmd_init(args: &[String], cwd: &Path) -> R<String> {
     let p = parse_command_tail(args, "init")?;
     pos_n(&p, 0, "no positional arguments")?;
+    store::refuse_init_in_worktree(cwd).map_err(fail)?;
     let created = store::init(cwd, opt(&p, "prefix")).map_err(fail)?;
     let _lock = registry(cwd)?;
     integration::install(cwd, !flag(&p, "no_hooks")).map_err(fail)?;
@@ -1751,16 +1761,30 @@ fn cmd_start(args: &[String], cwd: &Path, json: bool) -> R<String> {
         if json {
             return Err(usage("--json and --hook-json are mutually exclusive"));
         }
-        store::discover(cwd).map_err(fail)?;
+        let billet = store::discover(cwd).map_err(fail)?;
+        let mut context = instructions::WORKFLOW.trim_end_matches('\n').to_string();
+        if let Some(line) = redirection(cwd, &billet) {
+            context.push_str("\n\n");
+            context.push_str(&line);
+        }
         return Ok(format!(
             "{{\"hookSpecificOutput\":{{\"hookEventName\":\"SessionStart\",\"additionalContext\":{}}}}}\n",
-            issue::esc(instructions::WORKFLOW.trim_end_matches('\n'))
+            issue::esc(&context)
         ));
     }
-    with_registry(cwd, |_billet| {
+    with_registry(cwd, |billet| {
         let workflow = instructions::WORKFLOW.trim_end_matches('\n');
+        let line = redirection(cwd, billet);
         if json {
-            Ok(format!("{{\"workflow\":{}}}\n", issue::esc(workflow)))
+            let registry = line.map_or_else(String::new, |_| {
+                format!(",\"registry\":{}", issue::esc(&store::path_text(billet)))
+            });
+            Ok(format!(
+                "{{\"workflow\":{}{registry}}}\n",
+                issue::esc(workflow)
+            ))
+        } else if let Some(line) = line {
+            Ok(format!("{workflow}\n\n{line}\n"))
         } else {
             Ok(format!("{workflow}\n"))
         }
@@ -1988,11 +2012,15 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         check::collect(&billet)
     })
     .map_err(fail)?;
+    let header = match redirection(cwd, &billet) {
+        Some(line) if !json => format!("{line}\n"),
+        _ => String::new(),
+    };
     if problems.is_empty() {
         return Ok(CommandOutput::plain(if json {
             "[]\n".to_string()
         } else {
-            "registry is clean\n".to_string()
+            format!("{header}registry is clean\n")
         }));
     }
     let stdout = if json {
@@ -2009,7 +2037,7 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
             .collect();
         format!("[{}]\n", items.join(","))
     } else {
-        let mut out = String::new();
+        let mut out = header;
         for p in &problems {
             out.push_str(&format!(
                 "{}: {}\n  hint: {}\n",
@@ -2214,12 +2242,15 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         if json {
             let deps = named(&i.depends_on);
             let readiness_value = readiness_json(&names, &readiness);
+            let registry = redirection(cwd, billet).map_or_else(String::new, |_| {
+                format!(",\"registry\":{}", issue::esc(&store::path_text(billet)))
+            });
             Ok(CommandOutput {
                 stdout: format!(
                     "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\"parent\":{},\
                  \"depends_on\":{},\"assignee\":{},\"defer_until\":{},\"created_at\":{},\
                  \"updated_at\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
-                 \"closing_summary\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]}}\n",
+                 \"closing_summary\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]{registry}}}\n",
                     issue::esc(&names.name(&i.id)),
                     issue::esc(&i.id),
                     issue::esc(&i.title),
@@ -2257,7 +2288,13 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                 output.push_str(&readiness.reason_text(&names, true));
                 output.push('\n');
             }
+            let root = redirection(cwd, billet).map_or_else(String::new, |line| {
+                output.push_str(&line);
+                output.push('\n');
+                format!("{}/", store::path_text(billet.parent().unwrap()))
+            });
             output.push_str("Documents: ");
+            output.push_str(&root);
             output.push_str(&docs_dir);
             if docs.is_empty() {
                 output.push_str(" (none)\n");
@@ -2265,6 +2302,7 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                 output.push('\n');
                 for path in docs {
                     output.push_str("  ");
+                    output.push_str(&root);
                     output.push_str(&path);
                     output.push('\n');
                 }

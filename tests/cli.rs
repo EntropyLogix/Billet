@@ -335,7 +335,7 @@ fn git_boundary_stops_discovery() {
     ok(&outer, &["init"]);
     let repo = outer.join("repo");
     fs::create_dir_all(&repo).unwrap();
-    fs::write(repo.join(".git"), "gitdir: /elsewhere\n").unwrap();
+    fs::create_dir(repo.join(".git")).unwrap();
     let e = bad(&repo, &["ready"]);
     assert!(e.contains("no .blt"), "{e}");
     let deep = repo.join("sub");
@@ -343,6 +343,606 @@ fn git_boundary_stops_discovery() {
     let e = bad(&deep, &["ready"]);
     assert!(e.contains("no .blt"), "{e}");
     assert_eq!(ok(&repo, &["init"]), "initialized .blt/\n");
+}
+
+#[cfg(unix)]
+fn git_repo(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Billet Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+fn tree_bytes_b23(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().to_path_buf();
+            if relative == Path::new(".git") && path.is_dir() {
+                continue;
+            }
+            if path.is_dir() {
+                out.push((relative, Vec::new()));
+                walk(root, &path, out);
+            } else {
+                out.push((relative, fs::read(&path).unwrap()));
+            }
+        }
+    }
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_worktree_cli_and_mcp_use_main_registry() {
+    let d = dir("b23-linked");
+    let main = d.join("main");
+    fs::create_dir_all(main.join("tools/app")).unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main.join("tools/app"), &["init", "--no-hooks"]);
+    let id = add(&main.join("tools/app"), "main issue");
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    let wt = d.join("wt");
+    git_repo(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let sub = wt.join("tools/app/src");
+    fs::create_dir_all(&sub).unwrap();
+    let branch_before = tree_bytes_b23(&wt.join(".blt"));
+    assert!(ok(&sub, &["ready"]).contains(&id));
+    ok(&sub, &["claim", &id, "--by", "dev"]);
+    ok(&sub, &["note", &id, "from linked worktree"]);
+    let second = add(&sub, "created from linked worktree");
+    assert_eq!(
+        show_value(&main.join("tools/app"), &id)["status"],
+        "claimed"
+    );
+    assert_eq!(
+        show_value(&main.join("tools/app"), &second)["title"],
+        "created from linked worktree"
+    );
+    assert_eq!(tree_bytes_b23(&wt.join(".blt")), branch_before);
+
+    let main_text = fs::canonicalize(&main).unwrap().display().to_string();
+    let registry = format!(
+        "Registry: {main_text}/tools/app/.blt (the main checkout's; this is a linked worktree)"
+    );
+    let shown = ok(&sub, &["show", &id]);
+    assert!(shown.contains(&registry), "{shown}");
+    assert!(shown.contains(&format!("Documents: {main_text}/tools/app/.blt/docs/")));
+    assert_eq!(
+        ok(&sub, &["check"]),
+        format!("{registry}\nregistry is clean\n")
+    );
+    let start = ok(&sub, &["start"]);
+    assert!(start.ends_with(&format!("\n\n{registry}\n")), "{start}");
+    let hook: Value = serde_json::from_str(&ok(&sub, &["start", "--hook-json"])).unwrap();
+    let context = hook["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.ends_with(&format!("\n\n{registry}")), "{context}");
+    let json_start: Value = serde_json::from_str(&ok(&sub, &["start", "--json"])).unwrap();
+    assert_eq!(
+        json_start["registry"],
+        format!("{main_text}/tools/app/.blt")
+    );
+    let json_show = show_value(&sub, &id);
+    assert_eq!(json_show["registry"], format!("{main_text}/tools/app/.blt"));
+
+    let inherited = Command::new(env!("CARGO_BIN_EXE_blt"))
+        .args(["show", &id, "--json"])
+        .current_dir(&sub)
+        .env("GIT_DIR", main.join(".git"))
+        .env("GIT_WORK_TREE", &main)
+        .env("XDG_STATE_HOME", d.join("xdg"))
+        .output()
+        .unwrap();
+    assert!(inherited.status.success(), "{inherited:?}");
+    let inherited_json: Value = serde_json::from_slice(&inherited.stdout).unwrap();
+    assert_eq!(
+        inherited_json["registry"],
+        format!("{main_text}/tools/app/.blt")
+    );
+
+    let mut session = McpSession::start(&sub);
+    let response = session.request(mcp_call(1, "show", json!({"id": id})));
+    let mcp_show: Value =
+        serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(mcp_show["registry"], format!("{main_text}/tools/app/.blt"));
+    let note = session.request(mcp_call(2, "note", json!({"id": id, "text": "from MCP"})));
+    assert!(
+        note["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("noted")
+    );
+    assert!(session.finish().success());
+    assert!(
+        show_value(&main.join("tools/app"), &id)["notes"]
+            .as_str()
+            .unwrap()
+            .contains("from MCP")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_worktree_refusals_do_not_use_branch_registry() {
+    let d = dir("b23-refusal");
+    let main = d.join("main");
+    fs::create_dir_all(&main).unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    let wt = d.join("wt");
+    git_repo(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let main_registry = main.join(".blt");
+    fs::remove_dir_all(&main_registry).unwrap();
+    let before = tree_bytes_b23(&wt);
+    let error = bad(&wt, &["ready"]);
+    assert!(
+        error.contains("no .blt registry in the main checkout"),
+        "{error}"
+    );
+    assert!(error.contains("never the branch's copy"), "{error}");
+    let error = bad(&wt, &["init", "--no-hooks"]);
+    assert!(
+        error.contains("refusing to initialize a registry in a linked worktree"),
+        "{error}"
+    );
+    let main_text = fs::canonicalize(&main).unwrap().display().to_string();
+    assert!(
+        error.ends_with(&format!("\nNext: cd {main_text} && blt init\n")),
+        "{error}"
+    );
+    assert_eq!(tree_bytes_b23(&wt), before);
+
+    let moved = d.join("wt-moved");
+    fs::rename(&wt, &moved).unwrap();
+    fs::create_dir(&main_registry).unwrap();
+    let before = tree_bytes_b23(&moved);
+    let error = bad(&moved, &["ready"]);
+    assert!(
+        error.contains(&format!("the main checkout {main_text} does not list")),
+        "{error}"
+    );
+    assert!(error.contains("git worktree repair"), "{error}");
+    let error = bad(&moved, &["init", "--no-hooks"]);
+    assert!(
+        error.contains("refusing to initialize a registry in a linked worktree"),
+        "{error}"
+    );
+    assert_eq!(tree_bytes_b23(&moved), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_worktree_ignores_repository_only_in_main_checkout() {
+    let d = dir("b23-nested");
+    let main = d.join("main");
+    fs::create_dir_all(main.join("lib")).unwrap();
+    fs::write(main.join("lib/tracked.txt"), "tracked\n").unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    add(&main, "main checkout issue");
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    let wt = d.join("wt");
+    add_linked_worktree(&main, &wt);
+    let lib = main.join("lib");
+    git_repo(&lib, &["init", "-q", "-b", "main"]);
+    let wt_lib = wt.join("lib");
+    assert!(wt_lib.join("tracked.txt").is_file());
+    assert!(!wt_lib.join(".git").exists());
+
+    let wt_before = tree_bytes_b23(&wt);
+    sees_only_main_registry(&wt_lib, &main, "nested repository issue");
+
+    ok(&lib, &["init", "--no-hooks"]);
+    add(&lib, "nested repository issue");
+    let nested_before = tree_bytes_b23(&lib.join(".blt"));
+    sees_only_main_registry(&wt_lib, &main, "nested repository issue");
+    assert_eq!(tree_bytes_b23(&lib.join(".blt")), nested_before);
+    assert_eq!(tree_bytes_b23(&wt), wt_before);
+}
+
+#[cfg(unix)]
+fn sees_only_main_registry(dir: &Path, main: &Path, foreign: &str) {
+    for args in [&["ready"][..], &["list"]] {
+        let out = ok(dir, args);
+        assert!(out.contains("main checkout issue"), "{args:?}: {out}");
+        assert!(!out.contains(foreign), "{args:?}: {out}");
+    }
+    let main_text = fs::canonicalize(main).unwrap().display().to_string();
+    assert_eq!(
+        ok(dir, &["check"]),
+        format!(
+            "Registry: {main_text}/.blt (the main checkout's; this is a linked worktree)\n\
+             registry is clean\n"
+        )
+    );
+}
+
+#[cfg(unix)]
+fn add_linked_worktree(main: &Path, wt: &Path) {
+    git_repo(
+        main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            wt.to_str().unwrap(),
+        ],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_worktree_ignores_submodule_only_in_main_checkout() {
+    let d = dir("b23-submodule");
+    let source = d.join("source");
+    fs::create_dir_all(&source).unwrap();
+    git_repo(&source, &["init", "-q", "-b", "main"]);
+    git_repo(&source, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let main = d.join("main");
+    fs::create_dir_all(&main).unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    add(&main, "main checkout issue");
+    git_repo(
+        &main,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry and submodule"]);
+    let wt = d.join("wt");
+    add_linked_worktree(&main, &wt);
+    let lib = main.join("lib");
+    let wt_lib = wt.join("lib");
+    assert!(lib.join(".git").is_file());
+    assert!(wt_lib.is_dir());
+    assert!(!wt_lib.join(".git").exists());
+    assert_eq!(fs::read_dir(&wt_lib).unwrap().count(), 0);
+
+    ok(&lib, &["init", "--no-hooks"]);
+    add(&lib, "submodule issue");
+    let submodule_before = tree_bytes_b23(&lib.join(".blt"));
+    let wt_before = tree_bytes_b23(&wt);
+    sees_only_main_registry(&wt_lib, &main, "submodule issue");
+    assert_eq!(tree_bytes_b23(&lib.join(".blt")), submodule_before);
+    assert_eq!(tree_bytes_b23(&wt), wt_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_worktree_ignores_nested_repositories_only_in_main_checkout() {
+    let d = dir("b23-two-nested");
+    let main = d.join("main");
+    fs::create_dir_all(main.join("a/b")).unwrap();
+    fs::write(main.join("a/b/f"), "tracked\n").unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    add(&main, "main checkout issue");
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    let wt = d.join("wt");
+    add_linked_worktree(&main, &wt);
+    let a = main.join("a");
+    git_repo(&a, &["init", "-q", "-b", "main"]);
+    ok(&a, &["init", "--no-hooks"]);
+    add(&a, "outer nested issue");
+    git_repo(&a.join("b"), &["init", "-q", "-b", "main"]);
+    let wt_b = wt.join("a/b");
+    assert!(wt_b.join("f").is_file());
+    assert!(!wt.join("a/.git").exists());
+    assert!(!wt_b.join(".git").exists());
+
+    let nested_before = tree_bytes_b23(&a.join(".blt"));
+    let wt_before = tree_bytes_b23(&wt);
+    sees_only_main_registry(&wt_b, &main, "outer nested issue");
+    assert_eq!(tree_bytes_b23(&a.join(".blt")), nested_before);
+    assert_eq!(tree_bytes_b23(&wt), wt_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_worktree_never_uses_registry_above_main_checkout() {
+    let d = dir("b23-outer");
+    let outer = d.join("outer");
+    fs::create_dir_all(&outer).unwrap();
+    ok(&outer, &["init", "--no-hooks"]);
+    add(&outer, "outer issue");
+    let main = outer.join("main");
+    fs::create_dir_all(&main).unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    add(&main, "branch issue");
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    let wt = d.join("wt");
+    git_repo(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            wt.to_str().unwrap(),
+        ],
+    );
+    fs::remove_dir_all(main.join(".blt")).unwrap();
+    assert!(wt.join(".blt/open").is_dir());
+    let outer_before = tree_bytes_b23(&outer.join(".blt"));
+    let wt_before = tree_bytes_b23(&wt);
+    let main_text = fs::canonicalize(&main).unwrap().display().to_string();
+    let error = bad(&wt, &["ready"]);
+    assert!(
+        error.contains(&format!(
+            "no .blt registry in the main checkout {main_text};"
+        )),
+        "{error}"
+    );
+    let error = bad(&wt, &["add", "from linked worktree"]);
+    assert!(
+        error.contains(&format!(
+            "no .blt registry in the main checkout {main_text};"
+        )),
+        "{error}"
+    );
+    assert_eq!(tree_bytes_b23(&outer.join(".blt")), outer_before);
+    assert_eq!(tree_bytes_b23(&wt), wt_before);
+}
+
+#[cfg(unix)]
+fn branch_with_registry(d: &Path) -> (PathBuf, PathBuf) {
+    let main = d.join("main");
+    fs::create_dir_all(&main).unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    add(&main, "committed issue");
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    (main, d.join("wt"))
+}
+
+#[cfg(unix)]
+fn refused_without_change(wt: &Path, args: &[&str], expected: &[&str]) -> String {
+    let before = tree_bytes_b23(wt);
+    let error = bad(wt, args);
+    for text in expected {
+        assert!(error.contains(text), "{args:?}: {error}");
+    }
+    assert_eq!(tree_bytes_b23(wt), before, "{args:?}");
+    error
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_worktree_of_bare_repository_is_refused() {
+    let d = dir("b23-bare");
+    let (main, _) = branch_with_registry(&d);
+    let bare = d.join("bare.git");
+    git_repo(
+        &d,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            main.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    let wt = d.join("bare-wt");
+    git_repo(
+        &bare,
+        &["worktree", "add", "-q", "-b", "x", wt.to_str().unwrap()],
+    );
+    assert!(wt.join(".blt/open").is_dir());
+    let bare_text = fs::canonicalize(&bare).unwrap().display().to_string();
+    let named = format!("the bare repository {bare_text}");
+    refused_without_change(&wt, &["ready"], &[&named]);
+    refused_without_change(&wt, &["init", "--no-hooks"], &[&named, "\nNext: "]);
+
+    let (main, wt) = branch_with_registry(&d.join("core-bare"));
+    git_repo(
+        &main,
+        &["worktree", "add", "-q", "-b", "y", wt.to_str().unwrap()],
+    );
+    git_repo(&main, &["config", "core.bare", "true"]);
+    let main_text = fs::canonicalize(&main).unwrap().display().to_string();
+    let named = format!("the bare repository {main_text}");
+    refused_without_change(&wt, &["ready"], &[&named]);
+    refused_without_change(&wt, &["init", "--no-hooks"], &[&named, "\nNext: "]);
+}
+
+#[cfg(unix)]
+#[test]
+fn unresolvable_git_is_refused() {
+    let d = dir("b23-nogit");
+    let (main, wt) = branch_with_registry(&d);
+    git_repo(
+        &main,
+        &["worktree", "add", "-q", "-b", "f", wt.to_str().unwrap()],
+    );
+    let without_git = |args: &[&str]| {
+        let before = tree_bytes_b23(&wt);
+        let output = Command::new(env!("CARGO_BIN_EXE_blt"))
+            .args(args)
+            .current_dir(&wt)
+            .env("PATH", d.join("missing-bin"))
+            .env("XDG_STATE_HOME", d.join("xdg"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        assert_eq!(tree_bytes_b23(&wt), before, "{args:?}");
+        String::from_utf8_lossy(&output.stderr).to_string()
+    };
+    let dot_git = format!("{}/.git", fs::canonicalize(&wt).unwrap().display());
+    for args in [&["ready"][..], &["init", "--no-hooks"][..]] {
+        let error = without_git(args);
+        assert!(
+            error.contains(&format!("Git cannot resolve {dot_git}")),
+            "{error}"
+        );
+        assert!(error.contains("cannot run `git "), "{error}");
+    }
+
+    let outer = d.join("outer");
+    let stray = outer.join("stray");
+    fs::create_dir_all(&stray).unwrap();
+    ok(&stray, &["init", "--no-hooks"]);
+    ok(&outer, &["init", "--no-hooks"]);
+    add(&stray, "branch copy");
+    let missing = d.join("missing-gitdir");
+    fs::write(
+        stray.join(".git"),
+        format!("gitdir: {}\n", missing.display()),
+    )
+    .unwrap();
+    let dot_git = format!("{}/.git", stray.display());
+    let git_error = format!("not a git repository: {}", missing.display());
+    for args in [&["ready"][..], &["init", "--no-hooks"][..]] {
+        let error = refused_without_change(&stray, args, &[&dot_git, &git_error]);
+        assert!(!error.contains("linked worktree"), "{error}");
+    }
+    let deep = stray.join("sub");
+    fs::create_dir_all(&deep).unwrap();
+    let error = bad(&deep, &["ready"]);
+    assert!(error.contains(&dot_git), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn separate_git_dir_and_submodule_keep_plain_discovery() {
+    let d = dir("b23-separate");
+    let sep = d.join("sep");
+    git_repo(
+        &d,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            d.join("x.gitdir").to_str().unwrap(),
+            sep.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(ok(&sep, &["init", "--no-hooks"]), "initialized .blt/\n");
+    let id = add(&sep, "separate");
+    assert!(ok(&sep, &["ready"]).contains(&id));
+    assert!(sep.join(".blt/open").is_dir());
+
+    let source = d.join("source");
+    fs::create_dir_all(&source).unwrap();
+    git_repo(&source, &["init", "-q", "-b", "main"]);
+    git_repo(&source, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let sup = d.join("super");
+    fs::create_dir_all(&sup).unwrap();
+    git_repo(&sup, &["init", "-q", "-b", "main"]);
+    git_repo(&sup, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    git_repo(
+        &sup,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    let sub = sup.join("sub");
+    assert!(sub.join(".git").is_file());
+    assert_eq!(ok(&sub, &["init", "--no-hooks"]), "initialized .blt/\n");
+    let id = add(&sub, "submodule");
+    assert!(ok(&sub, &["ready"]).contains(&id));
+    assert!(sub.join(".blt/open").is_dir());
+    assert!(!sup.join(".blt").exists());
+
+    git_repo(&sep, &["add", "-A"]);
+    git_repo(&sep, &["commit", "-qm", "registry"]);
+    let wt = d.join("sep-wt");
+    git_repo(
+        &sep,
+        &["worktree", "add", "-q", "-b", "f", wt.to_str().unwrap()],
+    );
+    let gitdir = fs::canonicalize(d.join("x.gitdir"))
+        .unwrap()
+        .display()
+        .to_string();
+    refused_without_change(
+        &wt,
+        &["ready"],
+        &[&format!("cannot be located: Git lists {gitdir}, which")],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn plain_checkout_does_not_run_git_for_discovery() {
+    let d = dir("b23-plain");
+    fs::create_dir(d.join(".git")).unwrap();
+    ok(&d, &["init", "--no-hooks"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_blt"))
+        .args(["ready"])
+        .current_dir(&d)
+        .env("PATH", d.join("missing-bin"))
+        .env("XDG_STATE_HOME", d.join("xdg"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
 }
 
 #[test]
@@ -6966,8 +7566,8 @@ fn crew_linked_worktree() {
     assert_eq!(show_value(&main, &id)["status"], "claimed");
     assert_eq!(
         show_value(&wt, &id)["status"],
-        "open",
-        "the branch's copy of the registry is not used"
+        "claimed",
+        "the main checkout's registry is used"
     );
     let round = format!(".blt/docs/{}/review/round-01", key_of(&main, &id));
     assert!(!wt.join(&round).exists());
@@ -7091,12 +7691,10 @@ fn crew_linked_worktree() {
     git(&bare, &["commit", "-q", "--allow-empty", "-m", "init"]);
     let linked = bare.join("linked");
     git(&bare, &["worktree", "add", "-q", "-b", "b2-x", "linked"]);
-    ok(&linked, &["init", "--no-hooks"]);
-    let own = add(&linked, "Only in the branch");
     let unregistered = fs::canonicalize(&*bare).unwrap();
     crew_refused(
         &linked,
-        &["status", &own],
+        &["status", "B1"],
         &format!(
             "the main checkout {} has no .blt registry.\nNext: cd {} && blt init\n",
             unregistered.display(),
@@ -7126,11 +7724,9 @@ fn crew_linked_worktree() {
             linked.to_str().unwrap(),
         ],
     );
-    ok(&linked, &["init", "--no-hooks"]);
-    let own = add(&linked, "Only in the bare worktree");
     crew_refused(
         &linked,
-        &["status", &own],
+        &["status", "B1"],
         "is a linked worktree of a bare repository: there is no main checkout with the registry.",
     );
 }

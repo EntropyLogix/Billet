@@ -147,6 +147,36 @@ For PowerShell, add this line to the profile file named by `$PROFILE`:
 blt completion powershell | Out-String | Invoke-Expression
 ```
 
+### Linked worktrees
+
+A linked Git worktree has no registry of its own. When a `.git` file identifies
+a linked worktree, every `blt` command except `init`, including MCP commands,
+uses the main checkout's registry at the same path relative to the repository
+root. The branch's `.blt` is never read or written. `show`, `check`, and
+`start` identify the registry they read, and `show` reports document paths in
+the main checkout. Discovery asks Git through `git rev-parse` and
+`git worktree list --porcelain` and ignores inherited `GIT_*` environment
+variables. It needs Git 2.7 or newer.
+
+A checkout is a linked worktree when Git reports a Git directory that differs
+from its common directory. A checkout made with `git init --separate-git-dir`
+and a submodule checkout are not linked worktrees: they keep the plain upward
+`.blt` discovery and `blt init` works there. A plain checkout with a `.git`
+directory does not run Git at all, so it stays usable without a Git
+executable.
+
+Discovery refuses a linked worktree of a bare repository, a linked worktree
+whose main checkout Git does not list as a checkout (as for a linked worktree
+of a `--separate-git-dir` checkout), and a linked worktree moved without
+`git worktree repair`. Each refusal names the bare repository, the listed main
+worktree, or the main checkout, and never falls back to the branch's registry.
+A linked worktree whose main checkout has no registry is refused and names
+that checkout. A `.git` file that Git cannot resolve, including when Git is
+missing, is refused with the `.git` file and Git's error. `blt init` refuses
+in all of these cases before changing files, and in a usable linked worktree
+prints `Next: cd MAIN && blt init`. The rooted commands printed by blt-crew run
+from the main checkout and therefore use this same registry.
+
 ### Issue numbers
 
 People and agents refer to an issue by its handle: the project prefix and a
@@ -483,8 +513,9 @@ its own server configuration in `.agents/mcp_config.json`.
 
 The hook payload is the static `blt start` workflow text wrapped as
 `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":…}}`.
-It reads no issue or memory contents, takes no lock, and runs no other
-executables.
+It reads no issue or memory contents and takes no lock. In a plain checkout
+it runs no other executables; in a linked worktree it runs Git to find the
+main checkout's registry and appends the `Registry:` line naming it.
 
 ### Optional: blt-crew
 

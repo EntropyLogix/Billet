@@ -5,6 +5,7 @@ use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Place {
@@ -125,7 +126,304 @@ fn ancestors(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+#[derive(Debug)]
+pub enum Linked {
+    Main { worktree: PathBuf, main: PathBuf },
+    Bare(PathBuf),
+    Unlocated(PathBuf),
+    Unlisted { worktree: PathBuf, main: PathBuf },
+    GitFailure { dot_git: PathBuf, detail: String },
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn git_path(cwd: &Path, text: &str) -> PathBuf {
+    let path = Path::new(text);
+    let path = if path.is_absolute() {
+        normalize(path)
+    } else {
+        normalize(&cwd.join(path))
+    };
+    fs::canonicalize(&path).unwrap_or(path)
+}
+
+fn git_discovery(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = Command::new("git");
+    command.args(args).current_dir(cwd);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    let output = command.output().map_err(|error| {
+        format!(
+            "cannot run `git {}` in {}: {error}",
+            args.join(" "),
+            path_text(cwd)
+        )
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if stderr.is_empty() { stdout } else { stderr };
+        let detail = if detail.is_empty() {
+            format!("exit status {}", output.status)
+        } else {
+            detail
+        };
+        return Err(format!(
+            "`git {}` failed in {}: {detail}",
+            args.join(" "),
+            path_text(cwd)
+        ));
+    }
+    let text = String::from_utf8(output.stdout)
+        .map_err(|_| format!("`git {}` returned invalid UTF-8", args.join(" ")))?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(format!(
+            "`git {}` returned no data in {}",
+            args.join(" "),
+            path_text(cwd)
+        ));
+    }
+    Ok(text.to_string())
+}
+
+fn parse_worktrees(cwd: &Path, text: &str) -> Result<Vec<(PathBuf, bool)>, String> {
+    let mut entries = Vec::new();
+    let mut current = None;
+    for line in text.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
+            }
+            let path = path.trim();
+            if path.is_empty() {
+                return Err("Git returned an empty worktree path".to_string());
+            }
+            current = Some((git_path(cwd, path), false));
+        } else if line == "bare" {
+            let Some((_, bare)) = current.as_mut() else {
+                return Err("Git returned a bare worktree without a path".to_string());
+            };
+            *bare = true;
+        }
+    }
+    if let Some(entry) = current {
+        entries.push(entry);
+    }
+    if entries.is_empty() {
+        return Err("Git returned no worktree entries".to_string());
+    }
+    for (index, (path, _)) in entries.iter().enumerate() {
+        if entries[..index].iter().any(|(other, _)| other == path) {
+            return Err(format!(
+                "Git returned duplicate worktree path {}",
+                path_text(path)
+            ));
+        }
+    }
+    Ok(entries)
+}
+
+pub fn linked_worktree(cwd: &Path) -> Result<Option<Linked>, String> {
+    let Some(worktree) = ancestors(cwd)
+        .into_iter()
+        .find(|dir| dir.join(".git").exists())
+    else {
+        return Ok(None);
+    };
+    let dot_git = worktree.join(".git");
+    let metadata = fs::symlink_metadata(&dot_git)
+        .map_err(|error| format!("cannot inspect {}: {error}", path_text(&dot_git)))?;
+    if metadata.is_dir() {
+        return Ok(None);
+    }
+    let failure = |detail: String| -> Result<Option<Linked>, String> {
+        Ok(Some(Linked::GitFailure {
+            dot_git: dot_git.clone(),
+            detail,
+        }))
+    };
+    let resolved = match git_discovery(
+        &worktree,
+        &[
+            "rev-parse",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+    ) {
+        Ok(text) => text,
+        Err(detail) => return failure(detail),
+    };
+    let lines: Vec<&str> = resolved.lines().collect();
+    let [top, git_dir, common] = lines[..] else {
+        return failure(format!(
+            "`git rev-parse` returned {} lines instead of 3",
+            lines.len()
+        ));
+    };
+    let top = git_path(&worktree, top);
+    let git_dir = git_path(&worktree, git_dir);
+    let common = git_path(&worktree, common);
+    if git_dir == common {
+        return Ok(None);
+    }
+    let worktrees = match git_discovery(&worktree, &["worktree", "list", "--porcelain"])
+        .and_then(|text| parse_worktrees(&worktree, &text))
+    {
+        Ok(entries) => entries,
+        Err(detail) => return failure(detail),
+    };
+    let (main, bare) = worktrees[0].clone();
+    if bare {
+        return Ok(Some(Linked::Bare(main)));
+    }
+    if git_path(&main, ".git") != common {
+        return Ok(Some(Linked::Unlocated(main)));
+    }
+    if !worktrees.iter().any(|(path, _)| path == &top) {
+        return Ok(Some(Linked::Unlisted {
+            worktree: top,
+            main,
+        }));
+    }
+    Ok(Some(Linked::Main {
+        worktree: top,
+        main,
+    }))
+}
+
+fn unusable_worktree(linked: &Linked) -> Option<String> {
+    let never = "blt never uses the branch's copy of .blt";
+    match linked {
+        Linked::Main { .. } => None,
+        Linked::Bare(common) => Some(format!(
+            "this linked worktree belongs to the bare repository {}, which has no main \
+             checkout to hold the registry; {never}",
+            path_text(common)
+        )),
+        Linked::Unlocated(listed) => Some(format!(
+            "the main checkout of this linked worktree cannot be located: Git lists {}, which \
+             is not a checkout, as its main worktree; {never}",
+            path_text(listed)
+        )),
+        Linked::Unlisted { worktree, main } => Some(format!(
+            "the main checkout {} does not list this linked worktree {}; run `git worktree \
+             repair` there; {never}",
+            path_text(main),
+            path_text(worktree)
+        )),
+        Linked::GitFailure { dot_git, detail } => Some(format!(
+            "Git cannot resolve {}: {detail}; blt uses no registry past a .git file Git \
+             cannot resolve",
+            path_text(dot_git)
+        )),
+    }
+}
+
+fn discover_linked(cwd: &Path, linked: Linked) -> Result<PathBuf, String> {
+    if let Some(reason) = unusable_worktree(&linked) {
+        return Err(reason);
+    }
+    let Linked::Main { worktree, main } = linked else {
+        unreachable!("only a worktree with a main checkout is usable");
+    };
+    let relative = cwd.strip_prefix(&worktree).unwrap_or(Path::new(""));
+    let mut chain = Vec::new();
+    for dir in ancestors(&main.join(relative)) {
+        let reached = dir == main;
+        chain.push(dir);
+        if reached {
+            break;
+        }
+    }
+    let outside_main_only_repository = chain
+        .iter()
+        .rposition(|dir| dir != &main && dir.join(".git").exists())
+        .map_or(0, |index| index + 1);
+    for dir in &chain[outside_main_only_repository..] {
+        let billet = dir.join(".blt");
+        if metadata_of(&billet, true)?.is_some() {
+            return Ok(billet);
+        }
+    }
+    Err(format!(
+        "no .blt registry in the main checkout {}; a linked worktree uses the main \
+         checkout's registry and never the branch's copy of .blt",
+        path_text(&main)
+    ))
+}
+
+pub fn refuse_init_in_worktree(cwd: &Path) -> Result<(), String> {
+    match linked_worktree(cwd)? {
+        None => Ok(()),
+        Some(Linked::Main { main, .. }) => Err(format!(
+            "refusing to initialize a registry in a linked worktree; the registry belongs in \
+             the main checkout {}\nNext: cd {} && blt init",
+            path_text(&main),
+            shell_quote(&path_text(&main))
+        )),
+        Some(Linked::Bare(common)) => Err(format!(
+            "refusing to initialize a registry in a linked worktree of the bare repository {}, \
+             which has no main checkout to hold it\nNext: run `blt init` in a non-bare clone of \
+             the repository",
+            path_text(&common)
+        )),
+        Some(Linked::GitFailure { dot_git, detail }) => Err(format!(
+            "refusing to initialize a registry: Git cannot resolve {}: {detail}\nNext: run \
+             `blt init` again once Git can resolve {}",
+            path_text(&dot_git),
+            path_text(&dot_git)
+        )),
+        Some(linked) => Err(format!(
+            "refusing to initialize a registry in a linked worktree: {}\nNext: run `blt init` \
+             in the repository's main checkout",
+            unusable_worktree(&linked).unwrap_or_default()
+        )),
+    }
+}
+
+fn shell_quote(text: &str) -> String {
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | ':' | '\\'))
+    {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+pub fn redirected_from(cwd: &Path) -> Option<PathBuf> {
+    match linked_worktree(cwd) {
+        Ok(Some(Linked::Main { main, .. })) => Some(main),
+        _ => None,
+    }
+}
+
 pub(crate) fn discover_raw(cwd: &Path) -> Result<PathBuf, String> {
+    if let Some(linked) = linked_worktree(cwd)? {
+        return discover_linked(cwd, linked);
+    }
     for dir in ancestors(cwd) {
         let billet = dir.join(".blt");
         if metadata_of(&billet, true)?.is_some() {

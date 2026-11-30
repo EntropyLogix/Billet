@@ -6174,6 +6174,20 @@ fn crew_refused(dir: &Path, args: &[&str], message: &str) {
 }
 
 #[cfg(unix)]
+fn template_heading(template: &str, auditor: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crew/templates")
+        .join(template);
+    let text = fs::read_to_string(path).unwrap();
+    let headings: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("### "))
+        .collect();
+    assert_eq!(headings.len(), 1, "{template}: {headings:?}");
+    headings[0].replace("{{AUDITOR}}", auditor)
+}
+
+#[cfg(unix)]
 fn set_verdict(path: &Path, verdict: &str) {
     let text = fs::read_to_string(path).unwrap();
     let (head, rest) = text.split_once("## Verdict\n").unwrap();
@@ -6311,7 +6325,12 @@ fn crew_review_loop() {
         ),
     );
     crew_refused(&sub, &["audit", &id], "is open");
-    crew_refused(&sub, &["status"], "usage: blt-crew status ID");
+    crew_refused(&sub, &["status"], "usage: blt-crew status ID [ROUND]");
+    crew_refused(
+        &sub,
+        &["status", &id, "1"],
+        &format!("{id} has no round 1 (review rounds: 0).\n"),
+    );
     let readme =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/README.md")).unwrap();
     let section = readme
@@ -6524,8 +6543,8 @@ fn crew_review_loop() {
         status.contains(&format!("Round 01: {}\n", round(1))),
         "{status}"
     );
-    assert!(status.contains("  report 2: in progress, "), "{status}");
-    assert!(status.contains("  report 3: in progress, "), "{status}");
+    assert!(status.contains("  report 2: in progress\n"), "{status}");
+    assert!(status.contains("  report 3: in progress\n"), "{status}");
     assert!(status.contains("  decision: none\n"), "{status}");
     assert!(
         status.ends_with(&format!(
@@ -6534,8 +6553,87 @@ fn crew_review_loop() {
         "{status}"
     );
     assert!(!status.contains("handoff: missing"), "{status}");
+    let a3 = d.join(format!("{}/audit-3.md", round(1)));
+    let p3 = template_heading("audit.md", "3");
+    assert!(
+        fs::read_to_string(&a3)
+            .unwrap()
+            .contains(&format!("\n### {p3}\n"))
+    );
+    for (written, shown) in [
+        ("changes needed", "changes needed"),
+        ("changes needed: one point,\nwrapped", "changes needed"),
+        ("accepted — nothing left", "accepted"),
+        ("no findings.", "no findings"),
+        ("acceptedly", "unrecognized verdict"),
+        ("Changes needed", "unrecognized verdict"),
+        ("Accepted", "unrecognized verdict"),
+        ("No findings.", "unrecognized verdict"),
+        ("changes needed | accepted", "in progress"),
+        ("", "in progress"),
+    ] {
+        set_verdict(&a3, written);
+        let status = crew_ok(&sub, &["status", &id]);
+        assert!(
+            status.contains(&format!("  report 3: {shown}\n")),
+            "verdict {written:?}: {status}"
+        );
+    }
+    let template_report = fs::read_to_string(&a3).unwrap();
+    for (headings, shown) in [
+        ("### 3-2 (P?) Real\n", "changes needed, 1 finding"),
+        ("### lead-1 (P?) Title\n", "changes needed, 1 finding"),
+        (
+            "### 3-1 (P?) Real title\n\n### 3-3 (P?) Title\n",
+            "changes needed, 2 findings",
+        ),
+    ] {
+        fs::write(
+            &a3,
+            template_report.replace(&format!("### {p3}\n"), &format!("### {p3}\n\n{headings}")),
+        )
+        .unwrap();
+        set_verdict(&a3, "changes needed");
+        let status = crew_ok(&sub, &["status", &id]);
+        assert!(
+            status.contains(&format!("  report 3: {shown}\n")),
+            "headings {headings:?}: {status}"
+        );
+    }
+    fs::write(&a3, &template_report).unwrap();
+    fs::write(
+        &a2,
+        format!(
+            "# Audit: {id}, round 01 (2)\n\n## Verdict\n\nchanges needed: two points, the second\nwrapped onto a new line.\n\n\n## Findings\n\n### 2-1 (P3) Later\n\n- Where: x\n\n### 2-2 (P1) First\n\n### 2-3 (P3) Again\n\n### 2-4 Unranked\n\n## Not verified\n\n### not a finding\n"
+        ),
+    )
+    .unwrap();
+    assert!(
+        crew_ok(&sub, &["status", &id])
+            .contains("  report 2: changes needed, 4 findings (P1: 1, P3: 2)\n")
+    );
+    let one = format!(
+        "Round 01: {r}\n  handoff: {r}/handoff.md\n\n  report 2: {r}/audit-2.md\n    changes needed: two points, the second\n    wrapped onto a new line.\n    - 2-1 (P3) Later\n    - 2-2 (P1) First\n    - 2-3 (P3) Again\n    - 2-4 Unranked\n\n  report 3: {r}/audit-3.md\n    in progress\n\n  decision: none\n",
+        r = round(1)
+    );
+    assert_eq!(crew_ok(&sub, &["status", &id, "1"]), one);
+    assert_eq!(crew_ok(&sub, &["status", &id, "01"]), one);
+    for wrong in ["2", "0", "00", "99999999999999999999"] {
+        crew_refused(
+            &sub,
+            &["status", &id, wrong],
+            &format!("{id} has no round {wrong} (review rounds: 1).\n"),
+        );
+    }
+    for args in [
+        vec!["status", &id, "x"],
+        vec!["status", &id, "-1"],
+        vec!["status", &id, ""],
+        vec!["status", &id, "1", "2"],
+    ] {
+        crew_refused(&sub, &args, "usage: blt-crew status ID [ROUND]\n");
+    }
     set_verdict(&a2, "changes needed");
-    assert!(crew_ok(&sub, &["status", &id]).contains("  report 2: changes needed, "));
     assert!(
         crew_ok(&sub, &["audit", &id, "--extra", "2"])
             .contains("audit-2.md (existing, verdict: changes needed)")
@@ -6585,14 +6683,98 @@ fn crew_review_loop() {
         )),
         "{again}"
     );
-    set_verdict(&decision, "accepted");
-    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
-        "\nNext: a person closes it: blt close {id} --reason TEXT\n"
-    )));
+    assert!(
+        fs::read_to_string(&decision)
+            .unwrap()
+            .contains(&format!("\n### {}\n", template_heading("decision.md", "")))
+    );
+    fs::write(
+        &a3,
+        template_report.replace(
+            &format!("### {p3}\n"),
+            &format!("### {p3}\n\n### 3-2 (P2) Real\n"),
+        ),
+    )
+    .unwrap();
+    set_verdict(&a3, "");
+    assert_eq!(
+        crew_ok(&sub, &["status", &id, "1"]),
+        format!(
+            "Round 01: {r}\n  handoff: {r}/handoff.md\n\n  report 2: {r}/audit-2.md\n    changes needed\n    - 2-1 (P3) Later\n    - 2-2 (P1) First\n    - 2-3 (P3) Again\n    - 2-4 Unranked\n\n  report 3: {r}/audit-3.md\n    in progress\n\n  report lead: {r}/audit-lead.md\n    in progress\n\n  decision: {r}/decision.md\n    in progress\n",
+            r = round(1)
+        )
+    );
+    for (written, shown, next) in [
+        (
+            "accepted",
+            "accepted",
+            "a person closes it: blt close {id} --reason TEXT",
+        ),
+        (
+            "accepted — all D items done,\nnothing left",
+            "accepted",
+            "a person closes it: blt close {id} --reason TEXT",
+        ),
+        (
+            "acceptable",
+            "unrecognized verdict",
+            "blt-crew audit {id} (the lead continues the round)",
+        ),
+        (
+            "Accepted",
+            "unrecognized verdict",
+            "blt-crew audit {id} (the lead continues the round)",
+        ),
+        (
+            "changes needed: D1 only",
+            "changes needed",
+            "blt-crew audit {id} (the lead returns it with blt rework)",
+        ),
+    ] {
+        set_verdict(&decision, written);
+        let status = crew_ok(&sub, &["status", &id]);
+        assert!(
+            status.contains(&format!("\n  decision: {shown}\n"))
+                && status.ends_with(&format!("\nNext: {}\n", next.replace("{id}", &id))),
+            "decision verdict {written:?}: {status}"
+        );
+    }
     set_verdict(&decision, "changes needed");
     assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
         "\nNext: blt-crew audit {id} (the lead returns it with blt rework)\n"
     )));
+    fs::write(
+        &decision,
+        format!(
+            "# Decision: {id}, round 01\n\n## Verdict\n\nchanges needed: D1 and D2,\nexplained on a second line.\n\n## Changes\n\n### D1 (P2) First change\n\n- Change: x\n\n### D2 (P3) Second change\n\n## Rejected points\n\n### not a change\n\n## Decided by the person\n\n## Sources\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &a3,
+        template_report.replace(
+            &format!("### {p3}\n"),
+            &format!("### {p3}\n\n### 3-2 (P?) Real\n"),
+        ),
+    )
+    .unwrap();
+    set_verdict(&a3, "Changes needed: wrong case\nsecond line");
+    let lead_report = d.join(format!("{}/audit-lead.md", round(1)));
+    set_verdict(&lead_report, "no findings.");
+    let status = crew_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains(
+            "  report 3: unrecognized verdict\n  report lead: no findings\n  decision: changes needed, 2 changes (P2: 1, P3: 1)\n"
+        ),
+        "{status}"
+    );
+    assert_eq!(
+        crew_ok(&sub, &["status", &id, "1"]),
+        format!(
+            "Round 01: {r}\n  handoff: {r}/handoff.md\n\n  report 2: {r}/audit-2.md\n    changes needed\n    - 2-1 (P3) Later\n    - 2-2 (P1) First\n    - 2-3 (P3) Again\n    - 2-4 Unranked\n\n  report 3: {r}/audit-3.md\n    Changes needed: wrong case\n    second line\n    - 3-2 (P?) Real\n\n  report lead: {r}/audit-lead.md\n    no findings.\n\n  decision: {r}/decision.md\n    changes needed: D1 and D2,\n    explained on a second line.\n    - D1 (P2) First change\n    - D2 (P3) Second change\n",
+            r = round(1)
+        )
+    );
 
     ok(&d, &["rework", &id, "--reason", "round 01: see decision"]);
     let out = crew_ok(&sub, &["dev", &id]);
@@ -6603,10 +6785,14 @@ fn crew_review_loop() {
     assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!("\nNext: blt-crew dev {id}\n")));
     ok(&d, &["review", &id, "--summary", "round 02: fixed"]);
     let status = crew_ok(&sub, &["status", &id]);
-    assert!(status.contains("  report lead: in progress, "), "{status}");
-    assert!(status.contains("  decision: changes needed, "), "{status}");
+    assert!(status.contains("  report lead: no findings\n"), "{status}");
     assert!(
-        status.contains(&format!("Round 02: {}\n  handoff: 20", round(2)))
+        status.contains("  decision: changes needed, 2 changes (P2: 1, P3: 1)\n"),
+        "{status}"
+    );
+    assert!(!status.contains(", 20"), "status shows no times: {status}");
+    assert!(
+        status.contains(&format!("Round 02: {}\n  handoff: present\n", round(2)))
             && status.ends_with(&format!(
                 "\n  reports: none\n  decision: none\n\n{lead_first}"
             )),
@@ -6621,6 +6807,43 @@ fn crew_review_loop() {
     assert!(
         out.contains("WARNING: the handoff has no fingerprint"),
         "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_status_reads_rounds_past_07() {
+    let d = dir("crewrounds");
+    let o = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "Many rounds");
+    let key = key_of(&d, &id);
+    ok(&d, &["claim", &id, "--by", "dev"]);
+    for n in 1..=10 {
+        if n > 1 {
+            ok(&d, &["rework", &id, "--reason", "again"]);
+        }
+        ok(&d, &["review", &id, "--summary", &format!("round {n:02}")]);
+    }
+    for (asked, shown) in [("08", 8), ("09", 9), ("010", 10), ("10", 10)] {
+        let r = format!(".blt/docs/{key}/review/round-{shown:02}");
+        assert_eq!(
+            crew_ok(&d, &["status", &id, asked]),
+            format!(
+                "Round {shown:02}: {r}\n  handoff: missing\n\n  reports: none\n\n  decision: none\n"
+            ),
+            "status {asked}"
+        );
+    }
+    crew_refused(
+        &d,
+        &["status", &id, "011"],
+        &format!("{id} has no round 011 (review rounds: 10).\n"),
     );
 }
 
@@ -6899,10 +7122,12 @@ fn crew_shows_people_only_the_usage_forms() {
     assert!(forms.len() > 1, "{usage}");
     let spellings: Vec<String> = forms
         .iter()
-        .flat_map(|form| match form.strip_suffix(" [N]") {
-            Some(short) => vec![short.to_string(), format!("{short} N")],
-            None => vec![form.clone()],
-        })
+        .flat_map(
+            |form| match form.strip_suffix(']').and_then(|f| f.rsplit_once(" [")) {
+                Some((short, optional)) => vec![short.to_string(), format!("{short} {optional}")],
+                None => vec![form.clone()],
+            },
+        )
         .collect();
     let skill = fs::read_to_string(root.join("crew/SKILL.md")).unwrap();
     let hint = skill

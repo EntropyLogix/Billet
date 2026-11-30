@@ -25,12 +25,16 @@ terminal, or when an agent proposes the next step, the same command is
 `blt-crew dev ID`.
 
 `/blt-crew status ID` shows every round so far: whether the developer handed
-it over, each audit report with its verdict, and the decision. It ends with
+it over, and each audit report and the decision with its verdict and the
+number of findings or changes by priority. It ends with
 a `Next:` line naming the next step and its command, and every refusal
 carries the same line. Every role ends its work with that line, so the
 person does not have to ask what comes next. A report or decision counts
-as finished once its `## Verdict` section is filled in; until then it
-shows as in progress.
+as finished once its `## Verdict` section starts with `changes needed`,
+`accepted`, or `no findings`; until it is filled in it shows as in
+progress, and any other text shows as an unrecognized verdict.
+`/blt-crew status ID ROUND` shows one round in full: the paths of its
+documents, each whole verdict, and the titles of the findings and changes.
 Running the lead again reopens its report and decision and prints their
 verdicts. An extra auditor prints a `Continue:` line with its number;
 `/blt-crew audit ID --extra N` reopens report N.

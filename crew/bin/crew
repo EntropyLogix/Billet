@@ -39,7 +39,8 @@ Usage:
   blt-crew audit ID --extra [N]   extra auditor N (the next free one without N)
   blt-crew designer ID            designer: design what the user sees
   blt-crew architect ID           architect: write the contract
-  blt-crew status ID              rounds, reports, and the next step
+  blt-crew status ID [ROUND]      rounds, verdicts, and the next step;
+                                  with ROUND, that round's verdicts and findings
   blt-crew flow                   the review loop, step by step
   blt-crew fingerprint            code fingerprint for a handoff
 
@@ -187,8 +188,8 @@ next_step() {
         review)
             if [ -f "$round_dir/decision.md" ]; then
                 case $(verdict "$round_dir/decision.md") in
-                    'in progress') printf '%s audit %s (the lead continues the round)' "$CREW" "$ID" ;;
-                    accepted*) printf 'a person closes it: blt close %s --reason TEXT' "$ID" ;;
+                    'in progress' | 'unrecognized verdict') printf '%s audit %s (the lead continues the round)' "$CREW" "$ID" ;;
+                    accepted) printf 'a person closes it: blt close %s --reason TEXT' "$ID" ;;
                     *) printf '%s audit %s (the lead returns it with blt rework)' "$CREW" "$ID" ;;
                 esac
                 return
@@ -219,11 +220,70 @@ extra_reports() {
     printf '%s' "$numbers"
 }
 
+section() {
+    awk -v name="$2" '$0 ~ "^## " name "[[:space:]]*$" { on = 1; next } on && /^## / { exit } on { print }' "$1"
+}
+
 verdict() {
-    found=$(awk '/^## Verdict[[:space:]]*$/ { on = 1; next } on && /^## / { exit } on && NF { print; exit }' "$1")
+    found=$(section "$1" Verdict | awk 'NF { print; exit }')
     case $found in
         '' | 'changes needed | accepted') printf 'in progress' ;;
-        *) printf '%s' "$found" ;;
+        'changes needed' | 'changes needed'[!A-Za-z]*) printf 'changes needed' ;;
+        accepted | accepted[!A-Za-z]*) printf 'accepted' ;;
+        'no findings' | 'no findings'[!A-Za-z]*) printf 'no findings' ;;
+        *) printf 'unrecognized verdict' ;;
+    esac
+}
+
+headings() {
+    section "$1" "$2" | grep '^### ' | sed 's/^### //'
+}
+
+placeholders() {
+    case $1 in
+        */decision.md) template=decision.md ;;
+        *)
+            AUDITOR=$(basename "$1" .md)
+            AUDITOR=${AUDITOR#audit-}
+            template=audit.md
+            ;;
+    esac
+    render "$SKILL_DIR/templates/$template" | headings - "$2"
+}
+
+items() {
+    skip=$(placeholders "$1" "$2")
+    headings "$1" "$2" | SKIP=$skip awk '
+        BEGIN { n = split(ENVIRON["SKIP"], s, "\n"); for (i = 1; i <= n; i++) drop[s[i]] = 1 }
+        !($0 in drop)'
+}
+
+tally() {
+    items "$1" "$2" | awk -v noun="$3" '
+        { total++ }
+        match($0, /^[^ ]+ \(P[0-9]+\)/) {
+            p = substr($0, RSTART, RLENGTH)
+            sub(/^[^ ]+ \(P/, "", p)
+            sub(/\)$/, "", p)
+            count[p + 0]++
+            if (p + 0 > top) top = p + 0
+        }
+        END {
+            if (!total) exit
+            printf ", %d %s%s", total, noun, (total == 1 ? "" : "s")
+            list = ""
+            for (i = 0; i <= top; i++)
+                if (i in count) list = list (list == "" ? "" : ", ") "P" i ": " count[i]
+            if (list != "") printf " (%s)", list
+        }'
+}
+
+summary() {
+    found=$(verdict "$1")
+    printf '%s' "$found"
+    case $found in
+        'in progress' | 'unrecognized verdict') ;;
+        *) tally "$1" "$2" "$3" ;;
     esac
 }
 
@@ -233,10 +293,6 @@ described() {
     else
         printf '%s' "$1"
     fi
-}
-
-modified() {
-    date -r "$1" '+%Y-%m-%d %H:%M'
 }
 
 fingerprint() {
@@ -564,9 +620,57 @@ role_lead() {
     instructions common.md auditing.md lead.md splitting.md
 }
 
+detail() {
+    printf '\n  %s: %s\n' "$1" "$2"
+    state=$(verdict "$ROOT/$2")
+    if [ "$state" = 'in progress' ]; then
+        printf '    in progress\n'
+        return
+    fi
+    section "$ROOT/$2" Verdict |
+        awk 'NF { started = 1 } started { line[++n] = $0; if (NF) last = n } END { for (i = 1; i <= last; i++) print "    " line[i] }'
+    items "$ROOT/$2" "$3" | sed 's/^/    - /'
+}
+
+round_detail() {
+    dir="$DOCS/review/$(round_name "$1")"
+    printf 'Round %02d: %s\n' "$1" "$dir"
+    if [ -f "$ROOT/$dir/handoff.md" ]; then
+        printf '  handoff: %s\n' "$dir/handoff.md"
+    else
+        printf '  handoff: missing\n'
+    fi
+    reported=no
+    for report in "$ROOT/$dir"/audit-*.md; do
+        [ -f "$report" ] || continue
+        name=$(basename "$report" .md)
+        detail "report ${name#audit-}" "$dir/$name.md" Findings
+        reported=yes
+    done
+    [ "$reported" = no ] && printf '\n  reports: none\n'
+    if [ -f "$ROOT/$dir/decision.md" ]; then
+        detail decision "$dir/decision.md" Changes
+    else
+        printf '\n  decision: none\n'
+    fi
+}
+
 role_status() {
-    [ $# -eq 1 ] || refuse "usage: blt-crew status ID"
+    [ $# -eq 1 ] || [ $# -eq 2 ] || refuse "usage: blt-crew status ID [ROUND]"
+    if [ $# -eq 2 ]; then
+        case $2 in
+            '' | *[!0-9]*) refuse "usage: blt-crew status ID [ROUND]" ;;
+        esac
+    fi
     load "$1"
+    if [ $# -eq 2 ]; then
+        wanted=${2#"${2%%[!0]*}"}
+        if [ -z "$wanted" ] || [ ${#wanted} -gt 4 ] || [ "$wanted" -gt "$ROUNDS" ]; then
+            refuse "$ID has no round $2 (review rounds: $ROUNDS)."
+        fi
+        round_detail "$wanted"
+        return
+    fi
     printf 'Issue: %s (%s' "$ID" "$STATUS"
     [ -n "$ASSIGNEE" ] && printf ', %s' "$ASSIGNEE"
     printf ')\n'
@@ -586,7 +690,7 @@ role_status() {
         dir="$DOCS/review/$(round_name "$n")"
         printf '\nRound %02d: %s\n' "$n" "$dir"
         if [ -f "$ROOT/$dir/handoff.md" ]; then
-            printf '  handoff: %s\n' "$(modified "$ROOT/$dir/handoff.md")"
+            printf '  handoff: present\n'
         else
             printf '  handoff: missing\n'
         fi
@@ -594,12 +698,12 @@ role_status() {
         for report in "$ROOT/$dir"/audit-*.md; do
             [ -f "$report" ] || continue
             name=$(basename "$report" .md)
-            printf '  report %s: %s, %s\n' "${name#audit-}" "$(verdict "$report")" "$(modified "$report")"
+            printf '  report %s: %s\n' "${name#audit-}" "$(summary "$report" Findings finding)"
             found=yes
         done
         [ "$found" = no ] && printf '  reports: none\n'
         if [ -f "$ROOT/$dir/decision.md" ]; then
-            printf '  decision: %s, %s\n' "$(verdict "$ROOT/$dir/decision.md")" "$(modified "$ROOT/$dir/decision.md")"
+            printf '  decision: %s\n' "$(summary "$ROOT/$dir/decision.md" Changes change)"
         else
             printf '  decision: none\n'
         fi

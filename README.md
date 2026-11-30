@@ -462,8 +462,9 @@ review loop on top of Billet:
    developer works only from that decision, and the loop repeats.
 5. A person closes the issue.
 
-`/blt-crew status ID` lists each round's handoff, audit reports with their
-verdicts, and decision.
+`/blt-crew status ID` lists each round's handoff, audit reports, and
+decision with their verdicts and findings by priority;
+`/blt-crew status ID ROUND` shows one round's verdicts and findings in full.
 
 In Google Antigravity (`agy`), start a role with `/blt-crew dev ID`.
 

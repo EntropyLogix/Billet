@@ -1,7 +1,7 @@
 ---
 name: blt-crew
-description: "Review loop for Billet issues (designer, architect, developer, auditors, lead). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly. Syntax: dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | status ID | flow"
-argument-hint: "dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | status ID | flow"
+description: "Review loop for Billet issues (designer, architect, developer, auditors, lead). Use when the person mentions the review, audit, handoff, rework, or next step of a Billet issue; a role starts only when the person invokes blt-crew explicitly. Syntax: dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | status ID [ROUND] | flow"
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | status ID [ROUND] | flow"
 allowed-tools: Bash(blt-crew:*), Bash(~/.claude/skills/blt-crew/bin/crew:*), Bash(~/.agents/skills/blt-crew/bin/crew:*), Bash(~/.gemini/antigravity-cli/skills/blt-crew/bin/crew:*), Bash(~/.gemini/config/skills/blt-crew/bin/crew:*)
 ---
 

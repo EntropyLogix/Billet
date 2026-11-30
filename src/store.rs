@@ -97,7 +97,7 @@ pub(crate) fn has_crlf(path: &Path) -> Result<bool, String> {
 fn validate_registry(billet: &Path) -> Result<(), String> {
     if metadata_of(&billet.join("memory.md"), false)?.is_none() {
         return Err(format!(
-            "partial .blt registry at {}; run `blt init` to repair it",
+            "partial .blt registry at {}; run `blt init` to repair",
             path_text(diagnostic_path(billet))
         ));
     }
@@ -316,24 +316,20 @@ fn unusable_worktree(linked: &Linked) -> Option<String> {
     match linked {
         Linked::Main { .. } => None,
         Linked::Bare(common) => Some(format!(
-            "this linked worktree belongs to the bare repository {}, which has no main \
-             checkout to hold the registry; {never}",
+            "linked worktree belongs to bare repository {}; it has no main checkout; {never}",
             path_text(common)
         )),
         Linked::Unlocated(listed) => Some(format!(
-            "the main checkout of this linked worktree cannot be located: Git lists {}, which \
-             is not a checkout, as its main worktree; {never}",
+            "cannot locate main checkout: Git lists {} as main worktree, but it is not a checkout; {never}",
             path_text(listed)
         )),
         Linked::Unlisted { worktree, main } => Some(format!(
-            "the main checkout {} does not list this linked worktree {}; run `git worktree \
-             repair` there; {never}",
+            "main checkout {} does not list linked worktree {}; run `git worktree repair` in this linked worktree; {never}",
             path_text(main),
             path_text(worktree)
         )),
         Linked::GitFailure { dot_git, detail } => Some(format!(
-            "Git cannot resolve {}: {detail}; blt uses no registry past a .git file Git \
-             cannot resolve",
+            "Git cannot resolve {}: {detail}; blt does not use a registry past this .git file",
             path_text(dot_git)
         )),
     }
@@ -371,8 +367,7 @@ fn discover_linked(cwd: &Path, linked: Linked) -> Result<PathBuf, String> {
         }
     }
     Err(format!(
-        "no .blt registry in the main checkout {}; a linked worktree uses the main \
-         checkout's registry and never the branch's copy of .blt",
+        "no .blt registry in main checkout {}; linked worktrees use it, never the branch's copy",
         path_text(&main)
     ))
 }
@@ -381,26 +376,21 @@ pub fn refuse_init_in_worktree(cwd: &Path) -> Result<(), String> {
     match linked_worktree(cwd)? {
         None => Ok(()),
         Some(Linked::Main { main, .. }) => Err(format!(
-            "refusing to initialize a registry in a linked worktree; the registry belongs in \
-             the main checkout {}\nNext: cd {} && blt init",
+            "cannot init in linked worktree; use main checkout {}\nNext: cd {} && blt init",
             path_text(&main),
             shell_quote(&path_text(&main))
         )),
         Some(Linked::Bare(common)) => Err(format!(
-            "refusing to initialize a registry in a linked worktree of the bare repository {}, \
-             which has no main checkout to hold it\nNext: run `blt init` in a non-bare clone of \
-             the repository",
+            "cannot init in linked worktree of bare repository {}; it has no main checkout\nNext: run `blt init` in a non-bare clone",
             path_text(&common)
         )),
         Some(Linked::GitFailure { dot_git, detail }) => Err(format!(
-            "refusing to initialize a registry: Git cannot resolve {}: {detail}\nNext: run \
-             `blt init` again once Git can resolve {}",
+            "cannot init: Git cannot resolve {}: {detail}\nNext: run `blt init` after Git can resolve {}",
             path_text(&dot_git),
             path_text(&dot_git)
         )),
         Some(linked) => Err(format!(
-            "refusing to initialize a registry in a linked worktree: {}\nNext: run `blt init` \
-             in the repository's main checkout",
+            "cannot init in linked worktree: {}\nNext: run `blt init` in the main checkout",
             unusable_worktree(&linked).unwrap_or_default()
         )),
     }
@@ -457,8 +447,7 @@ fn named_registry(cwd: &Path, value: &std::ffi::OsStr) -> Result<PathBuf, String
     let given = Path::new(value);
     let refuse = |why: String| {
         Err(format!(
-            "{DIR_VARIABLE}={} {why}; {DIR_VARIABLE} must name an existing registry's .blt \
-             directory, or be unset",
+            "{DIR_VARIABLE}={} {why}; {DIR_VARIABLE} must name an existing registry .blt directory or be unset",
             path_text(given)
         ))
     };
@@ -551,7 +540,7 @@ pub fn init(cwd: &Path, prefix: Option<&str>) -> Result<bool, String> {
             for dir in ancestors(cwd).into_iter().skip(1) {
                 if registry_at(&dir)?.is_some() {
                     return Err(format!(
-                        "refusing to nest .blt under existing registry at {}",
+                        "will not nest .blt under existing registry at {}",
                         path_text(&dir.join(".blt"))
                     ));
                 }
@@ -781,9 +770,7 @@ pub(crate) fn with_read<T>(
                     file.lock()
                         .map_err(|e| format!("acquire lock for pending move: {e}"))?;
                     recover(billet).map_err(|e| {
-                        format!(
-                            "pending .blt/.move recovery failed: {e}; finishing the journal needs a writable registry — inspect it with `blt check`"
-                        )
+                        format!("cannot recover pending .blt/.move: {e}; recovery needs a writable registry; inspect it with `blt check`")
                     })?;
                 }
                 return Ok(read());
@@ -793,9 +780,7 @@ pub(crate) fn with_read<T>(
                 let result = match pending {
                     Err(e) => Err(e),
                     Ok(true) if matches!(recovery, Recovery::Allow) => Err(
-                        ".blt/.move is pending but no lock exists; the registry needs a writable \
-                         checkout to finish it — inspect with `blt check` and run a write command \
-                         where .blt is writable"
+                        ".blt/.move is pending but has no lock; inspect it with `blt check`, then run a write command where .blt is writable"
                             .to_string(),
                     ),
                     _ => Ok(read()),

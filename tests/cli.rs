@@ -519,15 +519,12 @@ fn linked_worktree_refusals_do_not_use_branch_registry() {
     let before = tree_bytes_b23(&wt);
     let error = bad(&wt, &["ready"]);
     assert!(
-        error.contains("no .blt registry in the main checkout"),
+        error.contains("no .blt registry in main checkout"),
         "{error}"
     );
     assert!(error.contains("never the branch's copy"), "{error}");
     let error = bad(&wt, &["init", "--no-hooks"]);
-    assert!(
-        error.contains("refusing to initialize a registry in a linked worktree"),
-        "{error}"
-    );
+    assert!(error.contains("cannot init in linked worktree"), "{error}");
     let main_text = fs::canonicalize(&main).unwrap().display().to_string();
     assert!(
         error.ends_with(&format!("\nNext: cd {main_text} && blt init\n")),
@@ -541,16 +538,29 @@ fn linked_worktree_refusals_do_not_use_branch_registry() {
     let before = tree_bytes_b23(&moved);
     let error = bad(&moved, &["ready"]);
     assert!(
-        error.contains(&format!("the main checkout {main_text} does not list")),
+        error.contains(&format!("main checkout {main_text} does not list")),
         "{error}"
     );
-    assert!(error.contains("git worktree repair"), "{error}");
-    let error = bad(&moved, &["init", "--no-hooks"]);
     assert!(
-        error.contains("refusing to initialize a registry in a linked worktree"),
+        error.contains("run `git worktree repair` in this linked worktree;"),
         "{error}"
     );
+    let error = bad(&moved, &["init", "--no-hooks"]);
+    assert!(error.contains("cannot init in linked worktree"), "{error}");
     assert_eq!(tree_bytes_b23(&moved), before);
+
+    git_repo(&moved, &["worktree", "repair"]);
+    let error = bad(&moved, &["ready"]);
+    assert!(error.contains("partial .blt registry"), "{error}");
+    ok(&main, &["init", "--no-hooks"]);
+    ok(&moved, &["ready"]);
+    assert_eq!(
+        ok(&moved, &["check"]),
+        format!(
+            "Registry: {main_text}/.blt (the main checkout's; this is a linked worktree)\n\
+             registry is clean\n"
+        )
+    );
 }
 
 #[cfg(unix)]
@@ -726,16 +736,12 @@ fn linked_worktree_never_uses_registry_above_main_checkout() {
     let main_text = fs::canonicalize(&main).unwrap().display().to_string();
     let error = bad(&wt, &["ready"]);
     assert!(
-        error.contains(&format!(
-            "no .blt registry in the main checkout {main_text};"
-        )),
+        error.contains(&format!("no .blt registry in main checkout {main_text};")),
         "{error}"
     );
     let error = bad(&wt, &["add", "from linked worktree"]);
     assert!(
-        error.contains(&format!(
-            "no .blt registry in the main checkout {main_text};"
-        )),
+        error.contains(&format!("no .blt registry in main checkout {main_text};")),
         "{error}"
     );
     assert_eq!(tree_bytes_b23(&outer.join(".blt")), outer_before);
@@ -788,7 +794,7 @@ fn linked_worktree_of_bare_repository_is_refused() {
     );
     assert!(wt.join(".blt/open").is_dir());
     let bare_text = fs::canonicalize(&bare).unwrap().display().to_string();
-    let named = format!("the bare repository {bare_text}");
+    let named = format!("bare repository {bare_text}");
     refused_without_change(&wt, &["ready"], &[&named]);
     refused_without_change(&wt, &["init", "--no-hooks"], &[&named, "\nNext: "]);
 
@@ -799,7 +805,7 @@ fn linked_worktree_of_bare_repository_is_refused() {
     );
     git_repo(&main, &["config", "core.bare", "true"]);
     let main_text = fs::canonicalize(&main).unwrap().display().to_string();
-    let named = format!("the bare repository {main_text}");
+    let named = format!("bare repository {main_text}");
     refused_without_change(&wt, &["ready"], &[&named]);
     refused_without_change(&wt, &["init", "--no-hooks"], &[&named, "\nNext: "]);
 }
@@ -924,7 +930,9 @@ fn separate_git_dir_and_submodule_keep_plain_discovery() {
     refused_without_change(
         &wt,
         &["ready"],
-        &[&format!("cannot be located: Git lists {gitdir}, which")],
+        &[&format!(
+            "cannot locate main checkout: Git lists {gitdir} as main worktree"
+        )],
     );
 }
 
@@ -1095,7 +1103,7 @@ fn blt_dir_refuses_invalid_values_without_fallback() {
     fs::write(&file, "").unwrap();
     let missing = d.join("missing/.blt");
     let text = |path: &Path| path.to_str().unwrap().to_string();
-    let rule = "BLT_DIR must name an existing registry's .blt directory, or be unset";
+    let rule = "BLT_DIR must name an existing registry .blt directory or be unset";
     let cases = [
         (
             text(&missing),
@@ -1308,7 +1316,7 @@ fn blt_dir_precedes_linked_worktree_redirection() {
         &sep_wt,
         &["ready"],
         &[
-            "cannot be located",
+            "cannot locate main checkout",
             "; set BLT_DIR to the registry's .blt directory to use it from here",
         ],
     );
@@ -1379,7 +1387,7 @@ fn init_names_ignored_blt_dir_when_it_refuses() {
     fs::create_dir_all(&sub).unwrap();
     ok(&proj, &["init", "--no-hooks"]);
     let value = proj.join(".blt").to_str().unwrap().to_string();
-    let nested = format!("refusing to nest .blt under existing registry at {value}");
+    let nested = format!("will not nest .blt under existing registry at {value}");
     let ignored = format!(
         "blt: warning: BLT_DIR={value} is ignored; `blt init` initializes the current directory only"
     );
@@ -2546,6 +2554,7 @@ fn init_keeps_antigravity_on_agents_without_a_hook() {
     for fragment in [
         "Since `AGENTS.md` already tells `agy` to run `blt start`",
         "`blt init` does not add an Antigravity hook.",
+        "An agent adds `--approved` when a person asked for the issue or agreed to it. Work that the agent found itself stays a proposal, and the agent leaves a `blt note` on the issue where it found the work.",
     ] {
         assert!(prose.contains(fragment), "README.md lacks {fragment:?}");
     }
@@ -2568,28 +2577,27 @@ fn start_covers_workflow_rules_in_order() {
     );
     let tokens = [
         "Billet workflow",
-        "tracks work with `blt`",
-        "Do not keep task lists",
-        "built-in todo or plan tool",
-        "anything that must outlive this session in `blt`",
+        "uses `blt`",
+        "Do not keep task lists in other Markdown or TODO files",
+        "todo or plan tool only for the steps of this task",
+        "Record in `blt` all work that must outlive this session",
         "ask a person to install it",
         "https://github.com/EntropyLogix/Billet#install",
-        "blt start` for the workflow",
-        "blt ready` lists approved, unblocked work",
+        "Run `blt start`",
+        "blt ready` lists approved work that is ready to do",
         "blt show ID` reads one issue",
-        "authorizes only its described scope",
+        "Work only within its description",
         "blt claim ID --by NAME",
-        "your role or session name, never the account or machine name",
+        "your role or session name, not the account or machine name",
         "blt review ID --summary TEXT",
-        "returning for rework",
-        "for people unless a person explicitly tells you otherwise",
-        "blt add TITLE --body TEXT",
+        "blt add TITLE --body TEXT --approved",
         "blt note ID TEXT",
-        "- Large work stays in one issue",
+        "blt update ID --body -",
+        "- Keep large work in one issue",
         "blt recall [TOPIC]",
         "blt remember TOPIC TEXT",
         "your own memory",
-        "blt check` and report to a person",
+        "blt check` and tell a person",
     ];
     assert!(
         !workflow.contains(env!("CARGO_PKG_VERSION")),
@@ -2603,10 +2611,42 @@ fn start_covers_workflow_rules_in_order() {
             .unwrap_or_else(|| panic!("{token:?} missing at {at} in {workflow:?}"));
         at += i + token.len();
     }
-    assert_eq!(
-        passage(workflow, "- Large work stays in one issue", "\n"),
-        "- Large work stays in one issue: write its steps in the issue's documents, not in new issues. Work that must happen before your issue, and that already exists or is outside your issue's scope, is a separate issue and a blocker: if that work has no issue yet, create one with `blt add TITLE --body TEXT`; then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER; then leave a `blt note` on your issue and run `blt unclaim ID`. A closed blocker stops blocking without removing the link. Use `blt dep rm` only to undo your own mistake, with a note."
-    );
+    for (from, sentence) in [
+        (
+            "This project uses",
+            "This project uses `blt`. Do not keep task lists in other Markdown or TODO files. Use your todo or plan tool only for the steps of this task. Record in `blt` all work that must outlive this session.",
+        ),
+        (
+            "Use `--force`",
+            "Use `--force` only when a person allows it for that issue.",
+        ),
+        (
+            "People approve",
+            "People approve, revise, return for rework, and close issues, unless a person lets you do it for that issue.",
+        ),
+        (
+            "- If a person asked",
+            "- If a person asked for an issue or agreed to it, add it with `blt add TITLE --body TEXT --approved`. Work you found yourself stays a proposal: add it with `blt add TITLE --body TEXT` and put a `blt note ID TEXT` on the issue where you found it.",
+        ),
+        (
+            "- The issue description",
+            "- The issue description is the contract. When decisions change, rewrite it with `blt update ID --body -`; do not add to its end. Put long reports in the `Documents:` directory from `blt show ID`, not in other directories.",
+        ),
+        (
+            "- Keep large work in one issue",
+            "- Keep large work in one issue and put its steps in that issue's documents, not in new issues. Work that must be done before your issue, and that already has an issue or is outside your issue, is a separate issue and a blocker. If that work has no issue yet, add one with `blt add TITLE --body TEXT`. Then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER. Then put a `blt note` on your issue and run `blt unclaim ID`. A closed blocker no longer blocks, but the link stays. Use `blt dep rm` only to undo your own mistake, with a note.",
+        ),
+        (
+            "- If you stop",
+            "- If you stop, leave a `blt note`. Run `blt unclaim ID` if you will not continue.",
+        ),
+        (
+            "- If `blt ready` warns",
+            "- If `blt ready` warns or lists nothing, run `blt check` and tell a person. Do not remove dependencies or approve proposals to unblock work.",
+        ),
+    ] {
+        assert_eq!(passage(workflow, from, "\n"), sentence);
+    }
     for hay in [workflow, agents.as_str()] {
         for gone in [
             ["Entro", "pyJig"].concat(),
@@ -2729,7 +2769,7 @@ fn mcp_initialize_protocol() {
     assert_eq!(result["capabilities"], json!({"tools":{}}));
     let start = ok(&d, &["start"]);
     let expected = format!(
-        "{}\n\nUse these MCP tools instead of running `blt` in the shell. Each tool mirrors the command of the same name. A person's refusal of a tool call is final and is not retried through the shell.",
+        "{}\n\nUse these MCP tools instead of `blt` in a shell. Each tool does the same as the `blt` command with its name. A person's refusal is final. Do not retry it in a shell.",
         start.trim_end_matches('\n')
     );
     assert_eq!(result["instructions"], expected);
@@ -2783,6 +2823,18 @@ fn mcp_tools_list_dispatcher_consistency() {
         );
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
     }
+    let add_description = response[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "add")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        add_description,
+        "add issue (proposed by default); set `approved` when a person asked for the issue or agreed to it; work you found yourself stays a proposal, with a `note` on the issue where you found it"
+    );
 }
 
 struct McpSession {
@@ -5165,7 +5217,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             "two-issue cycle",
             dmg_path(DMG_HEALTHY),
             format!("dependency cycle {DMG_HEALTHY} -> 2e0000 -> {DMG_HEALTHY}"),
-            format!("remove one edge, e.g. `blt dep rm 2e0000 {DMG_HEALTHY}`"),
+            format!("remove one link, for example `blt dep rm 2e0000 {DMG_HEALTHY}`"),
             Reaction::Unaffected,
             move |d: &Path| {
                 let path = d.join(dmg_path(DMG_HEALTHY));
@@ -5291,7 +5343,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                 dmg_path(DMG_HEALTHY)
             ),
             format!(
-                "a person gives one of them an unused number: `blt update {DMG_TWIN} --number N`"
+                "a person should give one issue an unused number: `blt update {DMG_TWIN} --number N`"
             ),
             Reaction::Ambiguous(h(DMG_HEALTHY)),
             move |d: &Path| {
@@ -5333,7 +5385,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             "memory.md malformed",
             ".blt/memory.md",
             "",
-            "fix memory.md manually",
+            "fix memory.md by hand",
             Reaction::Unaffected,
             move |d: &Path| fs::write(d.join(".blt/memory.md"), "junk\n").unwrap(),
         )],
@@ -5386,7 +5438,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             "pending move",
             ".blt/.move",
             format!("pending move journal for {DMG_HEALTHY}"),
-            "finish it with any write command in a writable checkout, or resolve .blt/.move manually",
+            "run a write command in a writable checkout, or fix .blt/.move by hand",
             Reaction::Journal,
             move |d: &Path| {
                 let old = fs::read_to_string(d.join(dmg_path(DMG_HEALTHY))).unwrap();
@@ -5398,7 +5450,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             "corrupt journal lengths",
             ".blt/.move",
             "",
-            "resolve .blt/.move manually",
+            "fix .blt/.move by hand",
             Reaction::Journal,
             move |d: &Path| {
                 fs::write(
@@ -6665,6 +6717,46 @@ fn command_contract_globals(reg: &Path, help: &str) {
         assert_eq!(String::from_utf8_lossy(&o.stderr), stderr, "{args:?}");
     }
     assert_eq!(ok(reg, &["add", "X", "-h"]), ok(reg, &["help", "add"]));
+    assert_eq!(
+        ok(reg, &["help", "add"]),
+        "Usage: blt add TITLE [--approved] [-p PRIORITY] [--body BODY|-] [--dep ID...]\n\
+         \n\
+         add issue (proposed by default)\n\
+         Use --approved when a person asked for the issue or agreed to it.\n\
+         Work that you found yourself stays a proposal. Put a `blt note` on the issue\n\
+         where you found it.\n\
+         \n\
+         Options:\n  \
+         --approved               create the issue as open, not proposed\n  \
+         -p, --priority PRIORITY  0 (highest) to 4, default 2\n  \
+         --body BODY|-            issue text, or - to read standard input\n  \
+         --dep ID...              issues to close first\n  \
+         --help, -h               show this help page\n\
+         \n\
+         Examples:\n  \
+         blt add \"Fix login\"\n  \
+         blt add \"Fix login\" -p 1\n"
+    );
+    assert_eq!(
+        ok(reg, &["help", "list"]),
+        "Usage: blt list [--status STATUS] [--release RELEASE] [--sort SORT]\n           \
+         [--markdown FILE]\n\
+         \n\
+         show issues in groups, one row per issue\n\
+         Each row shows ID, status, priority (P0-P4), assignee, and title.\n\
+         \n\
+         Options:\n  \
+         --json             machine-readable output\n  \
+         --status STATUS    filter by status: proposed|open|claimed|review|closed|all\n  \
+         --release RELEASE  closed issues with RELEASE\n  \
+         --sort SORT        sort by creation date: oldest|newest\n  \
+         --markdown FILE    write a Markdown list to FILE\n  \
+         --help, -h         show this help page\n\
+         \n\
+         Examples:\n  \
+         blt list\n  \
+         blt list --status open\n"
+    );
     let readme = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"))
         .unwrap()
         .replace("\r\n", "\n");

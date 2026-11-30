@@ -467,7 +467,7 @@ fn dependency_cycles(snap: &Snapshot, names: &Names) -> Vec<Problem> {
                             .join(format!("{first}.md")),
                         format!("dependency cycle {display}"),
                         format!(
-                            "remove one edge, e.g. `blt dep rm {} {}`",
+                            "remove one link, for example `blt dep rm {} {}`",
                             names.name(&last),
                             names.name(&first)
                         ),
@@ -652,7 +652,7 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                     root.path.clone(),
                     format!("number {}{number} is also used by {others}", names.prefix),
                     format!(
-                        "a person gives one of them an unused number: `blt update {} --number N`",
+                        "a person should give one issue an unused number: `blt update {} --number N`",
                         root.key
                     ),
                 ));
@@ -696,7 +696,7 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                         ProblemKind::MemoryMalformed,
                         rel_mem,
                         e,
-                        "fix memory.md manually",
+                        "fix memory.md by hand",
                     ));
                 }
             }
@@ -787,13 +787,13 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
             ProblemKind::PendingMove,
             PathBuf::from(".blt/.move"),
             format!("pending move journal for {id}"),
-            "finish it with any write command in a writable checkout, or resolve .blt/.move manually",
+            "run a write command in a writable checkout, or fix .blt/.move by hand",
         )),
         Err(e) => problems.push(Problem::at(
             ProblemKind::MoveJournal,
             PathBuf::from(".blt/.move"),
             e,
-            "resolve .blt/.move manually",
+            "fix .blt/.move by hand",
         )),
     }
 

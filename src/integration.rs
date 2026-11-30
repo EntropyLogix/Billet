@@ -142,7 +142,9 @@ fn scan_object(text: &str, start: usize, key: &str) -> Result<Scan, String> {
         let end = value_end(text, i);
         if decoded == key {
             if out.found.is_some() {
-                return Err(format!("duplicate key {key:?}; refusing to edit"));
+                return Err(format!(
+                    "duplicate key {key:?}; blt will not edit this file"
+                ));
             }
             out.found = Some(i);
             out.found_key = Some(key_pos);

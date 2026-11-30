@@ -65,9 +65,12 @@ An issue moves through five statuses:
 | `closed` | done or rejected; the file moves to `.blt/closed/` | `reopen` → `open` |
 
 A person may close an issue from any active status, with or without a review.
-`blt add` creates a proposal unless `--approved` is supplied. Approving,
-revising, returning for rework, and closing issues are human decisions unless
-a person explicitly instructs an agent for that issue.
+`blt add` creates a proposal unless `--approved` is supplied. An agent adds
+`--approved` when a person asked for the issue or agreed to it. Work that the
+agent found itself stays a proposal, and the agent leaves a `blt note` on the
+issue where it found the work. Approving, revising, returning for rework, and
+closing issues are human decisions unless a person explicitly instructs an
+agent for that issue.
 
 Billet also keeps project memory: `blt remember TOPIC TEXT` records a durable
 project fact, and `blt recall [TOPIC]` reads one fact or, without a topic,

@@ -7,23 +7,23 @@ macro_rules! text {
         concat!(
             $heading,
             "\n\n",
-            "This project tracks work with `blt`. Do not keep task lists in other Markdown or TODO files. Your built-in todo or plan tool is only for the steps of the current task; record anything that must outlive this session in `blt`.\n",
+            "This project uses `blt`. Do not keep task lists in other Markdown or TODO files. Use your todo or plan tool only for the steps of this task. Record in `blt` all work that must outlive this session.\n",
             "If `blt` is not installed, ask a person to install it (https://github.com/EntropyLogix/Billet#install).\n\n",
-            "- Run `blt start` for the workflow. `blt ready` lists approved, unblocked work; `blt show ID` reads one issue. An issue authorizes only its described scope. Refer to issues by the ID `blt` prints (for example `B12`), in commands and in messages; a person may give only the number (`12`).\n",
-            "- Claim before working: `blt claim ID --by NAME`, where NAME is your role or session name, never the account or machine name. Use `--force` only when a person explicitly authorizes it for that issue.\n",
-            "- Submit finished work with `blt review ID --summary TEXT`. Approving, revising, returning for rework and closing issues is for people unless a person explicitly tells you otherwise for that issue.\n",
-            "- Work found along the way: `blt add TITLE --body TEXT` (it starts as a proposal, not work) and `blt note ID TEXT` on the issue where you found it.\n",
-            "- The issue description is the current contract: rewrite it with `blt update ID --body -` as decisions change instead of appending; write long analyses and reports directly in the `Documents:` directory from `blt show ID`, not in other directories.\n",
-            "- Large work stays in one issue: write its steps in the issue's documents, not in new issues. Work that must happen before your issue, and that already exists or is outside your issue's scope, is a separate issue and a blocker: if that work has no issue yet, create one with `blt add TITLE --body TEXT`; then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER; then leave a `blt note` on your issue and run `blt unclaim ID`. A closed blocker stops blocking without removing the link. Use `blt dep rm` only to undo your own mistake, with a note.\n",
-            "- Stopping before the work is done: leave a `blt note`; run `blt unclaim ID` if you will not continue.\n",
-            "- Read project facts on demand with `blt recall [TOPIC]`; record durable project facts with `blt remember TOPIC TEXT`. Keep personal preferences in your own memory.\n",
-            "- If `blt ready` warns or lists nothing, run `blt check` and report to a person; never remove dependencies or approve proposals to get unblocked.\n"
+            "- Run `blt start`. `blt ready` lists approved work that is ready to do. `blt show ID` reads one issue. Work only within its description. Use the printed ID (for example `B12`) in commands and messages. A person may give only the number (`12`).\n",
+            "- Claim before work: `blt claim ID --by NAME`. NAME is your role or session name, not the account or machine name. Use `--force` only when a person allows it for that issue.\n",
+            "- Submit finished work with `blt review ID --summary TEXT`. People approve, revise, return for rework, and close issues, unless a person lets you do it for that issue.\n",
+            "- If a person asked for an issue or agreed to it, add it with `blt add TITLE --body TEXT --approved`. Work you found yourself stays a proposal: add it with `blt add TITLE --body TEXT` and put a `blt note ID TEXT` on the issue where you found it.\n",
+            "- The issue description is the contract. When decisions change, rewrite it with `blt update ID --body -`; do not add to its end. Put long reports in the `Documents:` directory from `blt show ID`, not in other directories.\n",
+            "- Keep large work in one issue and put its steps in that issue's documents, not in new issues. Work that must be done before your issue, and that already has an issue or is outside your issue, is a separate issue and a blocker. If that work has no issue yet, add one with `blt add TITLE --body TEXT`. Then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER. Then put a `blt note` on your issue and run `blt unclaim ID`. A closed blocker no longer blocks, but the link stays. Use `blt dep rm` only to undo your own mistake, with a note.\n",
+            "- If you stop, leave a `blt note`. Run `blt unclaim ID` if you will not continue.\n",
+            "- Read facts with `blt recall [TOPIC]`. Record lasting facts with `blt remember TOPIC TEXT`. Keep personal preferences in your own memory.\n",
+            "- If `blt ready` warns or lists nothing, run `blt check` and tell a person. Do not remove dependencies or approve proposals to unblock work.\n"
         )
     };
 }
 
 pub(crate) const WORKFLOW: &str = text!("Billet workflow");
-pub(crate) const MCP_INSTRUCTIONS: &str = "Use these MCP tools instead of running `blt` in the shell. Each tool mirrors the command of the same name. A person's refusal of a tool call is final and is not retried through the shell.";
+pub(crate) const MCP_INSTRUCTIONS: &str = "Use these MCP tools instead of `blt` in a shell. Each tool does the same as the `blt` command with its name. A person's refusal is final. Do not retry it in a shell.";
 const LINE: &str = "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.";
 
 fn present(text: &str) -> bool {
@@ -63,10 +63,10 @@ pub(crate) fn problem(root: &Path) -> Option<(String, &'static str)> {
         ))
     };
     match store::metadata_cause(&path, false) {
-        Err(e) => Some((e, "fix AGENTS.md manually")),
+        Err(e) => Some((e, "fix AGENTS.md by hand")),
         Ok(None) => missing(),
         Ok(Some(_)) => match fs::read_to_string(&path) {
-            Err(e) => Some((format!("cannot read: {e}"), "fix AGENTS.md manually")),
+            Err(e) => Some((format!("cannot read: {e}"), "fix AGENTS.md by hand")),
             Ok(text) if present(&text) => None,
             Ok(_) => missing(),
         },

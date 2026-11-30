@@ -15,4 +15,4 @@
 
 ## Unrelated problems recorded
 
-Fingerprint: run `{{CREW}} fingerprint` in the worktree above last and replace this text with its output
+Fingerprint: as the last step, run `{{CREW}} fingerprint` in the worktree above and put its output here

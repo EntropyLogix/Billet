@@ -102,7 +102,12 @@ fn tool_list() -> Vec<Value> {
         .map(|tool| {
             let mut result = Map::new();
             result.insert("name".into(), Value::String(tool.name.to_string()));
-            let description = if tool.command.decision {
+            let description = if tool.command.name == "add" {
+                format!(
+                    "{}; set `approved` when a person asked for the issue or agreed to it; work you found yourself stays a proposal, with a `note` on the issue where you found it",
+                    tool.description
+                )
+            } else if tool.command.decision {
                 format!("A person's decision: {}", tool.description)
             } else {
                 tool.description.to_string()

@@ -1862,7 +1862,7 @@ fn mcp_tools_list_dispatcher_consistency() {
         .map(|tool| tool["name"].as_str().unwrap().to_string())
         .collect();
     let expected: Vec<String> = billet::commands::command_names()
-        .filter(|name| *name != "mcp")
+        .filter(|name| !matches!(*name, "mcp" | "completion"))
         .flat_map(|name| {
             if name == "dep" {
                 vec!["dep_add".to_string(), "dep_rm".to_string()]
@@ -5644,7 +5644,15 @@ fn check_command_contract(
 
     let mcp = name == "mcp";
     let mcp_refusal = "blt: mcp does not accept arguments\n";
-    if !matches!(name, "init" | "mcp") {
+    if name == "completion" {
+        let o = run(noreg, &["completion", "bash"]);
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            label("works without a registry")
+        );
+    } else if !matches!(name, "init" | "mcp") {
         refusal(
             &sample_argv(command, "1e0001"),
             noreg,
@@ -7256,6 +7264,7 @@ fn release_scripts_trust_only_published_checksums() {
                 "BLT_RELEASES_URL",
                 format!("file://{}", d.join("releases").display()),
             )
+            .env("HOME", d.join("home"))
             .output()
             .unwrap()
     };
@@ -7277,6 +7286,45 @@ fn release_scripts_trust_only_published_checksums() {
         String::from_utf8_lossy(&installed.stdout),
         format!("blt {}\n", env!("CARGO_PKG_VERSION"))
     );
+    let home = d.join("home");
+    let bash_file = home.join(".local/share/bash-completion/completions/blt");
+    let fish_file = home.join(".config/fish/completions/blt.fish");
+    let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+    for (shell, file) in [("bash", &bash_file), ("fish", &fish_file)] {
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            ok(&d, &["completion", shell]),
+            "{shell} completion file"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "installed {shell} completion to {}\n",
+                file.display()
+            )),
+            "{stdout}"
+        );
+    }
+    let mut placed = Vec::new();
+    let mut pending = vec![home.clone()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                placed.push(path);
+            }
+        }
+    }
+    assert_eq!(
+        sorted(placed.iter().map(|p| p.display().to_string())),
+        sorted([
+            bash_file.display().to_string(),
+            fish_file.display().to_string()
+        ]),
+        "the installer writes only the two completion files under HOME"
+    );
+    fs::remove_dir_all(&home).unwrap();
 
     let tampered = format!("{}{}", "0".repeat(64), &good[64..]);
     for (sums_text, args, message) in [
@@ -7301,6 +7349,7 @@ fn release_scripts_trust_only_published_checksums() {
             String::from_utf8_lossy(&o.stderr)
         );
         assert!(!other.exists(), "{argv:?} installed something");
+        assert!(!home.exists(), "{argv:?} installed completion files");
     }
 
     let targets = [
@@ -7623,4 +7672,517 @@ fn numbers_follow_the_configured_prefix() {
     assert_eq!(add(&other, "x"), "AN1");
     let e = bad(&other, &["init", "--no-hooks", "--prefix", "B"]);
     assert!(e.contains("this registry uses prefix \"AN\""), "{e}");
+}
+
+fn complete_words(dir: &Path, words: &[&str]) -> Vec<String> {
+    let index = (words.len() - 1).to_string();
+    let mut args = vec!["__complete", index.as_str()];
+    args.extend(words);
+    let o = run(dir, &args);
+    assert_eq!(o.status.code(), Some(0), "{words:?}");
+    assert!(o.stderr.is_empty(), "{words:?}");
+    String::from_utf8(o.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn sorted(values: impl IntoIterator<Item = impl Into<String>>) -> Vec<String> {
+    let mut out: Vec<String> = values.into_iter().map(Into::into).collect();
+    out.sort();
+    out
+}
+
+fn completion_registry() -> (TestDir, Vec<String>) {
+    let d = dir("completion");
+    ok(&d, &["init", "--no-hooks"]);
+    let first = add(&d, "First");
+    let second = add(&d, "Second");
+    let sub = ok(&d, &["add", "Sub", "--parent", &first])
+        .trim()
+        .to_string();
+    ok(&d, &["close", &second, "--reason", "done"]);
+    assert_eq!(
+        (first.as_str(), sub.as_str(), second.as_str()),
+        ("B1", "B1.1", "B2")
+    );
+    (d, vec![first, sub, second])
+}
+
+fn expected_values(kind: billet::commands::ArgType, ids: &[String]) -> Vec<String> {
+    use billet::commands::ArgType;
+    use billet::text::TextKind;
+    match kind {
+        ArgType::Enum(values) => sorted(values.iter().copied()),
+        ArgType::Text(TextKind::Id) | ArgType::TextList(TextKind::Id) => sorted(ids.to_vec()),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn completion_engine_follows_the_command_table() {
+    use billet::commands::{ArgType, COMMANDS, JSON_CMDS};
+    let (d, ids) = completion_registry();
+    let mut commands: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
+    commands.push("help");
+    assert!(commands.contains(&"mcp") && commands.contains(&"completion"));
+    assert_eq!(sorted(complete_words(&d, &[""])), sorted(commands.clone()));
+    assert_eq!(
+        sorted(complete_words(&d, &["help", ""])),
+        sorted(commands.iter().copied().filter(|c| *c != "help"))
+    );
+    assert_eq!(complete_words(&d, &["sh"]), ["show"]);
+    assert_eq!(
+        sorted(complete_words(&d, &["-"])),
+        sorted(["--json", "--help", "-h", "--version"])
+    );
+    for command in COMMANDS {
+        let name = command.name;
+        let mut options: Vec<&str> = vec!["--help", "-h"];
+        if JSON_CMDS.contains(&name) {
+            options.push("--json");
+        }
+        for arg in command.args {
+            options.extend(arg.cli);
+            options.extend(arg.alias);
+        }
+        assert_eq!(
+            sorted(complete_words(&d, &[name, "-"])),
+            sorted(options),
+            "{name}: options"
+        );
+        assert_eq!(
+            sorted(complete_words(&d, &["--json", name, "-"])),
+            sorted(complete_words(&d, &[name, "-"])),
+            "{name}: options after --json"
+        );
+        let mut words = vec![name.to_string()];
+        for arg in command.args.iter().filter(|arg| arg.positional) {
+            let mut probe: Vec<&str> = words.iter().map(String::as_str).collect();
+            probe.push("");
+            assert_eq!(
+                sorted(complete_words(&d, &probe)),
+                expected_values(arg.kind, &ids),
+                "{name}: positional {}",
+                arg.name
+            );
+            words.push(match arg.kind {
+                ArgType::Enum(values) => values[0].to_string(),
+                _ => ids[0].clone(),
+            });
+        }
+        let mut extra: Vec<&str> = words.iter().map(String::as_str).collect();
+        extra.push("");
+        assert!(
+            complete_words(&d, &extra).is_empty(),
+            "{name}: no candidates past the last positional"
+        );
+        for arg in command.args.iter().filter(|arg| arg.cli.is_some()) {
+            if matches!(arg.kind, ArgType::Boolean) {
+                continue;
+            }
+            for option in [arg.cli, arg.alias].into_iter().flatten() {
+                assert_eq!(
+                    sorted(complete_words(&d, &[name, option, ""])),
+                    expected_values(arg.kind, &ids),
+                    "{name}: value of {option}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn completion_offers_ids_only_for_id_arguments() {
+    let (d, ids) = completion_registry();
+    let statuses = ["proposed", "open", "claimed", "review", "closed", "all"];
+    for (words, expected) in [
+        (&["show", ""][..], ids.clone()),
+        (&["show", "B1"][..], vec!["B1".into(), "B1.1".into()]),
+        (&["add", "--parent", ""][..], ids.clone()),
+        (&["add", "Title", "--dep", "B1", ""][..], ids.clone()),
+        (&["add", "--dep", "B1", "B2", ""][..], ids.clone()),
+        (
+            &["add", "Title", "--dep", "B1", "B2", "B1.1", ""][..],
+            ids.clone(),
+        ),
+        (&["dep", "add", ""][..], ids.clone()),
+        (&["dep", "rm", "B1", ""][..], ids.clone()),
+        (&["dep", ""][..], vec!["add".into(), "rm".into()]),
+        (
+            &["list", "--status", ""][..],
+            statuses.map(String::from).to_vec(),
+        ),
+        (
+            &["list", "--status", "c"][..],
+            vec!["claimed".into(), "closed".into()],
+        ),
+        (
+            &["completion", ""][..],
+            ["bash", "zsh", "fish", "powershell"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        (&["add", ""][..], Vec::new()),
+        (&["add", "--body", ""][..], Vec::new()),
+        (&["add", "Title", "--body", ""][..], Vec::new()),
+        (&["note", ""][..], ids.clone()),
+        (&["note", "B1", ""][..], Vec::new()),
+        (&["note", "B1", "--by", ""][..], Vec::new()),
+        (&["note", "--by", "dev", ""][..], ids.clone()),
+        (&["update", "B1", "--title", ""][..], Vec::new()),
+        (&["update", "--title", "X", ""][..], ids.clone()),
+        (&["remember", ""][..], Vec::new()),
+        (&["dep", "--help", ""][..], Vec::new()),
+        (&["add", "--", ""][..], Vec::new()),
+        (&["show", "--", ""][..], ids.clone()),
+        (&["dep", "--", "add", ""][..], ids.clone()),
+        (&["show", "--", "B1", ""][..], Vec::new()),
+        (&["show", "--", "-"][..], Vec::new()),
+        (&["add", "--", "-"][..], Vec::new()),
+    ] {
+        assert_eq!(
+            sorted(complete_words(&d, words)),
+            sorted(expected),
+            "{words:?}"
+        );
+    }
+    assert_eq!(
+        sorted(complete_words(&d, &["add", "--dep", "B1", "-"])),
+        sorted(complete_words(&d, &["add", "-"])),
+        "an option after --dep values"
+    );
+    assert_eq!(
+        sorted(complete_words(
+            &d,
+            &["add", "Title", "--dep", "B1", "B2", "-"]
+        )),
+        sorted(complete_words(&d, &["add", "-"])),
+        "an option after later --dep values"
+    );
+    assert_eq!(
+        sorted(complete_words(&d, &["add", "--dep", "-"])),
+        Vec::<String>::new(),
+        "--dep takes the next word as its first value"
+    );
+    assert_eq!(
+        sorted(complete_words(&d, &["dep", "-"])),
+        sorted(["--help", "-h"]),
+        "dep options carry no action values"
+    );
+    let outside = dir("completion-outside");
+    assert!(complete_words(&outside, &["show", ""]).is_empty());
+    assert_eq!(complete_words(&outside, &["dep", ""]), ["add", "rm"]);
+    for args in [&["__complete"][..], &["__complete", "x", "show"][..]] {
+        let o = run(&d, args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}");
+        assert!(o.stdout.is_empty() && o.stderr.is_empty(), "{args:?}");
+    }
+    assert_eq!(
+        ok(&d, &["__complete", "1", "show"]),
+        "B1\nB1.1\nB2\n",
+        "a missing word at the index is empty"
+    );
+}
+
+#[test]
+fn completion_scripts_delegate_to_the_engine() {
+    let d = dir("completion-scripts");
+    for (shell, registration, call) in [
+        (
+            "bash",
+            "complete -F _blt blt\n",
+            "command blt __complete \"$((COMP_CWORD - 1))\" \"${COMP_WORDS[@]:1}\"",
+        ),
+        (
+            "zsh",
+            "compdef _blt blt\n",
+            "command blt __complete \"$((CURRENT - 2))\" \"${(@)words[2,-1]}\"",
+        ),
+        (
+            "fish",
+            "complete -c blt -f -a '(__blt_complete)'\n",
+            "command blt __complete (count $tokens) $tokens \"$current\"",
+        ),
+        (
+            "powershell",
+            "Register-ArgumentCompleter -Native -CommandName blt -ScriptBlock {\n",
+            "& blt __complete $prior.Count @prior $wordToComplete",
+        ),
+    ] {
+        let script = ok(&d, &["completion", shell]);
+        assert!(script.contains(registration), "{shell}: {script}");
+        assert!(script.contains(call), "{shell}: {script}");
+        for command in billet::commands::COMMANDS {
+            assert!(
+                !script.contains(&format!(" {} ", command.name)),
+                "{shell}: the script repeats the command list: {}",
+                command.name
+            );
+        }
+    }
+    let fish = ok(&d, &["completion", "fish"]);
+    assert_eq!(fish.matches("complete -c blt").count(), 1, "{fish}");
+    assert_eq!(
+        ok(&d, &["completion", "zsh"]).lines().next(),
+        Some("#compdef blt")
+    );
+    let o = run(&d, &["completion", "tcsh"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .starts_with("blt: unknown shell \"tcsh\"; expected bash|zsh|fish|powershell\n")
+    );
+}
+
+fn on_path(program: &str) -> bool {
+    Command::new(program)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn path_with_blt() -> std::ffi::OsString {
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let mut paths = vec![bin.to_path_buf()];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    std::env::join_paths(paths).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn bash_completion_script_completes_in_bash() {
+    let (d, ids) = completion_registry();
+    let probe = |words: &[&str]| -> Vec<String> {
+        let o = Command::new("bash")
+            .arg("-c")
+            .arg(
+                "eval \"$(blt completion bash)\"; COMP_WORDS=(\"$@\"); COMP_CWORD=$(($# - 1)); \
+                 _blt; printf '%s\\n' \"${COMPREPLY[@]}\"",
+            )
+            .arg("bash")
+            .args(words)
+            .current_dir(&d)
+            .env("PATH", path_with_blt())
+            .env("XDG_STATE_HOME", d.join("xdg"))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let mut commands: Vec<&str> = billet::commands::COMMANDS.iter().map(|c| c.name).collect();
+    commands.push("help");
+    assert_eq!(sorted(probe(&["blt", ""])), sorted(commands));
+    assert_eq!(sorted(probe(&["blt", "show", ""])), sorted(ids.clone()));
+    assert_eq!(
+        sorted(probe(&["blt", "add", "--parent", ""])),
+        sorted(ids.clone())
+    );
+    assert_eq!(sorted(probe(&["blt", "dep", "add", "B1", ""])), sorted(ids));
+    assert_eq!(probe(&["blt", "dep", ""]), ["add", "rm"]);
+    assert_eq!(probe(&["blt", "list", "--status", "a"]), ["all"]);
+    assert_eq!(
+        sorted(probe(&["blt", "review", "-"])),
+        sorted(["--summary", "--help", "-h"])
+    );
+    assert!(probe(&["blt", "note", "B1", ""]).is_empty());
+    assert!(probe(&["blt", "add", ""]).is_empty());
+    assert!(probe(&["blt", "add", "--body", ""]).is_empty());
+}
+
+#[test]
+fn powershell_completion_script_completes_in_powershell() {
+    if !on_path("pwsh") {
+        eprintln!("pwsh is not installed; skipping the PowerShell completion probe");
+        return;
+    }
+    let (d, ids) = completion_registry();
+    let lines = [
+        "blt ",
+        "blt show ",
+        "blt dep ",
+        "blt dep add B1 ",
+        "blt add \"a title\" --parent ",
+        "blt list --status c",
+        "blt note B1 ",
+        "blt add --body ",
+    ];
+    let mut script = String::from("blt completion powershell | Out-String | Invoke-Expression\n");
+    for line in lines {
+        script.push_str(&format!(
+            "$r = TabExpansion2 -inputScript '{}' -cursorColumn {}\n'[' + (($r.CompletionMatches | ForEach-Object CompletionText) -join ' ') + ']'\n",
+            line.replace('\'', "''"),
+            line.len()
+        ));
+    }
+    let o = Command::new("pwsh")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .current_dir(&d)
+        .env("PATH", path_with_blt())
+        .env("XDG_STATE_HOME", d.join("xdg"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8(o.stdout).unwrap();
+    let results = bracketed_results(&out);
+    assert_eq!(results.len(), lines.len(), "{out}");
+    let mut commands: Vec<&str> = billet::commands::COMMANDS.iter().map(|c| c.name).collect();
+    commands.push("help");
+    assert_eq!(sorted(results[0].clone()), sorted(commands));
+    assert_eq!(sorted(results[1].clone()), sorted(ids.clone()));
+    assert_eq!(results[2], ["add", "rm"]);
+    assert_eq!(sorted(results[3].clone()), sorted(ids.clone()));
+    assert_eq!(sorted(results[4].clone()), sorted(ids.clone()));
+    assert_eq!(results[5], ["claimed", "closed"]);
+    for result in &results[6..] {
+        assert!(
+            result.iter().all(|value| !ids.contains(value)),
+            "text arguments offer no issue IDs: {result:?}"
+        );
+    }
+}
+
+fn bracketed_results(out: &str) -> Vec<Vec<String>> {
+    out.lines()
+        .filter(|line| line.starts_with('['))
+        .map(|line| {
+            line.trim_start_matches('[')
+                .trim_end_matches(']')
+                .split_whitespace()
+                .map(str::to_string)
+                .collect()
+        })
+        .collect()
+}
+
+fn assert_shell_probe(shell: &str, results: &[Vec<String>], ids: &[String]) {
+    let mut commands: Vec<&str> = billet::commands::COMMANDS.iter().map(|c| c.name).collect();
+    commands.push("help");
+    assert_eq!(results.len(), 4, "{shell}: {results:?}");
+    assert_eq!(sorted(results[0].clone()), sorted(commands), "{shell}: blt");
+    assert_eq!(
+        sorted(results[1].clone()),
+        sorted(ids.to_vec()),
+        "{shell}: blt show"
+    );
+    assert_eq!(results[2], ["add", "rm"], "{shell}: blt dep");
+    assert!(
+        results[3].iter().all(|value| !ids.contains(value)),
+        "{shell}: blt note B1 offers no issue IDs: {:?}",
+        results[3]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn zsh_completion_script_completes_in_zsh() {
+    if !on_path("zsh") {
+        eprintln!("zsh is not installed; skipping the zsh completion probe");
+        return;
+    }
+    let (d, ids) = completion_registry();
+    let lines: [&[&str]; 4] = [
+        &["blt", ""],
+        &["blt", "show", ""],
+        &["blt", "dep", ""],
+        &["blt", "note", "B1", ""],
+    ];
+    let mut script = String::from(
+        "compdef() { :; }\n\
+         compadd() {\n\
+         local -a out\n\
+         if [[ $1 == -a ]]; then shift; for name in \"$@\"; do out+=(\"${(@P)name}\"); done\n\
+         else out=(\"$@\"); fi\n\
+         print -r -- \"[${(j: :)out}]\"\n\
+         }\n\
+         eval \"$(blt completion zsh)\"\n",
+    );
+    for words in lines {
+        let quoted: Vec<String> = words.iter().map(|w| format!("'{w}'")).collect();
+        script.push_str(&format!(
+            "words=({}); CURRENT={}; _blt\n",
+            quoted.join(" "),
+            words.len()
+        ));
+    }
+    let o = Command::new("zsh")
+        .args(["-f", "-c", &script])
+        .current_dir(&d)
+        .env("PATH", path_with_blt())
+        .env("XDG_STATE_HOME", d.join("xdg"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8(o.stdout).unwrap();
+    let results = bracketed_results(&out);
+    assert_shell_probe("zsh", &results, &ids);
+}
+
+#[cfg(unix)]
+#[test]
+fn fish_completion_script_completes_in_fish() {
+    if !on_path("fish") {
+        eprintln!("fish is not installed; skipping the fish completion probe");
+        return;
+    }
+    let (d, ids) = completion_registry();
+    let lines = ["blt ", "blt show ", "blt dep ", "blt note B1 "];
+    let mut script = String::from("blt completion fish | source\n");
+    for line in lines {
+        script.push_str(&format!(
+            "echo \"[$(complete --do-complete '{line}' | string replace -r '\\t.*' '' | string join ' ')]\"\n"
+        ));
+    }
+    let o = Command::new("fish")
+        .args(["--no-config", "-c", &script])
+        .current_dir(&d)
+        .env("PATH", path_with_blt())
+        .env("XDG_STATE_HOME", d.join("xdg"))
+        .env("XDG_CONFIG_HOME", d.join("config"))
+        .env("XDG_DATA_HOME", d.join("data"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8(o.stdout).unwrap();
+    let results = bracketed_results(&out);
+    assert_shell_probe("fish", &results, &ids);
+}
+
+#[test]
+fn readme_documents_shell_completion() {
+    let readme = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let section = readme
+        .split("\n## Shell completion\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("README has a Shell completion section");
+    for fragment in [
+        "`blt completion bash|zsh|fish|powershell`",
+        "`--status`",
+        "issue IDs",
+        "`install.sh` installs the bash script to\n`~/.local/share/bash-completion/completions/blt`",
+        "the fish script to\n`~/.config/fish/completions/blt.fish`",
+        "never\nedit `.bashrc`, `.zshrc`, or the PowerShell profile",
+        "eval \"$(blt completion bash)\"    # bash\n",
+        "blt completion fish | source      # fish\n",
+        "For zsh, add this line to `~/.zshrc`:\n\n```zsh\nsource <(blt completion zsh)\n```",
+        "For PowerShell, add this line to the profile file named by `$PROFILE`:\n\n```powershell\nblt completion powershell | Out-String | Invoke-Expression\n```",
+    ] {
+        assert!(
+            section.contains(fragment),
+            "README shell completion lacks {fragment:?}"
+        );
+    }
 }

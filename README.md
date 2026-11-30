@@ -64,6 +64,40 @@ dependency is pinned `serde_json`, used for editing agent configuration during
 `init` and for JSON-RPC messages in `blt mcp`. License texts for the resolved
 runtime crates live in `licenses/`.
 
+## Shell completion
+
+`blt completion bash|zsh|fish|powershell` prints a completion script for that
+shell. It completes command names, the options of each command, the
+`--status` values, and issue IDs wherever an argument takes an ID; the IDs
+come from the registry of the project you are in when you press Tab.
+
+`install.sh` installs the bash script to
+`~/.local/share/bash-completion/completions/blt` and the fish script to
+`~/.config/fish/completions/blt.fish`. Bash (with the bash-completion package)
+and fish load these files without any configuration. The installers never
+edit `.bashrc`, `.zshrc`, or the PowerShell profile. After Homebrew or
+`cargo install`, write the files yourself with
+`blt completion bash > ~/.local/share/bash-completion/completions/blt` and
+`blt completion fish > ~/.config/fish/completions/blt.fish`. To enable
+completion in the current shell only:
+
+```sh
+eval "$(blt completion bash)"    # bash
+blt completion fish | source      # fish
+```
+
+For zsh, add this line to `~/.zshrc`:
+
+```zsh
+source <(blt completion zsh)
+```
+
+For PowerShell, add this line to the profile file named by `$PROFILE`:
+
+```powershell
+blt completion powershell | Out-String | Invoke-Expression
+```
+
 ## Quick start
 
 ```sh
@@ -216,6 +250,7 @@ blt remember TOPIC TEXT
 blt recall [TOPIC] [--json]
 blt check [--json]
 blt mcp
+blt completion bash|zsh|fish|powershell
 ```
 
 A bare `blt` prints a grouped summary of these commands (same as `blt help`,

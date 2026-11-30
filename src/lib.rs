@@ -2,6 +2,7 @@ mod check;
 pub use check::{ProblemKind, problem_kinds};
 pub mod clock;
 pub mod commands;
+pub mod completion;
 mod config;
 mod domain;
 pub mod ident;

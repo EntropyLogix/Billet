@@ -1,5 +1,6 @@
 use crate::check;
 use crate::clock;
+use crate::completion;
 use crate::config;
 use crate::domain::{self, Action};
 use crate::ident;
@@ -514,6 +515,15 @@ const ARGS_REMEMBER: &[ArgSpec] = &[
         mcp: true,
     },
 ];
+const ARGS_COMPLETION: &[ArgSpec] = &[ArgSpec {
+    name: "shell",
+    kind: ArgType::Enum(completion::SHELLS),
+    required: true,
+    positional: true,
+    cli: None,
+    alias: None,
+    mcp: false,
+}];
 const ARGS_RECALL: &[ArgSpec] = &[ArgSpec {
     name: "topic",
     kind: ArgType::Text(TextKind::Free),
@@ -531,7 +541,7 @@ struct Parsed {
 }
 
 #[derive(Clone, Copy)]
-enum Arity {
+pub(crate) enum Arity {
     Switch,
     One,
     Many,
@@ -609,9 +619,9 @@ fn parse_tail(args: &[String], spec: &[(&str, Arity, &str)], repeat: &[&str]) ->
     Ok(p)
 }
 
-type OptionTable = (Vec<(&'static str, Arity, &'static str)>, Vec<&'static str>);
+pub(crate) type OptionTable = (Vec<(&'static str, Arity, &'static str)>, Vec<&'static str>);
 
-fn option_table(command: &CommandSpec) -> OptionTable {
+pub(crate) fn option_table(command: &CommandSpec) -> OptionTable {
     let mut spec = Vec::new();
     let mut repeat = Vec::new();
     if JSON_CMDS.contains(&command.name) {
@@ -1228,6 +1238,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         decision: false,
         mcp: false,
     },
+    CommandSpec {
+        name: "completion",
+        group: HelpGroup::Setup,
+        syntax: "completion SHELL",
+        description: "print a shell completion script",
+        args: ARGS_COMPLETION,
+        handler: handle_completion,
+        decision: false,
+        mcp: false,
+    },
 ];
 
 pub(crate) struct McpToolSpec {
@@ -1273,7 +1293,7 @@ pub fn command_names() -> impl Iterator<Item = &'static str> {
     COMMANDS.iter().map(|spec| spec.name)
 }
 
-fn command_for_name(name: &str) -> Option<&'static CommandSpec> {
+pub(crate) fn command_for_name(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|spec| spec.name == name)
 }
 
@@ -1378,6 +1398,7 @@ fn command_examples(name: &str) -> &'static [&'static str] {
         "start" => &["blt start", "blt start --hook-json"],
         "check" => &["blt check", "blt check --json"],
         "mcp" => &["blt mcp"],
+        "completion" => &["blt completion bash", "blt completion powershell"],
         _ => panic!("command {name} has no examples"),
     }
 }
@@ -1385,6 +1406,7 @@ fn command_examples(name: &str) -> &'static [&'static str] {
 fn command_details(name: &str) -> Option<&'static str> {
     match name {
         "approve" => Some("It also approves every proposed subtask."),
+        "completion" => Some("SHELL is bash, zsh, fish, or powershell."),
         "revise" => Some(
             "It also returns every open subtask to proposed, and refuses while any\nsubtask is claimed or in review.",
         ),
@@ -1518,6 +1540,12 @@ fn run_inner(
 ) -> Result<CommandOutput, Fail> {
     if args.is_empty() {
         return Ok(CommandOutput::plain(format!("{}\n", help_text())));
+    }
+    if cli && args[0] == "__complete" {
+        return Ok(CommandOutput::plain(completion::candidates(
+            &args[1..],
+            cwd,
+        )));
     }
     let mut json = false;
     let mut i = 0usize;
@@ -1686,6 +1714,20 @@ fn cmd_mcp(args: &[String], _: &Path, _: bool, _: bool) -> R<CommandOutput> {
         return Err(usage("mcp is started by the client"));
     }
     Err(usage("mcp does not accept arguments"))
+}
+
+fn handle_completion(args: &[String], _: &Path, _: bool, _: bool) -> R<CommandOutput> {
+    let p = parse_command_tail(args, "completion")?;
+    pos_n(&p, 1, "completion SHELL")?;
+    let shell = p.pos[0].as_str();
+    completion::script(shell)
+        .map(|script| CommandOutput::plain(script.to_string()))
+        .ok_or_else(|| {
+            usage(format!(
+                "unknown shell {shell:?}; expected {}",
+                completion::SHELLS.join("|")
+            ))
+        })
 }
 
 fn cmd_init(args: &[String], cwd: &Path) -> R<String> {

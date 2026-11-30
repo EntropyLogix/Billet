@@ -34,6 +34,22 @@ contract and acceptance checks for v1.
   only, including sessions resumed or compacted via SessionStart — never
   issue or memory contents — and `blt` performs no Git hooks or other
   runtime hook operations.
+- `blt completion bash|zsh|fish|powershell` prints a completion script for
+  that shell on stdout. The scripts complete command names, the options of
+  each command, enumerated values (`--status`, `--sort`, the `dep` action,
+  the `completion` shell), and issue handles for arguments that take an ID.
+  They hold no command or option lists of their own: on every completion they
+  run `blt __complete N WORD...`, where the words follow `blt` and `N` is the
+  index of the word being completed (a missing word is empty). It prints the
+  candidates that start with that word, one per line, computed from the
+  same command table as the parser and the help pages, and never fails.
+  Issue handles come from the registry found from the current directory,
+  read without finishing a pending move; outside a project there are none.
+  Text arguments such as titles, bodies, and notes get no candidates.
+  `install.sh` writes the bash script to
+  `~/.local/share/bash-completion/completions/blt` and the fish script to
+  `~/.config/fish/completions/blt.fish`; no installer edits shell startup
+  files.
 - There is no database, central service, or mandatory Git integration.
   Each checkout sees its own files. If you use Git, commit and synchronize
   those files like any other project files. `blt` does not run Git, commit,

@@ -87,12 +87,25 @@ expected=$(awk -v file="$archive" '$2 == file { print $1 }' "$work/SHA256SUMS")
 tar -C "$work" -xzf "$work/$archive"
 binary="$work/blt-$version-$target/blt"
 [ -f "$binary" ] || fail "$archive does not contain blt"
+"$binary" completion bash >"$work/blt.bash" || fail "cannot generate the bash completion script"
+"$binary" completion fish >"$work/blt.fish" || fail "cannot generate the fish completion script"
 
 mkdir -p "$dir"
 cp "$binary" "$dir/.blt.$$"
 chmod 755 "$dir/.blt.$$"
 mv "$dir/.blt.$$" "$dir/blt"
 echo "installed blt $version to $dir/blt"
+
+place() {
+    staged="$(dirname "$2")/.blt-completion.$$"
+    mkdir -p "$(dirname "$2")"
+    cp "$1" "$staged"
+    chmod 644 "$staged"
+    mv "$staged" "$2"
+    echo "installed $3 completion to $2"
+}
+place "$work/blt.bash" "$HOME/.local/share/bash-completion/completions/blt" bash
+place "$work/blt.fish" "$HOME/.config/fish/completions/blt.fish" fish
 case ":$PATH:" in
     *":$dir:"*) ;;
     *) echo "add $dir to PATH to run blt" ;;

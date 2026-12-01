@@ -1627,7 +1627,7 @@ fn handle_check(args: &[String], cwd: &Path, json: bool, _: bool) -> R<CommandOu
 }
 
 fn handle_start(args: &[String], cwd: &Path, json: bool, _: bool) -> R<CommandOutput> {
-    cmd_start(args, cwd, json).map(CommandOutput::plain)
+    cmd_start(args, cwd, json)
 }
 
 fn handle_show(args: &[String], cwd: &Path, json: bool, _: bool) -> R<CommandOutput> {
@@ -1737,7 +1737,7 @@ fn cmd_init(args: &[String], cwd: &Path) -> R<String> {
     })
 }
 
-fn cmd_start(args: &[String], cwd: &Path, json: bool) -> R<String> {
+fn cmd_start(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
     let p = parse_command_tail(args, "start")?;
     pos_n(&p, 0, "no arguments")?;
     let json = json || flag(&p, "json");
@@ -1745,34 +1745,82 @@ fn cmd_start(args: &[String], cwd: &Path, json: bool) -> R<String> {
         if json {
             return Err(usage("--json and --hook-json are mutually exclusive"));
         }
-        let billet = store::discover(cwd).map_err(fail)?;
-        let mut context = instructions::WORKFLOW.trim_end_matches('\n').to_string();
+        let billet = store::discover_raw(cwd).map_err(fail)?;
+        let (memory, memory_warning) = start_memory(&billet);
+        let mut context = start_context(memory);
         if let Some(line) = redirection(cwd, &billet) {
             context.push_str("\n\n");
             context.push_str(&line);
         }
-        return Ok(format!(
-            "{{\"hookSpecificOutput\":{{\"hookEventName\":\"SessionStart\",\"additionalContext\":{}}}}}\n",
-            issue::esc(&context)
-        ));
+        return Ok(CommandOutput {
+            stdout: format!(
+                "{{\"hookSpecificOutput\":{{\"hookEventName\":\"SessionStart\",\"additionalContext\":{}}}}}\n",
+                issue::esc(&context)
+            ),
+            warnings: memory_warning.into_iter().collect(),
+            code: 0,
+        });
     }
-    with_registry(cwd, |billet| {
-        let workflow = instructions::WORKFLOW.trim_end_matches('\n');
-        let line = redirection(cwd, billet);
-        if json {
+    let billet = store::discover_raw(cwd).map_err(fail)?;
+    store::with_read(&billet, store::Recovery::Allow, || {
+        let (memory, memory_warning) = start_memory(&billet);
+        let context = start_context(memory);
+        let line = redirection(cwd, &billet);
+        let stdout = if json {
             let registry = line.map_or_else(String::new, |_| {
-                format!(",\"registry\":{}", issue::esc(&store::path_text(billet)))
+                format!(",\"registry\":{}", issue::esc(&store::path_text(&billet)))
             });
-            Ok(format!(
-                "{{\"workflow\":{}{registry}}}\n",
-                issue::esc(workflow)
-            ))
+            format!("{{\"workflow\":{}{registry}}}\n", issue::esc(&context))
         } else if let Some(line) = line {
-            Ok(format!("{workflow}\n\n{line}\n"))
+            format!("{context}\n\n{line}\n")
         } else {
-            Ok(format!("{workflow}\n"))
-        }
+            format!("{context}\n")
+        };
+        Ok(CommandOutput {
+            stdout,
+            warnings: memory_warning.into_iter().collect(),
+            code: 0,
+        })
     })
+    .map_err(fail)?
+}
+
+fn start_context(memory: Option<String>) -> String {
+    let workflow = instructions::WORKFLOW.trim_end_matches('\n');
+    match memory {
+        Some(memory) => format!("{workflow}\n\n{memory}"),
+        None => workflow.to_string(),
+    }
+}
+
+fn start_memory(billet: &Path) -> (Option<String>, Option<String>) {
+    let path = billet.join("memory.md");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            return (
+                None,
+                Some(format!(
+                    "project memory cannot be read; run `blt check` to see why ({error})"
+                )),
+            );
+        }
+    };
+    let parsed = match memory::parse(&text) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return (
+                None,
+                Some(format!(
+                    "project memory cannot be read; run `blt check` to see why ({error})"
+                )),
+            );
+        }
+    };
+    if parsed.entries.is_empty() {
+        return (None, None);
+    }
+    (Some(text.trim_end_matches('\n').to_string()), None)
 }
 
 fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
@@ -1965,10 +2013,18 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         }
         out
     };
+    let warnings = memory_size_warning(&billet).into_iter().collect();
     Ok(CommandOutput {
         stdout,
-        warnings: Vec::new(),
+        warnings,
         code,
+    })
+}
+
+fn memory_size_warning(billet: &Path) -> Option<String> {
+    let size = std::fs::metadata(billet.join("memory.md")).ok()?.len();
+    (size > 2048).then(|| {
+        "memory.md is larger than 2048 bytes; keep project facts short and current".to_string()
     })
 }
 

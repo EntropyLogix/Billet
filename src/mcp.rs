@@ -319,6 +319,20 @@ fn value_strings(arg: &ArgSpec, value: &Value) -> Result<Vec<String>, String> {
 
 fn tool_result(output: CommandOutput) -> Value {
     let mut text = output.stdout;
+    if !output.warnings.is_empty()
+        && let Ok(mut value) = serde_json::from_str::<Value>(&text)
+        && value.get("workflow").is_some()
+    {
+        value["warnings"] = json!(
+            output
+                .warnings
+                .iter()
+                .map(|warning| format!("blt: warning: {warning}"))
+                .collect::<Vec<_>>()
+        );
+        text = format!("{}\n", serde_json::to_string(&value).expect("JSON value"));
+        return json!({"content":[{"type":"text","text":text}],"isError":false});
+    }
     if !output.warnings.is_empty() {
         if !text.is_empty() {
             if !text.ends_with('\n') {

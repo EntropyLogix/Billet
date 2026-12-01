@@ -334,8 +334,10 @@ contract and acceptance checks for v1.
 - `.blt/memory.md` is a human-readable store of current facts, not a cache
   or append-only log. `remember TOPIC TEXT` updates one named fact, `recall
   TOPIC` reads one fact, and `recall` with no topic lists only the names.
-  No automatic key generation or `--key` is needed. `start` never loads the
-  full memory automatically.
+  No automatic key generation or `--key` is needed. `start` includes the full
+  memory after the workflow. If memory cannot be read, `start` keeps working
+  and warns that `blt check` shows why. `check` warns when `memory.md` is
+  larger than 2048 bytes.
 
 ### Agent Instructions Line
 

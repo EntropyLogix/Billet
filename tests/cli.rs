@@ -1596,6 +1596,67 @@ fn memory_roundtrip() {
 }
 
 #[test]
+fn start_reads_memory_and_check_warns_when_it_is_large() {
+    let d = dir("start-memory");
+    ok(&d, &["init", "--no-hooks"]);
+    ok(&d, &["remember", "fact", "known"]);
+    let start = ok(&d, &["start"]);
+    assert!(start.contains("# Project Memory\n\n## fact\n> known"));
+
+    fs::write(
+        d.join(".blt/memory.md"),
+        format!("# Project Memory\n\n## fact\n> {}\n", "x".repeat(2050)),
+    )
+    .unwrap();
+    let check = run(&d, &["check"]);
+    assert!(check.status.success());
+    assert!(String::from_utf8_lossy(&check.stderr).contains("larger than 2048 bytes"));
+
+    fs::write(d.join(".blt/memory.md"), "not memory\n").unwrap();
+    let start = run(&d, &["start"]);
+    assert!(start.status.success());
+    assert!(String::from_utf8_lossy(&start.stderr).contains("project memory cannot be read"));
+    assert!(!String::from_utf8_lossy(&start.stdout).contains("not memory"));
+}
+
+#[test]
+fn memory_size_warning_has_a_strict_2048_byte_limit() {
+    let d = dir("memory-size-boundary");
+    ok(&d, &["init", "--no-hooks"]);
+    let prefix = "# Project Memory\n\n## fact\n> ";
+    let exact = format!("{prefix}{}\n", "x".repeat(2048 - prefix.len() - 1));
+    assert_eq!(exact.len(), 2048);
+    fs::write(d.join(".blt/memory.md"), &exact).unwrap();
+    let check = run(&d, &["check"]);
+    assert!(check.status.success());
+    assert!(!String::from_utf8_lossy(&check.stderr).contains("larger than 2048 bytes"));
+
+    let mut over = exact;
+    over.insert(over.len() - 1, 'x');
+    fs::write(d.join(".blt/memory.md"), over).unwrap();
+    let check = run(&d, &["check"]);
+    assert!(check.status.success());
+    assert!(String::from_utf8_lossy(&check.stderr).contains("larger than 2048 bytes"));
+}
+
+#[test]
+fn memory_documentation_describes_automatic_loading_and_size_warning() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = fs::read_to_string(root.join("README.md")).unwrap();
+    let spec = fs::read_to_string(root.join("SPEC.md")).unwrap();
+    for (name, text) in [("README.md", readme), ("SPEC.md", spec)] {
+        assert!(
+            text.contains("start` includes"),
+            "{name} lacks automatic memory text"
+        );
+        assert!(
+            text.contains("larger than 2048 bytes"),
+            "{name} lacks size warning text"
+        );
+    }
+}
+
+#[test]
 fn stdin_body_does_not_hold_lock() {
     let d = dir("stdlock");
     ok(&d, &["init"]);
@@ -1916,7 +1977,7 @@ fn init_refuses_linked_agent_configuration() {
 }
 
 #[test]
-fn session_start_hook_payload_is_static_and_read_only() {
+fn session_start_hook_payload_includes_memory_and_is_read_only() {
     let d = dir("hookjson");
     ok(&d, &["init"]);
     ok(&d, &["remember", "secret.topic", "classified payload"]);
@@ -1929,12 +1990,8 @@ fn session_start_hook_payload_is_static_and_read_only() {
     assert_eq!(hso["hookEventName"], "SessionStart");
     let workflow: Value = serde_json::from_str(&ok(&d, &["start", "--json"])).unwrap();
     assert_eq!(hso["additionalContext"], workflow["workflow"]);
-    assert!(
-        !out.contains("classified")
-            && !out.contains("secret body")
-            && !out.contains(&key_of(&d, &id)),
-        "hook payload must carry only the static workflow"
-    );
+    assert!(out.contains("classified payload"));
+    assert!(!out.contains("secret body") && !out.contains(&key_of(&d, &id)));
 
     let journal = "BLT-MOVE-1\n18446744073709551615\n2\nxy";
     fs::write(d.join(".blt/.move"), journal).unwrap();
@@ -2641,6 +2698,10 @@ fn start_covers_workflow_rules_in_order() {
             "- If you stop, leave a `blt note`. Run `blt unclaim ID` if you will not continue.",
         ),
         (
+            "- Project facts are below",
+            "- Project facts are below. Read them with `blt recall [TOPIC]`; record lasting facts with `blt remember TOPIC TEXT`. Keep personal preferences in your own memory.",
+        ),
+        (
             "- If `blt ready` warns",
             "- If `blt ready` warns or lists nothing, run `blt check` and tell a person. Do not remove dependencies or approve proposals to unblock work.",
         ),
@@ -2778,6 +2839,37 @@ fn mcp_initialize_protocol() {
         !fs::read_to_string(d.join("AGENTS.md"))
             .unwrap()
             .contains("MCP")
+    );
+    ok(&d, &["remember", "fact", "from-mcp"]);
+    let response = mcp_run(&d, &[mcp_call(2, "start", json!({}))]);
+    let start: Value = serde_json::from_str(
+        response[0]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(start["workflow"].as_str().unwrap().contains("from-mcp"));
+}
+
+#[test]
+fn mcp_start_keeps_json_valid_when_memory_is_malformed() {
+    let d = dir("mcp-start-malformed-memory");
+    ok(&d, &["init", "--no-hooks"]);
+    fs::write(d.join(".blt/memory.md"), "not memory\n").unwrap();
+    let response = mcp_run(&d, &[mcp_call(1, "start", json!({}))]);
+    let text = mcp_text(&response[0]);
+    let start: Value = serde_json::from_str(text).unwrap();
+    assert!(
+        start["workflow"]
+            .as_str()
+            .unwrap()
+            .contains("Project facts")
+    );
+    assert!(
+        start["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("project memory cannot be read")
     );
 }
 
@@ -6820,13 +6912,14 @@ fn command_contract_globals(reg: &Path, help: &str) {
         .trim()
         .to_string();
     ok(&d, &["remember", "topic", "SECRET-MEMORY"]);
-    for args in [&["ready"][..], &["start"][..], &["list"][..]] {
+    for args in [&["ready"][..], &["list"][..]] {
         let out = ok(&d, args);
         assert!(
             !out.contains("SECRET-"),
             "{args:?} leaks a body or memory: {out}"
         );
     }
+    assert!(ok(&d, &["start"]).contains("SECRET-MEMORY"));
     let shown = ok(&d, &["--json", "show", &id]);
     let v: Value = serde_json::from_str(&shown).unwrap();
     assert_eq!(v["title"], title);

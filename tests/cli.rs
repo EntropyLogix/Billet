@@ -854,8 +854,28 @@ fn unresolvable_git_is_refused() {
         format!("gitdir: {}\n", missing.display()),
     )
     .unwrap();
-    let dot_git = format!("{}/.git", stray.display());
-    let git_error = format!("not a git repository: {}", missing.display());
+    let stray_real = fs::canonicalize(&stray).unwrap();
+    let dot_git = format!("{}/.git", stray_real.display());
+    let mut git_cmd = Command::new("git");
+    git_cmd
+        .args([
+            "rev-parse",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ])
+        .current_dir(&stray_real);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            git_cmd.env_remove(key);
+        }
+    }
+    let git_output = git_cmd.output().unwrap();
+    assert!(!git_output.status.success(), "{git_output:?}");
+    let git_error = String::from_utf8_lossy(&git_output.stderr)
+        .trim()
+        .to_string();
+    assert!(!git_error.is_empty(), "{git_output:?}");
     for args in [&["ready"][..], &["init", "--no-hooks"][..]] {
         let error = refused_without_change(&stray, args, &[&dot_git, &git_error]);
         assert!(!error.contains("linked worktree"), "{error}");
@@ -7230,7 +7250,7 @@ fn crew_review_loop() {
     git(&["add", "code.txt"]);
     git(&["commit", "-qm", "init"]);
     ok(&d, &["init", "--no-hooks"]);
-    let blt = format!("cd {} && blt", d.display());
+    let blt = format!("cd {} && blt", fs::canonicalize(&*d).unwrap().display());
     let id = add(&d, "Crew issue");
     let contract_approval = |prose: &str, out: &str| {
         assert!(
@@ -8607,6 +8627,7 @@ fn crew_follows_blt_dir_from_bare_repository_worktree() {
     assert_eq!(tree_bytes_b23(&wt.join(".blt")), wt_before);
 }
 
+#[cfg(unix)]
 #[test]
 fn crew_linked_worktree() {
     let d = dir("worktrees");
@@ -8868,7 +8889,14 @@ fn crew_linked_worktree() {
 #[cfg(unix)]
 fn closer_git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
         .args(args)
         .current_dir(dir)
         .output()
@@ -8878,6 +8906,15 @@ fn closer_git(dir: &Path, args: &[&str]) -> String {
         "git {args:?}: {}",
         String::from_utf8_lossy(&o.stderr)
     );
+    if args.first() == Some(&"init") {
+        for (key, value) in [
+            ("user.name", "t"),
+            ("user.email", "t@t"),
+            ("commit.gpgsign", "false"),
+        ] {
+            closer_git(dir, &["config", key, value]);
+        }
+    }
     String::from_utf8(o.stdout).unwrap()
 }
 
@@ -14226,6 +14263,7 @@ fn bracketed_results(out: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+#[cfg(unix)]
 fn assert_shell_probe(shell: &str, results: &[Vec<String>], ids: &[String]) {
     let mut commands: Vec<&str> = billet::commands::COMMANDS.iter().map(|c| c.name).collect();
     commands.push("help");

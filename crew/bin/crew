@@ -2638,7 +2638,8 @@ role_work() {
         else
             if [ -z "$CREW_PROBLEMS" ]; then
                 table=$(jq -r --arg chosen "$profile" "$ROLES_FILTER" "$CREW_FILE")
-                chosen=$(printf '%s\n' "$table" | sed -n '1s/^profile\t//p')
+                tab=$(printf '\t')
+                chosen=$(printf '%s\n' "$table" | sed -n "1s/^profile$tab//p")
                 CREW_PROBLEMS=$(agent_problems $(printf '%s\n' "$table" | sed 1d | cut -f2))
             fi
             [ -z "$CREW_PROBLEMS" ] ||

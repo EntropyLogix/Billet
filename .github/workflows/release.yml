@@ -18,7 +18,7 @@ jobs:
       - name: Check that the tag matches the package version
         shell: bash
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
           [ "v$version" = "$GITHUB_REF_NAME" ] || {
             echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
             exit 1

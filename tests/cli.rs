@@ -13566,6 +13566,314 @@ fn release_scripts_trust_only_published_checksums() {
     assert!(missing.stdout.is_empty());
 }
 
+fn extract_package_version(cargo_toml: &str) -> Result<String, String> {
+    let mut in_package = false;
+    for line in cargo_toml.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_package = trimmed == "[package]";
+            continue;
+        }
+        if in_package
+            && let Some(rest) = trimmed.strip_prefix("version = \"")
+            && let Some(version) = rest.strip_suffix('"')
+        {
+            return Ok(version.to_string());
+        }
+    }
+    Err("Cargo.toml lacks [package] version".to_string())
+}
+
+fn extract_lock_version(cargo_lock: &str) -> Result<String, String> {
+    for block in cargo_lock.split("[[package]]").skip(1) {
+        let mut is_billet = false;
+        let mut version = None;
+        for line in block.lines() {
+            let trimmed = line.trim();
+            if trimmed == "name = \"billet\"" {
+                is_billet = true;
+            } else if let Some(rest) = trimmed.strip_prefix("version = \"")
+                && let Some(found) = rest.strip_suffix('"')
+            {
+                version = Some(found.to_string());
+            }
+        }
+        if is_billet {
+            return version.ok_or_else(|| "Cargo.lock billet package lacks version".to_string());
+        }
+    }
+    Err("Cargo.lock lacks billet package".to_string())
+}
+
+fn extract_release_tag_check_script(release_yml: &str) -> Result<String, String> {
+    let lines: Vec<&str> = release_yml.lines().collect();
+    let jobs_index = lines
+        .iter()
+        .position(|line| *line == "jobs:")
+        .ok_or_else(|| "release.yml lacks jobs section".to_string())?;
+    if !lines[..jobs_index]
+        .iter()
+        .any(|line| line.contains("tags: [\"v*\"]"))
+    {
+        return Err("release.yml does not trigger on v* tags".to_string());
+    }
+
+    let mut jobs: Vec<(String, Vec<&str>)> = Vec::new();
+    for &line in &lines[jobs_index + 1..] {
+        if let Some(rest) = line.strip_prefix("  ")
+            && !rest.starts_with(' ')
+            && let Some(name) = rest.strip_suffix(':')
+        {
+            jobs.push((name.to_string(), Vec::new()));
+        } else if let Some((_, job_body)) = jobs.last_mut() {
+            job_body.push(line);
+        }
+    }
+
+    let job_lines = |target: &str| -> Result<&[&str], String> {
+        jobs.iter()
+            .find(|(name, _)| name == target)
+            .map(|(_, lines)| lines.as_slice())
+            .ok_or_else(|| format!("release.yml lacks {target} job"))
+    };
+
+    if !job_lines("build")?.contains(&"    needs: test") {
+        return Err("release.yml build job does not depend on test".to_string());
+    }
+    if !job_lines("release")?.contains(&"    needs: build") {
+        return Err("release.yml release job does not depend on build".to_string());
+    }
+
+    let test_lines = job_lines("test")?;
+    let steps_index = test_lines
+        .iter()
+        .position(|line| *line == "    steps:")
+        .ok_or_else(|| "release.yml test job lacks steps".to_string())?;
+
+    let mut steps: Vec<Vec<&str>> = Vec::new();
+    for &line in &test_lines[steps_index + 1..] {
+        if line.starts_with("      - ") {
+            steps.push(vec![line]);
+        } else if let Some(current) = steps.last_mut() {
+            current.push(line);
+        }
+    }
+
+    let tag_step = steps
+        .into_iter()
+        .find(|step| {
+            step.first().is_some_and(|line| {
+                *line == "      - name: Check that the tag matches the package version"
+            })
+        })
+        .ok_or_else(|| "release.yml test job lacks tag-matching check step".to_string())?;
+
+    if !tag_step.contains(&"        shell: bash") {
+        return Err("release.yml tag-matching check step does not use bash".to_string());
+    }
+    let run_index = tag_step
+        .iter()
+        .position(|line| *line == "        run: |")
+        .ok_or_else(|| "release.yml tag-matching check step lacks run block".to_string())?;
+
+    let mut script_lines = Vec::new();
+    for &line in &tag_step[run_index + 1..] {
+        if line.is_empty() {
+            script_lines.push("");
+        } else if let Some(stripped) = line.strip_prefix("          ") {
+            script_lines.push(stripped);
+        } else {
+            break;
+        }
+    }
+    let script = script_lines.join("\n");
+    if script.trim().is_empty() {
+        return Err("release.yml tag-matching check script is empty".to_string());
+    }
+    Ok(script)
+}
+
+fn check_release_metadata(
+    cargo_toml: &str,
+    cargo_lock: &str,
+    readme: &str,
+    release_yml: &str,
+    _manifest_dir: &Path,
+) -> Result<(), String> {
+    let version = extract_package_version(cargo_toml)?;
+    if version != env!("CARGO_PKG_VERSION") {
+        return Err(format!(
+            "Cargo.toml version {version} does not match compiled version {}",
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
+    let lock_version = extract_lock_version(cargo_lock)?;
+    if lock_version != version {
+        return Err(format!(
+            "Cargo.lock version {lock_version} does not match Cargo.toml version {version}"
+        ));
+    }
+
+    let expected_tag = format!("v{version}");
+    let expected_command = format!(
+        "cargo install --locked --git https://github.com/EntropyLogix/Billet --tag {expected_tag}"
+    );
+    let mut install_lines = 0usize;
+    let mut matched_command = false;
+    for line in readme.lines() {
+        if line.contains("cargo install")
+            && line.contains("--git https://github.com/EntropyLogix/Billet")
+        {
+            install_lines += 1;
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let tag_pos = tokens
+                .iter()
+                .position(|t| *t == "--tag")
+                .ok_or_else(|| format!("README install line lacks --tag: {line}"))?;
+            let found_tag = tokens
+                .get(tag_pos + 1)
+                .ok_or_else(|| format!("README install line has empty --tag: {line}"))?;
+            if *found_tag != expected_tag {
+                return Err(format!(
+                    "README install tag {found_tag} does not match {expected_tag}"
+                ));
+            }
+            if line.trim() == expected_command {
+                matched_command = true;
+            }
+        }
+    }
+    if install_lines == 0 || !matched_command {
+        return Err("README.md lacks matching cargo install --git --tag command".to_string());
+    }
+
+    let script = extract_release_tag_check_script(release_yml)?;
+    if !script.contains("Cargo.toml")
+        || !script.contains("GITHUB_REF_NAME")
+        || !script.contains("exit 1")
+    {
+        return Err("release.yml tag-matching check script lacks required checks".to_string());
+    }
+
+    #[cfg(unix)]
+    {
+        let run_script = |tag: &str| {
+            Command::new("bash")
+                .args(["-c", &script])
+                .env("GITHUB_REF_NAME", tag)
+                .current_dir(_manifest_dir)
+                .output()
+                .unwrap()
+        };
+        let good = run_script(&expected_tag);
+        if !good.status.success() {
+            return Err(format!(
+                "tag check script rejected {expected_tag}: {}",
+                String::from_utf8_lossy(&good.stderr)
+            ));
+        }
+        let wrong = run_script("v0.0.0");
+        let wrong_err = String::from_utf8_lossy(&wrong.stderr);
+        if wrong.status.success() || !wrong_err.contains("does not match Cargo.toml version") {
+            return Err(format!(
+                "tag check script did not reject v0.0.0 as expected: {wrong_err}"
+            ));
+        }
+        let no_prefix = run_script(&version);
+        if no_prefix.status.success() {
+            return Err(format!(
+                "tag check script accepted tag without leading v: {version}"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn release_metadata_matches_package_version_and_tag_check() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let cargo_lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let readme = fs::read_to_string(root.join("README.md")).unwrap();
+    let release_yml = fs::read_to_string(root.join(".github/workflows/release.yml")).unwrap();
+
+    let version = env!("CARGO_PKG_VERSION");
+
+    check_release_metadata(&cargo_toml, &cargo_lock, &readme, &release_yml, root).unwrap();
+
+    let crlf_release_yml = release_yml.replace("\r\n", "\n").replace('\n', "\r\n");
+    assert!(crlf_release_yml.contains("\r\njobs:\r\n"));
+    check_release_metadata(&cargo_toml, &cargo_lock, &readme, &crlf_release_yml, root).unwrap();
+
+    let crlf_cargo_toml = cargo_toml.replace("\r\n", "\n").replace('\n', "\r\n");
+    assert!(crlf_cargo_toml.contains(&format!("version = \"{version}\"\r\n")));
+    let crlf_dir = dir("release-crlf");
+    fs::write(crlf_dir.join("Cargo.toml"), &crlf_cargo_toml).unwrap();
+    check_release_metadata(
+        &crlf_cargo_toml,
+        &cargo_lock,
+        &readme,
+        &crlf_release_yml,
+        &crlf_dir,
+    )
+    .unwrap();
+
+    #[cfg(unix)]
+    {
+        let without_cr_strip = release_yml.replace(
+            "tr -d '\\r' < Cargo.toml | sed -n 's/^version = \"\\(.*\\)\"$/\\1/p'",
+            "sed -n 's/^version = \"\\(.*\\)\"$/\\1/p' Cargo.toml",
+        );
+        assert_ne!(without_cr_strip, release_yml);
+        assert!(
+            check_release_metadata(
+                &crlf_cargo_toml,
+                &cargo_lock,
+                &readme,
+                &without_cr_strip,
+                &crlf_dir,
+            )
+            .is_err()
+        );
+    }
+    let stale_tag = if version == "1.1.0" {
+        "v0.0.0"
+    } else {
+        "v1.1.0"
+    };
+    let stale_readme = readme.replace(&format!("--tag v{version}"), &format!("--tag {stale_tag}"));
+    assert_ne!(stale_readme, readme);
+    assert!(
+        check_release_metadata(&cargo_toml, &cargo_lock, &stale_readme, &release_yml, root)
+            .is_err()
+    );
+
+    let without_step: String = release_yml
+        .lines()
+        .filter(|line| {
+            !line.contains("Check that the tag matches the package version")
+                && !line.contains("GITHUB_REF_NAME")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        check_release_metadata(&cargo_toml, &cargo_lock, &readme, &without_step, root).is_err()
+    );
+
+    let weakened = release_yml.replace("exit 1", "exit 0");
+    assert_ne!(weakened, release_yml);
+    assert!(check_release_metadata(&cargo_toml, &cargo_lock, &readme, &weakened, root).is_err());
+
+    let stale_lock = cargo_lock.replacen(
+        &format!("version = \"{version}\""),
+        "version = \"0.0.0\"",
+        1,
+    );
+    assert_ne!(stale_lock, cargo_lock);
+    assert!(check_release_metadata(&cargo_toml, &stale_lock, &readme, &release_yml, root).is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn crew_install_and_uninstall() {

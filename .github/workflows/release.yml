@@ -23,11 +23,15 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
             exit 1
           }
+      - name: Check release metadata
+        shell: bash
+        run: packaging/check-release.sh "${GITHUB_REF_NAME#v}" "$GITHUB_REF_NAME"
       - run: sudo apt-get install -y jq
         if: runner.os == 'Linux'
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: cargo package --locked
 
   build:
     needs: test

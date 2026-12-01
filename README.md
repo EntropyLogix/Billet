@@ -480,12 +480,26 @@ An issue deliberately postponed stays `proposed`, because it is not work yet,
 or receives `blt defer ID --until YYYY-MM-DD`. It belongs to a release through
 the release issue's dependencies. Issues have no planning-release field.
 
-When the release ships, seal the closed issues and inspect the result:
+The developer prepares package metadata, documentation and packaging. The
+person runs the release actions after review: `blt release`, the version tag and
+publication. The developer does not run those actions unless the person gives
+separate permission.
+
+Before the person publishes a release, run this checklist:
 
 ```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo package --locked
 blt release 1.3.0
 blt list --release 1.3.0
+git tag v1.3.0
+git push origin v1.3.0
 ```
+
+The repository has no changelog file. `.github/workflows/release.yml` generates
+GitHub release notes with `gh release create --generate-notes`.
 
 If `blt release 1.2.4` was forgotten, `blt release 1.2.5` seals every still
 unsealed closed issue. Correct an individual issue with

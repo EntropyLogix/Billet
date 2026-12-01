@@ -13390,6 +13390,84 @@ fn sha256_of(path: &Path) -> String {
 
 #[cfg(unix)]
 #[test]
+fn release_metadata_check_matches_package_lock_readme_and_tag() {
+    let d = dir("release-metadata");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version = env!("CARGO_PKG_VERSION");
+    let tag = format!("v{version}");
+    for name in ["Cargo.toml", "Cargo.lock", "README.md"] {
+        fs::copy(root.join(name), d.join(name)).unwrap();
+    }
+    let script = root.join("packaging/check-release.sh");
+    let check = |ver: &str, check_tag: Option<&str>| {
+        let mut command = Command::new("sh");
+        command.arg(&script).arg(ver).env("BLT_RELEASE_ROOT", &*d);
+        if let Some(t) = check_tag {
+            command.arg(t);
+        }
+        command.output().unwrap()
+    };
+
+    let good = check(version, Some(&tag));
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+
+    for name in ["Cargo.toml", "Cargo.lock", "README.md"] {
+        let p = d.join(name);
+        let crlf = fs::read_to_string(&p)
+            .unwrap()
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n");
+        fs::write(&p, crlf).unwrap();
+    }
+    let good_crlf = check(version, Some(&tag));
+    assert!(
+        good_crlf.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good_crlf.stderr)
+    );
+    for name in ["Cargo.toml", "Cargo.lock", "README.md"] {
+        fs::copy(root.join(name), d.join(name)).unwrap();
+    }
+
+    let bad_tag = if version == "1.2.1" {
+        "v0.0.0"
+    } else {
+        "v1.2.1"
+    };
+    let wrong_tag = check(version, Some(bad_tag));
+    assert_eq!(wrong_tag.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&wrong_tag.stderr).contains(&format!("tag {bad_tag}")));
+
+    let wrong_version = check("9.9.9", Some("v9.9.9"));
+    assert_eq!(wrong_version.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&wrong_version.stderr).contains("Cargo.toml"));
+
+    let readme = d.join("README.md");
+    let text = fs::read_to_string(&readme)
+        .unwrap()
+        .replace(&format!("--tag {tag}"), "--tag v9.9.9");
+    fs::write(&readme, text).unwrap();
+    let wrong_readme = check(version, Some(&tag));
+    assert_eq!(wrong_readme.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&wrong_readme.stderr).contains("README.md"));
+    fs::copy(root.join("README.md"), &readme).unwrap();
+
+    let lock = d.join("Cargo.lock");
+    let text = fs::read_to_string(&lock)
+        .unwrap()
+        .replace(&format!("version = \"{version}\""), "version = \"9.9.9\"");
+    fs::write(&lock, text).unwrap();
+    let wrong_lock = check(version, Some(&tag));
+    assert_eq!(wrong_lock.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&wrong_lock.stderr).contains("Cargo.lock"));
+}
+
+#[cfg(unix)]
+#[test]
 fn release_scripts_trust_only_published_checksums() {
     let d = dir("release");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

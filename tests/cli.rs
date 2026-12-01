@@ -35,6 +35,8 @@ impl Drop for TestDir {
 fn dir(name: &str) -> TestDir {
     let base = std::env::temp_dir().join("billet-tests");
     fs::create_dir_all(&base).unwrap();
+    #[cfg(unix)]
+    let base = fs::canonicalize(&base).unwrap();
     loop {
         let n = N.fetch_add(1, Ordering::SeqCst);
         let p = base.join(format!("{name}-{}-{n}", std::process::id()));
@@ -14587,7 +14589,10 @@ fn bash_completion_script_completes_in_bash() {
         sorted(probe(&["blt", "add", "--dep", ""])),
         sorted(ids.clone())
     );
-    assert_eq!(sorted(probe(&["blt", "dep", "add", "B1", ""])), sorted(ids));
+    assert_eq!(
+        sorted(probe(&["blt", "dep", "add", "B1", ""])),
+        sorted(ids.clone())
+    );
     assert_eq!(probe(&["blt", "dep", ""]), ["add", "rm"]);
     assert_eq!(probe(&["blt", "list", "--status", "a"]), ["all"]);
     assert_eq!(
@@ -14597,6 +14602,33 @@ fn bash_completion_script_completes_in_bash() {
     assert!(probe(&["blt", "note", "B1", ""]).is_empty());
     assert!(probe(&["blt", "add", ""]).is_empty());
     assert!(probe(&["blt", "add", "--body", ""]).is_empty());
+
+    let custom_ifs = Command::new("bash")
+        .env_remove("BLT_DIR")
+        .arg("-c")
+        .arg(
+            "eval \"$(blt completion bash)\"; COMP_WORDS=(\"$@\"); COMP_CWORD=$(($# - 1)); \
+             IFS=$'\\n'; _blt; printf '%s\\n' \"${COMPREPLY[@]}\"",
+        )
+        .arg("bash")
+        .args(["blt", "show", ""])
+        .current_dir(&d)
+        .env("PATH", path_with_blt())
+        .env("XDG_STATE_HOME", d.join("xdg"))
+        .output()
+        .unwrap();
+    assert!(
+        custom_ifs.status.success(),
+        "{}",
+        String::from_utf8_lossy(&custom_ifs.stderr)
+    );
+    let custom_ifs_lines: Vec<String> = String::from_utf8(custom_ifs.stdout)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    assert_eq!(sorted(custom_ifs_lines), sorted(ids));
 }
 
 #[test]

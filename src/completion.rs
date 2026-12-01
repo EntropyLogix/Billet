@@ -21,8 +21,13 @@ pub fn script(shell: &str) -> Option<&'static str> {
 }
 
 const BASH: &str = r#"_blt() {
-    local IFS=$'\n'
-    COMPREPLY=($(command blt __complete "$((COMP_CWORD - 1))" "${COMP_WORDS[@]:1}" 2>/dev/null))
+    local IFS=$' \t\n'
+    local out line
+    out=$(command blt __complete "$((COMP_CWORD - 1))" "${COMP_WORDS[@]:1}" 2>/dev/null)
+    COMPREPLY=()
+    while IFS= read -r line; do
+        [ -n "$line" ] && COMPREPLY+=("$line")
+    done <<< "$out"
 }
 complete -F _blt blt
 "#;

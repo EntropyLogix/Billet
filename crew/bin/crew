@@ -235,7 +235,10 @@ next_step() {
             ;;
         claimed | open) printf '%s dev %s' "$CREW" "$ID" ;;
         proposed)
-            if [ -n "$(role_note architect "$NOTES")" ]; then
+            first=$(first_role)
+            if [ -n "$first" ]; then
+                printf '%s %s %s (the last blt revise sends it to the %s first)' "$CREW" "$first" "$ID" "$first"
+            elif [ -n "$(role_note architect "$NOTES")" ]; then
                 printf 'optionally after %s audit %s, a person approves it (blt approve %s)' "$CREW" "$ID" "$ID"
             else
                 printf 'a person approves it (blt approve %s), optionally after %s designer %s and %s architect %s' "$ID" "$CREW" "$ID" "$CREW" "$ID"
@@ -243,6 +246,30 @@ next_step() {
             ;;
         *) printf 'none' ;;
     esac
+}
+
+first_role() {
+    revised=$(printf '%s\n' "$history" | awk '
+        /^- [^ ]+ [^ ]+ UTC revised:( |$)/ { entry = $0; line = NR; before = "-" }
+        NR == line + 1 && /^  <!-- notes before revise: [0-9]+ -->$/ { before = $5 }
+        END { if (entry != "") print before, entry }
+    ')
+    case ${revised#* UTC revised: } in
+        'architect first:'*) role=architect ready='contract ready:' ;;
+        'designer first:'*) role=designer ready='design ready:' ;;
+        *) return 0 ;;
+    esac
+    before=${revised%% *}
+    at=$(printf '%s\n' "$revised" | cut -d ' ' -f 3,4)
+    if printf '%s\n' "$NOTES" | LC_ALL=C awk -v before="$before" -v at="$at" -v role="$role" -v ready="$ready" '
+        $0 ~ ("^- [^ ]+ [^ ]+ UTC " role ": " ready) {
+            if (before == "-" ? ($2 " " $3) > at : NR > before) found = 1
+        }
+        END { exit !found }
+    '; then
+        return 0
+    fi
+    printf '%s' "$role"
 }
 
 extra_reports() {
@@ -608,6 +635,10 @@ role_dev() {
                 "Next: $(next_step)"
             ;;
         proposed)
+            if [ -n "$(first_role)" ]; then
+                refuse "$ID is proposed: complete the first role before starting work." \
+                    "Next: $(next_step)"
+            fi
             refuse "$ID is proposed: a person approves it first (blt approve $ID)."
             ;;
         *)

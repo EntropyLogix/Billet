@@ -244,6 +244,9 @@ touches no settings or hooks. Devin reads the `~/.agents` copy, the same as
 Codex, and also lists the Claude Code copy as `/claude:blt-crew`. Antigravity
 can also load a project copy from `.agents/skills/blt-crew`.
 
+For same-second order after a new `blt revise`, update both `blt` and the
+skill. If you update only the skill, a ready note must have a later time.
+
 An agent may pick the skill on its own when the person talks about a
 review or the next step of an issue. It then runs only `status` or `flow`
 and proposes the command; a role starts only when the person invokes the
@@ -298,17 +301,23 @@ the work over first when it is large and unanalysed or changes what the user
 sees without a design.
 
 When a person changes the contract during a developer or lead session, the
-role first shows the exact replacement text for every changed point. The role
+role shows the exact replacement text for every changed point. The role
 runs `blt update ID --body -` only after the person says yes, changes only
 those points, and leaves `blt note ID --by ROLE "contract changed with the
-person's approval: <one line>"`. Without that yes, it records the decision in
-the handoff or decision document and does not update the contract.
+person's approval: <one line>"`. Without that yes, the description stays as
+it is and the decision goes into the handoff or `decision.md`. A lead's
+decision names every changed contract point. The auditors of the next round
+audit against the description as it is then.
 
 If the person chooses the architect or designer first during a developer
-session, the developer runs `blt revise ID --reason "<role> first: <one line>"`,
-leaves a note, and runs `blt-crew status ID`. The `Next:` line names the chosen
-role. A lead's decision names every changed contract point, so the next round
-uses the updated description.
+session, the developer runs `blt unclaim ID`, then runs
+`blt revise ID --reason "<role> first: <one line>"`, leaves a note, and runs
+`blt-crew status ID`. The `Next:` line names the chosen role. If a command
+fails, the developer stops and tells the person. If the last revise reason
+starts with `architect first:` or `designer first:` on one line, `Next:`
+names that role until it leaves its `contract ready:` or `design ready:` note
+after the revise, even in the same second. Then `Next:` shows approval again.
+For old revise entries without a note count, only a later timestamp counts.
 
 A round is one `blt review`; its number is the count of review submissions
 in the issue's history. Documents live in

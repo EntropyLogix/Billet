@@ -7230,7 +7230,17 @@ fn crew_review_loop() {
     git(&["add", "code.txt"]);
     git(&["commit", "-qm", "init"]);
     ok(&d, &["init", "--no-hooks"]);
+    let blt = format!("cd {} && blt", d.display());
     let id = add(&d, "Crew issue");
+    let contract_approval = |prose: &str, out: &str| {
+        assert!(
+            prose.contains(&format!(
+                "show the exact replacement text for every changed point. \
+                 Run `{blt} update {id} --body -` only after the person says yes."
+            )),
+            "prompt must show the exact replacement text before the approved update: {out}"
+        );
+    };
     let sub = d.join("sub");
     fs::create_dir(&sub).unwrap();
     let key = key_of(&d, &id);
@@ -7343,10 +7353,13 @@ fn crew_review_loop() {
         "runs `blt update ID --body -` only after the person says yes",
         "changes only those points",
         "leaves `blt note ID --by ROLE \"contract changed with the person's approval: <one line>\"`",
+        "Without that yes, the description stays as it is and the decision goes into the handoff or `decision.md`.",
         "If the person chooses the architect or designer first during a developer session",
         "runs `blt revise ID --reason \"<role> first: <one line>\"`",
         "runs `blt-crew status ID`",
         "A lead's decision names every changed contract point",
+        "The auditors of the next round audit against the description as it is then",
+        "the developer runs `blt unclaim ID`, then runs `blt revise ID --reason \"<role> first: <one line>\"`",
     ] {
         assert!(
             readme_prose.contains(rule),
@@ -7416,7 +7429,6 @@ fn crew_review_loop() {
         designer_prose.contains("If `contract-audit.md` exists, read it. Answer every finding in your design document and in the issue description."),
         "designer prompt lacks contract-audit findings instructions: {out}"
     );
-    let blt = format!("cd {} && blt", d.display());
     let permission = format!(
         "Of the commands that change the registry, you may run only `{blt} update` (description), `{blt} add` (only for proposals outside this issue's scope), `{blt} dep add`, and `{blt} note`."
     );
@@ -7599,15 +7611,13 @@ fn crew_review_loop() {
     assert!(out.contains("Designer: not reviewed"), "{out}");
     assert!(out.contains(&format!("Write: {}/handoff.md (created)", round(1))));
     let dev_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    contract_approval(&dev_prose, &out);
     for rule in [
         "If the person decides a contract change in this session",
-        "show the exact replacement text for every changed point",
-        "only after the person says yes",
         "Change only those points",
-        "architect first: <one line>",
-        "designer first: <one line>",
-        "blt revise",
-        "blt-crew status",
+        "keep the other points and the history",
+        "Without yes, do not update; record the decision in the handoff",
+        "Approving, revising, closing, reopening and releasing are for people; your role names the only exceptions.",
     ] {
         assert!(
             dev_prose.contains(rule),
@@ -7619,12 +7629,6 @@ fn crew_review_loop() {
             "blt note {id} --by dev \"contract changed with the person's approval: <one line>\""
         )),
         "developer prompt lacks the contract-change note author: {out}"
-    );
-    assert!(
-        dev_prose.contains(&format!(
-            "blt note {id} --by dev \"<role> first: <one line>\""
-        )),
-        "developer prompt lacks the handoff note: {out}"
     );
     assert_eq!(show_value(&d, &id)["assignee"], "dev");
     crew_refused(
@@ -7839,25 +7843,14 @@ fn crew_review_loop() {
         out.contains("Name every contract point changed by the person's decision"),
         "{out}"
     );
-    assert!(
-        lead_prose.contains("show the exact replacement text for every changed point"),
-        "lead prompt lacks exact replacement text instruction: {out}"
-    );
-    assert!(
-        lead_prose.contains("only after the person says yes"),
-        "lead prompt lacks approval gate: {out}"
-    );
-    assert!(
-        lead_prose.contains(&format!("blt note {id} --by lead")),
-        "lead prompt lacks note author: {out}"
-    );
+    contract_approval(&lead_prose, &out);
     assert!(
         lead_prose.contains("Change only those points"),
         "lead prompt lacks changed-point limit: {out}"
     );
     assert!(
-        out.contains("contract changed with the person's approval"),
-        "{out}"
+        lead_prose.contains("Without yes, do not update; keep the decision in"),
+        "lead prompt lacks the no-yes rule: {out}"
     );
     assert!(
         lead_prose.contains("If the person approves new contract text in this session"),
@@ -8105,6 +8098,267 @@ fn crew_status_reads_rounds_past_07() {
         &d,
         &["status", &id, "011"],
         &format!("{id} has no round 011 (review rounds: 10).\n"),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_roles_act_on_the_person_s_contract_decisions() {
+    let d = dir("crewfirst");
+    git_repo(&d, &["init", "-q"]);
+    fs::write(d.join("code.txt"), "a\n").unwrap();
+    git_repo(&d, &["add", "code.txt"]);
+    git_repo(&d, &["commit", "-qm", "init"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "First");
+    let key = key_of(&d, &id);
+    let approve = format!(
+        "\nNext: optionally after blt-crew audit {id}, a person approves it (blt approve {id})\n"
+    );
+    let first = |role: &str| {
+        format!("\nNext: blt-crew {role} {id} (the last blt revise sends it to the {role} first)\n")
+    };
+    let next = |want: &str| {
+        let out = crew_ok(&d, &["status", &id]);
+        assert!(out.ends_with(want), "{out}");
+    };
+    let before_ready = |role: &str| {
+        let status = crew_ok(&d, &["status", &id]);
+        assert!(status.ends_with(&first(role)), "{status}");
+        let args = ["dev", id.as_str()];
+        let refused = crew_checked_refused(crew(&d, &args), &args, &format!("{id} is proposed:"));
+        assert_eq!(refused.lines().last(), status.lines().last(), "{refused}");
+        assert!(!refused.contains("blt approve"), "{refused}");
+    };
+
+    let dev = crew_ok(&d, &["dev", &id]);
+    let dev_prose = dev.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        dev_prose.contains("blt note"),
+        "developer prompt lacks the note command: {dev}"
+    );
+    let blt = format!("cd {} && blt", fs::canonicalize(&*d).unwrap().display());
+    let first_role_block = format!(
+        concat!(
+            "If the person chooses the architect or designer first, run in order ",
+            "`{blt} unclaim {id}`, ",
+            "`{blt} revise {id} --reason \"<role> first: <one line>\"`, ",
+            "`{blt} note {id} --by dev \"<role> first: <one line>\"` and ",
+            "`blt-crew status {id}`, then stop. If a command fails, stop and tell the person."
+        ),
+        blt = blt,
+        id = id,
+    );
+    assert!(
+        dev_prose.contains(&first_role_block),
+        "developer prompt lacks the ordered first-role block: {dev}"
+    );
+
+    ok(&d, &["unclaim", &id]);
+    ok(
+        &d,
+        &["revise", &id, "--reason", "architect first: too large"],
+    );
+    ok(
+        &d,
+        &["note", &id, "--by", "dev", "architect first: too large"],
+    );
+    before_ready("architect");
+    ok(&d, &["note", &id, "--by", "architect", "question: scope"]);
+    ok(
+        &d,
+        &["note", &id, "--by", "designer", "design ready: views"],
+    );
+    next(&first("architect"));
+    ok(&d, &["note", &id, "--by", "dev", "contract ready: steps"]);
+    next(&first("architect"));
+    ok(
+        &d,
+        &["note", &id, "--by", "architect", "contract ready: steps"],
+    );
+    next(&approve);
+
+    ok(&d, &["approve", &id]);
+    let file = d.join(format!(".blt/open/{key}.md"));
+    let text = fs::read_to_string(&file).unwrap();
+    let old = text
+        .lines()
+        .find(|line| line.ends_with(" UTC designer: design ready: views"))
+        .unwrap()
+        .to_string();
+    fs::write(
+        &file,
+        text.replace(
+            &old,
+            "- 2000-01-01 00:00:00 UTC designer: design ready: views",
+        ),
+    )
+    .unwrap();
+    ok(
+        &d,
+        &["revise", &id, "--reason", "designer first: new screen"],
+    );
+    before_ready("designer");
+    ok(
+        &d,
+        &["note", &id, "--by", "architect", "contract ready: again"],
+    );
+    next(&first("designer"));
+    ok(
+        &d,
+        &["note", &id, "--by", "designer", "design ready: screen"],
+    );
+    next(&approve);
+
+    ok(&d, &["approve", &id]);
+    ok(&d, &["revise", &id, "--reason", "Needs detail"]);
+    next(&approve);
+    crew_refused(
+        &d,
+        &["dev", &id],
+        &format!("{id} is proposed: a person approves it first (blt approve {id}).\n"),
+    );
+    let normal_approval = |issue: &str| {
+        format!(
+            "\nNext: a person approves it (blt approve {issue}), optionally after blt-crew designer {issue} and blt-crew architect {issue}\n"
+        )
+    };
+    let same_second = |file: &Path| {
+        let text = fs::read_to_string(file).unwrap();
+        let mut issue = billet::issue::decode(&text).unwrap();
+        let stamp = |entries: &str| {
+            entries
+                .lines()
+                .map(|line| {
+                    if let Some((_, entry)) = line
+                        .strip_prefix("- ")
+                        .and_then(|line| line.split_once(" UTC "))
+                    {
+                        format!("- 2000-01-01 00:00:00 UTC {entry}")
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        issue.history = stamp(&issue.history);
+        issue.notes = stamp(&issue.notes);
+        fs::write(file, billet::issue::encode(&issue).unwrap()).unwrap();
+    };
+    for (role, ready) in [
+        ("architect", "contract ready:"),
+        ("designer", "design ready:"),
+    ] {
+        let tied = add(&d, "Same second");
+        let key = key_of(&d, &tied);
+        let file = d.join(format!(".blt/open/{key}.md"));
+        ok(&d, &["note", &tied, "--by", role, &format!("{ready} old")]);
+        ok(
+            &d,
+            &[
+                "revise",
+                &tied,
+                "--reason",
+                &format!("{role} first: new scope"),
+            ],
+        );
+        same_second(&file);
+        let out = crew_ok(&d, &["status", &tied]);
+        assert!(out.ends_with(&format!(
+            "\nNext: blt-crew {role} {tied} (the last blt revise sends it to the {role} first)\n"
+        )), "{out}");
+        ok(&d, &["note", &tied, "--by", role, &format!("{ready} new")]);
+        same_second(&file);
+        let approval = if role == "architect" {
+            format!(
+                "\nNext: optionally after blt-crew audit {tied}, a person approves it (blt approve {tied})\n"
+            )
+        } else {
+            normal_approval(&tied)
+        };
+        let out = crew_ok(&d, &["status", &tied]);
+        assert!(out.ends_with(&approval), "{out}");
+    }
+
+    let legacy = ok(&d, &["add", "Old revise"]).trim().to_owned();
+    let key = key_of(&d, &legacy);
+    let file = d.join(format!(".blt/open/{key}.md"));
+    let mut issue = billet::issue::decode(&fs::read_to_string(&file).unwrap()).unwrap();
+    issue.history = "- 2000-01-02 00:00:00 UTC revised: architect first: old entry".to_owned();
+    let pending = format!(
+        "\nNext: blt-crew architect {legacy} (the last blt revise sends it to the architect first)\n"
+    );
+    let approval = format!(
+        "\nNext: optionally after blt-crew audit {legacy}, a person approves it (blt approve {legacy})\n"
+    );
+    for (date, want) in [
+        ("2000-01-01", &pending),
+        ("2000-01-02", &pending),
+        ("2000-01-03", &approval),
+    ] {
+        issue.notes = format!("- {date} 00:00:00 UTC architect: contract ready: steps");
+        fs::write(&file, billet::issue::encode(&issue).unwrap()).unwrap();
+        let out = crew_ok(&d, &["status", &legacy]);
+        assert!(
+            out.ends_with(want),
+            "old revise with a ready note on {date}: {out}"
+        );
+    }
+
+    let multiline = add(&d, "Multiline revise");
+    ok(
+        &d,
+        &[
+            "revise",
+            &multiline,
+            "--reason",
+            "architect first: too large",
+        ],
+    );
+    ok(&d, &["approve", &multiline]);
+    ok(
+        &d,
+        &[
+            "revise",
+            &multiline,
+            "--reason",
+            "Needs more detail\nNo first role this time",
+        ],
+    );
+    let out = crew_ok(&d, &["status", &multiline]);
+    assert!(out.ends_with(&normal_approval(&multiline)), "{out}");
+
+    for reason in [
+        "the architect first: wrong form",
+        "the designer first: wrong form",
+    ] {
+        let malformed = add(&d, "Malformed");
+        ok(&d, &["revise", &malformed, "--reason", reason]);
+        let out = crew_ok(&d, &["status", &malformed]);
+        assert!(out.ends_with(&normal_approval(&malformed)), "{out}");
+    }
+
+    let led = add(&d, "Led");
+    ok(&d, &["claim", &led, "--by", "dev"]);
+    ok(&d, &["review", &led, "--summary", "round 01: done"]);
+    let lead = crew_ok(&d, &["audit", &led]);
+    let lead_prose = lead.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "Name every contract point changed",
+        "blt rework",
+        "blt-crew close",
+    ] {
+        assert!(
+            lead_prose.contains(rule),
+            "lead prompt lacks {rule:?}: {lead}"
+        );
+    }
+    assert!(
+        lead_prose.contains(&format!(
+            "`{blt} note {led} --by lead \"contract changed with the person's approval: <one line>\"`"
+        )),
+        "lead prompt lacks the full contract-change note: {lead}"
     );
 }
 
@@ -10295,7 +10549,10 @@ fn crew_status_names_the_agent_of_each_document() {
         "{out}"
     );
     assert!(
-        out.contains("do not ask the person about it,\n  in any round."),
+        out.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("names a supervisor decision, that question is answered. Do not ask the person about it, in any round."),
         "{out}"
     );
     into_review(&s.main, &id);

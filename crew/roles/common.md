@@ -24,7 +24,7 @@ gives the issue, the round, the files to read and the files you may write.
 - **Billet.** You may always read (`{{BLT}} show`, `list`, `ready`,
   `recall`). Of the commands that change the registry, run only those your
   role names. Approving, revising, closing, reopening and releasing are for
-  people.
+  people; your role names the only exceptions.
 - **Registry.** The registry is in `Root:`. Run every `blt` command as
   printed here (`{{BLT}} ...`), also from another directory: a linked
   worktree has the branch's own copy of `.blt`, which is not the registry.

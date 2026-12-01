@@ -1006,6 +1006,17 @@ fn mcp_text(response: &Value) -> &str {
     response["result"]["content"][0]["text"].as_str().unwrap()
 }
 
+fn path_text(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        path.to_string_lossy().replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
+}
+
 #[test]
 fn blt_dir_names_registry_from_unrelated_directory() {
     let d = dir("b24-unrelated");
@@ -1021,7 +1032,8 @@ fn blt_dir_names_registry_from_unrelated_directory() {
     add(&other, "other registry");
     let billet = proj.join(".blt");
     let value = billet.to_str().unwrap();
-    let registry = format!("Registry: {value} (from BLT_DIR)");
+    let display = path_text(&billet);
+    let registry = format!("Registry: {display} (from BLT_DIR)");
 
     assert_eq!(
         ok_blt_dir(&elsewhere, value, &["ready"]),
@@ -1050,7 +1062,7 @@ fn blt_dir_names_registry_from_unrelated_directory() {
 
     let shown = ok_blt_dir(&elsewhere, value, &["show", &id]);
     assert!(
-        shown.contains(&format!("\n{registry}\nDocuments: {value}/docs/")),
+        shown.contains(&format!("\n{registry}\nDocuments: {display}/docs/")),
         "{shown}"
     );
     assert!(ok_blt_dir(&elsewhere, "../../proj/.blt", &["show", &id]).contains(&registry));
@@ -1068,14 +1080,14 @@ fn blt_dir_names_registry_from_unrelated_directory() {
     assert!(context.ends_with(&format!("\n\n{registry}")), "{context}");
     let json_start: Value =
         serde_json::from_str(&ok_blt_dir(&elsewhere, value, &["start", "--json"])).unwrap();
-    assert_eq!(json_start["registry"], value);
+    assert_eq!(json_start["registry"], display);
     let json_show: Value =
         serde_json::from_str(&ok_blt_dir(&elsewhere, value, &["show", &id, "--json"])).unwrap();
-    assert_eq!(json_show["registry"], value);
+    assert_eq!(json_show["registry"], display);
     for place in [&elsewhere, &other] {
         let check: Value =
             serde_json::from_str(&ok_blt_dir(place, value, &["check", "--json"])).unwrap();
-        assert_eq!(check, json!({"registry": value, "problems": []}));
+        assert_eq!(check, json!({"registry": display, "problems": []}));
     }
     let sub = proj.join("sub/deep");
     fs::create_dir_all(&sub).unwrap();
@@ -1450,7 +1462,9 @@ fn mcp_uses_blt_dir() {
     fs::create_dir_all(&elsewhere).unwrap();
     ok(&proj, &["init", "--no-hooks"]);
     let id = add(&proj, "over MCP");
-    let value = proj.join(".blt").to_str().unwrap().to_string();
+    let billet = proj.join(".blt");
+    let value = billet.to_str().unwrap().to_string();
+    let display = path_text(&billet);
 
     let mut command = blt_command();
     command.env("BLT_DIR", &value);
@@ -1458,7 +1472,7 @@ fn mcp_uses_blt_dir() {
     let shown = session.request(mcp_call(1, "show", json!({"id": id})));
     let shown: Value = serde_json::from_str(mcp_text(&shown)).unwrap();
     assert_eq!(shown["title"], "over MCP");
-    assert_eq!(shown["registry"], value.as_str());
+    assert_eq!(shown["registry"], display.as_str());
     let note = session.request(mcp_call(
         2,
         "note",
@@ -1467,16 +1481,16 @@ fn mcp_uses_blt_dir() {
     assert!(mcp_text(&note).contains("noted"), "{note}");
     let start = session.request(mcp_call(3, "start", json!({})));
     let start: Value = serde_json::from_str(mcp_text(&start)).unwrap();
-    assert_eq!(start["registry"], value.as_str());
+    assert_eq!(start["registry"], display.as_str());
     let check = session.request(mcp_call(5, "check", json!({})));
     assert_eq!(check["result"]["isError"], false, "{check}");
     let check: Value = serde_json::from_str(mcp_text(&check)).unwrap();
-    assert_eq!(check, json!({"registry": value, "problems": []}));
+    assert_eq!(check, json!({"registry": display, "problems": []}));
     let init = session.request(mcp_call(4, "init", json!({"no_hooks": true})));
     assert_eq!(init["result"]["isError"], false, "{init}");
     assert!(
         mcp_text(&init).contains(&format!(
-            "blt: warning: BLT_DIR={value} is ignored; `blt init` initializes the current \
+            "blt: warning: BLT_DIR={display} is ignored; `blt init` initializes the current \
              directory only"
         )),
         "{init}"
@@ -1490,7 +1504,9 @@ fn mcp_uses_blt_dir() {
             .contains("via BLT_DIR")
     );
 
-    let missing = d.join("missing/.blt").to_str().unwrap().to_string();
+    let missing_path = d.join("missing/.blt");
+    let missing = missing_path.to_str().unwrap().to_string();
+    let missing_display = path_text(&missing_path);
     let mut command = blt_command();
     command.env("BLT_DIR", &missing);
     let mut session = McpSession::start_with(&proj, command);
@@ -1498,7 +1514,7 @@ fn mcp_uses_blt_dir() {
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert!(
         mcp_text(&refused).contains(&format!(
-            "BLT_DIR={missing} names {missing}, which does not exist"
+            "BLT_DIR={missing_display} names {missing_display}, which does not exist"
         )),
         "{refused}"
     );

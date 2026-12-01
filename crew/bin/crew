@@ -42,6 +42,8 @@ Usage:
   blt-crew close ID               closer: integrate and close an accepted issue
   blt-crew work ID [--profile NAME] [--rounds N]
                                   supervisor: run the whole loop for one issue
+  blt-crew archive ID...          archivist: sum up closed issues, remove their documents
+  blt-crew archive --release NAME  archivist: the same for the closed issues of a release
   blt-crew config                 configurator: the project's worktrees and
                                   the agent and model of each role
   blt-crew status ID [ROUND]      rounds, verdicts, and the next step;
@@ -49,7 +51,8 @@ Usage:
   blt-crew flow                   the review loop, step by step
   blt-crew fingerprint            code fingerprint for a handoff
 
-Internal forms, for the supervisor and the configurator, not for people:
+Internal forms, for the supervisor, the configurator and the archivist, not for people:
+    blt-crew archive --finish ID...
     blt-crew session start ID ROLE [--extra N]
     blt-crew session wait ID [--timeout SECONDS]
     blt-crew session answer ID QUESTION-FILE
@@ -147,7 +150,10 @@ locate() {
 
 load() {
     locate
-    info=$(blt show "$1" --json) || exit 2
+    info=$(blt show "$1" --json) || {
+        [ "${archive_tracking:-no}" = yes ] && archive_refuse "cannot read issue $(quote "$1")"
+        exit 2
+    }
     ID=$(printf '%s' "$info" | jq -r '.id')
     KEY=$(printf '%s' "$info" | jq -r '.key')
     STATUS=$(printf '%s' "$info" | jq -r '.status')
@@ -433,6 +439,7 @@ $1"
 }
 
 collect() {
+    [ -f "$ROOT/$1/summary.md" ] && add_document "$1/summary.md (archive summary)"
     [ -f "$ROOT/$1/design.md" ] && add_document "$1/design.md (design)"
     [ -f "$ROOT/$1/architecture.md" ] && add_document "$1/architecture.md (architecture)"
     [ -f "$ROOT/$1/contract-audit.md" ] && add_document "$1/contract-audit.md (contract audit)"
@@ -1303,6 +1310,508 @@ role_close() {
     printf '\n'
 }
 
+archive_safe_paths() (
+    for directory in "$ROOT/.blt" "$ROOT/${1%/*}" "$ROOT/$1"; do
+        [ ! -L "$directory" ] || exit 1
+        [ ! -e "$directory" ] || [ -d "$directory" ] || exit 1
+    done
+    output=$ROOT/$1/summary.md
+    [ ! -L "$output" ] || exit 1
+    [ ! -e "$output" ] || [ -f "$output" ]
+)
+
+archive_is_archived() {
+    archive_safe_paths "$1" || return 1
+    [ -f "$ROOT/$1/summary.md" ] || return 1
+    other=$(find "$ROOT/$1" -mindepth 1 -maxdepth 1 ! -name summary.md -print -quit) || return 1
+    [ -z "$other" ]
+}
+
+archive_git() {
+    git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null
+}
+
+archive_refuse() {
+    [ -z "$1" ] || printf 'blt-crew: %s\n' "$1" >&2
+    [ "${archive_tracking:-no}" = yes ] && archive_left >&2
+    printf 'Next: a person fixes the cause, then runs %s again\n' "${archive_again:-$CREW archive}" >&2
+    exit 2
+}
+
+archive_words() {
+    for archive_word do
+        printf ' %s' "$(quote "$archive_word")"
+    done
+}
+
+archive_left() {
+    archive_left_list=
+    while IFS= read -r archive_left_id; do
+        [ -n "$archive_left_id" ] || continue
+        archive_left_list="$archive_left_list $archive_left_id"
+    done <<END
+$archive_ids
+END
+    if [ -n "${archive_current:-}" ]; then
+        case "$archive_left_list " in
+            *" $archive_current "*) ;;
+            *) archive_left_list="$archive_left_list$(archive_words "$archive_current")" ;;
+        esac
+    fi
+    archive_left_list="$archive_left_list${archive_rest:-}"
+    printf 'No issues were archived in this run; issues left:%s\n' "$archive_left_list"
+    [ -z "${archive_done:-}" ] ||
+        printf 'Already archived: %s\n' "$(printf '%s' "$archive_done" | tr '\n' ' ')"
+}
+
+archive_status() {
+    if [ "$archive_skip" = yes ]; then
+        git --no-optional-locks -C "$ROOT" status --porcelain --ignored \
+            --untracked-files=all -- "$1" ":(exclude)$1/summary.md" 2>/dev/null
+    else
+        git --no-optional-locks -C "$ROOT" status --porcelain --ignored \
+            --untracked-files=all -- "$1" 2>/dev/null
+    fi
+}
+
+archive_check_documents() {
+    changed="documents of $ID have changes that are not in a commit"
+    [ "$archive_skip" = yes ] && changed="documents of $ID have changes other than summary.md"
+    dirty=$(archive_status "$DOCS") || archive_refuse "cannot inspect documents of $ID"
+    [ -z "$dirty" ] || archive_refuse "$changed"
+    archive_documents_match "$DOCS" || archive_refuse "$changed"
+    tracked=$(git -C "$ROOT" ls-files -v -- "$DOCS" 2>/dev/null) ||
+        archive_refuse "cannot inspect documents of $ID"
+    [ -z "$(printf '%s\n' "$tracked" | awk 'NF && !/^H / { print; exit }')" ] ||
+        archive_refuse "Git hides documents of $ID; clear their index flags first"
+    commit=$(git -C "$ROOT" log -1 --format=%H -- "$DOCS" 2>/dev/null || true)
+    [ -n "$commit" ] || return 0
+    upstream=$(git -C "$ROOT" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
+    [ -n "$upstream" ] || return 0
+    git -C "$ROOT" merge-base --is-ancestor "$commit" "$upstream" 2>/dev/null ||
+        archive_refuse "the document commit of $ID is not on upstream $upstream"
+}
+
+archive_documents_match() (
+    path=$1
+    directory=${2:-$ROOT/$path}
+    [ ! -L "$directory" ] || exit 1
+    git -C "$archive_top" rev-parse -q --verify "$old_head^{tree}" >/dev/null || exit 1
+    saved=$(git --literal-pathspecs -C "$archive_top" ls-tree -r -z --name-only \
+        "$old_head" -- "$archive_prefix$path" | tr -cd '\0' | wc -c)
+    saved=$((saved))
+    if [ "$archive_skip" = yes ] && [ "$(git -C "$archive_top" cat-file -t \
+        "$old_head:$archive_prefix$path/summary.md" 2>/dev/null)" = blob ]; then
+        saved=$((saved - 1))
+    fi
+    disk=
+    if [ -d "$directory" ]; then
+        disk=$(find "$directory" ! -type d -exec sh -c '
+            top=$1
+            head=$2
+            directory=$3
+            path=$4
+            skip=$5
+            shift 5
+            tab=$(printf "\t")
+            for file do
+                [ "$skip" = yes ] && [ "$file" = "$directory/summary.md" ] && continue
+                [ ! -L "$file" ] && [ -f "$file" ] || exit 1
+                case $file in *"
+"*) exit 1 ;; esac
+                entry=$(git --literal-pathspecs -C "$top" ls-tree "$head" -- "$path/${file#"$directory/"}") || exit 1
+                hash=$(git -C "$top" hash-object --no-filters -- "$file") || exit 1
+                mode=100644
+                [ ! -x "$file" ] || mode=100755
+                [ "${entry%%"$tab"*}" = "$mode blob $hash" ] || exit 1
+                printf ".\n"
+            done
+        ' sh "$archive_top" "$old_head" "$directory" "$archive_prefix$path" "$archive_skip" {} +) || exit 1
+    elif [ -e "$directory" ]; then
+        exit 1
+    fi
+    [ "$saved" = "$(printf '%s\n' "$disk" | awk 'NF { n++ } END { print n+0 }')" ]
+)
+
+archive_clean() (
+    archive_skip=no
+    dirty=$(archive_status "$1") || exit 1
+    [ -z "$dirty" ] && archive_documents_match "$1"
+)
+
+archive_old_files() {
+    git --literal-pathspecs -C "$archive_top" ls-tree -r -z "$old_head" -- "$archive_prefix$1" | tr '\0' '\n'
+}
+
+archive_shown() {
+    sed -n 's/^git show //p' "$1" | while IFS= read -r object; do
+        case $object in
+            \'*\')
+                object=${object#\'}
+                object=${object%\'}
+                case $(printf '%s\n' "$object" | sed "s/'\\\\''//g") in *\'*) continue ;; esac
+                object=$(printf '%s\n' "$object" | sed "s/'\\\\''/'/g")
+                ;;
+            *[!A-Za-z0-9_./~+,:@%=-]*) continue ;;
+        esac
+        commit=${object%%:*}
+        file=${object#*:}
+        case $commit in '' | *[!0-9a-f]*) continue ;; esac
+        [ "${#commit}" -ge 7 ] || continue
+        case $file in '' | /* | ./* | ../*) continue ;; esac
+        blob=$(git -C "$archive_top" rev-parse -q --verify "$commit:$file" 2>/dev/null) || continue
+        printf '%s %s\n' "$blob" "$file"
+    done
+}
+
+archive_summary_problem() (
+    summary=$1
+    template=$SKILL_DIR/templates/summary.md
+    [ -f "$template" ] || {
+        printf 'the summary template is missing: %s\n' "$template"
+        exit 1
+    }
+    render "$template" | awk 'NR == FNR { if (/^#+([ \t]|$)/) want[++n] = $0; next }
+        FNR == 1 && $0 != want[1] { bad = 1 }
+        /^#+([ \t]|$)/ { if (++m > n || $0 != want[m]) bad = 1 }
+        END { exit !(n > 0 && !bad && m == n) }' - "$summary" || {
+        printf 'the summary of %s must begin with "%s" and have only the template headings, in order\n' \
+            "$ID" "$(render "$template" | sed -n '/^#/{p;q;}')"
+        exit 1
+    }
+    shown=$(archive_shown "$summary")
+    tab=$(printf '\t')
+    archive_old_files "$DOCS" | while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        file=${entry#*"$tab"}
+        meta=${entry%%"$tab"*}
+        printf '%s\n' "$shown" | grep -qxF "${meta##* } $file" || {
+            printf 'the summary of %s has no git show line that gives the saved bytes of %s\n' "$ID" "$file"
+            exit 1
+        }
+    done
+)
+
+archive_one() {
+    archive_id=$1
+    archive_current=$archive_id
+    load "$archive_id"
+    archive_current=$ID
+    case "
+$archive_seen
+" in *"
+$ID
+"*)
+        archive_current=
+        return 0
+        ;;
+    esac
+    archive_seen="${archive_seen}${archive_seen:+
+}$ID"
+    if [ "$STATUS" != closed ]; then
+        archive_refuse "$ID is $STATUS: only closed issues can be archived"
+    fi
+    archive_safe_paths "$DOCS" || archive_refuse "unsafe document path for $ID"
+    if [ -z "$old_head" ]; then
+        old_head=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || archive_refuse 'cannot read the git commit'
+    fi
+    if archive_is_archived "$DOCS" && archive_clean "$DOCS"; then
+        printf '%s: already archived\n' "$ID"
+        archive_done="${archive_done}${archive_done:+
+}$ID"
+        archive_current=
+        return 0
+    fi
+    if [ "$archive_skip" = yes ]; then
+        [ -f "$ROOT/$DOCS/summary.md" ] ||
+            archive_refuse "the summary of $ID is missing: $DOCS/summary.md"
+    fi
+    archive_check_documents
+    if [ "$archive_skip" = yes ]; then
+        problem=$(archive_summary_problem "$ROOT/$DOCS/summary.md") || archive_refuse "$problem"
+    fi
+    archive_ids="${archive_ids}${archive_ids:+
+}$ID"
+    archive_current=
+}
+
+archive_cleanup() {
+    archive_result=$1
+    trap - 0
+    trap '' HUP INT TERM
+    archive_restored=yes
+    if [ "$archive_committed" != yes ]; then
+        while IFS= read -r archive_path; do
+            [ -n "$archive_path" ] || continue
+            archive_key=${archive_path##*/}
+            if [ ! -e "$archive_tmp/new/$archive_key" ] &&
+                { [ -e "$ROOT/$archive_path" ] || [ -L "$ROOT/$archive_path" ]; }; then
+                mv "$ROOT/$archive_path" "$archive_tmp/discard/$archive_key" || archive_restored=no
+            fi
+            if [ -e "$archive_tmp/old/$archive_key" ]; then
+                [ ! -e "$ROOT/$archive_path" ] && [ ! -L "$ROOT/$archive_path" ] &&
+                    mv "$archive_tmp/old/$archive_key" "$ROOT/$archive_path" || archive_restored=no
+            fi
+        done <<END
+$archive_swapped
+END
+        if [ "$archive_index_touched" = yes ]; then
+            if [ -f "$archive_tmp/index" ]; then
+                mv -f "$archive_tmp/index" "$archive_index" || archive_restored=no
+            else
+                rm -f "$archive_index" || archive_restored=no
+            fi
+        fi
+    fi
+    if [ "$archive_restored" != yes ]; then
+        printf 'blt-crew: cannot restore the archive; saved copies: %s\n' "$archive_tmp" >&2
+        exit 2
+    fi
+    rm -rf "$archive_tmp" || printf 'blt-crew: archive cleanup left %s\n' "$archive_tmp" >&2
+    exit "$archive_result"
+}
+
+archive_candidate_documents_match() (
+    archive_is_archived "$1" || exit 1
+    summary_hash=$(git -C "$ROOT" hash-object --no-filters -- "$ROOT/$1/summary.md") || exit 1
+    saved_hash=$(git -C "$ROOT" rev-parse --verify "$2:$archive_prefix$1/summary.md") || exit 1
+    [ "$summary_hash" = "$saved_hash" ]
+)
+
+archive_candidate() (
+    GIT_DIR=$archive_tmp/commit
+    GIT_WORK_TREE=$archive_top
+    GIT_INDEX_FILE=$GIT_DIR/index
+    export GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+    git -C "$ROOT" read-tree "$old_head" || exit 2
+    git --literal-pathspecs -C "$ROOT" add -A -f -- "$@" || exit 2
+    archive_tree=$(git -C "$ROOT" write-tree) || exit 2
+    git -C "$ROOT" commit --quiet -m 'Archive issue documents' >&2 || exit 2
+    archive_new_commit=$(git -C "$ROOT" rev-parse --verify HEAD) || exit 2
+    archive_metadata=$(git -C "$ROOT" show -s --format='%T %P %s' "$archive_new_commit") || exit 2
+    [ "$archive_metadata" = "$archive_tree $old_head Archive issue documents" ] || {
+        printf 'blt-crew: a hook changed the archive commit\n' >&2
+        exit 2
+    }
+    for archive_path do
+        archive_candidate_documents_match "$archive_path" "$archive_new_commit" || {
+            printf 'blt-crew: a hook changed the archive files in %s\n' "$archive_path" >&2
+            exit 2
+        }
+    done
+    printf '%s\n' "$archive_new_commit"
+)
+
+archive_apply() (
+    archive_tracking=no
+    archive_git_dir=$(git -C "$ROOT" rev-parse --absolute-git-dir) || exit 2
+    archive_index=$(git -C "$ROOT" rev-parse --git-path index) || exit 2
+    case $archive_index in /*) ;; *) archive_index=$ROOT/$archive_index ;; esac
+    archive_tmp=$(mktemp -d "$archive_git_dir/billet-archive.XXXXXXXX") || exit 2
+    archive_swapped=
+    archive_index_touched=no
+    archive_committed=no
+    trap 'archive_cleanup "$?"' 0
+    trap 'exit 2' HUP INT TERM
+    mkdir "$archive_tmp/new" "$archive_tmp/old" "$archive_tmp/discard" || exit 2
+    if [ -e "$archive_index" ]; then
+        cp -p "$archive_index" "$archive_tmp/index" || exit 2
+    fi
+    set --
+    while IFS= read -r archive_id; do
+        load "$archive_id"
+        [ "$STATUS" = closed ] || {
+            printf 'blt-crew: %s is %s: only closed issues can be archived\n' "$ID" "$STATUS" >&2
+            exit 2
+        }
+        archive_safe_paths "$DOCS" && [ -f "$ROOT/$DOCS/summary.md" ] || {
+            printf 'blt-crew: documents changed during archive: %s\n' "$DOCS" >&2
+            exit 2
+        }
+        mkdir "$archive_tmp/new/$KEY" || exit 2
+        cat "$ROOT/$DOCS/summary.md" >"$archive_tmp/new/$KEY/summary.md" || exit 2
+        problem=$(archive_summary_problem "$archive_tmp/new/$KEY/summary.md") || {
+            printf 'blt-crew: %s\n' "$problem" >&2
+            exit 2
+        }
+        set -- "$@" "$DOCS"
+    done <<END
+$archive_ids
+END
+    for archive_path do
+        archive_safe_paths "$archive_path" || exit 2
+        archive_key=${archive_path##*/}
+        archive_swapped="${archive_swapped}${archive_swapped:+
+}$archive_path"
+        mv "$ROOT/$archive_path" "$archive_tmp/old/$archive_key" || exit 2
+        archive_documents_match "$archive_path" "$archive_tmp/old/$archive_key" &&
+            cmp -s "$archive_tmp/old/$archive_key/summary.md" "$archive_tmp/new/$archive_key/summary.md" || {
+            printf 'blt-crew: documents changed during archive: %s\n' "$archive_path" >&2
+            exit 2
+        }
+        mv "$archive_tmp/new/$archive_key" "$ROOT/$archive_path" || exit 2
+    done
+    archive_common=$(cd "$archive_top" && absolute "$(git rev-parse --git-common-dir)") || exit 2
+    mkdir "$archive_tmp/commit" || exit 2
+    printf '%s\n' "$archive_common" >"$archive_tmp/commit/commondir" || exit 2
+    printf '%s\n' "$old_head" >"$archive_tmp/commit/HEAD" || exit 2
+    if [ -f "$archive_git_dir/config.worktree" ]; then
+        cp "$archive_git_dir/config.worktree" "$archive_tmp/commit/config.worktree" || exit 2
+    fi
+    archive_new_commit=$(archive_candidate "$@") || {
+        printf 'blt-crew: archive commit failed\n' >&2
+        exit 2
+    }
+    archive_index_touched=yes
+    git --literal-pathspecs -C "$ROOT" reset -q --no-refresh "$archive_new_commit" -- "$@" || exit 2
+    GIT_INDEX_FILE="$archive_tmp/commit/index" git -C "$ROOT" update-ref \
+        -m 'commit: Archive issue documents' HEAD "$archive_new_commit" "$old_head" || exit 2
+    archive_committed=yes
+)
+
+archive_role() {
+    template=$SKILL_DIR/templates/summary.md
+    [ -f "$template" ] || archive_refuse "the summary template is missing: $template"
+    archive_list=
+    while IFS= read -r archive_id; do
+        archive_list="$archive_list $(quote "$archive_id")"
+    done <<END
+$archive_ids
+END
+    printf 'Role:  archivist\n'
+    printf 'Issues:%s\n' "$archive_list"
+    printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
+    printf 'Full documents commit: %s\n' "$old_head"
+    label='Read: '
+    while IFS= read -r archive_id; do
+        load "$archive_id"
+        printf '%s %s show %s\n' "$label" "$BLT" "$ID"
+        label='      '
+        [ -d "$ROOT/$DOCS" ] && printf '       %s/ (documents of %s)\n' "$DOCS" "$ID"
+    done <<END
+$archive_ids
+END
+    printf '       %s (template)\n' "$template"
+    label='Write:'
+    while IFS= read -r archive_id; do
+        load "$archive_id"
+        printf '%s %s/summary.md\n' "$label" "$DOCS"
+        label='      '
+    done <<END
+$archive_ids
+END
+    printf 'Finish: %s archive --finish%s\n' "$archive_crew" "$archive_list"
+    instructions archivist.md
+    while IFS= read -r archive_id; do
+        load "$archive_id"
+        printf '%s\n\n' "--- full documents of $ID ---"
+        printf 'Full documents commit: %s\n' "$old_head"
+        files=$(archive_old_files "$DOCS")
+        if [ -n "$files" ]; then
+            tab=$(printf '\t')
+            printf '%s\n' "$files" | while IFS= read -r entry; do
+                [ -n "$entry" ] || continue
+                object=$old_head:${entry#*"$tab"}
+                object=$(quote "$object")
+                case $object in \'*) ;; *) object="'$object'" ;; esac
+                printf 'git show %s\n' "$object"
+            done
+        else
+            printf 'No old documents.\n'
+        fi
+        printf '\n'
+    done <<END
+$archive_ids
+END
+}
+
+role_archive() {
+    archive_skip=no
+    archive_usage='usage: blt-crew archive ID..., blt-crew archive --release NAME or blt-crew archive --finish ID...'
+    locate
+    archive_crew=$CREW
+    [ -n "${BLT_DIR:-}" ] && archive_crew="BLT_DIR=$(quote "$BLT_DIR") $CREW"
+    if [ "${1:-}" = --finish ]; then
+        archive_skip=yes
+        shift
+    fi
+    archive_again="$archive_crew archive"
+    [ "$archive_skip" = yes ] && archive_again="$archive_crew archive --finish"
+    archive_again="$archive_again$(archive_words "$@")"
+    [ $# -ge 1 ] || archive_refuse "$archive_usage"
+    archive_top=$(archive_git) || archive_refuse "the registry $ROOT is not in a git repository"
+    archive_prefix=
+    [ "$ROOT" = "$archive_top" ] || archive_prefix=${ROOT#"$archive_top/"}/
+    old_head=
+    archive_seen=
+    archive_ids=
+    archive_done=
+    archive_current=
+    archive_rest=
+    if [ "$1" = --release ] && [ "$archive_skip" = no ]; then
+        [ $# -eq 2 ] || archive_refuse 'usage: blt-crew archive --release NAME'
+        archive_release=$(blt list --status closed --release "$2" --json) ||
+            archive_refuse 'cannot read the release; no issues were archived'
+        archive_candidates=$(printf '%s\n' "$archive_release" | jq -r '.[].id') ||
+            archive_refuse 'cannot read the release; no issues were archived'
+        [ -n "$archive_candidates" ] || {
+            printf 'No closed issues in release %s.\n' "$2"
+            return 0
+        }
+        archive_ifs=$IFS
+        IFS='
+'
+        set -f
+        set -- $archive_candidates
+        set +f
+        IFS=$archive_ifs
+    else
+        for candidate do
+            case $candidate in
+                --*) archive_refuse "$archive_usage" ;;
+            esac
+        done
+    fi
+    archive_tracking=yes
+    while [ $# -gt 0 ]; do
+        candidate=$1
+        shift
+        archive_rest=$(archive_words "$@")
+        case $candidate in
+            '' | -* | *[[:space:]]*)
+                archive_current=$candidate
+                archive_refuse 'invalid issue ID'
+                ;;
+        esac
+        archive_one "$candidate"
+    done
+    archive_rest=
+    [ -n "$archive_ids" ] || {
+        printf 'No documents needed archiving.\n'
+        return 0
+    }
+    if [ "$archive_skip" = no ]; then
+        archive_role
+        return 0
+    fi
+    archive_apply || archive_refuse ''
+    archive_tracking=no
+    while IFS= read -r archive_id; do
+        [ -n "$archive_id" ] || continue
+        load "$archive_id"
+        printf '%s: archived\n' "$ID"
+        archive_size=$(wc -c <"$ROOT/$DOCS/summary.md")
+        archive_size=$((archive_size))
+        [ "$archive_size" -le 3072 ] ||
+            printf 'blt-crew: warning: %s/summary.md has %s bytes, more than 3072; a person looks at it\n' \
+                "$DOCS" "$archive_size" >&2
+    done <<END
+$archive_ids
+END
+    archive_commit=$(git -C "$ROOT" rev-parse --short HEAD)
+    printf 'Archive commit: %s\n' "$archive_commit"
+}
+
 role_status() {
     [ $# -eq 1 ] || [ $# -eq 2 ] || refuse "usage: blt-crew status ID [ROUND]"
     if [ $# -eq 2 ]; then
@@ -1329,6 +1838,12 @@ role_status() {
         HANDOFF="$DOCS/review/$(round_name $((ROUNDS + 1)))/handoff.md"
     fi
     code_place
+    if [ "$STATUS" = closed ] && archive_is_archived "$DOCS"; then
+        printf 'Archived: yes\n'
+        printf 'Read:  %s/summary.md (archive summary)\n' "$DOCS"
+        printf '\nNext: none\n'
+        return
+    fi
     [ "$STATUS" = review ] && printf 'Code:  %s\n' "$(code_state)"
     if [ "$ROUNDS" -eq 0 ]; then
         if [ "$STATUS" = proposed ] && [ -f "$ROOT/$DOCS/contract-audit.md" ]; then
@@ -2243,6 +2758,10 @@ case $command in
     close)
         need
         role_close "$@"
+        ;;
+    archive)
+        need
+        role_archive "$@"
         ;;
     status)
         need

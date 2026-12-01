@@ -1,7 +1,7 @@
 ---
 name: blt-crew
-description: "Review loop for Billet issues: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, configurator. Use it when the person talks about the review, audit, handoff, rework or next step of a Billet issue. A role starts only when the person calls blt-crew by name. Syntax: dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | close ID | work ID [--profile NAME] [--rounds N] | config | status ID [ROUND] | flow"
-argument-hint: "dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | close ID | work ID [--profile NAME] [--rounds N] | config | status ID [ROUND] | flow"
+description: "Review loop for Billet issues: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, configurator. Use it when the person talks about the review, audit, handoff, rework or next step of a Billet issue. A role starts only when the person calls blt-crew by name. Syntax: dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | close ID | work ID [--profile NAME] [--rounds N] | archive ID... | archive --release NAME | config | status ID [ROUND] | flow"
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | designer ID | architect ID | close ID | work ID [--profile NAME] [--rounds N] | archive ID... | archive --release NAME | config | status ID [ROUND] | flow"
 allowed-tools: Bash(blt-crew:*), Bash(~/.claude/skills/blt-crew/bin/crew:*), Bash(~/.agents/skills/blt-crew/bin/crew:*), Bash(~/.gemini/antigravity-cli/skills/blt-crew/bin/crew:*), Bash(~/.gemini/config/skills/blt-crew/bin/crew:*)
 ---
 
@@ -27,11 +27,14 @@ show the usage it printed, and stop.
 **You loaded the skill yourself.** Run only `blt-crew status ID` or
 `blt-crew flow`, show the result, and give the person the command from its
 `Next:` line. Never start a role (`designer`, `architect`, `dev`, `audit`,
-`close`, `config`, `work`) yourself.
+`close`, `archive`, `config`, `work`) yourself.
 
-**The one exception.** When the person started `blt-crew work ID`, you are
-its supervisor: you start the roles of that issue, and only of that issue,
-with `blt-crew session start ID ROLE`, as its output says.
+**The two exceptions.** When the person started `blt-crew work ID`, you
+are its supervisor: you start the roles of that issue, and only of that
+issue, with `blt-crew session start ID ROLE`, as its output says. When the
+person started `blt-crew archive ID...` or
+`blt-crew archive --release NAME`, you are its archivist: you write the
+summaries it names and run the `Finish:` command it prints.
 
 **Showing `status` and `flow`.** Put the explanations in the language of
 your reply. Keep commands, paths, issue IDs, report numbers and verdicts as

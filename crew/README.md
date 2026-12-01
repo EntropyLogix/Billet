@@ -21,6 +21,7 @@ uses statuses, the history, notes, and the issue's documents directory.
 | 3 | `/blt-crew audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
 | 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
 | 5 | `/blt-crew close ID` after an accepted decision | the code committed and merged into `main`, the issue's branch removed, the issue closed, its `.blt` files committed on `main` |
+| 6 | optional, after a release: `/blt-crew archive ID...` or `/blt-crew archive --release NAME` | the archivist writes `summary.md` for each closed issue, then runs `blt-crew archive --finish ID...`: the summaries replace the old documents in one commit |
 | all | or: `/blt-crew work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |
 
 In Antigravity (`agy`), start a role with `/blt-crew dev ID`. In Codex, use
@@ -33,7 +34,8 @@ round. After the lead accepts a round, the person starts the closer; it
 closes the issue.
 
 `blt-crew status ID` shows a proposal's contract audit and verdict, when
-present. For reviewed issues it shows every round: the developer handoff, each
+present. For archived issues, it lists the summary under `Read:`. For
+reviewed issues it shows every round: the developer handoff, each
 audit report and the decision with its verdict and the number of findings or
 changes by priority. It ends with a `Next:` line naming the next step and its
 command. `blt-crew status ID ROUND` shows one round in full: the paths of its
@@ -267,9 +269,10 @@ skill explicitly, as shown in [The loop](#the-loop).
   `closer-branch.md` or `closer-main.md` to `closer.md`, by where the code
   is. `config.md` is the configurator; it works on the project, not on an
   issue. `supervisor.md` is the supervisor of `work`, and `supervised.md`
-  is added to every role session it starts.
+  is added to every role session it starts. `archivist.md` is the
+  archivist of `archive`; it works on closed issues.
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
-  `contract-audit.md`, `decision.md`.
+  `contract-audit.md`, `decision.md`, `summary.md`.
 
 `bin/crew` is what the `blt-crew` command runs, for example
 `blt-crew status ID` or `blt-crew fingerprint`. When `blt-crew` on PATH is
@@ -414,6 +417,36 @@ main branch and those files changed after it.
 A step counts as done only when crew can prove it: the
 worktree counts as removed only when `git worktree list` in the main
 checkout no longer lists it, not when only its directory is missing.
+
+`blt-crew archive ID...` or `blt-crew archive --release NAME` (every
+closed issue of that release) starts the archivist. Starting it is the
+person's permission, for these issues only, to write their summaries,
+remove their other documents and make one commit; it never pushes. Before
+it prints the role, crew refuses an issue that is not closed, skips an
+issue that is already archived, and refuses when the documents have
+changes not in a commit or, when the branch has an upstream, a commit not
+on the upstream. The start changes no file. It prints the issues, the
+`Full documents commit:` (HEAD), the files to read, one `summary.md` to
+write for each issue, the `Finish:` command and, for each issue, the
+`git show COMMIT:PATH` line of each old document. The agent writes each
+summary from `templates/summary.md`: the work, the person's decisions with
+their reasons, rejected points worth keeping, the commits of the work, and
+these lines. Then it runs `blt-crew archive --finish ID...`. crew checks
+again, with `summary.md` as the only change allowed in each documents
+directory, and checks each summary: a regular file that begins with
+`# Archive: ID` and has exactly the template headings, in order, and a
+`git show` line for each old document that gives its bytes. A summary
+larger than 3072 bytes gets a warning, not an error, so that a person
+looks at it. Then it removes the other documents and makes one
+`Archive issue documents` commit that holds only the summaries and
+removals. On a refusal nothing changes, and crew says that no issue was
+archived in this run, names the issues left and the issues already
+archived, and prints the command to run again; a new run skips the issues
+that are already archived. When BLT_DIR names the registry, the
+`Finish:` and `Next:` commands carry it. An archived issue's
+documents directory holds only `summary.md`; `blt-crew status ID` shows
+`Archived: yes` and the summary under `Read:`, and roles on a reopened
+issue list it under `Read:`.
 
 Roles carry no names. The developer claims with `--by dev`, and any
 session continues a claimed issue, so work resumes after rework wherever

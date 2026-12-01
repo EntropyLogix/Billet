@@ -7139,6 +7139,7 @@ fn crew_review_loop() {
         ("developer", "# Role: developer"),
         ("auditor", "# Role: auditor\n"),
         ("lead", "# Role: lead auditor"),
+        ("contract auditor", "# Role: contract auditor"),
         ("architect", "# Role: architect"),
         ("designer", "# Role: designer"),
         ("closer", "# Role: closer"),
@@ -7191,7 +7192,13 @@ fn crew_review_loop() {
             "nothing to audit (an issue is audited while it is in review).\nNext: blt-crew dev {id}\n"
         ),
     );
-    crew_refused(&sub, &["audit", &id], "is open");
+    crew_refused(
+        &sub,
+        &["audit", &id],
+        &format!(
+            "{id} is open: start the developer handoff before audit.\nNext: blt-crew dev {id}\n"
+        ),
+    );
     crew_refused(&sub, &["close"], "usage: blt-crew close ID\n");
     crew_refused(&sub, &["close", &id, "x"], "usage: blt-crew close ID\n");
     crew_refused(
@@ -7209,6 +7216,19 @@ fn crew_review_loop() {
     );
     let readme =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/README.md")).unwrap();
+    for (file, limit) in [("dev.md", 350), ("lead.md", 250)] {
+        let text = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crew/roles")
+                .join(file),
+        )
+        .unwrap();
+        assert!(
+            text.split_whitespace().count() < limit,
+            "{} prompt is too long",
+            file
+        );
+    }
     let section = readme
         .split("\n## The loop\n")
         .nth(1)
@@ -7217,6 +7237,22 @@ fn crew_review_loop() {
         .next()
         .unwrap()
         .trim_start_matches('\n');
+    let readme_prose = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "When a person changes the contract during a developer or lead session",
+        "runs `blt update ID --body -` only after the person says yes",
+        "changes only those points",
+        "leaves `blt note ID --by ROLE \"contract changed with the person's approval: <one line>\"`",
+        "If the person chooses the architect or designer first during a developer session",
+        "runs `blt revise ID --reason \"<role> first: <one line>\"`",
+        "runs `blt-crew status ID`",
+        "A lead's decision names every changed contract point",
+    ] {
+        assert!(
+            readme_prose.contains(rule),
+            "README contract rules lack {rule:?}"
+        );
+    }
     let flow = crew_ok(&d.join(".."), &["flow"]);
     assert_eq!(flow, format!("{section}\n"));
     let flow_prose = flow.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -7224,7 +7260,8 @@ fn crew_review_loop() {
         "| Step | The person runs | Result |",
         "Start each role in a new session for each round",
         "After the lead accepts a round, the person starts the closer; it closes the issue.",
-        "`blt-crew status ID` shows every round so far",
+        "| 0c | optional: `/blt-crew audit ID` on a proposal | `contract-audit.md` with findings about the contract before approval |",
+        "`blt-crew status ID` shows a proposal's contract audit and verdict, when present",
         "`blt-crew flow` prints this person-facing loop.",
         "| 5 | `/blt-crew close ID` after an accepted decision |",
     ] {
@@ -7273,6 +7310,11 @@ fn crew_review_loop() {
     let out = crew_ok(&sub, &["designer", &proposal]);
     only_role(&out, "designer");
     assert!(!out.contains("Round:"), "{out}");
+    let designer_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        designer_prose.contains("If `contract-audit.md` exists, read it. Answer every finding in your design document and in the issue description."),
+        "designer prompt lacks contract-audit findings instructions: {out}"
+    );
     let blt = format!("cd {} && blt", d.display());
     let permission = format!(
         "Of the commands that change the registry, you may run only `{blt} update` (description), `{blt} add` (only for proposals outside this issue's scope), `{blt} dep add`, and `{blt} note`."
@@ -7294,6 +7336,11 @@ fn crew_review_loop() {
     let out = crew_ok(&sub, &["architect", &proposal]);
     only_role(&out, "architect");
     assert!(!out.contains("Round:"), "{out}");
+    let architect_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        architect_prose.contains("If `contract-audit.md` exists, read it. Answer every finding in your architecture document and in the issue description."),
+        "architect prompt lacks contract-audit findings instructions: {out}"
+    );
     assert_eq!(
         passage(&out, "5. **Large work.**", "6. **Finish.**"),
         format!(
@@ -7332,6 +7379,70 @@ fn crew_review_loop() {
             "contract ready: split",
         ],
     );
+    let contract_audit = format!(".blt/docs/{}/contract-audit.md", key_of(&d, &proposal));
+    let out = crew_ok(&sub, &["audit", &proposal]);
+    only_role(&out, "contract auditor");
+    assert!(out.contains("Read:  cd "), "{out}");
+    assert!(
+        out.contains(&format!("       {design} (design)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("       {architecture} (architecture)\n")),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!("       {contract_audit} (contract audit)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("Write: {contract_audit} (created)")),
+        "{out}"
+    );
+    let contract_audit_path = d.join(&contract_audit);
+    let report = fs::read_to_string(&contract_audit_path).unwrap();
+    assert!(report.starts_with(&format!("# Contract audit: {proposal}\n")));
+    assert!(report.contains("changes needed | no findings"));
+    assert!(report.contains("### CA1 (P?) Title"));
+    for field in ["- Where:", "- Problem:", "- Reproduce:", "- Expected:"] {
+        assert!(
+            report.contains(field),
+            "contract audit template lacks {field}"
+        );
+    }
+    let audit_checks = out.to_lowercase();
+    for check in [
+        "conflicts",
+        "missing references",
+        "unverifiable criteria",
+        "missing cases",
+        "ambiguous rules",
+        "out-of-scope work",
+    ] {
+        assert!(
+            audit_checks.contains(check),
+            "contract auditor instructions lack {check:?}: {out}"
+        );
+    }
+    fs::write(&contract_audit_path, "stale contract audit\n").unwrap();
+    let out = crew_ok(&sub, &["audit", &proposal]);
+    assert!(
+        out.contains(&format!(
+            "Write: {contract_audit} (existing, verdict: in progress)"
+        )),
+        "{out}"
+    );
+    let report = fs::read_to_string(&contract_audit_path).unwrap();
+    assert!(report.starts_with(&format!("# Contract audit: {proposal}\n")));
+    assert!(report.contains("changes needed | no findings"));
+    assert!(!report.contains("stale contract audit"));
+    set_verdict(&d.join(&contract_audit), "changes needed");
+    assert!(crew_ok(&sub, &["status", &proposal]).contains(&format!(
+        "Contract audit: {contract_audit}\n  verdict: changes needed, 1 finding\n"
+    )));
+    assert!(crew_ok(&sub, &["status", &proposal]).ends_with(&format!(
+        "\nNext: optionally after blt-crew audit {proposal}, a person approves it (blt approve {proposal})\n"
+    )));
     let again = crew_ok(&sub, &["designer", &proposal]);
     assert!(
         again.contains(&format!("Write: {design} (existing)")),
@@ -7341,6 +7452,10 @@ fn crew_review_loop() {
     assert!(
         again.contains(&format!("       {architecture} (architecture)\n")),
         "{again}"
+    );
+    assert!(
+        again.contains(&format!("       {contract_audit} (contract audit)\n")),
+        "the designer reads the contract audit: {again}"
     );
     assert_eq!(
         ok(&d, &["approve", &proposal]),
@@ -7382,7 +7497,42 @@ fn crew_review_loop() {
     assert!(out.contains("Architect: not reviewed"), "{out}");
     assert!(out.contains("Designer: not reviewed"), "{out}");
     assert!(out.contains(&format!("Write: {}/handoff.md (created)", round(1))));
+    let dev_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "If the person decides a contract change in this session",
+        "show the exact replacement text for every changed point",
+        "only after the person says yes",
+        "Change only those points",
+        "architect first: <one line>",
+        "designer first: <one line>",
+        "blt revise",
+        "blt-crew status",
+    ] {
+        assert!(
+            dev_prose.contains(rule),
+            "developer prompt lacks {rule:?}: {out}"
+        );
+    }
+    assert!(
+        dev_prose.contains(&format!(
+            "blt note {id} --by dev \"contract changed with the person's approval: <one line>\""
+        )),
+        "developer prompt lacks the contract-change note author: {out}"
+    );
+    assert!(
+        dev_prose.contains(&format!(
+            "blt note {id} --by dev \"<role> first: <one line>\""
+        )),
+        "developer prompt lacks the handoff note: {out}"
+    );
     assert_eq!(show_value(&d, &id)["assignee"], "dev");
+    crew_refused(
+        &sub,
+        &["audit", &id],
+        &format!(
+            "{id} is claimed: complete the developer handoff before audit.\nNext: blt-crew dev {id}\n"
+        ),
+    );
     let again = crew_ok(&sub, &["dev", &id]);
     assert!(again.contains("Claimed by: dev\n"), "{again}");
     assert!(again.contains(&format!("Write: {}/handoff.md (existing)", round(1))));
@@ -7567,22 +7717,46 @@ fn crew_review_loop() {
     let lead_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         lead_prose.contains(&format!(
-            "The person starts the closer (`blt-crew close {id}`); never run `"
-        )) && !lead_prose.contains("The person closes the issue"),
+            "If nothing needs changing, set the verdict to `accepted` and tell the person to start `blt-crew close {id}`. Never run `"
+        )),
         "the lead hands an accepted issue to the closer: {out}"
     );
     assert!(
-        out.contains(&format!(
-            "After your own audit, run\n   `blt-crew status {id}`."
-        )),
+        out.contains(&format!("Then run `blt-crew status {id}`.")),
         "the lead reads auditor progress from status: {out}"
     );
-    assert!(out.contains("use them without asking"), "{out}");
+    assert!(out.contains("Use finished reports"), "{out}");
+    assert!(out.contains("ask the person once whether to wait"), "{out}");
+    assert!(out.contains("Give every point a verdict"), "{out}");
     assert!(
-        out.contains("ask the person once, naming their numbers"),
+        out.contains("Name every contract point changed by the person's decision"),
         "{out}"
     );
-    assert!(out.contains("Number them `lead-1`, `lead-2`"), "{out}");
+    assert!(
+        lead_prose.contains("show the exact replacement text for every changed point"),
+        "lead prompt lacks exact replacement text instruction: {out}"
+    );
+    assert!(
+        lead_prose.contains("only after the person says yes"),
+        "lead prompt lacks approval gate: {out}"
+    );
+    assert!(
+        lead_prose.contains(&format!("blt note {id} --by lead")),
+        "lead prompt lacks note author: {out}"
+    );
+    assert!(
+        lead_prose.contains("Change only those points"),
+        "lead prompt lacks changed-point limit: {out}"
+    );
+    assert!(
+        out.contains("contract changed with the person's approval"),
+        "{out}"
+    );
+    assert!(
+        lead_prose.contains("If the person approves new contract text in this session"),
+        "lead prompt lacks same-session gate: {out}"
+    );
+    assert!(out.contains("set the verdict to `accepted`"), "{out}");
     assert!(
         out.contains(&format!("Write: {}/audit-lead.md (created)", round(1))),
         "{out}"
@@ -9176,7 +9350,7 @@ fn crew_project_mode_change_keeps_an_issue_in_progress() {
     assert!(!out.contains("made by crew from"), "{out}");
     assert!(!out.contains("crew made this worktree"), "{out}");
     assert!(
-        out.contains("When the `Worktree:` line says \"made by\n  crew\", crew made that worktree"),
+        out.contains("Work in `Worktree:`. Change only the contract"),
         "{out}"
     );
     assert!(!main.with_file_name("Proj-b1").exists());

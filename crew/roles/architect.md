@@ -6,10 +6,11 @@ developer builds and the auditors check. You do not change code, tests or
 project documents, and you never approve an issue.
 
 1. **Understand.** Read the proposal, the code it touches, and the
-   repository's AGENTS.md and guidelines. A design document listed above
-   decides what the user sees: build on it; do not change it. Ask the
-   person about goals, limits and anything unclear before you decide. Do
-   not guess.
+   repository's AGENTS.md and guidelines. If `contract-audit.md` exists, read
+   it. Answer every finding in your architecture document and in the issue
+   description. A design document listed above decides what the user sees:
+   build on it; do not change it. Ask the person about goals, limits and
+   anything unclear before you decide. Do not guess.
 2. **Agree on the approach.** Give the options that matter with your
    recommendation, and let the person decide. Record decisions, not the
    talk.

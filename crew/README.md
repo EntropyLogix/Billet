@@ -13,7 +13,9 @@ uses statuses, the history, notes, and the issue's documents directory.
 | Step | The person runs | Result |
 | --- | --- | --- |
 | 0a | optional: `/blt-crew designer ID` on a proposal | `design.md`, criteria for what the user sees |
-| 0b | optional: `/blt-crew architect ID` on a proposal, then `blt approve ID` | the contract, `architecture.md` with the steps of large work |
+| 0b | optional: `/blt-crew architect ID` on a proposal | the contract, `architecture.md` with the steps of large work |
+| 0c | optional: `/blt-crew audit ID` on a proposal | `contract-audit.md` with findings about the contract before approval |
+| 0d | `blt approve ID` | the approved contract |
 | 1 | `/blt-crew dev ID` | the issue is claimed, implemented, handed over with `blt review` |
 | 2 | optional: `/blt-crew audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
 | 3 | `/blt-crew audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
@@ -29,7 +31,8 @@ Start each role in a new session for each round and keep that session for the
 round. After the lead accepts a round, the person starts the closer; it
 closes the issue.
 
-`blt-crew status ID` shows every round so far: the developer handoff, and each
+`blt-crew status ID` shows a proposal's contract audit and verdict, when
+present. For reviewed issues it shows every round: the developer handoff, each
 audit report and the decision with its verdict and the number of findings or
 changes by priority. It ends with a `Next:` line naming the next step and its
 command. `blt-crew status ID ROUND` shows one round in full: the paths of its
@@ -154,7 +157,7 @@ skill explicitly, as shown in [The loop](#the-loop).
   is. `config.md` is the configurator; it works on the project, not on an
   issue.
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
-  `decision.md`.
+  `contract-audit.md`, `decision.md`.
 
 `bin/crew` is what the `blt-crew` command runs, for example
 `blt-crew status ID` or `blt-crew fingerprint`. When `blt-crew` on PATH is
@@ -171,21 +174,32 @@ lead again reopens its report and decision and prints their verdicts. An
 extra auditor prints a `Continue:` line with its number;
 `/blt-crew audit ID --extra N` reopens report N.
 
-The designer and the architect work only on `proposed` issues and write no
-code. The designer settles with the person what the user sees (views and their
-states, exact texts, interactions, accessibility) against the project's
-guidelines, keeps it in `.blt/docs/KEY/design.md`, adds criteria for the
-visible behaviour to the description, and leaves a `blt note --by designer`.
-The architect rewrites the description as the contract, keeps the analysis in
-`.blt/docs/KEY/architecture.md`, divides large work into ordered steps in its
-`## Steps` section (the developer does them in the same issue), and leaves a
-`blt note --by architect`. Work outside the issue's scope becomes a separate
-proposal. Both are optional; when both run, the designer goes first and the
-architect builds on the design. The developer, auditors, and lead see the
-issue's `design.md` and `architecture.md` under `Read:`. The developer also
+The designer and architect work only on `proposed` issues and write no
+code. The designer settles what the user sees and writes `.blt/docs/KEY/design.md`.
+The architect writes the contract and `.blt/docs/KEY/architecture.md`. Both
+roles are optional. The contract auditor reads the proposal, design and
+architecture documents, named code, repository guidelines, and touched
+issues. It writes `contract-audit.md` with `changes needed` or `no findings`.
+Running it again replaces the report. It changes no code, description or
+other document. The architect and designer answer its findings in their
+documents and the description. The developer, auditors and lead see these
+documents under `Read:`. The developer also
 sees whether each role reviewed the issue, and asks the person whether to hand
 the work over first when it is large and unanalysed or changes what the user
 sees without a design.
+
+When a person changes the contract during a developer or lead session, the
+role first shows the exact replacement text for every changed point. The role
+runs `blt update ID --body -` only after the person says yes, changes only
+those points, and leaves `blt note ID --by ROLE "contract changed with the
+person's approval: <one line>"`. Without that yes, it records the decision in
+the handoff or decision document and does not update the contract.
+
+If the person chooses the architect or designer first during a developer
+session, the developer runs `blt revise ID --reason "<role> first: <one line>"`,
+leaves a note, and runs `blt-crew status ID`. The `Next:` line names the chosen
+role. A lead's decision names every changed contract point, so the next round
+uses the updated description.
 
 A round is one `blt review`; its number is the count of review submissions
 in the issue's history. Documents live in

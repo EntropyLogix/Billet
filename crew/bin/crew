@@ -35,7 +35,7 @@ usage() {
     cat <<'EOF'
 Usage:
   blt-crew dev ID                 developer: implement or fix
-  blt-crew audit ID               lead auditor: audit and decide the round
+  blt-crew audit ID               contract auditor on proposals, lead auditor on review
   blt-crew audit ID --extra [N]   extra auditor N (the next free one without N)
   blt-crew designer ID            designer: design what the user sees
   blt-crew architect ID           architect: write the contract
@@ -223,7 +223,13 @@ next_step() {
             fi
             ;;
         claimed | open) printf '%s dev %s' "$CREW" "$ID" ;;
-        proposed) printf 'a person approves it (blt approve %s), optionally after %s designer %s and %s architect %s' "$ID" "$CREW" "$ID" "$CREW" "$ID" ;;
+        proposed)
+            if [ -n "$(role_note architect "$NOTES")" ]; then
+                printf 'optionally after %s audit %s, a person approves it (blt approve %s)' "$CREW" "$ID" "$ID"
+            else
+                printf 'a person approves it (blt approve %s), optionally after %s designer %s and %s architect %s' "$ID" "$CREW" "$ID" "$CREW" "$ID"
+            fi
+            ;;
         *) printf 'none' ;;
     esac
 }
@@ -247,7 +253,7 @@ section() {
 verdict() {
     found=$(section "$1" Verdict | awk 'NF { print; exit }')
     case $found in
-        '' | 'changes needed | accepted') printf 'in progress' ;;
+        '' | 'changes needed | accepted' | 'changes needed | no findings') printf 'in progress' ;;
         'changes needed' | 'changes needed'[!A-Za-z]*) printf 'changes needed' ;;
         accepted | accepted[!A-Za-z]*) printf 'accepted' ;;
         'no findings' | 'no findings'[!A-Za-z]*) printf 'no findings' ;;
@@ -391,6 +397,7 @@ $1"
 collect() {
     [ -f "$ROOT/$1/design.md" ] && add_document "$1/design.md (design)"
     [ -f "$ROOT/$1/architecture.md" ] && add_document "$1/architecture.md (architecture)"
+    [ -f "$ROOT/$1/contract-audit.md" ] && add_document "$1/contract-audit.md (contract audit)"
     note=$(role_note designer "$2")
     [ -n "$note" ] && DESIGNER="$3 $note"
     note=$(role_note architect "$2")
@@ -715,6 +722,31 @@ allocate() {
     printf '%s' "$n"
 }
 
+role_contract_audit() {
+    [ $# -eq 1 ] || refuse "usage: blt-crew audit ID"
+    load "$1"
+    [ "$STATUS" = proposed ] ||
+        refuse "$ID is $STATUS: contract audits run on proposals before approval." \
+            "Next: $(next_step)"
+    REPORT="$DOCS/contract-audit.md"
+    if [ -f "$ROOT/$REPORT" ]; then
+        state=existing
+        render "$SKILL_DIR/templates/contract-audit.md" >"$ROOT/$REPORT"
+    else
+        state=$(create contract-audit.md "$REPORT")
+    fi
+    lineage
+    DOCUMENTS=$(printf '%s\n' "$DOCUMENTS" |
+        grep -v -F -x "$REPORT (contract audit)" || true)
+    header "contract auditor"
+    printf 'Read:  %s show %s (the proposal)\n' "$BLT" "$ID"
+    print_documents
+    printf '       AGENTS.md and the repository guidelines\n'
+    printf '       the code and issues named by the proposal\n'
+    printf 'Write: %s (%s)\n' "$REPORT" "$(described "$state" "$ROOT/$REPORT")"
+    instructions common.md contract-audit.md
+}
+
 role_audit() {
     mode=invalid
     number=
@@ -773,9 +805,14 @@ role_audit() {
 }
 
 role_lead() {
-    [ "$STATUS" = review ] ||
-        refuse "$ID is $STATUS: a review round is led while the issue is in review." \
-            "Next: $(next_step)"
+    if [ "$STATUS" != review ]; then
+        case "$STATUS" in
+            open) message="$ID is open: start the developer handoff before audit." ;;
+            claimed) message="$ID is claimed: complete the developer handoff before audit." ;;
+            *) message="$ID is $STATUS: the lead can audit only an issue in review." ;;
+        esac
+        refuse "$message" "Next: $(next_step)"
+    fi
     AUDITOR=lead
     ROUND=$(printf '%02d' "$ROUNDS")
     dir="$DOCS/review/round-$ROUND"
@@ -1223,6 +1260,10 @@ role_status() {
     code_place
     [ "$STATUS" = review ] && printf 'Code:  %s\n' "$(code_state)"
     if [ "$ROUNDS" -eq 0 ]; then
+        if [ "$STATUS" = proposed ] && [ -f "$ROOT/$DOCS/contract-audit.md" ]; then
+            printf '\nContract audit: %s/contract-audit.md\n' "$DOCS"
+            printf '  verdict: %s\n' "$(summary "$ROOT/$DOCS/contract-audit.md" Findings finding)"
+        fi
         printf 'No review rounds yet.\n'
         status_next
         return
@@ -1315,7 +1356,16 @@ case $command in
         ;;
     audit)
         need
-        role_audit "$@"
+        if [ $# -eq 1 ]; then
+            load "$1"
+            if [ "$STATUS" = proposed ]; then
+                role_contract_audit "$@"
+            else
+                role_audit "$@"
+            fi
+        else
+            role_audit "$@"
+        fi
         ;;
     designer)
         need

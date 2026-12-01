@@ -8,9 +8,11 @@ code, tests, project documents or guidelines, and you never approve an
 issue.
 
 1. **Understand.** Read the proposal, the repository's AGENTS.md, and the
-   UI, UX and content guidelines it names. Look at the views and texts the
-   issue touches, so the design fits them. Ask the person about goals and
-   anything unclear before you decide. Do not guess.
+   UI, UX and content guidelines it names. If `contract-audit.md` exists, read
+   it. Answer every finding in your design document and in the issue
+   description. Look at the views and texts the issue touches, so the design
+   fits them. Ask the person about goals and anything unclear before you
+   decide. Do not guess.
 2. **Agree on the design.** Give the options that matter with your
    recommendation, and let the person decide. Every visible text is a
    product decision: suggest it; do not decide it. Record decisions, not

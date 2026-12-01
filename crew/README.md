@@ -21,6 +21,7 @@ uses statuses, the history, notes, and the issue's documents directory.
 | 3 | `/blt-crew audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
 | 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
 | 5 | `/blt-crew close ID` after an accepted decision | the code committed and merged into `main`, the issue's branch removed, the issue closed, its `.blt` files committed on `main` |
+| all | or: `/blt-crew work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |
 
 In Antigravity (`agy`), start a role with `/blt-crew dev ID`. In Codex, use
 `$blt-crew dev ID`, and in Devin use `/agents:blt-crew dev ID`. In a
@@ -39,6 +40,113 @@ command. `blt-crew status ID ROUND` shows one round in full: the paths of its
 documents, each whole verdict, and the titles of the findings and changes.
 `blt-crew flow` prints this person-facing loop. Every role ends its work with
 the same `Next:` line.
+
+## Supervisor
+
+`blt-crew work ID [--profile NAME] [--rounds N]` makes the agent in the
+person's session the supervisor of one issue. It starts every role in a
+new, clean, non-interactive session, waits for it, gives its questions to
+the person, and gives the answers back to the same session. The loop by
+hand stays as it is.
+
+- For a proposal, the supervisor decides if the designer and the architect
+  are needed and records it with `blt note ID --by supervisor
+  "preparation: ..."`; then a person approves the issue. `blt-crew dev ID`
+  and `blt-crew status ID` show that note, and the developer does not ask
+  about it again.
+- In each round it runs the lead alone, or first every extra auditor of
+  the profile (large or risky work), and says why. Rework rounds run the
+  same auditors.
+- After N review rounds of one run (`--rounds`, default 3), it stops and
+  asks the person. A new `work` after a stop starts a new count.
+- It never changes code, reports, decisions or the description.
+
+The agent, model and effort of each role come from the person's crew file:
+`$XDG_CONFIG_HOME/blt/crew.json` (default `~/.config/blt/crew.json`), on
+Windows `%APPDATA%\blt\crew.json`. Only `work` and `config` read it.
+
+```json
+{
+  "supervisor": {
+    "default": "mixed",
+    "profiles": {
+      "mixed": {
+        "designer":  {"agent": "claude", "model": "opus",   "effort": "high"},
+        "architect": {"agent": "claude", "model": "opus",   "effort": "max"},
+        "dev":       {"agent": "claude", "model": "sonnet", "effort": "medium"},
+        "audit": {
+          "lead":  {"agent": "claude", "model": "opus", "effort": "max"},
+          "extra": [
+            {"agent": "codex",  "model": "<Codex model>", "effort": "high"},
+            {"agent": "claude", "model": "opus",          "effort": "xhigh"}
+          ]
+        },
+        "closer":    {"agent": "claude", "model": "haiku",  "effort": "low"}
+      }
+    }
+  }
+}
+```
+
+- A profile has every role, and each entry has `agent` (`claude` or
+  `codex`), `model` and `effort`. There are no defaults in code and nothing
+  is taken from another profile or role.
+- `audit.extra[i]` is extra auditor `i + 2` (`audit-2.md`, ...). `[]`
+  means the lead alone.
+- `default` names the profile of `work`; `--profile NAME` chooses another
+  one for one run.
+- The supervisor is not in the file: the person chooses its model in their
+  own session.
+- `work` checks the whole file first and lists every problem at once. For
+  the chosen profile it also checks that each agent is on PATH and has the
+  blt-crew skill. Model and effort names are passed to the agent as they
+  are.
+- Without the file every role runs in the agent of the supervisor
+  (`claude` when `CLAUDECODE=1`, `codex` when `CODEX_THREAD_ID` is set),
+  with that agent's default model and effort, and one extra auditor. When
+  crew cannot tell the agent, `work` refuses and names `blt-crew config`.
+
+`blt-crew config` sets the crew mode of the project and the profiles of
+the crew file, writes each file only after the person says yes to it, and
+tests each new agent, model and effort with one real probe.
+
+Role sessions:
+
+- `claude -p --model M --effort E --permission-mode auto`;
+  `codex exec --skip-git-repo-check -m M -c model_reasoning_effort=E --approve-for-me` (the
+  workspace-write sandbox with automatic review).
+  Both get `--add-dir` for Root, the code worktree and the session's own
+  temporary directory. These permissions are fixed in the code. Codex gets
+  no network.
+- The session starts with the explicit skill call of its role (for
+  example `/blt-crew dev ID` or `$blt-crew dev ID`) and the text of
+  `roles/supervised.md` (for `claude` as `--append-system-prompt`). A role that needs the person
+  writes its question in `.blt/docs/KEY/questions/NN-ROLE.md` and ends;
+  the answer is added to the same file, and the same session goes on.
+- crew writes one line for each session in `.blt/docs/KEY/sessions.jsonl`
+  (role, round, agent, model, effort, session id, times, exit code).
+  `blt-crew status ID` shows the agent, model and effort next to each
+  document a session made, and `[by hand]` next to the others.
+- Machine state (process groups, logs, the run and its round count) is in
+  `${XDG_STATE_HOME:-~/.local/state}/blt-crew/`. When the supervisor dies,
+  `work` again attaches to the run and its running sessions and starts no
+  second one.
+
+The supervisor and the configurator use these internal forms; people do
+not need them:
+
+- `blt-crew session start ID ROLE [--extra N]`: start a role session in its
+  own process group and return at once. `ROLE` is `designer`,
+  `architect`, `dev`, `audit` or `close`; `--extra N` first makes
+  `audit-N.md`.
+- `blt-crew session wait ID`: wait up to about 9 minutes; print each
+  session that ended (with its exit code), asks a question, or still runs.
+- `blt-crew session answer ID QUESTION-FILE`: add the answer from standard
+  input and resume the session.
+- `blt-crew session stop ID`: kill the process group of each running
+  session and stop the run.
+- `blt-crew session probe AGENT MODEL EFFORT`: one short real session that
+  must run a command.
 
 ## Worktrees
 
@@ -155,7 +263,8 @@ skill explicitly, as shown in [The loop](#the-loop).
   auditors and the lead, and one file per role; `close` adds
   `closer-branch.md` or `closer-main.md` to `closer.md`, by where the code
   is. `config.md` is the configurator; it works on the project, not on an
-  issue.
+  issue. `supervisor.md` is the supervisor of `work`, and `supervised.md`
+  is added to every role session it starts.
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
   `contract-audit.md`, `decision.md`.
 

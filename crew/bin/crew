@@ -40,11 +40,21 @@ Usage:
   blt-crew designer ID            designer: design what the user sees
   blt-crew architect ID           architect: write the contract
   blt-crew close ID               closer: integrate and close an accepted issue
-  blt-crew config                 configurator: set how the project uses worktrees
+  blt-crew work ID [--profile NAME] [--rounds N]
+                                  supervisor: run the whole loop for one issue
+  blt-crew config                 configurator: the project's worktrees and
+                                  the agent and model of each role
   blt-crew status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
   blt-crew flow                   the review loop, step by step
   blt-crew fingerprint            code fingerprint for a handoff
+
+Internal forms, for the supervisor and the configurator, not for people:
+    blt-crew session start ID ROLE [--extra N]
+    blt-crew session wait ID [--timeout SECONDS]
+    blt-crew session answer ID QUESTION-FILE
+    blt-crew session stop ID
+    blt-crew session probe AGENT MODEL EFFORT
 
 Run blt-crew inside the project that holds the Billet registry. In a linked
 git worktree it uses the main checkout's registry and records the worktree
@@ -179,6 +189,7 @@ render() {
         -e "s|{{BASE}}|$(escape "$BASE")|g" \
         -e "s|{{FILES}}|$(escape "${FILES:-}")|g" \
         -e "s|{{CONFIG}}|$(escape "$CONFIG_SHOWN")|g" \
+        -e "s|{{CREW_FILE}}|$(escape "${CREW_SHOWN:-}")|g" \
         "$1"
 }
 
@@ -639,13 +650,18 @@ role_dev() {
     else
         printf 'Claimed by: %s\n' "${ASSIGNEE:-(no name)}"
     fi
+    prepared=$(preparation_note)
     if [ -n "$DESIGNER" ]; then
         printf 'Designer: reviewed (%s)\n' "$DESIGNER"
+    elif [ -n "$prepared" ]; then
+        printf 'Designer: %s (supervisor %s)\n' "$(prepared_for designer "$prepared")" "$prepared"
     else
         printf 'Designer: not reviewed\n'
     fi
     if [ -n "$ARCHITECT" ]; then
         printf 'Architect: reviewed (%s)\n' "$ARCHITECT"
+    elif [ -n "$prepared" ]; then
+        printf 'Architect: %s (supervisor %s)\n' "$(prepared_for architect "$prepared")" "$prepared"
     else
         printf 'Architect: not reviewed\n'
     fi
@@ -685,6 +701,14 @@ role_dev() {
     instructions common.md dev.md
 }
 
+prepared_for() {
+    case $2 in
+        *"$1 not needed"*) printf 'not needed' ;;
+        *"$1 needed"*) printf 'needed, not reviewed' ;;
+        *) printf 'not reviewed, not asked' ;;
+    esac
+}
+
 record_code() {
     handoff_file=$ROOT/$HANDOFF
     WORKTREE_LINE="Worktree: $WORKTREE" BRANCH_LINE="Branch: $BRANCH" awk '
@@ -707,8 +731,22 @@ role_config() {
     else
         mode_line
     fi
+    read_crew_file
+    CREW_SHOWN=$CREW_FILE
+    if [ "$CREW_FILE_STATE" = missing ]; then
+        printf 'Crew file: none at %s\n' "$CREW_FILE"
+    elif [ -n "$CREW_PROBLEMS" ]; then
+        printf 'Crew file: %s is not valid:\n' "$CREW_FILE"
+        printf '%s\n' "$CREW_PROBLEMS" | sed 's/^/  /'
+    else
+        printf 'Crew file: %s, profiles: %s; default: %s\n' "$CREW_FILE" \
+            "$(jq -r '.supervisor.profiles | keys_unsorted | join(", ")' "$CREW_FILE")" \
+            "$(jq -r '.supervisor.default' "$CREW_FILE")"
+    fi
     printf 'Read:  %s\n' "$CONFIG_SHOWN"
+    printf '       %s\n' "$CREW_FILE"
     printf 'Write: %s (only its crew section, after the person confirms)\n' "$CONFIG_SHOWN"
+    printf '       %s (after the person confirms the whole file)\n' "$CREW_FILE"
     instructions config.md
 }
 
@@ -1253,6 +1291,8 @@ role_status() {
     printf 'Issue: %s (%s' "$ID" "$STATUS"
     [ -n "$ASSIGNEE" ] && printf ', %s' "$ASSIGNEE"
     printf ')\n'
+    prepared=$(preparation_note)
+    [ -n "$prepared" ] && printf 'Preparation: supervisor %s\n' "$prepared"
     HANDOFF="$DOCS/review/$(round_name "$ROUNDS")/handoff.md"
     if [ "$STATUS" = claimed ] && [ -f "$ROOT/$DOCS/review/$(round_name $((ROUNDS + 1)))/handoff.md" ]; then
         HANDOFF="$DOCS/review/$(round_name $((ROUNDS + 1)))/handoff.md"
@@ -1272,8 +1312,9 @@ role_status() {
     while [ "$n" -le "$ROUNDS" ]; do
         dir="$DOCS/review/$(round_name "$n")"
         printf '\nRound %02d: %s\n' "$n" "$dir"
+        label=$(printf '%02d' "$n")
         if [ -f "$ROOT/$dir/handoff.md" ]; then
-            printf '  handoff: present\n'
+            printf '  handoff: present%s\n' "$(made_by dev "$label")"
         else
             printf '  handoff: missing\n'
         fi
@@ -1281,12 +1322,16 @@ role_status() {
         for report in "$ROOT/$dir"/audit-*.md; do
             [ -f "$report" ] || continue
             name=$(basename "$report" .md)
-            printf '  report %s: %s\n' "${name#audit-}" "$(summary "$report" Findings finding)"
+            case $name in
+                audit-lead) maker=lead ;;
+                *) maker=$name ;;
+            esac
+            printf '  report %s: %s%s\n' "${name#audit-}" "$(summary "$report" Findings finding)" "$(made_by "$maker" "$label")"
             found=yes
         done
         [ "$found" = no ] && printf '  reports: none\n'
         if [ -f "$ROOT/$dir/decision.md" ]; then
-            printf '  decision: %s\n' "$(summary "$ROOT/$dir/decision.md" Changes change)"
+            printf '  decision: %s%s\n' "$(summary "$ROOT/$dir/decision.md" Changes change)" "$(made_by lead "$label")"
         else
             printf '  decision: none\n'
         fi
@@ -1329,6 +1374,795 @@ role_proposal() {
     printf '       the description of %s (%s update %s --body -)\n' "$ID" "$BLT" "$ID"
     printf '       proposals outside the scope of %s (%s add TITLE --body TEXT) and blockers (%s dep add)\n' "$ID" "$BLT" "$BLT"
     instructions common.md "$role.md"
+}
+
+CREW_FILTER='
+def text($p; $k):
+    if has($k) | not then ["\($p): no \"\($k)\" key"]
+    elif (.[$k] | type) != "string" or .[$k] == "" then ["\($p).\($k): not a text"]
+    else [] end;
+def entry($p):
+    if type != "object" then ["\($p): not a JSON object"]
+    else [keys_unsorted[] | select(IN("agent", "model", "effort") | not) | "\($p): unknown key \(tojson)"]
+        + text($p; "agent") + text($p; "model") + text($p; "effort")
+        + (if (.agent | type) == "string" and .agent != "" and (.agent | IN("claude", "codex") | not)
+           then ["\($p).agent: unsupported agent \(.agent | tojson); use \"claude\" or \"codex\""]
+           else [] end)
+    end;
+def audit($p):
+    if type != "object" then ["\($p): not a JSON object"]
+    else [keys_unsorted[] | select(IN("lead", "extra") | not) | "\($p): unknown key \(tojson)"]
+        + (if has("lead") then (.lead | entry("\($p).lead")) else ["\($p): no \"lead\" key"] end)
+        + (if has("extra") | not then ["\($p): no \"extra\" key"]
+           elif (.extra | type) != "array" then ["\($p).extra: not a JSON array"]
+           else [.extra | to_entries[] | .key as $i | .value | entry("\($p).extra[\($i)]")[]] end)
+    end;
+def profile($p):
+    if type != "object" then ["\($p): not a JSON object"]
+    else [keys_unsorted[] | select(. == "supervisor")
+            | "\($p): \"supervisor\" is not a role here: choose the supervisor model in your own session"]
+        + [keys_unsorted[] | select(IN("designer", "architect", "dev", "audit", "closer", "supervisor") | not)
+            | "\($p): unknown key \(tojson)"]
+        + [("designer", "architect", "dev", "audit", "closer") as $r | select(has($r) | not) | "\($p): no \"\($r)\" key"]
+        + [("designer", "architect", "dev", "closer") as $r | select(has($r)) | .[$r] | entry("\($p).\($r)")[]]
+        + (if has("audit") then (.audit | audit("\($p).audit")) else [] end)
+    end;
+if type != "object" then ["the file is not a JSON object"]
+else [keys_unsorted[] | select(. != "supervisor") | "unknown key \(tojson)"]
+    + (if has("supervisor") | not then ["no \"supervisor\" key"]
+       else .supervisor as $s
+       | if ($s | type) != "object" then ["supervisor: not a JSON object"]
+         else [$s | keys_unsorted[] | select(IN("default", "profiles") | not) | "supervisor: unknown key \(tojson)"]
+             + (if ($s | has("profiles") | not) then ["supervisor: no \"profiles\" key"]
+                elif ($s.profiles | type) != "object" then ["supervisor.profiles: not a JSON object"]
+                elif ($s.profiles | length) == 0 then ["supervisor.profiles: no profile"]
+                else [$s.profiles | to_entries[] | .key as $n | .value | profile("supervisor.profiles.\($n)")[]] end)
+             + (if ($s | has("default") | not) then ["supervisor: no \"default\" key"]
+                elif ($s.default | type) != "string" then ["supervisor.default: not a text"]
+                elif ($s.profiles | type) == "object" and ($s.profiles | has($s.default) | not)
+                then ["supervisor.default: no profile named \($s.default | tojson)"]
+                else [] end)
+             + (if $chosen != "" and ($s.profiles | type) == "object" and ($s.profiles | has($chosen) | not)
+                then ["--profile: no profile named \($chosen | tojson)"]
+                else [] end)
+         end
+       end)
+end | .[]'
+
+ROLES_FILTER='
+.supervisor as $s
+| (if $chosen == "" then $s.default else $chosen end) as $name
+| $s.profiles[$name] as $p
+| def row($r): "\($r)\t\(.agent)\t\(.model)\t\(.effort)";
+"profile\t\($name)",
+($p.designer | row("designer")),
+($p.architect | row("architect")),
+($p.dev | row("dev")),
+($p.audit.lead | row("lead")),
+($p.audit.extra | to_entries[] | .key as $i | .value | row("audit-\($i + 2)")),
+($p.closer | row("closer"))'
+
+crew_file() {
+    case $(uname -s 2>/dev/null) in
+        MINGW* | MSYS* | CYGWIN*)
+            if [ -n "${APPDATA:-}" ]; then
+                printf '%s/blt/crew.json' "$APPDATA"
+                return
+            fi
+            ;;
+    esac
+    printf '%s/blt/crew.json' "${XDG_CONFIG_HOME:-$HOME/.config}"
+}
+
+read_crew_file() {
+    CREW_FILE=$(crew_file)
+    CREW_PROBLEMS=
+    if [ ! -f "$CREW_FILE" ]; then
+        CREW_FILE_STATE=missing
+        return
+    fi
+    CREW_FILE_STATE=present
+    result=$(jq -r --arg chosen "${1:-}" "$CREW_FILTER" "$CREW_FILE" 2>/dev/null) || {
+        CREW_PROBLEMS="- the file is not valid JSON"
+        return
+    }
+    [ -z "$result" ] || CREW_PROBLEMS=$(printf '%s\n' "$result" | sed 's/^/- /')
+}
+
+own_agent() {
+    if [ "${CLAUDECODE:-}" = 1 ]; then
+        printf claude
+    elif [ -n "${CODEX_THREAD_ID:-}" ]; then
+        printf codex
+    fi
+}
+
+skill_file() {
+    case $1 in
+        claude) printf '%s/skills/blt-crew/SKILL.md' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;;
+        codex) printf '%s/.agents/skills/blt-crew/SKILL.md' "$HOME" ;;
+    esac
+}
+
+agent_problems() {
+    for agent in $(printf '%s\n' "$@" | sort -u); do
+        command -v "$agent" >/dev/null 2>&1 ||
+            printf -- '- agent %s is not on PATH\n' "$agent"
+        [ -f "$(skill_file "$agent")" ] ||
+            printf -- '- agent %s has no blt-crew skill (%s is missing); install the blt-crew skill for it\n' \
+                "$agent" "$(skill_file "$agent")"
+    done
+}
+
+state_dir() {
+    hash=$(printf '%s' "$ROOT" | git hash-object --stdin | cut -c1-16)
+    STATE="${XDG_STATE_HOME:-$HOME/.local/state}/blt-crew/$hash/$KEY"
+    RUN_FILE="$STATE/run"
+    ROLES_FILE="$STATE/roles"
+}
+
+value() {
+    [ -f "$1" ] || return 0
+    sed -n "s/^$2=//p" "$1" | tail -n 1
+}
+
+set_value() {
+    KEY_NAME=$2 KEY_VALUE=$3 awk '
+        BEGIN { k = ENVIRON["KEY_NAME"] "=" }
+        index($0, k) == 1 { next }
+        { print }
+        END { print k ENVIRON["KEY_VALUE"] }
+    ' "$1" >"$1.crew-tmp" && mv "$1.crew-tmp" "$1" || exit 2
+}
+
+now() {
+    date -u '+%Y-%m-%dT%H:%M:%SZ'
+}
+
+run_state() {
+    value "$RUN_FILE" state
+}
+
+run_rounds() {
+    printf '%s' $((ROUNDS - $(value "$RUN_FILE" base)))
+}
+
+role_setting() {
+    awk -F '\t' -v role="$1" '$1 == role { print $2 "\t" $3 "\t" $4; exit }' "$ROLES_FILE"
+}
+
+described_setting() {
+    agent=$1
+    model=${2:-default model}
+    effort=${3:-default effort}
+    printf '%s, %s, %s' "$agent" "$model" "$effort"
+}
+
+new_uuid() {
+    if [ -r /proc/sys/kernel/random/uuid ]; then
+        cat /proc/sys/kernel/random/uuid
+    elif command -v uuidgen >/dev/null 2>&1; then
+        uuidgen | LC_ALL=C tr '[:upper:]' '[:lower:]'
+    else
+        od -An -N16 -tx1 /dev/urandom | tr -d ' \n' |
+            sed -E 's/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*/\1-\2-4\3-a\4-\5/'
+    fi
+}
+
+launch() {
+    mode=$1
+    prompt=$2
+    system=$3
+    set --
+    old_ifs=$IFS
+    set -f
+    case $AGENT in
+        claude)
+            set -- claude -p
+            if [ "$mode" = resume ]; then
+                set -- "$@" -r "$SID"
+            else
+                set -- "$@" --session-id "$SID"
+            fi
+            [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
+            [ -n "$EFFORT" ] && set -- "$@" --effort "$EFFORT"
+            set -- "$@" --permission-mode auto
+            IFS='
+'
+            for dir in $DIRS; do
+                set -- "$@" --add-dir "$dir"
+            done
+            IFS=$old_ifs
+            [ -n "$system" ] && set -- "$@" --append-system-prompt "$system"
+            set -- "$@" -- "$prompt"
+            ;;
+        codex)
+            set -- codex exec
+            [ "$mode" = resume ] && set -- "$@" resume
+            set -- "$@" --json --skip-git-repo-check
+            [ -n "$MODEL" ] && set -- "$@" -m "$MODEL"
+            [ -n "$EFFORT" ] && set -- "$@" -c "model_reasoning_effort=$EFFORT"
+            if [ "$mode" = resume ]; then
+                roots=$(printf '%s\n' "$DIRS" | jq -Rc . | jq -sc .)
+                set -- "$@" -c 'sandbox_mode="workspace-write"' -c 'approval_policy="on-request"' \
+                    -c 'approvals_reviewer="auto_review"' -c "sandbox_workspace_write.writable_roots=$roots"
+                set -- "$@" "$SID"
+            else
+                set -- "$@" --approve-for-me
+                IFS='
+'
+                for dir in $DIRS; do
+                    set -- "$@" --add-dir "$dir"
+                done
+                IFS=$old_ifs
+            fi
+            [ -n "$system" ] && prompt="$prompt
+
+$system"
+            set -- "$@" "$prompt"
+            ;;
+    esac
+    set +f
+    "$@"
+}
+
+detach() {
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "$@" </dev/null >/dev/null 2>&1 &
+    elif command -v perl >/dev/null 2>&1; then
+        perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' "$@" </dev/null >/dev/null 2>&1 &
+    else
+        refuse "blt-crew needs setsid or perl to start a role session in its own process group."
+    fi
+    printf '%s\n' "$!"
+}
+
+session_dirs() {
+    for dir in "$STATE"/sessions/*; do
+        [ -f "$dir/info" ] && printf '%s\n' "$dir"
+    done
+}
+
+session_running() {
+    [ -f "$1/exit" ] && return 1
+    pid=$(cat "$1/pid" 2>/dev/null) || return 0
+    kill -0 "$pid" 2>/dev/null
+}
+
+session_name() {
+    printf '%s-%s' "$(value "$1/info" round)" "$(value "$1/info" role)"
+}
+
+question_pending() {
+    question="$ROOT/$(value "$1/info" question)"
+    [ -f "$question" ] || return 1
+    [ "$(cksum <"$question")" != "$(cat "$1/answered" 2>/dev/null)" ]
+}
+
+record_session() {
+    dir=$1
+    sessions="$ROOT/$DOCS/sessions.jsonl"
+    lock="$STATE/sessions.lock"
+    tries=0
+    until mkdir "$lock" 2>/dev/null; do
+        tries=$((tries + 1))
+        [ "$tries" -gt 100 ] && break
+        sleep 0.1 2>/dev/null || sleep 1
+    done
+    line=$(jq -nc \
+        --arg role "$(value "$dir/info" role)" \
+        --arg round "$(value "$dir/info" round)" \
+        --arg auditor "$(value "$dir/info" auditor)" \
+        --arg agent "$(value "$dir/info" agent)" \
+        --arg model "$(value "$dir/info" model)" \
+        --arg effort "$(value "$dir/info" effort)" \
+        --arg session "$(value "$dir/info" sid)" \
+        --arg started "$(value "$dir/info" started)" \
+        --arg ended "$(value "$dir/info" ended)" \
+        --arg exit "${2:-$(cat "$dir/exit" 2>/dev/null)}" \
+        --arg question "$(value "$dir/info" question)" \
+        '{role: $role, round: $round, auditor: $auditor, agent: $agent, model: $model, effort: $effort,
+          session: $session, started: $started, ended: $ended, exit: $exit, question: $question}')
+    mkdir -p "$(dirname "$sessions")"
+    touch "$sessions"
+    SESSION_ID=$(value "$dir/info" sid) jq -Rc 'fromjson? // empty | select(.session != env.SESSION_ID)' \
+        "$sessions" >"$sessions.crew-tmp"
+    printf '%s\n' "$line" >>"$sessions.crew-tmp"
+    mv "$sessions.crew-tmp" "$sessions"
+    rmdir "$lock" 2>/dev/null
+}
+
+session_run() {
+    dir=$1
+    mode=$2
+    info="$dir/info"
+    printf '%s\n' "$$" >"$dir/pid"
+    ROOT=$(value "$info" root)
+    DOCS=$(value "$info" docs)
+    STATE=$(value "$info" state)
+    AGENT=$(value "$info" agent)
+    MODEL=$(value "$info" model)
+    EFFORT=$(value "$info" effort)
+    SID=$(value "$info" sid)
+    tmp=$(value "$info" tmp)
+    DIRS="$ROOT
+$(value "$info" worktree)
+$tmp"
+    DIRS=$(printf '%s\n' "$DIRS" | awk 'NF && !seen[$0]++')
+    if [ "$mode" = resume ]; then
+        prompt="The person answered your question. Read the answer at the end of $(value "$info" question), then go on with your role."
+    else
+        prompt=$(value "$info" call)
+    fi
+    system=$(cat "$dir/supervised")
+    (cd "$ROOT" && TMPDIR=$tmp && export TMPDIR && launch "$mode" "$prompt" "$system") \
+        </dev/null >>"$dir/log" 2>&1
+    code=$?
+    if [ "$AGENT" = codex ] && [ -z "$SID" ]; then
+        SID=$(jq -Rr 'fromjson? // empty | .thread_id // empty' "$dir/log" | head -n 1)
+        [ -n "$SID" ] && set_value "$info" sid "$SID"
+    fi
+    [ -f "$dir/exit" ] && return 0
+    set_value "$info" ended "$(now)"
+    record_session "$dir" "$code"
+    question_pending "$dir" || rm -rf "$tmp"
+    printf '%s\n' "$code" >"$dir/exit.crew-tmp" && mv "$dir/exit.crew-tmp" "$dir/exit"
+}
+
+new_session_dir() {
+    mkdir -p "$STATE/sessions" || exit 2
+    n=1
+    until mkdir "$STATE/sessions/$(printf '%02d' "$n")" 2>/dev/null; do
+        n=$((n + 1))
+        [ "$n" -gt 999 ] && refuse "cannot make a session directory in $STATE/sessions"
+    done
+    printf '%s/sessions/%02d' "$STATE" "$n"
+}
+
+need_run() {
+    state_dir
+    [ "$(run_state)" = running ] ||
+        refuse "$ID has no running supervisor run." \
+            "Next: the person runs $CREW work $ID"
+}
+
+session_start() {
+    [ $# -eq 2 ] || [ $# -eq 4 ] || refuse "usage: blt-crew session start ID ROLE [--extra N]"
+    role=$2
+    number=
+    if [ $# -eq 4 ]; then
+        [ "$role" = audit ] && [ "$3" = --extra ] || refuse "usage: blt-crew session start ID ROLE [--extra N]"
+        number=$4
+        case $number in
+            '' | 0* | 1 | *[!0-9]*) refuse "usage: blt-crew session start ID ROLE [--extra N]" "Extra auditors are numbered from 2." ;;
+        esac
+    fi
+    load "$1"
+    need_run
+    case $role in
+        designer | architect)
+            [ "$STATUS" = proposed ] || refuse "$ID is $STATUS: the $role works on proposals." "Next: $(next_step)"
+            round=$(printf '%02d' "$ROUNDS")
+            key=$role
+            call="$role $ID"
+            ;;
+        dev)
+            case $STATUS in
+                open | claimed) ;;
+                *) refuse "$ID is $STATUS: the developer works on an open or claimed issue." "Next: $(next_step)" ;;
+            esac
+            limit=$(value "$RUN_FILE" limit)
+            if [ "$(run_rounds)" -ge "$limit" ]; then
+                set_value "$RUN_FILE" state stopped
+                refuse "the run of $ID reached its limit of $limit review rounds; the run is stopped." \
+                    "Next: show $CREW status $ID to the person and ask what to do; a new run starts with $CREW work $ID"
+            fi
+            round=$(printf '%02d' $((ROUNDS + 1)))
+            key=dev
+            call="dev $ID"
+            ;;
+        audit)
+            [ "$STATUS" = review ] || refuse "$ID is $STATUS: an issue is audited while it is in review." "Next: $(next_step)"
+            round=$(printf '%02d' "$ROUNDS")
+            if [ -n "$number" ]; then
+                key=audit-$number
+                call="audit $ID --extra $number"
+            else
+                key=lead
+                call="audit $ID"
+            fi
+            ;;
+        close)
+            [ "$STATUS" = review ] || refuse "$ID is $STATUS: the closer works on an issue in review." "Next: $(next_step)"
+            round=$(printf '%02d' "$ROUNDS")
+            key=closer
+            call="close $ID"
+            ;;
+        *) refuse "unknown role \"$role\"; use designer, architect, dev, audit, or close" ;;
+    esac
+    setting=$(role_setting "$key")
+    if [ -z "$setting" ]; then
+        count=$(grep -c '^audit-' "$ROLES_FILE")
+        refuse "the run of $ID has no extra auditor $number: it has $count, numbered from 2."
+    fi
+    if [ -n "$number" ]; then
+        report="$DOCS/review/round-$round/audit-$number.md"
+        [ -e "$ROOT/$report" ] && refuse "$report already exists; blt-crew does not start a second auditor $number."
+        AUDITOR=$number
+        ROUND=$round
+        mkdir -p "$ROOT/$DOCS/review/round-$round" || exit 2
+        render "$SKILL_DIR/templates/audit.md" >"$ROOT/$report"
+    fi
+    for dir in $(session_dirs); do
+        if [ "$(session_name "$dir")" = "$round-$key" ]; then
+            if session_running "$dir"; then
+                refuse "a session of $key in round $round of $ID is already running." \
+                    "Next: wait for it with $CREW session wait $ID"
+            fi
+            refuse "a session of $key in round $round of $ID already exists; $CREW does not start it again."
+        fi
+    done
+    if [ "$key" = dev ]; then
+        prepared=$(cd "$ROOT" && "$SELF" dev "$ID" 2>&1 >/dev/null) ||
+            refuse "blt-crew could not prepare the developer session:" "$prepared"
+        load "$ID"
+        state_dir
+    fi
+    worktree=$ROOT
+    kept_place
+    [ -n "$KEPT_WORKTREE" ] && [ -d "$KEPT_WORKTREE" ] && worktree=$KEPT_WORKTREE
+    agent=$(printf '%s' "$setting" | cut -f1)
+    model=$(printf '%s' "$setting" | cut -f2)
+    effort=$(printf '%s' "$setting" | cut -f3)
+    dir=$(new_session_dir) || exit 2
+    sequence=$(basename "$dir")
+    question="$DOCS/questions/$sequence-$key.md"
+    mkdir -p "$ROOT/$DOCS/questions" || exit 2
+    tmp=$(mktemp -d) || refuse "cannot make a temporary directory"
+    sid=
+    [ "$agent" = claude ] && sid=$(new_uuid)
+    {
+        printf 'root=%s\n' "$ROOT"
+        printf 'docs=%s\n' "$DOCS"
+        printf 'state=%s\n' "$STATE"
+        printf 'role=%s\n' "$key"
+        printf 'round=%s\n' "$round"
+        printf 'auditor=%s\n' "$number"
+        printf 'agent=%s\n' "$agent"
+        printf 'model=%s\n' "$model"
+        printf 'effort=%s\n' "$effort"
+        printf 'sid=%s\n' "$sid"
+        printf 'question=%s\n' "$question"
+        printf 'tmp=%s\n' "$tmp"
+        printf 'worktree=%s\n' "$worktree"
+        printf 'started=%s\n' "$(now)"
+        case $agent in
+            claude) printf 'call=/blt-crew %s\n' "$call" ;;
+            *) printf 'call=$blt-crew %s\n' "$call" ;;
+        esac
+    } >"$dir/info"
+    DOCUMENT=$question
+    render "$SKILL_DIR/roles/supervised.md" >"$dir/supervised"
+    pid=$(detach "$SELF" session _run "$dir" start) || exit 2
+    printf '%s\n' "$pid" >"$dir/pid"
+    printf 'Started: %s-%s (%s), process group %s\n' "$round" "$key" "$(described_setting "$agent" "$model" "$effort")" "$pid"
+    printf 'Question file: %s\n' "$question"
+    printf 'Log: %s\n' "$dir/log"
+    printf 'Next: %s session wait %s\n' "$CREW" "$ID"
+}
+
+session_report() {
+    dir=$1
+    name=$(session_name "$dir")
+    if session_running "$dir"; then
+        printf '%s: running\n' "$name"
+        return 1
+    fi
+    if [ ! -f "$dir/exit" ]; then
+        printf 'gone\n' >"$dir/exit"
+        set_value "$dir/info" ended "$(now)"
+        record_session "$dir"
+    fi
+    code=$(cat "$dir/exit")
+    if question_pending "$dir"; then
+        mark="question $(cksum <"$ROOT/$(value "$dir/info" question)")"
+        [ "$(cat "$dir/reported" 2>/dev/null)" = "$mark" ] && return 2
+        printf '%s\n' "$mark" >"$dir/reported"
+        printf '%s: question for the person in %s\n' "$name" "$(value "$dir/info" question)"
+        return 0
+    fi
+    [ -f "$dir/reported" ] && [ "$(cat "$dir/reported")" = ended ] && return 2
+    printf 'ended\n' >"$dir/reported"
+    case $code in
+        stopped) printf '%s: ended, stopped by %s session stop\n' "$name" "$CREW" ;;
+        gone) printf '%s: ended, the process is gone without an exit code\n' "$name" ;;
+        *) printf '%s: ended, exit code %s\n' "$name" "$code" ;;
+    esac
+    if [ "$code" != 0 ] && [ "$code" != stopped ]; then
+        printf '  log: %s, its end:\n' "$dir/log"
+        tail -n 10 "$dir/log" 2>/dev/null | sed 's/^/    /'
+    fi
+    if [ "$(value "$dir/info" role)" = closer ] && [ "$code" = 0 ]; then
+        load "$ID"
+        state_dir
+        [ "$STATUS" = closed ] && set_value "$RUN_FILE" state ended
+    fi
+    return 0
+}
+
+session_wait() {
+    [ $# -eq 1 ] || { [ $# -eq 3 ] && [ "$2" = --timeout ]; } ||
+        refuse "usage: blt-crew session wait ID [--timeout SECONDS]"
+    limit=${3:-540}
+    case $limit in
+        '' | *[!0-9]*) refuse "usage: blt-crew session wait ID [--timeout SECONDS]" ;;
+    esac
+    load "$1"
+    state_dir
+    deadline=$(($(date +%s) + limit))
+    while :; do
+        news=no
+        running=no
+        lines=
+        for dir in $(session_dirs); do
+            out=$(session_report "$dir")
+            case $? in
+                0) news=yes ;;
+                1) running=yes ;;
+            esac
+            [ -n "$out" ] && lines="$lines$out
+"
+        done
+        if [ "$news" = yes ] || [ "$running" = no ] || [ "$(date +%s)" -ge "$deadline" ]; then
+            if [ -z "$lines" ]; then
+                printf 'No session of %s is running or waiting to be reported.\n' "$ID"
+            else
+                printf '%s' "$lines"
+            fi
+            [ "$running" = yes ] && [ "$news" = no ] &&
+                printf 'Next: %s session wait %s (the sessions still run)\n' "$CREW" "$ID"
+            return 0
+        fi
+        sleep 2
+    done
+}
+
+session_answer() {
+    [ $# -eq 2 ] || refuse "usage: blt-crew session answer ID QUESTION-FILE (the answer on standard input)"
+    load "$1"
+    state_dir
+    wanted=${2#"$ROOT"/}
+    found=
+    for dir in $(session_dirs); do
+        [ "$(value "$dir/info" question)" = "$wanted" ] && found=$dir
+    done
+    [ -n "$found" ] || refuse "no session of $ID has the question file $2."
+    session_running "$found" && refuse "the session $(session_name "$found") still runs; wait for it with $CREW session wait $ID"
+    question_pending "$found" || refuse "$wanted has no question without an answer."
+    [ "$(value "$found/info" agent)" = codex ] && [ -z "$(value "$found/info" sid)" ] &&
+        refuse "the codex session id of $(session_name "$found") is not in its log, so blt-crew cannot resume it." \
+            "Next: show the log $found/log to the person"
+    answer=$(cat)
+    [ -n "$(printf '%s' "$answer" | tr -d ' \n\t')" ] || refuse "the answer on standard input is empty."
+    printf '\n## Answer\n\n%s\n' "$answer" >>"$ROOT/$wanted"
+    cksum <"$ROOT/$wanted" >"$found/answered"
+    tmp=$(value "$found/info" tmp)
+    mkdir -p "$tmp"
+    rm -f "$found/exit" "$found/reported"
+    set_value "$found/info" ended ""
+    pid=$(detach "$SELF" session _run "$found" resume) || exit 2
+    printf '%s\n' "$pid" >"$found/pid"
+    printf 'Resumed: %s (%s), process group %s\n' "$(session_name "$found")" \
+        "$(described_setting "$(value "$found/info" agent)" "$(value "$found/info" model)" "$(value "$found/info" effort)")" "$pid"
+    printf 'Next: %s session wait %s\n' "$CREW" "$ID"
+}
+
+session_stop() {
+    [ $# -eq 1 ] || refuse "usage: blt-crew session stop ID"
+    load "$1"
+    state_dir
+    stopped=
+    for dir in $(session_dirs); do
+        session_running "$dir" || continue
+        pid=$(cat "$dir/pid" 2>/dev/null) || continue
+        kill -TERM -"$pid" 2>/dev/null
+        n=0
+        while kill -0 -"$pid" 2>/dev/null && [ "$n" -lt 20 ]; do
+            sleep 0.2 2>/dev/null || sleep 1
+            n=$((n + 1))
+        done
+        kill -KILL -"$pid" 2>/dev/null
+        printf 'stopped\n' >"$dir/exit"
+        set_value "$dir/info" ended "$(now)"
+        record_session "$dir"
+        rm -rf "$(value "$dir/info" tmp)"
+        stopped="$stopped $(session_name "$dir")"
+    done
+    [ -f "$RUN_FILE" ] && [ "$(run_state)" = running ] && set_value "$RUN_FILE" state stopped
+    if [ -n "$stopped" ]; then
+        printf 'Stopped:%s\n' "$stopped"
+    else
+        printf 'No session of %s was running.\n' "$ID"
+    fi
+    printf 'The run of %s is stopped; a new run starts with %s work %s\n' "$ID" "$CREW" "$ID"
+}
+
+session_probe() {
+    [ $# -eq 3 ] || refuse "usage: blt-crew session probe AGENT MODEL EFFORT"
+    AGENT=$1
+    MODEL=$2
+    EFFORT=$3
+    case $AGENT in
+        claude | codex) ;;
+        *) refuse "unsupported agent \"$AGENT\"; use claude or codex" ;;
+    esac
+    command -v "$AGENT" >/dev/null 2>&1 || {
+        printf 'probe %s: failed: %s is not on PATH\n' "$(described_setting "$AGENT" "$MODEL" "$EFFORT")" "$AGENT"
+        exit 1
+    }
+    tmp=$(mktemp -d) || refuse "cannot make a temporary directory"
+    SID=
+    [ "$AGENT" = claude ] && SID=$(new_uuid)
+    DIRS=$tmp
+    prompt="Run this shell command: printf '%s-%s' blt-crew probe-ok
+Then reply with its output only."
+    out=$(cd "$tmp" && TMPDIR=$tmp && export TMPDIR && launch start "$prompt" "" </dev/null 2>&1)
+    code=$?
+    rm -rf "$tmp"
+    if [ "$code" -eq 0 ] && printf '%s' "$out" | grep -q 'blt-crew-probe-ok'; then
+        printf 'probe %s: ok\n' "$(described_setting "$AGENT" "$MODEL" "$EFFORT")"
+        return 0
+    fi
+    printf 'probe %s: failed (exit code %s), the end of its output:\n' "$(described_setting "$AGENT" "$MODEL" "$EFFORT")" "$code"
+    printf '%s\n' "$out" | tail -n 10 | sed 's/^/  /'
+    exit 1
+}
+
+role_session() {
+    [ $# -ge 1 ] || refuse "usage: blt-crew session start|wait|answer|stop|probe ..."
+    form=$1
+    shift
+    case $form in
+        start) need && session_start "$@" ;;
+        wait) need && session_wait "$@" ;;
+        answer) need && session_answer "$@" ;;
+        stop) need && session_stop "$@" ;;
+        probe) session_probe "$@" ;;
+        _run) session_run "$@" ;;
+        *) refuse "unknown session form \"$form\"; use start, wait, answer, stop, or probe" ;;
+    esac
+}
+
+print_roles() {
+    awk -F '\t' '{ printf "  %-10s %s, %s, %s\n", $1, $2, ($3 == "" ? "default model" : $3), ($4 == "" ? "default effort" : $4) }' "$ROLES_FILE"
+}
+
+role_work() {
+    usage="usage: blt-crew work ID [--profile NAME] [--rounds N]"
+    [ $# -ge 1 ] || refuse "$usage"
+    id=$1
+    shift
+    profile=
+    limit=3
+    while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || refuse "$usage"
+        case $1 in
+            --profile)
+                [ -n "$2" ] || refuse "$usage"
+                profile=$2
+                ;;
+            --rounds)
+                case $2 in
+                    '' | 0* | *[!0-9]*) refuse "$usage" "N is a whole number from 1." ;;
+                esac
+                limit=$2
+                ;;
+            *) refuse "$usage" ;;
+        esac
+        shift 2
+    done
+    set -- "$id"
+    [ $# -eq 1 ] || refuse "usage: blt-crew work ID [--profile NAME] [--rounds N]"
+    load "$1"
+    [ "$STATUS" = closed ] && refuse "$ID is closed: there is no work to do."
+    valid_mode
+    state_dir
+    attached=no
+    if [ "$(run_state)" = running ] && [ -f "$ROLES_FILE" ]; then
+        attached=yes
+    else
+        read_crew_file "$profile"
+        if [ "$CREW_FILE_STATE" = missing ]; then
+            [ -z "$profile" ] ||
+                refuse "--profile needs the crew file $CREW_FILE, and it does not exist." \
+                    "Next: the person runs $CREW config"
+            agent=$(own_agent)
+            [ -n "$agent" ] ||
+                refuse "there is no crew file ($CREW_FILE), and blt-crew cannot tell which agent runs this session." \
+                    "Next: the person runs $CREW config to choose the agent and model of each role"
+            problems=$(agent_problems "$agent")
+            [ -z "$problems" ] ||
+                refuse "the agent of this session cannot run the roles:" "$problems" \
+                    "Next: install what is missing, then run $CREW work $ID again"
+            mkdir -p "$STATE" || exit 2
+            for role in designer architect dev lead audit-2 closer; do
+                printf '%s\t%s\t\t\n' "$role" "$agent"
+            done >"$ROLES_FILE"
+            chosen=
+        else
+            if [ -z "$CREW_PROBLEMS" ]; then
+                table=$(jq -r --arg chosen "$profile" "$ROLES_FILTER" "$CREW_FILE")
+                chosen=$(printf '%s\n' "$table" | sed -n '1s/^profile\t//p')
+                CREW_PROBLEMS=$(agent_problems $(printf '%s\n' "$table" | sed 1d | cut -f2))
+            fi
+            [ -z "$CREW_PROBLEMS" ] ||
+                refuse "the crew file $CREW_FILE is not valid:" "$CREW_PROBLEMS" \
+                    "Next: the person runs $CREW config, or corrects the file by hand"
+            mkdir -p "$STATE" || exit 2
+            printf '%s\n' "$table" | sed 1d >"$ROLES_FILE"
+        fi
+        rm -rf "$STATE/sessions" || exit 2
+        {
+            printf 'state=running\n'
+            printf 'profile=%s\n' "$chosen"
+            printf 'file=%s\n' "$CREW_FILE"
+            printf 'limit=%s\n' "$limit"
+            printf 'base=%s\n' "$ROUNDS"
+            printf 'started=%s\n' "$(now)"
+        } >"$RUN_FILE"
+    fi
+    printf 'Role:  supervisor\n'
+    printf 'Issue: %s (%s)\n' "$ID" "$STATUS"
+    printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
+    if [ "$attached" = yes ]; then
+        printf 'Run:   attached to the run started %s; review rounds of this run: %s of %s\n' \
+            "$(value "$RUN_FILE" started)" "$(run_rounds)" "$(value "$RUN_FILE" limit)"
+        [ -n "$profile" ] || [ "$limit" != 3 ] &&
+            printf '       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n'
+    else
+        printf 'Run:   new; review rounds of this run: 0 of %s\n' "$limit"
+    fi
+    chosen=$(value "$RUN_FILE" profile)
+    if [ -n "$chosen" ]; then
+        printf 'Profile: %s (%s)\n' "$chosen" "$(value "$RUN_FILE" file)"
+        print_roles
+    else
+        printf 'Profile: none: every role runs in %s with its default model and effort; to choose the agent and model for each role, run %s config\n' \
+            "$(cut -f2 "$ROLES_FILE" | head -n 1)" "$CREW"
+    fi
+    printf 'Extra auditors: %s\n' "$(grep -c '^audit-' "$ROLES_FILE")"
+    running=
+    for dir in $(session_dirs); do
+        session_running "$dir" && running="$running $(session_name "$dir")"
+    done
+    if [ -n "$running" ]; then
+        printf 'Running sessions:%s (attached: wait for them, do not start them again)\n' "$running"
+    else
+        printf 'Running sessions: none\n'
+    fi
+    note=$(preparation_note)
+    [ -n "$note" ] && printf 'Preparation: %s\n' "$note"
+    mode_line
+    instructions supervisor.md
+}
+
+preparation_note() {
+    printf '%s\n' "$NOTES" | grep '^- [^ ]* [^ ]* UTC supervisor: preparation: ' | tail -n 1 |
+        sed -E 's/^- ([^ ]* [^ ]*) UTC supervisor: /\1: /'
+}
+
+made_by() {
+    sessions="$ROOT/$DOCS/sessions.jsonl"
+    found=
+    [ -f "$sessions" ] &&
+        found=$(jq -Rr --arg role "$1" --arg round "$2" \
+            'fromjson? // empty | select(.role == $role and .round == $round) | [.agent, .model, .effort] | @tsv' \
+            "$sessions" | tail -n 1)
+    if [ -n "$found" ]; then
+        printf ' [%s]' "$(described_setting "$(printf '%s' "$found" | cut -f1)" "$(printf '%s' "$found" | cut -f2)" "$(printf '%s' "$found" | cut -f3)")"
+    else
+        printf ' [by hand]'
+    fi
 }
 
 [ $# -ge 1 ] || {
@@ -1386,6 +2220,13 @@ case $command in
     config)
         need
         role_config "$@"
+        ;;
+    work)
+        need
+        role_work "$@"
+        ;;
+    session)
+        role_session "$@"
         ;;
     *)
         usage >&2

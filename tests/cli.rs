@@ -7076,10 +7076,14 @@ fn crew_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
     let mut command = Command::new(crew_script());
     command
         .env_remove("BLT_DIR")
+        .env_remove("CLAUDECODE")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("CLAUDE_CONFIG_DIR")
         .args(args)
         .current_dir(dir)
         .env("PATH", path)
         .env("XDG_STATE_HOME", dir.join("xdg"))
+        .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
         .stdin(Stdio::null());
     command
 }
@@ -7136,7 +7140,10 @@ fn crew_checked_refused(o: Output, args: &[&str], message: &str) -> String {
         "crew {args:?}: {err:?}"
     );
     assert!(
-        !err.replace("blt-crew", "").contains("crew"),
+        !err.replace("blt-crew", "")
+            .replace("crew file", "")
+            .replace("crew.json", "")
+            .contains("crew"),
         "crew {args:?} names the script instead of the command: {err:?}"
     );
     err.to_string()
@@ -7351,6 +7358,7 @@ fn crew_review_loop() {
     let flow_prose = flow.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
         "| Step | The person runs | Result |",
+        "| all | or: `/blt-crew work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |",
         "Start each role in a new session for each round",
         "After the lead accepts a round, the person starts the closer; it closes the issue.",
         "| 0c | optional: `/blt-crew audit ID` on a proposal | `contract-audit.md` with findings about the contract before approval |",
@@ -7708,8 +7716,14 @@ fn crew_review_loop() {
         status.contains(&format!("Round 01: {}\n", round(1))),
         "{status}"
     );
-    assert!(status.contains("  report 2: in progress\n"), "{status}");
-    assert!(status.contains("  report 3: in progress\n"), "{status}");
+    assert!(
+        status.contains("  report 2: in progress [by hand]\n"),
+        "{status}"
+    );
+    assert!(
+        status.contains("  report 3: in progress [by hand]\n"),
+        "{status}"
+    );
     assert!(status.contains("  decision: none\n"), "{status}");
     assert!(
         status.ends_with(&format!(
@@ -7740,7 +7754,7 @@ fn crew_review_loop() {
         set_verdict(&a3, written);
         let status = crew_ok(&sub, &["status", &id]);
         assert!(
-            status.contains(&format!("  report 3: {shown}\n")),
+            status.contains(&format!("  report 3: {shown} [by hand]\n")),
             "verdict {written:?}: {status}"
         );
     }
@@ -7761,7 +7775,7 @@ fn crew_review_loop() {
         set_verdict(&a3, "changes needed");
         let status = crew_ok(&sub, &["status", &id]);
         assert!(
-            status.contains(&format!("  report 3: {shown}\n")),
+            status.contains(&format!("  report 3: {shown} [by hand]\n")),
             "headings {headings:?}: {status}"
         );
     }
@@ -7775,7 +7789,7 @@ fn crew_review_loop() {
     .unwrap();
     assert!(
         crew_ok(&sub, &["status", &id])
-            .contains("  report 2: changes needed, 4 findings (P1: 1, P3: 2)\n")
+            .contains("  report 2: changes needed, 4 findings (P1: 1, P3: 2) [by hand]\n")
     );
     let one = format!(
         "Round 01: {r}\n  handoff: {r}/handoff.md\n\n  report 2: {r}/audit-2.md\n    changes needed: two points, the second\n    wrapped onto a new line.\n    - 2-1 (P3) Later\n    - 2-2 (P1) First\n    - 2-3 (P3) Again\n    - 2-4 Unranked\n\n  report 3: {r}/audit-3.md\n    in progress\n\n  decision: none\n",
@@ -7930,7 +7944,7 @@ fn crew_review_loop() {
         set_verdict(&decision, written);
         let status = crew_ok(&sub, &["status", &id]);
         assert!(
-            status.contains(&format!("\n  decision: {shown}\n"))
+            status.contains(&format!("\n  decision: {shown} [by hand]\n"))
                 && status.ends_with(&format!("\nNext: {}\n", next.replace("{id}", &id))),
             "decision verdict {written:?}: {status}"
         );
@@ -8006,7 +8020,7 @@ fn crew_review_loop() {
     let status = crew_ok(&sub, &["status", &id]);
     assert!(
         status.contains(
-            "  report 3: unrecognized verdict\n  report lead: no findings\n  decision: changes needed, 2 changes (P2: 1, P3: 1)\n"
+            "  report 3: unrecognized verdict [by hand]\n  report lead: no findings [by hand]\n  decision: changes needed, 2 changes (P2: 1, P3: 1) [by hand]\n"
         ),
         "{status}"
     );
@@ -8027,17 +8041,22 @@ fn crew_review_loop() {
     assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!("\nNext: blt-crew dev {id}\n")));
     ok(&d, &["review", &id, "--summary", "round 02: fixed"]);
     let status = crew_ok(&sub, &["status", &id]);
-    assert!(status.contains("  report lead: no findings\n"), "{status}");
     assert!(
-        status.contains("  decision: changes needed, 2 changes (P2: 1, P3: 1)\n"),
+        status.contains("  report lead: no findings [by hand]\n"),
+        "{status}"
+    );
+    assert!(
+        status.contains("  decision: changes needed, 2 changes (P2: 1, P3: 1) [by hand]\n"),
         "{status}"
     );
     assert!(!status.contains(", 20"), "status shows no times: {status}");
     assert!(
-        status.contains(&format!("Round 02: {}\n  handoff: present\n", round(2)))
-            && status.ends_with(&format!(
-                "\n  reports: none\n  decision: none\n\n{lead_first}"
-            )),
+        status.contains(&format!(
+            "Round 02: {}\n  handoff: present [by hand]\n",
+            round(2)
+        )) && status.ends_with(&format!(
+            "\n  reports: none\n  decision: none\n\n{lead_first}"
+        )),
         "{status}"
     );
     let out = crew_ok(&sub, &["audit", &id, "--extra"]);
@@ -9518,15 +9537,15 @@ fn crew_config_role() {
     let out = crew_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {} (paths below are relative to it)\nCrew mode: not set in .blt/config.json, so crew works as in checkout; blt-crew config sets it\nRead:  .blt/config.json\nWrite: .blt/config.json (only its crew section, after the person confirms)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nCrew mode: not set in .blt/config.json, so crew works as in checkout; blt-crew config sets it\nCrew file: none at {0}/xdg-config/blt/crew.json\nRead:  .blt/config.json\n       {0}/xdg-config/blt/crew.json\nWrite: .blt/config.json (only its crew section, after the person confirms)\n       {0}/xdg-config/blt/crew.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
     );
     for text in [
-        "Write `.blt/config.json` only after the person confirms",
+        "Write a file only after the person says yes",
         "Run `blt-crew config` again",
-        "Do not commit, push, or tag.",
+        "Do not commit, push or tag.",
         &format!("`cd {} && blt check`", main.display()),
     ] {
         assert!(out.contains(text), "{text}: {out}");
@@ -9541,6 +9560,880 @@ fn crew_config_role() {
         fs::read_to_string(main.join(".blt/config.json")).unwrap(),
         "{\n  \"prefix\": \"B\",\n  \"crew\": {\"mode\": \"worktree\"}\n}\n",
         "the role writes nothing itself"
+    );
+}
+
+#[cfg(unix)]
+const FAKE_AGENT: &str = r#"#!/bin/sh
+name=$(basename "$0")
+mkdir -p "$FAKE_DIR/calls"
+call="$FAKE_DIR/calls/$(date +%s%N)-$$-$name"
+printf '%s\0' "$@" >"$call.tmp" && mv "$call.tmp" "$call"
+resume=no
+text=
+prev=
+for a in "$@"; do
+    [ "$prev" = --append-system-prompt ] && text=$a
+    if [ "$a" = -r ] || [ "$a" = resume ]; then resume=yes; fi
+    prev=$a
+done
+if [ "$name" = codex ]; then
+    text=$prev
+    printf '{"type":"thread.started","thread_id":"thread-%s"}\n' "$$"
+fi
+act=${FAKE_ACT:-done}
+[ "$resume" = yes ] && act=${FAKE_RESUME:-done}
+case $act in
+    sleep)
+        sleep 300 &
+        printf '%s %s\n' "$$" "$!" >"$FAKE_DIR/pids"
+        wait
+        ;;
+    fail)
+        echo "There's an issue with the selected model" >&2
+        exit 1
+        ;;
+    question)
+        q=$(printf '%s\n' "$text" | sed -n 's/.*`\([^`]*questions\/[^`]*\)`.*/\1/p')
+        printf '## Question\n\nWhich one?\n' >>"$q"
+        ;;
+    probe) printf 'blt-crew-probe-ok\n' ;;
+    *) echo done ;;
+esac
+"#;
+
+#[cfg(unix)]
+struct Supervised {
+    main: PathBuf,
+    root: PathBuf,
+}
+
+#[cfg(unix)]
+impl Supervised {
+    fn new(name: &str, agents: &[&str]) -> Self {
+        let (main, _git) = mode_project(name);
+        let root = main.parent().unwrap().to_path_buf();
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for agent in agents {
+            let path = bin.join(agent);
+            fs::write(&path, FAKE_AGENT).unwrap();
+            set_mode(&path, 0o755);
+        }
+        let s = Supervised { main, root };
+        for agent in agents {
+            s.install_skill(agent);
+        }
+        s
+    }
+
+    fn install_skill(&self, agent: &str) {
+        let dir = match agent {
+            "claude" => self.root.join("home/.claude/skills/blt-crew"),
+            _ => self.root.join("home/.agents/skills/blt-crew"),
+        };
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), "skill\n").unwrap();
+    }
+
+    fn crew_file(&self) -> PathBuf {
+        self.root.join("config/blt/crew.json")
+    }
+
+    fn write_crew_file(&self, text: &str) {
+        fs::create_dir_all(self.root.join("config/blt")).unwrap();
+        fs::write(self.crew_file(), text).unwrap();
+    }
+
+    fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
+        let mut command = crew_command(&self.main, args, true);
+        let path = command
+            .get_envs()
+            .find_map(|(key, value)| (key == "PATH").then_some(value))
+            .flatten()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(':')
+            .filter(|entry| {
+                !Path::new(entry).join("claude").exists()
+                    && !Path::new(entry).join("codex").exists()
+            })
+            .collect::<Vec<_>>()
+            .join(":");
+        command
+            .env(
+                "PATH",
+                format!("{}:{path}", self.root.join("bin").display()),
+            )
+            .env("HOME", self.root.join("home"))
+            .env("XDG_CONFIG_HOME", self.root.join("config"))
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("FAKE_DIR", &self.root);
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        command
+    }
+
+    fn answer(&self, id: &str, file: &str, text: &str) -> String {
+        let o = self
+            .command(&["session", "answer", id, file], &[])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                child.stdin.take().unwrap().write_all(text.as_bytes())?;
+                child.wait_with_output()
+            })
+            .unwrap();
+        crew_checked_ok(o, &["session", "answer", id, file])
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        self.command(args, env).output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str], env: &[(&str, &str)]) -> String {
+        crew_checked_ok(self.run(args, env), args)
+    }
+
+    fn refused(&self, args: &[&str], env: &[(&str, &str)], message: &str) -> String {
+        crew_checked_refused(self.run(args, env), args, message)
+    }
+
+    fn calls(&self) -> Vec<(String, Vec<String>)> {
+        let dir = self.root.join("calls");
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| !n.ends_with(".tmp"))
+            .collect();
+        names.sort();
+        names
+            .iter()
+            .map(|n| {
+                let text = fs::read_to_string(dir.join(n)).unwrap();
+                let agent = n.rsplit('-').next().unwrap().to_string();
+                let args = text
+                    .strip_suffix('\0')
+                    .unwrap()
+                    .split('\0')
+                    .map(str::to_string)
+                    .collect();
+                (agent, args)
+            })
+            .collect()
+    }
+
+    fn wait_for(&self, id: &str, env: &[(&str, &str)]) -> String {
+        self.ok(&["session", "wait", id, "--timeout", "30"], env)
+    }
+}
+
+#[cfg(unix)]
+const CLAUDE_SESSION: [(&str, &str); 1] = [("CLAUDECODE", "1")];
+
+#[cfg(unix)]
+fn profile_json(extra: &str, closer_agent: &str) -> String {
+    format!(
+        r#"{{
+      "designer":  {{"agent": "claude", "model": "opus",   "effort": "high"}},
+      "architect": {{"agent": "claude", "model": "opus",   "effort": "max"}},
+      "dev":       {{"agent": "claude", "model": "sonnet", "effort": "medium"}},
+      "audit": {{
+        "lead":  {{"agent": "claude", "model": "opus", "effort": "max"}},
+        "extra": [{extra}]
+      }},
+      "closer":    {{"agent": "{closer_agent}", "model": "haiku",  "effort": "low"}}
+    }}"#
+    )
+}
+
+#[cfg(unix)]
+fn mixed_crew_file(other: &str) -> String {
+    format!(
+        r#"{{"supervisor": {{"default": "mixed", "profiles": {{
+    "mixed": {},
+    "lone": {},
+    "other": {other}
+}}}}}}"#,
+        profile_json(
+            r#"{"agent": "codex", "model": "gpt-x", "effort": "high"}, {"agent": "claude", "model": "opus", "effort": "xhigh"}"#,
+            "claude"
+        ),
+        profile_json("", "claude"),
+    )
+}
+
+#[cfg(unix)]
+fn into_review(main: &Path, id: &str) {
+    if show_value(main, id)["status"] == "open" {
+        ok(main, &["claim", id, "--by", "dev"]);
+    }
+    ok(main, &["review", id, "--summary", "round"]);
+}
+
+#[cfg(unix)]
+fn gone(pid: &str) -> bool {
+    let o = Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    stat.is_empty() || stat.starts_with('Z')
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_work_without_a_crew_file() {
+    let s = Supervised::new("swork-nofile", &["claude", "codex"]);
+    let id = add(&s.main, "Supervised work");
+    s.refused(&["work", &id], &[], "there is no crew file (");
+    let err = s.refused(
+        &["work", &id],
+        &[],
+        "crew cannot tell which agent runs this session.",
+    );
+    assert!(
+        err.contains(
+            "Next: the person runs blt-crew config to choose the agent and model of each role\n"
+        ),
+        "{err}"
+    );
+    s.refused(
+        &["work", &id, "--profile", "mixed"],
+        &CLAUDE_SESSION,
+        "--profile needs the crew file ",
+    );
+    let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+    assert!(
+        out.starts_with(&format!(
+            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; review rounds of this run: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-crew config\nExtra auditors: 1\nRunning sessions: none\n",
+            s.main.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("\n--- instructions ---\n\n# Role: supervisor\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("`blt-crew session start {id} dev`")),
+        "{out}"
+    );
+    let out = s.ok(&["session", "start", &id, "dev"], &[]);
+    assert!(
+        out.starts_with("Started: 01-dev (claude, default model, default effort), process group "),
+        "{out}"
+    );
+    assert!(
+        s.wait_for(&id, &[])
+            .contains("01-dev: ended, exit code 0\n")
+    );
+    let calls = s.calls();
+    assert_eq!(calls.len(), 1);
+    assert!(!calls[0].1.contains(&"--model".to_string()), "{calls:?}");
+    assert!(!calls[0].1.contains(&"--effort".to_string()), "{calls:?}");
+
+    let other = add(&s.main, "Codex work");
+    let out = s.ok(&["work", &other], &[("CODEX_THREAD_ID", "t1")]);
+    assert!(
+        out.contains(
+            "\nProfile: none: every role runs in codex with its default model and effort;"
+        ),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_work_checks_the_crew_file_and_chooses_a_profile() {
+    let s = Supervised::new("swork-file", &["claude", "codex"]);
+    let id = add(&s.main, "Profiles");
+    let file = s.crew_file();
+    s.write_crew_file(
+        r#"{"supervisor": {"default": "gone", "extra": 1, "profiles": {
+ "bad": {"supervisor": {}, "dev": {"agent": "gemini", "model": "", "x": 1},
+         "audit": {"lead": 3, "extra": {}}, "closer": {}, "foo": 1}}}, "other": 2}"#,
+    );
+    let err = s.refused(&["work", &id, "--profile", "nope"], &[], "is not valid:");
+    assert!(
+        err.contains(&format!(
+            "blt-crew: the crew file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\" or \"codex\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-crew config, or corrects the file by hand\n",
+            file.display()
+        )),
+        "{err}"
+    );
+    s.write_crew_file("{not json");
+    s.refused(
+        &["work", &id],
+        &[],
+        "is not valid:\n- the file is not valid JSON\n",
+    );
+    s.write_crew_file(&mixed_crew_file(&profile_json("", "gemini")));
+    s.refused(
+        &["work", &id, "--profile", "nope"],
+        &[],
+        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\" or \"codex\"\n- --profile: no profile named \"nope\"\n",
+    );
+    s.write_crew_file(&mixed_crew_file(&profile_json("", "nobody")));
+    s.refused(&["work", &id], &[], "unsupported agent \"nobody\"");
+
+    let s = Supervised::new("swork-file2", &["claude"]);
+    let id = add(&s.main, "Profiles");
+    s.write_crew_file(&mixed_crew_file(&profile_json(
+        r#"{"agent": "codex", "model": "m", "effort": "e"}"#,
+        "codex",
+    )));
+    let out = s.ok(&["work", &id, "--profile", "lone"], &[]);
+    assert!(
+        out.contains(&format!(
+            "\nProfile: lone ({})\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\nExtra auditors: 0\n",
+            s.crew_file().display()
+        )),
+        "a profile with \"extra\": [] and an uninstalled agent only in a profile that is not chosen: {out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    let err = s.refused(&["work", &id, "--profile", "other"], &[], "is not valid:");
+    assert!(
+        err.contains("\n- agent codex has no blt-crew skill (")
+            && err.contains("\n- agent codex is not on PATH\n"),
+        "{err}"
+    );
+    let err = s.refused(&["work", &id], &[], "is not valid:");
+    assert!(err.contains("\n- agent codex is not on PATH\n"), "{err}");
+    let fake = s.root.join("bin/codex");
+    fs::write(&fake, FAKE_AGENT).unwrap();
+    set_mode(&fake, 0o755);
+    s.install_skill("codex");
+    let out = s.ok(&["work", &id], &[]);
+    assert!(
+        out.contains("\nProfile: mixed (")
+            && out.contains("\n  lead       claude, opus, max\n  audit-2    codex, gpt-x, high\n  audit-3    claude, opus, xhigh\n  closer     claude, haiku, low\nExtra auditors: 2\n"),
+        "the default profile, with extra auditors from two agents: {out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_sessions_run_the_agents() {
+    let s = Supervised::new("ssession", &["claude", "codex"]);
+    s.write_crew_file(&mixed_crew_file(&profile_json("", "claude")));
+    let id = ok(&s.main, &["add", "Sessions"]).trim().to_string();
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    s.refused(
+        &["session", "start", &id, "designer"],
+        &[],
+        &format!("{id} has no running supervisor run.\nNext: the person runs blt-crew work {id}\n"),
+    );
+    s.ok(&["work", &id], &[]);
+
+    let started = std::time::Instant::now();
+    let out = s.ok(
+        &["session", "start", &id, "designer"],
+        &[("FAKE_ACT", "question")],
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(
+        out.starts_with("Started: 00-designer (claude, opus, high), process group "),
+        "{out}"
+    );
+    let question = format!("{docs}/questions/01-designer.md");
+    assert!(
+        out.contains(&format!("\nQuestion file: {question}\n")),
+        "{out}"
+    );
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("00-designer: question for the person in {question}\n")
+    );
+    s.refused(&["session", "answer", &id, "nope.md"], &[], "no session of");
+    let out = s.answer(&id, &question, "Use the first one.");
+    assert!(
+        out.starts_with("Resumed: 00-designer (claude, opus, high), process group "),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "00-designer: ended, exit code 0\n");
+    assert_eq!(
+        fs::read_to_string(s.main.join(&question)).unwrap(),
+        "## Question\n\nWhich one?\n\n## Answer\n\nUse the first one.\n"
+    );
+    let calls = s.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let supervised = |args: &[String], flag: &str| {
+        let at = args.iter().position(|a| a == flag).unwrap();
+        args[at + 1].clone()
+    };
+    let (agent, start) = &calls[0];
+    assert_eq!(agent, "claude");
+    let sid = supervised(start, "--session-id");
+    assert_eq!(sid.len(), 36, "{sid}");
+    let tmp = start[start.len() - 5].clone();
+    let text = supervised(start, "--append-system-prompt");
+    assert!(text.starts_with("# Supervised session\n"), "{text}");
+    assert!(text.contains(&format!("`{question}`")), "{text}");
+    let root = s.main.display().to_string();
+    let expected: Vec<String> = [
+        "-p",
+        "--session-id",
+        &sid,
+        "--model",
+        "opus",
+        "--effort",
+        "high",
+        "--permission-mode",
+        "auto",
+        "--add-dir",
+        &root,
+        "--add-dir",
+        &tmp,
+        "--append-system-prompt",
+        &text,
+        "--",
+        &format!("/blt-crew designer {id}"),
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    assert_eq!(start, &expected);
+    let resume_prompt = format!(
+        "The person answered your question. Read the answer at the end of {question}, then go on with your role."
+    );
+    let expected: Vec<String> = [
+        "-p",
+        "-r",
+        &sid,
+        "--model",
+        "opus",
+        "--effort",
+        "high",
+        "--permission-mode",
+        "auto",
+        "--add-dir",
+        &root,
+        "--add-dir",
+        &tmp,
+        "--append-system-prompt",
+        &text,
+        "--",
+        &resume_prompt,
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    assert_eq!(calls[1], ("claude".to_string(), expected));
+    assert!(
+        !Path::new(&tmp).exists(),
+        "crew removes the session's temporary directory"
+    );
+
+    ok(&s.main, &["approve", &id]);
+    let out = s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "sleep")]);
+    assert!(
+        out.starts_with("Started: 01-dev (claude, sonnet, medium)"),
+        "{out}"
+    );
+    s.refused(
+        &["session", "start", &id, "dev"],
+        &[],
+        &format!("a session of dev in round 01 of {id} is already running.\nNext: wait for it with blt-crew session wait {id}\n"),
+    );
+    assert_eq!(
+        s.ok(&["session", "wait", &id, "--timeout", "1"], &[]),
+        format!("01-dev: running\nNext: blt-crew session wait {id} (the sessions still run)\n")
+    );
+    let pids = fs::read_to_string(s.root.join("pids")).unwrap();
+    let pids: Vec<&str> = pids.split_whitespace().collect();
+    assert_eq!(pids.len(), 2);
+    let out = s.ok(&["work", &id], &[]);
+    assert!(
+        out.contains(
+            "\nRunning sessions: 01-dev (attached: wait for them, do not start them again)\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        s.ok(&["session", "stop", &id], &[]),
+        format!(
+            "Stopped: 01-dev\nThe run of {id} is stopped; a new run starts with blt-crew work {id}\n"
+        )
+    );
+    for pid in &pids {
+        assert!(gone(pid), "process {pid} of the stopped session still runs");
+    }
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        "01-dev: ended, stopped by blt-crew session stop\n"
+    );
+    s.refused(
+        &["session", "start", &id, "dev"],
+        &[],
+        "has no running supervisor run.",
+    );
+
+    s.ok(&["work", &id], &[]);
+    s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "fail")]);
+    let out = s.wait_for(&id, &[]);
+    assert!(
+        out.starts_with("01-dev: ended, exit code 1\n  log: ")
+            && out.ends_with("    There's an issue with the selected model\n"),
+        "{out}"
+    );
+    s.refused(
+        &["session", "start", &id, "dev"],
+        &[],
+        &format!(
+            "a session of dev in round 01 of {id} already exists; blt-crew does not start it again.\n"
+        ),
+    );
+    into_review(&s.main, &id);
+    let before = s.calls().len();
+    s.refused(
+        &["session", "start", &id, "audit", "--extra", "4"],
+        &[],
+        "the run of",
+    );
+    let out = s.ok(
+        &["session", "start", &id, "audit", "--extra", "3"],
+        &[("FAKE_ACT", "question")],
+    );
+    assert!(
+        out.starts_with("Started: 01-audit-3 (claude, opus, xhigh)"),
+        "{out}"
+    );
+    assert!(
+        s.main
+            .join(format!("{docs}/review/round-01/audit-3.md"))
+            .exists()
+    );
+    assert!(
+        !s.main
+            .join(format!("{docs}/review/round-01/audit-2.md"))
+            .exists()
+    );
+    s.wait_for(&id, &[]);
+    s.refused(
+        &["session", "start", &id, "audit", "--extra", "3"],
+        &[],
+        &format!("{docs}/review/round-01/audit-3.md already exists"),
+    );
+    let out = s.ok(
+        &["session", "start", &id, "audit", "--extra", "2"],
+        &[("FAKE_ACT", "question")],
+    );
+    assert!(
+        out.starts_with("Started: 01-audit-2 (codex, gpt-x, high)"),
+        "{out}"
+    );
+    let codex_question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert!(
+        s.wait_for(&id, &[])
+            .contains("01-audit-2: question for the person in ")
+    );
+    s.answer(&id, &codex_question, "Yes.");
+    s.wait_for(&id, &[]);
+    let calls = s.calls();
+    let codex: Vec<&(String, Vec<String>)> = calls[before..]
+        .iter()
+        .filter(|(a, _)| a == "codex")
+        .collect();
+    assert_eq!(codex.len(), 2, "{calls:?}");
+    let start = &codex[0].1;
+    let prompt = start.last().unwrap();
+    assert!(
+        prompt.starts_with(&format!(
+            "$blt-crew audit {id} --extra 2\n\n# Supervised session\n"
+        )),
+        "{prompt}"
+    );
+    let tmp = start[start.len() - 2].clone();
+    let expected: Vec<String> = [
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "-m",
+        "gpt-x",
+        "-c",
+        "model_reasoning_effort=high",
+        "--approve-for-me",
+        "--add-dir",
+        &root,
+        "--add-dir",
+        &tmp,
+        prompt,
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    assert_eq!(start, &expected);
+    let resume = &codex[1].1;
+    let roots = format!("sandbox_workspace_write.writable_roots=[\"{root}\",\"{tmp}\"]");
+    let thread = resume[resume.len() - 2].clone();
+    assert!(thread.starts_with("thread-"), "{resume:?}");
+    let expected: Vec<String> = [
+        "exec",
+        "resume",
+        "--json",
+        "--skip-git-repo-check",
+        "-m",
+        "gpt-x",
+        "-c",
+        "model_reasoning_effort=high",
+        "-c",
+        "sandbox_mode=\"workspace-write\"",
+        "-c",
+        "approval_policy=\"on-request\"",
+        "-c",
+        "approvals_reviewer=\"auto_review\"",
+        "-c",
+        &roots,
+        &thread,
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    assert_eq!(resume[..resume.len() - 1], expected[..]);
+    assert!(
+        resume.last().unwrap().starts_with(&format!(
+            "The person answered your question. Read the answer at the end of {codex_question}, then go on with your role.\n\n# Supervised session\n"
+        )),
+        "{resume:?}"
+    );
+    let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
+    let lines: Vec<Value> = sessions
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let audit2 = lines.iter().find(|l| l["role"] == "audit-2").unwrap();
+    assert_eq!(audit2["agent"], "codex");
+    assert_eq!(audit2["session"], Value::String(thread.clone()));
+    assert_eq!(audit2["exit"], "0");
+    assert_eq!(
+        lines.iter().filter(|l| l["role"] == "audit-2").count(),
+        1,
+        "one line for each session: {sessions}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_work_keeps_its_run_and_round_limit() {
+    let s = Supervised::new("srounds", &["claude"]);
+    let id = add(&s.main, "Rounds");
+    s.ok(&["work", &id, "--rounds", "1"], &CLAUDE_SESSION);
+    s.ok(&["session", "start", &id, "dev"], &[]);
+    s.wait_for(&id, &[]);
+    into_review(&s.main, &id);
+    s.ok(&["session", "start", &id, "audit"], &[]);
+    s.wait_for(&id, &[]);
+    ok(&s.main, &["rework", &id, "--reason", "again"]);
+    let out = s.ok(&["work", &id, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; review rounds of this run: 1 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "after a supervisor crash, work attaches to the same run and its counter: {out}"
+    );
+    s.refused(
+        &["session", "start", &id, "dev"],
+        &[],
+        &format!("the run of {id} reached its limit of 1 review rounds; the run is stopped.\nNext: show blt-crew status {id} to the person and ask what to do; a new run starts with blt-crew work {id}\n"),
+    );
+    let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   new; review rounds of this run: 0 of 3\n"),
+        "{out}"
+    );
+    s.ok(&["session", "start", &id, "dev"], &[]);
+    s.wait_for(&id, &[]);
+
+    for argv in [
+        vec!["work"],
+        vec!["work", &id, "--rounds", "0"],
+        vec!["work", &id, "--rounds"],
+        vec!["work", &id, "--bogus", "x"],
+    ] {
+        s.refused(
+            &argv,
+            &CLAUDE_SESSION,
+            "usage: blt-crew work ID [--profile NAME] [--rounds N]",
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_status_names_the_agent_of_each_document() {
+    let s = Supervised::new("sstatus", &["claude", "codex"]);
+    s.write_crew_file(&mixed_crew_file(&profile_json("", "claude")));
+    let id = add(&s.main, "Status");
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "supervisor",
+            "preparation: the issue was already open",
+        ],
+    );
+    s.ok(&["work", &id], &[]);
+    s.ok(&["session", "start", &id, "dev"], &[]);
+    s.wait_for(&id, &[]);
+    let out = s.ok(&["dev", &id], &[]);
+    assert!(
+        out.contains("\nDesigner: not reviewed, not asked (supervisor ")
+            && out.contains(": preparation: the issue was already open)\nArchitect: not reviewed, not asked (supervisor "),
+        "{out}"
+    );
+    assert!(
+        out.contains("do not ask the person about it,\n  in any round."),
+        "{out}"
+    );
+    into_review(&s.main, &id);
+    s.ok(&["session", "start", &id, "audit", "--extra", "2"], &[]);
+    s.wait_for(&id, &[]);
+    s.ok(&["audit", &id, "--extra"], &[]);
+    let status = s.ok(&["status", &id], &[]);
+    assert!(status.contains("\nPreparation: supervisor "), "{status}");
+    assert!(
+        status.contains("\n  handoff: present [claude, sonnet, medium]\n  report 2: in progress [codex, gpt-x, high]\n  report 3: in progress [by hand]\n  decision: none\n"),
+        "{status}"
+    );
+
+    let plain = ok(&s.main, &["add", "Prepared"]).trim().to_string();
+    ok(
+        &s.main,
+        &[
+            "note",
+            &plain,
+            "--by",
+            "supervisor",
+            "preparation: designer not needed, architect needed: large",
+        ],
+    );
+    ok(&s.main, &["approve", &plain]);
+    let out = s.ok(&["dev", &plain], &[]);
+    assert!(
+        out.contains("\nDesigner: not needed (supervisor ")
+            && out.contains("\nArchitect: needed, not reviewed (supervisor "),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_config_shows_the_crew_file_and_probes_agents() {
+    let s = Supervised::new("sconfig", &["claude", "codex"]);
+    let file = s.crew_file();
+    let out = s.ok(&["config"], &[]);
+    assert!(
+        out.contains(&format!(
+            "\nCrew file: none at {0}\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its crew section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            file.display()
+        )),
+        "{out}"
+    );
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for text in [
+        "Write a file only after the person says yes to that file. Without a yes, change nothing, and never write over an existing file.",
+        "Do not make up model names",
+        "`blt-crew session probe AGENT MODEL EFFORT`",
+    ] {
+        assert!(prose.contains(text), "{text}: {out}");
+    }
+    s.write_crew_file(&mixed_crew_file(&profile_json("", "claude")));
+    let before = fs::read_to_string(&file).unwrap();
+    let out = s.ok(&["config"], &[]);
+    assert!(
+        out.contains(&format!(
+            "\nCrew file: {}, profiles: mixed, lone, other; default: mixed\n",
+            file.display()
+        )),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        before,
+        "the role writes nothing itself"
+    );
+    s.write_crew_file("[]");
+    assert!(s.ok(&["config"], &[]).contains(&format!(
+        "\nCrew file: {} is not valid:\n  - the file is not a JSON object\n",
+        file.display()
+    )));
+
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "claude", "opus", "high"],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe claude, opus, high: ok\n"
+    );
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "codex", "gpt-x", "high"],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe codex, gpt-x, high: ok\n"
+    );
+    let o = s.run(
+        &["session", "probe", "claude", "no-such-model", "high"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "probe claude, no-such-model, high: failed (exit code 1), the end of its output:\n  There's an issue with the selected model\n"
+    );
+    let o = s.run(
+        &["session", "probe", "claude", "opus", "high"],
+        &[("FAKE_ACT", "done")],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "a reply without the probe text fails"
+    );
+    let probe = s
+        .calls()
+        .into_iter()
+        .find(|(a, _)| a == "claude")
+        .unwrap()
+        .1;
+    assert_eq!(
+        probe[..7],
+        [
+            "-p",
+            "--session-id",
+            &probe[2],
+            "--model",
+            "opus",
+            "--effort",
+            "high"
+        ]
+        .map(String::from)
+    );
+    assert_eq!(
+        probe[7..10],
+        ["--permission-mode", "auto", "--add-dir"].map(String::from)
+    );
+    assert!(
+        probe[11] == "--" && probe[12].contains("printf '%s-%s' blt-crew probe-ok"),
+        "{probe:?}"
+    );
+    s.refused(
+        &["session", "probe", "gemini", "m", "e"],
+        &[],
+        "unsupported agent \"gemini\"",
     );
 }
 
@@ -10453,20 +11346,52 @@ fn crew_closer_refuses_a_registry_outside_the_repository() {
 fn crew_shows_people_only_the_usage_forms() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let usage = String::from_utf8(Command::new(crew_script()).output().unwrap().stdout).unwrap();
-    let forms: Vec<String> = usage
+    let (people, internal) = usage
+        .split_once("\nInternal forms, for the supervisor and the configurator, not for people:\n")
+        .unwrap();
+    let forms: Vec<String> = people
         .lines()
         .filter_map(|line| line.strip_prefix("  blt-crew "))
         .map(|line| line.split("  ").next().unwrap().trim().to_string())
         .collect();
     assert!(forms.len() > 1, "{usage}");
+    let internal_forms: Vec<String> = internal
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.strip_prefix("    blt-crew ").unwrap().to_string())
+        .collect();
+    assert_eq!(
+        internal_forms,
+        [
+            "session start ID ROLE [--extra N]",
+            "session wait ID [--timeout SECONDS]",
+            "session answer ID QUESTION-FILE",
+            "session stop ID",
+            "session probe AGENT MODEL EFFORT",
+        ]
+    );
     let spellings: Vec<String> = forms
         .iter()
-        .flat_map(
-            |form| match form.strip_suffix(']').and_then(|f| f.rsplit_once(" [")) {
-                Some((short, optional)) => vec![short.to_string(), format!("{short} {optional}")],
-                None => vec![form.clone()],
-            },
-        )
+        .chain(&internal_forms)
+        .flat_map(|form| {
+            let mut words = form.as_str();
+            let mut optional = Vec::new();
+            while let Some((short, last)) =
+                words.strip_suffix(']').and_then(|f| f.rsplit_once(" ["))
+            {
+                optional.insert(0, last);
+                words = short;
+            }
+            std::iter::once(form.clone()).chain((0..1usize << optional.len()).map(move |mask| {
+                let mut spelling = words.to_string();
+                for (i, part) in optional.iter().enumerate() {
+                    if mask & (1 << i) != 0 {
+                        spelling = format!("{spelling} {part}");
+                    }
+                }
+                spelling
+            }))
+        })
         .collect();
     let skill = fs::read_to_string(root.join("crew/SKILL.md")).unwrap();
     assert!(
@@ -10475,7 +11400,7 @@ fn crew_shows_people_only_the_usage_forms() {
             .collect::<Vec<_>>()
             .join(" ")
             .contains(
-                "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `config`) yourself."
+                "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `config`, `work`) yourself."
             ),
         "an agent never starts the closer or the configurator on its own choice: {skill}"
     );

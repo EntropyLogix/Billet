@@ -11,6 +11,8 @@ before coding.
   person to send it to the architect with `{{BLT}} revise`. If a visible
   change has no reviewed designer, ask about the designer too. Continue only
   after the person says yes.
+- If `Designer:` or `Architect:` names a supervisor decision, that question
+  is answered. Do not ask the person about it, in any round.
 - If the person decides a contract change in this session, show the exact
   replacement text for every changed point. Run `{{BLT}} update {{ID}} --body -`
   only after the person says yes. Change only those points. Then run

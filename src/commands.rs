@@ -1191,7 +1191,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "recall",
         group: HelpGroup::Memory,
         syntax: "recall [TOPIC]",
-        description: "read project facts",
+        description: "read one project fact, or all of them",
         args: ARGS_RECALL,
         handler: handle_recall,
         decision: false,
@@ -1408,6 +1408,7 @@ fn command_details(name: &str) -> Option<&'static str> {
             "Use --proposed for an idea that is not clear yet, and for work\nthat you found yourself. Put a `blt note` on the issue where you found it.",
         ),
         "completion" => Some("SHELL is bash, zsh, fish, or powershell."),
+        "recall" => Some("Without TOPIC, prints every project fact in memory.md order."),
         _ => None,
     }
 }
@@ -3145,15 +3146,42 @@ fn cmd_recall(args: &[String], cwd: &Path, json: bool) -> R<String> {
     let json = json || flag(&p, "json");
     with_registry(cwd, |billet| {
         let mem = load_memory_for_read(billet)?;
+        let fact_json = |t: &str, v: &str| {
+            format!(
+                "{{\"topic\":{},\"value\":{}}}",
+                issue::esc(t),
+                issue::esc(v)
+            )
+        };
         match p.pos.first() {
             None => {
-                let mut names: Vec<String> = mem.entries.iter().map(|(t, _)| t.clone()).collect();
-                names.sort();
                 if json {
-                    let items: Vec<String> = names.iter().map(|n| issue::esc(n)).collect();
+                    let items: Vec<String> =
+                        mem.entries.iter().map(|(t, v)| fact_json(t, v)).collect();
                     Ok(format!("[{}]\n", items.join(",")))
+                } else if mem.entries.is_empty() {
+                    Ok("No project facts.\n".to_string())
                 } else {
-                    Ok(names.iter().map(|n| format!("{n}\n")).collect())
+                    let mut out = String::new();
+                    for (index, (topic, value)) in mem.entries.iter().enumerate() {
+                        if index > 0 {
+                            out.push('\n');
+                        }
+                        out.push_str(topic);
+                        out.push('\n');
+                        if !value.is_empty() {
+                            for line in value.split('\n') {
+                                if line.is_empty() {
+                                    out.push('\n');
+                                } else {
+                                    out.push_str("  ");
+                                    out.push_str(line);
+                                    out.push('\n');
+                                }
+                            }
+                        }
+                    }
+                    Ok(out)
                 }
             }
             Some(topic) => {
@@ -3161,11 +3189,7 @@ fn cmd_recall(args: &[String], cwd: &Path, json: bool) -> R<String> {
                     return Err(fail(format!("unknown topic {topic}")));
                 };
                 if json {
-                    Ok(format!(
-                        "{{\"topic\":{},\"value\":{}}}\n",
-                        issue::esc(topic),
-                        issue::esc(v)
-                    ))
+                    Ok(format!("{}\n", fact_json(topic, v)))
                 } else {
                     Ok(format!("{v}\n"))
                 }

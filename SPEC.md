@@ -339,7 +339,10 @@ contract and acceptance checks for v1.
 - `.blt/memory.md` is a human-readable store of current facts, not a cache
   or append-only log. `remember TOPIC TEXT` updates one named fact, `forget
   TOPIC` removes one fact (an unknown topic is an error and changes nothing),
-  `recall TOPIC` reads one fact, and `recall` with no topic lists only the names.
+  `recall TOPIC` reads one fact; `recall` with no topic prints every fact
+  (each topic on its own line followed by its text indented by two spaces,
+  separated by a blank line, in `memory.md` order), or `No project facts.`
+  when memory is empty.
   No automatic key generation or `--key` is needed. `start` includes the full
   memory after the workflow. If memory cannot be read, `start` keeps working
   and warns that `blt check` shows why. `check` warns when `memory.md` is
@@ -545,8 +548,9 @@ contract and acceptance checks for v1.
   `history`, `notes`, and `closing_summary` as separate Markdown values
   (`closing_summary` is `null` when absent), plus `blocks` and `readiness`
   (see Issue Workflow) and `docs_dir` and `docs` (see Issue Documents).
-  `start` returns `{workflow}`; `recall` returns an array of topic names or
-  `{topic,value}` for one topic. Successful output goes to stdout; errors
+  `start` returns `{workflow}`; `recall` returns an array of `{topic,value}`
+  objects in `memory.md` order (`[]` when empty), or `{topic,value}` for one
+  topic. Successful output goes to stdout; errors
   go to stderr with a nonzero exit code and no partial JSON.
 - **Read-only access.** Read commands (`start`, `ready`, `show`, `list`,
   `recall`, `check`) work in a checkout without write access to
@@ -657,7 +661,7 @@ contract and acceptance checks for v1.
   and recovery after interruption. Verify that neither content nor history
   is lost and that dependencies still control readiness.
 - Check one-line note bounds, both `--body` input modes, compact JSON, and
-  selective memory loading. Verify that read commands never dump unrelated
+  project memory (`remember`, `forget`, `recall`). Verify that read commands never dump unrelated
   bodies into agent context.
 - Walk the full lifecycle: `add --proposed` creates `proposed`, which
   neither `ready` nor `claim` (also with `--force`) accepts; `approve` makes

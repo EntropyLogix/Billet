@@ -1615,18 +1615,74 @@ fn show_documents_directory_and_files() {
 fn memory_roundtrip() {
     let d = dir("memory");
     ok(&d, &["init"]);
+    assert_eq!(ok(&d, &["recall"]), "No project facts.\n");
+    assert_eq!(ok(&d, &["recall", "--json"]), "[]\n");
     ok(&d, &["remember", "alpha", "first"]);
     ok(&d, &["remember", "beta", "line1\nline2"]);
     ok(&d, &["remember", "alpha", "second"]);
     assert_eq!(ok(&d, &["recall", "alpha"]), "second\n");
     assert_eq!(ok(&d, &["recall", "beta"]), "line1\nline2\n");
-    assert_eq!(ok(&d, &["recall"]), "alpha\nbeta\n");
-    let j = ok(&d, &["recall", "--json"]);
-    assert!(j.contains("\"alpha\"") && j.contains("\"beta\""));
+    assert_eq!(
+        ok(&d, &["recall"]),
+        "alpha\n  second\n\nbeta\n  line1\n  line2\n"
+    );
+    assert_eq!(
+        ok(&d, &["recall", "--json"]),
+        "[{\"topic\":\"alpha\",\"value\":\"second\"},{\"topic\":\"beta\",\"value\":\"line1\\nline2\"}]\n"
+    );
     let j = ok(&d, &["recall", "alpha", "--json"]);
     assert_eq!(j, "{\"topic\":\"alpha\",\"value\":\"second\"}\n");
     bad(&d, &["recall", "nope"]);
     bad(&d, &["remember", "bad topic!", "v"]);
+}
+
+#[test]
+fn recall_without_topic_shows_all_facts_in_memory_order_and_matches_mcp() {
+    let d = dir("recall-all");
+    ok(&d, &["init", "--no-hooks"]);
+    assert_eq!(ok(&d, &["recall"]), "No project facts.\n");
+    assert_eq!(ok(&d, &["recall", "--json"]), "[]\n");
+    let empty_mcp = mcp_run(&d, &[mcp_call(1, "recall", json!({}))]);
+    assert_eq!(empty_mcp[0]["result"]["isError"], false);
+    assert_eq!(mcp_text(&empty_mcp[0]), "[]\n");
+
+    for (topic, text) in [
+        ("zeta", "last alphabetically"),
+        ("alpha", "line1\n\nline3"),
+        ("mid", ""),
+    ] {
+        ok(&d, &["remember", topic, text]);
+    }
+    assert_eq!(
+        ok(&d, &["recall"]),
+        "zeta\n  last alphabetically\n\nalpha\n  line1\n\n  line3\n\nmid\n"
+    );
+    let expected_json = "[{\"topic\":\"zeta\",\"value\":\"last alphabetically\"},{\"topic\":\"alpha\",\"value\":\"line1\\n\\nline3\"},{\"topic\":\"mid\",\"value\":\"\"}]\n";
+    let cli_json = ok(&d, &["recall", "--json"]);
+    assert_eq!(cli_json, expected_json);
+
+    let full_mcp = mcp_run(
+        &d,
+        &[
+            mcp_call(2, "recall", json!({})),
+            mcp_call(3, "recall", json!({"topic": "zeta"})),
+        ],
+    );
+    assert_eq!(full_mcp[0]["result"]["isError"], false);
+    assert_eq!(mcp_text(&full_mcp[0]), cli_json);
+    assert_eq!(ok(&d, &["recall", "zeta"]), "last alphabetically\n");
+    assert_eq!(
+        ok(&d, &["recall", "zeta", "--json"]),
+        "{\"topic\":\"zeta\",\"value\":\"last alphabetically\"}\n"
+    );
+    assert_eq!(full_mcp[1]["result"]["isError"], false);
+    assert_eq!(
+        mcp_text(&full_mcp[1]),
+        "{\"topic\":\"zeta\",\"value\":\"last alphabetically\"}\n"
+    );
+
+    let help = ok(&d, &["help", "recall"]);
+    assert!(help.contains("Without TOPIC, prints every project fact in memory.md order."));
 }
 
 #[test]
@@ -1637,7 +1693,7 @@ fn forget_removes_one_topic_and_keeps_the_rest() {
     ok(&d, &["remember", "beta", "line1\nline2"]);
     ok(&d, &["remember", "gamma", "third"]);
     assert_eq!(ok(&d, &["forget", "beta"]), "forgot beta\n");
-    assert_eq!(ok(&d, &["recall"]), "alpha\ngamma\n");
+    assert_eq!(ok(&d, &["recall"]), "alpha\n  first\n\ngamma\n  third\n");
     assert_eq!(ok(&d, &["recall", "alpha"]), "first\n");
     assert_eq!(ok(&d, &["recall", "gamma"]), "third\n");
     bad(&d, &["recall", "beta"]);
@@ -1651,6 +1707,8 @@ fn forget_removes_one_topic_and_keeps_the_rest() {
         fs::read_to_string(d.join(".blt/memory.md")).unwrap(),
         "# Project Memory\n"
     );
+    assert_eq!(ok(&d, &["recall"]), "No project facts.\n");
+    assert_eq!(ok(&d, &["recall", "--json"]), "[]\n");
 }
 
 #[test]
@@ -1661,7 +1719,7 @@ fn forget_keeps_the_order_of_the_topics_after_the_removed_one() {
         ok(&d, &["remember", topic, text]);
     }
     ok(&d, &["forget", "a"]);
-    assert_eq!(ok(&d, &["recall"]), "b\nc\nd\n");
+    assert_eq!(ok(&d, &["recall"]), "b\n  2\n\nc\n  3\n\nd\n  4\n");
     assert_eq!(
         fs::read_to_string(d.join(".blt/memory.md")).unwrap(),
         "# Project Memory\n\n## b\n> 2\n\n## c\n> 3\n\n## d\n> 4\n"

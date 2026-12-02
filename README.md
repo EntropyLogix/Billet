@@ -73,7 +73,8 @@ human decisions unless a person explicitly instructs an agent for that issue.
 
 Billet also keeps project memory: `blt remember TOPIC TEXT` records a durable
 project fact, `blt forget TOPIC` removes one, and `blt recall [TOPIC]` reads
-one fact or, without a topic, lists the topic names. `blt start` includes the
+one fact or, without a topic, prints all facts in `memory.md` order (or
+`No project facts.` when memory is empty). `blt start` includes the
 full memory after the workflow. If memory cannot be read, `start` keeps working
 and tells you to run `blt check`. `blt check` warns when `memory.md` is
 larger than 2048 bytes.

@@ -24,16 +24,47 @@ macro_rules! text {
 
 pub(crate) const WORKFLOW: &str = text!("Billet workflow");
 pub(crate) const MCP_INSTRUCTIONS: &str = "Use these MCP tools instead of `blt` in a shell. Each tool does the same as the `blt` command with its name. A person's refusal is final. Do not retry it in a shell.";
-const LINE: &str = "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.";
+const LINE: &str = "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): if the `blt` workflow is not already in your context, run `blt start` and follow its rules; if `blt` is missing, ask a person to install it.";
+const OLD_LINE: &str = "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.";
+
+fn bare(line: &str) -> &str {
+    line.strip_suffix('\n')
+        .unwrap_or(line)
+        .trim_end_matches('\r')
+}
+
+fn has(text: &str, wanted: &str) -> bool {
+    text.split_inclusive('\n').any(|line| bare(line) == wanted)
+}
 
 fn present(text: &str) -> bool {
-    text.lines()
-        .any(|line| line.strip_suffix('\r').unwrap_or(line) == LINE)
+    has(text, LINE) || has(text, OLD_LINE)
 }
 
 pub(crate) fn update(text: &str) -> Option<String> {
-    if present(text) {
-        return None;
+    if has(text, LINE) {
+        if !has(text, OLD_LINE) {
+            return None;
+        }
+        return Some(
+            text.split_inclusive('\n')
+                .filter(|line| bare(line) != OLD_LINE)
+                .collect(),
+        );
+    }
+    if has(text, OLD_LINE) {
+        return Some(
+            text.split_inclusive('\n')
+                .map(|line| {
+                    let body = bare(line);
+                    if body == OLD_LINE {
+                        format!("{LINE}{}", &line[body.len()..])
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect(),
+        );
     }
     let newline = if text.as_bytes().windows(2).any(|b| b == b"\r\n") {
         "\r\n"

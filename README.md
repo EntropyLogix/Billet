@@ -515,14 +515,18 @@ it in an already-initialized checkout is the opt-in path:
 - `AGENTS.md` gains one fixed line that points agents at `blt start`:
 
   ```text
-  This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.
+  This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): if the `blt` workflow is not already in your context, run `blt start` and follow its rules; if `blt` is missing, ask a person to install it.
   ```
 
-  The line never changes between versions, so there are no markers to
-  maintain. `init` appends it when missing and leaves every other byte
-  alone; `blt check` reports a file without it. For clients with a
-  SessionStart hook, the workflow rules themselves come from `blt start` through
-  the hook below, so they are not repeated in `AGENTS.md`.
+  The line is the same with and without hooks, so there are no markers to
+  maintain. A client with the SessionStart hook below already has the
+  workflow in its context and does not run `blt start` a second time; a
+  client without it runs `blt start` itself. `init` appends the line when
+  missing and leaves every other byte alone; `blt check` reports a file
+  without it. The older line, which says ``run `blt start` before you begin``,
+  still passes `blt check`. `init` replaces it with the current line in
+  place; when the file also has the current line, `init` removes each older
+  line with its line ending and changes no other bytes.
 - `.claude/settings.json` and `.codex/hooks.json` each gain one SessionStart
   hook group running `blt start --hook-json` (no matcher: it fires for every
   session source, including after `/clear` and compaction). Codex 0.133 added the compact
@@ -559,9 +563,10 @@ Register the MCP server with `agy mcp add blt blt mcp`; the command stores the
 personal server in `~/.gemini/config/mcp_config.json`, and a project can keep
 its own server configuration in `.agents/mcp_config.json`.
 
-The hook payload is the static `blt start` workflow text wrapped as
+The hook payload is the same text as `blt start`: the workflow and the
+project memory from `.blt/memory.md`, wrapped as
 `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":…}}`.
-It reads no issue or memory contents and takes no lock. In a plain checkout
+It reads no issue contents and takes no lock. In a plain checkout
 or with `BLT_DIR` it runs no other executables; in a linked worktree it runs
 Git to find the main checkout's registry. With `BLT_DIR` or in a linked
 worktree it appends the `Registry:` line naming the registry.

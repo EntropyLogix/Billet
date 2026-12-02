@@ -2518,7 +2518,8 @@ fn list_markdown_writes_a_snapshot_outside_the_registry() {
     assert_eq!(tree_bytes(&d.join(".blt")), registry);
 }
 
-const AGENTS_LINE: &str = "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.";
+const AGENTS_LINE: &str = "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): if the `blt` workflow is not already in your context, run `blt start` and follow its rules; if `blt` is missing, ask a person to install it.";
+const OLD_AGENTS_LINE: &str = "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.";
 
 #[test]
 fn agent_instruction_line_states_preserve_outside_bytes() {
@@ -2533,6 +2534,7 @@ fn agent_instruction_line_states_preserve_outside_bytes() {
         let pre = format!("pre text{nl}{nl}");
         let post = format!("{nl}post text{nl}");
         let line = AGENTS_LINE;
+        let old = OLD_AGENTS_LINE;
         let near = [
             format!("  {line}"),
             line.trim_end_matches('.').to_string(),
@@ -2569,6 +2571,8 @@ fn agent_instruction_line_states_preserve_outside_bytes() {
             (format!("{pre}{}{post}", near[0]), format!("{nl}{line}{nl}")),
             (format!("{pre}{}{post}", near[1]), format!("{nl}{line}{nl}")),
             (format!("{}{nl}", near[2]), format!("{nl}{line}{nl}")),
+            (format!("{pre}{old} extra{post}"), format!("{nl}{line}{nl}")),
+            (format!("{line} extra{nl}"), format!("{nl}{line}{nl}")),
         ];
         for (i, (file, appended)) in missing.iter().enumerate() {
             let d = fixture(&format!("ag-miss{i}"), file);
@@ -2588,6 +2592,7 @@ fn agent_instruction_line_states_preserve_outside_bytes() {
             format!("{pre}{line}{post}"),
             format!("{pre}{line}"),
             format!("{pre}{line}{nl}{line}{nl}"),
+            format!("{pre}{line}{nl}{old} extra{post}"),
         ]
         .iter()
         .enumerate()
@@ -2596,6 +2601,106 @@ fn agent_instruction_line_states_preserve_outside_bytes() {
             assert!(check_unchanged(&d, 0).contains("clean"));
             init_writes(&d, file);
         }
+
+        for (i, (file, replaced)) in [
+            (format!("{old}{nl}"), format!("{line}{nl}")),
+            (format!("{pre}{old}{post}"), format!("{pre}{line}{post}")),
+            (format!("{pre}{old}"), format!("{pre}{line}")),
+            (
+                format!("{pre}{old}{nl}{old}{nl}"),
+                format!("{pre}{line}{nl}{line}{nl}"),
+            ),
+            (
+                format!("{pre}{old}{nl}{old} extra{post}"),
+                format!("{pre}{line}{nl}{old} extra{post}"),
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let d = fixture(&format!("ag-old{i}"), file);
+            assert!(check_unchanged(&d, 0).contains("clean"));
+            init_writes(&d, replaced);
+            assert!(check_unchanged(&d, 0).contains("clean"));
+        }
+
+        for (i, (file, removed)) in [
+            (
+                format!("{pre}{old}{nl}{line}{post}"),
+                format!("{pre}{line}{post}"),
+            ),
+            (
+                format!("{pre}{line}{nl}{old}{post}"),
+                format!("{pre}{line}{post}"),
+            ),
+            (
+                format!("{old}{nl}{pre}{line}{nl}{old}{post}"),
+                format!("{pre}{line}{post}"),
+            ),
+            (
+                format!("{pre}{old}{nl}{old}{nl}{line}{nl}"),
+                format!("{pre}{line}{nl}"),
+            ),
+            (format!("{pre}{line}{nl}{old}"), format!("{pre}{line}{nl}")),
+            (
+                format!("{pre}{line}{nl}{old}{nl}{old} extra{post}"),
+                format!("{pre}{line}{nl}{old} extra{post}"),
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let d = fixture(&format!("ag-both{i}"), file);
+            assert!(check_unchanged(&d, 0).contains("clean"));
+            init_writes(&d, removed);
+            assert!(check_unchanged(&d, 0).contains("clean"));
+            init_writes(&d, removed);
+        }
+    }
+
+    let old = OLD_AGENTS_LINE;
+    let line = AGENTS_LINE;
+    for (i, (file, expected)) in [
+        (format!("{old}\r\r\n"), format!("{line}\r\r\n")),
+        (
+            format!("pre\n{old}\r\r\npost\n"),
+            format!("pre\n{line}\r\r\npost\n"),
+        ),
+        (format!("{old}\r\r"), format!("{line}\r\r")),
+        (format!("{line}\n{old}\r\r\n"), format!("{line}\n")),
+        (format!("{old}\r\r\n{line}\r\n"), format!("{line}\r\n")),
+        (format!("{line}\n{old}\r\r"), format!("{line}\n")),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let d = dir(&format!("ag-cr{i}"));
+        ok(&d, &["init", "--no-hooks"]);
+        fs::write(d.join("AGENTS.md"), file).unwrap();
+        assert!(ok(&d, &["check"]).contains("clean"));
+        ok(&d, &["init", "--no-hooks"]);
+        assert_eq!(fs::read_to_string(d.join("AGENTS.md")).unwrap(), *expected);
+        assert!(ok(&d, &["check"]).contains("clean"));
+        ok(&d, &["init", "--no-hooks"]);
+        assert_eq!(fs::read_to_string(d.join("AGENTS.md")).unwrap(), *expected);
+    }
+}
+
+#[test]
+fn docs_state_agents_line_and_hook_memory() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    let flat = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(read("AGENTS.md").lines().any(|l| l == AGENTS_LINE));
+    let readme = read("README.md");
+    let spec = read("SPEC.md");
+    assert!(readme.contains(AGENTS_LINE) && spec.contains(AGENTS_LINE));
+    assert!(spec.contains(OLD_AGENTS_LINE));
+    let (readme, spec) = (flat(readme), flat(spec));
+    assert!(readme.contains("the workflow and the project memory from `.blt/memory.md`"));
+    assert!(spec.contains("the workflow and the project memory"));
+    for text in [&readme, &spec] {
+        assert!(!text.contains("memory contents"), "hook reads memory");
     }
 }
 

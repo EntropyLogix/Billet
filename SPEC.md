@@ -85,10 +85,10 @@ contract and acceptance checks for v1.
   `--no-hooks` skips the hook configuration only; it is not an uninstall
   and `AGENTS.md` is still updated. `blt` must be on `PATH` for the clients;
   users confirm the hook once via `/hooks` (Codex) or the client's own
-  project trust. The hook payload is the static `blt start` workflow text
-  only, including sessions resumed or compacted via SessionStart — never
-  issue or memory contents — and `blt` performs no Git hooks or other
-  runtime hook operations.
+  project trust. The hook payload is the same text as `blt start`, the
+  workflow and the project memory, including sessions resumed or compacted
+  via SessionStart — never issue contents — and `blt` performs no Git hooks
+  or other runtime hook operations.
 - `blt completion bash|zsh|fish|powershell` prints a completion script for
   that shell on stdout. The scripts complete command names, the options of
   each command, enumerated values (`--status`, `--sort`, the `dep` action,
@@ -344,19 +344,33 @@ contract and acceptance checks for v1.
 - `AGENTS.md` carries one fixed line, with no markers or heading:
 
   ```text
+  This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): if the `blt` workflow is not already in your context, run `blt start` and follow its rules; if `blt` is missing, ask a person to install it.
+  ```
+
+- The line is present when some line of the file equals it exactly
+  (trailing `\r` characters are ignored; `check` and `init` use this one
+  rule). `check` reports a missing `AGENTS.md` or a file without the line
+  (hint: `blt init`). `init` appends the line when it is missing, after one
+  blank line, in the file's newline style; it never changes other bytes,
+  and a file that already has the line and no older line stays
+  byte-for-byte.
+- The older line is also accepted:
+
+  ```text
   This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): run `blt start` before you begin and follow its rules; if `blt` is missing, ask a person to install it.
   ```
 
-- The line is present when some line of the file equals it exactly (a
-  trailing `\r` is ignored). `check` reports a missing `AGENTS.md` or a
-  file without the line (hint: `blt init`). `init` appends the line when it
-  is missing, after one blank line, in the file's newline style; it never
-  changes other bytes, and a file that already has the line stays
-  byte-for-byte.
-- The line never changes between versions, so it has no version, hash, or
-  update path. The workflow rules live only in `blt start`, which the
-  SessionStart hook and MCP `initialize` deliver; an agent without either
-  reads the line and runs `blt start` itself.
+  `check` reports no problem for it. When the current line is missing,
+  `init` replaces every older line with the current line and keeps its line
+  ending; it changes no other bytes. When the file has the current line and
+  an older line, `init` removes each older line together with its line
+  ending (its trailing `\r` characters and `\n`, if any); it changes no
+  other bytes. A file with only the current line stays byte-for-byte.
+- The line is the same with and without hooks and has no version, hash, or
+  markers. The workflow rules live only in `blt start`, which the
+  SessionStart hook and MCP `initialize` deliver. An agent that already has
+  the workflow in its context does not run `blt start` again; an agent
+  without either reads the line and runs `blt start` itself.
 - The `blt start` workflow text tells agents, in this order:
   - the project tracks work with `blt` and keeps no task lists in other
     Markdown or TODO files; the agent's built-in todo or plan tool holds

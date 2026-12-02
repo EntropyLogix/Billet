@@ -130,8 +130,10 @@ Role sessions:
   `roles/supervised.md` (for `claude` as `--append-system-prompt`). A role that needs the person
   writes its question in `.blt/docs/KEY/questions/NN-ROLE.md` and ends;
   the answer is added to the same file, and the same session goes on.
-- blt-loop writes one line for each session in `.blt/docs/KEY/sessions.jsonl`
-  (role, round, agent, model, effort, session id, times, exit code).
+- blt-loop adds a line to `.blt/docs/KEY/sessions.jsonl` each time a session
+  ends (role, round, agent, model, effort, session id, times, exit code).
+  A session that ends again after an answer has more than one line; its
+  last line is its current state.
   `blt-loop status ID` shows the agent, model and effort next to each
   document a session made, and `[by hand]` next to the others.
 - Machine state (process groups, logs, the run and its round count) is in

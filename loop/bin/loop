@@ -2594,13 +2594,6 @@ question_pending() {
 record_session() {
     dir=$1
     sessions="$ROOT/$DOCS/sessions.jsonl"
-    lock="$STATE/sessions.lock"
-    tries=0
-    until mkdir "$lock" 2>/dev/null; do
-        tries=$((tries + 1))
-        [ "$tries" -gt 100 ] && break
-        sleep 0.1 2>/dev/null || sleep 1
-    done
     line=$(jq -nc \
         --arg role "$(value "$dir/info" role)" \
         --arg round "$(value "$dir/info" round)" \
@@ -2616,12 +2609,7 @@ record_session() {
         '{role: $role, round: $round, auditor: $auditor, agent: $agent, model: $model, effort: $effort,
           session: $session, started: $started, ended: $ended, exit: $exit, question: $question}')
     mkdir -p "$(dirname "$sessions")"
-    touch "$sessions"
-    SESSION_ID=$(value "$dir/info" sid) jq -Rc 'fromjson? // empty | select(.session != env.SESSION_ID)' \
-        "$sessions" >"$sessions.loop-tmp"
-    printf '%s\n' "$line" >>"$sessions.loop-tmp"
-    mv "$sessions.loop-tmp" "$sessions"
-    rmdir "$lock" 2>/dev/null
+    printf '%s\n' "$line" >>"$sessions"
 }
 
 session_run() {

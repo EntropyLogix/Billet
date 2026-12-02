@@ -10405,6 +10405,9 @@ fi
 act=${FAKE_ACT:-done}
 [ "$resume" = yes ] && act=${FAKE_RESUME:-done}
 case $act in
+    gate)
+        while [ ! -f "$FAKE_DIR/go" ]; do sleep 0.05; done
+        ;;
     sleep)
         sleep 300 &
         printf '%s %s\n' "$$" "$!" >"$FAKE_DIR/pids"
@@ -11058,8 +11061,93 @@ fn loop_sessions_run_the_agents() {
     assert_eq!(audit2["exit"], "0");
     assert_eq!(
         lines.iter().filter(|l| l["role"] == "audit-2").count(),
-        1,
-        "one line for each session: {sessions}"
+        2,
+        "a session that ends again adds a line: {sessions}"
+    );
+    let last = lines.iter().rfind(|l| l["role"] == "audit-2").unwrap();
+    assert_eq!(last["exit"], "0");
+    assert_eq!(last["question"], codex_question.as_str());
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains("report 2: in progress [codex, gpt-x, high]\n"),
+        "{status}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sessions_that_end_together_both_stay_recorded() {
+    let s = Supervised::new("sparallel", &["claude"]);
+    let id = add(&s.main, "Parallel");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    s.ok(&["work", &id], &CLAUDE_SESSION);
+    let state = fs::read_dir(s.root.join("state/blt-loop"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join(&key))
+        .find(|p| p.is_dir())
+        .unwrap();
+    let lock = state.join("sessions.lock");
+    fs::create_dir(&lock).unwrap();
+    s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "gate")]);
+    s.ok(
+        &["session", "start", &id, "designer"],
+        &[("FAKE_ACT", "gate")],
+    );
+    fs::write(s.root.join("go"), "").unwrap();
+    let file = s.main.join(format!("{docs}/sessions.jsonl"));
+    for _ in 0..5 {
+        s.wait_for(&id, &[]);
+        if fs::read_to_string(&file).map_or(0, |t| t.lines().count()) >= 2 {
+            break;
+        }
+    }
+    assert!(lock.is_dir(), "no code touches a sessions lock");
+    let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
+    let roles: Vec<String> = sessions
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["role"].to_string())
+        .collect();
+    assert_eq!(roles.len(), 2, "{sessions}");
+    assert!(roles.contains(&"\"dev\"".to_string()), "{sessions}");
+    assert!(roles.contains(&"\"designer\"".to_string()), "{sessions}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_status_shows_the_last_line_of_a_session() {
+    let d = dir("looplastline");
+    git_repo(&d, &["init", "-q"]);
+    fs::write(d.join("code.txt"), "a\n").unwrap();
+    git_repo(&d, &["add", "code.txt"]);
+    git_repo(&d, &["commit", "-qm", "init"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "Last line");
+    let key = key_of(&d, &id);
+    loop_ok(&d, &["dev", &id]);
+    into_review(&d, &id);
+    let line = |agent: &str, model: &str, effort: &str, exit: &str| {
+        serde_json::json!({
+            "role": "dev", "round": "01", "auditor": "", "agent": agent,
+            "model": model, "effort": effort, "session": "s-1",
+            "started": "2026-01-01T00:00:00Z", "ended": "2026-01-01T00:01:00Z",
+            "exit": exit, "question": ""
+        })
+        .to_string()
+    };
+    fs::write(
+        d.join(format!(".blt/docs/{key}/sessions.jsonl")),
+        format!(
+            "{}\n{}\n",
+            line("claude", "opus", "high", "question"),
+            line("codex", "gpt-x", "low", "0")
+        ),
+    )
+    .unwrap();
+    let status = loop_ok(&d, &["status", &id]);
+    assert!(
+        status.contains("  handoff: present [codex, gpt-x, low]\n"),
+        "{status}"
     );
 }
 

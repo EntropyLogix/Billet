@@ -577,6 +577,12 @@ Antigravity (`agy`), start a role with `/blt-crew dev ID`.
 [Worktrees](crew/README.md#worktrees) section how crew works with linked git
 worktrees.
 
+Archiving closed issue documents is an optional local step after close, not
+part of a release: `blt-crew archive ID...` writes `summary.md` and removes
+the other documents from the working tree without a commit,
+`blt-crew audit ID...` optionally checks uncommitted summaries, and `blt-crew close ID...` commits
+them (or a person commits by hand). See [`crew/README.md`](crew/README.md#the-loop).
+
 ### Issue file format
 
 Each issue is `<id>.md` under `.blt/open` or `.blt/closed`: a

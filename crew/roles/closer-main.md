@@ -23,5 +23,4 @@ list of 3.
    files; other changes in the registry stay as they are.
 
 Then tell the person the commits (hash and subject), that {{ID}} is closed,
-and that nothing was pushed. `{{CREW}} status {{ID}}` gives no `Next:`
-line for a closed issue: the loop for {{ID}} is done.
+and that nothing was pushed.

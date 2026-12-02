@@ -32,5 +32,3 @@ Never use `--force` or `-D`.
 
 Then tell the person the commits (hash and subject), that {{ID}} is closed,
 that the worktree and the branch are removed, and that nothing was pushed.
-`{{CREW}} status {{ID}}` gives no `Next:` line for a closed issue: the loop
-for {{ID}} is done.

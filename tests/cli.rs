@@ -7345,9 +7345,8 @@ fn crew_review_loop() {
 
     crew_refused(&sub, &["dev", &id, "extra"], "usage: blt-crew dev ID\n");
     crew_refused(&sub, &["dev"], "usage: blt-crew dev ID\n");
-    let audit_usage = "usage: blt-crew audit ID [--extra [N]]";
+    let audit_usage = "usage: blt-crew audit ID... or blt-crew audit ID [--extra [N]]";
     for args in [
-        vec!["audit", &id, "a1"],
         vec!["audit", &id, "--bogus"],
         vec!["audit", &id, "--extra", "1"],
         vec!["audit", &id, "--extra", "02"],
@@ -7356,6 +7355,13 @@ fn crew_review_loop() {
     ] {
         crew_refused(&sub, &args, audit_usage);
     }
+    crew_refused(
+        &sub,
+        &["audit", &id, "a1"],
+        &format!(
+            "{id} is open: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID.\nNext: blt-crew dev {id}\n"
+        ),
+    );
     crew_refused(
         &sub,
         &["audit", &id, "--extra"],
@@ -7370,8 +7376,14 @@ fn crew_review_loop() {
             "{id} is open: start the developer handoff before audit.\nNext: blt-crew dev {id}\n"
         ),
     );
-    crew_refused(&sub, &["close"], "usage: blt-crew close ID\n");
-    crew_refused(&sub, &["close", &id, "x"], "usage: blt-crew close ID\n");
+    crew_refused(&sub, &["close"], "usage: blt-crew close ID...\n");
+    crew_refused(
+        &sub,
+        &["close", &id, "x"],
+        &format!(
+            "{id} is open: close takes multiple IDs only for closed issues with an uncommitted summary.md.\nNext: blt-crew dev {id}\n"
+        ),
+    );
     crew_refused(
         &sub,
         &["close", &id],
@@ -7439,10 +7451,16 @@ fn crew_review_loop() {
         "`blt-crew status ID` shows a proposal's contract audit and verdict, when present",
         "`blt-crew flow` prints this person-facing loop.",
         "| 5 | `/blt-crew close ID` after an accepted decision |",
-        "| 6 | optional, after a release: `/blt-crew archive ID...` or `/blt-crew archive --release NAME` |",
+        "| 6 | optional, after close: `/blt-crew archive ID...` |",
+        "| 7 | optional: `/blt-crew audit ID...` |",
+        "| 8 | `/blt-crew close ID...` (or commit by hand) |",
     ] {
         assert!(flow_prose.contains(rule), "flow lacks {rule:?}: {flow}");
     }
+    assert!(
+        !flow_prose.to_lowercase().contains("release"),
+        "flow mentions release: {flow}"
+    );
     for internal in [
         "worktree",
         "registry",
@@ -10937,7 +10955,10 @@ fn crew_closer() {
         c.run_step(n, &command);
     }
     c.assert_closed();
-    assert!(!c.crew_ok(&["status", id]).contains("Next:"));
+    assert!(
+        c.crew_ok(&["status", id])
+            .ends_with(&format!("\nNext: optional: blt-crew archive {id}\n"))
+    );
 
     let c = Closer::new("closer-main", "main", false, false, false);
     let out = c.close();
@@ -11794,9 +11815,9 @@ fn crew_shows_people_only_the_usage_forms() {
             .collect::<Vec<_>>()
             .join(" ")
             .contains(
-                "When the person started `blt-crew archive ID...` or `blt-crew archive --release NAME`, you are its archivist: you write the summaries it names and run the `Finish:` command it prints."
+                "When the person started `blt-crew archive ID...`, you are its archivist: you write the summaries it names and run the `Finish:` command it prints."
             ),
-        "the archivist exception names both starts: {skill}"
+        "the archivist exception names the start: {skill}"
     );
     let crew_readme = fs::read_to_string(root.join("crew/README.md")).unwrap();
     let crew_prose = crew_readme.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -11943,21 +11964,18 @@ fn archive_names(docs: &Path) -> Vec<String> {
 fn crew_archives_closed_issue_documents() {
     let c = Closer::new("crew-archive", "main/registry", false, false, false);
     c.closed_by_hand();
-    ok(&c.root, &["update", &c.id, "--release", "R1"]);
-    let second = add(&c.root, "Second R1 issue");
+    let second = add(&c.root, "Second issue");
     ok(&c.root, &["close", &second, "--reason", "done"]);
-    ok(&c.root, &["update", &second, "--release", "R1"]);
     let second_key = key_of(&c.root, &second);
     let second_docs = c.root.join(format!(".blt/docs/{second_key}"));
     fs::create_dir_all(&second_docs).unwrap();
     fs::write(second_docs.join("old.md"), "second\n").unwrap();
-    let r2 = add(&c.root, "R2 issue");
-    ok(&c.root, &["close", &r2, "--reason", "done"]);
-    ok(&c.root, &["update", &r2, "--release", "R2"]);
-    let r2_key = key_of(&c.root, &r2);
-    let r2_docs = c.root.join(format!(".blt/docs/{r2_key}"));
-    fs::create_dir_all(&r2_docs).unwrap();
-    fs::write(r2_docs.join("old.md"), "r2\n").unwrap();
+    let third = add(&c.root, "Third issue");
+    ok(&c.root, &["close", &third, "--reason", "done"]);
+    let third_key = key_of(&c.root, &third);
+    let third_docs = c.root.join(format!(".blt/docs/{third_key}"));
+    fs::create_dir_all(&third_docs).unwrap();
+    fs::write(third_docs.join("old.md"), "third\n").unwrap();
     let open = add(&c.root, "Open issue");
     let open_key = key_of(&c.root, &open);
     let open_docs = c.root.join(format!(".blt/docs/{open_key}"));
@@ -11972,12 +11990,12 @@ fn crew_archives_closed_issue_documents() {
     let first_old = archive_files(&first_docs);
     assert!(!first_old.is_empty());
     let second_old = archive_files(&second_docs);
-    let r2_old = fs::read(r2_docs.join("old.md")).unwrap();
+    let third_old = fs::read(third_docs.join("old.md")).unwrap();
     let open_old = fs::read(open_docs.join("old.md")).unwrap();
     let open_issue = fs::read(c.root.join(format!(".blt/open/{open_key}.md"))).unwrap();
-    let r2_issue = fs::read(c.root.join(format!(".blt/closed/{r2_key}.md"))).unwrap();
+    let third_issue = fs::read(c.root.join(format!(".blt/closed/{third_key}.md"))).unwrap();
     let before = archive_snapshot(&c.main);
-    let start = c.crew_ok(&["archive", "--release", "R1"]);
+    let start = c.crew_ok(&["archive", &c.id, &second]);
     assert_eq!(archive_snapshot(&c.main), before);
     assert_eq!(archive_files(&first_docs), first_old);
     assert_eq!(archive_files(&second_docs), second_old);
@@ -12036,6 +12054,24 @@ fn crew_archives_closed_issue_documents() {
     let output = c.crew_ok(&args);
     assert!(output.contains(&format!("{}: archived", c.id)), "{output}");
     assert!(output.contains(&format!("{second}: archived")), "{output}");
+    assert!(!output.contains("Archive commit:"), "{output}");
+    assert!(
+        output.contains(&format!(
+            "\nNext: blt-crew close {listed}, optionally after blt-crew audit {listed}\n"
+        )),
+        "{output}"
+    );
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), head);
+    for id in [&c.id, &second] {
+        let notes = show_value(&c.root, id)["notes"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            notes.contains("UTC archivist: archive: summary written"),
+            "{id}: {notes}"
+        );
+    }
     for docs in [&first_docs, &second_docs] {
         assert_eq!(archive_names(docs), vec!["summary.md".to_string()]);
     }
@@ -12058,18 +12094,40 @@ fn crew_archives_closed_issue_documents() {
         &second_summary,
         &[(&format!("{second_key}/old.md"), b"second\n")],
     );
-    assert_eq!(fs::read(r2_docs.join("old.md")).unwrap(), r2_old);
+    assert_eq!(fs::read(third_docs.join("old.md")).unwrap(), third_old);
     assert_eq!(fs::read(open_docs.join("old.md")).unwrap(), open_old);
-    assert!(!r2_docs.join("summary.md").exists());
+    assert!(!third_docs.join("summary.md").exists());
     assert!(!open_docs.join("summary.md").exists());
     assert_eq!(
         fs::read(c.root.join(format!(".blt/open/{open_key}.md"))).unwrap(),
         open_issue
     );
     assert_eq!(
-        fs::read(c.root.join(format!(".blt/closed/{r2_key}.md"))).unwrap(),
-        r2_issue
+        fs::read(c.root.join(format!(".blt/closed/{third_key}.md"))).unwrap(),
+        third_issue
     );
+    let status = c.crew_ok(&["status", &c.id]);
+    assert!(
+        status.contains("Archived: summary written, not committed"),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!(
+            "\nNext: blt-crew close {}, optionally after blt-crew audit {}\n",
+            c.id, c.id
+        )),
+        "{status}"
+    );
+    let closed = c.crew_ok(&["close", &c.id, &second]);
+    assert!(
+        closed.contains(&format!("{}: archive committed", c.id)),
+        "{closed}"
+    );
+    assert!(
+        closed.contains(&format!("{second}: archive committed")),
+        "{closed}"
+    );
+    assert!(closed.contains("\nNext: none\n"), "{closed}");
     let status = c.crew_ok(&["status", &c.id]);
     assert!(status.contains("Archived: yes"), "{status}");
     assert!(
@@ -12079,6 +12137,7 @@ fn crew_archives_closed_issue_documents() {
         )),
         "{status}"
     );
+    assert!(status.contains("\nNext: none\n"), "{status}");
     assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD^"]), head);
     assert_eq!(
         closer_git(&c.main, &["show", "-s", "--format=%s", "HEAD"]).trim(),
@@ -12090,19 +12149,28 @@ fn crew_archives_closed_issue_documents() {
     );
     let first_prefix = format!("{}.blt/docs/{}/", c.prefix, c.key);
     let second_prefix = format!("{}.blt/docs/{}/", c.prefix, second_key);
+    let first_issue_path = format!("{}.blt/closed/{}.md", c.prefix, c.key);
+    let second_issue_path = format!("{}.blt/closed/{second_key}.md", c.prefix);
     for line in changed.lines().filter(|line| !line.is_empty()) {
         let (kind, path) = line.split_once('\t').unwrap();
+        let is_issue = path == first_issue_path || path == second_issue_path;
         assert!(
-            path.starts_with(&first_prefix) || path.starts_with(&second_prefix),
+            path.starts_with(&first_prefix) || path.starts_with(&second_prefix) || is_issue,
             "{changed}"
         );
-        let summary = path == format!("{first_prefix}summary.md")
-            || path == format!("{second_prefix}summary.md");
-        assert_eq!(kind, if summary { "A" } else { "D" }, "{changed}");
+        if is_issue {
+            assert_eq!(kind, "M", "{changed}");
+        } else {
+            let summary = path == format!("{first_prefix}summary.md")
+                || path == format!("{second_prefix}summary.md");
+            assert_eq!(kind, if summary { "A" } else { "D" }, "{changed}");
+        }
     }
     assert!(
         changed.contains(&format!("A\t{first_prefix}summary.md"))
-            && changed.contains(&format!("A\t{second_prefix}summary.md")),
+            && changed.contains(&format!("A\t{second_prefix}summary.md"))
+            && changed.contains(&format!("M\t{first_issue_path}"))
+            && changed.contains(&format!("M\t{second_issue_path}")),
         "{changed}"
     );
     assert_eq!(
@@ -12110,7 +12178,7 @@ fn crew_archives_closed_issue_documents() {
         "outside.txt"
     );
     assert!(
-        closer_git(&c.main, &["status", "--porcelain", "--untracked-files=all"],)
+        closer_git(&c.main, &["status", "--porcelain", "--untracked-files=all"])
             .lines()
             .any(|line| line == "A  outside.txt"),
         "outside file was not left staged"
@@ -12140,6 +12208,7 @@ fn crew_archives_closed_issue_without_documents() {
     ok(&d, &["close", &id, "--reason", "done"]);
     closer_git(&d, &["add", ".blt"]);
     closer_git(&d, &["commit", "-qm", "Close issue"]);
+    let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let key = key_of(&d, &id);
     let start = crew_ok(&d, &["archive", &id]);
     assert!(!start.contains("(documents of"), "{start}");
@@ -12149,16 +12218,27 @@ fn crew_archives_closed_issue_without_documents() {
     archive_write_summaries(&d, &start);
     let output = crew_ok(&d, &["archive", "--finish", &id]);
     assert!(output.contains(&format!("{id}: archived")), "{output}");
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
     assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
-    let changed = closer_git(&d, &["show", "--format=", "--name-only", "HEAD"]);
-    let expected = format!(".blt/docs/{key}/summary.md");
-    assert_eq!(
-        changed
+    let closed = crew_ok(&d, &["close", &id]);
+    assert!(
+        closed.contains(&format!("{id}: archive committed")),
+        "{closed}"
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD^"]), head);
+    let changed: std::collections::BTreeSet<String> =
+        closer_git(&d, &["show", "--format=", "--name-only", "HEAD"])
             .lines()
             .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>(),
-        vec![expected]
-    );
+            .map(str::to_string)
+            .collect();
+    let expected: std::collections::BTreeSet<String> = [
+        format!(".blt/closed/{key}.md"),
+        format!(".blt/docs/{key}/summary.md"),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(changed, expected);
 }
 
 #[cfg(unix)]
@@ -12342,11 +12422,11 @@ fn crew_archive_refuses_open_and_dirty_documents() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_documents_missing_from_upstream() {
+fn crew_archive_ignores_upstream_and_remotes() {
     let d = dir("crew-archive-upstream");
     closer_git(&d, &["init", "-q", "-b", "main"]);
     ok(&d, &["init", "--no-hooks"]);
-    let id = add(&d, "Archive upstream refusal");
+    let id = add(&d, "Archive local without upstream");
     ok(&d, &["close", &id, "--reason", "done"]);
     closer_git(&d, &["add", ".blt"]);
     closer_git(&d, &["commit", "-qm", "Close issue"]);
@@ -12358,12 +12438,20 @@ fn crew_archive_refuses_documents_missing_from_upstream() {
     closer_git(&d, &["add", ".blt"]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     closer_git(&d, &["branch", "--set-upstream-to=main", "feature"]);
-    crew_refused(
-        &d,
-        &["archive", &id],
-        &format!("the document commit of {id} is not on upstream main"),
+    let head = closer_git(&d, &["rev-parse", "HEAD"]);
+    let start = crew_ok(&d, &["archive", &id]);
+    assert!(start.starts_with("Role:  archivist\n"), "{start}");
+    archive_write_summaries(&d, &start);
+    let finished = crew_ok(&d, &["archive", "--finish", &id]);
+    assert!(finished.contains(&format!("{id}: archived")), "{finished}");
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+    assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
+    let closed = crew_ok(&d, &["close", &id]);
+    assert!(
+        closed.contains(&format!("{id}: archive committed")),
+        "{closed}"
     );
-    assert!(docs.join("old.md").is_file());
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD^"]), head);
 }
 
 #[cfg(unix)]
@@ -12517,6 +12605,7 @@ fn crew_archive_rejects_commit_with_outside_hook_changes() {
     fs::write(d.join("outside.txt"), "edited\n").unwrap();
     let start = crew_ok(&d, &["archive", &id]);
     archive_write_summaries(&d, &start);
+    crew_ok(&d, &["archive", "--finish", &id]);
     let summary = fs::read(docs.join("summary.md")).unwrap();
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let index = fs::read(d.join(".git/index")).unwrap();
@@ -12529,13 +12618,12 @@ fn crew_archive_rejects_commit_with_outside_hook_changes() {
     let hook = d.join(".git/other-hooks/pre-commit");
     fs::write(&hook, "#!/bin/sh\ngit add -- outside.txt\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    let output = crew(&d, &["archive", "--finish", &id]);
+    let output = crew(&d, &["close", &id]);
     assert_eq!(output.status.code(), Some(2));
     let out = String::from_utf8_lossy(&output.stdout);
-    assert!(!out.contains(": archived"), "{out}");
+    assert!(!out.contains(": archive committed"), "{out}");
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(err.contains("a hook changed the archive commit"), "{err}");
-    assert!(err.contains("No issues were archived"), "{err}");
     assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
     assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
     assert_eq!(
@@ -12546,10 +12634,7 @@ fn crew_archive_rejects_commit_with_outside_hook_changes() {
         closer_git(&d, &["status", "--porcelain", "--", "outside.txt"]),
         " M outside.txt\n"
     );
-    assert_eq!(
-        fs::read_to_string(docs.join("old.md")).unwrap(),
-        "Archive outside hook\n"
-    );
+    assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
     assert_eq!(fs::read(docs.join("summary.md")).unwrap(), summary);
 }
 
@@ -12591,27 +12676,70 @@ fn crew_archive_rejects_newline_in_explicit_id() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_reports_release_lookup_failure() {
-    let d = archive_repo("crew-archive-release-lookup");
-    let (_id, _docs) = archive_closed(&d, "Archive release lookup");
+fn crew_archive_and_archive_audit_refuse_no_id() {
+    let d = archive_repo("crew-archive-no-id");
+    let (full_id, full_docs) = archive_seed_closed(&d, "No ID full", &[("old.md", "full\n")]);
+    let (done_id, done_docs) = archive_seed_closed(&d, "No ID done", &[("old.md", "done\n")]);
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let start = crew_ok(&d, &["archive", &done_id]);
+    archive_write_summaries(&d, &start);
+    crew_ok(&d, &["archive", "--finish", &done_id]);
+    let before = archive_snapshot(&d);
+    let full_files = archive_files(&full_docs);
+    let done_files = archive_files(&done_docs);
+    let full_issue = fs::read(d.join(format!(".blt/closed/{}.md", key_of(&d, &full_id)))).unwrap();
+    let done_issue = fs::read(d.join(format!(".blt/closed/{}.md", key_of(&d, &done_id)))).unwrap();
+    for (args, usage) in [
+        (
+            ["archive"],
+            "blt-crew: usage: blt-crew archive ID... or blt-crew archive --finish ID...\n",
+        ),
+        (
+            ["audit"],
+            "blt-crew: usage: blt-crew audit ID... or blt-crew audit ID [--extra [N]]\n",
+        ),
+    ] {
+        let err = crew_refused_err(&d, &args);
+        assert_eq!(err, usage, "{args:?}");
+        assert_eq!(archive_snapshot(&d), before, "{args:?}");
+        assert_eq!(archive_files(&full_docs), full_files, "{args:?}");
+        assert_eq!(archive_files(&done_docs), done_files, "{args:?}");
+        assert_eq!(
+            fs::read(d.join(format!(".blt/closed/{}.md", key_of(&d, &full_id)))).unwrap(),
+            full_issue,
+            "{args:?}"
+        );
+        assert_eq!(
+            fs::read(d.join(format!(".blt/closed/{}.md", key_of(&d, &done_id)))).unwrap(),
+            done_issue,
+            "{args:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+fn crew_refused_err(dir: &Path, args: &[&str]) -> String {
+    let o = crew(dir, args);
+    assert_eq!(o.status.code(), Some(2), "crew {args:?} must refuse");
+    assert!(o.stdout.is_empty(), "crew {args:?} refused with stdout");
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_archive_refuses_release_flag() {
+    let d = archive_repo("crew-archive-release-removed");
+    let (_id, _docs) = archive_closed(&d, "Archive release removed");
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
-    let mut command = archive_blt_shim(
+    crew_refused(
         &d,
         &["archive", "--release", "R1"],
-        "if [ \"$1\" = list ]; then exit 1; fi",
+        "usage: blt-crew archive ID... or blt-crew archive --finish ID...",
     );
-    let output = command.output().unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let out = String::from_utf8_lossy(&output.stdout);
-    assert!(!out.contains(": archived"), "{out}");
-    assert!(!out.contains("No closed issues"), "{out}");
-    let err = String::from_utf8_lossy(&output.stderr);
-    assert!(err.contains("no issues were archived"), "{err}");
     assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
-    let output = crew_ok(&d, &["archive", "--release", "R2"]);
-    assert_eq!(output, "No closed issues in release R2.\n");
 }
 
 #[cfg(unix)]
@@ -12753,32 +12881,39 @@ fn crew_archive_retries_two_issues_after_commit_failure() {
     closer_git(&d, &["add", "outside.txt"]);
     let start = crew_ok(&d, &["archive", &first, &second]);
     archive_write_summaries(&d, &start);
+    crew_ok(&d, &["archive", "--finish", &first, &second]);
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let index = fs::read(d.join(".git/index")).unwrap();
     let hook = d.join(".git/hooks/pre-commit");
     fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    let failed = crew(&d, &["archive", "--finish", &first, &second]);
+    let failed = crew(&d, &["close", &first, &second]);
     assert_eq!(failed.status.code(), Some(2));
     let out = String::from_utf8_lossy(&failed.stdout);
-    assert!(!out.contains(": archived"), "{out}");
+    assert!(!out.contains(": archive committed"), "{out}");
     let err = String::from_utf8_lossy(&failed.stderr);
     assert!(err.contains("archive commit failed"), "{err}");
-    assert!(err.contains("issues left"), "{err}");
-    assert!(err.contains(&first) && err.contains(&second), "{err}");
+    assert!(
+        err.contains(&format!(
+            "Next: a person fixes the cause, then runs blt-crew close {first} {second} again"
+        )),
+        "{err}"
+    );
     assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
     assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
-    for (docs, expected) in [
-        (&first_docs, "Archive retry one\n"),
-        (&second_docs, "Archive retry two\n"),
-    ] {
-        assert_eq!(fs::read_to_string(docs.join("old.md")).unwrap(), expected);
-        assert!(docs.join("summary.md").is_file());
+    for docs in [&first_docs, &second_docs] {
+        assert_eq!(archive_names(docs), vec!["summary.md".to_string()]);
     }
     fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
-    let output = crew_ok(&d, &["archive", "--finish", &first, &second]);
-    assert!(output.contains(&format!("{first}: archived")), "{output}");
-    assert!(output.contains(&format!("{second}: archived")), "{output}");
+    let output = crew_ok(&d, &["close", &first, &second]);
+    assert!(
+        output.contains(&format!("{first}: archive committed")),
+        "{output}"
+    );
+    assert!(
+        output.contains(&format!("{second}: archive committed")),
+        "{output}"
+    );
     for docs in [&first_docs, &second_docs] {
         assert!(!docs.join("old.md").exists());
         assert!(docs.join("summary.md").is_file());
@@ -12795,10 +12930,12 @@ fn crew_archive_retries_two_issues_after_commit_failure() {
             .map(str::to_string)
             .collect();
     let mut expected = std::collections::BTreeSet::new();
-    for docs in [&first_docs, &second_docs] {
+    for (id, docs) in [(&first, &first_docs), (&second, &second_docs)] {
         let rel = docs.strip_prefix(&d).unwrap().to_str().unwrap();
+        let key = key_of(&d, id);
         expected.insert(format!("{rel}/old.md"));
         expected.insert(format!("{rel}/summary.md"));
+        expected.insert(format!(".blt/closed/{key}.md"));
     }
     assert_eq!(changed, expected);
     ok(&d, &["check"]);
@@ -12950,29 +13087,25 @@ fn crew_archive_rejects_unstaged_hook_changes_to_archive_files() {
         closer_git(&d, &["add", "outside.txt"]);
         let start = crew_ok(&d, &["archive", &id]);
         archive_write_summaries(&d, &start);
+        crew_ok(&d, &["archive", "--finish", &id]);
         let summary = fs::read(docs.join("summary.md")).unwrap();
         let head = closer_git(&d, &["rev-parse", "HEAD"]);
         let index = fs::read(d.join(".git/index")).unwrap();
         let hook = d.join(".git/hooks/pre-commit");
         fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-        let output = crew_command(&d, &["archive", "--finish", &id], true)
+        let output = crew_command(&d, &["close", &id], true)
             .env("BILLET_ARCHIVE_DOCS", &docs)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
         let out = String::from_utf8_lossy(&output.stdout);
-        assert!(!out.contains(": archived"), "{out}");
+        assert!(!out.contains(": archive committed"), "{out}");
         let err = String::from_utf8_lossy(&output.stderr);
         assert!(err.contains("a hook changed the archive files"), "{err}");
-        assert!(err.contains("No issues were archived"), "{err}");
         assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
         assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
-        assert_eq!(archive_names(&docs), vec!["old.md", "summary.md"]);
-        assert_eq!(
-            fs::read(docs.join("old.md")).unwrap(),
-            b"Archive unstaged hook\n"
-        );
+        assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
         assert_eq!(fs::read(docs.join("summary.md")).unwrap(), summary);
     }
 }
@@ -13104,7 +13237,7 @@ fn crew_archive_prints_commands_with_blt_dir() {
     command.env("BLT_DIR", &registry);
     let err = crew_checked_refused(
         command.output().unwrap(),
-        &["archive"],
+        &["archive", &id],
         &format!("documents of {id} have changes that are not in a commit"),
     );
     let next = err
@@ -13157,14 +13290,12 @@ fn crew_archive_refusal_names_issues_left() {
     let (second, second_docs) =
         archive_seed_closed(&d, "Archive second", &[("old.md", "second\n")]);
     let (third, _) = archive_seed_closed(&d, "Archive third", &[("old.md", "third\n")]);
-    for id in [&done, &first, &second, &third] {
-        ok(&d, &["update", id, "--release", "R1"]);
-    }
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     let start = crew_ok(&d, &["archive", &done]);
     archive_write_summaries(&d, &start);
     crew_ok(&d, &["archive", "--finish", &done]);
+    crew_ok(&d, &["close", &done]);
     assert_eq!(archive_names(&done_docs), vec!["summary.md".to_string()]);
     fs::write(second_docs.join("old.md"), "edited\n").unwrap();
     let before = archive_snapshot(&d);
@@ -13199,51 +13330,80 @@ fn crew_archive_refusal_names_issues_left() {
         "{err}"
     );
     assert_eq!(archive_snapshot(&d), before);
-    let output = crew(&d, &["archive", "--release", "R1"]);
-    assert_eq!(output.status.code(), Some(2));
-    let err = String::from_utf8_lossy(&output.stderr);
-    let left = err
-        .lines()
-        .find_map(|line| line.strip_prefix("No issues were archived in this run; issues left: "))
-        .unwrap_or_else(|| panic!("no issues left line:\n{err}"));
-    let left: Vec<&str> = left.split(' ').collect();
-    for id in [&first, &second, &third] {
-        assert!(left.contains(&id.as_str()), "{err}");
-    }
-    assert!(
-        err.lines().any(|line| line
-            == "Next: a person fixes the cause, then runs blt-crew archive --release R1 again"),
-        "{err}"
-    );
-    assert_eq!(archive_snapshot(&d), before);
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_start_refuses_unsaved_summary_only_documents() {
-    for case in ["edited", "uncommitted"] {
-        let d = archive_repo("crew-archive-summary-only");
-        let (id, docs) = archive_seed_closed(&d, "Archive summary only", &[]);
-        if case == "edited" {
-            fs::write(docs.join("summary.md"), "saved\n").unwrap();
-            closer_git(&d, &["add", "."]);
-            closer_git(&d, &["commit", "-qm", "Seed summary"]);
-            fs::write(docs.join("summary.md"), "edited\n").unwrap();
-        } else {
-            closer_git(&d, &["add", "."]);
-            closer_git(&d, &["commit", "-qm", "Close issue"]);
-            fs::write(docs.join("summary.md"), "uncommitted\n").unwrap();
-        }
-        let before = archive_snapshot(&d);
-        let files = archive_files(&docs);
-        crew_refused(
-            &d,
-            &["archive", &id],
-            &format!("documents of {id} have changes that are not in a commit"),
-        );
-        assert_eq!(archive_snapshot(&d), before, "{case}");
-        assert_eq!(archive_files(&docs), files, "{case}");
-    }
+fn crew_archive_start_refuses_edited_committed_summary_and_reruns_uncommitted() {
+    let d = archive_repo("crew-archive-summary-edited");
+    let (id, docs) = archive_seed_closed(&d, "Archive summary only", &[]);
+    fs::write(docs.join("summary.md"), "saved\n").unwrap();
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed summary"]);
+    fs::write(docs.join("summary.md"), "edited\n").unwrap();
+    let before = archive_snapshot(&d);
+    let files = archive_files(&docs);
+    crew_refused(
+        &d,
+        &["archive", &id],
+        &format!("documents of {id} have changes that are not in a commit"),
+    );
+    assert_eq!(archive_snapshot(&d), before);
+    assert_eq!(archive_files(&docs), files);
+
+    let d = archive_repo("crew-archive-rerun-uncommitted");
+    let (id, docs) = archive_seed_closed(&d, "Archive rerun", &[("old.md", "full bytes\n")]);
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let head = closer_git(&d, &["rev-parse", "HEAD"]);
+    let first_start = crew_ok(&d, &["archive", &id]);
+    archive_write_summaries(&d, &first_start);
+    crew_ok(&d, &["archive", "--finish", &id]);
+    assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+
+    let rerun_start = crew_ok(&d, &["archive", &id]);
+    assert!(
+        rerun_start.starts_with("Role:  archivist\n"),
+        "{rerun_start}"
+    );
+    assert!(!rerun_start.contains("(documents of"), "{rerun_start}");
+    assert!(
+        rerun_start.contains(&format!("git show '{}:", head.trim())),
+        "{rerun_start}"
+    );
+    assert!(
+        rerun_start.contains(&format!("Full documents commit: {}", head.trim())),
+        "{rerun_start}"
+    );
+    let rewritten =
+        archive_summary_text(&rerun_start, &id).replace("Done.", "Rewritten work description.");
+    fs::write(docs.join("summary.md"), &rewritten).unwrap();
+    let rerun_finish = crew_ok(&d, &["archive", "--finish", &id]);
+    assert!(
+        rerun_finish.contains(&format!("{id}: archived")),
+        "{rerun_finish}"
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        fs::read_to_string(docs.join("summary.md")).unwrap(),
+        rewritten
+    );
+    let key = key_of(&d, &id);
+    archive_check_git_show(
+        &d,
+        &rewritten,
+        &[(&format!("{key}/old.md"), b"full bytes\n")],
+    );
+    let notes = show_value(&d, &id)["notes"].as_str().unwrap().to_string();
+    assert_eq!(
+        notes
+            .lines()
+            .filter(|line| line.contains("UTC archivist: archive: summary written"))
+            .count(),
+        2,
+        "{notes}"
+    );
 }
 
 #[cfg(unix)]
@@ -13292,30 +13452,343 @@ fn crew_archive_refuses_staged_only_document_changes() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_finish_refuses_documents_missing_from_upstream() {
-    let d = archive_repo("crew-archive-finish-upstream");
-    let id = add(&d, "Archive finish upstream");
-    ok(&d, &["close", &id, "--reason", "done"]);
-    closer_git(&d, &["add", ".blt"]);
-    closer_git(&d, &["commit", "-qm", "Close issue"]);
-    closer_git(&d, &["branch", "base"]);
-    let docs = d.join(format!(".blt/docs/{}", key_of(&d, &id)));
-    fs::create_dir_all(&docs).unwrap();
-    fs::write(docs.join("old.md"), "old\n").unwrap();
-    closer_git(&d, &["add", ".blt"]);
-    closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &id]);
+fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
+    let d = archive_repo("crew-archive-audit");
+    let (a, a_docs) = archive_seed_closed(&d, "Audit one", &[("old.md", "one\n")]);
+    let (b, b_docs) = archive_seed_closed(&d, "Audit two", &[("old.md", "two\n")]);
+    let (full_id, _full_docs) = archive_seed_closed(&d, "Audit full", &[("old.md", "full\n")]);
+    let (committed_id, _c_docs) =
+        archive_seed_closed(&d, "Audit committed", &[("old.md", "committed\n")]);
+    let rev1 = add(&d, "Review one");
+    ok(&d, &["claim", &rev1, "--by", "dev"]);
+    ok(&d, &["review", &rev1, "--summary", "round 01: ready"]);
+    let rev2 = add(&d, "Review two");
+    ok(&d, &["claim", &rev2, "--by", "dev"]);
+    ok(&d, &["review", &rev2, "--summary", "round 01: ready"]);
+    let prop1 = ok(&d, &["add", "Proposal one", "--proposed"])
+        .trim()
+        .to_string();
+    let prop2 = ok(&d, &["add", "Proposal two", "--proposed"])
+        .trim()
+        .to_string();
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed issues"]);
+
+    let start_c = crew_ok(&d, &["archive", &committed_id]);
+    archive_write_summaries(&d, &start_c);
+    crew_ok(&d, &["archive", "--finish", &committed_id]);
+    crew_ok(&d, &["close", &committed_id]);
+
+    let start = crew_ok(&d, &["archive", &a, &b]);
     archive_write_summaries(&d, &start);
-    closer_git(&d, &["branch", "--set-upstream-to=base", "main"]);
+    crew_ok(&d, &["archive", "--finish", &a, &b]);
+
+    let a_key = key_of(&d, &a);
+    let b_key = key_of(&d, &b);
     let before = archive_snapshot(&d);
-    let files = archive_files(&docs);
+    let a_files = archive_files(&a_docs);
+    let b_files = archive_files(&b_docs);
+
+    let single = crew_ok(&d, &["audit", &a]);
+    assert!(single.starts_with("Role:  archive auditor\n"), "{single}");
+    assert!(single.contains(&format!("Issues: {a}\n")), "{single}");
+    assert!(
+        single.contains(&format!(
+            ".blt/docs/{a_key}/summary.md (archive summary of {a})"
+        )),
+        "{single}"
+    );
+    assert!(single.contains("Write: no file\n"), "{single}");
+    assert!(
+        single.contains(&format!(
+            "note {a} --by archive-auditor \"archive audit: VERDICT\""
+        )),
+        "{single}"
+    );
+    assert!(single.contains("# Role: archive auditor"), "{single}");
+    assert!(single.contains("AA1"), "{single}");
+    assert!(single.contains("no findings"), "{single}");
+    assert!(single.contains("changes needed"), "{single}");
+    assert!(single.contains("## Work"), "{single}");
+    assert!(single.contains("## Decisions"), "{single}");
+    assert!(single.contains("## Rejected points"), "{single}");
+    assert!(single.contains("## Commits"), "{single}");
+    assert!(single.contains("## Full documents"), "{single}");
+
+    let two = crew_ok(&d, &["audit", &a, &b]);
+    assert!(two.contains(&format!("Issues: {a} {b}\n")), "{two}");
+    assert!(
+        two.contains(&format!(
+            ".blt/docs/{b_key}/summary.md (archive summary of {b})"
+        )),
+        "{two}"
+    );
+
+    assert_eq!(archive_snapshot(&d), before);
+    assert_eq!(archive_files(&a_docs), a_files);
+    assert_eq!(archive_files(&b_docs), b_files);
+
     crew_refused(
         &d,
-        &["archive", "--finish", &id],
-        &format!("the document commit of {id} is not on upstream base"),
+        &["audit", &full_id],
+        &format!(
+            "{full_id} is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: optional: blt-crew archive {full_id}\n"
+        ),
     );
-    assert_eq!(archive_snapshot(&d), before);
-    assert_eq!(archive_files(&docs), files);
+    crew_refused(
+        &d,
+        &["audit", &committed_id],
+        &format!(
+            "{committed_id} is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: none\n"
+        ),
+    );
+    crew_refused(
+        &d,
+        &["audit", &a, &rev1],
+        &format!(
+            "{rev1} is review: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID."
+        ),
+    );
+    crew_refused(
+        &d,
+        &["audit", &a, &full_id],
+        &format!("{full_id} is closed and has no uncommitted summary.md"),
+    );
+    crew_refused(
+        &d,
+        &["audit", &a, &committed_id],
+        &format!("{committed_id} is closed and has no uncommitted summary.md"),
+    );
+    crew_refused(
+        &d,
+        &["audit", &rev1, &rev2],
+        &format!(
+            "{rev1} is review: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID."
+        ),
+    );
+    crew_refused(
+        &d,
+        &["audit", &prop1, &prop2],
+        &format!(
+            "{prop1} is proposed: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID."
+        ),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_closed_next_steps_follow_archive_and_audit_state() {
+    let d = archive_repo("crew-closed-next-steps");
+    let (id, docs) = archive_seed_closed(&d, "Closed next steps", &[("old.md", "bytes\n")]);
+    let (manual_id, manual_docs) =
+        archive_seed_closed(&d, "Manual archive commit", &[("old.md", "manual\n")]);
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+
+    let st = crew_ok(&d, &["status", &id]);
+    assert!(
+        st.ends_with(&format!("\nNext: optional: blt-crew archive {id}\n")),
+        "{st}"
+    );
+    crew_refused(
+        &d,
+        &["dev", &id],
+        &format!("Next: optional: blt-crew archive {id}\n"),
+    );
+    crew_refused(
+        &d,
+        &["designer", &id],
+        &format!("Next: optional: blt-crew archive {id}\n"),
+    );
+
+    let start = crew_ok(&d, &["archive", &id, &manual_id]);
+    archive_write_summaries(&d, &start);
+    let finished = crew_ok(&d, &["archive", "--finish", &id, &manual_id]);
+    assert!(
+        finished.ends_with(&format!(
+            "\nNext: blt-crew close {id} {manual_id}, optionally after blt-crew audit {id} {manual_id}\n"
+        )),
+        "{finished}"
+    );
+
+    let st = crew_ok(&d, &["status", &id]);
+    assert!(
+        st.contains("Archived: summary written, not committed\n")
+            && st.ends_with(&format!(
+                "\nNext: blt-crew close {id}, optionally after blt-crew audit {id}\n"
+            )),
+        "{st}"
+    );
+    crew_refused(
+        &d,
+        &["dev", &id],
+        &format!("Next: blt-crew close {id}, optionally after blt-crew audit {id}\n"),
+    );
+
+    ok(
+        &d,
+        &[
+            "note",
+            &id,
+            "--by",
+            "archive-auditor",
+            "archive audit: changes needed",
+        ],
+    );
+    let st = crew_ok(&d, &["status", &id]);
+    assert!(
+        st.ends_with(&format!(
+            "\nNext: blt-crew archive {id} (or change summary.md by hand), then blt-crew close {id}\n"
+        )),
+        "{st}"
+    );
+    crew_refused(
+        &d,
+        &["audit", &id, "--extra"],
+        &format!(
+            "Next: blt-crew archive {id} (or change summary.md by hand), then blt-crew close {id}\n"
+        ),
+    );
+
+    ok(
+        &d,
+        &[
+            "note",
+            &id,
+            "--by",
+            "archive-auditor",
+            "archive audit: no findings",
+        ],
+    );
+    let st = crew_ok(&d, &["status", &id]);
+    assert!(
+        st.ends_with(&format!("\nNext: blt-crew close {id}\n")),
+        "{st}"
+    );
+    assert_eq!(show_value(&d, &id)["status"], "closed");
+
+    crew_ok(&d, &["close", &id]);
+    let st = crew_ok(&d, &["status", &id]);
+    assert!(
+        st.contains("Archived: yes\n") && st.ends_with("\nNext: none\n"),
+        "{st}"
+    );
+    crew_refused(&d, &["dev", &id], "Next: none\n");
+    assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
+
+    let manual_key = key_of(&d, &manual_id);
+    closer_git(
+        &d,
+        &[
+            "add",
+            "-A",
+            "--",
+            &format!(".blt/docs/{manual_key}"),
+            &format!(".blt/closed/{manual_key}.md"),
+        ],
+    );
+    closer_git(&d, &["commit", "-qm", "Archive by hand"]);
+    let st = crew_ok(&d, &["status", &manual_id]);
+    assert!(
+        st.contains("Archived: yes\n") && st.ends_with("\nNext: none\n"),
+        "{st}"
+    );
+    assert_eq!(archive_names(&manual_docs), vec!["summary.md".to_string()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_close_archive_validates_summaries_and_warns_on_changes_needed() {
+    let d = archive_repo("crew-close-archive-validate");
+    let (bad_id, bad_docs) = archive_seed_closed(&d, "Bad summary", &[("old.md", "bad\n")]);
+    let (warn_id, _warn_docs) = archive_seed_closed(&d, "Warn close", &[("old.md", "warn\n")]);
+    let (clean_id, _clean_docs) = archive_seed_closed(&d, "Clean close", &[("old.md", "clean\n")]);
+    let review_id = add(&d, "In review");
+    ok(&d, &["claim", &review_id, "--by", "dev"]);
+    ok(&d, &["review", &review_id, "--summary", "round 01: ready"]);
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+
+    let start = crew_ok(&d, &["archive", &bad_id, &warn_id, &clean_id]);
+    archive_write_summaries(&d, &start);
+    crew_ok(&d, &["archive", "--finish", &bad_id, &warn_id, &clean_id]);
+
+    let summary_path = bad_docs.join("summary.md");
+    let good_text = fs::read_to_string(&summary_path).unwrap();
+    fs::write(&summary_path, good_text.replace("## Commits\n", "")).unwrap();
+    let head = closer_git(&d, &["rev-parse", "HEAD"]);
+    crew_refused(
+        &d,
+        &["close", &bad_id],
+        &format!(
+            "the summary of {bad_id} must begin with \"# Archive: {bad_id}\" and have only the template headings, in order"
+        ),
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+    fs::write(&summary_path, &good_text).unwrap();
+
+    crew_refused(
+        &d,
+        &["close", &warn_id, &review_id],
+        &format!(
+            "{review_id} is review: close takes multiple IDs only for closed issues with an uncommitted summary.md."
+        ),
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+
+    ok(
+        &d,
+        &[
+            "note",
+            &warn_id,
+            "--by",
+            "archive-auditor",
+            "archive audit: changes needed",
+        ],
+    );
+    let warn_out = crew(&d, &["close", &warn_id]);
+    assert!(warn_out.status.success(), "{warn_out:?}");
+    let warn_stdout = String::from_utf8_lossy(&warn_out.stdout);
+    let warn_stderr = String::from_utf8_lossy(&warn_out.stderr);
+    assert!(
+        warn_stdout.contains(&format!("{warn_id}: archive committed")),
+        "{warn_stdout}"
+    );
+    assert!(
+        warn_stderr.contains(&format!(
+            "blt-crew: warning: the last archive audit of {warn_id} says changes needed"
+        )),
+        "{warn_stderr}"
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD^"]), head);
+
+    ok(
+        &d,
+        &[
+            "note",
+            &clean_id,
+            "--by",
+            "archive-auditor",
+            "archive audit: changes needed",
+        ],
+    );
+    ok(
+        &d,
+        &[
+            "note",
+            &clean_id,
+            "--by",
+            "archive-auditor",
+            "archive audit: no findings",
+        ],
+    );
+    let clean_out = crew(&d, &["close", &clean_id]);
+    assert!(clean_out.status.success(), "{clean_out:?}");
+    let clean_stderr = String::from_utf8_lossy(&clean_out.stderr);
+    assert!(
+        !clean_stderr.contains("warning"),
+        "newer no findings note should clear warning: {clean_stderr}"
+    );
 }
 
 #[cfg(unix)]

@@ -1,7 +1,7 @@
 # Role: closer
 
 You put the work of {{ID}} on {{MAIN_BRANCH}} and close the issue. The
-lead accepted round {{ROUND}}. crew checked that the code in {{WORKTREE}}
+lead accepted round {{ROUND}}. blt-loop checked that the code in {{WORKTREE}}
 is the code of the last handoff, or, after a stopped closer, that the
 commits on {{BRANCH}} are the accepted change. In a linked worktree, every
 change there outside `.blt` is the accepted work. In the main checkout,
@@ -20,7 +20,7 @@ documents: if something needs a change, stop.
 error, or anything you do not expect), stop at once. Do not try to fix it,
 and do not run the next steps. Tell the person which steps are done,
 which are not, and the output of the step that failed. When the cause is
-fixed, the person runs `{{CREW}} close {{ID}}` again; crew then prints
+fixed, the person runs `{{LOOP}} close {{ID}}` again; blt-loop then prints
 only the steps that are not done.
 
 **Commit messages** keep the repository's rules (AGENTS.md). If it has

@@ -15,4 +15,4 @@
 
 ## Unrelated problems recorded
 
-Fingerprint: as the last step, run `{{CREW}} fingerprint` in the worktree above and put its output here
+Fingerprint: as the last step, run `{{LOOP}} fingerprint` in the worktree above and put its output here

@@ -174,8 +174,8 @@ link's target. `show`, `check`, and `start` print
 visible, and `check --json` always names the absolute path of the registry it
 read. `blt init` ignores `BLT_DIR`, initializes the current directory only,
 and warns that the variable is ignored. An unset or empty `BLT_DIR` changes
-nothing. `blt-crew` follows `BLT_DIR` in the same way: its `Root:` and the
-crew documents are in the named registry.
+nothing. `blt-loop` follows `BLT_DIR` in the same way: its `Root:` and the
+loop documents are in the named registry.
 
 ### Linked worktrees
 
@@ -204,7 +204,7 @@ A linked worktree whose main checkout has no registry is refused and names
 that checkout. A `.git` file that Git cannot resolve, including when Git is
 missing, is refused with the `.git` file and Git's error. `blt init` refuses
 in all of these cases before changing files, and in a usable linked worktree
-prints `Next: cd MAIN && blt init`. The rooted commands printed by blt-crew run
+prints `Next: cd MAIN && blt init`. The rooted commands printed by blt-loop run
 from the main checkout and therefore use this same registry. `BLT_DIR` takes
 precedence over this redirection and is the way to use a registry from a
 linked worktree whose main checkout cannot be located.
@@ -217,11 +217,11 @@ The prefix is set once with `blt init --prefix AN-` (default `B`) and lives in
 `.blt/config.json`; changing it there changes every handle at once. Commands
 also take the bare number (`blt show 12`) and ignore case (`b12`).
 
-`.blt/config.json` may also hold a `crew` object with the project settings of
-[blt-crew](#optional-blt-crew), for example
-`{"prefix": "B", "crew": {"mode": "worktree"}}`. `blt` accepts that object and
-does not read it; blt-crew checks it (see
-[Worktrees](crew/README.md#worktrees)). Any other key makes the file invalid.
+`.blt/config.json` may also hold a `loop` object with the project settings of
+[blt-loop](#optional-blt-loop), for example
+`{"prefix": "B", "loop": {"mode": "worktree"}}`. `blt` accepts that object and
+does not read it; blt-loop checks it (see
+[Worktrees](loop/README.md#worktrees)). Any other key makes the file invalid.
 
 Behind every handle is a random six-character key (`5a3f35`) that names the
 issue's file and documents directory and that `depends_on` stores. It keeps
@@ -566,24 +566,24 @@ or with `BLT_DIR` it runs no other executables; in a linked worktree it runs
 Git to find the main checkout's registry. With `BLT_DIR` or in a linked
 worktree it appends the `Registry:` line naming the registry.
 
-### Optional: blt-crew
+### Optional: blt-loop
 
-[`crew/`](crew/) is an optional review skill for Claude Code, Codex, Devin,
+[`loop/`](loop/) is an optional review skill for Claude Code, Codex, Devin,
 and Google Antigravity that runs a review loop on top of Billet; the `blt`
-binary does not depend on it. Install it with `crew/install.sh`. In Google
-Antigravity (`agy`), start a role with `/blt-crew dev ID`.
+binary does not depend on it. Install it with `loop/install.sh`. In Google
+Antigravity (`agy`), start a role with `/blt-loop dev ID`.
 
 Its designer, architect and contract auditor work on `open` issues, so a
 person approves a proposal before them.
-[`crew/README.md`](crew/README.md#the-loop) describes the loop, and its
-[Worktrees](crew/README.md#worktrees) section how crew works with linked git
+[`loop/README.md`](loop/README.md#the-loop) describes the loop, and its
+[Worktrees](loop/README.md#worktrees) section how blt-loop works with linked git
 worktrees.
 
 Archiving closed issue documents is an optional local step after close, not
-part of a release: `blt-crew archive ID...` writes `summary.md` and removes
+part of a release: `blt-loop archive ID...` writes `summary.md` and removes
 the other documents from the working tree without a commit,
-`blt-crew audit ID...` optionally checks uncommitted summaries, and `blt-crew close ID...` commits
-them (or a person commits by hand). See [`crew/README.md`](crew/README.md#the-loop).
+`blt-loop audit ID...` optionally checks uncommitted summaries, and `blt-loop close ID...` commits
+them (or a person commits by hand). See [`loop/README.md`](loop/README.md#the-loop).
 
 ### Issue file format
 
@@ -610,7 +610,7 @@ byte-for-byte.
 
 ## Development
 
-The tests need `git` and `jq` on `PATH` (the `crew` loop test uses them).
+The tests need `git` and `jq` on `PATH` (the `blt-loop` test uses them).
 
 ```sh
 cargo fmt --all -- --check

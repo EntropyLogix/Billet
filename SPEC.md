@@ -70,7 +70,7 @@ contract and acceptance checks for v1.
   a non-bare clone, the repository's main checkout, or a working Git.
 - A plain checkout keeps upward `.blt` discovery. A `.git` directory does not
   invoke Git, so discovery still works without a Git executable. The rooted
-  `cd ROOT && blt ...` commands printed by blt-crew remain valid for this
+  `cd ROOT && blt ...` commands printed by blt-loop remain valid for this
   registry ownership model.
 - `blt init [--no-hooks]` also installs the approved agent integration by
   default: the fixed instructions line in the project's `AGENTS.md` (see
@@ -502,9 +502,9 @@ contract and acceptance checks for v1.
   any other fixed key. Reserve
   top-level `## Closing Summary`, `## History`, and `## Notes` for the managed
   sections. `.blt/config.json` holds the per-project settings: `prefix`,
-  and an optional `crew` object with the settings of blt-crew
-  (`{"prefix": "B", "crew": {"mode": "worktree"}}`). The core accepts any
-  `crew` object and does not read it; blt-crew validates it. A `crew` value
+  and an optional `loop` object with the settings of blt-loop
+  (`{"prefix": "B", "loop": {"mode": "worktree"}}`). The core accepts any
+  `loop` object and does not read it; blt-loop validates it. A `loop` value
   that is not an object, or any other unknown key, makes the file invalid.
 - **Dates and readiness.** New timestamps use UTC. `defer_until` is a UTC
   calendar date; the issue is eligible on that day. Sort `ready` by priority

@@ -2609,7 +2609,7 @@ fn readme_documents_antigravity_integration_contract() {
         "Since `AGENTS.md` already tells `agy` to run `blt start`",
         "It has its own SessionStart hooks in `.agents/hooks.json`",
         "agy mcp add blt blt mcp",
-        "In Google Antigravity (`agy`), start a role with `/blt-crew dev ID`",
+        "In Google Antigravity (`agy`), start a role with `/blt-loop dev ID`",
     ] {
         assert!(prose.contains(fragment), "README.md lacks {fragment:?}");
     }
@@ -7097,18 +7097,18 @@ fn grouped_and_flat_lists(s: &Seeded) {
 }
 
 #[cfg(unix)]
-fn crew_script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/bin/crew")
+fn loop_script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("loop/bin/loop")
 }
 
 #[cfg(unix)]
-fn crew_with(dir: &Path, args: &[&str], command_on_path: bool) -> Output {
-    crew_with_root(dir, args, command_on_path, None)
+fn loop_with(dir: &Path, args: &[&str], command_on_path: bool) -> Output {
+    loop_with_root(dir, args, command_on_path, None)
 }
 
 #[cfg(unix)]
-fn crew_with_root(dir: &Path, args: &[&str], command_on_path: bool, root: Option<&Path>) -> Output {
-    let mut command = crew_command(dir, args, command_on_path);
+fn loop_with_root(dir: &Path, args: &[&str], command_on_path: bool, root: Option<&Path>) -> Output {
+    let mut command = loop_command(dir, args, command_on_path);
     if let Some(root) = root {
         command.env("ROOT", root);
     }
@@ -7116,25 +7116,25 @@ fn crew_with_root(dir: &Path, args: &[&str], command_on_path: bool, root: Option
 }
 
 #[cfg(unix)]
-fn crew_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
+fn loop_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
     static SHIM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
     let system: Vec<String> = std::env::var("PATH")
         .unwrap()
         .split(':')
-        .filter(|entry| !Path::new(entry).join("blt-crew").exists())
+        .filter(|entry| !Path::new(entry).join("blt-loop").exists())
         .map(str::to_string)
         .collect();
     let mut path = format!("{}:{}", bin.display(), system.join(":"));
     if command_on_path {
         let shim = SHIM.get_or_init(|| {
-            let shim = dir_path("crewpath");
-            std::os::unix::fs::symlink(crew_script(), shim.join("blt-crew")).unwrap();
+            let shim = dir_path("looppath");
+            std::os::unix::fs::symlink(loop_script(), shim.join("blt-loop")).unwrap();
             shim
         });
         path = format!("{}:{path}", shim.display());
     }
-    let mut command = Command::new(crew_script());
+    let mut command = Command::new(loop_script());
     command
         .env_remove("BLT_DIR")
         .env_remove("CLAUDECODE")
@@ -7158,54 +7158,51 @@ fn dir_path(name: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn crew(dir: &Path, args: &[&str]) -> Output {
-    crew_with(dir, args, true)
+fn blt_loop(dir: &Path, args: &[&str]) -> Output {
+    loop_with(dir, args, true)
 }
 
 #[cfg(unix)]
-fn crew_ok(dir: &Path, args: &[&str]) -> String {
-    crew_checked_ok(crew(dir, args), args)
+fn loop_ok(dir: &Path, args: &[&str]) -> String {
+    loop_checked_ok(blt_loop(dir, args), args)
 }
 
 #[cfg(unix)]
-fn crew_checked_ok(o: Output, args: &[&str]) -> String {
+fn loop_checked_ok(o: Output, args: &[&str]) -> String {
     assert!(
         o.status.success(),
-        "crew {args:?} failed: {}",
+        "loop {args:?} failed: {}",
         String::from_utf8_lossy(&o.stderr)
     );
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(
         !out.contains("{{"),
-        "crew {args:?} left a placeholder:\n{out}"
+        "loop {args:?} left a placeholder:\n{out}"
     );
     out
 }
 
 #[cfg(unix)]
-fn crew_refused(dir: &Path, args: &[&str], message: &str) {
-    crew_checked_refused(crew(dir, args), args, message);
+fn loop_refused(dir: &Path, args: &[&str], message: &str) {
+    loop_checked_refused(blt_loop(dir, args), args, message);
 }
 
 #[cfg(unix)]
-fn crew_checked_refused(o: Output, args: &[&str], message: &str) -> String {
+fn loop_checked_refused(o: Output, args: &[&str], message: &str) -> String {
     let err = String::from_utf8_lossy(&o.stderr);
-    assert_eq!(o.status.code(), Some(2), "crew {args:?} must refuse: {err}");
-    assert!(o.stdout.is_empty(), "crew {args:?} refused with stdout");
+    assert_eq!(o.status.code(), Some(2), "loop {args:?} must refuse: {err}");
+    assert!(o.stdout.is_empty(), "loop {args:?} refused with stdout");
     assert!(
         err.contains(message),
-        "crew {args:?}: {err:?} lacks {message:?}"
+        "loop {args:?}: {err:?} lacks {message:?}"
     );
     assert!(
-        err.lines().any(|line| line.starts_with("blt-crew: ")),
-        "crew {args:?}: {err:?}"
+        err.lines().any(|line| line.starts_with("blt-loop: ")),
+        "loop {args:?}: {err:?}"
     );
     assert!(
-        !err.replace("blt-crew", "")
-            .replace("crew file", "")
-            .replace("crew.json", "")
-            .contains("crew"),
-        "crew {args:?} names the script instead of the command: {err:?}"
+        !err.contains("bin/loop"),
+        "loop {args:?} names the script instead of the command: {err:?}"
     );
     err.to_string()
 }
@@ -7213,7 +7210,7 @@ fn crew_checked_refused(o: Output, args: &[&str], message: &str) -> String {
 #[cfg(unix)]
 fn template_heading(template: &str, auditor: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crew/templates")
+        .join("loop/templates")
         .join(template);
     let text = fs::read_to_string(path).unwrap();
     let headings: Vec<&str> = text
@@ -7233,22 +7230,22 @@ fn set_verdict(path: &Path, verdict: &str) {
 }
 
 #[test]
-fn crew_has_no_subtask_rules() {
-    let crew = Path::new(env!("CARGO_MANIFEST_DIR")).join("crew");
-    assert!(!crew.join("roles/splitting.md").exists());
+fn loop_has_no_subtask_rules() {
+    let loop_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    assert!(!loop_dir.join("roles/splitting.md").exists());
     let mut files = vec![
-        crew.join("README.md"),
-        crew.join("SKILL.md"),
-        crew.join("bin/crew"),
+        loop_dir.join("README.md"),
+        loop_dir.join("SKILL.md"),
+        loop_dir.join("bin/loop"),
     ];
     for dir in ["roles", "templates"] {
-        for entry in fs::read_dir(crew.join(dir)).unwrap() {
+        for entry in fs::read_dir(loop_dir.join(dir)).unwrap() {
             files.push(entry.unwrap().path());
         }
     }
     for path in files {
         let text = fs::read_to_string(&path).unwrap().to_lowercase();
-        for rule in CREW_REMOVED_RULES {
+        for rule in LOOP_REMOVED_RULES {
             assert!(
                 !text.contains(rule),
                 "{} still names {rule:?}",
@@ -7258,7 +7255,7 @@ fn crew_has_no_subtask_rules() {
     }
 }
 
-const CREW_REMOVED_RULES: [&str; 6] = [
+const LOOP_REMOVED_RULES: [&str; 6] = [
     "subtask",
     "--parent",
     "splitting",
@@ -7269,14 +7266,14 @@ const CREW_REMOVED_RULES: [&str; 6] = [
 
 #[cfg(unix)]
 #[test]
-fn crew_review_loop() {
+fn loop_review_loop() {
     for tool in ["git", "jq"] {
         assert!(
             Command::new(tool).arg("--version").output().is_ok(),
-            "crew needs {tool} on PATH"
+            "loop needs {tool} on PATH"
         );
     }
-    let d = dir("crew");
+    let d = dir("loop");
     let git = |args: &[&str]| {
         let o = Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
@@ -7292,7 +7289,7 @@ fn crew_review_loop() {
     git(&["commit", "-qm", "init"]);
     ok(&d, &["init", "--no-hooks"]);
     let blt = format!("cd {} && blt", fs::canonicalize(&*d).unwrap().display());
-    let id = add(&d, "Crew issue");
+    let id = add(&d, "Loop issue");
     let contract_approval = |prose: &str, out: &str| {
         assert!(
             prose.contains(&format!(
@@ -7323,15 +7320,15 @@ fn crew_review_loop() {
                 "{role} output and the {name} instructions:\n{out}"
             );
         }
-        assert!(out.contains("# blt-crew: rules for every role"));
-        assert!(out.contains("`blt-crew flow` and `"), "{out}");
+        assert!(out.contains("# blt-loop: rules for every role"));
+        assert!(out.contains("`blt-loop flow` and `"), "{out}");
         assert!(
             out.contains("status ")
                 && out.contains("`\n  and end your last message with its `Next:` line"),
             "every role ends with the next step: {out}"
         );
         let lower = out.to_lowercase();
-        for rule in CREW_REMOVED_RULES {
+        for rule in LOOP_REMOVED_RULES {
             assert!(!lower.contains(rule), "{role} names {rule:?}:\n{out}");
         }
         assert_eq!(
@@ -7340,17 +7337,17 @@ fn crew_review_loop() {
         );
     };
     let lead_first = format!(
-        "Next: blt-crew audit {id} (the lead; extra auditors in parallel: blt-crew audit {id} --extra)\n"
+        "Next: blt-loop audit {id} (the lead; extra auditors in parallel: blt-loop audit {id} --extra)\n"
     );
     let open_next = |issue: &str| {
         format!(
-            "Next: blt-crew dev {issue}, optionally after blt-crew designer {issue}, blt-crew architect {issue} and blt-crew audit {issue}\n"
+            "Next: blt-loop dev {issue}, optionally after blt-loop designer {issue}, blt-loop architect {issue} and blt-loop audit {issue}\n"
         )
     };
 
-    crew_refused(&sub, &["dev", &id, "extra"], "usage: blt-crew dev ID\n");
-    crew_refused(&sub, &["dev"], "usage: blt-crew dev ID\n");
-    let audit_usage = "usage: blt-crew audit ID... or blt-crew audit ID [--extra [N]]";
+    loop_refused(&sub, &["dev", &id, "extra"], "usage: blt-loop dev ID\n");
+    loop_refused(&sub, &["dev"], "usage: blt-loop dev ID\n");
+    let audit_usage = "usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]";
     for args in [
         vec!["audit", &id, "--bogus"],
         vec!["audit", &id, "--extra", "1"],
@@ -7358,16 +7355,16 @@ fn crew_review_loop() {
         vec!["audit", &id, "--extra", "x"],
         vec!["audit", &id, "--extra", "2", "3"],
     ] {
-        crew_refused(&sub, &args, audit_usage);
+        loop_refused(&sub, &args, audit_usage);
     }
-    crew_refused(
+    loop_refused(
         &sub,
         &["audit", &id, "a1"],
         &format!(
-            "{id} is open: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID.\nNext: blt-crew dev {id}, optionally after blt-crew designer {id}, blt-crew architect {id} and blt-crew audit {id}\n"
+            "{id} is open: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID.\nNext: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}\n"
         ),
     );
-    crew_refused(
+    loop_refused(
         &sub,
         &["audit", &id, "--extra"],
         &format!(
@@ -7375,15 +7372,15 @@ fn crew_review_loop() {
             open_next(&id)
         ),
     );
-    crew_refused(&sub, &["close"], "usage: blt-crew close ID...\n");
-    crew_refused(
+    loop_refused(&sub, &["close"], "usage: blt-loop close ID...\n");
+    loop_refused(
         &sub,
         &["close", &id, "x"],
         &format!(
-            "{id} is open: close takes multiple IDs only for closed issues with an uncommitted summary.md.\nNext: blt-crew dev {id}, optionally after blt-crew designer {id}, blt-crew architect {id} and blt-crew audit {id}\n"
+            "{id} is open: close takes multiple IDs only for closed issues with an uncommitted summary.md.\nNext: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}\n"
         ),
     );
-    crew_refused(
+    loop_refused(
         &sub,
         &["close", &id],
         &format!(
@@ -7391,26 +7388,26 @@ fn crew_review_loop() {
             open_next(&id)
         ),
     );
-    crew_refused(&sub, &["status"], "usage: blt-crew status ID [ROUND]");
-    crew_refused(
+    loop_refused(&sub, &["status"], "usage: blt-loop status ID [ROUND]");
+    loop_refused(
         &sub,
         &["status", &id, "1"],
         &format!("{id} has no round 1 (review rounds: 0).\n"),
     );
     let readme =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/README.md")).unwrap();
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("loop/README.md")).unwrap();
     assert!(
         readme
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
             .contains("`status` and the lead cannot show auditors that have not started"),
-        "crew/README.md tells people about auditors that have not started"
+        "loop/README.md tells people about auditors that have not started"
     );
     for (file, limit) in [("dev.md", 350), ("lead.md", 250)] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("crew/roles")
+                .join("loop/roles")
                 .join(file),
         )
         .unwrap();
@@ -7442,7 +7439,7 @@ fn crew_review_loop() {
         "Without that yes, the description stays as it is and the decision goes into the handoff or `decision.md`.",
         "If the person chooses the architect or designer first during a developer or lead session",
         "`blt note ID --by ROLE \"designer first: <one line>\"`",
-        "runs `blt-crew status ID`",
+        "runs `blt-loop status ID`",
         "The lead still runs `blt rework ID`. The issue keeps its claim, and the named role takes the claim at its start.",
         "A lead's decision names every changed contract point",
         "The auditors of the next round audit against the description as it is then",
@@ -7452,22 +7449,22 @@ fn crew_review_loop() {
             "README contract rules lack {rule:?}"
         );
     }
-    let flow = crew_ok(&d.join(".."), &["flow"]);
+    let flow = loop_ok(&d.join(".."), &["flow"]);
     assert_eq!(flow, format!("{section}\n"));
     let flow_prose = flow.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
         "| Step | The person runs | Result |",
-        "| all | or: `/blt-crew work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |",
+        "| all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |",
         "Start each role in a new session for each round",
         "After the lead accepts a round, the person starts the closer; it closes the issue.",
         "| 0a | `blt approve ID`, only for a proposal | an `open` issue; `blt add` makes one at once |",
-        "| 0d | optional: `/blt-crew audit ID` on an open issue | `contract-audit.md` with findings about the contract before development |",
-        "`blt-crew status ID` shows the contract audit and its verdict, when present, before the first review round",
-        "`blt-crew flow` prints this person-facing loop.",
-        "| 5 | `/blt-crew close ID` after an accepted decision |",
-        "| 6 | optional, after close: `/blt-crew archive ID...` |",
-        "| 7 | optional: `/blt-crew audit ID...` |",
-        "| 8 | `/blt-crew close ID...` (or commit by hand) |",
+        "| 0d | optional: `/blt-loop audit ID` on an open issue | `contract-audit.md` with findings about the contract before development |",
+        "`blt-loop status ID` shows the contract audit and its verdict, when present, before the first review round",
+        "`blt-loop flow` prints this person-facing loop.",
+        "| 5 | `/blt-loop close ID` after an accepted decision |",
+        "| 6 | optional, after close: `/blt-loop archive ID...` |",
+        "| 7 | optional: `/blt-loop audit ID...` |",
+        "| 8 | `/blt-loop close ID...` (or commit by hand) |",
     ] {
         assert!(flow_prose.contains(rule), "flow lacks {rule:?}: {flow}");
     }
@@ -7480,31 +7477,31 @@ fn crew_review_loop() {
         "registry",
         "install.sh",
         "Requirements:",
-        "bin/crew",
+        "bin/loop",
         "templates/",
         "roles/",
     ] {
         assert!(!flow.contains(internal), "flow shows {internal:?}: {flow}");
     }
-    crew_refused(&sub, &["flow", "x"], "usage: blt-crew flow");
+    loop_refused(&sub, &["flow", "x"], "usage: blt-loop flow");
     assert_eq!(
-        crew_ok(&sub, &["status", &id]),
+        loop_ok(&sub, &["status", &id]),
         format!(
             "Issue: {id} (open)\nNo review rounds yet.\n\n{}",
             open_next(&id)
         )
     );
-    let direct = crew_with(&sub, &["status", &id], false);
+    let direct = loop_with(&sub, &["status", &id], false);
     assert!(
-        String::from_utf8_lossy(&direct.stdout).ends_with(&format!("/crew/bin/crew audit {id}\n")),
-        "without blt-crew on PATH the next step names the script: {direct:?}"
+        String::from_utf8_lossy(&direct.stdout).ends_with(&format!("/loop/bin/loop audit {id}\n")),
+        "without blt-loop on PATH the next step names the script: {direct:?}"
     );
-    crew_refused(&sub, &["lead", &id], "unknown role");
+    loop_refused(&sub, &["lead", &id], "unknown role");
     for role in ["designer", "architect"] {
-        crew_refused(
+        loop_refused(
             &sub,
             &[role, &id, "extra"],
-            &format!("usage: blt-crew {role} ID"),
+            &format!("usage: blt-loop {role} ID"),
         );
     }
 
@@ -7512,35 +7509,35 @@ fn crew_review_loop() {
         .trim()
         .to_string();
     let approve_next = format!("Next: a person approves it (blt approve {proposal})\n");
-    assert!(crew_ok(&sub, &["status", &proposal]).ends_with(&format!("\n{approve_next}")));
+    assert!(loop_ok(&sub, &["status", &proposal]).ends_with(&format!("\n{approve_next}")));
     for (args, role) in [
         (["designer", proposal.as_str()], "designer"),
         (["architect", proposal.as_str()], "architect"),
         (["audit", proposal.as_str()], "contract auditor"),
     ] {
-        crew_refused(
+        loop_refused(
             &sub,
             &args,
             &format!(
-                "blt-crew: {proposal} is proposed: the {role} works on open issues.\n{approve_next}"
+                "blt-loop: {proposal} is proposed: the {role} works on open issues.\n{approve_next}"
             ),
         );
     }
     assert_eq!(show_value(&d, &proposal)["status"], "proposed");
     ok(&d, &["approve", &proposal]);
     let status_next = |want: String| {
-        let out = crew_ok(&sub, &["status", &proposal]);
+        let out = loop_ok(&sub, &["status", &proposal]);
         assert!(out.ends_with(&format!("\nNext: {want}\n")), "{out}");
     };
     status_next(format!(
-        "blt-crew dev {proposal}, optionally after blt-crew designer {proposal}, blt-crew architect {proposal} and blt-crew audit {proposal}"
+        "blt-loop dev {proposal}, optionally after blt-loop designer {proposal}, blt-loop architect {proposal} and blt-loop audit {proposal}"
     ));
     let gone = ok(&d, &["add", "Gone"]).trim().to_string();
     ok(&d, &["close", &gone, "--reason", "not needed"]);
-    assert!(!crew_ok(&sub, &["status", &gone]).contains("Next:"));
+    assert!(!loop_ok(&sub, &["status", &gone]).contains("Next:"));
     let design = format!(".blt/docs/{}/design.md", key_of(&d, &proposal));
     let architecture = format!(".blt/docs/{}/architecture.md", key_of(&d, &proposal));
-    let out = crew_ok(&sub, &["designer", &proposal]);
+    let out = loop_ok(&sub, &["designer", &proposal]);
     only_role(&out, "designer");
     assert!(!out.contains("Round:"), "{out}");
     assert!(
@@ -7549,17 +7546,17 @@ fn crew_review_loop() {
     );
     assert_eq!(show_value(&d, &proposal)["assignee"], "designer");
     status_next(format!(
-        "blt-crew designer {proposal} (the designer continues)"
+        "blt-loop designer {proposal} (the designer continues)"
     ));
-    crew_refused(
+    loop_refused(
         &sub,
         &["dev", &proposal],
         &format!(
-            "{proposal} is claimed by the designer: the developer starts after it ends.\nNext: blt-crew designer {proposal} (the designer continues)\n"
+            "{proposal} is claimed by the designer: the developer starts after it ends.\nNext: blt-loop designer {proposal} (the designer continues)\n"
         ),
     );
     assert!(
-        crew_ok(&sub, &["designer", &proposal]).contains("\nClaim: kept: claimed by designer\n")
+        loop_ok(&sub, &["designer", &proposal]).contains("\nClaim: kept: claimed by designer\n")
     );
     let designer_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
@@ -7589,9 +7586,9 @@ fn crew_review_loop() {
     );
     ok(&d, &["unclaim", &proposal]);
     status_next(format!(
-        "blt-crew dev {proposal}, optionally after blt-crew architect {proposal} and blt-crew audit {proposal}"
+        "blt-loop dev {proposal}, optionally after blt-loop architect {proposal} and blt-loop audit {proposal}"
     ));
-    let out = crew_ok(&sub, &["architect", &proposal]);
+    let out = loop_ok(&sub, &["architect", &proposal]);
     only_role(&out, "architect");
     assert!(
         out.contains(&format!("\nClaim: claimed {proposal} as architect\n")),
@@ -7643,10 +7640,10 @@ fn crew_review_loop() {
     );
     ok(&d, &["unclaim", &proposal]);
     status_next(format!(
-        "blt-crew dev {proposal}, optionally after blt-crew audit {proposal}"
+        "blt-loop dev {proposal}, optionally after blt-loop audit {proposal}"
     ));
     let contract_audit = format!(".blt/docs/{}/contract-audit.md", key_of(&d, &proposal));
-    let out = crew_ok(&sub, &["audit", &proposal]);
+    let out = loop_ok(&sub, &["audit", &proposal]);
     only_role(&out, "contract auditor");
     assert!(
         out.contains(&format!(
@@ -7655,7 +7652,7 @@ fn crew_review_loop() {
         "{out}"
     );
     status_next(format!(
-        "blt-crew audit {proposal} (the contract auditor continues)"
+        "blt-loop audit {proposal} (the contract auditor continues)"
     ));
     let audit_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
@@ -7713,7 +7710,7 @@ fn crew_review_loop() {
         );
     }
     fs::write(&contract_audit_path, "stale contract audit\n").unwrap();
-    let out = crew_ok(&sub, &["audit", &proposal]);
+    let out = loop_ok(&sub, &["audit", &proposal]);
     assert!(
         out.contains(&format!(
             "Write: {contract_audit} (existing, verdict: in progress)"
@@ -7739,14 +7736,14 @@ fn crew_review_loop() {
             "contract audit: changes needed",
         ],
     );
-    assert!(crew_ok(&sub, &["status", &proposal]).contains(&format!(
+    assert!(loop_ok(&sub, &["status", &proposal]).contains(&format!(
         "Contract audit: {contract_audit}\n  verdict: changes needed, 1 finding\n"
     )));
     let changes = format!(
-        "blt-crew designer {proposal}, blt-crew architect {proposal}, or change the contract by hand and run blt unclaim {proposal}"
+        "blt-loop designer {proposal}, blt-loop architect {proposal}, or change the contract by hand and run blt unclaim {proposal}"
     );
     status_next(changes.clone());
-    crew_refused(
+    loop_refused(
         &sub,
         &["dev", &proposal],
         &format!(
@@ -7757,7 +7754,7 @@ fn crew_review_loop() {
         !ok(&d, &["ready"]).contains(&proposal),
         "a contract audit with changes needed keeps the issue out of blt ready"
     );
-    let again = crew_ok(&sub, &["designer", &proposal]);
+    let again = loop_ok(&sub, &["designer", &proposal]);
     assert!(
         again.contains(&format!(
             "\nClaim: claimed {proposal} as designer (taken over from contract-auditor)\n"
@@ -7790,9 +7787,9 @@ fn crew_review_loop() {
     );
     ok(&d, &["unclaim", &proposal]);
     status_next(format!(
-        "blt-crew dev {proposal}, optionally after blt-crew architect {proposal} and blt-crew audit {proposal}"
+        "blt-loop dev {proposal}, optionally after blt-loop architect {proposal} and blt-loop audit {proposal}"
     ));
-    let out = crew_ok(&sub, &["audit", &proposal]);
+    let out = loop_ok(&sub, &["audit", &proposal]);
     assert!(
         out.contains(&format!(
             "Write: {contract_audit} (existing, verdict: in progress)"
@@ -7811,8 +7808,8 @@ fn crew_review_loop() {
         ],
     );
     ok(&d, &["unclaim", &proposal]);
-    status_next(format!("blt-crew dev {proposal}"));
-    let out = crew_ok(&sub, &["dev", &proposal]);
+    status_next(format!("blt-loop dev {proposal}"));
+    let out = loop_ok(&sub, &["dev", &proposal]);
     assert!(
         out.contains(&format!("       {architecture} (architecture)\n")),
         "{out}"
@@ -7828,17 +7825,17 @@ fn crew_review_loop() {
 
     let taken = add(&d, "Taken");
     ok(&d, &["claim", &taken, "--by", "root"]);
-    let out = crew_ok(&sub, &["dev", &taken]);
+    let out = loop_ok(&sub, &["dev", &taken]);
     assert!(
         out.contains("Claimed by: root\n"),
         "any session continues: {out}"
     );
     assert_eq!(show_value(&d, &taken)["assignee"], "root");
     assert!(
-        crew_ok(&sub, &["status", &taken]).ends_with(&format!("\nNext: blt-crew dev {taken}\n"))
+        loop_ok(&sub, &["status", &taken]).ends_with(&format!("\nNext: blt-loop dev {taken}\n"))
     );
 
-    let out = crew_ok(&sub, &["dev", &id]);
+    let out = loop_ok(&sub, &["dev", &id]);
     only_role(&out, "developer");
     assert!(
         out.contains(&format!("Claim: claimed {id} as dev\n")),
@@ -7857,7 +7854,7 @@ fn crew_review_loop() {
         "Without yes, do not update; record the decision in the handoff",
         "Approving, revising, closing, reopening and releasing are for people; your role names the only exceptions.",
         &format!(
-            "Write crew documents in the language of the issue description of {id}. Talk to the person in the person's language."
+            "Write loop documents in the language of the issue description of {id}. Talk to the person in the person's language."
         ),
     ] {
         assert!(
@@ -7872,19 +7869,19 @@ fn crew_review_loop() {
         "developer prompt lacks the contract-change note author: {out}"
     );
     assert_eq!(show_value(&d, &id)["assignee"], "dev");
-    crew_refused(
+    loop_refused(
         &sub,
         &["audit", &id],
         &format!(
-            "{id} is claimed: complete the developer handoff before audit.\nNext: blt-crew dev {id}\n"
+            "{id} is claimed: complete the developer handoff before audit.\nNext: blt-loop dev {id}\n"
         ),
     );
-    let again = crew_ok(&sub, &["dev", &id]);
+    let again = loop_ok(&sub, &["dev", &id]);
     assert!(again.contains("Claimed by: dev\n"), "{again}");
     assert!(again.contains(&format!("Write: {}/handoff.md (existing)", round(1))));
 
     fs::write(d.join("code.txt"), "b\n").unwrap();
-    let fingerprint = crew_ok(&sub, &["fingerprint"]);
+    let fingerprint = loop_ok(&sub, &["fingerprint"]);
     assert!(fingerprint.starts_with("HEAD "), "{fingerprint}");
     let handoff = d.join(round(1)).join("handoff.md");
     let text = fs::read_to_string(&handoff).unwrap();
@@ -7907,29 +7904,29 @@ fn crew_review_loop() {
         .collect();
     fs::write(&handoff, text.join("\n")).unwrap();
     ok(&d, &["review", &id, "--summary", "round 01: done"]);
-    crew_refused(
+    loop_refused(
         &sub,
         &["dev", &id],
         &format!("code is frozen until the lead auditor returns it with blt rework.\n{lead_first}"),
     );
-    crew_refused(
+    loop_refused(
         &sub,
         &["audit", &id, "--extra", "2"],
         &format!(
-            "round 01 has no report of auditor 2.\nStart a new auditor with: blt-crew audit {id} --extra\n"
+            "round 01 has no report of auditor 2.\nStart a new auditor with: blt-loop audit {id} --extra\n"
         ),
     );
-    crew_refused(
+    loop_refused(
         &sub,
         &["close", &id],
         &format!("the last decision of {id} (round 01) is not accepted: missing.\n{lead_first}"),
     );
 
-    let out = crew_ok(&sub, &["audit", &id, "--extra"]);
+    let out = loop_ok(&sub, &["audit", &id, "--extra"]);
     only_role(&out, "auditor");
     assert!(out.contains("Role:  auditor 2\n"), "{out}");
     assert!(
-        out.contains(&format!("Continue: blt-crew audit {id} --extra 2\n")),
+        out.contains(&format!("Continue: blt-loop audit {id} --extra 2\n")),
         "{out}"
     );
     assert!(out.contains("Code:  matches the handoff"), "{out}");
@@ -7943,12 +7940,12 @@ fn crew_review_loop() {
         "{report}"
     );
     assert!(
-        crew_ok(&sub, &["audit", &id, "--extra", "2"])
+        loop_ok(&sub, &["audit", &id, "--extra", "2"])
             .contains("audit-2.md (existing, verdict: in progress)")
     );
 
     fs::write(d.join("new.txt"), "x\n").unwrap();
-    let changed = crew_ok(&sub, &["audit", &id, "--extra"]);
+    let changed = loop_ok(&sub, &["audit", &id, "--extra"]);
     assert!(changed.contains("Role:  auditor 3\n"), "{changed}");
     assert!(
         changed.contains("WARNING: CHANGED since the handoff"),
@@ -7956,7 +7953,7 @@ fn crew_review_loop() {
     );
     fs::remove_file(d.join("new.txt")).unwrap();
 
-    let status = crew_ok(&sub, &["status", &id]);
+    let status = loop_ok(&sub, &["status", &id]);
     assert!(
         status.contains(&format!("Round 01: {}\n", round(1))),
         "{status}"
@@ -7972,7 +7969,7 @@ fn crew_review_loop() {
     assert!(status.contains("  decision: none\n"), "{status}");
     assert!(
         status.ends_with(&format!(
-            "\nNext: blt-crew audit {id} (the lead; reports: 2, 3)\n"
+            "\nNext: blt-loop audit {id} (the lead; reports: 2, 3)\n"
         )),
         "{status}"
     );
@@ -7997,7 +7994,7 @@ fn crew_review_loop() {
         ("", "in progress"),
     ] {
         set_verdict(&a3, written);
-        let status = crew_ok(&sub, &["status", &id]);
+        let status = loop_ok(&sub, &["status", &id]);
         assert!(
             status.contains(&format!("  report 3: {shown} [by hand]\n")),
             "verdict {written:?}: {status}"
@@ -8018,7 +8015,7 @@ fn crew_review_loop() {
         )
         .unwrap();
         set_verdict(&a3, "changes needed");
-        let status = crew_ok(&sub, &["status", &id]);
+        let status = loop_ok(&sub, &["status", &id]);
         assert!(
             status.contains(&format!("  report 3: {shown} [by hand]\n")),
             "headings {headings:?}: {status}"
@@ -8033,17 +8030,17 @@ fn crew_review_loop() {
     )
     .unwrap();
     assert!(
-        crew_ok(&sub, &["status", &id])
+        loop_ok(&sub, &["status", &id])
             .contains("  report 2: changes needed, 4 findings (P1: 1, P3: 2) [by hand]\n")
     );
     let one = format!(
         "Round 01: {r}\n  handoff: {r}/handoff.md\n\n  report 2: {r}/audit-2.md\n    changes needed: two points, the second\n    wrapped onto a new line.\n    - 2-1 (P3) Later\n    - 2-2 (P1) First\n    - 2-3 (P3) Again\n    - 2-4 Unranked\n\n  report 3: {r}/audit-3.md\n    in progress\n\n  decision: none\n",
         r = round(1)
     );
-    assert_eq!(crew_ok(&sub, &["status", &id, "1"]), one);
-    assert_eq!(crew_ok(&sub, &["status", &id, "01"]), one);
+    assert_eq!(loop_ok(&sub, &["status", &id, "1"]), one);
+    assert_eq!(loop_ok(&sub, &["status", &id, "01"]), one);
     for wrong in ["2", "0", "00", "99999999999999999999"] {
-        crew_refused(
+        loop_refused(
             &sub,
             &["status", &id, wrong],
             &format!("{id} has no round {wrong} (review rounds: 1).\n"),
@@ -8055,26 +8052,26 @@ fn crew_review_loop() {
         vec!["status", &id, ""],
         vec!["status", &id, "1", "2"],
     ] {
-        crew_refused(&sub, &args, "usage: blt-crew status ID [ROUND]\n");
+        loop_refused(&sub, &args, "usage: blt-loop status ID [ROUND]\n");
     }
     set_verdict(&a2, "changes needed");
     assert!(
-        crew_ok(&sub, &["audit", &id, "--extra", "2"])
+        loop_ok(&sub, &["audit", &id, "--extra", "2"])
             .contains("audit-2.md (existing, verdict: changes needed)")
     );
 
-    let out = crew_ok(&sub, &["audit", &id]);
+    let out = loop_ok(&sub, &["audit", &id]);
     only_role(&out, "lead");
     assert!(out.contains("Code:  matches the handoff"), "{out}");
     let lead_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         lead_prose.contains(&format!(
-            "If nothing needs changing, set the verdict to `accepted` and tell the person to start `blt-crew close {id}`. Never run `"
+            "If nothing needs changing, set the verdict to `accepted` and tell the person to start `blt-loop close {id}`. Never run `"
         )),
         "the lead hands an accepted issue to the closer: {out}"
     );
     assert!(
-        out.contains(&format!("2. Run `blt-crew status {id}`.")),
+        out.contains(&format!("2. Run `blt-loop status {id}`.")),
         "the lead reads auditor progress from status: {out}"
     );
     assert!(
@@ -8127,10 +8124,10 @@ fn crew_review_loop() {
         "blt rework {id} --reason \"round 01: see {}/decision.md\"",
         round(1)
     )));
-    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
-        "\nNext: blt-crew audit {id} (the lead continues the round)\n"
+    assert!(loop_ok(&sub, &["status", &id]).ends_with(&format!(
+        "\nNext: blt-loop audit {id} (the lead continues the round)\n"
     )));
-    let again = crew_ok(&sub, &["audit", &id]);
+    let again = loop_ok(&sub, &["audit", &id]);
     assert!(
         again.contains(&format!(
             "{}/decision.md (existing, verdict: in progress)",
@@ -8153,7 +8150,7 @@ fn crew_review_loop() {
     .unwrap();
     set_verdict(&a3, "");
     assert_eq!(
-        crew_ok(&sub, &["status", &id, "1"]),
+        loop_ok(&sub, &["status", &id, "1"]),
         format!(
             "Round 01: {r}\n  handoff: {r}/handoff.md\n\n  report 2: {r}/audit-2.md\n    changes needed\n    - 2-1 (P3) Later\n    - 2-2 (P1) First\n    - 2-3 (P3) Again\n    - 2-4 Unranked\n\n  report 3: {r}/audit-3.md\n    in progress\n\n  report lead: {r}/audit-lead.md\n    in progress\n\n  decision: {r}/decision.md\n    in progress\n",
             r = round(1)
@@ -8163,38 +8160,38 @@ fn crew_review_loop() {
         (
             "accepted",
             "accepted",
-            "blt-crew close {id} (the closer integrates and closes it)",
+            "blt-loop close {id} (the closer integrates and closes it)",
         ),
         (
             "accepted — all D items done,\nnothing left",
             "accepted",
-            "blt-crew close {id} (the closer integrates and closes it)",
+            "blt-loop close {id} (the closer integrates and closes it)",
         ),
         (
             "acceptable",
             "unrecognized verdict",
-            "blt-crew audit {id} (the lead continues the round)",
+            "blt-loop audit {id} (the lead continues the round)",
         ),
         (
             "Accepted",
             "unrecognized verdict",
-            "blt-crew audit {id} (the lead continues the round)",
+            "blt-loop audit {id} (the lead continues the round)",
         ),
         (
             "changes needed: D1 only",
             "changes needed",
-            "blt-crew audit {id} (the lead returns it with blt rework)",
+            "blt-loop audit {id} (the lead returns it with blt rework)",
         ),
     ] {
         set_verdict(&decision, written);
-        let status = crew_ok(&sub, &["status", &id]);
+        let status = loop_ok(&sub, &["status", &id]);
         assert!(
             status.contains(&format!("\n  decision: {shown} [by hand]\n"))
                 && status.ends_with(&format!("\nNext: {}\n", next.replace("{id}", &id))),
             "decision verdict {written:?}: {status}"
         );
         if shown != "accepted" {
-            crew_refused(
+            loop_refused(
                 &sub,
                 &["close", &id],
                 &format!(
@@ -8206,14 +8203,14 @@ fn crew_review_loop() {
     }
     set_verdict(&decision, "accepted");
     fs::write(d.join("code.txt"), "c\n").unwrap();
-    crew_refused(
+    loop_refused(
         &sub,
         &["close", &id],
         &format!(
             "the code of {id} is not the code of the last handoff.\nWARNING: CHANGED since the handoff.\n"
         ),
     );
-    crew_refused(
+    loop_refused(
         &sub,
         &["close", &id],
         &format!(
@@ -8221,7 +8218,7 @@ fn crew_review_loop() {
         ),
     );
     fs::write(d.join("code.txt"), "b\n").unwrap();
-    let out = crew_ok(&sub, &["close", &id]);
+    let out = loop_ok(&sub, &["close", &id]);
     only_role(&out, "closer");
     assert!(
         out.contains("\nMode:  the code is in the main checkout: no rebase, merge, or removal\n")
@@ -8232,17 +8229,17 @@ fn crew_review_loop() {
         "a handoff in the main checkout is closed there: {out}"
     );
     fs::write(d.join("code.txt"), "c\n").unwrap();
-    crew_refused(
+    loop_refused(
         &sub,
         &["close", &id],
         &format!(
-            "are not the accepted change of round 01: they changed after the handoff.\nNext: a person restores the accepted change of round 01 in these files and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n"
+            "are not the accepted change of round 01: they changed after the handoff.\nNext: a person restores the accepted change of round 01 in these files and runs blt-loop close {id} again, or returns it with blt rework {id} --reason TEXT\n"
         ),
     );
     fs::write(d.join("code.txt"), "b\n").unwrap();
     set_verdict(&decision, "changes needed");
-    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!(
-        "\nNext: blt-crew audit {id} (the lead returns it with blt rework)\n"
+    assert!(loop_ok(&sub, &["status", &id]).ends_with(&format!(
+        "\nNext: blt-loop audit {id} (the lead returns it with blt rework)\n"
     )));
     fs::write(
         &decision,
@@ -8262,7 +8259,7 @@ fn crew_review_loop() {
     set_verdict(&a3, "Changes needed: wrong case\nsecond line");
     let lead_report = d.join(format!("{}/audit-lead.md", round(1)));
     set_verdict(&lead_report, "no findings.");
-    let status = crew_ok(&sub, &["status", &id]);
+    let status = loop_ok(&sub, &["status", &id]);
     assert!(
         status.contains(
             "  report 3: unrecognized verdict [by hand]\n  report lead: no findings [by hand]\n  decision: changes needed, 2 changes (P2: 1, P3: 1) [by hand]\n"
@@ -8270,7 +8267,7 @@ fn crew_review_loop() {
         "{status}"
     );
     assert_eq!(
-        crew_ok(&sub, &["status", &id, "1"]),
+        loop_ok(&sub, &["status", &id, "1"]),
         format!(
             "Round 01: {r}\n  handoff: {r}/handoff.md\n\n  report 2: {r}/audit-2.md\n    changes needed\n    - 2-1 (P3) Later\n    - 2-2 (P1) First\n    - 2-3 (P3) Again\n    - 2-4 Unranked\n\n  report 3: {r}/audit-3.md\n    Changes needed: wrong case\n    second line\n    - 3-2 (P?) Real\n\n  report lead: {r}/audit-lead.md\n    no findings.\n\n  decision: {r}/decision.md\n    changes needed: D1 and D2,\n    explained on a second line.\n    - D1 (P2) First change\n    - D2 (P3) Second change\n",
             r = round(1)
@@ -8278,14 +8275,14 @@ fn crew_review_loop() {
     );
 
     ok(&d, &["rework", &id, "--reason", "round 01: see decision"]);
-    let out = crew_ok(&sub, &["dev", &id]);
+    let out = loop_ok(&sub, &["dev", &id]);
     assert!(out.contains("Mode:  fixes after round-01"), "{out}");
     assert!(out.contains(&format!("Read:  {}/decision.md", round(1))));
     assert!(out.contains(&format!("Write: {}/handoff.md (created)", round(2))));
     assert!(out.contains("round 02: <one line>"));
-    assert!(crew_ok(&sub, &["status", &id]).ends_with(&format!("\nNext: blt-crew dev {id}\n")));
+    assert!(loop_ok(&sub, &["status", &id]).ends_with(&format!("\nNext: blt-loop dev {id}\n")));
     ok(&d, &["review", &id, "--summary", "round 02: fixed"]);
-    let status = crew_ok(&sub, &["status", &id]);
+    let status = loop_ok(&sub, &["status", &id]);
     assert!(
         status.contains("  report lead: no findings [by hand]\n"),
         "{status}"
@@ -8304,7 +8301,7 @@ fn crew_review_loop() {
         )),
         "{status}"
     );
-    let out = crew_ok(&sub, &["audit", &id, "--extra"]);
+    let out = loop_ok(&sub, &["audit", &id, "--extra"]);
     assert!(
         out.contains("Role:  auditor 2\n"),
         "numbering restarts each round: {out}"
@@ -8318,8 +8315,8 @@ fn crew_review_loop() {
 
 #[cfg(unix)]
 #[test]
-fn crew_status_reads_rounds_past_07() {
-    let d = dir("crewrounds");
+fn loop_status_reads_rounds_past_07() {
+    let d = dir("looprounds");
     let o = Command::new("git")
         .args(["init", "-q"])
         .current_dir(&d)
@@ -8339,14 +8336,14 @@ fn crew_status_reads_rounds_past_07() {
     for (asked, shown) in [("08", 8), ("09", 9), ("010", 10), ("10", 10)] {
         let r = format!(".blt/docs/{key}/review/round-{shown:02}");
         assert_eq!(
-            crew_ok(&d, &["status", &id, asked]),
+            loop_ok(&d, &["status", &id, asked]),
             format!(
                 "Round {shown:02}: {r}\n  handoff: missing\n\n  reports: none\n\n  decision: none\n"
             ),
             "status {asked}"
         );
     }
-    crew_refused(
+    loop_refused(
         &d,
         &["status", &id, "011"],
         &format!("{id} has no round 011 (review rounds: 10).\n"),
@@ -8355,8 +8352,8 @@ fn crew_status_reads_rounds_past_07() {
 
 #[cfg(unix)]
 #[test]
-fn crew_roles_act_on_the_person_s_contract_decisions() {
-    let d = dir("crewfirst");
+fn loop_roles_act_on_the_person_s_contract_decisions() {
+    let d = dir("loopfirst");
     git_repo(&d, &["init", "-q"]);
     fs::write(d.join("code.txt"), "a\n").unwrap();
     git_repo(&d, &["add", "code.txt"]);
@@ -8365,18 +8362,18 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     let id = add(&d, "First");
     let key = key_of(&d, &id);
     let first = |issue: &str, role: &str| {
-        format!("\nNext: blt-crew {role} {issue} (the {role} goes first)\n")
+        format!("\nNext: blt-loop {role} {issue} (the {role} goes first)\n")
     };
     let next = |issue: &str, want: &str| {
-        let out = crew_ok(&d, &["status", issue]);
+        let out = loop_ok(&d, &["status", issue]);
         assert!(out.ends_with(want), "{out}");
     };
     let before_ready = |issue: &str, role: &str| {
-        let status = crew_ok(&d, &["status", issue]);
+        let status = loop_ok(&d, &["status", issue]);
         assert!(status.ends_with(&first(issue, role)), "{status}");
         let args = ["dev", issue];
-        let refused = crew_checked_refused(
-            crew(&d, &args),
+        let refused = loop_checked_refused(
+            blt_loop(&d, &args),
             &args,
             &format!(
                 "{issue} waits for the {role}: its \"{role} first:\" note has no later ready note.\n"
@@ -8385,14 +8382,14 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
         assert_eq!(refused.lines().last(), status.lines().last(), "{refused}");
     };
 
-    let dev = crew_ok(&d, &["dev", &id]);
+    let dev = loop_ok(&d, &["dev", &id]);
     let dev_prose = dev.split_whitespace().collect::<Vec<_>>().join(" ");
     let blt = format!("cd {} && blt", fs::canonicalize(&*d).unwrap().display());
     let first_role_block = format!(
         concat!(
             "If the person chooses the architect or designer first, run ",
             "`{blt} note {id} --by dev \"<role> first: <one line>\"` and ",
-            "`blt-crew status {id}`, then stop. Keep the claim. ",
+            "`blt-loop status {id}`, then stop. Keep the claim. ",
             "If a command fails, stop and tell the person."
         ),
         blt = blt,
@@ -8419,7 +8416,7 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     next(&id, &first(&id, "architect"));
     ok(&d, &["note", &id, "--by", "dev", "contract ready: steps"]);
     next(&id, &first(&id, "architect"));
-    let out = crew_ok(&d, &["architect", &id]);
+    let out = loop_ok(&d, &["architect", &id]);
     assert!(
         out.contains(&format!(
             "\nClaim: claimed {id} as architect (taken over from dev)\n"
@@ -8434,7 +8431,7 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     ok(&d, &["unclaim", &id]);
     next(
         &id,
-        &format!("\nNext: blt-crew dev {id}, optionally after blt-crew audit {id}\n"),
+        &format!("\nNext: blt-loop dev {id}, optionally after blt-loop audit {id}\n"),
     );
 
     let file = d.join(format!(".blt/open/{key}.md"));
@@ -8466,7 +8463,7 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     next(
         &id,
         &format!(
-            "\nNext: blt-crew dev {id}, optionally after blt-crew architect {id} and blt-crew audit {id}\n"
+            "\nNext: blt-loop dev {id}, optionally after blt-loop architect {id} and blt-loop audit {id}\n"
         ),
     );
     ok(&d, &["note", &id, "--by", "dev", "designer first: again"]);
@@ -8485,8 +8482,8 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     ] {
         let malformed = add(&d, "Malformed");
         ok(&d, &["note", &malformed, "--by", "dev", reason]);
-        let out = crew_ok(&d, &["status", &malformed]);
-        assert!(out.ends_with(&format!("\nNext: blt-crew dev {malformed}, optionally after blt-crew designer {malformed}, blt-crew architect {malformed} and blt-crew audit {malformed}\n")), "{out}");
+        let out = loop_ok(&d, &["status", &malformed]);
+        assert!(out.ends_with(&format!("\nNext: blt-loop dev {malformed}, optionally after blt-loop designer {malformed}, blt-loop architect {malformed} and blt-loop audit {malformed}\n")), "{out}");
     }
 
     let revised = add(&d, "Revised");
@@ -8507,11 +8504,11 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     let other = add(&d, "Other");
     ok(&d, &["claim", &other, "--by", "root"]);
     for role in ["designer", "architect"] {
-        crew_refused(
+        loop_refused(
             &d,
             &[role, &other],
             &format!(
-                "{other} is claimed by root, not by a role of blt-crew.\nNext: the holder of the claim ends the work, or a person runs blt unclaim {other}\n"
+                "{other} is claimed by root, not by a role of blt-loop.\nNext: the holder of the claim ends the work, or a person runs blt unclaim {other}\n"
             ),
         );
     }
@@ -8520,15 +8517,15 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     ok(&d, &["claim", &led, "--by", "dev"]);
     ok(&d, &["review", &led, "--summary", "round 01: done"]);
     for role in ["designer", "architect"] {
-        crew_refused(
+        loop_refused(
             &d,
             &[role, &led],
             &format!(
-                "{led} is in review: the {role} works on open issues, before review.\nNext: blt-crew audit {led}"
+                "{led} is in review: the {role} works on open issues, before review.\nNext: blt-loop audit {led}"
             ),
         );
     }
-    let lead = crew_ok(&d, &["audit", &led]);
+    let lead = loop_ok(&d, &["audit", &led]);
     assert!(
         lead.contains("\n       (no other auditor reports)\nWrite: "),
         "{lead}"
@@ -8537,7 +8534,7 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     for rule in [
         "Name every contract point changed",
         "blt rework",
-        "blt-crew close",
+        "blt-loop close",
     ] {
         assert!(
             lead_prose.contains(rule),
@@ -8563,7 +8560,7 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     ok(&d, &["rework", &led, "--reason", "round 01: see decision"]);
     assert_eq!(show_value(&d, &led)["assignee"], "dev");
     before_ready(&led, "designer");
-    let out = crew_ok(&d, &["designer", &led]);
+    let out = loop_ok(&d, &["designer", &led]);
     assert!(
         out.contains(&format!(
             "\nClaim: claimed {led} as designer (taken over from dev)\n"
@@ -8575,7 +8572,7 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
         &["note", &led, "--by", "designer", "design ready: screen"],
     );
     ok(&d, &["unclaim", &led]);
-    let out = crew_ok(&d, &["dev", &led]);
+    let out = loop_ok(&d, &["dev", &led]);
     assert!(out.contains("Mode:  fixes after round-01"), "{out}");
     assert!(
         out.contains(&format!("Claim: claimed {led} as dev\n")),
@@ -8585,17 +8582,17 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
 
 #[cfg(unix)]
 #[test]
-fn crew_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
-    let d = dir("crewblocked");
+fn loop_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
+    let d = dir("loopblocked");
     git_repo(&d, &["init", "-q"]);
     ok(&d, &["init", "--no-hooks"]);
     let blocker = add(&d, "Blocker");
     let id = add(&d, "Blocked");
     ok(&d, &["dep", "add", &id, &blocker]);
-    let status = crew_ok(&d, &["status", &id]);
+    let status = loop_ok(&d, &["status", &id]);
     assert!(
         status.ends_with(&format!(
-            "\nNext: blt-crew dev {id}, optionally after blt-crew designer {id}, blt-crew architect {id} and blt-crew audit {id}\n"
+            "\nNext: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}\n"
         )),
         "{status}"
     );
@@ -8604,7 +8601,7 @@ fn crew_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
         ("architect", "architect"),
         ("audit", "contract-auditor"),
     ] {
-        let out = crew_ok(&d, &[role, &id]);
+        let out = loop_ok(&d, &[role, &id]);
         assert!(
             out.contains(&format!("\nClaim: claimed {id} as {by}\n")),
             "{out}"
@@ -8620,16 +8617,16 @@ fn crew_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
     let deferred = add(&d, "Deferred");
     ok(&d, &["defer", &deferred, "--until", "2999-01-01"]);
     let clear = format!("Next: a person clears the defer (blt defer {deferred} --clear)\n");
-    let status = crew_ok(&d, &["status", &deferred]);
+    let status = loop_ok(&d, &["status", &deferred]);
     assert!(status.ends_with(&format!("\n{clear}")), "{status}");
     for role in ["designer", "architect", "audit"] {
-        assert!(!status.contains(&format!("blt-crew {role}")), "{status}");
+        assert!(!status.contains(&format!("blt-loop {role}")), "{status}");
         let name = if role == "audit" {
             "contract auditor"
         } else {
             role
         };
-        crew_refused(
+        loop_refused(
             &d,
             &[role, &deferred],
             &format!(
@@ -8642,7 +8639,7 @@ fn crew_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
     let closed = add(&d, "Closed");
     ok(&d, &["close", &closed, "--reason", "done"]);
     for role in ["designer", "architect"] {
-        crew_refused(
+        loop_refused(
             &d,
             &[role, &closed],
             &format!("{closed} is closed: the {role} works on open issues.\nNext: none\n"),
@@ -8652,8 +8649,8 @@ fn crew_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
 
 #[cfg(unix)]
 #[test]
-fn crew_follows_blt_dir() {
-    let d = dir("b24-crew");
+fn loop_follows_blt_dir() {
+    let d = dir("b24-loop");
     let s = fs::canonicalize(&*d).unwrap();
     let (a, b) = (s.join("a"), s.join("b"));
     for place in [&a, &b] {
@@ -8671,7 +8668,7 @@ fn crew_follows_blt_dir() {
     );
     let value = b.join(".blt").to_str().unwrap().to_string();
     let with_dir = |place: &Path, value: &str, args: &[&str]| {
-        crew_command(place, args, true)
+        loop_command(place, args, true)
             .env("BLT_DIR", value)
             .output()
             .unwrap()
@@ -8741,7 +8738,7 @@ fn crew_follows_blt_dir() {
     );
     assert!(
         moved.contains(&format!(
-            "Worktree: {} (branch main), recorded in the handoff; work there, not in {} where crew was started\n",
+            "Worktree: {} (branch main), recorded in the handoff; work there, not in {} where blt-loop was started\n",
             a.display(),
             wt.display()
         )),
@@ -8758,8 +8755,8 @@ fn crew_follows_blt_dir() {
 
 #[cfg(unix)]
 #[test]
-fn crew_prints_commands_for_relative_blt_dir() {
-    let d = dir("b24-crew-relative");
+fn loop_prints_commands_for_relative_blt_dir() {
+    let d = dir("b24-loop-relative");
     let s = fs::canonicalize(&*d).unwrap();
     git_repo(&s, &["init", "-q", "-b", "main"]);
     let (a, b) = (s.join("a"), s.join("b"));
@@ -8771,7 +8768,7 @@ fn crew_prints_commands_for_relative_blt_dir() {
     let id = add(&b, "only in b");
     let a_before = tree_bytes_b23(&a.join(".blt"));
     let with_dir = |args: &[&str]| {
-        crew_command(&s, args, true)
+        loop_command(&s, args, true)
             .env("BLT_DIR", "b/.blt")
             .output()
             .unwrap()
@@ -8826,8 +8823,8 @@ fn crew_prints_commands_for_relative_blt_dir() {
 
 #[cfg(unix)]
 #[test]
-fn crew_follows_blt_dir_from_bare_repository_worktree() {
-    let d = dir("b24-crew-bare");
+fn loop_follows_blt_dir_from_bare_repository_worktree() {
+    let d = dir("b24-loop-bare");
     let s = fs::canonicalize(&*d).unwrap();
     let (main, _) = branch_with_registry(&s);
     let bare = s.join("bare.git");
@@ -8853,7 +8850,7 @@ fn crew_follows_blt_dir_from_bare_repository_worktree() {
     let main_before = tree_bytes_b23(&main.join(".blt"));
     let wt_before = tree_bytes_b23(&wt.join(".blt"));
 
-    let refused = crew(&wt, &["dev", &id]);
+    let refused = blt_loop(&wt, &["dev", &id]);
     assert!(!refused.status.success(), "{refused:?}");
     assert!(
         String::from_utf8_lossy(&refused.stderr).contains("linked worktree of a bare repository"),
@@ -8861,7 +8858,7 @@ fn crew_follows_blt_dir_from_bare_repository_worktree() {
     );
 
     let value = registry.join(".blt").to_str().unwrap().to_string();
-    let out = crew_command(&wt, &["dev", &id], true)
+    let out = loop_command(&wt, &["dev", &id], true)
         .env("BLT_DIR", &value)
         .output()
         .unwrap();
@@ -8894,7 +8891,7 @@ fn crew_follows_blt_dir_from_bare_repository_worktree() {
 
 #[cfg(unix)]
 #[test]
-fn crew_linked_worktree() {
+fn loop_linked_worktree() {
     let d = dir("worktrees");
     let main = fs::canonicalize(&*d).unwrap().join("main");
     fs::create_dir(&main).unwrap();
@@ -8950,10 +8947,10 @@ fn crew_linked_worktree() {
         assert!(commands > 0, "{out}");
     };
 
-    let rooted_out = crew_with_root(&sub, &["dev", &id], true, Some(&inherited_root));
+    let rooted_out = loop_with_root(&sub, &["dev", &id], true, Some(&inherited_root));
     assert!(
         rooted_out.status.success(),
-        "crew with ROOT failed: {rooted_out:?}"
+        "loop with ROOT failed: {rooted_out:?}"
     );
     let out = String::from_utf8(rooted_out.stdout).unwrap();
     assert!(
@@ -8978,7 +8975,7 @@ fn crew_linked_worktree() {
         );
     }
     assert!(
-        out.contains(&format!("`cd {} && blt-crew fingerprint`", wt.display())),
+        out.contains(&format!("`cd {} && blt-loop fingerprint`", wt.display())),
         "{out}"
     );
     only_rooted(&out);
@@ -8990,7 +8987,7 @@ fn crew_linked_worktree() {
     );
     let round = format!(".blt/docs/{}/review/round-01", key_of(&main, &id));
     assert!(!wt.join(&round).exists());
-    let rooted_status = crew_with_root(&sub, &["status", &id], true, Some(&inherited_root));
+    let rooted_status = loop_with_root(&sub, &["status", &id], true, Some(&inherited_root));
     assert!(
         rooted_status.status.success(),
         "status with ROOT failed: {rooted_status:?}"
@@ -9000,7 +8997,7 @@ fn crew_linked_worktree() {
         rooted_status.starts_with(&format!("Issue: {id} (claimed, dev)\n")),
         "ROOT must select the main registry: {rooted_status}"
     );
-    assert_eq!(rooted_status, crew_ok(&sub, &["status", &id]));
+    assert_eq!(rooted_status, loop_ok(&sub, &["status", &id]));
     let handoff = main.join(&round).join("handoff.md");
     let recorded = format!(
         "\nWorktree: {}\nBranch: b1-worktree\nFingerprint: ",
@@ -9008,16 +9005,16 @@ fn crew_linked_worktree() {
     );
     assert!(fs::read_to_string(&handoff).unwrap().contains(&recorded));
 
-    let elsewhere = crew_ok(&main, &["dev", &id]);
+    let elsewhere = loop_ok(&main, &["dev", &id]);
     assert!(
         elsewhere.contains(&format!(
-            "Worktree: {} (branch b1-worktree), recorded in the handoff; work there, not in {} where crew was started\n",
+            "Worktree: {} (branch b1-worktree), recorded in the handoff; work there, not in {} where blt-loop was started\n",
             wt.display(),
             main.display()
         )),
         "the recorded worktree wins: {elsewhere}"
     );
-    let again = crew_ok(&wt, &["dev", &id]);
+    let again = loop_ok(&wt, &["dev", &id]);
     assert!(
         again.contains(&format!(
             "Worktree: {} (branch b1-worktree), recorded in the handoff\n",
@@ -9030,7 +9027,7 @@ fn crew_linked_worktree() {
     assert_eq!(text.matches("Worktree: ").count(), 1, "{text}");
 
     fs::write(wt.join("code.txt"), "b\n").unwrap();
-    let fingerprint = crew_ok(&wt, &["fingerprint"]);
+    let fingerprint = loop_ok(&wt, &["fingerprint"]);
     let text: Vec<String> = text
         .lines()
         .map(|line| {
@@ -9062,9 +9059,9 @@ fn crew_linked_worktree() {
         missing.display()
     );
     for dir in [&main, &sub] {
-        assert!(crew_ok(dir, &["status", &id]).contains(&missing_warning));
+        assert!(loop_ok(dir, &["status", &id]).contains(&missing_warning));
     }
-    let missing_audit = crew_ok(&sub, &["audit", &id, "--extra"]);
+    let missing_audit = loop_ok(&sub, &["audit", &id, "--extra"]);
     assert!(missing_audit.contains(&missing_warning), "{missing_audit}");
     fs::remove_file(main.join(&round).join("audit-2.md")).unwrap();
     fs::write(&handoff, restored_handoff).unwrap();
@@ -9075,17 +9072,17 @@ fn crew_linked_worktree() {
         fingerprint.trim()
     );
     for dir in [&main, &sub] {
-        let status = crew_ok(dir, &["status", &id]);
+        let status = loop_ok(dir, &["status", &id]);
         assert!(
             status.starts_with(&format!("Issue: {id} (review, dev)\n{matches}")),
             "{status}"
         );
     }
-    let out = crew_ok(&sub, &["audit", &id, "--extra"]);
+    let out = loop_ok(&sub, &["audit", &id, "--extra"]);
     assert!(out.contains(&matches), "{out}");
     assert!(main.join(&round).join("audit-2.md").is_file());
     only_rooted(&out);
-    let out = crew_ok(&sub, &["audit", &id]);
+    let out = loop_ok(&sub, &["audit", &id]);
     assert!(out.contains(&matches), "{out}");
     assert!(
         out.contains(&format!("`{rooted}rework {id} --reason")),
@@ -9096,12 +9093,12 @@ fn crew_linked_worktree() {
 
     fs::write(wt.join("code.txt"), "c\n").unwrap();
     let changed = format!("{place}Code:  WARNING: CHANGED since the handoff.\n");
-    assert!(crew_ok(&main, &["status", &id]).contains(&changed));
-    assert!(crew_ok(&sub, &["audit", &id, "--extra", "2"]).contains(&changed));
+    assert!(loop_ok(&main, &["status", &id]).contains(&changed));
+    assert!(loop_ok(&sub, &["audit", &id, "--extra", "2"]).contains(&changed));
 
     ok(&main, &["approve", &proposal]);
     for role in ["designer", "architect"] {
-        let out = crew_ok(&sub, &[role, &proposal]);
+        let out = loop_ok(&sub, &[role, &proposal]);
         assert!(
             out.contains(&format!("({rooted}update {proposal} --body -)")),
             "{out}"
@@ -9115,7 +9112,7 @@ fn crew_linked_worktree() {
     let linked = bare.join("linked");
     git(&bare, &["worktree", "add", "-q", "-b", "b2-x", "linked"]);
     let unregistered = fs::canonicalize(&*bare).unwrap();
-    crew_refused(
+    loop_refused(
         &linked,
         &["status", "B1"],
         &format!(
@@ -9147,7 +9144,7 @@ fn crew_linked_worktree() {
             linked.to_str().unwrap(),
         ],
     );
-    crew_refused(
+    loop_refused(
         &linked,
         &["status", "B1"],
         "is a linked worktree of a bare repository: there is no main checkout with the registry.",
@@ -9282,14 +9279,14 @@ impl Closer {
             closer_git(&c.code, &["add", "new.txt"]);
             closer_git(&c.code, &["commit", "-qm", "Add new file"]);
         }
-        c.crew_ok(&["dev", &c.id]);
+        c.loop_ok(&["dev", &c.id]);
         if !committed_code {
             fs::write(c.code.join("code.txt"), "b\n").unwrap();
             fs::write(c.code.join("new.txt"), "n\n").unwrap();
         }
         c.record_fingerprint();
         ok(&c.root, &["review", &c.id, "--summary", "round 01: done"]);
-        c.crew_ok(&["audit", &c.id]);
+        c.loop_ok(&["audit", &c.id]);
         set_verdict(&c.round().join("decision.md"), "accepted");
         if linked {
             fs::write(c.main.join("other.txt"), "o\n").unwrap();
@@ -9302,7 +9299,7 @@ impl Closer {
     }
 
     fn record_fingerprint(&mut self) {
-        self.fingerprint = crew_ok(&self.code, &["fingerprint"]).trim().to_string();
+        self.fingerprint = loop_ok(&self.code, &["fingerprint"]).trim().to_string();
         let handoff = self.round().join("handoff.md");
         let text: Vec<String> = fs::read_to_string(&handoff)
             .unwrap()
@@ -9323,28 +9320,28 @@ impl Closer {
             .join(format!(".blt/docs/{}/review/round-01", self.key))
     }
 
-    fn crew(&self, args: &[&str]) -> Output {
+    fn blt_loop(&self, args: &[&str]) -> Output {
         let run = match self.run.strip_prefix(&self.code) {
             Ok(inner) if !self.run.exists() => self.main.join(inner),
             _ => self.run.clone(),
         };
-        let mut command = crew_command(&run, args, true);
+        let mut command = loop_command(&run, args, true);
         if let Some(blt_dir) = &self.blt_dir {
             command.env("BLT_DIR", blt_dir);
         }
         command.output().unwrap()
     }
 
-    fn crew_ok(&self, args: &[&str]) -> String {
-        crew_checked_ok(self.crew(args), args)
+    fn loop_ok(&self, args: &[&str]) -> String {
+        loop_checked_ok(self.blt_loop(args), args)
     }
 
     fn close(&self) -> String {
-        self.crew_ok(&["close", &self.id])
+        self.loop_ok(&["close", &self.id])
     }
 
     fn refused(&self, message: &str) -> String {
-        let err = crew_checked_refused(self.crew(&["close", &self.id]), &["close"], message);
+        let err = loop_checked_refused(self.blt_loop(&["close", &self.id]), &["close"], message);
         assert!(
             !err.contains("(branch )") && !err.contains("out  in"),
             "a refusal with an empty branch name: {err}"
@@ -9393,7 +9390,7 @@ impl Closer {
         assert_eq!(
             err,
             format!(
-                "blt-crew: {id} is closed, and its accepted code is not on main. A person reopens it with blt reopen {id} or integrates the code by hand.\nNext: a person runs blt reopen {id}, or integrates the code and keeps the issue closed\n",
+                "blt-loop: {id} is closed, and its accepted code is not on main. A person reopens it with blt reopen {id} or integrates the code by hand.\nNext: a person runs blt reopen {id}, or integrates the code and keeps the issue closed\n",
                 id = self.id
             )
         );
@@ -9557,7 +9554,7 @@ impl Closer {
         );
         assert_eq!(show_value(&self.root, &self.id)["status"], "closed");
         self.refused(&format!(
-            "blt-crew: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
+            "blt-loop: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
             self.id
         ));
     }
@@ -9648,11 +9645,11 @@ fn mode_project(name: &str) -> (PathBuf, impl Fn(&Path, &[&str]) -> String) {
 }
 
 #[cfg(unix)]
-fn set_crew(main: &Path, crew: &str) {
-    let text = if crew.is_empty() {
+fn set_loop(main: &Path, section: &str) {
+    let text = if section.is_empty() {
         "{\n  \"prefix\": \"B\"\n}\n".to_string()
     } else {
-        format!("{{\n  \"prefix\": \"B\",\n  \"crew\": {crew}\n}}\n")
+        format!("{{\n  \"prefix\": \"B\",\n  \"loop\": {section}\n}}\n")
     };
     fs::write(main.join(".blt/config.json"), text).unwrap();
 }
@@ -9667,17 +9664,17 @@ fn round_handoff(main: &Path, id: &str, round: u32) -> PathBuf {
 
 #[cfg(unix)]
 #[test]
-fn crew_project_mode_without_a_section_and_in_checkout_mode() {
+fn loop_project_mode_without_a_section_and_in_checkout_mode() {
     let (main, _git) = mode_project("pmode-checkout");
     let id = add(&main, "Plain work");
-    let out = crew_ok(&main, &["dev", &id]);
+    let out = loop_ok(&main, &["dev", &id]);
     assert!(
         out.contains(
-            "\nCrew mode: not set in .blt/config.json, so crew works as in checkout; blt-crew config sets it\n"
+            "\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\n"
         ),
         "{out}"
     );
-    assert_eq!(out.matches("\nCrew mode: ").count(), 1, "{out}");
+    assert_eq!(out.matches("\nLoop mode: ").count(), 1, "{out}");
     assert!(
         out.contains(&format!(
             "\nWorktree: {} (branch main), recorded in the handoff\n",
@@ -9687,13 +9684,13 @@ fn crew_project_mode_without_a_section_and_in_checkout_mode() {
     );
     assert!(!main.with_file_name("Proj-b1").exists());
 
-    set_crew(&main, "{\"mode\": \"checkout\"}");
+    set_loop(&main, "{\"mode\": \"checkout\"}");
     let other = add(&main, "Checkout work");
     let sub = main.join("sub");
     fs::create_dir(&sub).unwrap();
-    let out = crew_ok(&sub, &["dev", &other]);
+    let out = loop_ok(&sub, &["dev", &other]);
     assert!(
-        out.contains("\nCrew mode: checkout (.blt/config.json)\n"),
+        out.contains("\nLoop mode: checkout (.blt/config.json)\n"),
         "{out}"
     );
     assert!(
@@ -9720,9 +9717,9 @@ fn crew_project_mode_without_a_section_and_in_checkout_mode() {
 
 #[cfg(unix)]
 #[test]
-fn crew_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
+fn loop_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
     let (main, git) = mode_project("pmode-worktree");
-    set_crew(&main, "{\"mode\": \"worktree\"}");
+    set_loop(&main, "{\"mode\": \"worktree\"}");
     let id = add(&main, "Make  Żółw's API, v2!");
     git(&main, &["checkout", "-q", "-b", "trunk"]);
     fs::write(main.join("code.txt"), "trunk\n").unwrap();
@@ -9733,21 +9730,21 @@ fn crew_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
     let sub = main.join("sub");
     fs::create_dir(&sub).unwrap();
 
-    let out = crew_ok(&sub, &["dev", &id]);
+    let out = loop_ok(&sub, &["dev", &id]);
     assert!(
-        out.contains("\nCrew mode: worktree (.blt/config.json)\n"),
+        out.contains("\nLoop mode: worktree (.blt/config.json)\n"),
         "{out}"
     );
     assert!(
         out.contains(&format!(
-            "\nWorktree: {} (branch {branch}), made by crew from trunk, recorded in the handoff; work there, not in {} where crew was started\n",
+            "\nWorktree: {} (branch {branch}), made by blt-loop from trunk, recorded in the handoff; work there, not in {} where blt-loop was started\n",
             wt.display(),
             main.display()
         )),
         "{out}"
     );
     assert!(
-        out.contains(&format!("`cd {} && blt-crew fingerprint`", wt.display())),
+        out.contains(&format!("`cd {} && blt-loop fingerprint`", wt.display())),
         "{out}"
     );
     assert_eq!(show_value(&main, &id)["status"], "claimed");
@@ -9767,16 +9764,16 @@ fn crew_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
     );
     assert!(fs::read_to_string(&handoff).unwrap().contains(&recorded));
 
-    let again = crew_ok(&main, &["dev", &id]);
+    let again = loop_ok(&main, &["dev", &id]);
     assert!(
         again.contains(&format!(
-            "\nWorktree: {} (branch {branch}), recorded in the handoff; work there, not in {} where crew was started\n",
+            "\nWorktree: {} (branch {branch}), recorded in the handoff; work there, not in {} where blt-loop was started\n",
             wt.display(),
             main.display()
         )),
         "{again}"
     );
-    let inside = crew_ok(&wt, &["dev", &id]);
+    let inside = loop_ok(&wt, &["dev", &id]);
     assert!(
         inside.contains(&format!(
             "\nWorktree: {} (branch {branch}), recorded in the handoff\n",
@@ -9794,7 +9791,7 @@ fn crew_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
 
     ok(&main, &["review", &id, "--summary", "round 01: done"]);
     ok(&main, &["rework", &id, "--reason", "again"]);
-    let fixes = crew_ok(&main, &["dev", &id]);
+    let fixes = loop_ok(&main, &["dev", &id]);
     assert!(fixes.contains("Mode:  fixes after round-01"), "{fixes}");
     assert!(
         fixes.contains(&format!(
@@ -9813,15 +9810,15 @@ fn crew_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
             .matches("\nworktree ")
             .count(),
         1,
-        "crew made exactly one worktree"
+        "blt-loop made exactly one worktree"
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_project_mode_worktree_starts_from_the_main_checkout_branch() {
+fn loop_project_mode_worktree_starts_from_the_main_checkout_branch() {
     let (main, git) = mode_project("pmode-base");
-    set_crew(&main, "{\"mode\": \"worktree\"}");
+    set_loop(&main, "{\"mode\": \"worktree\"}");
     let id = add(&main, "Base");
     let tip = git(&main, &["rev-parse", "HEAD"]);
     let side = main.with_file_name("Side");
@@ -9840,11 +9837,11 @@ fn crew_project_mode_worktree_starts_from_the_main_checkout_branch() {
     git(&side, &["commit", "-qam", "side"]);
     assert_ne!(git(&side, &["rev-parse", "HEAD"]), tip);
 
-    let out = crew_ok(&side, &["dev", &id]);
+    let out = loop_ok(&side, &["dev", &id]);
     let wt = main.with_file_name("Proj-b1");
     assert!(
         out.contains(&format!(
-            "\nWorktree: {} (branch b1-base), made by crew from main, recorded in the handoff; work there, not in {} where crew was started\n",
+            "\nWorktree: {} (branch b1-base), made by blt-loop from main, recorded in the handoff; work there, not in {} where blt-loop was started\n",
             wt.display(),
             side.display()
         )),
@@ -9859,9 +9856,9 @@ fn crew_project_mode_worktree_starts_from_the_main_checkout_branch() {
 
 #[cfg(unix)]
 #[test]
-fn crew_project_mode_refuses_a_path_git_still_registers() {
+fn loop_project_mode_refuses_a_path_git_still_registers() {
     let (main, git) = mode_project("pmode-stale");
-    set_crew(&main, "{\"mode\": \"worktree\"}");
+    set_loop(&main, "{\"mode\": \"worktree\"}");
     let id = add(&main, "Stale");
     let key = key_of(&main, &id);
     let wt = main.with_file_name("Proj-b1");
@@ -9878,11 +9875,11 @@ fn crew_project_mode_refuses_a_path_git_still_registers() {
         ],
     );
     fs::remove_dir_all(&wt).unwrap();
-    crew_refused(
+    loop_refused(
         &main,
         &["dev", &id],
         &format!(
-            "blt-crew: the blt-crew mode is worktree, and no handoff of {id} records a worktree, but git still registers the worktree {}, whose directory is gone. blt-crew does not reuse or remove it.\nNext: a person runs git worktree prune in {}, then runs blt-crew dev {id} again\n",
+            "blt-loop: the blt-loop mode is worktree, and no handoff of {id} records a worktree, but git still registers the worktree {}, whose directory is gone. blt-loop does not reuse or remove it.\nNext: a person runs git worktree prune in {}, then runs blt-loop dev {id} again\n",
             wt.display(),
             main.display()
         ),
@@ -9896,10 +9893,10 @@ fn crew_project_mode_refuses_a_path_git_still_registers() {
     );
 
     git(&main, &["worktree", "prune"]);
-    let out = crew_ok(&main, &["dev", &id]);
+    let out = loop_ok(&main, &["dev", &id]);
     assert!(
         out.contains(&format!(
-            "\nWorktree: {} (branch b1-stale), made by crew from main,",
+            "\nWorktree: {} (branch b1-stale), made by blt-loop from main,",
             wt.display()
         )),
         "{out}"
@@ -9910,7 +9907,7 @@ fn crew_project_mode_refuses_a_path_git_still_registers() {
 
 #[cfg(unix)]
 #[test]
-fn crew_project_mode_refuses_an_invalid_section_with_every_problem() {
+fn loop_project_mode_refuses_an_invalid_section_with_every_problem() {
     let (main, _git) = mode_project("pmode-invalid");
     let id = add(&main, "Work");
     let key = key_of(&main, &id);
@@ -9929,24 +9926,24 @@ fn crew_project_mode_refuses_an_invalid_section_with_every_problem() {
             vec!["- unknown mode 2; use \"worktree\" or \"checkout\"\n"],
         ),
     ] {
-        set_crew(&main, section);
-        let err = crew_checked_refused(
-            crew(&main, &["dev", &id]),
+        set_loop(&main, section);
+        let err = loop_checked_refused(
+            blt_loop(&main, &["dev", &id]),
             &["dev", &id],
-            "blt-crew: the blt-crew section of .blt/config.json is not valid:\n",
+            "blt-loop: the blt-loop section of .blt/config.json is not valid:\n",
         );
         for problem in &problems {
             assert!(err.contains(problem), "{section}: {problem:?} in {err}");
         }
         assert!(
-            err.ends_with("Next: a person runs blt-crew config, or corrects the section by hand\n"),
+            err.ends_with("Next: a person runs blt-loop config, or corrects the section by hand\n"),
             "{err}"
         );
         assert_eq!(show_value(&main, &id)["status"], "open", "{section}");
         assert!(!main.join(format!(".blt/docs/{key}")).exists(), "{section}");
-        let config = crew_ok(&main, &["config"]);
+        let config = loop_ok(&main, &["config"]);
         assert!(
-            config.contains("\nCrew mode: the crew section of .blt/config.json is not valid:\n"),
+            config.contains("\nLoop mode: the loop section of .blt/config.json is not valid:\n"),
             "{config}"
         );
         for problem in &problems {
@@ -9957,33 +9954,33 @@ fn crew_project_mode_refuses_an_invalid_section_with_every_problem() {
 
 #[cfg(unix)]
 #[test]
-fn crew_project_mode_refuses_an_existing_path_or_branch() {
+fn loop_project_mode_refuses_an_existing_path_or_branch() {
     let (main, git) = mode_project("pmode-exists");
-    set_crew(&main, "{\"mode\": \"worktree\"}");
+    set_loop(&main, "{\"mode\": \"worktree\"}");
     let id = add(&main, "Busy");
     let key = key_of(&main, &id);
     let wt = main.with_file_name("Proj-b1");
     fs::create_dir(&wt).unwrap();
     fs::write(wt.join("mine.txt"), "keep\n").unwrap();
-    crew_refused(
+    loop_refused(
         &main,
         &["dev", &id],
         &format!(
-            "but the path {} already exists. blt-crew does not reuse or remove it.\nNext: a person removes or renames it, then runs blt-crew dev {id} again\n",
+            "but the path {} already exists. blt-loop does not reuse or remove it.\nNext: a person removes or renames it, then runs blt-loop dev {id} again\n",
             wt.display()
         ),
     );
     git(&main, &["branch", "b1-busy"]);
-    crew_refused(
+    loop_refused(
         &main,
         &["dev", &id],
         &format!(
-            "but the path {} and the branch b1-busy already exist. blt-crew does not reuse or remove them.\nNext: a person removes or renames them, then runs blt-crew dev {id} again\n",
+            "but the path {} and the branch b1-busy already exist. blt-loop does not reuse or remove them.\nNext: a person removes or renames them, then runs blt-loop dev {id} again\n",
             wt.display()
         ),
     );
     fs::remove_dir_all(&wt).unwrap();
-    crew_refused(
+    loop_refused(
         &main,
         &["dev", &id],
         "no handoff of B1 records a worktree, but the branch b1-busy already exists.",
@@ -9998,20 +9995,20 @@ fn crew_project_mode_refuses_an_existing_path_or_branch() {
         1
     );
     git(&main, &["branch", "-D", "b1-busy"]);
-    assert!(crew_ok(&main, &["dev", &id]).contains("made by crew from main"));
+    assert!(loop_ok(&main, &["dev", &id]).contains("made by blt-loop from main"));
     assert!(wt.join("code.txt").is_file());
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_project_mode_change_keeps_an_issue_in_progress() {
+fn loop_project_mode_change_keeps_an_issue_in_progress() {
     let (main, _git) = mode_project("pmode-change");
     let early = add(&main, "Early");
     let late = add(&main, "Late");
-    set_crew(&main, "{\"mode\": \"checkout\"}");
-    crew_ok(&main, &["dev", &early]);
-    set_crew(&main, "{\"mode\": \"worktree\"}");
-    let out = crew_ok(&main, &["dev", &early]);
+    set_loop(&main, "{\"mode\": \"checkout\"}");
+    loop_ok(&main, &["dev", &early]);
+    set_loop(&main, "{\"mode\": \"worktree\"}");
+    let out = loop_ok(&main, &["dev", &early]);
     assert!(
         out.contains(&format!(
             "\nWorktree: {} (branch main), recorded in the handoff\n",
@@ -10019,8 +10016,8 @@ fn crew_project_mode_change_keeps_an_issue_in_progress() {
         )),
         "an issue started in checkout keeps it: {out}"
     );
-    assert!(!out.contains("made by crew from"), "{out}");
-    assert!(!out.contains("crew made this worktree"), "{out}");
+    assert!(!out.contains("made by blt-loop from"), "{out}");
+    assert!(!out.contains("blt-loop made this worktree"), "{out}");
     assert!(
         out.contains("Work in `Worktree:`. Change only the contract"),
         "{out}"
@@ -10028,20 +10025,20 @@ fn crew_project_mode_change_keeps_an_issue_in_progress() {
     assert!(!main.with_file_name("Proj-b1").exists());
 
     let wt = main.with_file_name("Proj-b2");
-    crew_ok(&main, &["dev", &late]);
+    loop_ok(&main, &["dev", &late]);
     assert!(wt.is_dir());
-    set_crew(&main, "{\"mode\": \"checkout\"}");
-    let out = crew_ok(&main, &["dev", &late]);
+    set_loop(&main, "{\"mode\": \"checkout\"}");
+    let out = loop_ok(&main, &["dev", &late]);
     assert!(
         out.contains(&format!(
-            "\nWorktree: {} (branch b2-late), recorded in the handoff; work there, not in {} where crew was started\n",
+            "\nWorktree: {} (branch b2-late), recorded in the handoff; work there, not in {} where blt-loop was started\n",
             wt.display(),
             main.display()
         )),
         "an issue started in a worktree keeps it: {out}"
     );
-    set_crew(&main, "");
-    let out = crew_ok(&main, &["dev", &late]);
+    set_loop(&main, "");
+    let out = loop_ok(&main, &["dev", &late]);
     assert!(out.contains("not set in .blt/config.json"), "{out}");
     assert!(
         out.contains(&format!("\nWorktree: {} (branch b2-late)", wt.display())),
@@ -10062,7 +10059,7 @@ fn crew_project_mode_change_keeps_an_issue_in_progress() {
         )
         .replace("Branch: b2-late", "Branch: main");
     fs::write(&handoff, moved).unwrap();
-    let out = crew_ok(&wt, &["dev", &late]);
+    let out = loop_ok(&wt, &["dev", &late]);
     assert!(
         out.contains(&format!(
             "\nWorktree: {} (branch main), recorded in the handoff;",
@@ -10080,11 +10077,11 @@ fn crew_project_mode_change_keeps_an_issue_in_progress() {
         ".blt/docs/{}/review/round-01/handoff.md",
         key_of(&main, &late)
     );
-    crew_refused(
+    loop_refused(
         &main,
         &["dev", &late],
         &format!(
-            "the worktree recorded for {late} in {relative} does not exist: {}.\nNext: a person restores it, or writes the place of the code in the Worktree: and Branch: lines of {relative}, then runs blt-crew dev {late} again\n",
+            "the worktree recorded for {late} in {relative} does not exist: {}.\nNext: a person restores it, or writes the place of the code in the Worktree: and Branch: lines of {relative}, then runs blt-loop dev {late} again\n",
             gone.display()
         ),
     );
@@ -10092,33 +10089,33 @@ fn crew_project_mode_change_keeps_an_issue_in_progress() {
 
 #[cfg(unix)]
 #[test]
-fn crew_config_role() {
+fn loop_config_role() {
     let (main, _git) = mode_project("pconfig");
-    let out = crew_ok(&main, &["config"]);
+    let out = loop_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nCrew mode: not set in .blt/config.json, so crew works as in checkout; blt-crew config sets it\nCrew file: none at {0}/xdg-config/blt/crew.json\nRead:  .blt/config.json\n       {0}/xdg-config/blt/crew.json\nWrite: .blt/config.json (only its crew section, after the person confirms)\n       {0}/xdg-config/blt/crew.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: none at {0}/xdg-config/blt/loop.json\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
     );
     for text in [
         "Write a file only after the person says yes",
-        "Run `blt-crew config` again",
+        "Run `blt-loop config` again",
         "Do not commit, push or tag.",
         &format!("`cd {} && blt check`", main.display()),
     ] {
         assert!(out.contains(text), "{text}: {out}");
     }
-    assert!(!out.contains("# blt-crew: rules for every role"), "{out}");
-    set_crew(&main, "{\"mode\": \"worktree\"}");
+    assert!(!out.contains("# blt-loop: rules for every role"), "{out}");
+    set_loop(&main, "{\"mode\": \"worktree\"}");
     let sub = main.join("sub");
     fs::create_dir(&sub).unwrap();
-    assert!(crew_ok(&sub, &["config"]).contains("\nCrew mode: worktree (.blt/config.json)\n"));
-    crew_refused(&main, &["config", "x"], "usage: blt-crew config\n");
+    assert!(loop_ok(&sub, &["config"]).contains("\nLoop mode: worktree (.blt/config.json)\n"));
+    loop_refused(&main, &["config", "x"], "usage: blt-loop config\n");
     assert_eq!(
         fs::read_to_string(main.join(".blt/config.json")).unwrap(),
-        "{\n  \"prefix\": \"B\",\n  \"crew\": {\"mode\": \"worktree\"}\n}\n",
+        "{\n  \"prefix\": \"B\",\n  \"loop\": {\"mode\": \"worktree\"}\n}\n",
         "the role writes nothing itself"
     );
 }
@@ -10157,7 +10154,7 @@ case $act in
         q=$(printf '%s\n' "$text" | sed -n 's/.*`\([^`]*questions\/[^`]*\)`.*/\1/p')
         printf '## Question\n\nWhich one?\n' >>"$q"
         ;;
-    probe) printf 'blt-crew-probe-ok\n' ;;
+    probe) printf 'blt-loop-probe-ok\n' ;;
     *) echo done ;;
 esac
 "#;
@@ -10189,24 +10186,24 @@ impl Supervised {
 
     fn install_skill(&self, agent: &str) {
         let dir = match agent {
-            "claude" => self.root.join("home/.claude/skills/blt-crew"),
-            _ => self.root.join("home/.agents/skills/blt-crew"),
+            "claude" => self.root.join("home/.claude/skills/blt-loop"),
+            _ => self.root.join("home/.agents/skills/blt-loop"),
         };
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("SKILL.md"), "skill\n").unwrap();
     }
 
-    fn crew_file(&self) -> PathBuf {
-        self.root.join("config/blt/crew.json")
+    fn loop_file(&self) -> PathBuf {
+        self.root.join("config/blt/loop.json")
     }
 
-    fn write_crew_file(&self, text: &str) {
+    fn write_loop_file(&self, text: &str) {
         fs::create_dir_all(self.root.join("config/blt")).unwrap();
-        fs::write(self.crew_file(), text).unwrap();
+        fs::write(self.loop_file(), text).unwrap();
     }
 
     fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
-        let mut command = crew_command(&self.main, args, true);
+        let mut command = loop_command(&self.main, args, true);
         let path = command
             .get_envs()
             .find_map(|(key, value)| (key == "PATH").then_some(value))
@@ -10248,7 +10245,7 @@ impl Supervised {
                 child.wait_with_output()
             })
             .unwrap();
-        crew_checked_ok(o, &["session", "answer", id, file])
+        loop_checked_ok(o, &["session", "answer", id, file])
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -10256,11 +10253,11 @@ impl Supervised {
     }
 
     fn ok(&self, args: &[&str], env: &[(&str, &str)]) -> String {
-        crew_checked_ok(self.run(args, env), args)
+        loop_checked_ok(self.run(args, env), args)
     }
 
     fn refused(&self, args: &[&str], env: &[(&str, &str)], message: &str) -> String {
-        crew_checked_refused(self.run(args, env), args, message)
+        loop_checked_refused(self.run(args, env), args, message)
     }
 
     fn calls(&self) -> Vec<(String, Vec<String>)> {
@@ -10314,7 +10311,7 @@ fn profile_json(extra: &str, closer_agent: &str) -> String {
 }
 
 #[cfg(unix)]
-fn mixed_crew_file(other: &str) -> String {
+fn mixed_loop_file(other: &str) -> String {
     format!(
         r#"{{"supervisor": {{"default": "mixed", "profiles": {{
     "mixed": {},
@@ -10349,30 +10346,30 @@ fn gone(pid: &str) -> bool {
 
 #[cfg(unix)]
 #[test]
-fn crew_work_without_a_crew_file() {
+fn loop_work_without_a_loop_file() {
     let s = Supervised::new("swork-nofile", &["claude", "codex"]);
     let id = add(&s.main, "Supervised work");
-    s.refused(&["work", &id], &[], "there is no crew file (");
+    s.refused(&["work", &id], &[], "there is no loop file (");
     let err = s.refused(
         &["work", &id],
         &[],
-        "crew cannot tell which agent runs this session.",
+        "blt-loop cannot tell which agent runs this session.",
     );
     assert!(
         err.contains(
-            "Next: the person runs blt-crew config to choose the agent and model of each role\n"
+            "Next: the person runs blt-loop config to choose the agent and model of each role\n"
         ),
         "{err}"
     );
     s.refused(
         &["work", &id, "--profile", "mixed"],
         &CLAUDE_SESSION,
-        "--profile needs the crew file ",
+        "--profile needs the loop file ",
     );
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
         out.starts_with(&format!(
-            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; review rounds of this run: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-crew config\nExtra auditors: 1\nRunning sessions: none\n",
+            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; review rounds of this run: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nRunning sessions: none\n",
             s.main.display()
         )),
         "{out}"
@@ -10382,7 +10379,7 @@ fn crew_work_without_a_crew_file() {
         "{out}"
     );
     assert!(
-        out.contains(&format!("`blt-crew session start {id} dev`")),
+        out.contains(&format!("`blt-loop session start {id} dev`")),
         "{out}"
     );
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -10422,11 +10419,11 @@ fn crew_work_without_a_crew_file() {
 
 #[cfg(unix)]
 #[test]
-fn crew_work_checks_the_crew_file_and_chooses_a_profile() {
+fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let s = Supervised::new("swork-file", &["claude", "codex"]);
     let id = add(&s.main, "Profiles");
-    let file = s.crew_file();
-    s.write_crew_file(
+    let file = s.loop_file();
+    s.write_loop_file(
         r#"{"supervisor": {"default": "gone", "extra": 1, "profiles": {
  "bad": {"supervisor": {}, "dev": {"agent": "gemini", "model": "", "x": 1},
          "audit": {"lead": 3, "extra": {}}, "closer": {}, "foo": 1}}}, "other": 2}"#,
@@ -10434,29 +10431,29 @@ fn crew_work_checks_the_crew_file_and_chooses_a_profile() {
     let err = s.refused(&["work", &id, "--profile", "nope"], &[], "is not valid:");
     assert!(
         err.contains(&format!(
-            "blt-crew: the crew file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\" or \"codex\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-crew config, or corrects the file by hand\n",
+            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\" or \"codex\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
             file.display()
         )),
         "{err}"
     );
-    s.write_crew_file("{not json");
+    s.write_loop_file("{not json");
     s.refused(
         &["work", &id],
         &[],
         "is not valid:\n- the file is not valid JSON\n",
     );
-    s.write_crew_file(&mixed_crew_file(&profile_json("", "gemini")));
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "gemini")));
     s.refused(
         &["work", &id, "--profile", "nope"],
         &[],
         "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\" or \"codex\"\n- --profile: no profile named \"nope\"\n",
     );
-    s.write_crew_file(&mixed_crew_file(&profile_json("", "nobody")));
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "nobody")));
     s.refused(&["work", &id], &[], "unsupported agent \"nobody\"");
 
     let s = Supervised::new("swork-file2", &["claude"]);
     let id = add(&s.main, "Profiles");
-    s.write_crew_file(&mixed_crew_file(&profile_json(
+    s.write_loop_file(&mixed_loop_file(&profile_json(
         r#"{"agent": "codex", "model": "m", "effort": "e"}"#,
         "codex",
     )));
@@ -10464,14 +10461,14 @@ fn crew_work_checks_the_crew_file_and_chooses_a_profile() {
     assert!(
         out.contains(&format!(
             "\nProfile: lone ({})\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\nExtra auditors: 0\n",
-            s.crew_file().display()
+            s.loop_file().display()
         )),
         "a profile with \"extra\": [] and an uninstalled agent only in a profile that is not chosen: {out}"
     );
     s.ok(&["session", "stop", &id], &[]);
     let err = s.refused(&["work", &id, "--profile", "other"], &[], "is not valid:");
     assert!(
-        err.contains("\n- agent codex has no blt-crew skill (")
+        err.contains("\n- agent codex has no blt-loop skill (")
             && err.contains("\n- agent codex is not on PATH\n"),
         "{err}"
     );
@@ -10491,9 +10488,9 @@ fn crew_work_checks_the_crew_file_and_chooses_a_profile() {
 
 #[cfg(unix)]
 #[test]
-fn crew_sessions_run_the_agents() {
+fn loop_sessions_run_the_agents() {
     let s = Supervised::new("ssession", &["claude", "codex"]);
-    s.write_crew_file(&mixed_crew_file(&profile_json("", "claude")));
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")));
     let id = ok(&s.main, &["add", "Sessions", "--proposed"])
         .trim()
         .to_string();
@@ -10502,7 +10499,7 @@ fn crew_sessions_run_the_agents() {
     s.refused(
         &["session", "start", &id, "designer"],
         &[],
-        &format!("{id} has no running supervisor run.\nNext: the person runs blt-crew work {id}\n"),
+        &format!("{id} has no running supervisor run.\nNext: the person runs blt-loop work {id}\n"),
     );
     s.ok(&["work", &id], &[]);
     s.refused(
@@ -10574,7 +10571,7 @@ fn crew_sessions_run_the_agents() {
         "--append-system-prompt",
         &text,
         "--",
-        &format!("/blt-crew designer {id}"),
+        &format!("/blt-loop designer {id}"),
     ]
     .iter()
     .map(|a| a.to_string())
@@ -10608,7 +10605,7 @@ fn crew_sessions_run_the_agents() {
     assert_eq!(calls[1], ("claude".to_string(), expected));
     assert!(
         !Path::new(&tmp).exists(),
-        "crew removes the session's temporary directory"
+        "blt-loop removes the session's temporary directory"
     );
 
     let out = s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "sleep")]);
@@ -10619,11 +10616,11 @@ fn crew_sessions_run_the_agents() {
     s.refused(
         &["session", "start", &id, "dev"],
         &[],
-        &format!("a session of dev in round 01 of {id} is already running.\nNext: wait for it with blt-crew session wait {id}\n"),
+        &format!("a session of dev in round 01 of {id} is already running.\nNext: wait for it with blt-loop session wait {id}\n"),
     );
     assert_eq!(
         s.ok(&["session", "wait", &id, "--timeout", "1"], &[]),
-        format!("01-dev: running\nNext: blt-crew session wait {id} (the sessions still run)\n")
+        format!("01-dev: running\nNext: blt-loop session wait {id} (the sessions still run)\n")
     );
     let pids = fs::read_to_string(s.root.join("pids")).unwrap();
     let pids: Vec<&str> = pids.split_whitespace().collect();
@@ -10638,7 +10635,7 @@ fn crew_sessions_run_the_agents() {
     assert_eq!(
         s.ok(&["session", "stop", &id], &[]),
         format!(
-            "Stopped: 01-dev\nThe run of {id} is stopped; a new run starts with blt-crew work {id}\n"
+            "Stopped: 01-dev\nThe run of {id} is stopped; a new run starts with blt-loop work {id}\n"
         )
     );
     for pid in &pids {
@@ -10646,7 +10643,7 @@ fn crew_sessions_run_the_agents() {
     }
     assert_eq!(
         s.wait_for(&id, &[]),
-        "01-dev: ended, stopped by blt-crew session stop\n"
+        "01-dev: ended, stopped by blt-loop session stop\n"
     );
     s.refused(
         &["session", "start", &id, "dev"],
@@ -10666,7 +10663,7 @@ fn crew_sessions_run_the_agents() {
         &["session", "start", &id, "dev"],
         &[],
         &format!(
-            "a session of dev in round 01 of {id} already exists; blt-crew does not start it again.\n"
+            "a session of dev in round 01 of {id} already exists; blt-loop does not start it again.\n"
         ),
     );
     into_review(&s.main, &id);
@@ -10729,7 +10726,7 @@ fn crew_sessions_run_the_agents() {
     let prompt = start.last().unwrap();
     assert!(
         prompt.starts_with(&format!(
-            "$blt-crew audit {id} --extra 2\n\n# Supervised session\n"
+            "$blt-loop audit {id} --extra 2\n\n# Supervised session\n"
         )),
         "{prompt}"
     );
@@ -10804,7 +10801,7 @@ fn crew_sessions_run_the_agents() {
 
 #[cfg(unix)]
 #[test]
-fn crew_work_keeps_its_run_and_round_limit() {
+fn loop_work_keeps_its_run_and_round_limit() {
     let s = Supervised::new("srounds", &["claude"]);
     let id = add(&s.main, "Rounds");
     s.ok(&["work", &id, "--rounds", "1"], &CLAUDE_SESSION);
@@ -10823,7 +10820,7 @@ fn crew_work_keeps_its_run_and_round_limit() {
     s.refused(
         &["session", "start", &id, "dev"],
         &[],
-        &format!("the run of {id} reached its limit of 1 review rounds; the run is stopped.\nNext: show blt-crew status {id} to the person and ask what to do; a new run starts with blt-crew work {id}\n"),
+        &format!("the run of {id} reached its limit of 1 review rounds; the run is stopped.\nNext: show blt-loop status {id} to the person and ask what to do; a new run starts with blt-loop work {id}\n"),
     );
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
@@ -10842,16 +10839,16 @@ fn crew_work_keeps_its_run_and_round_limit() {
         s.refused(
             &argv,
             &CLAUDE_SESSION,
-            "usage: blt-crew work ID [--profile NAME] [--rounds N]",
+            "usage: blt-loop work ID [--profile NAME] [--rounds N]",
         );
     }
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_status_names_the_agent_of_each_document() {
+fn loop_status_names_the_agent_of_each_document() {
     let s = Supervised::new("sstatus", &["claude", "codex"]);
-    s.write_crew_file(&mixed_crew_file(&profile_json("", "claude")));
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")));
     let id = add(&s.main, "Status");
     ok(
         &s.main,
@@ -10914,13 +10911,13 @@ fn crew_status_names_the_agent_of_each_document() {
 
 #[cfg(unix)]
 #[test]
-fn crew_config_shows_the_crew_file_and_probes_agents() {
+fn loop_config_shows_the_loop_file_and_probes_agents() {
     let s = Supervised::new("sconfig", &["claude", "codex"]);
-    let file = s.crew_file();
+    let file = s.loop_file();
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nCrew file: none at {0}\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its crew section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            "\nLoop file: none at {0}\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
             file.display()
         )),
         "{out}"
@@ -10929,16 +10926,16 @@ fn crew_config_shows_the_crew_file_and_probes_agents() {
     for text in [
         "Write a file only after the person says yes to that file. Without a yes, change nothing, and never write over an existing file.",
         "Do not make up model names",
-        "`blt-crew session probe AGENT MODEL EFFORT`",
+        "`blt-loop session probe AGENT MODEL EFFORT`",
     ] {
         assert!(prose.contains(text), "{text}: {out}");
     }
-    s.write_crew_file(&mixed_crew_file(&profile_json("", "claude")));
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")));
     let before = fs::read_to_string(&file).unwrap();
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nCrew file: {}, profiles: mixed, lone, other; default: mixed\n",
+            "\nLoop file: {}, profiles: mixed, lone, other; default: mixed\n",
             file.display()
         )),
         "{out}"
@@ -10948,9 +10945,9 @@ fn crew_config_shows_the_crew_file_and_probes_agents() {
         before,
         "the role writes nothing itself"
     );
-    s.write_crew_file("[]");
+    s.write_loop_file("[]");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nCrew file: {} is not valid:\n  - the file is not a JSON object\n",
+        "\nLoop file: {} is not valid:\n  - the file is not a JSON object\n",
         file.display()
     )));
 
@@ -11010,7 +11007,7 @@ fn crew_config_shows_the_crew_file_and_probes_agents() {
         ["--permission-mode", "auto", "--add-dir"].map(String::from)
     );
     assert!(
-        probe[11] == "--" && probe[12].contains("printf '%s-%s' blt-crew probe-ok"),
+        probe[11] == "--" && probe[12].contains("printf '%s-%s' blt-loop probe-ok"),
         "{probe:?}"
     );
     s.refused(
@@ -11022,7 +11019,7 @@ fn crew_config_shows_the_crew_file_and_probes_agents() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer() {
+fn loop_closer() {
     let c = Closer::new("closer", "main", false, true, false);
     let (m, w) = (c.main.display(), c.code.display());
     let id = &c.id;
@@ -11030,22 +11027,22 @@ fn crew_closer() {
     let decision = c.round().join("decision.md");
     set_verdict(&decision, "");
     c.refused(&format!(
-        "the last decision of {id} (round 01) is not accepted: in progress.\nNext: blt-crew audit {id} (the lead continues the round)\n"
+        "the last decision of {id} (round 01) is not accepted: in progress.\nNext: blt-loop audit {id} (the lead continues the round)\n"
     ));
     set_verdict(&decision, "accepted");
-    assert!(c.crew_ok(&["status", id]).ends_with(&format!(
-        "\nNext: blt-crew close {id} (the closer integrates and closes it)\n"
+    assert!(c.loop_ok(&["status", id]).ends_with(&format!(
+        "\nNext: blt-loop close {id} (the closer integrates and closes it)\n"
     )));
 
     closer_git(&c.code, &["checkout", "-q", "-b", "other"]);
     c.refused(&format!(
-        "blt-crew: the code of {id} is not on the branch the handoff names: {w} (branch b1).\nNext: check out b1 in {w}, then run blt-crew close {id} again\n"
+        "blt-loop: the code of {id} is not on the branch the handoff names: {w} (branch b1).\nNext: check out b1 in {w}, then run blt-loop close {id} again\n"
     ));
     closer_git(&c.code, &["checkout", "-q", "b1"]);
     closer_git(&c.code, &["branch", "-q", "-D", "other"]);
     closer_git(&c.main, &["checkout", "-q", "--detach"]);
     c.refused(&format!(
-        "blt-crew: the main checkout {m} is not on a branch.\nNext: check out the target branch in {m}, then run blt-crew close {id} again\n"
+        "blt-loop: the main checkout {m} is not on a branch.\nNext: check out the target branch in {m}, then run blt-loop close {id} again\n"
     ));
     closer_git(&c.main, &["checkout", "-q", "main"]);
 
@@ -11063,7 +11060,7 @@ fn crew_closer() {
     assert_eq!(
         err,
         format!(
-            "blt-crew: the handoff of {id} does not record where the code is: {round}/handoff.md has no Worktree: and Branch: lines.\nNext: a person writes the lines Worktree: PATH and Branch: NAME above Fingerprint: in {round}/handoff.md and runs blt-crew close {id} again, or integrates the code and closes {id} by hand: blt close {id} --reason TEXT\n"
+            "blt-loop: the handoff of {id} does not record where the code is: {round}/handoff.md has no Worktree: and Branch: lines.\nNext: a person writes the lines Worktree: PATH and Branch: NAME above Fingerprint: in {round}/handoff.md and runs blt-loop close {id} again, or integrates the code and closes {id} by hand: blt close {id} --reason TEXT\n"
         )
     );
     fs::write(&handoff, &text).unwrap();
@@ -11072,13 +11069,13 @@ fn crew_closer() {
     let base = closer_git(&c.main, &["rev-parse", "main~1"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  closer\nIssue: {id} (review)\nRound: 01\nRoot:  {m} (paths below are relative to it)\nWorktree: {w} (branch b1)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is on its own branch: rebase, merge, and removal\nStart: step 1 of 7\nDecision: accepted ({round}/decision.md)\nRead:  cd {m} && blt show {id} (the contract)\n       {round}/handoff.md\nWrite: no crew documents\n\n--- instructions ---\n",
+            "Role:  closer\nIssue: {id} (review)\nRound: 01\nRoot:  {m} (paths below are relative to it)\nWorktree: {w} (branch b1)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is on its own branch: rebase, merge, and removal\nStart: step 1 of 7\nDecision: accepted ({round}/decision.md)\nRead:  cd {m} && blt show {id} (the contract)\n       {round}/handoff.md\nWrite: no loop documents\n\n--- instructions ---\n",
             f = c.fingerprint
         )),
         "{out}"
     );
     for heading in [
-        "# blt-crew: rules for every role",
+        "# blt-loop: rules for every role",
         "# Role: closer",
         "# Steps: code on its own branch",
     ] {
@@ -11118,9 +11115,9 @@ fn crew_closer() {
     }
     let steps = c.steps(&out);
     c.run_step(1, &steps[0].1);
-    let changed = format!("blt-crew: the code of {id} changed after the closer committed it: ");
+    let changed = format!("blt-loop: the code of {id} changed after the closer committed it: ");
     let changed_next = format!(
-        "\nNext: a person makes b1 the accepted change of round 01 again and runs blt-crew close {id}, or returns it with blt rework {id} --reason TEXT\n"
+        "\nNext: a person makes b1 the accepted change of round 01 again and runs blt-loop close {id}, or returns it with blt rework {id} --reason TEXT\n"
     );
     fs::write(c.code.join("code.txt"), "x\n").unwrap();
     c.refused(&format!(
@@ -11177,8 +11174,8 @@ fn crew_closer() {
     }
     c.assert_closed();
     assert!(
-        c.crew_ok(&["status", id])
-            .ends_with(&format!("\nNext: optional: blt-crew archive {id}\n"))
+        c.loop_ok(&["status", id])
+            .ends_with(&format!("\nNext: optional: blt-loop archive {id}\n"))
     );
 
     let c = Closer::new("closer-main", "main", false, false, false);
@@ -11213,7 +11210,7 @@ fn crew_closer() {
     assert_eq!(
         err,
         format!(
-            "blt-crew: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: code.txt.\nNext: a person restores these files as they are in commit {hash} and runs blt-crew close {id} again, or returns the issue with blt rework {id} --reason TEXT\n",
+            "blt-loop: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: code.txt.\nNext: a person restores these files as they are in commit {hash} and runs blt-loop close {id} again, or returns the issue with blt rework {id} --reason TEXT\n",
             id = c.id,
             m = c.main.display(),
             hash = &good.trim()[..7]
@@ -11227,7 +11224,7 @@ fn crew_closer() {
         &["commit", "-qm", "Amend", "--amend", "--", "code.txt"],
     );
     c.refused(&format!(
-        "blt-crew: files of the accepted change of {} were changed by commits on main after the handoff: code.txt, new.txt.\n",
+        "blt-loop: files of the accepted change of {} were changed by commits on main after the handoff: code.txt, new.txt.\n",
         c.id
     ));
     closer_git(&c.main, &["reset", "-q", "--soft", good.trim()]);
@@ -11245,7 +11242,7 @@ fn crew_closer() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_resumes_committed_branch_after_main_moves() {
+fn loop_closer_resumes_committed_branch_after_main_moves() {
     let c = Closer::new_with_committed_code("closer-committed", "main", false, true, false, true);
     let out = c.close();
     assert!(
@@ -11284,7 +11281,7 @@ fn crew_closer_resumes_committed_branch_after_main_moves() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_a_base_outside_main() {
+fn loop_closer_rejects_a_base_outside_main() {
     let c = Closer::new("closer-base", "main", false, true, false);
     let out = c.close();
     c.run_step(1, &c.steps(&out)[0].1);
@@ -11302,7 +11299,7 @@ fn crew_closer_rejects_a_base_outside_main() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_a_removed_branch_before_merge() {
+fn loop_closer_rejects_a_removed_branch_before_merge() {
     let c = Closer::new("closer-before-merge", "main", false, true, false);
     let out = c.close();
     c.run_step(1, &c.steps(&out)[0].1);
@@ -11312,7 +11309,7 @@ fn crew_closer_rejects_a_removed_branch_before_merge() {
     let err = c.refused("");
     assert_eq!(
         err,
-        "blt-crew: the accepted code of round 01 is not seen on main.\nNext: a person integrates the accepted code, or runs blt rework B1 --reason TEXT\n"
+        "blt-loop: the accepted code of round 01 is not seen on main.\nNext: a person integrates the accepted code, or runs blt rework B1 --reason TEXT\n"
             .replace("B1", &c.id)
     );
     assert_eq!(c.state(), before);
@@ -11321,7 +11318,7 @@ fn crew_closer_rejects_a_removed_branch_before_merge() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_a_closed_issue_after_its_branch_was_removed() {
+fn loop_closer_rejects_a_closed_issue_after_its_branch_was_removed() {
     let c = Closer::new("closer-closed-removed", "main", false, true, false);
     let out = c.close();
     c.run_step(1, &c.steps(&out)[0].1);
@@ -11333,7 +11330,7 @@ fn crew_closer_rejects_a_closed_issue_after_its_branch_was_removed() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_a_closed_issue_with_uncommitted_branch_code() {
+fn loop_closer_rejects_a_closed_issue_with_uncommitted_branch_code() {
     let c = Closer::new("closer-closed-uncommitted", "main", false, true, false);
     c.closed_by_hand();
     c.refused_closed_unchanged();
@@ -11342,7 +11339,7 @@ fn crew_closer_rejects_a_closed_issue_with_uncommitted_branch_code() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_resumes_after_removed_branch_was_merged() {
+fn loop_closer_resumes_after_removed_branch_was_merged() {
     let c = Closer::new("closer-after-merge", "main", false, true, false);
     let out = c.close();
     let steps = c.steps(&out);
@@ -11361,7 +11358,7 @@ fn crew_closer_resumes_after_removed_branch_was_merged() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_removes_a_worktree_whose_directory_was_deleted() {
+fn loop_closer_removes_a_worktree_whose_directory_was_deleted() {
     let c = Closer::new("closer-deleted-dir", "main", false, true, false);
     let out = c.close();
     let steps = c.steps(&out);
@@ -11396,7 +11393,7 @@ fn crew_closer_removes_a_worktree_whose_directory_was_deleted() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_resumes_after_removed_branch_when_main_moved() {
+fn loop_closer_resumes_after_removed_branch_when_main_moved() {
     let c = Closer::new("closer-removed-moved", "main", false, true, false);
     let out = c.close();
     let steps = c.steps(&out);
@@ -11418,7 +11415,7 @@ fn crew_closer_resumes_after_removed_branch_when_main_moved() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_resumes_main_code_after_main_moved() {
+fn loop_closer_resumes_main_code_after_main_moved() {
     let c = Closer::new("closer-main-moved", "main", false, false, false);
     let out = c.close();
     c.run_step(1, &c.steps(&out)[0].1);
@@ -11449,14 +11446,14 @@ fn crew_closer_resumes_main_code_after_main_moved() {
         format!("?? {}\n", c.other_file)
     );
     c.refused(&format!(
-        "blt-crew: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
+        "blt-loop: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
         c.id
     ));
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_main_code_whose_commit_left_main() {
+fn loop_closer_rejects_main_code_whose_commit_left_main() {
     let c = Closer::new("closer-main-lost", "main", false, false, false);
     let out = c.close();
     c.run_step(1, &c.steps(&out)[0].1);
@@ -11469,7 +11466,7 @@ fn crew_closer_rejects_main_code_whose_commit_left_main() {
     assert_eq!(
         err,
         format!(
-            "blt-crew: the uncommitted changes in the files of the accepted change of {id} (code.txt, new.txt) are not the accepted change of round 01: they changed after the handoff.\nNext: a person restores the accepted change of round 01 in these files and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n",
+            "blt-loop: the uncommitted changes in the files of the accepted change of {id} (code.txt, new.txt) are not the accepted change of round 01: they changed after the handoff.\nNext: a person restores the accepted change of round 01 in these files and runs blt-loop close {id} again, or returns it with blt rework {id} --reason TEXT\n",
             id = c.id
         )
     );
@@ -11479,7 +11476,7 @@ fn crew_closer_rejects_main_code_whose_commit_left_main() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_closes_committed_main_code_after_main_moved() {
+fn loop_closer_closes_committed_main_code_after_main_moved() {
     let c = Closer::new_with_committed_code("closer-main-done", "main", false, false, false, true);
     let out = c.close();
     assert!(
@@ -11513,14 +11510,14 @@ fn crew_closer_closes_committed_main_code_after_main_moved() {
         format!("?? {}\n", c.other_file)
     );
     c.refused(&format!(
-        "blt-crew: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
+        "blt-loop: {} is closed and its registry files are committed: the closer has nothing left to do.\n",
         c.id
     ));
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_committed_main_code_after_main_was_rewritten() {
+fn loop_closer_rejects_committed_main_code_after_main_was_rewritten() {
     let c =
         Closer::new_with_committed_code("closer-main-rewritten", "main", false, false, false, true);
     let audited = closer_git(&c.main, &["rev-parse", "--short", "HEAD"]);
@@ -11533,7 +11530,7 @@ fn crew_closer_rejects_committed_main_code_after_main_was_rewritten() {
     assert_eq!(
         err,
         format!(
-            "blt-crew: the audited commit of {id} ({audited}) is not on main: the branch was rewritten after the handoff.\nNext: a person puts the audited commit and the accepted code back on main and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n",
+            "blt-loop: the audited commit of {id} ({audited}) is not on main: the branch was rewritten after the handoff.\nNext: a person puts the audited commit and the accepted code back on main and runs blt-loop close {id} again, or returns it with blt rework {id} --reason TEXT\n",
             id = c.id,
             audited = audited.trim()
         )
@@ -11544,7 +11541,7 @@ fn crew_closer_rejects_committed_main_code_after_main_was_rewritten() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_closed_main_code_whose_commit_left_main() {
+fn loop_closer_rejects_closed_main_code_whose_commit_left_main() {
     let c = Closer::new("closer-main-closed-lost", "main", false, false, false);
     let out = c.close();
     c.run_step(1, &c.steps(&out)[0].1);
@@ -11559,7 +11556,7 @@ fn crew_closer_rejects_closed_main_code_whose_commit_left_main() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_commits_only_accepted_files_after_main_moved() {
+fn loop_closer_commits_only_accepted_files_after_main_moved() {
     let c = Closer::new("closer-main-other-commit", "main", false, false, false);
     let out = c.close();
     assert!(out.contains("\nStart: step 1 of 3\n"), "{out}");
@@ -11595,7 +11592,7 @@ fn crew_closer_commits_only_accepted_files_after_main_moved() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_main_code_whose_files_changed_on_main() {
+fn loop_closer_rejects_main_code_whose_files_changed_on_main() {
     let c = Closer::new("closer-main-file-commit", "main", false, false, false);
     c.close();
     fs::write(c.main.join("code.txt"), "c\n").unwrap();
@@ -11608,7 +11605,7 @@ fn crew_closer_rejects_main_code_whose_files_changed_on_main() {
     assert_eq!(
         err,
         format!(
-            "blt-crew: files of the accepted change of {id} were changed by commits on main after the handoff: code.txt.\nNext: a person restores the accepted change of round 01 in these files and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n",
+            "blt-loop: files of the accepted change of {id} were changed by commits on main after the handoff: code.txt.\nNext: a person restores the accepted change of round 01 in these files and runs blt-loop close {id} again, or returns it with blt rework {id} --reason TEXT\n",
             id = c.id
         )
     );
@@ -11618,7 +11615,7 @@ fn crew_closer_rejects_main_code_whose_files_changed_on_main() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_leaves_other_uncommitted_files_in_main() {
+fn loop_closer_leaves_other_uncommitted_files_in_main() {
     let c = Closer::new("closer-main-other-file", "main", false, false, false);
     c.close();
     fs::write(c.main.join("session.txt"), "s\n").unwrap();
@@ -11643,7 +11640,7 @@ fn crew_closer_leaves_other_uncommitted_files_in_main() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_main_code_whose_audited_commit_was_reverted() {
+fn loop_closer_rejects_main_code_whose_audited_commit_was_reverted() {
     let mut c = Closer::new("closer-main-reverted", "main", false, false, false);
     fs::write(c.main.join("pre.txt"), "p\n").unwrap();
     closer_git(&c.main, &["add", "pre.txt"]);
@@ -11658,7 +11655,7 @@ fn crew_closer_rejects_main_code_whose_audited_commit_was_reverted() {
     assert_eq!(
         err,
         format!(
-            "blt-crew: files of the accepted change of {id} were changed by commits on main after the handoff: code.txt, new.txt.\nNext: a person restores the accepted change of round 01 in these files and runs blt-crew close {id} again, or returns it with blt rework {id} --reason TEXT\n",
+            "blt-loop: files of the accepted change of {id} were changed by commits on main after the handoff: code.txt, new.txt.\nNext: a person restores the accepted change of round 01 in these files and runs blt-loop close {id} again, or returns it with blt rework {id} --reason TEXT\n",
             id = c.id
         )
     );
@@ -11668,7 +11665,7 @@ fn crew_closer_rejects_main_code_whose_audited_commit_was_reverted() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_closed_committed_main_code_whose_commit_left_main() {
+fn loop_closer_rejects_closed_committed_main_code_whose_commit_left_main() {
     let c = Closer::new_with_committed_code(
         "closer-main-closed-rewritten",
         "main",
@@ -11686,10 +11683,10 @@ fn crew_closer_rejects_closed_committed_main_code_whose_commit_left_main() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_keeps_change_and_file_lines_of_the_handoff_body() {
+fn loop_closer_keeps_change_and_file_lines_of_the_handoff_body() {
     let c = Closer::new("closer-main-body-lines", "main", false, false, false);
     let handoff = c.round().join("handoff.md");
-    let body = "## Changes\n\nFile: notes about crew\nChange: not a hash\n";
+    let body = "## Changes\n\nFile: notes about loop\nChange: not a hash\n";
     let text = fs::read_to_string(&handoff)
         .unwrap()
         .replacen("## Changes\n", body, 1);
@@ -11714,7 +11711,7 @@ fn crew_closer_keeps_change_and_file_lines_of_the_handoff_body() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_main_code_without_file_lines() {
+fn loop_closer_rejects_main_code_without_file_lines() {
     let c = Closer::new("closer-main-no-files", "main", false, false, false);
     c.close();
     fs::write(c.main.join("session.txt"), "s\n").unwrap();
@@ -11734,10 +11731,10 @@ fn crew_closer_rejects_main_code_without_file_lines() {
     assert_eq!(
         err,
         format!(
-            "blt-crew: the code of {id} is not the code of the last handoff.\nWARNING: CHANGED since the handoff.\n  handoff: {before}\n  now:     {now}\nNext: restore the code of round 01, or a person returns it with blt rework {id} --reason TEXT\n",
+            "blt-loop: the code of {id} is not the code of the last handoff.\nWARNING: CHANGED since the handoff.\n  handoff: {before}\n  now:     {now}\nNext: restore the code of round 01, or a person returns it with blt rework {id} --reason TEXT\n",
             id = c.id,
             before = c.fingerprint,
-            now = crew_ok(&c.main, &["fingerprint"]).trim()
+            now = loop_ok(&c.main, &["fingerprint"]).trim()
         )
     );
     assert_eq!(c.state(), before);
@@ -11745,7 +11742,7 @@ fn crew_closer_rejects_main_code_without_file_lines() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_names_a_changed_main_file_with_a_space() {
+fn loop_closer_names_a_changed_main_file_with_a_space() {
     let mut c = Closer::new("closer-main-space", "main", false, false, false);
     fs::write(c.main.join("new name.txt"), "s\n").unwrap();
     c.record_fingerprint();
@@ -11763,7 +11760,7 @@ fn crew_closer_names_a_changed_main_file_with_a_space() {
     assert_eq!(
         err,
         format!(
-            "blt-crew: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: new name.txt.\nNext: a person restores these files as they are in commit {hash} and runs blt-crew close {id} again, or returns the issue with blt rework {id} --reason TEXT\n",
+            "blt-loop: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: new name.txt.\nNext: a person restores these files as they are in commit {hash} and runs blt-loop close {id} again, or returns the issue with blt rework {id} --reason TEXT\n",
             id = c.id,
             m = c.main.display(),
             hash = good.trim()
@@ -11773,7 +11770,7 @@ fn crew_closer_names_a_changed_main_file_with_a_space() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_skips_close_for_a_closed_merged_issue() {
+fn loop_closer_skips_close_for_a_closed_merged_issue() {
     let c = Closer::new("closer-closed-merged", "main", false, true, false);
     let out = c.close();
     let steps = c.steps(&out);
@@ -11811,7 +11808,7 @@ fn crew_closer_skips_close_for_a_closed_merged_issue() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_a_closed_unmerged_issue() {
+fn loop_closer_rejects_a_closed_unmerged_issue() {
     let c = Closer::new("closer-closed-unmerged", "main", false, true, false);
     let out = c.close();
     c.run_step(1, &c.steps(&out)[0].1);
@@ -11821,7 +11818,7 @@ fn crew_closer_rejects_a_closed_unmerged_issue() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_closed_main_code_with_uncommitted_changes() {
+fn loop_closer_rejects_closed_main_code_with_uncommitted_changes() {
     let c = Closer::new("closer-closed-dirty", "main", false, false, false);
     ok(
         &c.root,
@@ -11839,7 +11836,7 @@ fn crew_closer_rejects_closed_main_code_with_uncommitted_changes() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_rejects_closed_issue_with_unaccepted_decision() {
+fn loop_closer_rejects_closed_issue_with_unaccepted_decision() {
     let c = Closer::new("closer-closed-decision", "main", false, false, false);
     set_verdict(&c.round().join("decision.md"), "changes needed");
     ok(
@@ -11861,7 +11858,7 @@ fn crew_closer_rejects_closed_issue_with_unaccepted_decision() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_resumes_after_each_step() {
+fn loop_closer_resumes_after_each_step() {
     for linked in [true, false] {
         let total = if linked { 7 } else { 3 };
         for stop in 1..=total {
@@ -11872,7 +11869,7 @@ fn crew_closer_resumes_after_each_step() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_commits_a_registry_in_a_subdirectory() {
+fn loop_closer_commits_a_registry_in_a_subdirectory() {
     for linked in [true, false] {
         for blt_dir in [false, true] {
             Closer::new("closer-sub", "main/sub", false, linked, blt_dir).finish(0);
@@ -11882,7 +11879,7 @@ fn crew_closer_commits_a_registry_in_a_subdirectory() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closer_refuses_a_registry_outside_the_repository() {
+fn loop_closer_refuses_a_registry_outside_the_repository() {
     for (registry, git_registry, linked, blt_dir) in [
         ("reg", false, false, true),
         ("reg", false, true, true),
@@ -11917,7 +11914,7 @@ fn crew_closer_refuses_a_registry_outside_the_repository() {
         assert_eq!(
             err,
             format!(
-                "blt-crew: the registry {}/.blt ({source}) {place}, so the closer cannot commit it.\nNext: a person integrates the code and closes {id} by hand: blt close {id} --reason TEXT, then commits the registry\n",
+                "blt-loop: the registry {}/.blt ({source}) {place}, so the closer cannot commit it.\nNext: a person integrates the code and closes {id} by hand: blt close {id} --reason TEXT, then commits the registry\n",
                 c.root.display(),
                 id = c.id
             )
@@ -11929,22 +11926,22 @@ fn crew_closer_refuses_a_registry_outside_the_repository() {
 
 #[cfg(unix)]
 #[test]
-fn crew_shows_people_only_the_usage_forms() {
+fn loop_shows_people_only_the_usage_forms() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let usage = String::from_utf8(Command::new(crew_script()).output().unwrap().stdout).unwrap();
+    let usage = String::from_utf8(Command::new(loop_script()).output().unwrap().stdout).unwrap();
     let (people, internal) = usage
         .split_once("\nInternal forms, for the supervisor, the configurator and the archivist, not for people:\n")
         .unwrap();
     let forms: Vec<String> = people
         .lines()
-        .filter_map(|line| line.strip_prefix("  blt-crew "))
+        .filter_map(|line| line.strip_prefix("  blt-loop "))
         .map(|line| line.split("  ").next().unwrap().trim().to_string())
         .collect();
     assert!(forms.len() > 1, "{usage}");
     let internal_forms: Vec<String> = internal
         .lines()
         .take_while(|line| !line.is_empty())
-        .map(|line| line.strip_prefix("    blt-crew ").unwrap().to_string())
+        .map(|line| line.strip_prefix("    blt-loop ").unwrap().to_string())
         .collect();
     assert_eq!(
         internal_forms,
@@ -11980,7 +11977,7 @@ fn crew_shows_people_only_the_usage_forms() {
             }))
         })
         .collect();
-    let skill = fs::read_to_string(root.join("crew/SKILL.md")).unwrap();
+    let skill = fs::read_to_string(root.join("loop/SKILL.md")).unwrap();
     assert!(
         skill
             .split_whitespace()
@@ -12007,7 +12004,7 @@ fn crew_shows_people_only_the_usage_forms() {
         frontmatter
             .lines()
             .find_map(|line| line.strip_prefix("name: ")),
-        Some("blt-crew"),
+        Some("blt-loop"),
         "the SKILL.md name matches the installed skill directory"
     );
     for line in frontmatter.lines() {
@@ -12036,25 +12033,25 @@ fn crew_shows_people_only_the_usage_forms() {
             .collect::<Vec<_>>()
             .join(" ")
             .contains(
-                "When the person started `blt-crew archive ID...`, you are its archivist: you write the summaries it names and run the `Finish:` command it prints."
+                "When the person started `blt-loop archive ID...`, you are its archivist: you write the summaries it names and run the `Finish:` command it prints."
             ),
         "the archivist exception names the start: {skill}"
     );
-    let crew_readme = fs::read_to_string(root.join("crew/README.md")).unwrap();
-    let crew_prose = crew_readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    let loop_readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
+    let loop_prose = loop_readme.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        crew_prose.contains("In Antigravity (`agy`), start a role with `/blt-crew dev ID`."),
-        "crew/README.md must name Antigravity (`agy`) and its explicit invocation"
+        loop_prose.contains("In Antigravity (`agy`), start a role with `/blt-loop dev ID`."),
+        "loop/README.md must name Antigravity (`agy`) and its explicit invocation"
     );
-    for doc in ["crew/README.md", "crew/SKILL.md", "README.md"] {
+    for doc in ["loop/README.md", "loop/SKILL.md", "README.md"] {
         let text = fs::read_to_string(root.join(doc)).unwrap();
         for code in text.split('`').skip(1).step_by(2) {
             let Some(command) = [
-                "/blt-crew ",
-                "$blt-crew ",
-                "/agents:blt-crew ",
-                "/claude:blt-crew ",
-                "blt-crew ",
+                "/blt-loop ",
+                "$blt-loop ",
+                "/agents:blt-loop ",
+                "/claude:blt-loop ",
+                "blt-loop ",
             ]
             .iter()
             .find_map(|prefix| code.strip_prefix(prefix)) else {
@@ -12182,8 +12179,8 @@ fn archive_names(docs: &Path) -> Vec<String> {
 
 #[cfg(unix)]
 #[test]
-fn crew_archives_closed_issue_documents() {
-    let c = Closer::new("crew-archive", "main/registry", false, false, false);
+fn loop_archives_closed_issue_documents() {
+    let c = Closer::new("loop-archive", "main/registry", false, false, false);
     c.closed_by_hand();
     let second = add(&c.root, "Second issue");
     ok(&c.root, &["close", &second, "--reason", "done"]);
@@ -12216,7 +12213,7 @@ fn crew_archives_closed_issue_documents() {
     let open_issue = fs::read(c.root.join(format!(".blt/open/{open_key}.md"))).unwrap();
     let third_issue = fs::read(c.root.join(format!(".blt/closed/{third_key}.md"))).unwrap();
     let before = archive_snapshot(&c.main);
-    let start = c.crew_ok(&["archive", &c.id, &second]);
+    let start = c.loop_ok(&["archive", &c.id, &second]);
     assert_eq!(archive_snapshot(&c.main), before);
     assert_eq!(archive_files(&first_docs), first_old);
     assert_eq!(archive_files(&second_docs), second_old);
@@ -12258,7 +12255,7 @@ fn crew_archives_closed_issue_documents() {
     );
     assert!(start.contains("# Role: archivist"), "{start}");
     assert!(
-        start.contains("`blt-crew: warning:` line that the `Finish:` command printed"),
+        start.contains("`blt-loop: warning:` line that the `Finish:` command printed"),
         "{start}"
     );
     archive_write_summaries(&c.root, &start);
@@ -12272,13 +12269,13 @@ fn crew_archives_closed_issue_documents() {
         .collect();
     let mut args = vec!["archive", "--finish"];
     args.extend(targets.iter().map(|(id, _)| id.as_str()));
-    let output = c.crew_ok(&args);
+    let output = c.loop_ok(&args);
     assert!(output.contains(&format!("{}: archived", c.id)), "{output}");
     assert!(output.contains(&format!("{second}: archived")), "{output}");
     assert!(!output.contains("Archive commit:"), "{output}");
     assert!(
         output.contains(&format!(
-            "\nNext: blt-crew close {listed}, optionally after blt-crew audit {listed}\n"
+            "\nNext: blt-loop close {listed}, optionally after blt-loop audit {listed}\n"
         )),
         "{output}"
     );
@@ -12327,19 +12324,19 @@ fn crew_archives_closed_issue_documents() {
         fs::read(c.root.join(format!(".blt/closed/{third_key}.md"))).unwrap(),
         third_issue
     );
-    let status = c.crew_ok(&["status", &c.id]);
+    let status = c.loop_ok(&["status", &c.id]);
     assert!(
         status.contains("Archived: summary written, not committed"),
         "{status}"
     );
     assert!(
         status.contains(&format!(
-            "\nNext: blt-crew close {}, optionally after blt-crew audit {}\n",
+            "\nNext: blt-loop close {}, optionally after blt-loop audit {}\n",
             c.id, c.id
         )),
         "{status}"
     );
-    let closed = c.crew_ok(&["close", &c.id, &second]);
+    let closed = c.loop_ok(&["close", &c.id, &second]);
     assert!(
         closed.contains(&format!("{}: archive committed", c.id)),
         "{closed}"
@@ -12349,7 +12346,7 @@ fn crew_archives_closed_issue_documents() {
         "{closed}"
     );
     assert!(closed.contains("\nNext: none\n"), "{closed}");
-    let status = c.crew_ok(&["status", &c.id]);
+    let status = c.loop_ok(&["status", &c.id]);
     assert!(status.contains("Archived: yes"), "{status}");
     assert!(
         status.contains(&format!(
@@ -12406,7 +12403,7 @@ fn crew_archives_closed_issue_documents() {
     );
     ok(&c.root, &["check"]);
     let before = closer_git(&c.main, &["rev-parse", "HEAD"]);
-    let again = c.crew_ok(&["archive", &c.id]);
+    let again = c.loop_ok(&["archive", &c.id]);
     assert_eq!(
         again,
         format!(
@@ -12414,15 +12411,15 @@ fn crew_archives_closed_issue_documents() {
             c.id
         )
     );
-    let again = c.crew_ok(&["archive", "--finish", &c.id]);
+    let again = c.loop_ok(&["archive", "--finish", &c.id]);
     assert!(again.contains("already archived"), "{again}");
     assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), before);
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_archives_closed_issue_without_documents() {
-    let d = dir("crew-archive-no-documents");
+fn loop_archives_closed_issue_without_documents() {
+    let d = dir("loop-archive-no-documents");
     closer_git(&d, &["init", "-q", "-b", "main"]);
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "Archive without documents");
@@ -12431,17 +12428,17 @@ fn crew_archives_closed_issue_without_documents() {
     closer_git(&d, &["commit", "-qm", "Close issue"]);
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let key = key_of(&d, &id);
-    let start = crew_ok(&d, &["archive", &id]);
+    let start = loop_ok(&d, &["archive", &id]);
     assert!(!start.contains("(documents of"), "{start}");
     assert!(start.contains("\nNo old documents.\n"), "{start}");
     let docs = d.join(format!(".blt/docs/{key}"));
     fs::create_dir_all(&docs).unwrap();
     archive_write_summaries(&d, &start);
-    let output = crew_ok(&d, &["archive", "--finish", &id]);
+    let output = loop_ok(&d, &["archive", "--finish", &id]);
     assert!(output.contains(&format!("{id}: archived")), "{output}");
     assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
     assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
-    let closed = crew_ok(&d, &["close", &id]);
+    let closed = loop_ok(&d, &["close", &id]);
     assert!(
         closed.contains(&format!("{id}: archive committed")),
         "{closed}"
@@ -12464,7 +12461,7 @@ fn crew_archives_closed_issue_without_documents() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_finish_refuses_bad_summaries() {
+fn loop_archive_finish_refuses_bad_summaries() {
     for case in [
         "missing",
         "link",
@@ -12479,7 +12476,7 @@ fn crew_archive_finish_refuses_bad_summaries() {
         "old changed",
         "reopened",
     ] {
-        let d = archive_repo("crew-archive-bad-summary");
+        let d = archive_repo("loop-archive-bad-summary");
         let (id, docs) = archive_closed(&d, "Archive bad summary");
         fs::write(docs.join("old.md"), "first\n").unwrap();
         closer_git(&d, &["add", "."]);
@@ -12489,7 +12486,7 @@ fn crew_archive_finish_refuses_bad_summaries() {
         closer_git(&d, &["add", "."]);
         closer_git(&d, &["commit", "-qm", "Seed documents"]);
         let full = closer_git(&d, &["rev-parse", "HEAD"]).trim().to_string();
-        let start = crew_ok(&d, &["archive", &id]);
+        let start = loop_ok(&d, &["archive", &id]);
         archive_write_summaries(&d, &start);
         let summary = docs.join("summary.md");
         let text = fs::read_to_string(&summary).unwrap();
@@ -12583,7 +12580,7 @@ fn crew_archive_finish_refuses_bad_summaries() {
         };
         let before = archive_snapshot(&d);
         let files = archive_files(&docs);
-        crew_refused(&d, &["archive", "--finish", &id], &message);
+        loop_refused(&d, &["archive", "--finish", &id], &message);
         assert_eq!(archive_snapshot(&d), before, "{case}");
         assert_eq!(archive_files(&docs), files, "{case}");
         let expected = if case == "reopened" { "open" } else { "closed" };
@@ -12593,17 +12590,17 @@ fn crew_archive_finish_refuses_bad_summaries() {
 
 #[cfg(unix)]
 #[test]
-fn crew_dev_reads_summary_of_reopened_archived_issue() {
-    let d = archive_repo("crew-archive-reopened-dev");
+fn loop_dev_reads_summary_of_reopened_archived_issue() {
+    let d = archive_repo("loop-archive-reopened-dev");
     let (id, docs) = archive_closed(&d, "Archive then reopen");
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &id]);
+    let start = loop_ok(&d, &["archive", &id]);
     archive_write_summaries(&d, &start);
-    crew_ok(&d, &["archive", "--finish", &id]);
+    loop_ok(&d, &["archive", "--finish", &id]);
     assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
     ok(&d, &["reopen", &id, "--reason", "regression"]);
-    let output = crew_ok(&d, &["dev", &id]);
+    let output = loop_ok(&d, &["dev", &id]);
     let key = key_of(&d, &id);
     assert!(
         output.contains(&format!(
@@ -12615,12 +12612,12 @@ fn crew_dev_reads_summary_of_reopened_archived_issue() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_open_and_dirty_documents() {
-    let d = dir("crew-archive-refuse");
+fn loop_archive_refuses_open_and_dirty_documents() {
+    let d = dir("loop-archive-refuse");
     closer_git(&d, &["init", "-q", "-b", "main"]);
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "Archive refusal");
-    crew_refused(
+    loop_refused(
         &d,
         &["archive", &id],
         &format!("{id} is open: only closed issues can be archived"),
@@ -12633,7 +12630,7 @@ fn crew_archive_refuses_open_and_dirty_documents() {
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     fs::write(docs.join("old.md"), "changed\n").unwrap();
-    crew_refused(
+    loop_refused(
         &d,
         &["archive", &id],
         &format!("documents of {id} have changes that are not in a commit"),
@@ -12643,8 +12640,8 @@ fn crew_archive_refuses_open_and_dirty_documents() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_ignores_upstream_and_remotes() {
-    let d = dir("crew-archive-upstream");
+fn loop_archive_ignores_upstream_and_remotes() {
+    let d = dir("loop-archive-upstream");
     closer_git(&d, &["init", "-q", "-b", "main"]);
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "Archive local without upstream");
@@ -12660,14 +12657,14 @@ fn crew_archive_ignores_upstream_and_remotes() {
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     closer_git(&d, &["branch", "--set-upstream-to=main", "feature"]);
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
-    let start = crew_ok(&d, &["archive", &id]);
+    let start = loop_ok(&d, &["archive", &id]);
     assert!(start.starts_with("Role:  archivist\n"), "{start}");
     archive_write_summaries(&d, &start);
-    let finished = crew_ok(&d, &["archive", "--finish", &id]);
+    let finished = loop_ok(&d, &["archive", "--finish", &id]);
     assert!(finished.contains(&format!("{id}: archived")), "{finished}");
     assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
     assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
-    let closed = crew_ok(&d, &["close", &id]);
+    let closed = loop_ok(&d, &["close", &id]);
     assert!(
         closed.contains(&format!("{id}: archive committed")),
         "{closed}"
@@ -12677,8 +12674,8 @@ fn crew_archive_ignores_upstream_and_remotes() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_ignored_document_changes() {
-    let d = dir("crew-archive-ignored");
+fn loop_archive_refuses_ignored_document_changes() {
+    let d = dir("loop-archive-ignored");
     closer_git(&d, &["init", "-q", "-b", "main"]);
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "Archive ignored document");
@@ -12692,7 +12689,7 @@ fn crew_archive_refuses_ignored_document_changes() {
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     fs::write(docs.join("secret.md"), "secret\n").unwrap();
     let before = closer_git(&d, &["rev-parse", "HEAD"]);
-    crew_refused(
+    loop_refused(
         &d,
         &["archive", &id],
         &format!("documents of {id} have changes that are not in a commit"),
@@ -12704,8 +12701,8 @@ fn crew_archive_refuses_ignored_document_changes() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_deleted_document_directory() {
-    let d = dir("crew-archive-deleted");
+fn loop_archive_refuses_deleted_document_directory() {
+    let d = dir("loop-archive-deleted");
     closer_git(&d, &["init", "-q", "-b", "main"]);
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "Archive deleted documents");
@@ -12718,7 +12715,7 @@ fn crew_archive_refuses_deleted_document_directory() {
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     fs::remove_dir_all(&docs).unwrap();
     let before = closer_git(&d, &["rev-parse", "HEAD"]);
-    crew_refused(
+    loop_refused(
         &d,
         &["archive", &id],
         &format!("documents of {id} have changes that are not in a commit"),
@@ -12748,7 +12745,7 @@ fn archive_closed(dir: &Path, title: &str) -> (String, PathBuf) {
 #[cfg(unix)]
 fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
     use std::os::unix::fs::PermissionsExt;
-    let mut command = crew_command(dir, args, true);
+    let mut command = loop_command(dir, args, true);
     let path = command
         .get_envs()
         .find(|(key, _)| key.to_string_lossy() == "PATH")
@@ -12770,13 +12767,13 @@ fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_edit_after_preflight() {
+fn loop_archive_refuses_edit_after_preflight() {
     for remove in [false, true] {
-        let d = archive_repo("crew-archive-late-edit");
+        let d = archive_repo("loop-archive-late-edit");
         let (id, docs) = archive_closed(&d, "Archive late edit");
         closer_git(&d, &["add", "."]);
         closer_git(&d, &["commit", "-qm", "Seed documents"]);
-        let start = crew_ok(&d, &["archive", &id]);
+        let start = loop_ok(&d, &["archive", &id]);
         archive_write_summaries(&d, &start);
         let head = closer_git(&d, &["rev-parse", "HEAD"]);
         let index = fs::read(d.join(".git/index")).unwrap();
@@ -12816,17 +12813,17 @@ fn crew_archive_refuses_edit_after_preflight() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_rejects_commit_with_outside_hook_changes() {
+fn loop_archive_rejects_commit_with_outside_hook_changes() {
     use std::os::unix::fs::PermissionsExt;
-    let d = archive_repo("crew-archive-outside-hook");
+    let d = archive_repo("loop-archive-outside-hook");
     let (id, docs) = archive_closed(&d, "Archive outside hook");
     fs::write(d.join("outside.txt"), "seed\n").unwrap();
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     fs::write(d.join("outside.txt"), "edited\n").unwrap();
-    let start = crew_ok(&d, &["archive", &id]);
+    let start = loop_ok(&d, &["archive", &id]);
     archive_write_summaries(&d, &start);
-    crew_ok(&d, &["archive", "--finish", &id]);
+    loop_ok(&d, &["archive", "--finish", &id]);
     let summary = fs::read(docs.join("summary.md")).unwrap();
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let index = fs::read(d.join(".git/index")).unwrap();
@@ -12839,7 +12836,7 @@ fn crew_archive_rejects_commit_with_outside_hook_changes() {
     let hook = d.join(".git/other-hooks/pre-commit");
     fs::write(&hook, "#!/bin/sh\ngit add -- outside.txt\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    let output = crew(&d, &["close", &id]);
+    let output = blt_loop(&d, &["close", &id]);
     assert_eq!(output.status.code(), Some(2));
     let out = String::from_utf8_lossy(&output.stdout);
     assert!(!out.contains(": archive committed"), "{out}");
@@ -12861,8 +12858,8 @@ fn crew_archive_rejects_commit_with_outside_hook_changes() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_rejects_newline_in_explicit_id() {
-    let d = archive_repo("crew-archive-newline-id");
+fn loop_archive_rejects_newline_in_explicit_id() {
+    let d = archive_repo("loop-archive-newline-id");
     let (first, first_docs) = archive_closed(&d, "Archive newline one");
     let (second, second_docs) = archive_closed(&d, "Archive newline two");
     closer_git(&d, &["add", "."]);
@@ -12875,7 +12872,7 @@ fn crew_archive_rejects_newline_in_explicit_id() {
     let first_old = fs::read(first_docs.join("old.md")).unwrap();
     let second_old = fs::read(second_docs.join("old.md")).unwrap();
     let bad = format!("{first}\n{second}");
-    let output = crew(&d, &["archive", &bad]);
+    let output = blt_loop(&d, &["archive", &bad]);
     assert_eq!(output.status.code(), Some(2));
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(err.contains("invalid issue ID"), "{err}");
@@ -12897,15 +12894,15 @@ fn crew_archive_rejects_newline_in_explicit_id() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_and_archive_audit_refuse_no_id() {
-    let d = archive_repo("crew-archive-no-id");
+fn loop_archive_and_archive_audit_refuse_no_id() {
+    let d = archive_repo("loop-archive-no-id");
     let (full_id, full_docs) = archive_seed_closed(&d, "No ID full", &[("old.md", "full\n")]);
     let (done_id, done_docs) = archive_seed_closed(&d, "No ID done", &[("old.md", "done\n")]);
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &done_id]);
+    let start = loop_ok(&d, &["archive", &done_id]);
     archive_write_summaries(&d, &start);
-    crew_ok(&d, &["archive", "--finish", &done_id]);
+    loop_ok(&d, &["archive", "--finish", &done_id]);
     let before = archive_snapshot(&d);
     let full_files = archive_files(&full_docs);
     let done_files = archive_files(&done_docs);
@@ -12914,14 +12911,14 @@ fn crew_archive_and_archive_audit_refuse_no_id() {
     for (args, usage) in [
         (
             ["archive"],
-            "blt-crew: usage: blt-crew archive ID... or blt-crew archive --finish ID...\n",
+            "blt-loop: usage: blt-loop archive ID... or blt-loop archive --finish ID...\n",
         ),
         (
             ["audit"],
-            "blt-crew: usage: blt-crew audit ID... or blt-crew audit ID [--extra [N]]\n",
+            "blt-loop: usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]\n",
         ),
     ] {
-        let err = crew_refused_err(&d, &args);
+        let err = loop_refused_err(&d, &args);
         assert_eq!(err, usage, "{args:?}");
         assert_eq!(archive_snapshot(&d), before, "{args:?}");
         assert_eq!(archive_files(&full_docs), full_files, "{args:?}");
@@ -12940,49 +12937,49 @@ fn crew_archive_and_archive_audit_refuse_no_id() {
 }
 
 #[cfg(unix)]
-fn crew_refused_err(dir: &Path, args: &[&str]) -> String {
-    let o = crew(dir, args);
-    assert_eq!(o.status.code(), Some(2), "crew {args:?} must refuse");
-    assert!(o.stdout.is_empty(), "crew {args:?} refused with stdout");
+fn loop_refused_err(dir: &Path, args: &[&str]) -> String {
+    let o = blt_loop(dir, args);
+    assert_eq!(o.status.code(), Some(2), "loop {args:?} must refuse");
+    assert!(o.stdout.is_empty(), "loop {args:?} refused with stdout");
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_release_flag() {
-    let d = archive_repo("crew-archive-release-removed");
+fn loop_archive_refuses_release_flag() {
+    let d = archive_repo("loop-archive-release-removed");
     let (_id, _docs) = archive_closed(&d, "Archive release removed");
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
-    crew_refused(
+    loop_refused(
         &d,
         &["archive", "--release", "R1"],
-        "usage: blt-crew archive ID... or blt-crew archive --finish ID...",
+        "usage: blt-loop archive ID... or blt-loop archive --finish ID...",
     );
     assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
 }
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_missing_summary_template() {
-    let d = archive_repo("crew-archive-missing-template");
+fn loop_archive_refuses_missing_summary_template() {
+    let d = archive_repo("loop-archive-missing-template");
     let (id, docs) = archive_closed(&d, "Archive missing template");
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let skill = d.join("skill");
     fs::create_dir_all(skill.join("bin")).unwrap();
-    fs::copy(crew_script(), skill.join("bin/crew")).unwrap();
+    fs::copy(loop_script(), skill.join("bin/loop")).unwrap();
     let before = archive_snapshot(&d);
-    let base = crew_command(&d, &["archive", &id], true);
+    let base = loop_command(&d, &["archive", &id], true);
     let path = base
         .get_envs()
         .find(|(key, _)| key.to_string_lossy() == "PATH")
         .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
         .unwrap();
     let output = Command::new("sh")
-        .arg(skill.join("bin/crew"))
+        .arg(skill.join("bin/loop"))
         .args(["archive", &id])
         .env_remove("BLT_DIR")
         .env("PATH", path)
@@ -13007,8 +13004,8 @@ fn crew_archive_refuses_missing_summary_template() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_assume_unchanged_edit() {
-    let d = archive_repo("crew-archive-assume-unchanged");
+fn loop_archive_refuses_assume_unchanged_edit() {
+    let d = archive_repo("loop-archive-assume-unchanged");
     let (id, docs) = archive_closed(&d, "Archive assume unchanged");
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
@@ -13018,7 +13015,7 @@ fn crew_archive_refuses_assume_unchanged_edit() {
     fs::write(&old, "edited\n").unwrap();
     assert!(closer_git(&d, &["status", "--porcelain", "--", &relative]).is_empty());
     let before = closer_git(&d, &["rev-parse", "HEAD"]);
-    crew_refused(
+    loop_refused(
         &d,
         &["archive", &id],
         &format!("documents of {id} have changes that are not in a commit"),
@@ -13030,12 +13027,12 @@ fn crew_archive_refuses_assume_unchanged_edit() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_linked_document_outputs() {
+fn loop_archive_refuses_linked_document_outputs() {
     for issue_link in [true, false] {
         let d = archive_repo(if issue_link {
-            "crew-archive-linked-directory"
+            "loop-archive-linked-directory"
         } else {
-            "crew-archive-linked-summary"
+            "loop-archive-linked-summary"
         });
         let (id, docs) = archive_closed(&d, "Archive linked documents");
         let (link, sentinel) = if issue_link {
@@ -13056,7 +13053,7 @@ fn crew_archive_refuses_linked_document_outputs() {
         closer_git(&d, &["commit", "-qm", "Seed documents"]);
         let head = closer_git(&d, &["rev-parse", "HEAD"]);
         let index = fs::read(d.join(".git/index")).unwrap();
-        crew_refused(
+        loop_refused(
             &d,
             &["archive", &id],
             &format!("unsafe document path for {id}"),
@@ -13091,24 +13088,24 @@ fn link_target(d: &Path, issue_link: bool) -> PathBuf {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_retries_two_issues_after_commit_failure() {
+fn loop_archive_retries_two_issues_after_commit_failure() {
     use std::os::unix::fs::PermissionsExt;
-    let d = archive_repo("crew-archive-retry");
+    let d = archive_repo("loop-archive-retry");
     let (first, first_docs) = archive_closed(&d, "Archive retry one");
     let (second, second_docs) = archive_closed(&d, "Archive retry two");
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     fs::write(d.join("outside.txt"), "outside\n").unwrap();
     closer_git(&d, &["add", "outside.txt"]);
-    let start = crew_ok(&d, &["archive", &first, &second]);
+    let start = loop_ok(&d, &["archive", &first, &second]);
     archive_write_summaries(&d, &start);
-    crew_ok(&d, &["archive", "--finish", &first, &second]);
+    loop_ok(&d, &["archive", "--finish", &first, &second]);
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let index = fs::read(d.join(".git/index")).unwrap();
     let hook = d.join(".git/hooks/pre-commit");
     fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    let failed = crew(&d, &["close", &first, &second]);
+    let failed = blt_loop(&d, &["close", &first, &second]);
     assert_eq!(failed.status.code(), Some(2));
     let out = String::from_utf8_lossy(&failed.stdout);
     assert!(!out.contains(": archive committed"), "{out}");
@@ -13116,7 +13113,7 @@ fn crew_archive_retries_two_issues_after_commit_failure() {
     assert!(err.contains("archive commit failed"), "{err}");
     assert!(
         err.contains(&format!(
-            "Next: a person fixes the cause, then runs blt-crew close {first} {second} again"
+            "Next: a person fixes the cause, then runs blt-loop close {first} {second} again"
         )),
         "{err}"
     );
@@ -13126,7 +13123,7 @@ fn crew_archive_retries_two_issues_after_commit_failure() {
         assert_eq!(archive_names(docs), vec!["summary.md".to_string()]);
     }
     fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
-    let output = crew_ok(&d, &["close", &first, &second]);
+    let output = loop_ok(&d, &["close", &first, &second]);
     assert!(
         output.contains(&format!("{first}: archive committed")),
         "{output}"
@@ -13164,12 +13161,12 @@ fn crew_archive_retries_two_issues_after_commit_failure() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_processes_aliases_once() {
-    let d = archive_repo("crew-archive-alias");
+fn loop_archive_processes_aliases_once() {
+    let d = archive_repo("loop-archive-alias");
     let (id, docs) = archive_closed(&d, "Archive alias");
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &id, &id[1..]]);
+    let start = loop_ok(&d, &["archive", &id, &id[1..]]);
     assert_eq!(
         archive_targets(&start)
             .into_iter()
@@ -13179,7 +13176,7 @@ fn crew_archive_processes_aliases_once() {
         "{start}"
     );
     archive_write_summaries(&d, &start);
-    let output = crew_ok(&d, &["archive", "--finish", &id, &id[1..]]);
+    let output = loop_ok(&d, &["archive", "--finish", &id, &id[1..]]);
     assert_eq!(
         output.matches(&format!("{id}: archived")).count(),
         1,
@@ -13205,9 +13202,9 @@ fn crew_archive_processes_aliases_once() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_links_to_full_documents_from_nested_registry() {
+fn loop_archive_links_to_full_documents_from_nested_registry() {
     let c = Closer::new(
-        "crew-archive-nested",
+        "loop-archive-nested",
         "main/registry with space",
         false,
         false,
@@ -13221,9 +13218,9 @@ fn crew_archive_links_to_full_documents_from_nested_registry() {
     fs::write(docs.join("summary.md"), "previous summary bytes\n").unwrap();
     closer_git(&c.root, &["add", ".blt"]);
     closer_git(&c.root, &["commit", "-qm", "Seed documents"]);
-    let start = c.crew_ok(&["archive", &c.id]);
+    let start = c.loop_ok(&["archive", &c.id]);
     archive_write_summaries(&c.root, &start);
-    let output = c.crew_ok(&["archive", "--finish", &c.id]);
+    let output = c.loop_ok(&["archive", "--finish", &c.id]);
     assert!(output.contains(&format!("{}: archived", c.id)), "{output}");
     assert!(!docs.join("nested/summary.md").exists());
     assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
@@ -13253,12 +13250,12 @@ fn crew_archive_links_to_full_documents_from_nested_registry() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_reopened_issue_before_swap() {
-    let d = archive_repo("crew-archive-reopened");
+fn loop_archive_refuses_reopened_issue_before_swap() {
+    let d = archive_repo("loop-archive-reopened");
     let (id, docs) = archive_closed(&d, "Archive reopened issue");
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &id]);
+    let start = loop_ok(&d, &["archive", &id]);
     archive_write_summaries(&d, &start);
     let summary = fs::read(docs.join("summary.md")).unwrap();
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
@@ -13293,29 +13290,29 @@ fn crew_archive_refuses_reopened_issue_before_swap() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_rejects_unstaged_hook_changes_to_archive_files() {
+fn loop_archive_rejects_unstaged_hook_changes_to_archive_files() {
     use std::os::unix::fs::PermissionsExt;
     for script in [
         "printf 'draft\\n' >\"$BILLET_ARCHIVE_DOCS/draft.md\"",
         "printf 'rewritten\\n' >\"$BILLET_ARCHIVE_DOCS/summary.md\"",
         "rm -r \"$BILLET_ARCHIVE_DOCS\" && ln -s missing \"$BILLET_ARCHIVE_DOCS\"",
     ] {
-        let d = archive_repo("crew-archive-hook-files");
+        let d = archive_repo("loop-archive-hook-files");
         let (id, docs) = archive_closed(&d, "Archive unstaged hook");
         closer_git(&d, &["add", "."]);
         closer_git(&d, &["commit", "-qm", "Seed documents"]);
         fs::write(d.join("outside.txt"), "outside\n").unwrap();
         closer_git(&d, &["add", "outside.txt"]);
-        let start = crew_ok(&d, &["archive", &id]);
+        let start = loop_ok(&d, &["archive", &id]);
         archive_write_summaries(&d, &start);
-        crew_ok(&d, &["archive", "--finish", &id]);
+        loop_ok(&d, &["archive", "--finish", &id]);
         let summary = fs::read(docs.join("summary.md")).unwrap();
         let head = closer_git(&d, &["rev-parse", "HEAD"]);
         let index = fs::read(d.join(".git/index")).unwrap();
         let hook = d.join(".git/hooks/pre-commit");
         fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-        let output = crew_command(&d, &["close", &id], true)
+        let output = loop_command(&d, &["close", &id], true)
             .env("BILLET_ARCHIVE_DOCS", &docs)
             .output()
             .unwrap();
@@ -13345,7 +13342,7 @@ fn archive_seed_closed(root: &Path, title: &str, files: &[(&str, &str)]) -> (Str
 
 #[cfg(unix)]
 fn archive_path_env(dir: &Path) -> String {
-    crew_command(dir, &[], true)
+    loop_command(dir, &[], true)
         .get_envs()
         .find(|(key, _)| key.to_string_lossy() == "PATH")
         .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
@@ -13368,9 +13365,9 @@ fn archive_run_printed(dir: &Path, line: &str) -> Output {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_finishes_registry_below_git_quoted_directory() {
+fn loop_archive_finishes_registry_below_git_quoted_directory() {
     for name in ["regístry", "q'uote", "back\\slash", "glob [x]*?"] {
-        let d = dir("crew-archive-quoted-path");
+        let d = dir("loop-archive-quoted-path");
         closer_git(&d, &["init", "-q", "-b", "main"]);
         let root = d.join(name);
         fs::create_dir(&root).unwrap();
@@ -13386,9 +13383,9 @@ fn crew_archive_finishes_registry_below_git_quoted_directory() {
         closer_git(&d, &["add", "."]);
         closer_git(&d, &["commit", "-qm", "Seed documents"]);
         let key = key_of(&root, &id);
-        let start = crew_ok(&root, &["archive", &id]);
+        let start = loop_ok(&root, &["archive", &id]);
         archive_write_summaries(&root, &start);
-        let output = crew_ok(&root, &["archive", "--finish", &id]);
+        let output = loop_ok(&root, &["archive", "--finish", &id]);
         assert!(
             output.contains(&format!("{id}: archived")),
             "{name}: {output}"
@@ -13412,12 +13409,12 @@ fn crew_archive_finishes_registry_below_git_quoted_directory() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_unescaped_quote_in_git_show() {
-    let d = archive_repo("crew-archive-unescaped-quote");
+fn loop_archive_refuses_unescaped_quote_in_git_show() {
+    let d = archive_repo("loop-archive-unescaped-quote");
     let (id, docs) = archive_seed_closed(&d, "Archive quote", &[("it's.md", "quote bytes\n")]);
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &id]);
+    let start = loop_ok(&d, &["archive", &id]);
     archive_write_summaries(&d, &start);
     let summary = docs.join("summary.md");
     let valid = fs::read_to_string(&summary).unwrap();
@@ -13425,7 +13422,7 @@ fn crew_archive_refuses_unescaped_quote_in_git_show() {
     fs::write(&summary, valid.replace("'\\''", "'")).unwrap();
     let before = archive_snapshot(&d);
     let files = archive_files(&docs);
-    crew_refused(
+    loop_refused(
         &d,
         &["archive", "--finish", &id],
         &format!("the summary of {id} has no git show line that gives the saved bytes of"),
@@ -13433,7 +13430,7 @@ fn crew_archive_refuses_unescaped_quote_in_git_show() {
     assert_eq!(archive_snapshot(&d), before);
     assert_eq!(archive_files(&docs), files);
     fs::write(&summary, &valid).unwrap();
-    let output = crew_ok(&d, &["archive", "--finish", &id]);
+    let output = loop_ok(&d, &["archive", "--finish", &id]);
     assert!(output.contains(&format!("{id}: archived")), "{output}");
     let key = key_of(&d, &id);
     archive_check_git_show(
@@ -13445,7 +13442,7 @@ fn crew_archive_refuses_unescaped_quote_in_git_show() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_prints_commands_with_blt_dir() {
+fn loop_archive_prints_commands_with_blt_dir() {
     let r = archive_repo("archive-blt-dir-registry");
     let (id, docs) = archive_seed_closed(&r, "Archive named registry", &[("old.md", "old\n")]);
     closer_git(&r, &["add", "."]);
@@ -13454,9 +13451,9 @@ fn crew_archive_prints_commands_with_blt_dir() {
     closer_git(&o, &["init", "-q", "-b", "main"]);
     let registry = fs::canonicalize(r.join(".blt")).unwrap();
     fs::write(docs.join("old.md"), "changed\n").unwrap();
-    let mut command = crew_command(&o, &["archive", &id], true);
+    let mut command = loop_command(&o, &["archive", &id], true);
     command.env("BLT_DIR", &registry);
-    let err = crew_checked_refused(
+    let err = loop_checked_refused(
         command.output().unwrap(),
         &["archive", &id],
         &format!("documents of {id} have changes that are not in a commit"),
@@ -13486,7 +13483,7 @@ fn crew_archive_prints_commands_with_blt_dir() {
     assert_eq!(
         finish,
         format!(
-            "BLT_DIR={} blt-crew archive --finish {id}",
+            "BLT_DIR={} blt-loop archive --finish {id}",
             registry.display()
         )
     );
@@ -13504,8 +13501,8 @@ fn crew_archive_prints_commands_with_blt_dir() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refusal_names_issues_left() {
-    let d = archive_repo("crew-archive-issues-left");
+fn loop_archive_refusal_names_issues_left() {
+    let d = archive_repo("loop-archive-issues-left");
     let (done, done_docs) = archive_seed_closed(&d, "Archive done", &[("old.md", "done\n")]);
     let (first, _) = archive_seed_closed(&d, "Archive first", &[("old.md", "first\n")]);
     let (second, second_docs) =
@@ -13513,14 +13510,14 @@ fn crew_archive_refusal_names_issues_left() {
     let (third, _) = archive_seed_closed(&d, "Archive third", &[("old.md", "third\n")]);
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &done]);
+    let start = loop_ok(&d, &["archive", &done]);
     archive_write_summaries(&d, &start);
-    crew_ok(&d, &["archive", "--finish", &done]);
-    crew_ok(&d, &["close", &done]);
+    loop_ok(&d, &["archive", "--finish", &done]);
+    loop_ok(&d, &["close", &done]);
     assert_eq!(archive_names(&done_docs), vec!["summary.md".to_string()]);
     fs::write(second_docs.join("old.md"), "edited\n").unwrap();
     let before = archive_snapshot(&d);
-    let output = crew(&d, &["archive", &done, &first, &second, &third]);
+    let output = blt_loop(&d, &["archive", &done, &first, &second, &third]);
     assert_eq!(output.status.code(), Some(2));
     let out = String::from_utf8_lossy(&output.stdout);
     assert_eq!(out, format!("{done}: already archived\n"));
@@ -13546,7 +13543,7 @@ fn crew_archive_refusal_names_issues_left() {
     assert!(
         err.lines().any(|line| line
             == format!(
-                "Next: a person fixes the cause, then runs blt-crew archive {done} {first} {second} {third} again"
+                "Next: a person fixes the cause, then runs blt-loop archive {done} {first} {second} {third} again"
             )),
         "{err}"
     );
@@ -13555,8 +13552,8 @@ fn crew_archive_refusal_names_issues_left() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_start_refuses_edited_committed_summary_and_reruns_uncommitted() {
-    let d = archive_repo("crew-archive-summary-edited");
+fn loop_archive_start_refuses_edited_committed_summary_and_reruns_uncommitted() {
+    let d = archive_repo("loop-archive-summary-edited");
     let (id, docs) = archive_seed_closed(&d, "Archive summary only", &[]);
     fs::write(docs.join("summary.md"), "saved\n").unwrap();
     closer_git(&d, &["add", "."]);
@@ -13564,7 +13561,7 @@ fn crew_archive_start_refuses_edited_committed_summary_and_reruns_uncommitted() 
     fs::write(docs.join("summary.md"), "edited\n").unwrap();
     let before = archive_snapshot(&d);
     let files = archive_files(&docs);
-    crew_refused(
+    loop_refused(
         &d,
         &["archive", &id],
         &format!("documents of {id} have changes that are not in a commit"),
@@ -13572,18 +13569,18 @@ fn crew_archive_start_refuses_edited_committed_summary_and_reruns_uncommitted() 
     assert_eq!(archive_snapshot(&d), before);
     assert_eq!(archive_files(&docs), files);
 
-    let d = archive_repo("crew-archive-rerun-uncommitted");
+    let d = archive_repo("loop-archive-rerun-uncommitted");
     let (id, docs) = archive_seed_closed(&d, "Archive rerun", &[("old.md", "full bytes\n")]);
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
-    let first_start = crew_ok(&d, &["archive", &id]);
+    let first_start = loop_ok(&d, &["archive", &id]);
     archive_write_summaries(&d, &first_start);
-    crew_ok(&d, &["archive", "--finish", &id]);
+    loop_ok(&d, &["archive", "--finish", &id]);
     assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
     assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
 
-    let rerun_start = crew_ok(&d, &["archive", &id]);
+    let rerun_start = loop_ok(&d, &["archive", &id]);
     assert!(
         rerun_start.starts_with("Role:  archivist\n"),
         "{rerun_start}"
@@ -13600,7 +13597,7 @@ fn crew_archive_start_refuses_edited_committed_summary_and_reruns_uncommitted() 
     let rewritten =
         archive_summary_text(&rerun_start, &id).replace("Done.", "Rewritten work description.");
     fs::write(docs.join("summary.md"), &rewritten).unwrap();
-    let rerun_finish = crew_ok(&d, &["archive", "--finish", &id]);
+    let rerun_finish = loop_ok(&d, &["archive", "--finish", &id]);
     assert!(
         rerun_finish.contains(&format!("{id}: archived")),
         "{rerun_finish}"
@@ -13629,14 +13626,14 @@ fn crew_archive_start_refuses_edited_committed_summary_and_reruns_uncommitted() 
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_refuses_staged_only_document_changes() {
+fn loop_archive_refuses_staged_only_document_changes() {
     for case in ["start", "finish"] {
-        let d = archive_repo("crew-archive-staged-only");
+        let d = archive_repo("loop-archive-staged-only");
         let (id, docs) = archive_seed_closed(&d, "Archive staged", &[("old.md", "old\n")]);
         closer_git(&d, &["add", "."]);
         closer_git(&d, &["commit", "-qm", "Seed documents"]);
         if case == "finish" {
-            let start = crew_ok(&d, &["archive", &id]);
+            let start = loop_ok(&d, &["archive", &id]);
             archive_write_summaries(&d, &start);
         }
         let path = format!(".blt/docs/{}/old.md", key_of(&d, &id));
@@ -13660,7 +13657,7 @@ fn crew_archive_refuses_staged_only_document_changes() {
                 format!("documents of {id} have changes other than summary.md"),
             )
         };
-        crew_refused(&d, &args, &message);
+        loop_refused(&d, &args, &message);
         assert_eq!(archive_snapshot(&d), before, "{case}");
         assert_eq!(archive_files(&docs), files, "{case}");
         assert_eq!(
@@ -13673,8 +13670,8 @@ fn crew_archive_refuses_staged_only_document_changes() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
-    let d = archive_repo("crew-archive-audit");
+fn loop_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
+    let d = archive_repo("loop-archive-audit");
     let (a, a_docs) = archive_seed_closed(&d, "Audit one", &[("old.md", "one\n")]);
     let (b, b_docs) = archive_seed_closed(&d, "Audit two", &[("old.md", "two\n")]);
     let (full_id, _full_docs) = archive_seed_closed(&d, "Audit full", &[("old.md", "full\n")]);
@@ -13695,14 +13692,14 @@ fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed issues"]);
 
-    let start_c = crew_ok(&d, &["archive", &committed_id]);
+    let start_c = loop_ok(&d, &["archive", &committed_id]);
     archive_write_summaries(&d, &start_c);
-    crew_ok(&d, &["archive", "--finish", &committed_id]);
-    crew_ok(&d, &["close", &committed_id]);
+    loop_ok(&d, &["archive", "--finish", &committed_id]);
+    loop_ok(&d, &["close", &committed_id]);
 
-    let start = crew_ok(&d, &["archive", &a, &b]);
+    let start = loop_ok(&d, &["archive", &a, &b]);
     archive_write_summaries(&d, &start);
-    crew_ok(&d, &["archive", "--finish", &a, &b]);
+    loop_ok(&d, &["archive", "--finish", &a, &b]);
 
     let a_key = key_of(&d, &a);
     let b_key = key_of(&d, &b);
@@ -13710,7 +13707,7 @@ fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
     let a_files = archive_files(&a_docs);
     let b_files = archive_files(&b_docs);
 
-    let single = crew_ok(&d, &["audit", &a]);
+    let single = loop_ok(&d, &["audit", &a]);
     assert!(single.starts_with("Role:  archive auditor\n"), "{single}");
     assert!(single.contains(&format!("Issues: {a}\n")), "{single}");
     assert!(
@@ -13736,7 +13733,7 @@ fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
     assert!(single.contains("## Commits"), "{single}");
     assert!(single.contains("## Full documents"), "{single}");
 
-    let two = crew_ok(&d, &["audit", &a, &b]);
+    let two = loop_ok(&d, &["audit", &a, &b]);
     assert!(two.contains(&format!("Issues: {a} {b}\n")), "{two}");
     assert!(
         two.contains(&format!(
@@ -13749,45 +13746,45 @@ fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
     assert_eq!(archive_files(&a_docs), a_files);
     assert_eq!(archive_files(&b_docs), b_files);
 
-    crew_refused(
+    loop_refused(
         &d,
         &["audit", &full_id],
         &format!(
-            "{full_id} is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: optional: blt-crew archive {full_id}\n"
+            "{full_id} is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: optional: blt-loop archive {full_id}\n"
         ),
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["audit", &committed_id],
         &format!(
             "{committed_id} is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: none\n"
         ),
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["audit", &a, &rev1],
         &format!(
             "{rev1} is review: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID."
         ),
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["audit", &a, &full_id],
         &format!("{full_id} is closed and has no uncommitted summary.md"),
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["audit", &a, &committed_id],
         &format!("{committed_id} is closed and has no uncommitted summary.md"),
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["audit", &rev1, &rev2],
         &format!(
             "{rev1} is review: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID."
         ),
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["audit", &prop1, &prop2],
         &format!(
@@ -13798,52 +13795,52 @@ fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
 
 #[cfg(unix)]
 #[test]
-fn crew_closed_next_steps_follow_archive_and_audit_state() {
-    let d = archive_repo("crew-closed-next-steps");
+fn loop_closed_next_steps_follow_archive_and_audit_state() {
+    let d = archive_repo("loop-closed-next-steps");
     let (id, docs) = archive_seed_closed(&d, "Closed next steps", &[("old.md", "bytes\n")]);
     let (manual_id, manual_docs) =
         archive_seed_closed(&d, "Manual archive commit", &[("old.md", "manual\n")]);
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
 
-    let st = crew_ok(&d, &["status", &id]);
+    let st = loop_ok(&d, &["status", &id]);
     assert!(
-        st.ends_with(&format!("\nNext: optional: blt-crew archive {id}\n")),
+        st.ends_with(&format!("\nNext: optional: blt-loop archive {id}\n")),
         "{st}"
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["dev", &id],
-        &format!("Next: optional: blt-crew archive {id}\n"),
+        &format!("Next: optional: blt-loop archive {id}\n"),
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["designer", &id],
-        &format!("Next: optional: blt-crew archive {id}\n"),
+        &format!("Next: optional: blt-loop archive {id}\n"),
     );
 
-    let start = crew_ok(&d, &["archive", &id, &manual_id]);
+    let start = loop_ok(&d, &["archive", &id, &manual_id]);
     archive_write_summaries(&d, &start);
-    let finished = crew_ok(&d, &["archive", "--finish", &id, &manual_id]);
+    let finished = loop_ok(&d, &["archive", "--finish", &id, &manual_id]);
     assert!(
         finished.ends_with(&format!(
-            "\nNext: blt-crew close {id} {manual_id}, optionally after blt-crew audit {id} {manual_id}\n"
+            "\nNext: blt-loop close {id} {manual_id}, optionally after blt-loop audit {id} {manual_id}\n"
         )),
         "{finished}"
     );
 
-    let st = crew_ok(&d, &["status", &id]);
+    let st = loop_ok(&d, &["status", &id]);
     assert!(
         st.contains("Archived: summary written, not committed\n")
             && st.ends_with(&format!(
-                "\nNext: blt-crew close {id}, optionally after blt-crew audit {id}\n"
+                "\nNext: blt-loop close {id}, optionally after blt-loop audit {id}\n"
             )),
         "{st}"
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["dev", &id],
-        &format!("Next: blt-crew close {id}, optionally after blt-crew audit {id}\n"),
+        &format!("Next: blt-loop close {id}, optionally after blt-loop audit {id}\n"),
     );
 
     ok(
@@ -13856,18 +13853,18 @@ fn crew_closed_next_steps_follow_archive_and_audit_state() {
             "archive audit: changes needed",
         ],
     );
-    let st = crew_ok(&d, &["status", &id]);
+    let st = loop_ok(&d, &["status", &id]);
     assert!(
         st.ends_with(&format!(
-            "\nNext: blt-crew archive {id} (or change summary.md by hand), then blt-crew close {id}\n"
+            "\nNext: blt-loop archive {id} (or change summary.md by hand), then blt-loop close {id}\n"
         )),
         "{st}"
     );
-    crew_refused(
+    loop_refused(
         &d,
         &["audit", &id, "--extra"],
         &format!(
-            "Next: blt-crew archive {id} (or change summary.md by hand), then blt-crew close {id}\n"
+            "Next: blt-loop archive {id} (or change summary.md by hand), then blt-loop close {id}\n"
         ),
     );
 
@@ -13881,20 +13878,20 @@ fn crew_closed_next_steps_follow_archive_and_audit_state() {
             "archive audit: no findings",
         ],
     );
-    let st = crew_ok(&d, &["status", &id]);
+    let st = loop_ok(&d, &["status", &id]);
     assert!(
-        st.ends_with(&format!("\nNext: blt-crew close {id}\n")),
+        st.ends_with(&format!("\nNext: blt-loop close {id}\n")),
         "{st}"
     );
     assert_eq!(show_value(&d, &id)["status"], "closed");
 
-    crew_ok(&d, &["close", &id]);
-    let st = crew_ok(&d, &["status", &id]);
+    loop_ok(&d, &["close", &id]);
+    let st = loop_ok(&d, &["status", &id]);
     assert!(
         st.contains("Archived: yes\n") && st.ends_with("\nNext: none\n"),
         "{st}"
     );
-    crew_refused(&d, &["dev", &id], "Next: none\n");
+    loop_refused(&d, &["dev", &id], "Next: none\n");
     assert_eq!(archive_names(&docs), vec!["summary.md".to_string()]);
 
     let manual_key = key_of(&d, &manual_id);
@@ -13909,7 +13906,7 @@ fn crew_closed_next_steps_follow_archive_and_audit_state() {
         ],
     );
     closer_git(&d, &["commit", "-qm", "Archive by hand"]);
-    let st = crew_ok(&d, &["status", &manual_id]);
+    let st = loop_ok(&d, &["status", &manual_id]);
     assert!(
         st.contains("Archived: yes\n") && st.ends_with("\nNext: none\n"),
         "{st}"
@@ -13919,8 +13916,8 @@ fn crew_closed_next_steps_follow_archive_and_audit_state() {
 
 #[cfg(unix)]
 #[test]
-fn crew_close_archive_validates_summaries_and_warns_on_changes_needed() {
-    let d = archive_repo("crew-close-archive-validate");
+fn loop_close_archive_validates_summaries_and_warns_on_changes_needed() {
+    let d = archive_repo("loop-close-archive-validate");
     let (bad_id, bad_docs) = archive_seed_closed(&d, "Bad summary", &[("old.md", "bad\n")]);
     let (warn_id, _warn_docs) = archive_seed_closed(&d, "Warn close", &[("old.md", "warn\n")]);
     let (clean_id, _clean_docs) = archive_seed_closed(&d, "Clean close", &[("old.md", "clean\n")]);
@@ -13930,15 +13927,15 @@ fn crew_close_archive_validates_summaries_and_warns_on_changes_needed() {
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
 
-    let start = crew_ok(&d, &["archive", &bad_id, &warn_id, &clean_id]);
+    let start = loop_ok(&d, &["archive", &bad_id, &warn_id, &clean_id]);
     archive_write_summaries(&d, &start);
-    crew_ok(&d, &["archive", "--finish", &bad_id, &warn_id, &clean_id]);
+    loop_ok(&d, &["archive", "--finish", &bad_id, &warn_id, &clean_id]);
 
     let summary_path = bad_docs.join("summary.md");
     let good_text = fs::read_to_string(&summary_path).unwrap();
     fs::write(&summary_path, good_text.replace("## Commits\n", "")).unwrap();
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
-    crew_refused(
+    loop_refused(
         &d,
         &["close", &bad_id],
         &format!(
@@ -13948,7 +13945,7 @@ fn crew_close_archive_validates_summaries_and_warns_on_changes_needed() {
     assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
     fs::write(&summary_path, &good_text).unwrap();
 
-    crew_refused(
+    loop_refused(
         &d,
         &["close", &warn_id, &review_id],
         &format!(
@@ -13967,7 +13964,7 @@ fn crew_close_archive_validates_summaries_and_warns_on_changes_needed() {
             "archive audit: changes needed",
         ],
     );
-    let warn_out = crew(&d, &["close", &warn_id]);
+    let warn_out = blt_loop(&d, &["close", &warn_id]);
     assert!(warn_out.status.success(), "{warn_out:?}");
     let warn_stdout = String::from_utf8_lossy(&warn_out.stdout);
     let warn_stderr = String::from_utf8_lossy(&warn_out.stderr);
@@ -13977,7 +13974,7 @@ fn crew_close_archive_validates_summaries_and_warns_on_changes_needed() {
     );
     assert!(
         warn_stderr.contains(&format!(
-            "blt-crew: warning: the last archive audit of {warn_id} says changes needed"
+            "blt-loop: warning: the last archive audit of {warn_id} says changes needed"
         )),
         "{warn_stderr}"
     );
@@ -14003,7 +14000,7 @@ fn crew_close_archive_validates_summaries_and_warns_on_changes_needed() {
             "archive audit: no findings",
         ],
     );
-    let clean_out = crew(&d, &["close", &clean_id]);
+    let clean_out = blt_loop(&d, &["close", &clean_id]);
     assert!(clean_out.status.success(), "{clean_out:?}");
     let clean_stderr = String::from_utf8_lossy(&clean_out.stderr);
     assert!(
@@ -14014,13 +14011,13 @@ fn crew_close_archive_validates_summaries_and_warns_on_changes_needed() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_warns_about_large_summary() {
-    let d = archive_repo("crew-archive-large-summary");
+fn loop_archive_warns_about_large_summary() {
+    let d = archive_repo("loop-archive-large-summary");
     let (large, large_docs) = archive_seed_closed(&d, "Archive large", &[("old.md", "large\n")]);
     let (small, small_docs) = archive_seed_closed(&d, "Archive small", &[("old.md", "small\n")]);
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &large, &small]);
+    let start = loop_ok(&d, &["archive", &large, &small]);
     archive_write_summaries(&d, &start);
     let summary = large_docs.join("summary.md");
     let text = fs::read_to_string(&summary).unwrap().replace(
@@ -14029,7 +14026,7 @@ fn crew_archive_warns_about_large_summary() {
     );
     assert!(text.len() > 3072);
     fs::write(&summary, &text).unwrap();
-    let output = crew(&d, &["archive", "--finish", &large, &small]);
+    let output = blt_loop(&d, &["archive", "--finish", &large, &small]);
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{err}");
     let out = String::from_utf8_lossy(&output.stdout);
@@ -14044,7 +14041,7 @@ fn crew_archive_warns_about_large_summary() {
     assert_eq!(
         warnings,
         vec![format!(
-            "blt-crew: warning: .blt/docs/{large_key}/summary.md has {} bytes, more than 3072; a person looks at it",
+            "blt-loop: warning: .blt/docs/{large_key}/summary.md has {} bytes, more than 3072; a person looks at it",
             text.len()
         )],
         "{err}"
@@ -14056,13 +14053,13 @@ fn crew_archive_warns_about_large_summary() {
 
 #[cfg(unix)]
 #[test]
-fn crew_archive_warns_only_above_3072_bytes() {
-    let d = archive_repo("crew-archive-boundary-summary");
+fn loop_archive_warns_only_above_3072_bytes() {
+    let d = archive_repo("loop-archive-boundary-summary");
     let (at, at_docs) = archive_seed_closed(&d, "Archive at limit", &[("old.md", "at\n")]);
     let (over, over_docs) = archive_seed_closed(&d, "Archive over limit", &[("old.md", "over\n")]);
     closer_git(&d, &["add", "."]);
     closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    let start = crew_ok(&d, &["archive", &at, &over]);
+    let start = loop_ok(&d, &["archive", &at, &over]);
     archive_write_summaries(&d, &start);
     for (docs, target) in [(&at_docs, 3072), (&over_docs, 3073)] {
         let summary = docs.join("summary.md");
@@ -14076,7 +14073,7 @@ fn crew_archive_warns_only_above_3072_bytes() {
         assert_eq!(text.len(), target);
         fs::write(&summary, &text).unwrap();
     }
-    let output = crew(&d, &["archive", "--finish", &at, &over]);
+    let output = blt_loop(&d, &["archive", "--finish", &at, &over]);
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{err}");
     let out = String::from_utf8_lossy(&output.stdout);
@@ -14091,7 +14088,7 @@ fn crew_archive_warns_only_above_3072_bytes() {
     assert_eq!(
         warnings,
         vec![format!(
-            "blt-crew: warning: .blt/docs/{over_key}/summary.md has 3073 bytes, more than 3072; a person looks at it"
+            "blt-loop: warning: .blt/docs/{over_key}/summary.md has 3073 bytes, more than 3072; a person looks at it"
         )],
         "{err}"
     );
@@ -14681,12 +14678,12 @@ fn release_metadata_matches_package_version_and_tag_check() {
 
 #[cfg(unix)]
 #[test]
-fn crew_install_and_uninstall() {
-    let home = dir("crewhome");
-    let custom = dir("crewclaude");
+fn loop_install_and_uninstall() {
+    let home = dir("loophome");
+    let custom = dir("loopclaude");
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("crew");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
     let install = |args: &[&str], claude_dir: Option<&Path>| {
         let mut command = Command::new(source.join("install.sh"));
         command
@@ -14699,24 +14696,24 @@ fn crew_install_and_uninstall() {
         }
         command.output().unwrap()
     };
-    let claude = home.join(".claude/skills/blt-crew");
-    let codex = home.join(".agents/skills/blt-crew");
-    let antigravity_cli = home.join(".gemini/antigravity-cli/skills/blt-crew");
-    let antigravity_config = home.join(".gemini/config/skills/blt-crew");
-    let link = home.join(".local/bin/blt-crew");
+    let claude = home.join(".claude/skills/blt-loop");
+    let codex = home.join(".agents/skills/blt-loop");
+    let antigravity_cli = home.join(".gemini/antigravity-cli/skills/blt-loop");
+    let antigravity_config = home.join(".gemini/config/skills/blt-loop");
+    let link = home.join(".local/bin/blt-loop");
 
     fs::create_dir_all(&codex).unwrap();
     fs::write(codex.join("notes.md"), "mine\n").unwrap();
     let refused = install(&[], None);
     assert_eq!(refused.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&refused.stdout).contains("not a blt-crew skill"));
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("not a blt-loop skill"));
     assert!(codex.join("notes.md").is_file());
     fs::remove_dir_all(&codex).unwrap();
 
     std::os::unix::fs::symlink(&source, &codex).unwrap();
     let o = install(&[], None);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
-    assert_eq!(fs::read_link(&link).unwrap(), claude.join("bin/crew"));
+    assert_eq!(fs::read_link(&link).unwrap(), claude.join("bin/loop"));
     for skill in [&claude, &codex, &antigravity_cli, &antigravity_config] {
         assert!(
             !fs::symlink_metadata(skill)
@@ -14727,7 +14724,7 @@ fn crew_install_and_uninstall() {
         for file in [
             "SKILL.md",
             "agents/openai.yaml",
-            "bin/crew",
+            "bin/loop",
             "roles/common.md",
             "roles/auditing.md",
             "roles/dev.md",
@@ -14751,8 +14748,8 @@ fn crew_install_and_uninstall() {
             fs::read_to_string(skill.join("SKILL.md")).unwrap(),
             fs::read_to_string(source.join("SKILL.md")).unwrap()
         );
-        let usage = Command::new(skill.join("bin/crew")).output().unwrap();
-        assert!(String::from_utf8_lossy(&usage.stdout).contains("blt-crew dev ID "));
+        let usage = Command::new(skill.join("bin/loop")).output().unwrap();
+        assert!(String::from_utf8_lossy(&usage.stdout).contains("blt-loop dev ID "));
     }
     assert!(
         source.join("SKILL.md").is_file(),
@@ -14773,28 +14770,28 @@ fn crew_install_and_uninstall() {
         !antigravity_cli.exists() && !antigravity_config.exists(),
         "--claude does not install Antigravity"
     );
-    let skill = fs::read_to_string(custom.join("skills/blt-crew/SKILL.md")).unwrap();
-    let crew_path = format!("{}/skills/blt-crew/bin/crew", custom.display());
+    let skill = fs::read_to_string(custom.join("skills/blt-loop/SKILL.md")).unwrap();
+    let loop_path = format!("{}/skills/blt-loop/bin/loop", custom.display());
     assert!(
         skill.contains(&format!(
-            "allowed-tools: Bash(blt-crew:*), Bash({crew_path}:*)"
+            "allowed-tools: Bash(blt-loop:*), Bash({loop_path}:*)"
         )),
         "{skill}"
     );
-    assert!(skill.contains(&format!("`{crew_path}`")), "{skill}");
+    assert!(skill.contains(&format!("`{loop_path}`")), "{skill}");
     assert!(!skill.contains("~/.claude/skills"), "{skill}");
     assert_eq!(
         fs::read_link(&link).unwrap(),
-        Path::new(&crew_path),
+        Path::new(&loop_path),
         "the command follows the last install"
     );
 
     let o = install(&["--uninstall", "--claude"], Some(&custom));
     assert!(o.status.success());
-    assert_eq!(fs::read_link(&link).unwrap(), codex.join("bin/crew"));
+    assert_eq!(fs::read_link(&link).unwrap(), codex.join("bin/loop"));
     let o = install(&["--uninstall"], None);
     assert!(o.status.success());
-    assert!(String::from_utf8_lossy(&o.stdout).contains("removed the blt-crew command"));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("removed the blt-loop command"));
     assert!(!claude.exists() && !codex.exists());
     assert!(!antigravity_cli.exists() && !antigravity_config.exists());
     assert!(
@@ -14823,7 +14820,7 @@ fn crew_install_and_uninstall() {
     assert!(o.status.success());
     assert!(!antigravity_cli.exists() && !antigravity_config.exists());
 
-    let other = dir("crewbin");
+    let other = dir("loopbin");
     let o = install(&["--codex", &format!("--bin={}", other.display())], None);
     assert!(o.status.success());
     assert!(
@@ -14836,10 +14833,10 @@ fn crew_install_and_uninstall() {
         "{out}"
     );
     assert_eq!(
-        fs::read_link(other.join("blt-crew")).unwrap(),
-        codex.join("bin/crew")
+        fs::read_link(other.join("blt-loop")).unwrap(),
+        codex.join("bin/loop")
     );
-    let run = Command::new(other.join("blt-crew"))
+    let run = Command::new(other.join("blt-loop"))
         .arg("flow")
         .output()
         .unwrap();
@@ -14866,12 +14863,12 @@ fn crew_install_and_uninstall() {
     );
     let refused = install(&[], None);
     assert_eq!(refused.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&refused.stdout).contains("is not a blt-crew link"));
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("is not a blt-loop link"));
     fs::remove_file(&link).unwrap();
     fs::write(&link, "mine\n").unwrap();
     let refused = install(&[], None);
     assert_eq!(refused.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&refused.stdout).contains("is not a blt-crew link"));
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("is not a blt-loop link"));
     assert!(!claude.exists(), "a refused install changes nothing");
     assert_eq!(fs::read_to_string(&link).unwrap(), "mine\n");
     assert_eq!(install(&["--bogus"], None).status.code(), Some(1));
@@ -14963,14 +14960,14 @@ fn numbers_follow_the_configured_prefix() {
 }
 
 #[test]
-fn config_accepts_a_crew_object_and_no_other_key() {
-    let d = dir("configcrew");
+fn config_accepts_a_loop_object_and_no_other_key() {
+    let d = dir("configloop");
     ok(&d, &["init", "--no-hooks"]);
     let config = d.join(".blt/config.json");
     for text in [
-        "{\"prefix\": \"B\", \"crew\": {\"mode\": \"worktree\"}}\n",
-        "{\"prefix\": \"B\", \"crew\": {\"anything\": [1]}}\n",
-        "{\"prefix\": \"B\", \"crew\": {}}\n",
+        "{\"prefix\": \"B\", \"loop\": {\"mode\": \"worktree\"}}\n",
+        "{\"prefix\": \"B\", \"loop\": {\"anything\": [1]}}\n",
+        "{\"prefix\": \"B\", \"loop\": {}}\n",
     ] {
         fs::write(&config, text).unwrap();
         assert!(add(&d, "x").starts_with('B'), "{text}");
@@ -14978,12 +14975,12 @@ fn config_accepts_a_crew_object_and_no_other_key() {
     }
     for (text, problem) in [
         (
-            "{\"prefix\": \"B\", \"crew\": \"worktree\"}\n",
-            "crew must be a JSON object",
+            "{\"prefix\": \"B\", \"loop\": \"worktree\"}\n",
+            "loop must be a JSON object",
         ),
         (
-            "{\"prefix\": \"B\", \"crew\": null}\n",
-            "crew must be a JSON object",
+            "{\"prefix\": \"B\", \"loop\": null}\n",
+            "loop must be a JSON object",
         ),
         (
             "{\"prefix\": \"B\", \"other\": {}}\n",

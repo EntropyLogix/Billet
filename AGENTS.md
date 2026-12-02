@@ -16,7 +16,7 @@
   `cargo clippy -D warnings` and the full test suite.
 - No comments in code, except for an external constraint the code cannot
   express.
-- When you write text that an agent will read (prompts, crew roles and
+- When you write text that an agent will read (prompts, loop roles and
   templates, SKILL.md, `blt` output, issue descriptions), write simple Basic
   English: as few tokens as possible, clear, with one meaning.
 

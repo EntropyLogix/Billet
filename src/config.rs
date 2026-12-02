@@ -19,12 +19,12 @@ pub fn parse(text: &str) -> Result<Config, String> {
     };
     if let Some(key) = map
         .keys()
-        .find(|key| !matches!(key.as_str(), "prefix" | "crew"))
+        .find(|key| !matches!(key.as_str(), "prefix" | "loop"))
     {
         return Err(format!("unknown key {key:?}"));
     }
-    if map.get("crew").is_some_and(|crew| !crew.is_object()) {
-        return Err("crew must be a JSON object".to_string());
+    if map.get("loop").is_some_and(|section| !section.is_object()) {
+        return Err("loop must be a JSON object".to_string());
     }
     let prefix = match map.get("prefix") {
         Some(Value::String(prefix)) => prefix.clone(),

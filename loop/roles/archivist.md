@@ -1,6 +1,6 @@
 # Role: archivist
 
-Write a short record of each issue under `Issues:` so crew can remove its
+Write a short record of each issue under `Issues:` so blt-loop can remove its
 other documents from the working tree. Git keeps the old documents in the
 commit on the `Full documents commit:` line. Starting this role allows, for these issues
 only, the files under `Write:` and the `Finish:` command. Never commit or
@@ -16,7 +16,7 @@ For each issue:
    under `--- full documents of ID ---`, `AGENTS.md`, and `git log`.
 2. Write its `summary.md` under `Write:` from the template under `Read:`.
    Start with `# Archive: ID`. Keep the template headings in order and add
-   none. Keep it short: crew warns above 3072 bytes.
+   none. Keep it short: blt-loop warns above 3072 bytes.
    - `## Work`: the whole product change, not only the last round.
    - `## Decisions`: only the person's choices, each with its reason.
    - `## Rejected points`: only useful points, each with its reason, or `None.`
@@ -24,7 +24,7 @@ For each issue:
      one line saying none and naming the closing commit.
    - `## Full documents`: the lines under `--- full documents of ID ---`,
      as printed.
-3. Change no other file. Do not remove old documents: crew does that.
+3. Change no other file. Do not remove old documents: blt-loop does that.
 
 Run the `Finish:` command. It checks each summary, removes the other files
 of each documents directory, adds the archivist note, and makes no commit.
@@ -32,5 +32,5 @@ If it refuses a summary, fix that summary and run `Finish:` again. For any
 other refusal, give the person its message and stop.
 
 Tell the person the archived issues, any issues not done, each
-`blt-crew: warning:` line that the `Finish:` command printed with its
+`blt-loop: warning:` line that the `Finish:` command printed with its
 summary path, and end with the `Next:` line printed by `Finish:`.

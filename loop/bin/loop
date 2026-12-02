@@ -16,51 +16,51 @@ resolve() {
 SELF=$(resolve "$0")
 SELF_DIR=$(dirname "$SELF")
 SKILL_DIR=$(cd "$SELF_DIR/.." && pwd)
-CREW=blt-crew
-on_path=$(command -v blt-crew 2>/dev/null) || on_path=
+LOOP=blt-loop
+on_path=$(command -v blt-loop 2>/dev/null) || on_path=
 if [ -n "$on_path" ]; then
     case $(resolve "$on_path") in
-        "$SELF" | */skills/blt-crew/bin/crew) ;;
+        "$SELF" | */skills/blt-loop/bin/loop) ;;
         *) on_path= ;;
     esac
 fi
 if [ -z "$on_path" ]; then
-    CREW=$SELF
-    case $CREW in
-        "$HOME"/*) CREW="~${CREW#"$HOME"}" ;;
+    LOOP=$SELF
+    case $LOOP in
+        "$HOME"/*) LOOP="~${LOOP#"$HOME"}" ;;
     esac
 fi
 
 usage() {
     cat <<'EOF'
 Usage:
-  blt-crew dev ID                 developer: implement or fix
-  blt-crew audit ID               contract auditor on open issues, lead auditor on review
-  blt-crew audit ID --extra [N]   extra auditor N (the next free one without N)
-  blt-crew audit ID...            archive auditor: check uncommitted archive summaries
-  blt-crew designer ID            designer: design what the user sees
-  blt-crew architect ID           architect: write the contract
-  blt-crew close ID               closer: integrate and close an accepted issue
-  blt-crew close ID...            closer: commit uncommitted issue archives
-  blt-crew work ID [--profile NAME] [--rounds N]
+  blt-loop dev ID                 developer: implement or fix
+  blt-loop audit ID               contract auditor on open issues, lead auditor on review
+  blt-loop audit ID --extra [N]   extra auditor N (the next free one without N)
+  blt-loop audit ID...            archive auditor: check uncommitted archive summaries
+  blt-loop designer ID            designer: design what the user sees
+  blt-loop architect ID           architect: write the contract
+  blt-loop close ID               closer: integrate and close an accepted issue
+  blt-loop close ID...            closer: commit uncommitted issue archives
+  blt-loop work ID [--profile NAME] [--rounds N]
                                   supervisor: run the whole loop for one issue
-  blt-crew archive ID...          archivist: sum up closed issues, remove other docs
-  blt-crew config                 configurator: the project's worktrees and
+  blt-loop archive ID...          archivist: sum up closed issues, remove other docs
+  blt-loop config                 configurator: the project's worktrees and
                                   the agent and model of each role
-  blt-crew status ID [ROUND]      rounds, verdicts, and the next step;
+  blt-loop status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
-  blt-crew flow                   the review loop, step by step
-  blt-crew fingerprint            code fingerprint for a handoff
+  blt-loop flow                   the review loop, step by step
+  blt-loop fingerprint            code fingerprint for a handoff
 
 Internal forms, for the supervisor, the configurator and the archivist, not for people:
-    blt-crew archive --finish ID...
-    blt-crew session start ID ROLE [--extra N]
-    blt-crew session wait ID [--timeout SECONDS]
-    blt-crew session answer ID QUESTION-FILE
-    blt-crew session stop ID
-    blt-crew session probe AGENT MODEL EFFORT
+    blt-loop archive --finish ID...
+    blt-loop session start ID ROLE [--extra N]
+    blt-loop session wait ID [--timeout SECONDS]
+    blt-loop session answer ID QUESTION-FILE
+    blt-loop session stop ID
+    blt-loop session probe AGENT MODEL EFFORT
 
-Run blt-crew inside the project that holds the Billet registry. In a linked
+Run blt-loop inside the project that holds the Billet registry. In a linked
 git worktree it uses the main checkout's registry and records the worktree
 as the place of the code. When BLT_DIR is set and not empty, it uses the
 registry BLT_DIR names, as blt does.
@@ -68,7 +68,7 @@ EOF
 }
 
 refuse() {
-    printf 'blt-crew: %s\n' "$1" >&2
+    printf 'blt-loop: %s\n' "$1" >&2
     shift
     for line in "$@"; do
         printf '%s\n' "$line" >&2
@@ -180,7 +180,7 @@ render() {
     sed -e "s|{{ID}}|$(escape "$ID")|g" \
         -e "s|{{ROUND}}|$(escape "$ROUND")|g" \
         -e "s|{{AUDITOR}}|$(escape "$AUDITOR")|g" \
-        -e "s|{{CREW}}|$(escape "$CREW")|g" \
+        -e "s|{{LOOP}}|$(escape "$LOOP")|g" \
         -e "s|{{DOCS}}|$(escape "$DOCS")|g" \
         -e "s|{{HANDOFF}}|$(escape "$HANDOFF")|g" \
         -e "s|{{REPORT}}|$(escape "$REPORT")|g" \
@@ -197,7 +197,7 @@ render() {
         -e "s|{{BASE}}|$(escape "$BASE")|g" \
         -e "s|{{FILES}}|$(escape "${FILES:-}")|g" \
         -e "s|{{CONFIG}}|$(escape "$CONFIG_SHOWN")|g" \
-        -e "s|{{CREW_FILE}}|$(escape "${CREW_SHOWN:-}")|g" \
+        -e "s|{{LOOP_FILE}}|$(escape "${LOOP_SHOWN:-}")|g" \
         "$1"
 }
 
@@ -217,7 +217,7 @@ status_next() {
 }
 
 flow() {
-    [ -f "$SKILL_DIR/README.md" ] || refuse "README.md is missing from $SKILL_DIR; reinstall blt-crew"
+    [ -f "$SKILL_DIR/README.md" ] || refuse "README.md is missing from $SKILL_DIR; reinstall blt-loop"
     awk '/^## The loop$/ { on = 1; next } on && /^## / { exit } on && (started || NF) { started = 1; print }' "$SKILL_DIR/README.md"
 }
 
@@ -227,18 +227,18 @@ next_step() {
         review)
             if [ -f "$round_dir/decision.md" ]; then
                 case $(verdict "$round_dir/decision.md") in
-                    'in progress' | 'unrecognized verdict') printf '%s audit %s (the lead continues the round)' "$CREW" "$ID" ;;
-                    accepted) printf '%s close %s (the closer integrates and closes it)' "$CREW" "$ID" ;;
-                    *) printf '%s audit %s (the lead returns it with blt rework)' "$CREW" "$ID" ;;
+                    'in progress' | 'unrecognized verdict') printf '%s audit %s (the lead continues the round)' "$LOOP" "$ID" ;;
+                    accepted) printf '%s close %s (the closer integrates and closes it)' "$LOOP" "$ID" ;;
+                    *) printf '%s audit %s (the lead returns it with blt rework)' "$LOOP" "$ID" ;;
                 esac
                 return
             fi
             reports=$(extra_reports "$round_dir")
             if [ -n "$reports" ]; then
-                printf '%s audit %s (the lead; reports: %s)' "$CREW" "$ID" "$reports"
+                printf '%s audit %s (the lead; reports: %s)' "$LOOP" "$ID" "$reports"
             else
                 printf '%s audit %s (the lead; extra auditors in parallel: %s audit %s --extra)' \
-                    "$CREW" "$ID" "$CREW" "$ID"
+                    "$LOOP" "$ID" "$LOOP" "$ID"
             fi
             ;;
         claimed | open) open_next ;;
@@ -254,32 +254,32 @@ open_next() {
     if [ -n "$DEFERRED" ] && { [ "$STATUS" = open ] || [ -n "$holder" ]; }; then
         printf 'a person clears the defer (blt defer %s --clear)' "$ID"
     elif [ -n "$first" ]; then
-        printf '%s %s %s (the %s goes first)' "$CREW" "$first" "$ID" "$first"
+        printf '%s %s %s (the %s goes first)' "$LOOP" "$first" "$ID" "$first"
     elif [ "$holder" = contract-auditor ]; then
         if [ "$(contract_verdict)" = 'changes needed' ]; then
             printf '%s designer %s, %s architect %s, or change the contract by hand and run blt unclaim %s' \
-                "$CREW" "$ID" "$CREW" "$ID" "$ID"
+                "$LOOP" "$ID" "$LOOP" "$ID" "$ID"
         else
-            printf '%s audit %s (the contract auditor continues)' "$CREW" "$ID"
+            printf '%s audit %s (the contract auditor continues)' "$LOOP" "$ID"
         fi
     elif [ -n "$holder" ]; then
-        printf '%s %s %s (the %s continues)' "$CREW" "$holder" "$ID" "$holder"
+        printf '%s %s %s (the %s continues)' "$LOOP" "$holder" "$ID" "$holder"
     elif [ "$STATUS" = claimed ]; then
-        printf '%s dev %s' "$CREW" "$ID"
+        printf '%s dev %s' "$LOOP" "$ID"
     else
         case $(last_step) in
             designer) printf '%s dev %s, optionally after %s architect %s and %s audit %s' \
-                "$CREW" "$ID" "$CREW" "$ID" "$CREW" "$ID" ;;
-            architect) printf '%s dev %s, optionally after %s audit %s' "$CREW" "$ID" "$CREW" "$ID" ;;
+                "$LOOP" "$ID" "$LOOP" "$ID" "$LOOP" "$ID" ;;
+            architect) printf '%s dev %s, optionally after %s audit %s' "$LOOP" "$ID" "$LOOP" "$ID" ;;
             contract-auditor)
                 if [ "$(contract_verdict)" = 'no findings' ]; then
-                    printf '%s dev %s' "$CREW" "$ID"
+                    printf '%s dev %s' "$LOOP" "$ID"
                 else
-                    printf '%s dev %s, optionally after %s audit %s' "$CREW" "$ID" "$CREW" "$ID"
+                    printf '%s dev %s, optionally after %s audit %s' "$LOOP" "$ID" "$LOOP" "$ID"
                 fi
                 ;;
             *) printf '%s dev %s, optionally after %s designer %s, %s architect %s and %s audit %s' \
-                "$CREW" "$ID" "$CREW" "$ID" "$CREW" "$ID" "$CREW" "$ID" ;;
+                "$LOOP" "$ID" "$LOOP" "$ID" "$LOOP" "$ID" "$LOOP" "$ID" ;;
         esac
     fi
 }
@@ -334,7 +334,7 @@ contract_gate() {
             case $ASSIGNEE in
                 dev | designer | architect | contract-auditor) ;;
                 *)
-                    refuse "$ID is claimed by ${ASSIGNEE:-(no name)}, not by a role of $CREW." \
+                    refuse "$ID is claimed by ${ASSIGNEE:-(no name)}, not by a role of $LOOP." \
                         "Next: the holder of the claim ends the work, or a person runs blt unclaim $ID"
                     ;;
             esac
@@ -593,16 +593,16 @@ CONFIG_SHOWN=.blt/config.json
 
 MODE_FILTER='
     if (type) != "object" then "problem: the file is not a JSON object"
-    elif has("crew") | not then "unset"
-    else .crew as $crew
-        | if ($crew | type) != "object" then "problem: the section is not a JSON object"
+    elif has("loop") | not then "unset"
+    else .loop as $loop
+        | if ($loop | type) != "object" then "problem: the section is not a JSON object"
           else
-            [($crew | keys_unsorted[] | select(. != "mode") | "problem: unknown key \(tojson)")]
-            + (if ($crew | has("mode") | not) then ["problem: no \"mode\" key"]
-               elif ($crew.mode | type) != "string" or ($crew.mode | IN("worktree", "checkout") | not)
-               then ["problem: unknown mode \($crew.mode | tojson); use \"worktree\" or \"checkout\""]
+            [($loop | keys_unsorted[] | select(. != "mode") | "problem: unknown key \(tojson)")]
+            + (if ($loop | has("mode") | not) then ["problem: no \"mode\" key"]
+               elif ($loop.mode | type) != "string" or ($loop.mode | IN("worktree", "checkout") | not)
+               then ["problem: unknown mode \($loop.mode | tojson); use \"worktree\" or \"checkout\""]
                else [] end)
-            | if length > 0 then .[] else "mode \($crew.mode)" end
+            | if length > 0 then .[] else "mode \($loop.mode)" end
           end
     end'
 
@@ -629,17 +629,17 @@ read_mode() {
 
 mode_line() {
     if [ -n "$PROJECT_MODE" ]; then
-        printf 'Crew mode: %s (%s)\n' "$PROJECT_MODE" "$CONFIG_SHOWN"
+        printf 'Loop mode: %s (%s)\n' "$PROJECT_MODE" "$CONFIG_SHOWN"
     else
-        printf 'Crew mode: not set in %s, so crew works as in checkout; %s config sets it\n' "$CONFIG_SHOWN" "$CREW"
+        printf 'Loop mode: not set in %s, so blt-loop works as in checkout; %s config sets it\n' "$CONFIG_SHOWN" "$LOOP"
     fi
 }
 
 valid_mode() {
     read_mode
     [ -z "$MODE_PROBLEMS" ] ||
-        refuse "the blt-crew section of $CONFIG_SHOWN is not valid:" "$MODE_PROBLEMS" \
-            "Next: a person runs $CREW config, or corrects the section by hand"
+        refuse "the blt-loop section of $CONFIG_SHOWN is not valid:" "$MODE_PROBLEMS" \
+            "Next: a person runs $LOOP config, or corrects the section by hand"
 }
 
 kept_place() {
@@ -668,17 +668,17 @@ slug() {
 
 plan_worktree() {
     top=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ] ||
-        refuse "the blt-crew mode is worktree, but the registry $ROOT is not in a git repository." \
-            "Next: a person sets the mode to checkout with $CREW config"
+        refuse "the blt-loop mode is worktree, but the registry $ROOT is not in a git repository." \
+            "Next: a person sets the mode to checkout with $LOOP config"
     list=$(git -C "$ROOT" worktree list --porcelain)
     printf '%s\n' "$list" | sed -n '2p' | grep -qx bare &&
-        refuse "the blt-crew mode is worktree, but the registry $ROOT is in a linked worktree of a bare repository: there is no main checkout." \
-            "Next: a person sets the mode to checkout with $CREW config"
+        refuse "the blt-loop mode is worktree, but the registry $ROOT is in a linked worktree of a bare repository: there is no main checkout." \
+            "Next: a person sets the mode to checkout with $LOOP config"
     MAIN=$(absolute "$(printf '%s\n' "$list" | sed -n '1s/^worktree //p')") ||
         refuse "the main checkout of $ROOT is missing."
     MAIN_BRANCH=$(git -C "$MAIN" symbolic-ref -q --short HEAD) ||
-        refuse "the blt-crew mode is worktree, but the main checkout $MAIN is not on a branch." \
-            "Next: check out a branch in $(quote "$MAIN"), then run $CREW dev $ID again"
+        refuse "the blt-loop mode is worktree, but the main checkout $MAIN is not on a branch." \
+            "Next: check out a branch in $(quote "$MAIN"), then run $LOOP dev $ID again"
     lower=$(printf '%s' "$ID" | LC_ALL=C tr '[:upper:]' '[:lower:]')
     NEW_WORKTREE="$(dirname "$MAIN")/$(basename "$MAIN")-$lower"
     title=$(slug "$TITLE")
@@ -689,16 +689,16 @@ plan_worktree() {
     if [ -e "$NEW_WORKTREE" ] || [ -L "$NEW_WORKTREE" ]; then
         found="the path $NEW_WORKTREE"
     elif printf '%s\n' "$list" | grep -qxF "worktree $NEW_WORKTREE"; then
-        refuse "the blt-crew mode is worktree, and no handoff of $ID records a worktree, but git still registers the worktree $NEW_WORKTREE, whose directory is gone. blt-crew does not reuse or remove it." \
-            "Next: a person runs git worktree prune in $(quote "$MAIN"), then runs $CREW dev $ID again"
+        refuse "the blt-loop mode is worktree, and no handoff of $ID records a worktree, but git still registers the worktree $NEW_WORKTREE, whose directory is gone. blt-loop does not reuse or remove it." \
+            "Next: a person runs git worktree prune in $(quote "$MAIN"), then runs $LOOP dev $ID again"
     fi
     if git -C "$MAIN" show-ref --verify -q "refs/heads/$NEW_BRANCH"; then
         [ -n "$found" ] && verb=exist it=them
         found="${found:+$found and }the branch $NEW_BRANCH"
     fi
     [ -z "$found" ] ||
-        refuse "the blt-crew mode is worktree, and no handoff of $ID records a worktree, but $found already $verb. blt-crew does not reuse or remove $it." \
-            "Next: a person removes or renames $it, then runs $CREW dev $ID again"
+        refuse "the blt-loop mode is worktree, and no handoff of $ID records a worktree, but $found already $verb. blt-loop does not reuse or remove $it." \
+            "Next: a person removes or renames $it, then runs $LOOP dev $ID again"
 }
 
 place_code() {
@@ -706,7 +706,7 @@ place_code() {
     if [ -n "$KEPT_WORKTREE" ]; then
         [ -d "$KEPT_WORKTREE" ] ||
             refuse "the worktree recorded for $ID in $KEPT_IN does not exist: $KEPT_WORKTREE." \
-                "Next: a person restores it, or writes the place of the code in the Worktree: and Branch: lines of $KEPT_IN, then runs $CREW dev $ID again"
+                "Next: a person restores it, or writes the place of the code in the Worktree: and Branch: lines of $KEPT_IN, then runs $LOOP dev $ID again"
         PLACE=kept
     elif [ "$PROJECT_MODE" = worktree ]; then
         plan_worktree
@@ -719,13 +719,13 @@ place_code() {
 make_worktree() {
     made=$(git -C "$MAIN" worktree add -q -b "$NEW_BRANCH" "$NEW_WORKTREE" "$MAIN_BRANCH" 2>&1) ||
         refuse "git could not make the worktree $NEW_WORKTREE of $ID:" "$made" \
-            "Next: a person fixes the cause, removes what git left, and runs $CREW dev $ID again"
+            "Next: a person fixes the cause, removes what git left, and runs $LOOP dev $ID again"
     WORKTREE=$(absolute "$NEW_WORKTREE")
     BRANCH=$NEW_BRANCH
 }
 
 role_dev() {
-    [ $# -eq 1 ] || refuse "usage: blt-crew dev ID"
+    [ $# -eq 1 ] || refuse "usage: blt-loop dev ID"
     load "$1"
     case $STATUS in
         open | claimed) ;;
@@ -804,14 +804,14 @@ role_dev() {
         kept)
             printf 'Worktree: %s (branch %s), recorded in the handoff' "$WORKTREE" "$BRANCH"
             [ "$started" = "$WORKTREE" ] ||
-                printf '; work there, not in %s where crew was started' "$started"
+                printf '; work there, not in %s where blt-loop was started' "$started"
             printf '\n'
             ;;
         new)
-            printf 'Worktree: %s (branch %s), made by crew from %s, recorded in the handoff' \
+            printf 'Worktree: %s (branch %s), made by blt-loop from %s, recorded in the handoff' \
                 "$WORKTREE" "$BRANCH" "$MAIN_BRANCH"
             [ "$started" = "$WORKTREE" ] ||
-                printf '; work there, not in %s where crew was started' "$started"
+                printf '; work there, not in %s where blt-loop was started' "$started"
             printf '\n'
             ;;
         *)
@@ -850,37 +850,37 @@ record_code() {
         /^Fingerprint:/ && !done { print ENVIRON["WORKTREE_LINE"]; print ENVIRON["BRANCH_LINE"]; done = 1 }
         { print }
         END { if (!done) { print ENVIRON["WORKTREE_LINE"]; print ENVIRON["BRANCH_LINE"] } }
-    ' "$handoff_file" >"$handoff_file.crew-tmp" && mv "$handoff_file.crew-tmp" "$handoff_file" || exit 2
+    ' "$handoff_file" >"$handoff_file.loop-tmp" && mv "$handoff_file.loop-tmp" "$handoff_file" || exit 2
 }
 
 role_config() {
-    [ $# -eq 0 ] || refuse "usage: blt-crew config"
+    [ $# -eq 0 ] || refuse "usage: blt-loop config"
     locate
     read_mode
     printf 'Role:  configurator\n'
     printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
     if [ -n "$MODE_PROBLEMS" ]; then
-        printf 'Crew mode: the crew section of %s is not valid:\n' "$CONFIG_SHOWN"
+        printf 'Loop mode: the loop section of %s is not valid:\n' "$CONFIG_SHOWN"
         printf '%s\n' "$MODE_PROBLEMS" | sed 's/^/  /'
     else
         mode_line
     fi
-    read_crew_file
-    CREW_SHOWN=$CREW_FILE
-    if [ "$CREW_FILE_STATE" = missing ]; then
-        printf 'Crew file: none at %s\n' "$CREW_FILE"
-    elif [ -n "$CREW_PROBLEMS" ]; then
-        printf 'Crew file: %s is not valid:\n' "$CREW_FILE"
-        printf '%s\n' "$CREW_PROBLEMS" | sed 's/^/  /'
+    read_loop_file
+    LOOP_SHOWN=$LOOP_FILE
+    if [ "$LOOP_FILE_STATE" = missing ]; then
+        printf 'Loop file: none at %s\n' "$LOOP_FILE"
+    elif [ -n "$LOOP_PROBLEMS" ]; then
+        printf 'Loop file: %s is not valid:\n' "$LOOP_FILE"
+        printf '%s\n' "$LOOP_PROBLEMS" | sed 's/^/  /'
     else
-        printf 'Crew file: %s, profiles: %s; default: %s\n' "$CREW_FILE" \
-            "$(jq -r '.supervisor.profiles | keys_unsorted | join(", ")' "$CREW_FILE")" \
-            "$(jq -r '.supervisor.default' "$CREW_FILE")"
+        printf 'Loop file: %s, profiles: %s; default: %s\n' "$LOOP_FILE" \
+            "$(jq -r '.supervisor.profiles | keys_unsorted | join(", ")' "$LOOP_FILE")" \
+            "$(jq -r '.supervisor.default' "$LOOP_FILE")"
     fi
     printf 'Read:  %s\n' "$CONFIG_SHOWN"
-    printf '       %s\n' "$CREW_FILE"
-    printf 'Write: %s (only its crew section, after the person confirms)\n' "$CONFIG_SHOWN"
-    printf '       %s (after the person confirms the whole file)\n' "$CREW_FILE"
+    printf '       %s\n' "$LOOP_FILE"
+    printf 'Write: %s (only its loop section, after the person confirms)\n' "$CONFIG_SHOWN"
+    printf '       %s (after the person confirms the whole file)\n' "$LOOP_FILE"
     instructions config.md
 }
 
@@ -895,7 +895,7 @@ allocate() {
 }
 
 role_contract_audit() {
-    [ $# -eq 1 ] || refuse "usage: blt-crew audit ID"
+    [ $# -eq 1 ] || refuse "usage: blt-loop audit ID"
     load "$1"
     contract_gate "contract auditor"
     contract_claim contract-auditor
@@ -934,7 +934,7 @@ role_audit() {
             fi
             ;;
     esac
-    [ "$mode" = invalid ] && refuse "usage: blt-crew audit ID... or blt-crew audit ID [--extra [N]]" \
+    [ "$mode" = invalid ] && refuse "usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]" \
         "Without a flag it runs the lead; extra auditors are numbered from 2."
     load "$1"
     if [ "$mode" = lead ]; then
@@ -950,7 +950,7 @@ role_audit() {
     if [ -n "$number" ]; then
         [ -f "$ROOT/$dir/audit-$number.md" ] ||
             refuse "round $ROUND has no report of auditor $number." \
-                "Start a new auditor with: $CREW audit $ID --extra"
+                "Start a new auditor with: $LOOP audit $ID --extra"
         state=existing
     else
         number=$(allocate "$dir") || exit 2
@@ -965,7 +965,7 @@ role_audit() {
     fi
     lineage
     header "auditor $number"
-    printf 'Continue: %s audit %s --extra %s\n' "$CREW" "$ID" "$number"
+    printf 'Continue: %s audit %s --extra %s\n' "$LOOP" "$ID" "$number"
     code_place
     printf 'Code:  %s\n' "$(code_state)"
     printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
@@ -1093,7 +1093,7 @@ dirty() {
 }
 
 worktree_tree() {
-    index=$(git rev-parse --git-path crew-close-index) || exit 2
+    index=$(git rev-parse --git-path loop-close-index) || exit 2
     index=$(absolute "$(dirname "$index")")/$(basename "$index")
     rm -f "$index"
     tree=$(GIT_INDEX_FILE=$index git read-tree "$1" &&
@@ -1121,12 +1121,12 @@ store_change() {
             n = split(ENVIRON["FILE_LINES"], file, "\n")
             for (i = 1; i <= n; i++) if (file[i] != "") print "File: " file[i]
         }
-    ' "$handoff_file" "$handoff_file" >"$handoff_file.crew-tmp" && mv "$handoff_file.crew-tmp" "$handoff_file" || exit 2
+    ' "$handoff_file" "$handoff_file" >"$handoff_file.loop-tmp" && mv "$handoff_file.loop-tmp" "$handoff_file" || exit 2
 }
 
 changed_refusal() {
     refuse "the code of $ID changed after the closer committed it: $1" \
-        "Next: a person makes $BRANCH the accepted change of round $ROUND again and runs $CREW close $ID, or returns it with blt rework $ID --reason TEXT"
+        "Next: a person makes $BRANCH the accepted change of round $ROUND again and runs $LOOP close $ID, or returns it with blt rework $ID --reason TEXT"
 }
 
 handoff_code() {
@@ -1211,7 +1211,7 @@ main_code() {
     if ! (cd "$MAIN" && git merge-base --is-ancestor "$HEAD0" "$MAIN_BRANCH" 2>/dev/null); then
         [ "$STATUS" = closed ] && closed_before_integration
         refuse "the audited commit of $ID ($audited) is not on $MAIN_BRANCH: the branch was rewritten after the handoff." \
-            "Next: a person puts the audited commit and the accepted code back on $MAIN_BRANCH and runs $CREW close $ID again, or returns it with blt rework $ID --reason TEXT"
+            "Next: a person puts the audited commit and the accepted code back on $MAIN_BRANCH and runs $LOOP close $ID again, or returns it with blt rework $ID --reason TEXT"
     fi
     start=2
     if [ "$accepted" = "$(printf '' | git hash-object --stdin)" ]; then
@@ -1225,11 +1225,11 @@ main_code() {
         changed=$(cd "$MAIN" && files_git status --porcelain -z --no-renames -- | tr '\0' '\n' | cut -c4- | joined)
         [ -z "$changed" ] ||
             refuse "the code of $ID changed after the closer committed it: $(quote "$MAIN") has uncommitted changes in files of the accepted change: $changed." \
-                "Next: a person restores these files as they are in commit $PROOF and runs $CREW close $ID again, or returns the issue with blt rework $ID --reason TEXT"
+                "Next: a person restores these files as they are in commit $PROOF and runs $LOOP close $ID again, or returns the issue with blt rework $ID --reason TEXT"
         return
     fi
     [ "$STATUS" = closed ] && closed_before_integration
-    later="Next: a person restores the accepted change of round $ROUND in these files and runs $CREW close $ID again, or returns it with blt rework $ID --reason TEXT"
+    later="Next: a person restores the accepted change of round $ROUND in these files and runs $LOOP close $ID again, or returns it with blt rework $ID --reason TEXT"
     changed=$(cd "$MAIN" && files_git -c core.quotePath=false diff --name-only "$HEAD0" "$MAIN_BRANCH" -- | joined)
     [ -z "$changed" ] ||
         refuse "files of the accepted change of $ID were changed by commits on $MAIN_BRANCH after the handoff: $changed." "$later"
@@ -1265,10 +1265,10 @@ check_registry() {
 }
 
 role_close() {
-    [ $# -ge 1 ] || refuse "usage: blt-crew close ID..."
+    [ $# -ge 1 ] || refuse "usage: blt-loop close ID..."
     for arg do
         case $arg in
-            --*) refuse "usage: blt-crew close ID..." ;;
+            --*) refuse "usage: blt-loop close ID..." ;;
             '' | -* | *[[:space:]]*) refuse "invalid issue ID" ;;
         esac
     done
@@ -1321,7 +1321,7 @@ role_close() {
     fi
     [ -n "$WORKTREE" ] && [ -n "$BRANCH" ] ||
         refuse "the handoff of $ID does not record where the code is: $HANDOFF has no Worktree: and Branch: lines." \
-            "Next: a person writes the lines Worktree: PATH and Branch: NAME above Fingerprint: in $HANDOFF and runs $CREW close $ID again, or integrates the code and closes $ID by hand: blt close $ID --reason TEXT"
+            "Next: a person writes the lines Worktree: PATH and Branch: NAME above Fingerprint: in $HANDOFF and runs $LOOP close $ID again, or integrates the code and closes $ID by hand: blt close $ID --reason TEXT"
     RECORDED=$(grep '^Fingerprint: HEAD ' "$ROOT/$HANDOFF" | tail -n 1 | sed 's/^Fingerprint: //')
     [ -n "$RECORDED" ] ||
         refuse "the code of $ID is not the code of the last handoff." "$(code_state)" \
@@ -1332,7 +1332,7 @@ role_close() {
     if [ -d "$WORKTREE" ]; then
         [ "$(cd "$WORKTREE" && git symbolic-ref -q --short HEAD)" = "$BRANCH" ] ||
             refuse "the code of $ID is not on the branch the handoff names: $WORKTREE (branch $BRANCH)." \
-                "Next: check out $BRANCH in $(quote "$WORKTREE"), then run $CREW close $ID again"
+                "Next: check out $BRANCH in $(quote "$WORKTREE"), then run $LOOP close $ID again"
         list=$(cd "$WORKTREE" && git worktree list --porcelain)
         if [ "$(cd "$WORKTREE" && absolute "$(git rev-parse --git-dir)")" = "$(cd "$WORKTREE" && absolute "$(git rev-parse --git-common-dir)")" ]; then
             steps=closer-main.md
@@ -1354,7 +1354,7 @@ role_close() {
     check_registry
     MAIN_BRANCH=$(cd "$MAIN" && git symbolic-ref -q --short HEAD) ||
         refuse "the main checkout $MAIN is not on a branch." \
-            "Next: check out the target branch in $(quote "$MAIN"), then run $CREW close $ID again"
+            "Next: check out the target branch in $(quote "$MAIN"), then run $LOOP close $ID again"
     BASE=$(cd "$MAIN" && git merge-base "$HEAD0" "$MAIN_BRANCH" 2>/dev/null) || BASE=$HEAD0
     last=7
     removed=
@@ -1423,7 +1423,7 @@ role_close() {
     printf 'Decision: accepted (%s)\n' "$DECISION"
     printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
     printf '       %s\n' "$HANDOFF"
-    printf 'Write: no crew documents\n'
+    printf 'Write: no loop documents\n'
     instructions common.md closer.md
     skip=
     [ "$STATUS" = closed ] && [ "$steps" = closer-branch.md ] && skip=6
@@ -1434,11 +1434,11 @@ role_close() {
     printf '\n'
 }
 
-crew_command_str() {
+loop_command_str() {
     if [ -n "${BLT_DIR:-}" ]; then
-        printf 'BLT_DIR=%s %s' "$(quote "$BLT_DIR")" "$CREW"
+        printf 'BLT_DIR=%s %s' "$(quote "$BLT_DIR")" "$LOOP"
     else
-        printf '%s' "$CREW"
+        printf '%s' "$LOOP"
     fi
 }
 
@@ -1503,7 +1503,7 @@ archive_last_note() {
 }
 
 archive_next() {
-    ac=$(crew_command_str)
+    ac=$(loop_command_str)
     case $(archive_state) in
         full) printf 'optional: %s archive %s' "$ac" "$ID" ;;
         uncommitted)
@@ -1524,9 +1524,9 @@ archive_next() {
 }
 
 archive_refuse() {
-    [ -z "$1" ] || printf 'blt-crew: %s\n' "$1" >&2
+    [ -z "$1" ] || printf 'blt-loop: %s\n' "$1" >&2
     [ "${archive_tracking:-no}" = yes ] && archive_left >&2
-    printf 'Next: a person fixes the cause, then runs %s again\n' "${archive_again:-$CREW archive}" >&2
+    printf 'Next: a person fixes the cause, then runs %s again\n' "${archive_again:-$LOOP archive}" >&2
     exit 2
 }
 
@@ -1753,10 +1753,10 @@ $archive_swapped
 END
     fi
     if [ "$archive_restored" != yes ]; then
-        printf 'blt-crew: cannot restore the archive; saved copies: %s\n' "$archive_tmp" >&2
+        printf 'blt-loop: cannot restore the archive; saved copies: %s\n' "$archive_tmp" >&2
         exit 2
     fi
-    rm -rf "$archive_tmp" || printf 'blt-crew: archive cleanup left %s\n' "$archive_tmp" >&2
+    rm -rf "$archive_tmp" || printf 'blt-loop: archive cleanup left %s\n' "$archive_tmp" >&2
     exit "$archive_result"
 }
 
@@ -1784,17 +1784,17 @@ archive_finish_apply() (
     while IFS= read -r archive_id; do
         load "$archive_id"
         [ "$STATUS" = closed ] || {
-            printf 'blt-crew: %s is %s: only closed issues can be archived\n' "$ID" "$STATUS" >&2
+            printf 'blt-loop: %s is %s: only closed issues can be archived\n' "$ID" "$STATUS" >&2
             exit 2
         }
         archive_safe_paths "$DOCS" && [ -f "$ROOT/$DOCS/summary.md" ] || {
-            printf 'blt-crew: documents changed during archive: %s\n' "$DOCS" >&2
+            printf 'blt-loop: documents changed during archive: %s\n' "$DOCS" >&2
             exit 2
         }
         mkdir "$archive_tmp/new/$KEY" || exit 2
         cat "$ROOT/$DOCS/summary.md" >"$archive_tmp/new/$KEY/summary.md" || exit 2
         problem=$(archive_summary_problem "$archive_tmp/new/$KEY/summary.md") || {
-            printf 'blt-crew: %s\n' "$problem" >&2
+            printf 'blt-loop: %s\n' "$problem" >&2
             exit 2
         }
         set -- "$@" "$DOCS"
@@ -1809,7 +1809,7 @@ END
         mv "$ROOT/$archive_path" "$archive_tmp/old/$archive_key" || exit 2
         archive_finish_old_matches "$archive_path" "$archive_tmp/old/$archive_key" &&
             cmp -s "$archive_tmp/old/$archive_key/summary.md" "$archive_tmp/new/$archive_key/summary.md" || {
-            printf 'blt-crew: documents changed during archive: %s\n' "$archive_path" >&2
+            printf 'blt-loop: documents changed during archive: %s\n' "$archive_path" >&2
             exit 2
         }
         mv "$archive_tmp/new/$archive_key" "$ROOT/$archive_path" || exit 2
@@ -1817,7 +1817,7 @@ END
     while IFS= read -r archive_id; do
         [ -n "$archive_id" ] || continue
         blt note "$archive_id" --by archivist "archive: summary written" >/dev/null || {
-            printf 'blt-crew: cannot record archivist note for %s\n' "$archive_id" >&2
+            printf 'blt-loop: cannot record archivist note for %s\n' "$archive_id" >&2
             exit 2
         }
     done <<END
@@ -1862,10 +1862,10 @@ END
         fi
     fi
     if [ "$archive_restored" != yes ]; then
-        printf 'blt-crew: cannot restore the archive commit; saved copies: %s\n' "$archive_tmp" >&2
+        printf 'blt-loop: cannot restore the archive commit; saved copies: %s\n' "$archive_tmp" >&2
         exit 2
     fi
-    rm -rf "$archive_tmp" || printf 'blt-crew: archive cleanup left %s\n' "$archive_tmp" >&2
+    rm -rf "$archive_tmp" || printf 'blt-loop: archive cleanup left %s\n' "$archive_tmp" >&2
     exit "$archive_result"
 }
 
@@ -1881,13 +1881,13 @@ archive_candidate() (
     archive_new_commit=$(git -C "$ROOT" rev-parse --verify HEAD) || exit 2
     archive_metadata=$(git -C "$ROOT" show -s --format='%T %P %s' "$archive_new_commit") || exit 2
     [ "$archive_metadata" = "$archive_tree $old_head Archive issue documents" ] || {
-        printf 'blt-crew: a hook changed the archive commit\n' >&2
+        printf 'blt-loop: a hook changed the archive commit\n' >&2
         exit 2
     }
     while IFS= read -r archive_path; do
         [ -n "$archive_path" ] || continue
         archive_candidate_documents_match "$archive_path" "$archive_new_commit" || {
-            printf 'blt-crew: a hook changed the archive files in %s\n' "$archive_path" >&2
+            printf 'blt-loop: a hook changed the archive files in %s\n' "$archive_path" >&2
             exit 2
         }
     done <<END
@@ -1899,7 +1899,7 @@ END
             file_hash=$(git -C "$ROOT" hash-object --no-filters -- "$ROOT/$archive_file") &&
             saved_hash=$(git -C "$ROOT" rev-parse --verify "$archive_new_commit:$archive_prefix$archive_file") &&
             [ "$file_hash" = "$saved_hash" ] || {
-            printf 'blt-crew: a hook changed the archive files in %s\n' "$archive_file" >&2
+            printf 'blt-loop: a hook changed the archive files in %s\n' "$archive_file" >&2
             exit 2
         }
     done <<END
@@ -1936,7 +1936,7 @@ END
         cp "$archive_git_dir/config.worktree" "$archive_tmp/commit/config.worktree" || exit 2
     fi
     archive_new_commit=$(archive_candidate "$@") || {
-        printf 'blt-crew: archive commit failed\n' >&2
+        printf 'blt-loop: archive commit failed\n' >&2
         exit 2
     }
     archive_index_touched=yes
@@ -1948,7 +1948,7 @@ END
 
 close_archive() {
     locate
-    close_crew=$(crew_command_str)
+    close_loop=$(loop_command_str)
     archive_setup || refuse "the registry $ROOT is not in a git repository"
     reg_rel=$(basename "${BLT_DIR:-$ROOT/.blt}")
     close_seen=
@@ -1983,19 +1983,19 @@ $ID
             refuse "the archive of $ID is already committed in HEAD."
         git -C "$ROOT" diff --cached --quiet -- "$DOCS" 2>/dev/null ||
             refuse "documents of $ID have staged changes that are not in a commit" \
-                "Next: a person fixes the cause, then runs $close_crew close$close_list again"
+                "Next: a person fixes the cause, then runs $close_loop close$close_list again"
         dirty=$(git --no-optional-locks -C "$ROOT" status --porcelain --ignored \
             --untracked-files=all -- "$DOCS" ":(exclude)$DOCS/summary.md" 2>/dev/null) ||
             refuse "cannot inspect documents of $ID"
         [ -z "$(printf '%s\n' "$dirty" | awk 'NF && !/^ D / { print; exit }')" ] ||
             refuse "documents of $ID have changes other than summary.md" \
-                "Next: a person fixes the cause, then runs $close_crew close$close_list again"
+                "Next: a person fixes the cause, then runs $close_loop close$close_list again"
         tracked=$(git -C "$ROOT" ls-files -v -- "$DOCS" 2>/dev/null) ||
             refuse "cannot inspect documents of $ID"
         [ -z "$(printf '%s\n' "$tracked" | awk 'NF && !/^H / { print; exit }')" ] ||
             refuse "Git hides documents of $ID; clear their index flags first"
         problem=$(archive_summary_problem "$ROOT/$DOCS/summary.md") ||
-            refuse "$problem" "Next: fix $DOCS/summary.md, then run $close_crew close$close_list again"
+            refuse "$problem" "Next: fix $DOCS/summary.md, then run $close_loop close$close_list again"
         close_docs="${close_docs}${close_docs:+
 }$DOCS"
         set -- "$@" "$DOCS"
@@ -2012,7 +2012,7 @@ $ID
 $close_ids
 END
     archive_commit_apply "$@" || {
-        printf 'Next: a person fixes the cause, then runs %s close%s again\n' "$close_crew" "$close_list" >&2
+        printf 'Next: a person fixes the cause, then runs %s close%s again\n' "$close_loop" "$close_list" >&2
         exit 2
     }
     while IFS= read -r close_id; do
@@ -2021,7 +2021,7 @@ END
         last_audit=$(role_note archive-auditor "$NOTES")
         case $last_audit in
             *': archive audit: changes needed')
-                printf 'blt-crew: warning: the last archive audit of %s says changes needed\n' "$ID" >&2
+                printf 'blt-loop: warning: the last archive audit of %s says changes needed\n' "$ID" >&2
                 ;;
         esac
         printf '%s: archive committed\n' "$ID"
@@ -2121,7 +2121,7 @@ END
     done <<END
 $archive_ids
 END
-    printf 'Finish: %s archive --finish%s\n' "$archive_crew" "$archive_list"
+    printf 'Finish: %s archive --finish%s\n' "$archive_loop" "$archive_list"
     instructions archivist.md
     while IFS= read -r archive_id; do
         load "$archive_id"
@@ -2148,15 +2148,15 @@ END
 
 role_archive() {
     archive_skip=no
-    archive_usage='usage: blt-crew archive ID... or blt-crew archive --finish ID...'
+    archive_usage='usage: blt-loop archive ID... or blt-loop archive --finish ID...'
     locate
-    archive_crew=$(crew_command_str)
+    archive_loop=$(loop_command_str)
     if [ "${1:-}" = --finish ]; then
         archive_skip=yes
         shift
     fi
-    archive_again="$archive_crew archive"
-    [ "$archive_skip" = yes ] && archive_again="$archive_crew archive --finish"
+    archive_again="$archive_loop archive"
+    [ "$archive_skip" = yes ] && archive_again="$archive_loop archive --finish"
     archive_again="$archive_again$(archive_words "$@")"
     [ $# -ge 1 ] || refuse "$archive_usage"
     for candidate do
@@ -2206,20 +2206,20 @@ role_archive() {
         archive_size=$(wc -c <"$ROOT/$DOCS/summary.md")
         archive_size=$((archive_size))
         [ "$archive_size" -le 3072 ] ||
-            printf 'blt-crew: warning: %s/summary.md has %s bytes, more than 3072; a person looks at it\n' \
+            printf 'blt-loop: warning: %s/summary.md has %s bytes, more than 3072; a person looks at it\n' \
                 "$DOCS" "$archive_size" >&2
     done <<END
 $archive_ids
 END
     printf '\nNext: %s close%s, optionally after %s audit%s\n' \
-        "$archive_crew" "$archive_list" "$archive_crew" "$archive_list"
+        "$archive_loop" "$archive_list" "$archive_loop" "$archive_list"
 }
 
 role_status() {
-    [ $# -eq 1 ] || [ $# -eq 2 ] || refuse "usage: blt-crew status ID [ROUND]"
+    [ $# -eq 1 ] || [ $# -eq 2 ] || refuse "usage: blt-loop status ID [ROUND]"
     if [ $# -eq 2 ]; then
         case $2 in
-            '' | *[!0-9]*) refuse "usage: blt-crew status ID [ROUND]" ;;
+            '' | *[!0-9]*) refuse "usage: blt-loop status ID [ROUND]" ;;
         esac
     fi
     load "$1"
@@ -2304,7 +2304,7 @@ role_contract() {
     file=$2
     kind=$3
     shift 3
-    [ $# -eq 1 ] || refuse "usage: blt-crew $role ID"
+    [ $# -eq 1 ] || refuse "usage: blt-loop $role ID"
     load "$1"
     contract_gate "$role"
     contract_claim "$role"
@@ -2328,7 +2328,7 @@ role_contract() {
     instructions common.md "$role.md"
 }
 
-CREW_FILTER='
+LOOP_FILTER='
 def text($p; $k):
     if has($k) | not then ["\($p): no \"\($k)\" key"]
     elif (.[$k] | type) != "string" or .[$k] == "" then ["\($p).\($k): not a text"]
@@ -2394,31 +2394,31 @@ ROLES_FILTER='
 ($p.audit.extra | to_entries[] | .key as $i | .value | row("audit-\($i + 2)")),
 ($p.closer | row("closer"))'
 
-crew_file() {
+loop_file() {
     case $(uname -s 2>/dev/null) in
         MINGW* | MSYS* | CYGWIN*)
             if [ -n "${APPDATA:-}" ]; then
-                printf '%s/blt/crew.json' "$APPDATA"
+                printf '%s/blt/loop.json' "$APPDATA"
                 return
             fi
             ;;
     esac
-    printf '%s/blt/crew.json' "${XDG_CONFIG_HOME:-$HOME/.config}"
+    printf '%s/blt/loop.json' "${XDG_CONFIG_HOME:-$HOME/.config}"
 }
 
-read_crew_file() {
-    CREW_FILE=$(crew_file)
-    CREW_PROBLEMS=
-    if [ ! -f "$CREW_FILE" ]; then
-        CREW_FILE_STATE=missing
+read_loop_file() {
+    LOOP_FILE=$(loop_file)
+    LOOP_PROBLEMS=
+    if [ ! -f "$LOOP_FILE" ]; then
+        LOOP_FILE_STATE=missing
         return
     fi
-    CREW_FILE_STATE=present
-    result=$(jq -r --arg chosen "${1:-}" "$CREW_FILTER" "$CREW_FILE" 2>/dev/null) || {
-        CREW_PROBLEMS="- the file is not valid JSON"
+    LOOP_FILE_STATE=present
+    result=$(jq -r --arg chosen "${1:-}" "$LOOP_FILTER" "$LOOP_FILE" 2>/dev/null) || {
+        LOOP_PROBLEMS="- the file is not valid JSON"
         return
     }
-    [ -z "$result" ] || CREW_PROBLEMS=$(printf '%s\n' "$result" | sed 's/^/- /')
+    [ -z "$result" ] || LOOP_PROBLEMS=$(printf '%s\n' "$result" | sed 's/^/- /')
 }
 
 own_agent() {
@@ -2431,8 +2431,8 @@ own_agent() {
 
 skill_file() {
     case $1 in
-        claude) printf '%s/skills/blt-crew/SKILL.md' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;;
-        codex) printf '%s/.agents/skills/blt-crew/SKILL.md' "$HOME" ;;
+        claude) printf '%s/skills/blt-loop/SKILL.md' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;;
+        codex) printf '%s/.agents/skills/blt-loop/SKILL.md' "$HOME" ;;
     esac
 }
 
@@ -2441,14 +2441,14 @@ agent_problems() {
         command -v "$agent" >/dev/null 2>&1 ||
             printf -- '- agent %s is not on PATH\n' "$agent"
         [ -f "$(skill_file "$agent")" ] ||
-            printf -- '- agent %s has no blt-crew skill (%s is missing); install the blt-crew skill for it\n' \
+            printf -- '- agent %s has no blt-loop skill (%s is missing); install the blt-loop skill for it\n' \
                 "$agent" "$(skill_file "$agent")"
     done
 }
 
 state_dir() {
     hash=$(printf '%s' "$ROOT" | git hash-object --stdin | cut -c1-16)
-    STATE="${XDG_STATE_HOME:-$HOME/.local/state}/blt-crew/$hash/$KEY"
+    STATE="${XDG_STATE_HOME:-$HOME/.local/state}/blt-loop/$hash/$KEY"
     RUN_FILE="$STATE/run"
     ROLES_FILE="$STATE/roles"
 }
@@ -2464,7 +2464,7 @@ set_value() {
         index($0, k) == 1 { next }
         { print }
         END { print k ENVIRON["KEY_VALUE"] }
-    ' "$1" >"$1.crew-tmp" && mv "$1.crew-tmp" "$1" || exit 2
+    ' "$1" >"$1.loop-tmp" && mv "$1.loop-tmp" "$1" || exit 2
 }
 
 now() {
@@ -2564,7 +2564,7 @@ detach() {
     elif command -v perl >/dev/null 2>&1; then
         perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' "$@" </dev/null >/dev/null 2>&1 &
     else
-        refuse "blt-crew needs setsid or perl to start a role session in its own process group."
+        refuse "blt-loop needs setsid or perl to start a role session in its own process group."
     fi
     printf '%s\n' "$!"
 }
@@ -2618,9 +2618,9 @@ record_session() {
     mkdir -p "$(dirname "$sessions")"
     touch "$sessions"
     SESSION_ID=$(value "$dir/info" sid) jq -Rc 'fromjson? // empty | select(.session != env.SESSION_ID)' \
-        "$sessions" >"$sessions.crew-tmp"
-    printf '%s\n' "$line" >>"$sessions.crew-tmp"
-    mv "$sessions.crew-tmp" "$sessions"
+        "$sessions" >"$sessions.loop-tmp"
+    printf '%s\n' "$line" >>"$sessions.loop-tmp"
+    mv "$sessions.loop-tmp" "$sessions"
     rmdir "$lock" 2>/dev/null
 }
 
@@ -2658,7 +2658,7 @@ $tmp"
     set_value "$info" ended "$(now)"
     record_session "$dir" "$code"
     question_pending "$dir" || rm -rf "$tmp"
-    printf '%s\n' "$code" >"$dir/exit.crew-tmp" && mv "$dir/exit.crew-tmp" "$dir/exit"
+    printf '%s\n' "$code" >"$dir/exit.loop-tmp" && mv "$dir/exit.loop-tmp" "$dir/exit"
 }
 
 new_session_dir() {
@@ -2675,18 +2675,18 @@ need_run() {
     state_dir
     [ "$(run_state)" = running ] ||
         refuse "$ID has no running supervisor run." \
-            "Next: the person runs $CREW work $ID"
+            "Next: the person runs $LOOP work $ID"
 }
 
 session_start() {
-    [ $# -eq 2 ] || [ $# -eq 4 ] || refuse "usage: blt-crew session start ID ROLE [--extra N]"
+    [ $# -eq 2 ] || [ $# -eq 4 ] || refuse "usage: blt-loop session start ID ROLE [--extra N]"
     role=$2
     number=
     if [ $# -eq 4 ]; then
-        [ "$role" = audit ] && [ "$3" = --extra ] || refuse "usage: blt-crew session start ID ROLE [--extra N]"
+        [ "$role" = audit ] && [ "$3" = --extra ] || refuse "usage: blt-loop session start ID ROLE [--extra N]"
         number=$4
         case $number in
-            '' | 0* | 1 | *[!0-9]*) refuse "usage: blt-crew session start ID ROLE [--extra N]" "Extra auditors are numbered from 2." ;;
+            '' | 0* | 1 | *[!0-9]*) refuse "usage: blt-loop session start ID ROLE [--extra N]" "Extra auditors are numbered from 2." ;;
         esac
     fi
     load "$1"
@@ -2707,7 +2707,7 @@ session_start() {
             if [ "$(run_rounds)" -ge "$limit" ]; then
                 set_value "$RUN_FILE" state stopped
                 refuse "the run of $ID reached its limit of $limit review rounds; the run is stopped." \
-                    "Next: show $CREW status $ID to the person and ask what to do; a new run starts with $CREW work $ID"
+                    "Next: show $LOOP status $ID to the person and ask what to do; a new run starts with $LOOP work $ID"
             fi
             round=$(printf '%02d' $((ROUNDS + 1)))
             key=dev
@@ -2739,7 +2739,7 @@ session_start() {
     fi
     if [ -n "$number" ]; then
         report="$DOCS/review/round-$round/audit-$number.md"
-        [ -e "$ROOT/$report" ] && refuse "$report already exists; blt-crew does not start a second auditor $number."
+        [ -e "$ROOT/$report" ] && refuse "$report already exists; blt-loop does not start a second auditor $number."
         AUDITOR=$number
         ROUND=$round
         mkdir -p "$ROOT/$DOCS/review/round-$round" || exit 2
@@ -2749,14 +2749,14 @@ session_start() {
         if [ "$(session_name "$dir")" = "$round-$key" ]; then
             if session_running "$dir"; then
                 refuse "a session of $key in round $round of $ID is already running." \
-                    "Next: wait for it with $CREW session wait $ID"
+                    "Next: wait for it with $LOOP session wait $ID"
             fi
-            refuse "a session of $key in round $round of $ID already exists; $CREW does not start it again."
+            refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again."
         fi
     done
     if [ "$key" = dev ]; then
         prepared=$(cd "$ROOT" && "$SELF" dev "$ID" 2>&1 >/dev/null) ||
-            refuse "blt-crew could not prepare the developer session:" "$prepared"
+            refuse "blt-loop could not prepare the developer session:" "$prepared"
         load "$ID"
         state_dir
     fi
@@ -2789,8 +2789,8 @@ session_start() {
         printf 'worktree=%s\n' "$worktree"
         printf 'started=%s\n' "$(now)"
         case $agent in
-            claude) printf 'call=/blt-crew %s\n' "$call" ;;
-            *) printf 'call=$blt-crew %s\n' "$call" ;;
+            claude) printf 'call=/blt-loop %s\n' "$call" ;;
+            *) printf 'call=$blt-loop %s\n' "$call" ;;
         esac
     } >"$dir/info"
     DOCUMENT=$question
@@ -2800,7 +2800,7 @@ session_start() {
     printf 'Started: %s-%s (%s), process group %s\n' "$round" "$key" "$(described_setting "$agent" "$model" "$effort")" "$pid"
     printf 'Question file: %s\n' "$question"
     printf 'Log: %s\n' "$dir/log"
-    printf 'Next: %s session wait %s\n' "$CREW" "$ID"
+    printf 'Next: %s session wait %s\n' "$LOOP" "$ID"
 }
 
 session_report() {
@@ -2826,7 +2826,7 @@ session_report() {
     [ -f "$dir/reported" ] && [ "$(cat "$dir/reported")" = ended ] && return 2
     printf 'ended\n' >"$dir/reported"
     case $code in
-        stopped) printf '%s: ended, stopped by %s session stop\n' "$name" "$CREW" ;;
+        stopped) printf '%s: ended, stopped by %s session stop\n' "$name" "$LOOP" ;;
         gone) printf '%s: ended, the process is gone without an exit code\n' "$name" ;;
         *) printf '%s: ended, exit code %s\n' "$name" "$code" ;;
     esac
@@ -2844,10 +2844,10 @@ session_report() {
 
 session_wait() {
     [ $# -eq 1 ] || { [ $# -eq 3 ] && [ "$2" = --timeout ]; } ||
-        refuse "usage: blt-crew session wait ID [--timeout SECONDS]"
+        refuse "usage: blt-loop session wait ID [--timeout SECONDS]"
     limit=${3:-540}
     case $limit in
-        '' | *[!0-9]*) refuse "usage: blt-crew session wait ID [--timeout SECONDS]" ;;
+        '' | *[!0-9]*) refuse "usage: blt-loop session wait ID [--timeout SECONDS]" ;;
     esac
     load "$1"
     state_dir
@@ -2872,7 +2872,7 @@ session_wait() {
                 printf '%s' "$lines"
             fi
             [ "$running" = yes ] && [ "$news" = no ] &&
-                printf 'Next: %s session wait %s (the sessions still run)\n' "$CREW" "$ID"
+                printf 'Next: %s session wait %s (the sessions still run)\n' "$LOOP" "$ID"
             return 0
         fi
         sleep 2
@@ -2880,7 +2880,7 @@ session_wait() {
 }
 
 session_answer() {
-    [ $# -eq 2 ] || refuse "usage: blt-crew session answer ID QUESTION-FILE (the answer on standard input)"
+    [ $# -eq 2 ] || refuse "usage: blt-loop session answer ID QUESTION-FILE (the answer on standard input)"
     load "$1"
     state_dir
     wanted=${2#"$ROOT"/}
@@ -2889,10 +2889,10 @@ session_answer() {
         [ "$(value "$dir/info" question)" = "$wanted" ] && found=$dir
     done
     [ -n "$found" ] || refuse "no session of $ID has the question file $2."
-    session_running "$found" && refuse "the session $(session_name "$found") still runs; wait for it with $CREW session wait $ID"
+    session_running "$found" && refuse "the session $(session_name "$found") still runs; wait for it with $LOOP session wait $ID"
     question_pending "$found" || refuse "$wanted has no question without an answer."
     [ "$(value "$found/info" agent)" = codex ] && [ -z "$(value "$found/info" sid)" ] &&
-        refuse "the codex session id of $(session_name "$found") is not in its log, so blt-crew cannot resume it." \
+        refuse "the codex session id of $(session_name "$found") is not in its log, so blt-loop cannot resume it." \
             "Next: show the log $found/log to the person"
     answer=$(cat)
     [ -n "$(printf '%s' "$answer" | tr -d ' \n\t')" ] || refuse "the answer on standard input is empty."
@@ -2906,11 +2906,11 @@ session_answer() {
     printf '%s\n' "$pid" >"$found/pid"
     printf 'Resumed: %s (%s), process group %s\n' "$(session_name "$found")" \
         "$(described_setting "$(value "$found/info" agent)" "$(value "$found/info" model)" "$(value "$found/info" effort)")" "$pid"
-    printf 'Next: %s session wait %s\n' "$CREW" "$ID"
+    printf 'Next: %s session wait %s\n' "$LOOP" "$ID"
 }
 
 session_stop() {
-    [ $# -eq 1 ] || refuse "usage: blt-crew session stop ID"
+    [ $# -eq 1 ] || refuse "usage: blt-loop session stop ID"
     load "$1"
     state_dir
     stopped=
@@ -2936,11 +2936,11 @@ session_stop() {
     else
         printf 'No session of %s was running.\n' "$ID"
     fi
-    printf 'The run of %s is stopped; a new run starts with %s work %s\n' "$ID" "$CREW" "$ID"
+    printf 'The run of %s is stopped; a new run starts with %s work %s\n' "$ID" "$LOOP" "$ID"
 }
 
 session_probe() {
-    [ $# -eq 3 ] || refuse "usage: blt-crew session probe AGENT MODEL EFFORT"
+    [ $# -eq 3 ] || refuse "usage: blt-loop session probe AGENT MODEL EFFORT"
     AGENT=$1
     MODEL=$2
     EFFORT=$3
@@ -2956,12 +2956,12 @@ session_probe() {
     SID=
     [ "$AGENT" = claude ] && SID=$(new_uuid)
     DIRS=$tmp
-    prompt="Run this shell command: printf '%s-%s' blt-crew probe-ok
+    prompt="Run this shell command: printf '%s-%s' blt-loop probe-ok
 Then reply with its output only."
     out=$(cd "$tmp" && TMPDIR=$tmp && export TMPDIR && launch start "$prompt" "" </dev/null 2>&1)
     code=$?
     rm -rf "$tmp"
-    if [ "$code" -eq 0 ] && printf '%s' "$out" | grep -q 'blt-crew-probe-ok'; then
+    if [ "$code" -eq 0 ] && printf '%s' "$out" | grep -q 'blt-loop-probe-ok'; then
         printf 'probe %s: ok\n' "$(described_setting "$AGENT" "$MODEL" "$EFFORT")"
         return 0
     fi
@@ -2971,7 +2971,7 @@ Then reply with its output only."
 }
 
 role_session() {
-    [ $# -ge 1 ] || refuse "usage: blt-crew session start|wait|answer|stop|probe ..."
+    [ $# -ge 1 ] || refuse "usage: blt-loop session start|wait|answer|stop|probe ..."
     form=$1
     shift
     case $form in
@@ -2990,7 +2990,7 @@ print_roles() {
 }
 
 role_work() {
-    usage="usage: blt-crew work ID [--profile NAME] [--rounds N]"
+    usage="usage: blt-loop work ID [--profile NAME] [--rounds N]"
     [ $# -ge 1 ] || refuse "$usage"
     id=$1
     shift
@@ -3014,7 +3014,7 @@ role_work() {
         shift 2
     done
     set -- "$id"
-    [ $# -eq 1 ] || refuse "usage: blt-crew work ID [--profile NAME] [--rounds N]"
+    [ $# -eq 1 ] || refuse "usage: blt-loop work ID [--profile NAME] [--rounds N]"
     load "$1"
     [ "$STATUS" = closed ] && refuse "$ID is closed: there is no work to do." "Next: $(next_step)"
     valid_mode
@@ -3023,34 +3023,34 @@ role_work() {
     if [ "$(run_state)" = running ] && [ -f "$ROLES_FILE" ]; then
         attached=yes
     else
-        read_crew_file "$profile"
-        if [ "$CREW_FILE_STATE" = missing ]; then
+        read_loop_file "$profile"
+        if [ "$LOOP_FILE_STATE" = missing ]; then
             [ -z "$profile" ] ||
-                refuse "--profile needs the crew file $CREW_FILE, and it does not exist." \
-                    "Next: the person runs $CREW config"
+                refuse "--profile needs the loop file $LOOP_FILE, and it does not exist." \
+                    "Next: the person runs $LOOP config"
             agent=$(own_agent)
             [ -n "$agent" ] ||
-                refuse "there is no crew file ($CREW_FILE), and blt-crew cannot tell which agent runs this session." \
-                    "Next: the person runs $CREW config to choose the agent and model of each role"
+                refuse "there is no loop file ($LOOP_FILE), and blt-loop cannot tell which agent runs this session." \
+                    "Next: the person runs $LOOP config to choose the agent and model of each role"
             problems=$(agent_problems "$agent")
             [ -z "$problems" ] ||
                 refuse "the agent of this session cannot run the roles:" "$problems" \
-                    "Next: install what is missing, then run $CREW work $ID again"
+                    "Next: install what is missing, then run $LOOP work $ID again"
             mkdir -p "$STATE" || exit 2
             for role in designer architect dev lead audit-2 closer; do
                 printf '%s\t%s\t\t\n' "$role" "$agent"
             done >"$ROLES_FILE"
             chosen=
         else
-            if [ -z "$CREW_PROBLEMS" ]; then
-                table=$(jq -r --arg chosen "$profile" "$ROLES_FILTER" "$CREW_FILE")
+            if [ -z "$LOOP_PROBLEMS" ]; then
+                table=$(jq -r --arg chosen "$profile" "$ROLES_FILTER" "$LOOP_FILE")
                 tab=$(printf '\t')
                 chosen=$(printf '%s\n' "$table" | sed -n "1s/^profile$tab//p")
-                CREW_PROBLEMS=$(agent_problems $(printf '%s\n' "$table" | sed 1d | cut -f2))
+                LOOP_PROBLEMS=$(agent_problems $(printf '%s\n' "$table" | sed 1d | cut -f2))
             fi
-            [ -z "$CREW_PROBLEMS" ] ||
-                refuse "the crew file $CREW_FILE is not valid:" "$CREW_PROBLEMS" \
-                    "Next: the person runs $CREW config, or corrects the file by hand"
+            [ -z "$LOOP_PROBLEMS" ] ||
+                refuse "the loop file $LOOP_FILE is not valid:" "$LOOP_PROBLEMS" \
+                    "Next: the person runs $LOOP config, or corrects the file by hand"
             mkdir -p "$STATE" || exit 2
             printf '%s\n' "$table" | sed 1d >"$ROLES_FILE"
         fi
@@ -3058,7 +3058,7 @@ role_work() {
         {
             printf 'state=running\n'
             printf 'profile=%s\n' "$chosen"
-            printf 'file=%s\n' "$CREW_FILE"
+            printf 'file=%s\n' "$LOOP_FILE"
             printf 'limit=%s\n' "$limit"
             printf 'base=%s\n' "$ROUNDS"
             printf 'started=%s\n' "$(now)"
@@ -3081,7 +3081,7 @@ role_work() {
         print_roles
     else
         printf 'Profile: none: every role runs in %s with its default model and effort; to choose the agent and model for each role, run %s config\n' \
-            "$(cut -f2 "$ROLES_FILE" | head -n 1)" "$CREW"
+            "$(cut -f2 "$ROLES_FILE" | head -n 1)" "$LOOP"
     fi
     printf 'Extra auditors: %s\n' "$(grep -c '^audit-' "$ROLES_FILE")"
     running=
@@ -3129,11 +3129,11 @@ case $command in
         usage
         ;;
     flow)
-        [ $# -eq 0 ] || refuse "usage: blt-crew flow"
+        [ $# -eq 0 ] || refuse "usage: blt-loop flow"
         flow
         ;;
     fingerprint)
-        [ $# -eq 0 ] || refuse "usage: blt-crew fingerprint"
+        [ $# -eq 0 ] || refuse "usage: blt-loop fingerprint"
         command -v git >/dev/null 2>&1 || refuse "git is required but not installed"
         fingerprint
         ;;
@@ -3143,7 +3143,7 @@ case $command in
         ;;
     audit)
         need
-        [ $# -ge 1 ] || refuse "usage: blt-crew audit ID... or blt-crew audit ID [--extra [N]]"
+        [ $# -ge 1 ] || refuse "usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]"
         audit_flag=no
         for arg do
             case $arg in

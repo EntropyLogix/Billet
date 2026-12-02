@@ -6,7 +6,7 @@ These rules are for every audit, the lead's own audit included.
   or Billet state in the working tree: other auditors use it at the same
   time, and the fingerprint must stay the same. Run no tools that rewrite
   files. Build and test output in ignored directories is fine.
-- **Code state.** Read the code in the worktree under `Worktree:`. crew
+- **Code state.** Read the code in the worktree under `Worktree:`. blt-loop
   makes the `Code:` line by comparing that worktree with the handoff's
   fingerprint; trust it. If it reports a change or no fingerprint, put
   that at the top of your report, tell the person, and audit the code as it

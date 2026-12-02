@@ -20,7 +20,7 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
   Without yes, do not update; record the decision in the handoff.
 - If the person chooses the architect or designer first, run
   `{{BLT}} note {{ID}} --by dev "<role> first: <one line>"` and
-  `{{CREW}} status {{ID}}`, then stop. Keep the claim. If a command fails,
+  `{{LOOP}} status {{ID}}`, then stop. Keep the claim. If a command fails,
   stop and tell the person.
 
 ## Hand over
@@ -30,8 +30,8 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
    without evidence as not verified.
 2. Put any disagreement under `Disputed`; do not omit an item.
 3. After the last check, put the output of
-   `cd {{WORKTREE}} && {{CREW}} fingerprint` after `Fingerprint:`. Keep the
+   `cd {{WORKTREE}} && {{LOOP}} fingerprint` after `Fingerprint:`. Keep the
    `Worktree:`, `Branch:` and `Fingerprint:` lines.
 4. Submit `{{BLT}} review {{ID}} --summary "round {{ROUND}}: <one line>"`.
-5. Run `{{CREW}} status {{ID}}`, tell the person the issue is ready for audit,
+5. Run `{{LOOP}} status {{ID}}`, tell the person the issue is ready for audit,
    and stop. Do not change the code until the lead asks for rework.

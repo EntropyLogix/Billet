@@ -1,6 +1,6 @@
 # Steps: code on its own branch
 
-Do the steps below in this order. crew printed only the steps that are
+Do the steps below in this order. blt-loop printed only the steps that are
 not done: it left out the steps before the first one that is not done,
 and for an issue that is already closed it also left out step 6. Each
 step keeps its number in the full list of 7.

@@ -2,16 +2,16 @@
 set -eu
 
 SRC=$(cd "$(dirname "$0")" && pwd)
-CLAUDE_SKILL="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/blt-crew"
-CODEX_SKILL="$HOME/.agents/skills/blt-crew"
-ANTIGRAVITY_CLI_SKILL="$HOME/.gemini/antigravity-cli/skills/blt-crew"
-ANTIGRAVITY_CONFIG_SKILL="$HOME/.gemini/config/skills/blt-crew"
+CLAUDE_SKILL="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/blt-loop"
+CODEX_SKILL="$HOME/.agents/skills/blt-loop"
+ANTIGRAVITY_CLI_SKILL="$HOME/.gemini/antigravity-cli/skills/blt-loop"
+ANTIGRAVITY_CONFIG_SKILL="$HOME/.gemini/config/skills/blt-loop"
 BIN_DIR="$HOME/.local/bin"
 
 usage() {
     echo "usage: $0 [--claude | --codex | --agy] [--bin=DIR] [--uninstall]"
-    echo "Installs the blt-crew skill for Claude Code, Codex, Devin, and Google Antigravity (all by default)"
-    echo "and the blt-crew command in DIR (default ~/.local/bin)."
+    echo "Installs the blt-loop skill for Claude Code, Codex, Devin, and Google Antigravity (all by default)"
+    echo "and the blt-loop command in DIR (default ~/.local/bin)."
     exit 1
 }
 
@@ -34,8 +34,8 @@ remove_skill() {
             echo "refusing to remove $1: it is the source checkout"
             exit 1
         fi
-        if [ ! -f "$1/bin/crew" ]; then
-            echo "refusing to remove $1: it is not a blt-crew skill"
+        if [ ! -f "$1/bin/loop" ]; then
+            echo "refusing to remove $1: it is not a blt-loop skill"
             exit 1
         fi
         rm -rf "$1"
@@ -45,7 +45,7 @@ remove_skill() {
 install_skill() {
     remove_skill "$1"
     mkdir -p "$1/bin" "$1/roles" "$1/templates" "$1/agents"
-    install -m 0755 "$SRC/bin/crew" "$1/bin/crew"
+    install -m 0755 "$SRC/bin/loop" "$1/bin/loop"
     for file in "$SRC"/roles/*.md; do
         install -m 0644 "$file" "$1/roles/"
     done
@@ -54,33 +54,33 @@ install_skill() {
     done
     install -m 0644 "$SRC/agents/openai.yaml" "$1/agents/openai.yaml"
     install -m 0644 "$SRC/README.md" "$1/README.md"
-    sed -e "s|~/.claude/skills/blt-crew|$(escape "$(display "$CLAUDE_SKILL")")|g" \
-        -e "s|~/.agents/skills/blt-crew|$(escape "$(display "$CODEX_SKILL")")|g" \
-        -e "s|~/.gemini/antigravity-cli/skills/blt-crew|$(escape "$(display "$ANTIGRAVITY_CLI_SKILL")")|g" \
-        -e "s|~/.gemini/config/skills/blt-crew|$(escape "$(display "$ANTIGRAVITY_CONFIG_SKILL")")|g" \
+    sed -e "s|~/.claude/skills/blt-loop|$(escape "$(display "$CLAUDE_SKILL")")|g" \
+        -e "s|~/.agents/skills/blt-loop|$(escape "$(display "$CODEX_SKILL")")|g" \
+        -e "s|~/.gemini/antigravity-cli/skills/blt-loop|$(escape "$(display "$ANTIGRAVITY_CLI_SKILL")")|g" \
+        -e "s|~/.gemini/config/skills/blt-loop|$(escape "$(display "$ANTIGRAVITY_CONFIG_SKILL")")|g" \
         "$SRC/SKILL.md" >"$1/SKILL.md"
-    echo "installed blt-crew for $2: $1"
+    echo "installed blt-loop for $2: $1"
 }
 
 ours() {
     [ -L "$1" ] || return 1
     case $(readlink "$1") in
-        */skills/blt-crew/bin/crew) return 0 ;;
+        */skills/blt-loop/bin/loop) return 0 ;;
     esac
     return 1
 }
 
 check_link() {
-    link="$BIN_DIR/blt-crew"
+    link="$BIN_DIR/blt-loop"
     if [ -e "$link" ] || [ -L "$link" ]; then
         ours "$link" && return 0
-        echo "refusing to replace $link: it is not a blt-crew link"
+        echo "refusing to replace $link: it is not a blt-loop link"
         exit 1
     fi
 }
 
 link_command() {
-    link="$BIN_DIR/blt-crew"
+    link="$BIN_DIR/blt-loop"
     linked=no
     if ours "$link"; then
         rm "$link"
@@ -89,25 +89,25 @@ link_command() {
         return 0
     fi
     target=
-    if [ -f "$CLAUDE_SKILL/bin/crew" ]; then
-        target="$CLAUDE_SKILL/bin/crew"
-    elif [ -f "$CODEX_SKILL/bin/crew" ]; then
-        target="$CODEX_SKILL/bin/crew"
-    elif [ -f "$ANTIGRAVITY_CLI_SKILL/bin/crew" ]; then
-        target="$ANTIGRAVITY_CLI_SKILL/bin/crew"
-    elif [ -f "$ANTIGRAVITY_CONFIG_SKILL/bin/crew" ]; then
-        target="$ANTIGRAVITY_CONFIG_SKILL/bin/crew"
+    if [ -f "$CLAUDE_SKILL/bin/loop" ]; then
+        target="$CLAUDE_SKILL/bin/loop"
+    elif [ -f "$CODEX_SKILL/bin/loop" ]; then
+        target="$CODEX_SKILL/bin/loop"
+    elif [ -f "$ANTIGRAVITY_CLI_SKILL/bin/loop" ]; then
+        target="$ANTIGRAVITY_CLI_SKILL/bin/loop"
+    elif [ -f "$ANTIGRAVITY_CONFIG_SKILL/bin/loop" ]; then
+        target="$ANTIGRAVITY_CONFIG_SKILL/bin/loop"
     fi
     if [ -z "$target" ]; then
-        [ "$linked" = yes ] && echo "removed the blt-crew command: $link"
+        [ "$linked" = yes ] && echo "removed the blt-loop command: $link"
         return 0
     fi
     mkdir -p "$BIN_DIR"
     ln -s "$target" "$link"
-    echo "installed the blt-crew command: $link"
+    echo "installed the blt-loop command: $link"
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
-        *) echo "add $BIN_DIR to PATH so that blt-crew runs as a command" ;;
+        *) echo "add $BIN_DIR to PATH so that blt-loop runs as a command" ;;
     esac
 }
 
@@ -128,13 +128,13 @@ done
 [ "$claude" = no ] && [ "$codex" = no ] && [ "$antigravity" = no ] && usage
 
 if [ "$mode" = uninstall ]; then
-    [ "$claude" = yes ] && remove_skill "$CLAUDE_SKILL" && echo "removed blt-crew for Claude Code: $CLAUDE_SKILL"
-    [ "$codex" = yes ] && remove_skill "$CODEX_SKILL" && echo "removed blt-crew for Codex and Devin: $CODEX_SKILL"
+    [ "$claude" = yes ] && remove_skill "$CLAUDE_SKILL" && echo "removed blt-loop for Claude Code: $CLAUDE_SKILL"
+    [ "$codex" = yes ] && remove_skill "$CODEX_SKILL" && echo "removed blt-loop for Codex and Devin: $CODEX_SKILL"
     if [ "$antigravity" = yes ]; then
         remove_skill "$ANTIGRAVITY_CLI_SKILL"
-        echo "removed blt-crew for Google Antigravity CLI: $ANTIGRAVITY_CLI_SKILL"
+        echo "removed blt-loop for Google Antigravity CLI: $ANTIGRAVITY_CLI_SKILL"
         remove_skill "$ANTIGRAVITY_CONFIG_SKILL"
-        echo "removed blt-crew for Antigravity 2.0: $ANTIGRAVITY_CONFIG_SKILL"
+        echo "removed blt-loop for Antigravity 2.0: $ANTIGRAVITY_CONFIG_SKILL"
     fi
     link_command
     exit 0
@@ -145,7 +145,7 @@ for tool in blt jq git; do
     command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
 done
 if [ -n "$missing" ]; then
-    echo "blt-crew needs on PATH:$missing"
+    echo "blt-loop needs on PATH:$missing"
     for tool in $missing; do
         case $tool in
             blt) echo "  blt: brew install entropylogix/tap/blt, or see https://github.com/EntropyLogix/Billet#install" ;;
@@ -164,4 +164,4 @@ if [ "$antigravity" = yes ]; then
     install_skill "$ANTIGRAVITY_CONFIG_SKILL" "Antigravity 2.0"
 fi
 link_command
-echo "start a role in a new session: /blt-crew ... (Claude Code or agy), \$blt-crew ... (Codex), or /agents:blt-crew ... (Devin)"
+echo "start a role in a new session: /blt-loop ... (Claude Code or agy), \$blt-loop ... (Codex), or /agents:blt-loop ... (Devin)"

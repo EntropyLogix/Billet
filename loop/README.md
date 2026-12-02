@@ -1,13 +1,13 @@
-# blt-crew
+# blt-loop
 
 An optional review loop for coding agents on top of Billet. On an issue
 that the person wants, a designer designs what the user sees and an
 architect writes the contract, a developer implements it, one or more auditors
 check it independently, and a lead auditor merges their reports into the
 single decision the developer works from. After the lead accepts a round,
-a closer integrates the code and closes the issue. Billet itself is unchanged: crew
+a closer integrates the code and closes the issue. Billet itself is unchanged: blt-loop
 uses statuses, claims, the history, notes, and the issue's documents
-directory. crew keeps the phase of an issue (design, architecture, contract
+directory. blt-loop keeps the phase of an issue (design, architecture, contract
 audit, development) in role notes and documents, not in a status.
 
 ## The loop
@@ -15,41 +15,41 @@ audit, development) in role notes and documents, not in a status.
 | Step | The person runs | Result |
 | --- | --- | --- |
 | 0a | `blt approve ID`, only for a proposal | an `open` issue; `blt add` makes one at once |
-| 0b | optional: `/blt-crew designer ID` on an open issue | `design.md`, criteria for what the user sees |
-| 0c | optional: `/blt-crew architect ID` on an open issue | the contract, `architecture.md` with the steps of large work |
-| 0d | optional: `/blt-crew audit ID` on an open issue | `contract-audit.md` with findings about the contract before development |
-| 1 | `/blt-crew dev ID` | the issue is claimed, implemented, handed over with `blt review` |
-| 2 | optional: `/blt-crew audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
-| 3 | `/blt-crew audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
+| 0b | optional: `/blt-loop designer ID` on an open issue | `design.md`, criteria for what the user sees |
+| 0c | optional: `/blt-loop architect ID` on an open issue | the contract, `architecture.md` with the steps of large work |
+| 0d | optional: `/blt-loop audit ID` on an open issue | `contract-audit.md` with findings about the contract before development |
+| 1 | `/blt-loop dev ID` | the issue is claimed, implemented, handed over with `blt review` |
+| 2 | optional: `/blt-loop audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
+| 3 | `/blt-loop audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
 | 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
-| 5 | `/blt-crew close ID` after an accepted decision | the code committed and merged into `main`, the issue's branch removed, the issue closed, its `.blt` files committed on `main` |
-| 6 | optional, after close: `/blt-crew archive ID...` | the archivist writes `summary.md` for each closed issue, then runs `blt-crew archive --finish ID...`: other documents leave the working tree, an archivist note is added, no commit |
-| 7 | optional: `/blt-crew audit ID...` | the archive auditor checks uncommitted summaries, writes no file, and adds an `archive-auditor` note |
-| 8 | `/blt-crew close ID...` (or commit by hand) | checks each `summary.md` and makes one `Archive issue documents` commit with only the documents directories and issue files |
-| all | or: `/blt-crew work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |
+| 5 | `/blt-loop close ID` after an accepted decision | the code committed and merged into `main`, the issue's branch removed, the issue closed, its `.blt` files committed on `main` |
+| 6 | optional, after close: `/blt-loop archive ID...` | the archivist writes `summary.md` for each closed issue, then runs `blt-loop archive --finish ID...`: other documents leave the working tree, an archivist note is added, no commit |
+| 7 | optional: `/blt-loop audit ID...` | the archive auditor checks uncommitted summaries, writes no file, and adds an `archive-auditor` note |
+| 8 | `/blt-loop close ID...` (or commit by hand) | checks each `summary.md` and makes one `Archive issue documents` commit with only the documents directories and issue files |
+| all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |
 
-In Antigravity (`agy`), start a role with `/blt-crew dev ID`. In Codex, use
-`$blt-crew dev ID`, and in Devin use `/agents:blt-crew dev ID`. In a
+In Antigravity (`agy`), start a role with `/blt-loop dev ID`. In Codex, use
+`$blt-loop dev ID`, and in Devin use `/agents:blt-loop dev ID`. In a
 terminal, or when an agent proposes the next step, the same command is
-`blt-crew dev ID`.
+`blt-loop dev ID`.
 
 Start each role in a new session for each round and keep that session for the
 round. After the lead accepts a round, the person starts the closer; it
 closes the issue.
 
-`blt-crew status ID` shows the contract audit and its verdict, when
+`blt-loop status ID` shows the contract audit and its verdict, when
 present, before the first review round. For archived issues, it lists the summary under `Read:`. For
 reviewed issues it shows every round: the developer handoff, each
 audit report and the decision with its verdict and the number of findings or
 changes by priority. It ends with a `Next:` line naming the next step and its
-command. `blt-crew status ID ROUND` shows one round in full: the paths of its
+command. `blt-loop status ID ROUND` shows one round in full: the paths of its
 documents, each whole verdict, and the titles of the findings and changes.
-`blt-crew flow` prints this person-facing loop. Every role ends its work with
+`blt-loop flow` prints this person-facing loop. Every role ends its work with
 the same `Next:` line.
 
 ## Supervisor
 
-`blt-crew work ID [--profile NAME] [--rounds N]` makes the agent in the
+`blt-loop work ID [--profile NAME] [--rounds N]` makes the agent in the
 person's session the supervisor of one issue. It starts every role in a
 new, clean, non-interactive session, waits for it, gives its questions to
 the person, and gives the answers back to the same session. The loop by
@@ -58,8 +58,8 @@ hand stays as it is.
 - A proposal waits until a person approves it. For an open issue the
   supervisor decides if the designer and the architect are needed, records
   it with `blt note ID --by supervisor "preparation: ..."`, runs them, and
-  starts the developer without waiting for approval. `blt-crew dev ID` and
-  `blt-crew status ID` show that note, and the developer does not ask
+  starts the developer without waiting for approval. `blt-loop dev ID` and
+  `blt-loop status ID` show that note, and the developer does not ask
   about it again.
 - In each round it runs the lead alone, or first every extra auditor of
   the profile (large or risky work), and says why. Rework rounds run the
@@ -68,9 +68,9 @@ hand stays as it is.
   asks the person. A new `work` after a stop starts a new count.
 - It never changes code, reports, decisions or the description.
 
-The agent, model and effort of each role come from the person's crew file:
-`$XDG_CONFIG_HOME/blt/crew.json` (default `~/.config/blt/crew.json`), on
-Windows `%APPDATA%\blt\crew.json`. Only `work` and `config` read it.
+The agent, model and effort of each role come from the person's loop file:
+`$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
+Windows `%APPDATA%\blt\loop.json`. Only `work` and `config` read it.
 
 ```json
 {
@@ -106,15 +106,15 @@ Windows `%APPDATA%\blt\crew.json`. Only `work` and `config` read it.
   own session.
 - `work` checks the whole file first and lists every problem at once. For
   the chosen profile it also checks that each agent is on PATH and has the
-  blt-crew skill. Model and effort names are passed to the agent as they
+  blt-loop skill. Model and effort names are passed to the agent as they
   are.
 - Without the file every role runs in the agent of the supervisor
   (`claude` when `CLAUDECODE=1`, `codex` when `CODEX_THREAD_ID` is set),
   with that agent's default model and effort, and one extra auditor. When
-  crew cannot tell the agent, `work` refuses and names `blt-crew config`.
+  blt-loop cannot tell the agent, `work` refuses and names `blt-loop config`.
 
-`blt-crew config` sets the crew mode of the project and the profiles of
-the crew file, writes each file only after the person says yes to it, and
+`blt-loop config` sets the loop mode of the project and the profiles of
+the loop file, writes each file only after the person says yes to it, and
 tests each new agent, model and effort with one real probe.
 
 Role sessions:
@@ -126,33 +126,33 @@ Role sessions:
   temporary directory. These permissions are fixed in the code. Codex gets
   no network.
 - The session starts with the explicit skill call of its role (for
-  example `/blt-crew dev ID` or `$blt-crew dev ID`) and the text of
+  example `/blt-loop dev ID` or `$blt-loop dev ID`) and the text of
   `roles/supervised.md` (for `claude` as `--append-system-prompt`). A role that needs the person
   writes its question in `.blt/docs/KEY/questions/NN-ROLE.md` and ends;
   the answer is added to the same file, and the same session goes on.
-- crew writes one line for each session in `.blt/docs/KEY/sessions.jsonl`
+- blt-loop writes one line for each session in `.blt/docs/KEY/sessions.jsonl`
   (role, round, agent, model, effort, session id, times, exit code).
-  `blt-crew status ID` shows the agent, model and effort next to each
+  `blt-loop status ID` shows the agent, model and effort next to each
   document a session made, and `[by hand]` next to the others.
 - Machine state (process groups, logs, the run and its round count) is in
-  `${XDG_STATE_HOME:-~/.local/state}/blt-crew/`. When the supervisor dies,
+  `${XDG_STATE_HOME:-~/.local/state}/blt-loop/`. When the supervisor dies,
   `work` again attaches to the run and its running sessions and starts no
   second one.
 
 The supervisor and the configurator use these internal forms; people do
 not need them:
 
-- `blt-crew session start ID ROLE [--extra N]`: start a role session in its
+- `blt-loop session start ID ROLE [--extra N]`: start a role session in its
   own process group and return at once. `ROLE` is `designer`,
   `architect`, `dev`, `audit` or `close`; `--extra N` first makes
   `audit-N.md`.
-- `blt-crew session wait ID`: wait up to about 9 minutes; print each
+- `blt-loop session wait ID`: wait up to about 9 minutes; print each
   session that ended (with its exit code), asks a question, or still runs.
-- `blt-crew session answer ID QUESTION-FILE`: add the answer from standard
+- `blt-loop session answer ID QUESTION-FILE`: add the answer from standard
   input and resume the session.
-- `blt-crew session stop ID`: kill the process group of each running
+- `blt-loop session stop ID`: kill the process group of each running
   session and stop the run.
-- `blt-crew session probe AGENT MODEL EFFORT`: one short real session that
+- `blt-loop session probe AGENT MODEL EFFORT`: one short real session that
   must run a command.
 
 ## Worktrees
@@ -160,62 +160,62 @@ not need them:
 The registry is always the main checkout's: claims, handoffs, audit
 reports, and decisions are written there, never in a branch. The code of an
 issue lives in a linked worktree on its own branch, or in a checkout where
-crew is started. The project chooses which, in a `crew` section of
+blt-loop is started. The project chooses which, in a `loop` section of
 `.blt/config.json`:
 
 ```json
-{"prefix": "B", "crew": {"mode": "worktree"}}
+{"prefix": "B", "loop": {"mode": "worktree"}}
 ```
 
 - `"mode": "worktree"`: on the first round, when no handoff of the issue
-  records a worktree, `blt-crew dev ID` makes a linked worktree and a
+  records a worktree, `blt-loop dev ID` makes a linked worktree and a
   branch for the issue from the branch checked out in the main checkout,
   and prints that directory. The path is next to the main checkout,
   `../<checkout dir>-<id>`, and the branch is `<id>-<slug of the title>`,
-  with the ID and the slug in lower case: for `B21` "Crew worktrees" in
-  `Billet`, `../Billet-b21` on branch `b21-crew-worktrees`. When that path
+  with the ID and the slug in lower case: for `B21` "Loop worktrees" in
+  `Billet`, `../Billet-b21` on branch `b21-loop-worktrees`. When that path
   or branch already exists, or git still registers that path as a worktree
-  after its directory is gone, crew refuses and says what exists; it never
+  after its directory is gone, blt-loop refuses and says what exists; it never
   reuses or removes them (`git worktree prune` clears such a registration).
-- `"mode": "checkout"`: crew works in the checkout where `blt-crew dev ID`
+- `"mode": "checkout"`: blt-loop works in the checkout where `blt-loop dev ID`
   is started, on the branch checked out there (`main` or any other).
-- Without a `crew` section crew works as in `checkout`, and `blt-crew dev ID`
-  prints one line: the mode is not set, and `blt-crew config` sets it. A
-  `crew` section with an unknown key, without `mode`, or with another
+- Without a `loop` section blt-loop works as in `checkout`, and `blt-loop dev ID`
+  prints one line: the mode is not set, and `blt-loop config` sets it. A
+  `loop` section with an unknown key, without `mode`, or with another
   value is an error that lists every problem at once.
 
 The mode is a convention of the repository, not of one person.
-`blt-crew config` starts the configurator: it shows the section, asks the
+`blt-loop config` starts the configurator: it shows the section, asks the
 person for the mode, and writes `.blt/config.json` only after the person
 confirms; it does not commit it. Editing the file by hand stays supported.
 The mode applies when an issue starts: an issue in progress keeps the
 worktree and the branch that its handoff records, also when the mode
 changes.
 
-- crew started in a linked worktree uses the main checkout's registry, not
+- blt-loop started in a linked worktree uses the main checkout's registry, not
   the branch's copy of `.blt`: its `Root:` line names the main checkout,
   and every `blt` command in the role's instructions is printed as
   `cd ROOT && blt ...`, because `blt` run in the worktree would read the
   branch's copy.
-- `blt-crew dev ID` records in the round's handoff the worktree and the
+- `blt-loop dev ID` records in the round's handoff the worktree and the
   branch of the code (`Worktree:` and `Branch:` lines). In every round it
   keeps the place that a handoff of the issue already records, in both
   modes, wherever it is started; when it is started in another directory,
   it says so and names the recorded worktree. Only a person moves the code
   to another place, by editing these two lines of the handoff. Run
-  `blt-crew fingerprint` in the recorded worktree before handing over.
-- `blt-crew status ID` and the auditors show the recorded worktree in the
+  `blt-loop fingerprint` in the recorded worktree before handing over.
+- `blt-loop status ID` and the auditors show the recorded worktree in the
   header and compute the fingerprint there, so the `Code:` line matches
   while the code is unchanged, whatever else changes in the main checkout.
   For a handoff without a `Worktree:` line, the code is read in Root.
-- With `BLT_DIR` set and not empty, crew uses the registry it names, as
+- With `BLT_DIR` set and not empty, blt-loop uses the registry it names, as
   `blt` resolves it (see "Registry location" in the main README): `Root:`
-  is the directory that holds that `.blt`, the crew documents are created
+  is the directory that holds that `.blt`, the loop documents are created
   and read there, and the printed commands are
   `cd ROOT && BLT_DIR=REGISTRY blt ...`, where REGISTRY is the absolute path
   of that `.blt`, so they read the same registry after `cd ROOT` also when
   the value of `BLT_DIR` is relative. An
-  invalid `BLT_DIR` is refused with `blt`'s message; crew never falls back
+  invalid `BLT_DIR` is refused with `blt`'s message; blt-loop never falls back
   to the registry found from the current directory. The worktree, the
   branch, and the fingerprint still come from Git in the current directory.
 
@@ -224,7 +224,7 @@ checkout's working tree and reach `main` from there: after the branch is
 integrated (`git rebase main` in the worktree, then `git merge --ff-only`
 in the main checkout), commit the issue's `.blt` files on `main`. Keep
 `.blt` out of the branch's commits, so the merge never meets the main
-checkout's uncommitted registry changes. `blt-crew close ID` does these
+checkout's uncommitted registry changes. `blt-loop close ID` does these
 steps for an accepted issue (see [Role details](#role-details)).
 
 ## Install
@@ -234,22 +234,22 @@ them and says how to get a missing one; it installs nothing else. The skill
 uses POSIX shell scripts; on Windows run it from Git Bash or WSL.
 
 ```sh
-crew/install.sh              # Claude Code, Codex, Devin, and Antigravity (agy)
-crew/install.sh --claude     # only Claude Code
-crew/install.sh --codex      # only Codex and Devin
-crew/install.sh --agy        # only Google Antigravity
-crew/install.sh --uninstall  # remove (combine with --claude, --codex, or --agy)
+loop/install.sh              # Claude Code, Codex, Devin, and Antigravity (agy)
+loop/install.sh --claude     # only Claude Code
+loop/install.sh --codex      # only Codex and Devin
+loop/install.sh --agy        # only Google Antigravity
+loop/install.sh --uninstall  # remove (combine with --claude, --codex, or --agy)
 ```
 
-The skill is copied to `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/blt-crew`
-and `~/.agents/skills/blt-crew`, and to
-`~/.gemini/antigravity-cli/skills/blt-crew` and
-`~/.gemini/config/skills/blt-crew` for Google Antigravity. The
-`blt-crew` command is linked into `~/.local/bin` (`--bin=DIR` picks another
+The skill is copied to `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/blt-loop`
+and `~/.agents/skills/blt-loop`, and to
+`~/.gemini/antigravity-cli/skills/blt-loop` and
+`~/.gemini/config/skills/blt-loop` for Google Antigravity. The
+`blt-loop` command is linked into `~/.local/bin` (`--bin=DIR` picks another
 directory on PATH); rerun the installer after updating the checkout. It
 touches no settings or hooks. Devin reads the `~/.agents` copy, the same as
-Codex, and also lists the Claude Code copy as `/claude:blt-crew`. Antigravity
-can also load a project copy from `.agents/skills/blt-crew`.
+Codex, and also lists the Claude Code copy as `/claude:blt-loop`. Antigravity
+can also load a project copy from `.agents/skills/blt-loop`.
 
 An agent may pick the skill on its own when the person talks about a
 review or the next step of an issue. It then runs only `status` or `flow`
@@ -259,12 +259,12 @@ skill explicitly, as shown in [The loop](#the-loop).
 ## Layout
 
 - `SKILL.md`: entry point for every client.
-- `bin/crew`: finds the registry (the one `BLT_DIR` names, or the main
+- `bin/loop`: finds the registry (the one `BLT_DIR` names, or the main
   checkout's in a linked worktree), checks the issue's status, computes the round,
-  reads the crew mode and makes the issue's worktree in `worktree` mode,
+  reads the loop mode and makes the issue's worktree in `worktree` mode,
   creates the round's files from `templates/`, verifies the code
   fingerprint, and prints the instructions of exactly one role, the status
-  of the rounds, or the person's part of the loop (`blt-crew flow` prints
+  of the rounds, or the person's part of the loop (`blt-loop flow` prints
   [The loop](#the-loop)).
 - `roles/`: `common.md` for every role of an issue, `auditing.md` for
   auditors and the lead, and one file per role; `close` adds
@@ -277,8 +277,8 @@ skill explicitly, as shown in [The loop](#the-loop).
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
   `contract-audit.md`, `decision.md`, `summary.md`.
 
-`bin/crew` is what the `blt-crew` command runs, for example
-`blt-crew status ID` or `blt-crew fingerprint`. When `blt-crew` on PATH is
+`bin/loop` is what the `blt-loop` command runs, for example
+`blt-loop status ID` or `blt-loop fingerprint`. When `blt-loop` on PATH is
 not this script, its messages give the script's full path instead, so every
 printed command runs as shown.
 
@@ -290,18 +290,18 @@ finished once its `## Verdict` section starts with `changes needed`,
 progress, and any other text shows as an unrecognized verdict. Running the
 lead again reopens its report and decision and prints their verdicts. An
 extra auditor prints a `Continue:` line with its number;
-`/blt-crew audit ID --extra N` reopens report N.
+`/blt-loop audit ID --extra N` reopens report N.
 
 The designer, the architect and the contract auditor work on issues that
-the person already wants: `open` issues, or issues that another crew role
+the person already wants: `open` issues, or issues that another loop role
 claimed. On a proposal they refuse and name approval (`blt approve ID`); on
 an issue in review or closed they refuse too. On a deferred issue they
 refuse and name `blt defer ID --clear`; `Next:` then names only that. Each
 runs `blt claim ID --force --by designer`, `--by architect` or
 `--by contract-auditor` at its start, so open blockers do not stop it and
 the issue is not in `blt ready` while it works. The blockers stay: after
-the role, the issue is still blocked. When another crew role (`dev`,
-`designer`, `architect`, `contract-auditor`) holds the claim, crew takes it
+the role, the issue is still blocked. When another loop role (`dev`,
+`designer`, `architect`, `contract-auditor`) holds the claim, blt-loop takes it
 over with `blt unclaim` and `blt claim --force`: starting the role is the
 person's permission. A claim of anyone else is
 refused. At its end the role leaves its note and runs `blt unclaim ID`.
@@ -309,7 +309,7 @@ All three write no code.
 
 The designer settles what the user sees and writes `.blt/docs/KEY/design.md`.
 The architect writes the contract and `.blt/docs/KEY/architecture.md`. Both
-roles are optional. The contract auditor (`blt-crew audit ID` on an open
+roles are optional. The contract auditor (`blt-loop audit ID` on an open
 issue, or on an issue that the designer, the architect or the contract
 auditor claimed) reads the contract, design and architecture documents,
 named code, repository guidelines, and touched issues. When `design.md`
@@ -319,8 +319,8 @@ ends with `blt note ID --by contract-auditor "contract audit: <verdict>"`.
 Running it again replaces the report. It changes no code, description or
 other document. With `no findings` it runs `blt unclaim ID`. With
 `changes needed` it keeps the claim, so the issue stays out of `blt ready`,
-also for agents without crew; the way out is `blt-crew designer ID`,
-`blt-crew architect ID`, or a person who changes the contract by hand and
+also for agents without blt-loop; the way out is `blt-loop designer ID`,
+`blt-loop architect ID`, or a person who changes the contract by hand and
 runs `blt unclaim ID`. The architect and designer answer its findings in
 their documents and the description. The developer, auditors and lead see
 these documents under `Read:`. The developer also sees whether each role
@@ -334,15 +334,15 @@ For an issue that is open or claimed, `Next:` follows the last role note:
 | --- | --- |
 | `proposed` | a person approves it (`blt approve ID`) |
 | deferred, `open` or claimed by the designer, the architect or the contract auditor | a person clears the defer (`blt defer ID --clear`) |
-| `open`, no role note | `blt-crew dev ID`, optionally after `blt-crew designer ID`, `blt-crew architect ID` and `blt-crew audit ID` |
-| `open`, last role note by the designer | `blt-crew dev ID`, optionally after `blt-crew architect ID` and `blt-crew audit ID` |
-| `open`, last role note by the architect | `blt-crew dev ID`, optionally after `blt-crew audit ID` |
-| `open`, last role note by the contract auditor | `blt-crew dev ID` after `no findings`; else `blt-crew dev ID`, optionally after `blt-crew audit ID` |
-| claimed by the designer or the architect | `blt-crew designer ID` (the designer continues), or the same for the architect |
-| claimed by the contract auditor, verdict not set | `blt-crew audit ID` (the contract auditor continues) |
-| claimed by the contract auditor, `changes needed` | `blt-crew designer ID`, `blt-crew architect ID`, or change the contract by hand and run `blt unclaim ID` |
-| last `designer first:` or `architect first:` note without a later ready note | `blt-crew designer ID` (the designer goes first), or the same for the architect |
-| claimed by `dev`, or `review` | as before: `blt-crew dev ID`, or the lead and closer steps |
+| `open`, no role note | `blt-loop dev ID`, optionally after `blt-loop designer ID`, `blt-loop architect ID` and `blt-loop audit ID` |
+| `open`, last role note by the designer | `blt-loop dev ID`, optionally after `blt-loop architect ID` and `blt-loop audit ID` |
+| `open`, last role note by the architect | `blt-loop dev ID`, optionally after `blt-loop audit ID` |
+| `open`, last role note by the contract auditor | `blt-loop dev ID` after `no findings`; else `blt-loop dev ID`, optionally after `blt-loop audit ID` |
+| claimed by the designer or the architect | `blt-loop designer ID` (the designer continues), or the same for the architect |
+| claimed by the contract auditor, verdict not set | `blt-loop audit ID` (the contract auditor continues) |
+| claimed by the contract auditor, `changes needed` | `blt-loop designer ID`, `blt-loop architect ID`, or change the contract by hand and run `blt unclaim ID` |
+| last `designer first:` or `architect first:` note without a later ready note | `blt-loop designer ID` (the designer goes first), or the same for the architect |
+| claimed by `dev`, or `review` | as before: `blt-loop dev ID`, or the lead and closer steps |
 
 When a person changes the contract during a developer or lead session, the
 role shows the exact replacement text for every changed point. The role
@@ -356,9 +356,9 @@ audit against the description as it is then.
 If the person chooses the architect or designer first during a developer
 or lead session, the role leaves
 `blt note ID --by ROLE "designer first: <one line>"` or
-`"architect first: <one line>"`, and runs `blt-crew status ID`. The lead
+`"architect first: <one line>"`, and runs `blt-loop status ID`. The lead
 still runs `blt rework ID`. The issue keeps its claim, and the named role
-takes the claim at its start. `blt-crew dev ID` refuses while a contract
+takes the claim at its start. `blt-loop dev ID` refuses while a contract
 role holds the claim, and while the last `designer first:` or
 `architect first:` note has no later `design ready:` note of the designer
 or `contract ready:` note of the architect. The order is the order of the
@@ -378,11 +378,11 @@ for its point, and the report lists the points with and without mutants
 and why. Roles run tests and gates with quiet output and read the code
 from its diff.
 
-`blt-crew close ID` starts the closer. crew refuses it unless the issue
+`blt-loop close ID` starts the closer. blt-loop refuses it unless the issue
 is in review, the last round's decision is accepted, the handoff records
 the code's worktree and branch, the code fingerprint is the one in the
 last handoff, and the recorded checkout is still on the recorded branch;
-for a linked worktree, the main checkout must be on a branch. crew also
+for a linked worktree, the main checkout must be on a branch. blt-loop also
 refuses, before any step, when the registry's directory is not in the
 main checkout's repository or not in git: the message gives the registry's
 path, says whether BLT_DIR names it, and says that the issue must be
@@ -408,41 +408,41 @@ main checkout the code commit takes only the files of the accepted change
 or any other error the closer stops, does nothing more, and tells the
 person. It never pushes unless the person says so.
 
-When the closer stopped, `blt-crew close ID` again prints only the steps
+When the closer stopped, `blt-loop close ID` again prints only the steps
 from the first one that is not done; it finds them from git and Billet
 (uncommitted code, a branch not yet on the main checkout's branch, a
 branch not yet merged, a worktree or branch not yet removed, an issue not
 yet closed, registry files not yet committed). For an issue that is
-already closed, crew first looks for proof that its accepted code is on
+already closed, blt-loop first looks for proof that its accepted code is on
 the main branch (merged, or committed in the main checkout). With that
-proof, `blt close` counts as done and is not printed, and crew prints the
+proof, `blt close` counts as done and is not printed, and blt-loop prints the
 other steps that are not done. Without it, for example when the worktree
-still has code that is not committed or the branch is not merged, crew
+still has code that is not committed or the branch is not merged, blt-loop
 refuses before any step: the issue was closed by hand before
 integration, and a person reopens it (`blt reopen ID`) or integrates the
 code by hand. The closer never integrates the code of a closed issue. On its
-first run crew writes a `Change:` line under `Fingerprint:` in the
+first run blt-loop writes a `Change:` line under `Fingerprint:` in the
 handoff: a hash of the accepted change relative to the base of the
-audited code. crew reads and replaces only the `Change:` and `File:`
+audited code. blt-loop reads and replaces only the `Change:` and `File:`
 lines after the last `Fingerprint:` line; such lines in the body of the
 handoff are the developer's text. After the closer committed, rebased, or merged the code,
-crew accepts the branch only if its commits on top of a commit of the
+blt-loop accepts the branch only if its commits on top of a commit of the
 main checkout's branch give this same change, and the worktree has no
 other changes; it refuses any other change. After the worktree and the
-branch are removed, crew counts the merge as done only when it can prove
+branch are removed, blt-loop counts the merge as done only when it can prove
 that the accepted code is on the main branch. Without that proof it
 refuses before any step and says that the accepted code of the round is
 not seen on the main branch.
 
 For code in the main checkout, the base of the audited code is the HEAD
 recorded in the handoff, so the `Change:` line holds only the code that
-was not committed at the handoff. Under it, crew writes one `File:` line
+was not committed at the handoff. Under it, blt-loop writes one `File:` line
 for each file of that change. The closer's code commit takes only these
 files (`git commit -- FILES`). Changes in other files, committed,
 staged, or not, belong to other sessions: they stay out of the commit
-and do not stop the closer. crew
+and do not stop the closer. blt-loop
 counts the code as accepted only when the recorded HEAD is an ancestor of
-the main branch; when it is not, the main branch was rewritten, and crew
+the main branch; when it is not, the main branch was rewritten, and blt-loop
 refuses before any step (for a closed issue, with the refusal above). An
 empty change needs no commit: the recorded HEAD on the main branch is the
 proof. Otherwise the code commit counts as done when a commit of the main
@@ -452,37 +452,37 @@ that proof. Before the code commit, the code counts as accepted when no
 commit after the recorded HEAD changed the files of the accepted change,
 and their uncommitted changes give the accepted change. When files of
 the accepted change were changed after the handoff, committed or not,
-crew refuses before any step and names them. It says the code "changed
+blt-loop refuses before any step and names them. It says the code "changed
 after the closer committed it" only when the closer's commit is on the
 main branch and those files changed after it.
 
-A step counts as done only when crew can prove it: the
+A step counts as done only when blt-loop can prove it: the
 worktree counts as removed only when `git worktree list` in the main
 checkout no longer lists it, not when only its directory is missing.
 
 Archive is its own optional local step after close; it never reads
-`origin` or any other remote, and `blt-crew close ID...` is the only crew
-role that makes commits. Flow: `blt-crew archive ID...` -> optional
-`blt-crew audit ID...` -> `blt-crew close ID...` (or a manual git commit).
+`origin` or any other remote, and `blt-loop close ID...` is the only loop
+role that makes commits. Flow: `blt-loop archive ID...` -> optional
+`blt-loop audit ID...` -> `blt-loop close ID...` (or a manual git commit).
 
-`blt-crew archive ID...` starts the archivist for the named closed issues.
+`blt-loop archive ID...` starts the archivist for the named closed issues.
 `archive` with no ID is refused with its usage: to archive many issues,
-the person names them. Before printing the role, crew refuses issues that
+the person names them. Before printing the role, blt-loop refuses issues that
 are not closed, skips issues with a committed `summary.md`, and checks that the
 full documents of each issue are in `HEAD` so the `git show` lines in
 `summary.md` work. When `.blt/docs/KEY/` already holds an uncommitted
-`summary.md` and `HEAD` holds the full documents, `blt-crew archive ID...`
+`summary.md` and `HEAD` holds the full documents, `blt-loop archive ID...`
 runs again: the archivist reads the full documents from `HEAD`, rewrites
-`summary.md`, and runs `blt-crew archive --finish ID...` again.
-`blt-crew archive --finish ID...` checks each `summary.md` (a regular file
+`summary.md`, and runs `blt-loop archive --finish ID...` again.
+`blt-loop archive --finish ID...` checks each `summary.md` (a regular file
 starting with `# Archive: ID`, exact template headings in order, and a
 working `git show` line for every old document in `HEAD`; warns above 3072
 bytes), removes the other files of `.blt/docs/KEY/` from the working tree,
 adds `blt note ID --by archivist "archive: summary written"`, and makes no
-commit. On a refusal nothing changes, and crew names the issues left, the
+commit. On a refusal nothing changes, and blt-loop names the issues left, the
 issues already archived, and the retry command.
 
-`blt-crew audit ID...` starts the archive auditor when every named issue
+`blt-loop audit ID...` starts the archive auditor when every named issue
 is closed and has an uncommitted `summary.md`. `audit` with no ID is
 refused with its usage. Mixed states are refused; proposals and reviews
 still take one ID. The archive auditor checks each summary against
@@ -492,13 +492,13 @@ writes no file, adds `blt note ID --by archive-auditor "archive audit: <verdict>
 the reply. The last note counts. The audit is advice only and changes no
 status.
 
-`blt-crew close ID...` on closed issues with an uncommitted `summary.md`
+`blt-loop close ID...` on closed issues with an uncommitted `summary.md`
 checks each `summary.md` again and makes one `Archive issue documents`
 commit with only the documents directories and issue files of those
 issues. When the last archive audit note says `changes needed`, `close`
 prints a warning and still commits. A person can also commit the archive
-by hand; crew reads the state from Git. When `BLT_DIR` names the registry,
-`Finish:` and `Next:` commands carry it. `blt-crew status ID` shows
+by hand; blt-loop reads the state from Git. When `BLT_DIR` names the registry,
+`Finish:` and `Next:` commands carry it. `blt-loop status ID` shows
 `Archived: summary written, not committed` before the commit and
 `Archived: yes` with `Next: none` after it; roles on a reopened issue list
 `summary.md` under `Read:`.
@@ -506,7 +506,7 @@ by hand; crew reads the state from Git. When `BLT_DIR` names the registry,
 Roles carry no names. The developer claims with `--by dev`, and any
 session continues a claimed issue, so work resumes after rework wherever
 the person starts it. A round has one lead, `audit ID` without a flag;
-extra auditors are numbered from 2 in the order they start. Crew sees an
+extra auditors are numbered from 2 in the order they start. blt-loop sees an
 auditor only after it starts, so `status` and the lead cannot show auditors
 that have not started. Invoking the lead for an issue is the person's
 permission for that one `blt rework`.

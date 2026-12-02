@@ -24,5 +24,5 @@ For each issue:
    Run no other registry command.
 
 Give any findings (`AA1`, `AA2`, ...) to the person in the reply: issue,
-heading, problem, and fix. Then run `{{CREW}} status ID` for each issue and
+heading, problem, and fix. Then run `{{LOOP}} status ID` for each issue and
 end with its `Next:` line as printed.

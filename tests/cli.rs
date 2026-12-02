@@ -2953,6 +2953,10 @@ fn set_priority_null(d: &Path, id: &str) {
 }
 
 fn mcp_run_bytes(dir: &Path, input: &[u8]) -> String {
+    mcp_run_output(dir, input).0
+}
+
+fn mcp_run_output(dir: &Path, input: &[u8]) -> (String, String) {
     let mut child = blt_command()
         .arg("mcp")
         .current_dir(dir)
@@ -2986,7 +2990,7 @@ fn mcp_run_bytes(dir: &Path, input: &[u8]) -> String {
     let stderr = String::from_utf8(collect(&stderr)).unwrap();
     let status = child.wait().unwrap();
     assert!(status.success(), "blt mcp exited {status}: {stderr}");
-    String::from_utf8(stdout).unwrap()
+    (String::from_utf8(stdout).unwrap(), stderr)
 }
 
 fn mcp_run(dir: &Path, messages: &[Value]) -> Vec<Value> {
@@ -3048,6 +3052,71 @@ fn mcp_initialize_protocol() {
     )
     .unwrap();
     assert!(start["workflow"].as_str().unwrap().contains("from-mcp"));
+}
+
+fn mcp_instructions(dir: &Path) -> (String, String) {
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}});
+    let mut input = serde_json::to_vec(&request).unwrap();
+    input.push(b'\n');
+    let (stdout, stderr) = mcp_run_output(dir, &input);
+    let response: Value = serde_json::from_str(stdout.trim_end()).unwrap();
+    let instructions = response["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    (instructions, stderr)
+}
+
+#[test]
+fn mcp_initialize_gives_project_memory() {
+    let paragraph = "Use these MCP tools instead of `blt` in a shell. Each tool does the same as the `blt` command with its name. A person's refusal is final. Do not retry it in a shell.";
+    let d = dir("mcp-init-memory");
+    ok(&d, &["init", "--no-hooks"]);
+    ok(&d, &["remember", "build", "run cargo test"]);
+    let start = ok(&d, &["start"]);
+    assert!(start.contains("Project facts are below."));
+    assert!(start.contains("run cargo test"));
+    let (instructions, stderr) = mcp_instructions(&d);
+    assert_eq!(
+        instructions,
+        format!("{}\n\n{paragraph}", start.trim_end_matches('\n'))
+    );
+    assert_eq!(stderr, "");
+
+    let memory = d.join(".blt/memory.md");
+    fs::write(&memory, "not memory\n").unwrap();
+    let malformed = run(&d, &["start"]);
+    let (instructions, stderr) = mcp_instructions(&d);
+    assert_eq!(
+        instructions,
+        format!(
+            "{}\n\n{paragraph}",
+            String::from_utf8(malformed.stdout)
+                .unwrap()
+                .trim_end_matches('\n')
+        )
+    );
+    assert!(!instructions.contains("not memory"));
+    assert_eq!(stderr, String::from_utf8(malformed.stderr).unwrap());
+    assert!(stderr.starts_with("blt: warning: project memory cannot be read"));
+
+    fs::remove_file(&memory).unwrap();
+    fs::create_dir(&memory).unwrap();
+    let unreadable = run(&d, &["start"]);
+    assert!(unreadable.status.success());
+    let (instructions, stderr) = mcp_instructions(&d);
+    assert_eq!(
+        instructions,
+        format!(
+            "{}\n\n{paragraph}",
+            String::from_utf8(unreadable.stdout)
+                .unwrap()
+                .trim_end_matches('\n')
+        )
+    );
+    assert!(!instructions.contains("run cargo test"));
+    assert_eq!(stderr, String::from_utf8(unreadable.stderr).unwrap());
+    assert!(stderr.starts_with("blt: warning: project memory cannot be read"));
 }
 
 #[test]

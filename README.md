@@ -245,7 +245,11 @@ the MCP tool schemas.
 The server searches for `.blt/` upward from its working directory for every
 tool call, so the client must start it in the project, or set `BLT_DIR` (see
 [Registry location](#registry-location)) in the server's environment. `blt init`
-does not register the server with a client.
+does not register the server with a client. The server's `initialize` answer
+gives the agent the full `blt start` text as its instructions: the workflow,
+the project memory, and, with `BLT_DIR` or in a linked worktree, the
+`Registry:` line, before the MCP paragraph. If memory cannot be read, the
+warning goes to the server's stderr.
 
 Claude Code, using the project scope, can register it with:
 

@@ -30,10 +30,10 @@ contract and acceptance checks for v1.
   the `.blt` path to use instead. A `..` component is resolved as the
   operating system resolves it, so after a symbolic link it refers to the
   parent of the link's target. With `BLT_DIR`, text `show`, text `check`,
-  text `start`, and `start --hook-json` print the line
-  `Registry: PATH (from BLT_DIR)`; JSON `show` and JSON `start` carry the
-  absolute registry path in `registry`; JSON `check` carries it in
-  `registry` with or without `BLT_DIR`; text `show` reports document paths in
+  text `start`, `start --hook-json`, and the MCP `initialize` instructions
+  print the line `Registry: PATH (from BLT_DIR)`; JSON `show` and JSON
+  `start` carry the absolute registry path in `registry`; JSON `check`
+  carries it in `registry` with or without `BLT_DIR`; text `show` reports document paths in
   that registry. `blt init` ignores `BLT_DIR`, initializes the current directory
   only, and warns `BLT_DIR=VALUE is ignored`. An unset or empty `BLT_DIR`
   changes nothing.
@@ -48,7 +48,7 @@ contract and acceptance checks for v1.
   command except `init`, in the CLI and over MCP, uses the main checkout's
   registry at the same path relative to the repository root. The branch's
   `.blt` is never read or written. Text `show`, text `check`, text `start`,
-  and `start --hook-json` print the line
+  `start --hook-json`, and the MCP `initialize` instructions print the line
   `Registry: PATH (the main checkout's; this is a linked worktree)`; JSON
   `show` and JSON `start` carry the absolute registry path in `registry`
   when redirection occurs, and JSON `check` always does. Text `show` reports
@@ -485,13 +485,17 @@ contract and acceptance checks for v1.
 - The server implements MCP revision `2025-06-18` and answers
   `initialize` with that `protocolVersion` whatever the client requested,
   leaving the decision to the client as the protocol prescribes.
-  `initialize` returns as `instructions` the `blt start` workflow text
-  followed by one MCP-only paragraph: use these tools instead of running
-  `blt` in the shell, each tool mirrors the command of the same name, and a
+  `initialize` returns as `instructions` the full `blt start` text for the
+  server's working directory (the workflow, then the project memory, then the
+  `Registry:` line when `blt start` prints it, with `BLT_DIR` or in a linked
+  worktree) followed by one MCP-only paragraph: use these tools instead of
+  running `blt` in the shell, each tool mirrors the command of the same name, and a
   person's refusal of a tool call is final and is not retried through the
   shell. Only agents connected to the server see that paragraph; the
   `AGENTS.md` line and `blt start` do not mention MCP. `initialize` also
-  returns `serverInfo` with name `blt` and the package version. The server
+  returns `serverInfo` with name `blt` and the package version. If memory
+  cannot be read, the instructions have the workflow without memory and the
+  server writes the `blt start` warning on stderr. The server
   answers `ping`, accepts and ignores notifications it does not use, rejects
   unknown methods with `-32601`, and writes nothing but JSON-RPC messages
   to stdout. `init` does not register the server with any client; the
@@ -729,7 +733,8 @@ contract and acceptance checks for v1.
 - Remove write access from a freshly cloned registry without `.lock`: all
   read commands succeed.
 - `blt mcp` started in a subdirectory of a project completes `initialize`
-  with `instructions` equal to the `blt start` text plus the MCP paragraph;
+  with `instructions` equal to the `blt start` text plus the MCP paragraph,
+  also with a non-empty `memory.md` and with an unreadable one;
   the `AGENTS.md` line and `blt start` contain no mention of MCP. `tools/list` names exactly
   the commands of the dispatcher (minus `mcp`, plus `dep_add`/`dep_rm`),
   read tools carry `readOnlyHint`, and the decision tools' descriptions

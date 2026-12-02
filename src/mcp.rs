@@ -71,7 +71,7 @@ fn handle_message(message: &Value, cwd: &Path) -> Option<Value> {
     let id = id?;
     let params = object.get("params").cloned().unwrap_or(Value::Null);
     match method {
-        "initialize" => Some(initialize_response(id)),
+        "initialize" => Some(initialize_response(id, cwd)),
         "ping" => Some(success_response(id, json!({}))),
         "tools/list" => Some(success_response(id, json!({"tools": tool_list()}))),
         "tools/call" => Some(tool_call_response(id, &params, cwd)),
@@ -79,10 +79,19 @@ fn handle_message(message: &Value, cwd: &Path) -> Option<Value> {
     }
 }
 
-fn initialize_response(id: Value) -> Value {
+fn initialize_response(id: Value, cwd: &Path) -> Value {
+    let start = match commands::run(&["start".to_string()], cwd) {
+        Ok(output) => {
+            for warning in &output.warnings {
+                eprintln!("blt: warning: {warning}");
+            }
+            output.stdout
+        }
+        Err(_) => instructions::WORKFLOW.to_string(),
+    };
     let instructions = format!(
         "{}\n\n{}",
-        instructions::WORKFLOW.trim_end_matches('\n'),
+        start.trim_end_matches('\n'),
         instructions::MCP_INSTRUCTIONS
     );
     success_response(

@@ -506,6 +506,15 @@ const ARGS_REMEMBER: &[ArgSpec] = &[
         mcp: true,
     },
 ];
+const ARGS_FORGET: &[ArgSpec] = &[ArgSpec {
+    name: "topic",
+    kind: ArgType::Text(TextKind::Topic),
+    required: true,
+    positional: true,
+    cli: None,
+    alias: None,
+    mcp: true,
+}];
 const ARGS_COMPLETION: &[ArgSpec] = &[ArgSpec {
     name: "shell",
     kind: ArgType::Enum(completion::SHELLS),
@@ -1169,6 +1178,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         mcp: true,
     },
     CommandSpec {
+        name: "forget",
+        group: HelpGroup::Memory,
+        syntax: "forget TOPIC",
+        description: "remove a project fact",
+        args: ARGS_FORGET,
+        handler: handle_forget,
+        decision: false,
+        mcp: true,
+    },
+    CommandSpec {
         name: "recall",
         group: HelpGroup::Memory,
         syntax: "recall [TOPIC]",
@@ -1371,6 +1390,7 @@ fn command_examples(name: &str) -> &'static [&'static str] {
             "blt remember deploy \"Use staging\"",
             "blt remember owner \"Team A\"",
         ],
+        "forget" => &["blt forget deploy", "blt forget owner"],
         "recall" => &["blt recall", "blt recall deploy"],
         "init" => &["blt init", "blt init --no-hooks"],
         "start" => &["blt start", "blt start --hook-json"],
@@ -1696,6 +1716,10 @@ fn handle_defer(args: &[String], cwd: &Path, _: bool, _: bool) -> R<CommandOutpu
 
 fn handle_remember(args: &[String], cwd: &Path, _: bool, _: bool) -> R<CommandOutput> {
     cmd_remember(args, cwd).map(CommandOutput::plain)
+}
+
+fn handle_forget(args: &[String], cwd: &Path, _: bool, _: bool) -> R<CommandOutput> {
+    cmd_forget(args, cwd).map(CommandOutput::plain)
 }
 
 fn handle_recall(args: &[String], cwd: &Path, json: bool, _: bool) -> R<CommandOutput> {
@@ -3038,6 +3062,22 @@ fn cmd_remember(args: &[String], cwd: &Path) -> R<String> {
     let text = memory::render(&mem);
     store::atomic_write(&billet.join("memory.md"), text.as_bytes()).map_err(fail)?;
     Ok(format!("remembered {topic}\n"))
+}
+
+fn cmd_forget(args: &[String], cwd: &Path) -> R<String> {
+    let p = parse_command_tail(args, "forget")?;
+    pos_n(&p, 1, "forget TOPIC")?;
+    let topic = &p.pos[0];
+    let lock = registry(cwd)?;
+    let billet = &lock.billet;
+    let mut mem = load_memory(billet)?;
+    let Some(index) = mem.entries.iter().position(|(t, _)| t == topic) else {
+        return Err(fail(format!("unknown topic {topic}")));
+    };
+    mem.entries.remove(index);
+    let text = memory::render(&mem);
+    store::atomic_write(&billet.join("memory.md"), text.as_bytes()).map_err(fail)?;
+    Ok(format!("forgot {topic}\n"))
 }
 
 fn cmd_recall(args: &[String], cwd: &Path, json: bool) -> R<String> {

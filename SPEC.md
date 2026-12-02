@@ -332,8 +332,9 @@ contract and acceptance checks for v1.
   regardless of whether it is in `open/` or `closed/`. Keep results,
   decisions, and references to evidence, not session transcripts or logs.
 - `.blt/memory.md` is a human-readable store of current facts, not a cache
-  or append-only log. `remember TOPIC TEXT` updates one named fact, `recall
-  TOPIC` reads one fact, and `recall` with no topic lists only the names.
+  or append-only log. `remember TOPIC TEXT` updates one named fact, `forget
+  TOPIC` removes one fact (an unknown topic is an error and changes nothing),
+  `recall TOPIC` reads one fact, and `recall` with no topic lists only the names.
   No automatic key generation or `--key` is needed. `start` includes the full
   memory after the workflow. If memory cannot be read, `start` keeps working
   and warns that `blt check` shows why. `check` warns when `memory.md` is

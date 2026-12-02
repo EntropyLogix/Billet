@@ -1630,6 +1630,59 @@ fn memory_roundtrip() {
 }
 
 #[test]
+fn forget_removes_one_topic_and_keeps_the_rest() {
+    let d = dir("forget");
+    ok(&d, &["init"]);
+    ok(&d, &["remember", "alpha", "first"]);
+    ok(&d, &["remember", "beta", "line1\nline2"]);
+    ok(&d, &["remember", "gamma", "third"]);
+    assert_eq!(ok(&d, &["forget", "beta"]), "forgot beta\n");
+    assert_eq!(ok(&d, &["recall"]), "alpha\ngamma\n");
+    assert_eq!(ok(&d, &["recall", "alpha"]), "first\n");
+    assert_eq!(ok(&d, &["recall", "gamma"]), "third\n");
+    bad(&d, &["recall", "beta"]);
+    assert_eq!(
+        fs::read_to_string(d.join(".blt/memory.md")).unwrap(),
+        "# Project Memory\n\n## alpha\n> first\n\n## gamma\n> third\n"
+    );
+    ok(&d, &["forget", "alpha"]);
+    ok(&d, &["forget", "gamma"]);
+    assert_eq!(
+        fs::read_to_string(d.join(".blt/memory.md")).unwrap(),
+        "# Project Memory\n"
+    );
+}
+
+#[test]
+fn forget_keeps_the_order_of_the_topics_after_the_removed_one() {
+    let d = dir("forget-order");
+    ok(&d, &["init"]);
+    for (topic, text) in [("a", "1"), ("b", "2"), ("c", "3"), ("d", "4")] {
+        ok(&d, &["remember", topic, text]);
+    }
+    ok(&d, &["forget", "a"]);
+    assert_eq!(ok(&d, &["recall"]), "b\nc\nd\n");
+    assert_eq!(
+        fs::read_to_string(d.join(".blt/memory.md")).unwrap(),
+        "# Project Memory\n\n## b\n> 2\n\n## c\n> 3\n\n## d\n> 4\n"
+    );
+}
+
+#[test]
+fn forget_of_an_unknown_topic_fails_and_changes_nothing() {
+    let d = dir("forget-unknown");
+    ok(&d, &["init"]);
+    ok(&d, &["remember", "alpha", "first"]);
+    let before = fs::read(d.join(".blt/memory.md")).unwrap();
+    let error = bad(&d, &["forget", "nope"]);
+    assert!(error.contains("unknown topic nope"), "{error}");
+    bad(&d, &["forget"]);
+    bad(&d, &["forget", "alpha", "beta"]);
+    bad(&d, &["forget", "bad topic!"]);
+    assert_eq!(fs::read(d.join(".blt/memory.md")).unwrap(), before);
+}
+
+#[test]
 fn start_reads_memory_and_check_warns_when_it_is_large() {
     let d = dir("start-memory");
     ok(&d, &["init", "--no-hooks"]);
@@ -3550,6 +3603,11 @@ fn mcp_cli_parity_all_tools() {
             vec!["remember", "--", "parity", "-v"],
         ),
         (
+            "forget",
+            json!({"topic":"parity"}),
+            vec!["forget", "parity"],
+        ),
+        (
             "recall",
             json!({"topic":"parity"}),
             vec!["--json", "recall", "parity"],
@@ -3800,6 +3858,7 @@ fn text_case_argv(s: &Seeded, command: &str, name: &str, value: &str) -> Option<
         ("defer", "until") => vec!["defer", &s.open, "--until", value],
         ("remember", "topic") => vec!["remember", "--", value, "v"],
         ("remember", "text") => vec!["remember", "--", "topic", value],
+        ("forget", "topic") => vec!["forget", "--", value],
         ("recall", "topic") => vec!["recall", "--", value],
         _ => return None,
     };
@@ -3936,6 +3995,14 @@ fn text_read_back(d: &Path, field: &TextField, s: &Seeded, stdout: &str) -> Opti
             assert_eq!(plain, format!("{value}\n"), "plain recall prints the value");
             Some(value)
         }
+        ("forget", "topic") => {
+            let listed = ok(d, &["recall"]);
+            assert!(
+                !listed.lines().any(|name| name == "a.b_c-1"),
+                "forget must remove the topic: {listed}"
+            );
+            None
+        }
         _ => None,
     }
 }
@@ -3946,6 +4013,9 @@ fn check_text_field(s: &Seeded, index: usize, field: &TextField) -> Option<Strin
             return Some(format!("{}.{}", field.command, field.name));
         };
         let d = s.fresh(index * 100 + case);
+        if field.command == "forget" && accepted {
+            ok(&d, &["remember", "--", &value, "kept"]);
+        }
         let before = tree_bytes(&d.join(".blt"));
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let o = run(&d, &args);
@@ -4046,6 +4116,7 @@ fn every_text_argument_by_kind() {
         ("list", "markdown", TextKind::Label),
         ("remember", "topic", TextKind::Topic),
         ("remember", "text", TextKind::Free),
+        ("forget", "topic", TextKind::Topic),
         ("recall", "topic", TextKind::Free),
     ];
     let fields: Vec<TextField> = text_fields();

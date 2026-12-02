@@ -2232,8 +2232,15 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         let (docs, doc_warnings) = issue_docs(billet, &i.id)?;
         let docs_dir = format!(".blt/docs/{}/", i.id);
         let readiness = readiness_for(&snap, i, Some(&l.path));
+        let mut waiting: Vec<&Issue> = snap
+            .issues()
+            .filter(|other| other.depends_on.contains(&i.id))
+            .collect();
+        waiting.sort_by(|a, b| (a.number, &a.id).cmp(&(b.number, &b.id)));
+        let waiting: Vec<String> = waiting.iter().map(|other| other.id.clone()).collect();
         if json {
             let deps = named(&i.depends_on);
+            let blocks = named(&waiting);
             let readiness_value = readiness_json(&names, &readiness);
             let registry = redirection(cwd, billet).map_or_else(String::new, |_| {
                 format!(",\"registry\":{}", issue::esc(&store::path_text(billet)))
@@ -2243,7 +2250,7 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                     "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\
                  \"depends_on\":{},\"assignee\":{},\"defer_until\":{},\"created_at\":{},\
                  \"updated_at\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
-                 \"closing_summary\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]{registry}}}\n",
+                 \"closing_summary\":{},\"blocks\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]{registry}}}\n",
                     issue::esc(&names.name(&i.id)),
                     issue::esc(&i.id),
                     issue::esc(&i.title),
@@ -2260,6 +2267,7 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                     issue::esc(&i.history),
                     issue::esc(&i.notes),
                     jopt(&i.closing_summary),
+                    blocks,
                     readiness_value,
                     issue::esc(&docs_dir),
                     docs.iter()
@@ -2272,7 +2280,19 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
             })
         } else {
             let mut output = named_text(&names, i, &l.text);
-            output.push_str("\n\nReady: ");
+            output.push_str("\n\n");
+            if !waiting.is_empty() {
+                output.push_str("Blocks: ");
+                output.push_str(
+                    &waiting
+                        .iter()
+                        .map(|key| names.name(key))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+                output.push('\n');
+            }
+            output.push_str("Ready: ");
             if readiness.ready() {
                 output.push_str("yes\n");
             } else {

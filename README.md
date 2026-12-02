@@ -443,7 +443,9 @@ Work that must happen before an issue is a separate issue and a blocker,
 added with `blt dep add ID BLOCKER`: ID waits for BLOCKER. An issue is absent
 from `ready` while any of its blockers is active. A closed blocker stays in
 `depends_on` and stops blocking until it is reopened. `blt show ID` reports the
-same decision on its `Ready:` line.
+same decision on its `Ready:` line. It also prints a `Blocks:` line with the
+issues that wait for ID, in any status; JSON `show` returns them in `blocks`.
+The line is computed when the command runs and is not stored in a file.
 
 Billet has no subtasks. Large work stays in one issue, and its steps go in
 the issue's documents. A blocker is only for work that already exists or is

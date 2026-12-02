@@ -15093,7 +15093,7 @@ fn numbers_follow_the_configured_prefix() {
          \"priority\":2,\"depends_on\":[],\"assignee\":null,\"defer_until\":null,\
          \"created_at\":\"<time>Z\",\"updated_at\":\"<time>Z\",\"closed_at\":null,\
          \"release\":null,\"body\":\"\",\"history\":\"- <time> UTC approved\",\
-         \"notes\":\"\",\"closing_summary\":null,\"readiness\":{\"ready\":true,\
+         \"notes\":\"\",\"closing_summary\":null,\"blocks\":[],\"readiness\":{\"ready\":true,\
          \"deferred_until\":null,\"unresolved\":[],\"blockers\":[]},\
          \"docs_dir\":\".blt/docs/<key>/\",\"docs\":[]}\n"
     );
@@ -15732,4 +15732,58 @@ fn readme_documents_shell_completion() {
             "README shell completion lacks {fragment:?}"
         );
     }
+}
+
+#[test]
+fn show_lists_the_issues_an_issue_blocks() {
+    let guard = dir("b60-blocks");
+    let d = guard.0.as_path();
+    ok(d, &["init", "--no-hooks"]);
+    let a = add(d, "a");
+    let mut waiting: Vec<(String, String)> = ["b", "c", "d"]
+        .map(|t| {
+            let handle = add(d, t);
+            (key_of(d, &handle), handle)
+        })
+        .to_vec();
+    let z = add(d, "z");
+    waiting.sort();
+    for (_, handle) in &waiting {
+        ok(d, &["dep", "add", handle, &a]);
+    }
+    ok(d, &["dep", "add", &z, &waiting[1].1]);
+    ok(d, &["close", &z, "--reason", "r", "--summary", "s"]);
+    for ((_, handle), number) in waiting.iter().zip(["100", "10", "9"]) {
+        ok(d, &["update", handle, "--number", number]);
+    }
+    let by_number = ["B9", "B10", "B100"];
+    let c = "B10";
+
+    let text = ok(d, &["show", &a]);
+    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("Blocks:")).collect();
+    assert_eq!(lines, [format!("Blocks: {}", by_number.join(", "))]);
+    let at = |name: &str| text.find(name).unwrap();
+    assert!(at("Blocks:") < at("Ready:") && at("Ready:") < at("Documents:"));
+    assert_eq!(show_value(d, &a)["blocks"], json!(by_number));
+
+    ok(d, &["close", c, "--reason", "r", "--summary", "s"]);
+    assert_eq!(show_value(d, &a)["blocks"], json!(by_number));
+    assert_eq!(show_value(d, c)["blocks"], json!([z]));
+
+    assert!(!ok(d, &["show", &z]).contains("Blocks:"));
+    assert_eq!(show_value(d, &z)["blocks"], json!([]));
+
+    let before = tree_bytes(&d.join(".blt"));
+    ok(d, &["show", &a]);
+    assert_eq!(tree_bytes(&d.join(".blt")), before);
+    assert!(
+        !fs::read_to_string(d.join(format!(".blt/open/{}.md", key_of(d, &a))))
+            .unwrap()
+            .contains("blocks")
+    );
+
+    let mut session = McpSession::start(d);
+    let shown = session.request(mcp_call(1, "show", json!({"id": a})));
+    let shown: Value = serde_json::from_str(mcp_text(&shown)).unwrap();
+    assert_eq!(shown["blocks"], json!(by_number));
 }

@@ -215,6 +215,11 @@ contract and acceptance checks for v1.
   `claim`, and `show` derive this from one rule, and `claim` refuses with
   the same reasons. JSON `show` adds `readiness`: `{ready, deferred_until,
   unresolved, blockers}` with `null` or `[]` where a reason is absent.
+- `show ID` gives a `Blocks:` line just before the `Ready:` line, with the
+  handles of every usable issue, in any status, whose `depends_on` has ID,
+  sorted by number and joined by `, `. It is computed when the command runs
+  and is never stored in a file. With no such issue, the line is absent.
+  JSON `show` has the same handles in `blocks`, `[]` when there are none.
 - `list` never fails as a whole because of one bad issue file
   (unreadable, conflicted, duplicated, or in the wrong directory). It
   lists every readable issue, prints one warning per skipped file to stderr
@@ -533,9 +538,9 @@ contract and acceptance checks for v1.
   same `{ready,deferred_until,unresolved,blockers}` shape as `show`. `show`
   returns the issue's metadata (excluding internal `claim_id`) and `body`,
   `history`, `notes`, and `closing_summary` as separate Markdown values
-  (`closing_summary` is `null` when absent), plus `readiness` (see Issue
-  Workflow) and `docs_dir` and `docs` (see Issue Documents). `start`
-  returns `{workflow}`; `recall` returns an array of topic names or
+  (`closing_summary` is `null` when absent), plus `blocks` and `readiness`
+  (see Issue Workflow) and `docs_dir` and `docs` (see Issue Documents).
+  `start` returns `{workflow}`; `recall` returns an array of topic names or
   `{topic,value}` for one topic. Successful output goes to stdout; errors
   go to stderr with a nonzero exit code and no partial JSON.
 - **Read-only access.** Read commands (`start`, `ready`, `show`, `list`,

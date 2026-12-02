@@ -2644,7 +2644,7 @@ fn init_keeps_antigravity_on_agents_without_a_hook() {
     for fragment in [
         "Since `AGENTS.md` already tells `agy` to run `blt start`",
         "`blt init` does not add an Antigravity hook.",
-        "`blt add` creates an `open` issue. `blt add --proposed` creates a proposal, for an idea that is not thought through yet. An agent adds work that it found itself with `--proposed`, and leaves a `blt note` on the issue where it found the work.",
+        "`blt add` creates an `open` issue. `blt add --proposed` creates a proposal, for an idea that is not clear yet. An agent adds work that it found itself with `--proposed`, and leaves a `blt note` on the issue where it found the work.",
     ] {
         assert!(prose.contains(fragment), "README.md lacks {fragment:?}");
     }
@@ -2959,7 +2959,7 @@ fn mcp_tools_list_dispatcher_consistency() {
         .unwrap();
     assert_eq!(
         add_description,
-        "add issue (open by default); set `proposed` for an idea that is not thought through yet and for work you found yourself, with a `note` on the issue where you found it"
+        "add issue (open by default); set `proposed` for an idea that is not clear yet and for work you found yourself, with a `note` on the issue where you found it"
     );
 }
 
@@ -6878,7 +6878,7 @@ fn command_contract_globals(reg: &Path, help: &str) {
         "Usage: blt add TITLE [--proposed] [-p PRIORITY] [--body BODY|-] [--dep ID...]\n\
          \n\
          add issue (open by default)\n\
-         Use --proposed for an idea that is not thought through yet, and for work\n\
+         Use --proposed for an idea that is not clear yet, and for work\n\
          that you found yourself. Put a `blt note` on the issue where you found it.\n\
          \n\
          Options:\n  \

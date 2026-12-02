@@ -167,13 +167,13 @@ contract and acceptance checks for v1.
 ### Issue Workflow
 
 - The lifecycle is `proposed` → `open` → `claimed` → `review` → `closed`.
-  `proposed` is an idea that is not thought through yet; it is not work.
-  `open` is work that a person wants. `add` creates an `open` issue and
-  records the same `approved` history entry as `approve`; `add --proposed`
-  creates a `proposed` issue, only for an idea that is not thought through
-  yet. Agents create work they found themselves with `--proposed`;
-  approving is a human action.
-- While an issue is `proposed`, people and agents think the idea through.
+  `proposed` is an idea that is not clear yet; it is not work. `open` is
+  work that a person wants. `add` creates an `open` issue and records the
+  same `approved` history entry as `approve`; `add --proposed` creates a
+  `proposed` issue, only for an idea that is not clear yet. Agents create
+  work they found themselves with `--proposed`; approving is a human
+  action.
+- While an issue is `proposed`, people and agents make the idea clear.
   The outcome goes into the description, which states the current contract
   (problem, decisions, scope, acceptance) and is rewritten as decisions
   change rather than appended to. Agents may `update` the description and
@@ -186,7 +186,7 @@ contract and acceptance checks for v1.
   works in every status and adds no history entry.
 - `approve ID` moves a `proposed` issue to `open`, records a history
   entry, and prints `approved ID`. `revise ID --reason TEXT` returns an
-  `open` issue to `proposed` when its idea is not thought through yet,
+  `open` issue to `proposed` when its idea is not clear yet,
   before anyone starts on it, and prints `returned ID to proposed`. Both
   change only the named issue. Both are workflow rules for humans, not an
   access-control boundary.

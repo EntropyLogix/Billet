@@ -57,7 +57,7 @@ An issue moves through five statuses:
 
 | Status | Meaning | Next step |
 | --- | --- | --- |
-| `proposed` | an idea that is not thought through yet; not work | `approve` → `open`; `close` rejects it |
+| `proposed` | an idea that is not clear yet; not work | `approve` → `open`; `close` rejects it |
 | `open` | work that a person wants; it can be implemented | `claim` → `claimed`; `revise` → `proposed` |
 | `claimed` | one agent or person is working on it | `review` → `review`; `unclaim` → `open` |
 | `review` | the work is handed over for review | `rework` → `claimed` (same assignee); `close` → `closed` |
@@ -65,12 +65,11 @@ An issue moves through five statuses:
 
 A person may close an issue from any active status, with or without a review.
 `blt add` creates an `open` issue. `blt add --proposed` creates a proposal,
-for an idea that is not thought through yet. An agent adds work that it found
-itself with `--proposed`, and leaves a `blt note` on the issue where it found
-the work. `blt revise` returns an `open` issue to `proposed` when its idea is
-not thought through yet. Approving, revising, returning for rework, and
-closing issues are human decisions unless a person explicitly instructs an
-agent for that issue.
+for an idea that is not clear yet. An agent adds work that it found itself
+with `--proposed`, and leaves a `blt note` on the issue where it found the
+work. `blt revise` returns an `open` issue to `proposed` when its idea is not
+clear yet. Approving, revising, returning for rework, and closing issues are
+human decisions unless a person explicitly instructs an agent for that issue.
 
 Billet also keeps project memory: `blt remember TOPIC TEXT` records a durable
 project fact, and `blt recall [TOPIC]` reads one fact or, without a topic,

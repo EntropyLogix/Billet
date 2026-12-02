@@ -1385,7 +1385,7 @@ fn command_details(name: &str) -> Option<&'static str> {
     match name {
         "list" => Some("Each row shows ID, status, priority (P0-P4), assignee, and title."),
         "add" => Some(
-            "Use --proposed for an idea that is not thought through yet, and for work\nthat you found yourself. Put a `blt note` on the issue where you found it.",
+            "Use --proposed for an idea that is not clear yet, and for work\nthat you found yourself. Put a `blt note` on the issue where you found it.",
         ),
         "completion" => Some("SHELL is bash, zsh, fish, or powershell."),
         _ => None,

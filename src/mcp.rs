@@ -104,7 +104,7 @@ fn tool_list() -> Vec<Value> {
             result.insert("name".into(), Value::String(tool.name.to_string()));
             let description = if tool.command.name == "add" {
                 format!(
-                    "{}; set `proposed` for an idea that is not thought through yet and for work you found yourself, with a `note` on the issue where you found it",
+                    "{}; set `proposed` for an idea that is not clear yet and for work you found yourself, with a `note` on the issue where you found it",
                     tool.description
                 )
             } else if tool.command.decision {

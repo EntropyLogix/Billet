@@ -16,8 +16,10 @@
   `cargo clippy -D warnings` and the full test suite.
 - No comments in code, except for an external constraint the code cannot
   express.
-- When you write text that an agent will read (prompts, loop roles and
-  templates, SKILL.md, `blt` output, issue descriptions), write simple Basic
-  English: as few tokens as possible, clear, with one meaning.
+- Write all text that agents read in Basic English, also when you change it.
+  Goal: as few tokens as possible, clear, one meaning. Examples:
+  `loop/SKILL.md`, `loop/roles/*.md`, `loop/templates/*.md`,
+  `src/instructions.rs`, help and messages in `src/*.rs`, issue descriptions
+  and notes. Auditors: check it.
 
 This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): if the `blt` workflow is not already in your context, run `blt start` and follow its rules; if `blt` is missing, ask a person to install it.

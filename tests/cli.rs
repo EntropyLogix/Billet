@@ -5224,6 +5224,17 @@ fn dependency_edits(d: &Path) {
         &["dep", "add", &a, &y_key],
         format!("issue {y_key} not found"),
     );
+
+    let broken = add(d, "broken neighbour");
+    let broken_key = key_of(d, &broken);
+    set_priority_null(d, &broken);
+    refuse(
+        &["dep", "add", &a, &c],
+        format!(
+            ".blt/open/{broken_key}.md: field priority must be an integer from 0 to 4; got \"null\""
+        ),
+    );
+    ok(d, &["dep", "rm", &c, &a]);
 }
 
 const DMG_GOOD: &str = "1a0001";

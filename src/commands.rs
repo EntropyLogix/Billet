@@ -1,4 +1,4 @@
-use crate::check;
+use crate::check::{self, ProblemKind};
 use crate::clock;
 use crate::completion;
 use crate::config;
@@ -2603,9 +2603,9 @@ fn cmd_claim(args: &[String], cwd: &Path) -> R<String> {
     let force = flag(&p, "force");
     let lock = registry(cwd)?;
     let billet = &lock.billet;
-    let names = names(billet)?;
-    let l = load(billet, &names, &p.pos[0])?;
     let snap = check::scan(billet);
+    let names = snapshot_names(billet, &snap)?;
+    let l = load(billet, &names, &p.pos[0])?;
     if let Err(e) = snap.resolve(&l.issue.id) {
         return Err(fail(e.text(&names)));
     }
@@ -2935,12 +2935,48 @@ fn cmd_release(args: &[String], cwd: &Path) -> R<CommandOutput> {
     })
 }
 
-fn dep_graph(billet: &Path) -> R<HashMap<String, Vec<String>>> {
-    let mut g = HashMap::new();
-    for l in store::load_all(billet).map_err(fail)? {
-        g.insert(l.issue.id.clone(), l.issue.depends_on.clone());
+fn dep_graph(snap: &check::Snapshot) -> R<HashMap<String, Vec<String>>> {
+    let first = snap
+        .problems
+        .iter()
+        .filter(|p| graph_blocking(p.kind))
+        .min_by_key(|p| {
+            (
+                p.kind == ProblemKind::DuplicateId,
+                !p.path.starts_with(".blt/open"),
+            )
+        });
+    if let Some(problem) = first {
+        let path = store::path_text(&problem.path);
+        let text = match problem.kind {
+            ProblemKind::DuplicateId => problem.problem.clone(),
+            ProblemKind::IssueUnreadable
+            | ProblemKind::IssuePriority
+            | ProblemKind::FileNameMismatch
+            | ProblemKind::WrongDirectory => format!("{path}: {}", problem.problem),
+            _ => format!("{path}: {}; run `blt check`", problem.problem),
+        };
+        return Err(fail(text));
     }
-    Ok(g)
+    Ok(snap
+        .records
+        .iter()
+        .map(|rec| (rec.issue.id.clone(), rec.issue.depends_on.clone()))
+        .collect())
+}
+
+fn graph_blocking(kind: ProblemKind) -> bool {
+    matches!(
+        kind,
+        ProblemKind::IssueDirectory
+            | ProblemKind::IssueDirectoryUnlistable
+            | ProblemKind::IssueEntryUnlistable
+            | ProblemKind::IssueUnreadable
+            | ProblemKind::IssuePriority
+            | ProblemKind::DuplicateId
+            | ProblemKind::FileNameMismatch
+            | ProblemKind::WrongDirectory
+    )
 }
 
 fn reaches(g: &HashMap<String, Vec<String>>, from: &str, to: &str) -> bool {
@@ -2965,7 +3001,8 @@ fn cmd_dep(args: &[String], cwd: &Path) -> R<String> {
     pos_n(&p, 3, "dep add|rm ID BLOCKER")?;
     let lock = registry(cwd)?;
     let billet = &lock.billet;
-    let names = names(billet)?;
+    let snap = check::scan(billet);
+    let names = snapshot_names(billet, &snap)?;
     let id = resolve(&names, &p.pos[1])?;
     let blocker = resolve(&names, &p.pos[2])?;
     if id == blocker {
@@ -2985,7 +3022,7 @@ fn cmd_dep(args: &[String], cwd: &Path) -> R<String> {
             if i.depends_on.contains(&blocker) {
                 return Err(fail(format!("{shown} already depends on {shown_blocker}")));
             }
-            let g = dep_graph(billet)?;
+            let g = dep_graph(&snap)?;
             if reaches(&g, &blocker, &id) {
                 return Err(fail(format!("dependency cycle via {shown_blocker}")));
             }

@@ -1,10 +1,9 @@
 # blt-crew: rules for every role
 
-Write every message to the person, and every crew document, in the
-language of the issue description of {{ID}}, or in the person's language if
-they write in another one. These English rules do not change that. Keep code, commands,
-names, paths, quoted output and template headings as they are, and add no
-sections.
+Write crew documents in the language of the issue description of {{ID}}.
+Talk to the person in the person's language. These English rules do not
+change that. Keep code, commands, names, paths, quoted output and template
+headings as they are, and add no sections.
 
 You have one role in a review loop on Billet issue {{ID}}. The header above
 gives the issue, the round, the files to read and the files you may write.

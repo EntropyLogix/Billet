@@ -7421,6 +7421,11 @@ fn crew_review_loop() {
         .unwrap()
         .trim_start_matches('\n');
     let readme_prose = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        readme_prose.contains("Agents write their documents in the language of the issue description, and talk to the person in the person's language."),
+        "{readme_prose}"
+    );
+    assert!(!readme_prose.contains("if the person writes to them in another language"));
     for rule in [
         "When a person changes the contract during a developer or lead session",
         "runs `blt update ID --body -` only after the person says yes",
@@ -7843,6 +7848,9 @@ fn crew_review_loop() {
         "keep the other points and the history",
         "Without yes, do not update; record the decision in the handoff",
         "Approving, revising, closing, reopening and releasing are for people; your role names the only exceptions.",
+        &format!(
+            "Write crew documents in the language of the issue description of {id}. Talk to the person in the person's language."
+        ),
     ] {
         assert!(
             dev_prose.contains(rule),

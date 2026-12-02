@@ -415,8 +415,9 @@ contract and acceptance checks for v1.
   - when stopping before the work is done, leave a `blt note` and run
     `blt unclaim ID` if the agent will not continue;
   - read project facts with `blt recall [TOPIC]`, record durable project
-    facts with `blt remember TOPIC TEXT`, and keep personal preferences in
-    the agent's own memory;
+    facts with `blt remember TOPIC TEXT`, remove facts that are no longer
+    true with `blt forget TOPIC`, and keep personal preferences in the
+    agent's own memory;
   - if `blt ready` warns or lists nothing, run `blt check` and report to a
     person; never remove dependencies or approve proposals to get unblocked.
 

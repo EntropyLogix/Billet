@@ -2844,6 +2844,7 @@ fn start_covers_workflow_rules_in_order() {
         "- Keep large work in one issue",
         "blt recall [TOPIC]",
         "blt remember TOPIC TEXT",
+        "blt forget TOPIC",
         "your own memory",
         "blt check` and tell a person",
     ];
@@ -2898,7 +2899,7 @@ fn start_covers_workflow_rules_in_order() {
         ),
         (
             "- Project facts are below",
-            "- Project facts are below. Read them with `blt recall [TOPIC]`; record lasting facts with `blt remember TOPIC TEXT`. Keep personal preferences in your own memory.",
+            "- Project facts are below. Read them with `blt recall [TOPIC]`; record lasting facts with `blt remember TOPIC TEXT`; remove facts no longer true with `blt forget TOPIC`. Keep personal preferences in your own memory.",
         ),
         (
             "- If `blt ready` warns",

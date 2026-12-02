@@ -16,7 +16,7 @@ macro_rules! text {
             "- The issue description is the contract. When decisions change, rewrite it with `blt update ID --body -`; do not add to its end. Put long reports in the `Documents:` directory from `blt show ID`, not in other directories.\n",
             "- Keep large work in one issue and put its steps in that issue's documents, not in new issues. Work that must be done before your issue, and that already has an issue or is outside your issue, is a separate issue and a blocker. If that work has no issue yet, add one with `blt add TITLE --body TEXT --proposed`. Then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER. Then put a `blt note` on your issue and run `blt unclaim ID`. A closed blocker no longer blocks, but the link stays. Use `blt dep rm` only to undo your own mistake, with a note.\n",
             "- If you stop, leave a `blt note`. Run `blt unclaim ID` if you will not continue.\n",
-            "- Project facts are below. Read them with `blt recall [TOPIC]`; record lasting facts with `blt remember TOPIC TEXT`. Keep personal preferences in your own memory.\n",
+            "- Project facts are below. Read them with `blt recall [TOPIC]`; record lasting facts with `blt remember TOPIC TEXT`; remove facts no longer true with `blt forget TOPIC`. Keep personal preferences in your own memory.\n",
             "- If `blt ready` warns or lists nothing, run `blt check` and tell a person. Do not remove dependencies or approve proposals to unblock work.\n"
         )
     };

@@ -25,13 +25,15 @@ one exception to "never start a role yourself".
 ## Steps
 
 1. **Preparation.**
-   - Proposed: decide if the designer is needed (the user sees a change)
-     and if the architect is needed (large or unclear work). Record it:
+   - Proposed: ask a person to approve {{ID}} (`blt approve {{ID}}`) and
+     wait.
+   - Open, and the header has no `Preparation:` line: decide if the
+     designer is needed (the user sees a change) and if the architect is
+     needed (large or unclear work). Record it:
      `{{BLT}} note {{ID}} --by supervisor "preparation: designer <needed|not needed>, architect <needed|not needed>: <reason>"`.
-     Run the chosen roles, designer first. Then ask a person to approve
-     {{ID}} and wait.
-   - Open or claimed, and the header has no `Preparation:` line: record
-     `{{BLT}} note {{ID}} --by supervisor "preparation: the issue was already open"`.
+     Run the chosen roles, designer first, then go to step 2.
+   - Claimed, and the header has no `Preparation:` line: record
+     `{{BLT}} note {{ID}} --by supervisor "preparation: the issue was already claimed"`.
 2. **Developer:** `{{CREW}} session start {{ID}} dev`.
 3. **Auditors.** Choose, and tell the person why:
    - large or risky work: every extra auditor of the header at once
@@ -39,7 +41,9 @@ one exception to "never start a role yourself".
      lead after they end;
    - other work: the lead alone (`{{CREW}} session start {{ID}} audit`).
    Every rework round runs the same auditors as round 1.
-4. **Rework:** when the lead returns the issue, go to step 2.
+4. **Rework:** when the lead returns the issue, run `{{CREW}} status {{ID}}`.
+   If `Next:` names the designer or the architect, run that role first.
+   Then go to step 2.
 5. **Closer:** when the lead accepts, `{{CREW}} session start {{ID}} close`.
    When it ends, show `{{CREW}} status {{ID}}` to the person.
 

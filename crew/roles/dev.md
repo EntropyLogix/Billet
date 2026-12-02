@@ -18,12 +18,10 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
   points and the history. Then run
   `{{BLT}} note {{ID}} --by dev "contract changed with the person's approval: <one line>"`.
   Without yes, do not update; record the decision in the handoff.
-- If the person chooses the architect or designer first, run in order
-  `{{BLT}} unclaim {{ID}}`,
-  `{{BLT}} revise {{ID}} --reason "<role> first: <one line>"`,
+- If the person chooses the architect or designer first, run
   `{{BLT}} note {{ID}} --by dev "<role> first: <one line>"` and
-  `{{CREW}} status {{ID}}`, then stop. If a command fails, stop and tell
-  the person.
+  `{{CREW}} status {{ID}}`, then stop. Keep the claim. If a command fails,
+  stop and tell the person.
 
 ## Hand over
 

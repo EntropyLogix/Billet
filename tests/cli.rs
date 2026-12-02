@@ -7342,6 +7342,11 @@ fn crew_review_loop() {
     let lead_first = format!(
         "Next: blt-crew audit {id} (the lead; extra auditors in parallel: blt-crew audit {id} --extra)\n"
     );
+    let open_next = |issue: &str| {
+        format!(
+            "Next: blt-crew dev {issue}, optionally after blt-crew designer {issue}, blt-crew architect {issue} and blt-crew audit {issue}\n"
+        )
+    };
 
     crew_refused(&sub, &["dev", &id, "extra"], "usage: blt-crew dev ID\n");
     crew_refused(&sub, &["dev"], "usage: blt-crew dev ID\n");
@@ -7359,21 +7364,15 @@ fn crew_review_loop() {
         &sub,
         &["audit", &id, "a1"],
         &format!(
-            "{id} is open: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID.\nNext: blt-crew dev {id}\n"
+            "{id} is open: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID.\nNext: blt-crew dev {id}, optionally after blt-crew designer {id}, blt-crew architect {id} and blt-crew audit {id}\n"
         ),
     );
     crew_refused(
         &sub,
         &["audit", &id, "--extra"],
         &format!(
-            "nothing to audit (an issue is audited while it is in review).\nNext: blt-crew dev {id}\n"
-        ),
-    );
-    crew_refused(
-        &sub,
-        &["audit", &id],
-        &format!(
-            "{id} is open: start the developer handoff before audit.\nNext: blt-crew dev {id}\n"
+            "nothing to audit (an issue is audited while it is in review).\n{}",
+            open_next(&id)
         ),
     );
     crew_refused(&sub, &["close"], "usage: blt-crew close ID...\n");
@@ -7381,14 +7380,15 @@ fn crew_review_loop() {
         &sub,
         &["close", &id, "x"],
         &format!(
-            "{id} is open: close takes multiple IDs only for closed issues with an uncommitted summary.md.\nNext: blt-crew dev {id}\n"
+            "{id} is open: close takes multiple IDs only for closed issues with an uncommitted summary.md.\nNext: blt-crew dev {id}, optionally after blt-crew designer {id}, blt-crew architect {id} and blt-crew audit {id}\n"
         ),
     );
     crew_refused(
         &sub,
         &["close", &id],
         &format!(
-            "{id} is open: the closer works on an issue in review whose last decision is accepted.\nNext: blt-crew dev {id}\n"
+            "{id} is open: the closer works on an issue in review whose last decision is accepted.\n{}",
+            open_next(&id)
         ),
     );
     crew_refused(&sub, &["status"], "usage: blt-crew status ID [ROUND]");
@@ -7427,12 +7427,12 @@ fn crew_review_loop() {
         "changes only those points",
         "leaves `blt note ID --by ROLE \"contract changed with the person's approval: <one line>\"`",
         "Without that yes, the description stays as it is and the decision goes into the handoff or `decision.md`.",
-        "If the person chooses the architect or designer first during a developer session",
-        "runs `blt revise ID --reason \"<role> first: <one line>\"`",
+        "If the person chooses the architect or designer first during a developer or lead session",
+        "`blt note ID --by ROLE \"designer first: <one line>\"`",
         "runs `blt-crew status ID`",
+        "The lead still runs `blt rework ID`. The issue keeps its claim, and the named role takes the claim at its start.",
         "A lead's decision names every changed contract point",
         "The auditors of the next round audit against the description as it is then",
-        "the developer runs `blt unclaim ID`, then runs `blt revise ID --reason \"<role> first: <one line>\"`",
     ] {
         assert!(
             readme_prose.contains(rule),
@@ -7447,8 +7447,9 @@ fn crew_review_loop() {
         "| all | or: `/blt-crew work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |",
         "Start each role in a new session for each round",
         "After the lead accepts a round, the person starts the closer; it closes the issue.",
-        "| 0c | optional: `/blt-crew audit ID` on a proposal | `contract-audit.md` with findings about the contract before approval |",
-        "`blt-crew status ID` shows a proposal's contract audit and verdict, when present",
+        "| 0a | `blt approve ID`, only for a proposal | an `open` issue; `blt add` makes one at once |",
+        "| 0d | optional: `/blt-crew audit ID` on an open issue | `contract-audit.md` with findings about the contract before development |",
+        "`blt-crew status ID` shows the contract audit and its verdict, when present, before the first review round",
         "`blt-crew flow` prints this person-facing loop.",
         "| 5 | `/blt-crew close ID` after an accepted decision |",
         "| 6 | optional, after close: `/blt-crew archive ID...` |",
@@ -7475,16 +7476,18 @@ fn crew_review_loop() {
     crew_refused(&sub, &["flow", "x"], "usage: blt-crew flow");
     assert_eq!(
         crew_ok(&sub, &["status", &id]),
-        format!("Issue: {id} (open)\nNo review rounds yet.\n\nNext: blt-crew dev {id}\n")
+        format!(
+            "Issue: {id} (open)\nNo review rounds yet.\n\n{}",
+            open_next(&id)
+        )
     );
     let direct = crew_with(&sub, &["status", &id], false);
     assert!(
-        String::from_utf8_lossy(&direct.stdout).ends_with(&format!("/crew/bin/crew dev {id}\n")),
+        String::from_utf8_lossy(&direct.stdout).ends_with(&format!("/crew/bin/crew audit {id}\n")),
         "without blt-crew on PATH the next step names the script: {direct:?}"
     );
     crew_refused(&sub, &["lead", &id], "unknown role");
     for role in ["designer", "architect"] {
-        crew_refused(&sub, &[role, &id], "already approved");
         crew_refused(
             &sub,
             &[role, &id, "extra"],
@@ -7495,9 +7498,30 @@ fn crew_review_loop() {
     let proposal = ok(&d, &["add", "Proposal", "--proposed"])
         .trim()
         .to_string();
-    assert!(crew_ok(&sub, &["status", &proposal]).ends_with(&format!(
-        "\nNext: a person approves it (blt approve {proposal}), optionally after blt-crew designer {proposal} and blt-crew architect {proposal}\n"
-    )));
+    let approve_next = format!("Next: a person approves it (blt approve {proposal})\n");
+    assert!(crew_ok(&sub, &["status", &proposal]).ends_with(&format!("\n{approve_next}")));
+    for (args, role) in [
+        (["designer", proposal.as_str()], "designer"),
+        (["architect", proposal.as_str()], "architect"),
+        (["audit", proposal.as_str()], "contract auditor"),
+    ] {
+        crew_refused(
+            &sub,
+            &args,
+            &format!(
+                "blt-crew: {proposal} is proposed: the {role} works on open issues.\n{approve_next}"
+            ),
+        );
+    }
+    assert_eq!(show_value(&d, &proposal)["status"], "proposed");
+    ok(&d, &["approve", &proposal]);
+    let status_next = |want: String| {
+        let out = crew_ok(&sub, &["status", &proposal]);
+        assert!(out.ends_with(&format!("\nNext: {want}\n")), "{out}");
+    };
+    status_next(format!(
+        "blt-crew dev {proposal}, optionally after blt-crew designer {proposal}, blt-crew architect {proposal} and blt-crew audit {proposal}"
+    ));
     let gone = ok(&d, &["add", "Gone"]).trim().to_string();
     ok(&d, &["close", &gone, "--reason", "not needed"]);
     assert!(!crew_ok(&sub, &["status", &gone]).contains("Next:"));
@@ -7506,13 +7530,31 @@ fn crew_review_loop() {
     let out = crew_ok(&sub, &["designer", &proposal]);
     only_role(&out, "designer");
     assert!(!out.contains("Round:"), "{out}");
+    assert!(
+        out.contains(&format!("\nClaim: claimed {proposal} as designer\n")),
+        "{out}"
+    );
+    assert_eq!(show_value(&d, &proposal)["assignee"], "designer");
+    status_next(format!(
+        "blt-crew designer {proposal} (the designer continues)"
+    ));
+    crew_refused(
+        &sub,
+        &["dev", &proposal],
+        &format!(
+            "{proposal} is claimed by the designer: the developer starts after it ends.\nNext: blt-crew designer {proposal} (the designer continues)\n"
+        ),
+    );
+    assert!(
+        crew_ok(&sub, &["designer", &proposal]).contains("\nClaim: kept: claimed by designer\n")
+    );
     let designer_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         designer_prose.contains("If `contract-audit.md` exists, read it. Answer every finding in your design document and in the issue description."),
         "designer prompt lacks contract-audit findings instructions: {out}"
     );
     let permission = format!(
-        "Of the commands that change the registry, you may run only `{blt} update` (description), `{blt} add --proposed` (only for proposals outside this issue's scope), `{blt} dep add`, and `{blt} note`."
+        "Of the commands that change the registry, you may run only `{blt} update` (description), `{blt} add --proposed` (only for proposals outside this issue's scope), `{blt} dep add`, `{blt} note`, and `{blt} unclaim`."
     );
     let registry_rule = "Of the commands that change the registry, you may";
     assert_eq!(passage(&out, registry_rule, "\n\n"), permission);
@@ -7524,12 +7566,24 @@ fn crew_review_loop() {
             .starts_with(&format!("# Design: {proposal}\n")),
         "{design}"
     );
+    let finish = format!(
+        "Run `{blt} note {proposal} --by designer \"design ready: <one line>\"`, then `{blt} unclaim {proposal}`."
+    );
+    assert!(designer_prose.contains(&finish), "{out}");
     ok(
         &d,
         &["note", &proposal, "--by", "designer", "design ready: views"],
     );
+    ok(&d, &["unclaim", &proposal]);
+    status_next(format!(
+        "blt-crew dev {proposal}, optionally after blt-crew architect {proposal} and blt-crew audit {proposal}"
+    ));
     let out = crew_ok(&sub, &["architect", &proposal]);
     only_role(&out, "architect");
+    assert!(
+        out.contains(&format!("\nClaim: claimed {proposal} as architect\n")),
+        "{out}"
+    );
     assert!(!out.contains("Round:"), "{out}");
     let architect_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
@@ -7574,9 +7628,35 @@ fn crew_review_loop() {
             "contract ready: split",
         ],
     );
+    ok(&d, &["unclaim", &proposal]);
+    status_next(format!(
+        "blt-crew dev {proposal}, optionally after blt-crew audit {proposal}"
+    ));
     let contract_audit = format!(".blt/docs/{}/contract-audit.md", key_of(&d, &proposal));
     let out = crew_ok(&sub, &["audit", &proposal]);
     only_role(&out, "contract auditor");
+    assert!(
+        out.contains(&format!(
+            "\nClaim: claimed {proposal} as contract-auditor\n"
+        )),
+        "{out}"
+    );
+    status_next(format!(
+        "blt-crew audit {proposal} (the contract auditor continues)"
+    ));
+    let audit_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "If `design.md` exists, also check its view states, texts, interactions and accessibility."
+            .to_owned(),
+        format!(
+            "Run `{blt} note {proposal} --by contract-auditor \"contract audit: <verdict>\"`. If \"no findings\", run `{blt} unclaim {proposal}`. If \"changes needed\", keep the claim."
+        ),
+    ] {
+        assert!(
+            audit_prose.contains(&rule),
+            "contract auditor lacks {rule:?}: {out}"
+        );
+    }
     assert!(out.contains("Read:  cd "), "{out}");
     assert!(
         out.contains(&format!("       {design} (design)\n")),
@@ -7631,14 +7711,47 @@ fn crew_review_loop() {
     assert!(report.starts_with(&format!("# Contract audit: {proposal}\n")));
     assert!(report.contains("changes needed | no findings"));
     assert!(!report.contains("stale contract audit"));
+    assert!(
+        out.contains("\nClaim: kept: claimed by contract-auditor\n"),
+        "{out}"
+    );
     set_verdict(&d.join(&contract_audit), "changes needed");
+    ok(
+        &d,
+        &[
+            "note",
+            &proposal,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
     assert!(crew_ok(&sub, &["status", &proposal]).contains(&format!(
         "Contract audit: {contract_audit}\n  verdict: changes needed, 1 finding\n"
     )));
-    assert!(crew_ok(&sub, &["status", &proposal]).ends_with(&format!(
-        "\nNext: optionally after blt-crew audit {proposal}, a person approves it (blt approve {proposal})\n"
-    )));
+    let changes = format!(
+        "blt-crew designer {proposal}, blt-crew architect {proposal}, or change the contract by hand and run blt unclaim {proposal}"
+    );
+    status_next(changes.clone());
+    crew_refused(
+        &sub,
+        &["dev", &proposal],
+        &format!(
+            "{proposal} is claimed by the contract-auditor: the developer starts after it ends.\nNext: {changes}\n"
+        ),
+    );
+    assert!(
+        !ok(&d, &["ready"]).contains(&proposal),
+        "a contract audit with changes needed keeps the issue out of blt ready"
+    );
     let again = crew_ok(&sub, &["designer", &proposal]);
+    assert!(
+        again.contains(&format!(
+            "\nClaim: claimed {proposal} as designer (taken over from contract-auditor)\n"
+        )),
+        "{again}"
+    );
+    assert_eq!(show_value(&d, &proposal)["assignee"], "designer");
     assert!(
         again.contains(&format!("Write: {design} (existing)")),
         "{again}"
@@ -7652,10 +7765,40 @@ fn crew_review_loop() {
         again.contains(&format!("       {contract_audit} (contract audit)\n")),
         "the designer reads the contract audit: {again}"
     );
-    assert_eq!(
-        ok(&d, &["approve", &proposal]),
-        format!("approved {proposal}\n")
+    ok(
+        &d,
+        &[
+            "note",
+            &proposal,
+            "--by",
+            "designer",
+            "design ready: answers",
+        ],
     );
+    ok(&d, &["unclaim", &proposal]);
+    status_next(format!(
+        "blt-crew dev {proposal}, optionally after blt-crew architect {proposal} and blt-crew audit {proposal}"
+    ));
+    let out = crew_ok(&sub, &["audit", &proposal]);
+    assert!(
+        out.contains(&format!(
+            "Write: {contract_audit} (existing, verdict: in progress)"
+        )),
+        "{out}"
+    );
+    set_verdict(&d.join(&contract_audit), "no findings");
+    ok(
+        &d,
+        &[
+            "note",
+            &proposal,
+            "--by",
+            "contract-auditor",
+            "contract audit: no findings",
+        ],
+    );
+    ok(&d, &["unclaim", &proposal]);
+    status_next(format!("blt-crew dev {proposal}"));
     let out = crew_ok(&sub, &["dev", &proposal]);
     assert!(
         out.contains(&format!("       {architecture} (architecture)\n")),
@@ -7668,7 +7811,7 @@ fn crew_review_loop() {
     assert!(out.contains("Architect: reviewed ("), "{out}");
     assert!(out.contains("contract ready: split)"), "{out}");
     assert!(out.contains("Designer: reviewed ("), "{out}");
-    assert!(out.contains("design ready: views)"), "{out}");
+    assert!(out.contains("design ready: answers)"), "{out}");
 
     let taken = add(&d, "Taken");
     ok(&d, &["claim", &taken, "--by", "root"]);
@@ -7915,7 +8058,7 @@ fn crew_review_loop() {
         "the lead hands an accepted issue to the closer: {out}"
     );
     assert!(
-        out.contains(&format!("Then run `blt-crew status {id}`.")),
+        out.contains(&format!("2. Run `blt-crew status {id}`.")),
         "the lead reads auditor progress from status: {out}"
     );
     assert!(out.contains("Use finished reports"), "{out}");
@@ -8194,238 +8337,170 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "First");
     let key = key_of(&d, &id);
-    let approve = format!(
-        "\nNext: optionally after blt-crew audit {id}, a person approves it (blt approve {id})\n"
-    );
-    let first = |role: &str| {
-        format!("\nNext: blt-crew {role} {id} (the last blt revise sends it to the {role} first)\n")
+    let first = |issue: &str, role: &str| {
+        format!("\nNext: blt-crew {role} {issue} (the {role} goes first)\n")
     };
-    let next = |want: &str| {
-        let out = crew_ok(&d, &["status", &id]);
+    let next = |issue: &str, want: &str| {
+        let out = crew_ok(&d, &["status", issue]);
         assert!(out.ends_with(want), "{out}");
     };
-    let before_ready = |role: &str| {
-        let status = crew_ok(&d, &["status", &id]);
-        assert!(status.ends_with(&first(role)), "{status}");
-        let args = ["dev", id.as_str()];
-        let refused = crew_checked_refused(crew(&d, &args), &args, &format!("{id} is proposed:"));
+    let before_ready = |issue: &str, role: &str| {
+        let status = crew_ok(&d, &["status", issue]);
+        assert!(status.ends_with(&first(issue, role)), "{status}");
+        let args = ["dev", issue];
+        let refused = crew_checked_refused(
+            crew(&d, &args),
+            &args,
+            &format!(
+                "{issue} waits for the {role}: its \"{role} first:\" note has no later ready note.\n"
+            ),
+        );
         assert_eq!(refused.lines().last(), status.lines().last(), "{refused}");
-        assert!(!refused.contains("blt approve"), "{refused}");
     };
 
     let dev = crew_ok(&d, &["dev", &id]);
     let dev_prose = dev.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        dev_prose.contains("blt note"),
-        "developer prompt lacks the note command: {dev}"
-    );
     let blt = format!("cd {} && blt", fs::canonicalize(&*d).unwrap().display());
     let first_role_block = format!(
         concat!(
-            "If the person chooses the architect or designer first, run in order ",
-            "`{blt} unclaim {id}`, ",
-            "`{blt} revise {id} --reason \"<role> first: <one line>\"`, ",
+            "If the person chooses the architect or designer first, run ",
             "`{blt} note {id} --by dev \"<role> first: <one line>\"` and ",
-            "`blt-crew status {id}`, then stop. If a command fails, stop and tell the person."
+            "`blt-crew status {id}`, then stop. Keep the claim. ",
+            "If a command fails, stop and tell the person."
         ),
         blt = blt,
         id = id,
     );
     assert!(
         dev_prose.contains(&first_role_block),
-        "developer prompt lacks the ordered first-role block: {dev}"
+        "developer prompt lacks the first-role block: {dev}"
     );
+    assert!(!dev_prose.contains("revise"), "{dev}");
 
-    ok(&d, &["unclaim", &id]);
-    ok(
-        &d,
-        &["revise", &id, "--reason", "architect first: too large"],
-    );
     ok(
         &d,
         &["note", &id, "--by", "dev", "architect first: too large"],
     );
-    before_ready("architect");
+    assert_eq!(show_value(&d, &id)["assignee"], "dev");
+    before_ready(&id, "architect");
     ok(&d, &["note", &id, "--by", "architect", "question: scope"]);
+    before_ready(&id, "architect");
     ok(
         &d,
         &["note", &id, "--by", "designer", "design ready: views"],
     );
-    next(&first("architect"));
+    next(&id, &first(&id, "architect"));
     ok(&d, &["note", &id, "--by", "dev", "contract ready: steps"]);
-    next(&first("architect"));
+    next(&id, &first(&id, "architect"));
+    let out = crew_ok(&d, &["architect", &id]);
+    assert!(
+        out.contains(&format!(
+            "\nClaim: claimed {id} as architect (taken over from dev)\n"
+        )),
+        "{out}"
+    );
+    next(&id, &first(&id, "architect"));
     ok(
         &d,
         &["note", &id, "--by", "architect", "contract ready: steps"],
     );
-    next(&approve);
+    ok(&d, &["unclaim", &id]);
+    next(
+        &id,
+        &format!("\nNext: blt-crew dev {id}, optionally after blt-crew audit {id}\n"),
+    );
 
-    ok(&d, &["approve", &id]);
     let file = d.join(format!(".blt/open/{key}.md"));
-    let text = fs::read_to_string(&file).unwrap();
-    let old = text
-        .lines()
-        .find(|line| line.ends_with(" UTC designer: design ready: views"))
-        .unwrap()
-        .to_string();
-    fs::write(
-        &file,
-        text.replace(
-            &old,
-            "- 2000-01-01 00:00:00 UTC designer: design ready: views",
-        ),
-    )
-    .unwrap();
+    let same_second = |file: &Path| {
+        let text = fs::read_to_string(file).unwrap();
+        let mut issue = billet::issue::decode(&text).unwrap();
+        issue.notes = issue
+            .notes
+            .lines()
+            .map(
+                |line| match line.strip_prefix("- ").and_then(|l| l.split_once(" UTC ")) {
+                    Some((_, entry)) => format!("- 2000-01-01 00:00:00 UTC {entry}"),
+                    None => line.to_owned(),
+                },
+            )
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(file, billet::issue::encode(&issue).unwrap()).unwrap();
+    };
     ok(
         &d,
-        &["revise", &id, "--reason", "designer first: new screen"],
+        &["note", &id, "--by", "dev", "designer first: new screen"],
     );
-    before_ready("designer");
-    ok(
-        &d,
-        &["note", &id, "--by", "architect", "contract ready: again"],
-    );
-    next(&first("designer"));
     ok(
         &d,
         &["note", &id, "--by", "designer", "design ready: screen"],
     );
-    next(&approve);
-
-    ok(&d, &["approve", &id]);
-    ok(&d, &["revise", &id, "--reason", "Needs detail"]);
-    next(&approve);
-    crew_refused(
-        &d,
-        &["dev", &id],
-        &format!("{id} is proposed: a person approves it first (blt approve {id}).\n"),
+    same_second(&file);
+    next(
+        &id,
+        &format!(
+            "\nNext: blt-crew dev {id}, optionally after blt-crew architect {id} and blt-crew audit {id}\n"
+        ),
     );
-    let normal_approval = |issue: &str| {
-        format!(
-            "\nNext: a person approves it (blt approve {issue}), optionally after blt-crew designer {issue} and blt-crew architect {issue}\n"
-        )
-    };
-    let same_second = |file: &Path| {
-        let text = fs::read_to_string(file).unwrap();
-        let mut issue = billet::issue::decode(&text).unwrap();
-        let stamp = |entries: &str| {
-            entries
-                .lines()
-                .map(|line| {
-                    if let Some((_, entry)) = line
-                        .strip_prefix("- ")
-                        .and_then(|line| line.split_once(" UTC "))
-                    {
-                        format!("- 2000-01-01 00:00:00 UTC {entry}")
-                    } else {
-                        line.to_owned()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        issue.history = stamp(&issue.history);
-        issue.notes = stamp(&issue.notes);
-        fs::write(file, billet::issue::encode(&issue).unwrap()).unwrap();
-    };
-    for (role, ready) in [
-        ("architect", "contract ready:"),
-        ("designer", "design ready:"),
-    ] {
-        let tied = add(&d, "Same second");
-        let key = key_of(&d, &tied);
-        let file = d.join(format!(".blt/open/{key}.md"));
-        ok(&d, &["note", &tied, "--by", role, &format!("{ready} old")]);
-        ok(
-            &d,
-            &[
-                "revise",
-                &tied,
-                "--reason",
-                &format!("{role} first: new scope"),
-            ],
-        );
-        same_second(&file);
-        let out = crew_ok(&d, &["status", &tied]);
-        assert!(out.ends_with(&format!(
-            "\nNext: blt-crew {role} {tied} (the last blt revise sends it to the {role} first)\n"
-        )), "{out}");
-        ok(&d, &["note", &tied, "--by", role, &format!("{ready} new")]);
-        same_second(&file);
-        let approval = if role == "architect" {
-            format!(
-                "\nNext: optionally after blt-crew audit {tied}, a person approves it (blt approve {tied})\n"
-            )
-        } else {
-            normal_approval(&tied)
-        };
-        let out = crew_ok(&d, &["status", &tied]);
-        assert!(out.ends_with(&approval), "{out}");
-    }
-
-    let legacy = ok(&d, &["add", "Old revise", "--proposed"])
-        .trim()
-        .to_owned();
-    let key = key_of(&d, &legacy);
-    let file = d.join(format!(".blt/open/{key}.md"));
-    let mut issue = billet::issue::decode(&fs::read_to_string(&file).unwrap()).unwrap();
-    issue.history = "- 2000-01-02 00:00:00 UTC revised: architect first: old entry".to_owned();
-    let pending = format!(
-        "\nNext: blt-crew architect {legacy} (the last blt revise sends it to the architect first)\n"
-    );
-    let approval = format!(
-        "\nNext: optionally after blt-crew audit {legacy}, a person approves it (blt approve {legacy})\n"
-    );
-    for (date, want) in [
-        ("2000-01-01", &pending),
-        ("2000-01-02", &pending),
-        ("2000-01-03", &approval),
-    ] {
-        issue.notes = format!("- {date} 00:00:00 UTC architect: contract ready: steps");
-        fs::write(&file, billet::issue::encode(&issue).unwrap()).unwrap();
-        let out = crew_ok(&d, &["status", &legacy]);
-        assert!(
-            out.ends_with(want),
-            "old revise with a ready note on {date}: {out}"
-        );
-    }
-
-    let multiline = add(&d, "Multiline revise");
+    ok(&d, &["note", &id, "--by", "dev", "designer first: again"]);
+    same_second(&file);
+    before_ready(&id, "designer");
+    ok(&d, &["note", &id, "--by", "designer", "question: colors"]);
+    before_ready(&id, "designer");
     ok(
         &d,
-        &[
-            "revise",
-            &multiline,
-            "--reason",
-            "architect first: too large",
-        ],
+        &["note", &id, "--by", "designer", "design ready: again"],
     );
-    ok(&d, &["approve", &multiline]);
-    ok(
-        &d,
-        &[
-            "revise",
-            &multiline,
-            "--reason",
-            "Needs more detail\nNo first role this time",
-        ],
-    );
-    let out = crew_ok(&d, &["status", &multiline]);
-    assert!(out.ends_with(&normal_approval(&multiline)), "{out}");
 
     for reason in [
         "the architect first: wrong form",
         "the designer first: wrong form",
     ] {
         let malformed = add(&d, "Malformed");
-        ok(&d, &["revise", &malformed, "--reason", reason]);
+        ok(&d, &["note", &malformed, "--by", "dev", reason]);
         let out = crew_ok(&d, &["status", &malformed]);
-        assert!(out.ends_with(&normal_approval(&malformed)), "{out}");
+        assert!(out.ends_with(&format!("\nNext: blt-crew dev {malformed}, optionally after blt-crew designer {malformed}, blt-crew architect {malformed} and blt-crew audit {malformed}\n")), "{out}");
+    }
+
+    let revised = add(&d, "Revised");
+    ok(
+        &d,
+        &["revise", &revised, "--reason", "architect first: too large"],
+    );
+    let history = show_value(&d, &revised)["history"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!history.contains("notes before revise"), "{history}");
+    next(
+        &revised,
+        &format!("\nNext: a person approves it (blt approve {revised})\n"),
+    );
+
+    let other = add(&d, "Other");
+    ok(&d, &["claim", &other, "--by", "root"]);
+    for role in ["designer", "architect"] {
+        crew_refused(
+            &d,
+            &[role, &other],
+            &format!(
+                "{other} is claimed by root, not by a role of blt-crew.\nNext: the holder of the claim ends the work, or a person runs blt unclaim {other}\n"
+            ),
+        );
     }
 
     let led = add(&d, "Led");
     ok(&d, &["claim", &led, "--by", "dev"]);
     ok(&d, &["review", &led, "--summary", "round 01: done"]);
+    for role in ["designer", "architect"] {
+        crew_refused(
+            &d,
+            &[role, &led],
+            &format!(
+                "{led} is in review: the {role} works on open issues, before review.\nNext: blt-crew audit {led}"
+            ),
+        );
+    }
     let lead = crew_ok(&d, &["audit", &led]);
     let lead_prose = lead.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
@@ -8444,6 +8519,104 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
         )),
         "lead prompt lacks the full contract-change note: {lead}"
     );
+    assert!(
+        lead_prose.contains(&format!(
+            "If changes are needed: - If the person chooses the architect or designer first, run `{blt} note {led} --by lead \"<role> first: <one line>\"`. - Run `{blt} rework {led} --reason"
+        )),
+        "lead prompt lacks the first-role note: {lead}"
+    );
+    ok(
+        &d,
+        &["note", &led, "--by", "lead", "designer first: new screen"],
+    );
+    ok(&d, &["rework", &led, "--reason", "round 01: see decision"]);
+    assert_eq!(show_value(&d, &led)["assignee"], "dev");
+    before_ready(&led, "designer");
+    let out = crew_ok(&d, &["designer", &led]);
+    assert!(
+        out.contains(&format!(
+            "\nClaim: claimed {led} as designer (taken over from dev)\n"
+        )),
+        "{out}"
+    );
+    ok(
+        &d,
+        &["note", &led, "--by", "designer", "design ready: screen"],
+    );
+    ok(&d, &["unclaim", &led]);
+    let out = crew_ok(&d, &["dev", &led]);
+    assert!(out.contains("Mode:  fixes after round-01"), "{out}");
+    assert!(
+        out.contains(&format!("Claim: claimed {led} as dev\n")),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn crew_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
+    let d = dir("crewblocked");
+    git_repo(&d, &["init", "-q"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let blocker = add(&d, "Blocker");
+    let id = add(&d, "Blocked");
+    ok(&d, &["dep", "add", &id, &blocker]);
+    let status = crew_ok(&d, &["status", &id]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-crew dev {id}, optionally after blt-crew designer {id}, blt-crew architect {id} and blt-crew audit {id}\n"
+        )),
+        "{status}"
+    );
+    for (role, by) in [
+        ("designer", "designer"),
+        ("architect", "architect"),
+        ("audit", "contract-auditor"),
+    ] {
+        let out = crew_ok(&d, &[role, &id]);
+        assert!(
+            out.contains(&format!("\nClaim: claimed {id} as {by}\n")),
+            "{out}"
+        );
+        assert_eq!(show_value(&d, &id)["assignee"], by);
+        ok(&d, &["unclaim", &id]);
+        let refused = bad(&d, &["claim", &id, "--by", "dev"]);
+        assert!(refused.contains("is not ready"), "{refused}");
+        assert_eq!(show_value(&d, &id)["readiness"]["ready"], false);
+        assert_eq!(show_value(&d, &id)["readiness"]["blockers"][0], blocker);
+    }
+
+    let deferred = add(&d, "Deferred");
+    ok(&d, &["defer", &deferred, "--until", "2999-01-01"]);
+    let clear = format!("Next: a person clears the defer (blt defer {deferred} --clear)\n");
+    let status = crew_ok(&d, &["status", &deferred]);
+    assert!(status.ends_with(&format!("\n{clear}")), "{status}");
+    for role in ["designer", "architect", "audit"] {
+        assert!(!status.contains(&format!("blt-crew {role}")), "{status}");
+        let name = if role == "audit" {
+            "contract auditor"
+        } else {
+            role
+        };
+        crew_refused(
+            &d,
+            &[role, &deferred],
+            &format!(
+                "{deferred} is deferred until 2999-01-01: the {name} works on issues that are not deferred.\n{clear}"
+            ),
+        );
+    }
+    assert_eq!(show_value(&d, &deferred)["status"], "open");
+
+    let closed = add(&d, "Closed");
+    ok(&d, &["close", &closed, "--reason", "done"]);
+    for role in ["designer", "architect"] {
+        crew_refused(
+            &d,
+            &[role, &closed],
+            &format!("{closed} is closed: the {role} works on open issues.\nNext: none\n"),
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -8895,6 +9068,7 @@ fn crew_linked_worktree() {
     assert!(crew_ok(&main, &["status", &id]).contains(&changed));
     assert!(crew_ok(&sub, &["audit", &id, "--extra", "2"]).contains(&changed));
 
+    ok(&main, &["approve", &proposal]);
     for role in ["designer", "architect"] {
         let out = crew_ok(&sub, &[role, &proposal]);
         assert!(
@@ -10180,6 +10354,17 @@ fn crew_work_without_a_crew_file() {
         out.contains(&format!("`blt-crew session start {id} dev`")),
         "{out}"
     );
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        format!("Proposed: ask a person to approve {id} (`blt approve {id}`) and wait."),
+        "Open, and the header has no `Preparation:` line: decide if the designer is needed"
+            .to_owned(),
+        "Run the chosen roles, designer first, then go to step 2.".to_owned(),
+        "If `Next:` names the designer or the architect, run that role first.".to_owned(),
+    ] {
+        assert!(prose.contains(&rule), "supervisor lacks {rule:?}: {out}");
+    }
+    assert!(!prose.contains("Then ask a person to approve"), "{out}");
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
     assert!(
         out.starts_with("Started: 01-dev (claude, default model, default effort), process group "),
@@ -10289,6 +10474,12 @@ fn crew_sessions_run_the_agents() {
         &format!("{id} has no running supervisor run.\nNext: the person runs blt-crew work {id}\n"),
     );
     s.ok(&["work", &id], &[]);
+    s.refused(
+        &["session", "start", &id, "designer"],
+        &[],
+        &format!("{id} is proposed: the designer works on open issues.\nNext: a person approves it (blt approve {id})\n"),
+    );
+    ok(&s.main, &["approve", &id]);
 
     let started = std::time::Instant::now();
     let out = s.ok(
@@ -10389,7 +10580,6 @@ fn crew_sessions_run_the_agents() {
         "crew removes the session's temporary directory"
     );
 
-    ok(&s.main, &["approve", &id]);
     let out = s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "sleep")]);
     assert!(
         out.starts_with("Started: 01-dev (claude, sonnet, medium)"),
@@ -13546,7 +13736,7 @@ fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
         &d,
         &["audit", &a, &rev1],
         &format!(
-            "{rev1} is review: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID."
+            "{rev1} is review: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID."
         ),
     );
     crew_refused(
@@ -13563,14 +13753,14 @@ fn crew_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
         &d,
         &["audit", &rev1, &rev2],
         &format!(
-            "{rev1} is review: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID."
+            "{rev1} is review: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID."
         ),
     );
     crew_refused(
         &d,
         &["audit", &prop1, &prop2],
         &format!(
-            "{prop1} is proposed: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID."
+            "{prop1} is proposed: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID."
         ),
     );
 }

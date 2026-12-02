@@ -573,6 +573,8 @@ and Google Antigravity that runs a review loop on top of Billet; the `blt`
 binary does not depend on it. Install it with `crew/install.sh`. In Google
 Antigravity (`agy`), start a role with `/blt-crew dev ID`.
 
+Its designer, architect and contract auditor work on `open` issues, so a
+person approves a proposal before them.
 [`crew/README.md`](crew/README.md#the-loop) describes the loop, and its
 [Worktrees](crew/README.md#worktrees) section how crew works with linked git
 worktrees.

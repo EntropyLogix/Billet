@@ -1,21 +1,23 @@
 # blt-crew
 
-An optional review loop for coding agents on top of Billet. A designer
-designs what the user sees and an architect turns a proposal into a
-contract, a developer implements it, one or more auditors
+An optional review loop for coding agents on top of Billet. On an issue
+that the person wants, a designer designs what the user sees and an
+architect writes the contract, a developer implements it, one or more auditors
 check it independently, and a lead auditor merges their reports into the
 single decision the developer works from. After the lead accepts a round,
 a closer integrates the code and closes the issue. Billet itself is unchanged: crew
-uses statuses, the history, notes, and the issue's documents directory.
+uses statuses, claims, the history, notes, and the issue's documents
+directory. crew keeps the phase of an issue (design, architecture, contract
+audit, development) in role notes and documents, not in a status.
 
 ## The loop
 
 | Step | The person runs | Result |
 | --- | --- | --- |
-| 0a | optional: `/blt-crew designer ID` on a proposal | `design.md`, criteria for what the user sees |
-| 0b | optional: `/blt-crew architect ID` on a proposal | the contract, `architecture.md` with the steps of large work |
-| 0c | optional: `/blt-crew audit ID` on a proposal | `contract-audit.md` with findings about the contract before approval |
-| 0d | `blt approve ID` | the approved contract |
+| 0a | `blt approve ID`, only for a proposal | an `open` issue; `blt add` makes one at once |
+| 0b | optional: `/blt-crew designer ID` on an open issue | `design.md`, criteria for what the user sees |
+| 0c | optional: `/blt-crew architect ID` on an open issue | the contract, `architecture.md` with the steps of large work |
+| 0d | optional: `/blt-crew audit ID` on an open issue | `contract-audit.md` with findings about the contract before development |
 | 1 | `/blt-crew dev ID` | the issue is claimed, implemented, handed over with `blt review` |
 | 2 | optional: `/blt-crew audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
 | 3 | `/blt-crew audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
@@ -35,8 +37,8 @@ Start each role in a new session for each round and keep that session for the
 round. After the lead accepts a round, the person starts the closer; it
 closes the issue.
 
-`blt-crew status ID` shows a proposal's contract audit and verdict, when
-present. For archived issues, it lists the summary under `Read:`. For
+`blt-crew status ID` shows the contract audit and its verdict, when
+present, before the first review round. For archived issues, it lists the summary under `Read:`. For
 reviewed issues it shows every round: the developer handoff, each
 audit report and the decision with its verdict and the number of findings or
 changes by priority. It ends with a `Next:` line naming the next step and its
@@ -53,10 +55,11 @@ new, clean, non-interactive session, waits for it, gives its questions to
 the person, and gives the answers back to the same session. The loop by
 hand stays as it is.
 
-- For a proposal, the supervisor decides if the designer and the architect
-  are needed and records it with `blt note ID --by supervisor
-  "preparation: ..."`; then a person approves the issue. `blt-crew dev ID`
-  and `blt-crew status ID` show that note, and the developer does not ask
+- A proposal waits until a person approves it. For an open issue the
+  supervisor decides if the designer and the architect are needed, records
+  it with `blt note ID --by supervisor "preparation: ..."`, runs them, and
+  starts the developer without waiting for approval. `blt-crew dev ID` and
+  `blt-crew status ID` show that note, and the developer does not ask
   about it again.
 - In each round it runs the lead alone, or first every extra auditor of
   the profile (large or risky work), and says why. Rework rounds run the
@@ -248,9 +251,6 @@ touches no settings or hooks. Devin reads the `~/.agents` copy, the same as
 Codex, and also lists the Claude Code copy as `/claude:blt-crew`. Antigravity
 can also load a project copy from `.agents/skills/blt-crew`.
 
-For same-second order after a new `blt revise`, update both `blt` and the
-skill. If you update only the skill, a ready note must have a later time.
-
 An agent may pick the skill on its own when the person talks about a
 review or the next step of an issue. It then runs only `status` or `flow`
 and proposes the command; a role starts only when the person invokes the
@@ -292,19 +292,57 @@ lead again reopens its report and decision and prints their verdicts. An
 extra auditor prints a `Continue:` line with its number;
 `/blt-crew audit ID --extra N` reopens report N.
 
-The designer and architect work only on `proposed` issues and write no
-code. The designer settles what the user sees and writes `.blt/docs/KEY/design.md`.
+The designer, the architect and the contract auditor work on issues that
+the person already wants: `open` issues, or issues that another crew role
+claimed. On a proposal they refuse and name approval (`blt approve ID`); on
+an issue in review or closed they refuse too. On a deferred issue they
+refuse and name `blt defer ID --clear`; `Next:` then names only that. Each
+runs `blt claim ID --force --by designer`, `--by architect` or
+`--by contract-auditor` at its start, so open blockers do not stop it and
+the issue is not in `blt ready` while it works. The blockers stay: after
+the role, the issue is still blocked. When another crew role (`dev`,
+`designer`, `architect`, `contract-auditor`) holds the claim, crew takes it
+over with `blt unclaim` and `blt claim --force`: starting the role is the
+person's permission. A claim of anyone else is
+refused. At its end the role leaves its note and runs `blt unclaim ID`.
+All three write no code.
+
+The designer settles what the user sees and writes `.blt/docs/KEY/design.md`.
 The architect writes the contract and `.blt/docs/KEY/architecture.md`. Both
-roles are optional. The contract auditor reads the proposal, design and
-architecture documents, named code, repository guidelines, and touched
-issues. It writes `contract-audit.md` with `changes needed` or `no findings`.
+roles are optional. The contract auditor (`blt-crew audit ID` on an open
+issue, or on an issue that the designer, the architect or the contract
+auditor claimed) reads the contract, design and architecture documents,
+named code, repository guidelines, and touched issues. When `design.md`
+exists, it also checks view states, texts, interactions and accessibility.
+It writes `contract-audit.md` with `changes needed` or `no findings`, and
+ends with `blt note ID --by contract-auditor "contract audit: <verdict>"`.
 Running it again replaces the report. It changes no code, description or
-other document. The architect and designer answer its findings in their
-documents and the description. The developer, auditors and lead see these
-documents under `Read:`. The developer also
-sees whether each role reviewed the issue, and asks the person whether to hand
-the work over first when it is large and unanalysed or changes what the user
-sees without a design.
+other document. With `no findings` it runs `blt unclaim ID`. With
+`changes needed` it keeps the claim, so the issue stays out of `blt ready`,
+also for agents without crew; the way out is `blt-crew designer ID`,
+`blt-crew architect ID`, or a person who changes the contract by hand and
+runs `blt unclaim ID`. The architect and designer answer its findings in
+their documents and the description. The developer, auditors and lead see
+these documents under `Read:`. The developer also sees whether each role
+reviewed the issue, and asks the person whether to hand the work over
+first when it is large and unanalysed or changes what the user sees
+without a design.
+
+For an issue that is open or claimed, `Next:` follows the last role note:
+
+| State | `Next:` |
+| --- | --- |
+| `proposed` | a person approves it (`blt approve ID`) |
+| deferred, `open` or claimed by the designer, the architect or the contract auditor | a person clears the defer (`blt defer ID --clear`) |
+| `open`, no role note | `blt-crew dev ID`, optionally after `blt-crew designer ID`, `blt-crew architect ID` and `blt-crew audit ID` |
+| `open`, last role note by the designer | `blt-crew dev ID`, optionally after `blt-crew architect ID` and `blt-crew audit ID` |
+| `open`, last role note by the architect | `blt-crew dev ID`, optionally after `blt-crew audit ID` |
+| `open`, last role note by the contract auditor | `blt-crew dev ID` after `no findings`; else `blt-crew dev ID`, optionally after `blt-crew audit ID` |
+| claimed by the designer or the architect | `blt-crew designer ID` (the designer continues), or the same for the architect |
+| claimed by the contract auditor, verdict not set | `blt-crew audit ID` (the contract auditor continues) |
+| claimed by the contract auditor, `changes needed` | `blt-crew designer ID`, `blt-crew architect ID`, or change the contract by hand and run `blt unclaim ID` |
+| last `designer first:` or `architect first:` note without a later ready note | `blt-crew designer ID` (the designer goes first), or the same for the architect |
+| claimed by `dev`, or `review` | as before: `blt-crew dev ID`, or the lead and closer steps |
 
 When a person changes the contract during a developer or lead session, the
 role shows the exact replacement text for every changed point. The role
@@ -316,14 +354,15 @@ decision names every changed contract point. The auditors of the next round
 audit against the description as it is then.
 
 If the person chooses the architect or designer first during a developer
-session, the developer runs `blt unclaim ID`, then runs
-`blt revise ID --reason "<role> first: <one line>"`, leaves a note, and runs
-`blt-crew status ID`. The `Next:` line names the chosen role. If a command
-fails, the developer stops and tells the person. If the last revise reason
-starts with `architect first:` or `designer first:` on one line, `Next:`
-names that role until it leaves its `contract ready:` or `design ready:` note
-after the revise, even in the same second. Then `Next:` shows approval again.
-For old revise entries without a note count, only a later timestamp counts.
+or lead session, the role leaves
+`blt note ID --by ROLE "designer first: <one line>"` or
+`"architect first: <one line>"`, and runs `blt-crew status ID`. The lead
+still runs `blt rework ID`. The issue keeps its claim, and the named role
+takes the claim at its start. `blt-crew dev ID` refuses while a contract
+role holds the claim, and while the last `designer first:` or
+`architect first:` note has no later `design ready:` note of the designer
+or `contract ready:` note of the architect. The order is the order of the
+notes, also in the same second.
 
 A round is one `blt review`; its number is the count of review submissions
 in the issue's history. Documents live in

@@ -2643,16 +2643,7 @@ fn cmd_revise(args: &[String], cwd: &Path) -> R<String> {
     let shown = names.name(&i.id);
     i.status = domain::transition(&i, &shown, Action::Revise).map_err(fail)?;
     i.updated_at = Some(clock::now_iso());
-    let mut entry = hist_entry(&history_text("revised:", reason));
-    if !reason.contains('\n')
-        && (reason.starts_with("architect first:") || reason.starts_with("designer first:"))
-    {
-        entry.push_str(&format!(
-            "\n  <!-- notes before revise: {} -->",
-            i.notes.lines().count()
-        ));
-    }
-    hist_push(&mut i, entry);
+    hist_push(&mut i, hist_entry(&history_text("revised:", reason)));
     store::write_issue(&l, &i).map_err(fail)?;
     Ok(format!("returned {shown} to proposed\n"))
 }

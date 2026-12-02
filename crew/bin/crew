@@ -35,7 +35,7 @@ usage() {
     cat <<'EOF'
 Usage:
   blt-crew dev ID                 developer: implement or fix
-  blt-crew audit ID               contract auditor on proposals, lead auditor on review
+  blt-crew audit ID               contract auditor on open issues, lead auditor on review
   blt-crew audit ID --extra [N]   extra auditor N (the next free one without N)
   blt-crew audit ID...            archive auditor: check uncommitted archive summaries
   blt-crew designer ID            designer: design what the user sees
@@ -160,6 +160,7 @@ load() {
     STATUS=$(printf '%s' "$info" | jq -r '.status')
     TITLE=$(printf '%s' "$info" | jq -r '.title')
     ASSIGNEE=$(printf '%s' "$info" | jq -r '.assignee // ""')
+    DEFERRED=$(printf '%s' "$info" | jq -r '.readiness.deferred_until // ""')
     DOCS=$(printf '%s' "$info" | jq -r '.docs_dir')
     DOCS=${DOCS%/}
     NOTES=$(printf '%s' "$info" | jq -r '.notes')
@@ -240,44 +241,133 @@ next_step() {
                     "$CREW" "$ID" "$CREW" "$ID"
             fi
             ;;
-        claimed | open) printf '%s dev %s' "$CREW" "$ID" ;;
-        proposed)
-            first=$(first_role)
-            if [ -n "$first" ]; then
-                printf '%s %s %s (the last blt revise sends it to the %s first)' "$CREW" "$first" "$ID" "$first"
-            elif [ -n "$(role_note architect "$NOTES")" ]; then
-                printf 'optionally after %s audit %s, a person approves it (blt approve %s)' "$CREW" "$ID" "$ID"
-            else
-                printf 'a person approves it (blt approve %s), optionally after %s designer %s and %s architect %s' "$ID" "$CREW" "$ID" "$CREW" "$ID"
-            fi
-            ;;
+        claimed | open) open_next ;;
+        proposed) printf 'a person approves it (blt approve %s)' "$ID" ;;
         closed) archive_next ;;
         *) printf 'none' ;;
     esac
 }
 
-first_role() {
-    revised=$(printf '%s\n' "$history" | awk '
-        /^- [^ ]+ [^ ]+ UTC revised:( |$)/ { entry = $0; line = NR; before = "-" }
-        NR == line + 1 && /^  <!-- notes before revise: [0-9]+ -->$/ { before = $5 }
-        END { if (entry != "") print before, entry }
-    ')
-    case ${revised#* UTC revised: } in
-        'architect first:'*) role=architect ready='contract ready:' ;;
-        'designer first:'*) role=designer ready='design ready:' ;;
-        *) return 0 ;;
-    esac
-    before=${revised%% *}
-    at=$(printf '%s\n' "$revised" | cut -d ' ' -f 3,4)
-    if printf '%s\n' "$NOTES" | LC_ALL=C awk -v before="$before" -v at="$at" -v role="$role" -v ready="$ready" '
-        $0 ~ ("^- [^ ]+ [^ ]+ UTC " role ": " ready) {
-            if (before == "-" ? ($2 " " $3) > at : NR > before) found = 1
-        }
-        END { exit !found }
-    '; then
-        return 0
+open_next() {
+    first=$(pending_first)
+    holder=$(contract_holder)
+    if [ -n "$DEFERRED" ] && { [ "$STATUS" = open ] || [ -n "$holder" ]; }; then
+        printf 'a person clears the defer (blt defer %s --clear)' "$ID"
+    elif [ -n "$first" ]; then
+        printf '%s %s %s (the %s goes first)' "$CREW" "$first" "$ID" "$first"
+    elif [ "$holder" = contract-auditor ]; then
+        if [ "$(contract_verdict)" = 'changes needed' ]; then
+            printf '%s designer %s, %s architect %s, or change the contract by hand and run blt unclaim %s' \
+                "$CREW" "$ID" "$CREW" "$ID" "$ID"
+        else
+            printf '%s audit %s (the contract auditor continues)' "$CREW" "$ID"
+        fi
+    elif [ -n "$holder" ]; then
+        printf '%s %s %s (the %s continues)' "$CREW" "$holder" "$ID" "$holder"
+    elif [ "$STATUS" = claimed ]; then
+        printf '%s dev %s' "$CREW" "$ID"
+    else
+        case $(last_step) in
+            designer) printf '%s dev %s, optionally after %s architect %s and %s audit %s' \
+                "$CREW" "$ID" "$CREW" "$ID" "$CREW" "$ID" ;;
+            architect) printf '%s dev %s, optionally after %s audit %s' "$CREW" "$ID" "$CREW" "$ID" ;;
+            contract-auditor)
+                if [ "$(contract_verdict)" = 'no findings' ]; then
+                    printf '%s dev %s' "$CREW" "$ID"
+                else
+                    printf '%s dev %s, optionally after %s audit %s' "$CREW" "$ID" "$CREW" "$ID"
+                fi
+                ;;
+            *) printf '%s dev %s, optionally after %s designer %s, %s architect %s and %s audit %s' \
+                "$CREW" "$ID" "$CREW" "$ID" "$CREW" "$ID" "$CREW" "$ID" ;;
+        esac
     fi
-    printf '%s' "$role"
+}
+
+contract_holder() {
+    [ "$STATUS" = claimed ] || return 0
+    case $ASSIGNEE in
+        designer | architect | contract-auditor) printf '%s' "$ASSIGNEE" ;;
+    esac
+}
+
+contract_verdict() {
+    if [ -f "$ROOT/$DOCS/contract-audit.md" ]; then
+        verdict "$ROOT/$DOCS/contract-audit.md"
+    else
+        printf 'none'
+    fi
+}
+
+pending_first() {
+    printf '%s\n' "$NOTES" | awk '
+        /^- [^ ]+ [^ ]+ UTC [^ :]+: designer first:/ { role = "designer" }
+        /^- [^ ]+ [^ ]+ UTC [^ :]+: architect first:/ { role = "architect" }
+        /^- [^ ]+ [^ ]+ UTC designer: design ready:/ && role == "designer" { role = "" }
+        /^- [^ ]+ [^ ]+ UTC architect: contract ready:/ && role == "architect" { role = "" }
+        END { if (role != "") print role }'
+}
+
+last_step() {
+    printf '%s\n' "$NOTES" | awk '
+        /^- [^ ]+ [^ ]+ UTC designer: / { step = "designer" }
+        /^- [^ ]+ [^ ]+ UTC architect: / { step = "architect" }
+        /^- [^ ]+ [^ ]+ UTC contract-auditor: / { step = "contract-auditor" }
+        END { print step }'
+}
+
+contract_gate() {
+    case $STATUS in
+        open | claimed)
+            [ -z "$DEFERRED" ] ||
+                refuse "$ID is deferred until $DEFERRED: the $1 works on issues that are not deferred." \
+                    "Next: a person clears the defer (blt defer $ID --clear)"
+            ;;
+    esac
+    case $STATUS in
+        proposed)
+            refuse "$ID is proposed: the $1 works on open issues." \
+                "Next: a person approves it (blt approve $ID)"
+            ;;
+        open) ;;
+        claimed)
+            case $ASSIGNEE in
+                dev | designer | architect | contract-auditor) ;;
+                *)
+                    refuse "$ID is claimed by ${ASSIGNEE:-(no name)}, not by a role of $CREW." \
+                        "Next: the holder of the claim ends the work, or a person runs blt unclaim $ID"
+                    ;;
+            esac
+            ;;
+        review)
+            refuse "$ID is in review: the $1 works on open issues, before review." \
+                "Next: $(next_step)"
+            ;;
+        closed)
+            refuse "$ID is closed: the $1 works on open issues." \
+                "Next: $(next_step)"
+            ;;
+        *)
+            refuse "$ID is $STATUS: the $1 works on open issues."
+            ;;
+    esac
+}
+
+contract_claim() {
+    if [ "$STATUS" = open ]; then
+        CLAIM=$(blt claim "$ID" --by "$1" --force) || exit 2
+    elif [ "$ASSIGNEE" = "$1" ]; then
+        CLAIM="kept: claimed by $1"
+        return
+    else
+        previous=$ASSIGNEE
+        blt unclaim "$ID" >/dev/null || exit 2
+        taken=$(blt claim "$ID" --by "$1" --force) ||
+            refuse "blt could not claim $ID for the $1; the claim of $previous is released." \
+                "Next: a person checks $ID with blt show $ID"
+        CLAIM="$taken (taken over from $previous)"
+    fi
+    load "$ID"
 }
 
 extra_reports() {
@@ -644,16 +734,20 @@ role_dev() {
                 "Next: $(next_step)"
             ;;
         proposed)
-            if [ -n "$(first_role)" ]; then
-                refuse "$ID is proposed: complete the first role before starting work." \
-                    "Next: $(next_step)"
-            fi
             refuse "$ID is proposed: a person approves it first (blt approve $ID)."
             ;;
         *)
             refuse "$ID is $STATUS: there is no work to do." "Next: $(next_step)"
             ;;
     esac
+    holder=$(contract_holder)
+    [ -z "$holder" ] ||
+        refuse "$ID is claimed by the $holder: the developer starts after it ends." \
+            "Next: $(next_step)"
+    first=$(pending_first)
+    [ -z "$first" ] ||
+        refuse "$ID waits for the $first: its \"$first first:\" note has no later ready note." \
+            "Next: $(next_step)"
     valid_mode
     place_code
     if [ "$STATUS" = open ]; then
@@ -803,9 +897,8 @@ allocate() {
 role_contract_audit() {
     [ $# -eq 1 ] || refuse "usage: blt-crew audit ID"
     load "$1"
-    [ "$STATUS" = proposed ] ||
-        refuse "$ID is $STATUS: contract audits run on proposals before approval." \
-            "Next: $(next_step)"
+    contract_gate "contract auditor"
+    contract_claim contract-auditor
     REPORT="$DOCS/contract-audit.md"
     if [ -f "$ROOT/$REPORT" ]; then
         state=existing
@@ -817,10 +910,11 @@ role_contract_audit() {
     DOCUMENTS=$(printf '%s\n' "$DOCUMENTS" |
         grep -v -F -x "$REPORT (contract audit)" || true)
     header "contract auditor"
-    printf 'Read:  %s show %s (the proposal)\n' "$BLT" "$ID"
+    printf 'Claim: %s\n' "$CLAIM"
+    printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
     print_documents
     printf '       AGENTS.md and the repository guidelines\n'
-    printf '       the code and issues named by the proposal\n'
+    printf '       the code and issues named by the contract\n'
     printf 'Write: %s (%s)\n' "$REPORT" "$(described "$state" "$ROOT/$REPORT")"
     instructions common.md contract-audit.md
 }
@@ -1949,7 +2043,7 @@ role_archive_audit() {
         esac
         load "$candidate"
         if [ "$STATUS" != closed ]; then
-            refuse "$ID is $STATUS: archive audit takes only closed issues with an uncommitted summary.md; proposals and reviews take one ID." \
+            refuse "$ID is $STATUS: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID." \
                 "Next: $(next_step)"
         fi
         if [ "$(archive_state)" != uncommitted ]; then
@@ -2165,7 +2259,7 @@ role_status() {
     fi
     [ "$STATUS" = review ] && printf 'Code:  %s\n' "$(code_state)"
     if [ "$ROUNDS" -eq 0 ]; then
-        if [ "$STATUS" = proposed ] && [ -f "$ROOT/$DOCS/contract-audit.md" ]; then
+        if [ -f "$ROOT/$DOCS/contract-audit.md" ]; then
             printf '\nContract audit: %s/contract-audit.md\n' "$DOCS"
             printf '  verdict: %s\n' "$(summary "$ROOT/$DOCS/contract-audit.md" Findings finding)"
         fi
@@ -2205,37 +2299,26 @@ role_status() {
     status_next
 }
 
-role_proposal() {
+role_contract() {
     role=$1
     file=$2
     kind=$3
     shift 3
     [ $# -eq 1 ] || refuse "usage: blt-crew $role ID"
     load "$1"
-    case $STATUS in
-        proposed) ;;
-        open)
-            refuse "$ID is open: it is already approved for implementation." \
-                "A person returns it for analysis with: blt revise $ID --reason TEXT"
-            ;;
-        closed)
-            refuse "$ID is $STATUS: the $role works on proposals, before implementation starts." \
-                "Next: $(next_step)"
-            ;;
-        *)
-            refuse "$ID is $STATUS: the $role works on proposals, before implementation starts."
-            ;;
-    esac
+    contract_gate "$role"
+    contract_claim "$role"
     DOCUMENT="$DOCS/$file"
     state=$(create "$file" "$DOCUMENT")
     lineage
     header "$role"
+    printf 'Claim: %s\n' "$CLAIM"
     case $role in
         designer) earlier=$DESIGNER label=Designer ;;
         *) earlier=$ARCHITECT label=Architect ;;
     esac
     [ -n "$earlier" ] && printf '%s: earlier note (%s)\n' "$label" "$earlier"
-    printf 'Read:  %s show %s (the proposal)\n' "$BLT" "$ID"
+    printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
     printf '%s\n' "$DOCUMENTS" | grep -v '^$' | grep -v -F -x "$DOCUMENT ($kind)" | while IFS= read -r line; do
         printf '       %s\n' "$line"
     done
@@ -2610,7 +2693,7 @@ session_start() {
     need_run
     case $role in
         designer | architect)
-            [ "$STATUS" = proposed ] || refuse "$ID is $STATUS: the $role works on proposals." "Next: $(next_step)"
+            contract_gate "$role"
             round=$(printf '%02d' "$ROUNDS")
             key=$role
             call="$role $ID"
@@ -3071,9 +3154,11 @@ case $command in
             role_audit "$@"
         elif [ $# -eq 1 ]; then
             load "$1"
-            case $STATUS in
-                proposed) role_contract_audit "$@" ;;
-                closed) role_archive_audit "$@" ;;
+            case $STATUS:$ASSIGNEE in
+                proposed:* | open:* | claimed:designer | claimed:architect | claimed:contract-auditor)
+                    role_contract_audit "$@"
+                    ;;
+                closed:*) role_archive_audit "$@" ;;
                 *) role_audit "$@" ;;
             esac
         else
@@ -3082,11 +3167,11 @@ case $command in
         ;;
     designer)
         need
-        role_proposal designer design.md design "$@"
+        role_contract designer design.md design "$@"
         ;;
     architect)
         need
-        role_proposal architect architecture.md architecture "$@"
+        role_contract architect architecture.md architecture "$@"
         ;;
     close)
         need

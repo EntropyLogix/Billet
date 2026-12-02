@@ -7399,6 +7399,14 @@ fn crew_review_loop() {
     );
     let readme =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("crew/README.md")).unwrap();
+    assert!(
+        readme
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("`status` and the lead cannot show auditors that have not started"),
+        "crew/README.md tells people about auditors that have not started"
+    );
     for (file, limit) in [("dev.md", 350), ("lead.md", 250)] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -8069,9 +8077,20 @@ fn crew_review_loop() {
         out.contains(&format!("2. Run `blt-crew status {id}`.")),
         "the lead reads auditor progress from status: {out}"
     );
-    assert!(out.contains("Use finished reports"), "{out}");
-    assert!(out.contains("ask the person once whether to wait"), "{out}");
-    assert!(out.contains("Give every point a verdict"), "{out}");
+    assert!(
+        lead_prose.contains(
+            "If no report is \"in progress\", use the finished ones without asking. \
+             Else ask the person once, by number, whether to wait; \
+             ask again only for a new report."
+        ),
+        "the lead uses finished reports without asking: {out}"
+    );
+    assert!(
+        lead_prose.contains("Tell the person which reports you used."),
+        "{out}"
+    );
+    assert!(!out.contains("cannot see auditors"), "{out}");
+    assert!(lead_prose.contains("Give every point a verdict"), "{out}");
     assert!(
         out.contains("Name every contract point changed by the person's decision"),
         "{out}"
@@ -8510,6 +8529,10 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
         );
     }
     let lead = crew_ok(&d, &["audit", &led]);
+    assert!(
+        lead.contains("\n       (no other auditor reports)\nWrite: "),
+        "{lead}"
+    );
     let lead_prose = lead.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
         "Name every contract point changed",

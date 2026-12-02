@@ -506,8 +506,10 @@ by hand; crew reads the state from Git. When `BLT_DIR` names the registry,
 Roles carry no names. The developer claims with `--by dev`, and any
 session continues a claimed issue, so work resumes after rework wherever
 the person starts it. A round has one lead, `audit ID` without a flag;
-extra auditors are numbered from 2 in the order they start. Invoking the
-lead for an issue is the person's permission for that one `blt rework`.
+extra auditors are numbered from 2 in the order they start. Crew sees an
+auditor only after it starts, so `status` and the lead cannot show auditors
+that have not started. Invoking the lead for an issue is the person's
+permission for that one `blt rework`.
 
 The history lives in the contract, the decision, and the handoff; when a
 fresh session lacks something, complete the document. A developer may

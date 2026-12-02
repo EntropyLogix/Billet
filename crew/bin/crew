@@ -1012,7 +1012,7 @@ role_lead() {
         printf '       %s (auditor report)\n' "$dir/$(basename "$other")"
         found=yes
     done
-    [ "$found" = no ] && printf '       (no auditor reports yet)\n'
+    [ "$found" = no ] && printf '       (no other auditor reports)\n'
     printf 'Write: %s (%s)\n' "$REPORT" "$(described "$report_state" "$ROOT/$REPORT")"
     printf '       %s (%s)\n' "$DECISION" "$(described "$decision_state" "$ROOT/$DECISION")"
     instructions common.md auditing.md lead.md

@@ -26,7 +26,7 @@ audit, development) in role notes and documents, not in a status.
 | 6 | optional, after close: `/blt-loop archive ID...` | the archivist writes `summary.md` for each closed issue, then runs `blt-loop archive --finish ID...`: other documents leave the working tree, an archivist note is added, no commit |
 | 7 | optional: `/blt-loop audit ID...` | the archive auditor checks uncommitted summaries, writes no file, and adds an `archive-auditor` note |
 | 8 | `/blt-loop close ID...` (or commit by hand) | checks each `summary.md` and makes one `Archive issue documents` commit with only the documents directories and issue files |
-| all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |
+| all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5; step 0d when the designer or the architect writes the contract of large or risky work) | the person only answers questions and makes decisions |
 
 In Antigravity (`agy`), start a role with `/blt-loop dev ID`. In Codex, use
 `$blt-loop dev ID`, and in Devin use `/agents:blt-loop dev ID`. In a
@@ -56,11 +56,18 @@ the person, and gives the answers back to the same session. The loop by
 hand stays as it is.
 
 - A proposal waits until a person approves it. For an open issue the
-  supervisor decides if the designer and the architect are needed, records
-  it with `blt note ID --by supervisor "preparation: ..."`, runs them, and
-  starts the developer without waiting for approval. `blt-loop dev ID` and
-  `blt-loop status ID` show that note, and the developer does not ask
-  about it again.
+  supervisor decides if the designer, the architect and the contract
+  audit are needed, records it with
+  `blt note ID --by supervisor "preparation: designer ..., architect ..., contract audit ...: <reason>"`,
+  runs them, and starts the developer without waiting for approval.
+  `blt-loop dev ID` and `blt-loop status ID` show that note and the
+  contract audit decision, and the developer does not ask about it again.
+- The contract audit is needed when the designer or the architect writes
+  the contract of large or risky work. It runs after them, before the
+  developer. With `changes needed` the supervisor runs the role that
+  `Next:` names, then the contract audit again; after the second
+  `changes needed` in a row it asks the person. The developer starts only
+  after `no findings`. Contract audits do not count toward `--rounds`.
 - In each round it runs the lead alone, or first every extra auditor of
   the profile (large or risky work), and says why. Rework rounds run the
   same auditors.
@@ -135,7 +142,8 @@ Role sessions:
   A session that ends again after an answer has more than one line; its
   last line is its current state.
   `blt-loop status ID` shows the agent, model and effort next to each
-  document a session made, and `[by hand]` next to the others.
+  document a session made (also `contract-audit.md`), and `[by hand]`
+  next to the others.
 - Machine state (process groups, logs, the run and its round count) is in
   `${XDG_STATE_HOME:-~/.local/state}/blt-loop/`. When the supervisor dies,
   `work` again attaches to the run and its running sessions and starts no
@@ -147,7 +155,17 @@ not need them:
 - `blt-loop session start ID ROLE [--extra N]`: start a role session in its
   own process group and return at once. `ROLE` is `designer`,
   `architect`, `dev`, `audit` or `close`; `--extra N` first makes
-  `audit-N.md`.
+  `audit-N.md`. `audit` starts the lead on an issue in review, and the
+  contract auditor on an open issue or one claimed by the designer, the
+  architect or the contract auditor; the contract auditor uses the
+  `audit.lead` entry of the profile. In one round, a second session of
+  the same role is refused, with two exceptions. The contract audit
+  starts again when a designer or architect session ended after the last
+  contract audit session, or when the issue is open and
+  `contract-audit.md` says `changes needed`. The designer or the architect
+  starts again when a contract audit session ended after the last session
+  of that designer or architect and `contract-audit.md` says
+  `changes needed`.
 - `blt-loop session wait ID`: wait up to about 9 minutes; print each
   session that ended (with its exit code), asks a question, or still runs.
 - `blt-loop session answer ID QUESTION-FILE`: add the answer from standard

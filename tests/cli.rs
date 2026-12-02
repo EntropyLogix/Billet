@@ -7776,7 +7776,7 @@ fn loop_review_loop() {
     let flow_prose = flow.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
         "| Step | The person runs | Result |",
-        "| all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5) | the person only answers questions and makes decisions |",
+        "| all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5; step 0d when the designer or the architect writes the contract of large or risky work) | the person only answers questions and makes decisions |",
         "Start each role in a new session for each round",
         "After the lead accepts a round, the person starts the closer; it closes the issue.",
         "| 0a | `blt approve ID`, only for a proposal | an `open` issue; `blt add` makes one at once |",
@@ -8059,7 +8059,7 @@ fn loop_review_loop() {
         ],
     );
     assert!(loop_ok(&sub, &["status", &proposal]).contains(&format!(
-        "Contract audit: {contract_audit}\n  verdict: changes needed, 1 finding\n"
+        "Contract audit: {contract_audit} [by hand]\n  verdict: changes needed, 1 finding\n"
     )));
     let changes = format!(
         "blt-loop designer {proposal}, blt-loop architect {proposal}, or change the contract by hand and run blt unclaim {proposal}"
@@ -11316,6 +11316,298 @@ fn loop_status_names_the_agent_of_each_document() {
         out.contains("\nDesigner: not needed (supervisor ")
             && out.contains("\nArchitect: needed, not reviewed (supervisor "),
         "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_starts_the_contract_auditor() {
+    let s = Supervised::new("scontract", &["claude"]);
+    let lone = profile_json("", "claude");
+    let unique = lone.replace(
+        r#""lead":  {"agent": "claude", "model": "opus", "effort": "max"}"#,
+        r#""lead":  {"agent": "claude", "model": "fable", "effort": "xhigh"}"#,
+    );
+    assert_ne!(unique, lone);
+    s.write_loop_file(&mixed_loop_file(&unique));
+    let id = add(&s.main, "Contract audit");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    let report = s.main.join(format!("{docs}/contract-audit.md"));
+    let set_verdict = |verdict: &str| {
+        fs::write(
+            &report,
+            format!("# Contract audit: {id}\n\n## Verdict\n\n{verdict}\n"),
+        )
+        .unwrap();
+    };
+    let claim_by = |name: &str| {
+        if show_value(&s.main, &id)["status"] == "claimed" {
+            ok(&s.main, &["unclaim", &id]);
+        }
+        ok(&s.main, &["claim", &id, "--by", name]);
+    };
+    let starts = |role: &str, why: &str| {
+        let out = s.ok(&["session", "start", &id, role], &[]);
+        let key = if role == "audit" {
+            "contract-audit"
+        } else {
+            role
+        };
+        assert!(
+            out.starts_with(&format!("Started: 00-{key} (")),
+            "{why}: {out}"
+        );
+        s.wait_for(&id, &[]);
+        out
+    };
+    let exists = |role: &str, why: &str| {
+        let key = if role == "audit" {
+            "contract-audit"
+        } else {
+            role
+        };
+        let out = s.run(&["session", "start", &id, role], &[]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.code() == Some(2)
+                && err.contains(&format!(
+                    "a session of {key} in round 00 of {id} already exists; blt-loop does not start it again.\n"
+                )),
+            "{why}: {err}"
+        );
+    };
+    let out = s.ok(&["work", &id, "--profile", "other"], &[]);
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "contract audit <needed|not needed>: <reason>\"`.".to_owned(),
+        format!("`blt-loop session start {id} audit`."),
+        "The second `changes needed` in a row: show its findings to the person and ask what to do."
+            .to_owned(),
+        "Contract audits do not count toward the `--rounds` limit.".to_owned(),
+    ] {
+        assert!(prose.contains(&rule), "supervisor lacks {rule:?}: {out}");
+    }
+    s.refused(
+        &["session", "start", &id, "audit", "--extra", "2"],
+        &[],
+        &format!("{id} is open: an extra auditor works on an issue in review.\n"),
+    );
+    let out = starts("audit", "open issue");
+    assert!(
+        out.starts_with("Started: 00-contract-audit (claude, fable, xhigh), process group "),
+        "the contract auditor uses audit.lead: {out}"
+    );
+    let calls = s.calls();
+    assert_eq!(
+        calls.last().unwrap().1.last().unwrap(),
+        &format!("/blt-loop audit {id}")
+    );
+    exists(
+        "audit",
+        "contract audit again on an open issue with no verdict",
+    );
+    s.ok(&["audit", &id], &[]);
+    assert_eq!(show_value(&s.main, &id)["assignee"], "contract-auditor");
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!(
+            "\nContract audit: {docs}/contract-audit.md [claude, fable, xhigh]\n  verdict: "
+        )),
+        "{status}"
+    );
+    let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
+    let line: Value = serde_json::from_str(sessions.lines().next().unwrap()).unwrap();
+    assert_eq!(line["role"], "contract-audit");
+    assert_eq!(line["round"], "00");
+    assert_eq!(line["agent"], "claude");
+    assert_eq!(line["model"], "fable");
+    assert_eq!(line["effort"], "xhigh");
+
+    set_verdict("changes needed");
+    exists(
+        "audit",
+        "contract audit after contract audit, claimed by the contract auditor",
+    );
+    claim_by("designer");
+    starts("designer", "first designer");
+    exists("designer", "designer with no contract audit between");
+    starts(
+        "audit",
+        "contract audit after the designer, claimed by the designer",
+    );
+    claim_by("architect");
+    starts("architect", "first architect");
+    starts(
+        "audit",
+        "contract audit after the architect, claimed by the architect",
+    );
+    starts(
+        "designer",
+        "designer after a contract audit with changes needed",
+    );
+    starts(
+        "architect",
+        "architect after a contract audit with changes needed",
+    );
+    exists("designer", "designer with no contract audit between");
+    exists("architect", "architect with no contract audit between");
+    starts(
+        "audit",
+        "contract audit after the designer and the architect",
+    );
+    set_verdict("no findings");
+    exists(
+        "designer",
+        "designer after a contract audit with no findings",
+    );
+    exists(
+        "architect",
+        "architect after a contract audit with no findings",
+    );
+    ok(&s.main, &["unclaim", &id]);
+    exists("audit", "contract audit after no findings on an open issue");
+    set_verdict("changes needed");
+    starts(
+        "audit",
+        "contract audit on an open issue with changes needed",
+    );
+
+    claim_by("contract-auditor");
+    let state = fs::read_dir(s.root.join("state/blt-loop"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join(&key)
+        .join("sessions/99");
+    for role in ["designer", "architect"] {
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("info"), format!("round=00\nrole={role}\n")).unwrap();
+        exists(
+            "audit",
+            &format!("a {role} session that still runs does not count"),
+        );
+        fs::remove_dir_all(&state).unwrap();
+    }
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("info"), "round=01\nrole=designer\n").unwrap();
+    fs::write(state.join("exit"), "0\n").unwrap();
+    exists(
+        "audit",
+        "a designer session of another round does not count",
+    );
+    fs::remove_dir_all(&state).unwrap();
+
+    claim_by("dev");
+    s.refused(
+        &["session", "start", &id, "audit"],
+        &[],
+        &format!("{id} is claimed: complete the developer handoff before audit.\n"),
+    );
+    into_review(&s.main, &id);
+    let out = s.ok(&["session", "start", &id, "audit"], &[]);
+    assert!(
+        out.starts_with("Started: 01-lead (claude, fable, xhigh)"),
+        "in review, audit starts the lead: {out}"
+    );
+    s.wait_for(&id, &[]);
+
+    let proposal = ok(&s.main, &["add", "Proposal", "--proposed"])
+        .trim()
+        .to_string();
+    s.ok(&["work", &proposal, "--profile", "lone"], &[]);
+    s.refused(
+        &["session", "start", &proposal, "audit"],
+        &[],
+        &format!("{proposal} is proposed: the contract auditor works on open issues.\n"),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_shows_the_contract_audit_decision() {
+    let s = Supervised::new("sdecision", &["claude"]);
+    for (note, shown) in [
+        (
+            "preparation: designer needed, architect not needed, contract audit needed: large",
+            "needed",
+        ),
+        (
+            "preparation: designer not needed, architect not needed, contract audit not needed: the contract audit needed no reason",
+            "not needed",
+        ),
+        (
+            "preparation: designer not needed, architect needed: large",
+            "not decided",
+        ),
+        (
+            "preparation: designer not needed, architect needed: contract audit needed later",
+            "not decided",
+        ),
+        (
+            "preparation: designer needed, architect needed, contract audit needed: the old preparation: said contract audit not needed",
+            "needed",
+        ),
+    ] {
+        let id = add(&s.main, "Decision");
+        ok(&s.main, &["note", &id, "--by", "supervisor", note]);
+        fs::create_dir_all(s.main.join(format!(".blt/docs/{}", key_of(&s.main, &id)))).unwrap();
+        fs::write(
+            s.main.join(format!(
+                ".blt/docs/{}/contract-audit.md",
+                key_of(&s.main, &id)
+            )),
+            "## Verdict\n\nno findings\n",
+        )
+        .unwrap();
+        let status = s.ok(&["status", &id], &[]);
+        assert!(
+            status.contains(&format!("{note}\nContract audit decision: {shown}\n")),
+            "{status}"
+        );
+        assert_eq!(status.matches("\nContract audit:").count(), 1, "{status}");
+        let out = s.ok(&["dev", &id], &[]);
+        assert!(
+            out.contains(&format!("\nContract audit decision: {shown} (supervisor ")),
+            "{out}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_status_shows_the_maker_of_each_round() {
+    let s = Supervised::new("smaker", &["claude"]);
+    let id = add(&s.main, "Rounds");
+    let docs = format!(".blt/docs/{}", key_of(&s.main, &id));
+    into_review(&s.main, &id);
+    ok(&s.main, &["rework", &id, "--reason", "again"]);
+    into_review(&s.main, &id);
+    for round in ["01", "02"] {
+        let dir = s.main.join(format!("{docs}/review/round-{round}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("handoff.md"), "# Handoff\n").unwrap();
+    }
+    fs::write(
+        s.main.join(format!("{docs}/sessions.jsonl")),
+        concat!(
+            r#"{"role":"dev","round":"01","agent":"claude","model":"sonnet","effort":"medium"}"#,
+            "\n",
+            r#"{"role":"dev","round":"02","agent":"codex","model":"gpt-x","effort":"high"}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains("/round-01\n  handoff: present [claude, sonnet, medium]\n"),
+        "{status}"
+    );
+    assert!(
+        status.contains("/round-02\n  handoff: present [codex, gpt-x, high]\n"),
+        "{status}"
     );
 }
 

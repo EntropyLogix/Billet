@@ -28,23 +28,37 @@ one exception to "never start a role yourself".
    - Proposed: ask a person to approve {{ID}} (`blt approve {{ID}}`) and
      wait.
    - Open, and the header has no `Preparation:` line: decide if the
-     designer is needed (the user sees a change) and if the architect is
-     needed (large or unclear work). Record it:
-     `{{BLT}} note {{ID}} --by supervisor "preparation: designer <needed|not needed>, architect <needed|not needed>: <reason>"`.
+     designer is needed (the user sees a change), if the architect is
+     needed (large or unclear work), and if the contract audit is needed.
+     The contract audit is needed when the designer or the architect
+     writes the contract of large or risky work. It is not needed for
+     small, clear work, or when neither of them runs (the person wrote the
+     contract). Record it:
+     `{{BLT}} note {{ID}} --by supervisor "preparation: designer <needed|not needed>, architect <needed|not needed>, contract audit <needed|not needed>: <reason>"`.
      Run the chosen roles, designer first, then go to step 2.
    - Claimed, and the header has no `Preparation:` line: record
      `{{BLT}} note {{ID}} --by supervisor "preparation: the issue was already claimed"`.
-2. **Developer:** `{{LOOP}} session start {{ID}} dev`.
-3. **Auditors.** Choose, and tell the person why:
+2. **Contract audit**, only when the preparation note says it is needed,
+   after the designer and the architect:
+   `{{LOOP}} session start {{ID}} audit`.
+   - `no findings`: go to step 3.
+   - `changes needed`: run the role that `Next:` of `{{LOOP}} status {{ID}}`
+     names. If it names the designer and the architect, run again the
+     ones that ran, designer first. Then run the contract audit again.
+   - The second `changes needed` in a row: show its findings to the person
+     and ask what to do.
+   Contract audits do not count toward the `--rounds` limit.
+3. **Developer:** `{{LOOP}} session start {{ID}} dev`.
+4. **Auditors.** Choose, and tell the person why:
    - large or risky work: every extra auditor of the header at once
      (`{{LOOP}} session start {{ID}} audit --extra N`, N from 2), then the
      lead after they end;
    - other work: the lead alone (`{{LOOP}} session start {{ID}} audit`).
    Every rework round runs the same auditors as round 1.
-4. **Rework:** when the lead returns the issue, run `{{LOOP}} status {{ID}}`.
+5. **Rework:** when the lead returns the issue, run `{{LOOP}} status {{ID}}`.
    If `Next:` names the designer or the architect, run that role first.
-   Then go to step 2.
-5. **Closer:** when the lead accepts, `{{LOOP}} session start {{ID}} close`.
+   Then go to step 3.
+6. **Closer:** when the lead accepts, `{{LOOP}} session start {{ID}} close`.
    When it ends, show `{{LOOP}} status {{ID}}` to the person.
 
 After each start, run `{{LOOP}} session wait {{ID}}`. It blocks for up to

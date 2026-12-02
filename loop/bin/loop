@@ -799,6 +799,7 @@ role_dev() {
     else
         printf 'Architect: not reviewed\n'
     fi
+    [ -n "$prepared" ] && printf 'Contract audit decision: %s (supervisor %s)\n' "$(prepared_audit "$prepared")" "$prepared"
     mode_line
     case $PLACE in
         kept)
@@ -840,6 +841,16 @@ prepared_for() {
         *"$1 not needed"*) printf 'not needed' ;;
         *"$1 needed"*) printf 'needed, not reviewed' ;;
         *) printf 'not reviewed, not asked' ;;
+    esac
+}
+
+prepared_audit() {
+    choices=${1#*preparation: }
+    choices=${choices%%:*}
+    case $choices in
+        *"contract audit not needed"*) printf 'not needed' ;;
+        *"contract audit needed"*) printf 'needed' ;;
+        *) printf 'not decided' ;;
     esac
 }
 
@@ -2235,7 +2246,10 @@ role_status() {
     [ -n "$ASSIGNEE" ] && printf ', %s' "$ASSIGNEE"
     printf ')\n'
     prepared=$(preparation_note)
-    [ -n "$prepared" ] && printf 'Preparation: supervisor %s\n' "$prepared"
+    if [ -n "$prepared" ]; then
+        printf 'Preparation: supervisor %s\n' "$prepared"
+        printf 'Contract audit decision: %s\n' "$(prepared_audit "$prepared")"
+    fi
     HANDOFF="$DOCS/review/$(round_name "$ROUNDS")/handoff.md"
     if [ "$STATUS" = claimed ] && [ -f "$ROOT/$DOCS/review/$(round_name $((ROUNDS + 1)))/handoff.md" ]; then
         HANDOFF="$DOCS/review/$(round_name $((ROUNDS + 1)))/handoff.md"
@@ -2260,7 +2274,7 @@ role_status() {
     [ "$STATUS" = review ] && printf 'Code:  %s\n' "$(code_state)"
     if [ "$ROUNDS" -eq 0 ]; then
         if [ -f "$ROOT/$DOCS/contract-audit.md" ]; then
-            printf '\nContract audit: %s/contract-audit.md\n' "$DOCS"
+            printf '\nContract audit: %s/contract-audit.md%s\n' "$DOCS" "$(made_by contract-audit)"
             printf '  verdict: %s\n' "$(summary "$ROOT/$DOCS/contract-audit.md" Findings finding)"
         fi
         printf 'No review rounds yet.\n'
@@ -2659,6 +2673,31 @@ new_session_dir() {
     printf '%s/sessions/%02d' "$STATE" "$n"
 }
 
+repeat_allowed() {
+    since=
+    for dir in $(session_dirs); do
+        [ "$(value "$dir/info" round)" = "$1" ] || continue
+        seen=$(value "$dir/info" role)
+        if [ "$seen" = "$2" ]; then
+            since=
+        elif ! session_running "$dir"; then
+            case $2:$seen in
+                contract-audit:designer | contract-audit:architect | designer:contract-audit | architect:contract-audit)
+                    since=yes
+                    ;;
+            esac
+        fi
+    done
+    case $2 in
+        contract-audit)
+            [ -n "$since" ] && return 0
+            [ "$STATUS" = open ] && [ "$(contract_verdict)" = "changes needed" ]
+            ;;
+        designer | architect) [ -n "$since" ] && [ "$(contract_verdict)" = "changes needed" ] ;;
+        *) return 1 ;;
+    esac
+}
+
 need_run() {
     state_dir
     [ "$(run_state)" = running ] ||
@@ -2702,9 +2741,24 @@ session_start() {
             call="dev $ID"
             ;;
         audit)
-            [ "$STATUS" = review ] || refuse "$ID is $STATUS: an issue is audited while it is in review." "Next: $(next_step)"
             round=$(printf '%02d' "$ROUNDS")
-            if [ -n "$number" ]; then
+            if [ "$STATUS" != review ]; then
+                [ -z "$number" ] ||
+                    refuse "$ID is $STATUS: an extra auditor works on an issue in review." "Next: $(next_step)"
+                case $STATUS:$ASSIGNEE in
+                    proposed:* | open:* | claimed:designer | claimed:architect | claimed:contract-auditor)
+                        contract_gate "contract auditor"
+                        ;;
+                    claimed:*)
+                        refuse "$ID is claimed: complete the developer handoff before audit." "Next: $(next_step)"
+                        ;;
+                    *)
+                        refuse "$ID is $STATUS: an issue is audited while it is in review." "Next: $(next_step)"
+                        ;;
+                esac
+                key=contract-audit
+                call="audit $ID"
+            elif [ -n "$number" ]; then
                 key=audit-$number
                 call="audit $ID --extra $number"
             else
@@ -2720,7 +2774,11 @@ session_start() {
             ;;
         *) refuse "unknown role \"$role\"; use designer, architect, dev, audit, or close" ;;
     esac
-    setting=$(role_setting "$key")
+    if [ "$key" = contract-audit ]; then
+        setting=$(role_setting lead)
+    else
+        setting=$(role_setting "$key")
+    fi
     if [ -z "$setting" ]; then
         count=$(grep -c '^audit-' "$ROLES_FILE")
         refuse "the run of $ID has no extra auditor $number: it has $count, numbered from 2."
@@ -2734,13 +2792,16 @@ session_start() {
         render "$SKILL_DIR/templates/audit.md" >"$ROOT/$report"
     fi
     for dir in $(session_dirs); do
-        if [ "$(session_name "$dir")" = "$round-$key" ]; then
-            if session_running "$dir"; then
-                refuse "a session of $key in round $round of $ID is already running." \
-                    "Next: wait for it with $LOOP session wait $ID"
-            fi
-            refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again."
+        if [ "$(session_name "$dir")" = "$round-$key" ] && session_running "$dir"; then
+            refuse "a session of $key in round $round of $ID is already running." \
+                "Next: wait for it with $LOOP session wait $ID"
         fi
+    done
+    again=
+    repeat_allowed "$round" "$key" && again=yes
+    for dir in $(session_dirs); do
+        [ "$(session_name "$dir")" = "$round-$key" ] && [ -z "$again" ] &&
+            refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again."
     done
     if [ "$key" = dev ]; then
         prepared=$(cd "$ROOT" && "$SELF" dev "$ID" 2>&1 >/dev/null) ||
@@ -3096,8 +3157,8 @@ made_by() {
     sessions="$ROOT/$DOCS/sessions.jsonl"
     found=
     [ -f "$sessions" ] &&
-        found=$(jq -Rr --arg role "$1" --arg round "$2" \
-            'fromjson? // empty | select(.role == $role and .round == $round) | [.agent, .model, .effort] | @tsv' \
+        found=$(jq -Rr --arg role "$1" --arg round "${2:-}" \
+            'fromjson? // empty | select(.role == $role and ($round == "" or .round == $round)) | [.agent, .model, .effort] | @tsv' \
             "$sessions" | tail -n 1)
     if [ -n "$found" ]; then
         printf ' [%s]' "$(described_setting "$(printf '%s' "$found" | cut -f1)" "$(printf '%s' "$found" | cut -f2)" "$(printf '%s' "$found" | cut -f3)")"

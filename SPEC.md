@@ -380,10 +380,11 @@ contract and acceptance checks for v1.
     install section of the README
     (`https://github.com/EntropyLogix/Billet#install`); the text names no
     version, so it does not change between releases;
-  - run `blt start`; `blt ready` lists approved, unblocked work; `blt show ID`
-    reads one issue; an issue authorizes only its described scope; refer to
-    issues by the handle `blt` prints, in commands and in messages, and a
-    person may give only the number;
+  - `blt ready` lists approved, unblocked work; `blt show ID` reads one
+    issue; an issue authorizes only its described scope; refer to issues by
+    the handle `blt` prints, in commands and in messages, and a person may
+    give only the number; the text does not tell the agent to run
+    `blt start`, because an agent that reads it already has it;
   - claim before working with `blt claim ID --by NAME`, where NAME is the
     agent's role or session name, never the account or machine name;
     `--force` only on a person's explicit instruction for that issue;

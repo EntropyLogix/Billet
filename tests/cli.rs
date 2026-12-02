@@ -2778,8 +2778,7 @@ fn start_covers_workflow_rules_in_order() {
         "Record in `blt` all work that must outlive this session",
         "ask a person to install it",
         "https://github.com/EntropyLogix/Billet#install",
-        "Run `blt start`",
-        "blt ready` lists approved work that is ready to do",
+        "- `blt ready` lists approved work that is ready to do",
         "blt show ID` reads one issue",
         "Work only within its description",
         "blt claim ID --by NAME",
@@ -2807,10 +2806,18 @@ fn start_covers_workflow_rules_in_order() {
             .unwrap_or_else(|| panic!("{token:?} missing at {at} in {workflow:?}"));
         at += i + token.len();
     }
+    assert!(
+        !workflow.contains("blt start"),
+        "the workflow text must not tell an agent that has it to run `blt start`: {workflow}"
+    );
     for (from, sentence) in [
         (
             "This project uses",
             "This project uses `blt`. Do not keep task lists in other Markdown or TODO files. Use your todo or plan tool only for the steps of this task. Record in `blt` all work that must outlive this session.",
+        ),
+        (
+            "- `blt ready`",
+            "- `blt ready` lists approved work that is ready to do. `blt show ID` reads one issue. Work only within its description. Use the printed ID (for example `B12`) in commands and messages. A person may give only the number (`12`).",
         ),
         (
             "Use `--force`",

@@ -9,7 +9,7 @@ macro_rules! text {
             "\n\n",
             "This project uses `blt`. Do not keep task lists in other Markdown or TODO files. Use your todo or plan tool only for the steps of this task. Record in `blt` all work that must outlive this session.\n",
             "If `blt` is not installed, ask a person to install it (https://github.com/EntropyLogix/Billet#install).\n\n",
-            "- Run `blt start`. `blt ready` lists approved work that is ready to do. `blt show ID` reads one issue. Work only within its description. Use the printed ID (for example `B12`) in commands and messages. A person may give only the number (`12`).\n",
+            "- `blt ready` lists approved work that is ready to do. `blt show ID` reads one issue. Work only within its description. Use the printed ID (for example `B12`) in commands and messages. A person may give only the number (`12`).\n",
             "- Claim before work: `blt claim ID --by NAME`. NAME is your role or session name, not the account or machine name. Use `--force` only when a person allows it for that issue.\n",
             "- Submit finished work with `blt review ID --summary TEXT`. People approve, revise, return for rework, and close issues, unless a person lets you do it for that issue.\n",
             "- If a person asked for an issue or agreed to it, add it with `blt add TITLE --body TEXT`. Work you found yourself is a proposal: add it with `blt add TITLE --body TEXT --proposed` and put a `blt note ID TEXT` on the issue where you found it.\n",

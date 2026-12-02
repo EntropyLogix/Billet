@@ -153,11 +153,11 @@ const ARGS_ADD: &[ArgSpec] = &[
         mcp: true,
     },
     ArgSpec {
-        name: "approved",
+        name: "proposed",
         kind: ArgType::Boolean,
         required: false,
         positional: false,
-        cli: Some("--approved"),
+        cli: Some("--proposed"),
         alias: None,
         mcp: true,
     },
@@ -1021,8 +1021,8 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "add",
         group: HelpGroup::CreateAndEdit,
-        syntax: "add TITLE [--approved] [-p PRIORITY] [--body BODY|-] [--dep ID...]",
-        description: "add issue (proposed by default)",
+        syntax: "add TITLE [--proposed] [-p PRIORITY] [--body BODY|-] [--dep ID...]",
+        description: "add issue (open by default)",
         args: ARGS_ADD,
         handler: handle_add,
         decision: false,
@@ -1303,7 +1303,7 @@ fn option_label(spec: &CommandSpec, arg: &ArgSpec) -> String {
 
 fn option_description(command: &str, option: &str) -> String {
     match (command, option) {
-        ("add", "approved") => "create the issue as open, not proposed".to_string(),
+        ("add", "proposed") => "create the issue as proposed, not open".to_string(),
         ("add", "priority") => "0 (highest) to 4, default 2".to_string(),
         ("update", "priority") => "0 (highest) to 4".to_string(),
         (_, "body") => "issue text, or - to read standard input".to_string(),
@@ -1385,7 +1385,7 @@ fn command_details(name: &str) -> Option<&'static str> {
     match name {
         "list" => Some("Each row shows ID, status, priority (P0-P4), assignee, and title."),
         "add" => Some(
-            "Use --approved when a person asked for the issue or agreed to it.\nWork that you found yourself stays a proposal. Put a `blt note` on the issue\nwhere you found it.",
+            "Use --proposed for an idea that is not thought through yet, and for work\nthat you found yourself. Put a `blt note` on the issue where you found it.",
         ),
         "completion" => Some("SHELL is bash, zsh, fish, or powershell."),
         _ => None,
@@ -1846,15 +1846,15 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
     let salt = ident::install_salt(&state_dir()?).map_err(fail)?;
     let id = ident::new_issue_id(&salt, |id| store::exists(&billet, id)).map_err(fail)?;
     let now = clock::now_iso();
-    let approved = flag(&p, "approved");
+    let proposed = flag(&p, "proposed");
     let new = Issue {
         id: id.clone(),
         number: names.next_number(),
         title: title.clone(),
-        status: if approved {
-            Status::Open
-        } else {
+        status: if proposed {
             Status::Proposed
+        } else {
+            Status::Open
         },
         priority,
         depends_on,
@@ -1866,10 +1866,10 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         release: None,
         claim_id: None,
         body,
-        history: if approved {
-            hist_entry("approved")
-        } else {
+        history: if proposed {
             String::new()
+        } else {
+            hist_entry("approved")
         },
         notes: String::new(),
         closing_summary: None,

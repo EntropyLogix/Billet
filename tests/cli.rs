@@ -105,7 +105,7 @@ fn bad(dir: &Path, args: &[&str]) -> String {
 }
 
 fn add(dir: &Path, title: &str) -> String {
-    ok(dir, &["add", title, "--approved"]).trim().to_string()
+    ok(dir, &["add", title]).trim().to_string()
 }
 
 fn number_of(key: &str) -> u64 {
@@ -1049,11 +1049,7 @@ fn blt_dir_names_registry_from_unrelated_directory() {
         ok_blt_dir(&elsewhere, "../../proj/.blt", &["ready"]),
         format!("{id} P2 named by BLT_DIR\n")
     );
-    let created = ok_blt_dir(
-        &elsewhere,
-        value,
-        &["add", "created elsewhere", "--approved"],
-    );
+    let created = ok_blt_dir(&elsewhere, value, &["add", "created elsewhere"]);
     assert_eq!(
         show_value(&proj, created.trim())["title"],
         "created elsewhere"
@@ -1305,7 +1301,7 @@ fn blt_dir_precedes_linked_worktree_redirection() {
     let named: Value =
         serde_json::from_str(&ok_blt_dir(&sub, &value, &["check", "--json"])).unwrap();
     assert_eq!(named["registry"], value.as_str());
-    let created = ok_blt_dir(&sub, &value, &["add", "from the worktree", "--approved"]);
+    let created = ok_blt_dir(&sub, &value, &["add", "from the worktree"]);
     assert_eq!(
         show_value(&other, created.trim())["title"],
         "from the worktree"
@@ -1359,7 +1355,7 @@ fn blt_dir_precedes_linked_worktree_redirection() {
         ok_blt_dir(&sep_wt, &sep_value, &["ready"]),
         "B1 P2 separate registry\n"
     );
-    let created = ok_blt_dir(&sep_wt, &sep_value, &["add", "via BLT_DIR", "--approved"]);
+    let created = ok_blt_dir(&sep_wt, &sep_value, &["add", "via BLT_DIR"]);
     assert_eq!(show_value(&sep, created.trim())["title"], "via BLT_DIR");
     let init_refusal = bad(&sep_wt, &["init", "--no-hooks"]);
     assert!(!init_refusal.contains("BLT_DIR"), "{init_refusal}");
@@ -1736,12 +1732,9 @@ fn add_dep_many_preserves_order() {
     let a = add(&d, "a");
     let b = add(&d, "b");
     let c = add(&d, "c");
-    let id = ok(
-        &d,
-        &["add", "t", "--dep", &a, &b, "--dep", &c, "--approved"],
-    )
-    .trim()
-    .to_string();
+    let id = ok(&d, &["add", "t", "--dep", &a, &b, "--dep", &c])
+        .trim()
+        .to_string();
     let key = key_of(&d, &id);
     let i =
         billet::issue::decode(&fs::read_to_string(d.join(format!(".blt/open/{key}.md"))).unwrap())
@@ -2419,11 +2412,13 @@ fn list_markdown_writes_a_snapshot_outside_the_registry() {
     let d = dir("listmd");
     ok(&d, &["init", "--no-hooks"]);
     let body = "Context.\n\n## Scope\n\n```sh\n## not a heading\n```\n";
-    let first = ok(&d, &["add", "First task", "--approved", "--body", body])
+    let first = ok(&d, &["add", "First task", "--body", body])
         .trim()
         .to_string();
     let third = add(&d, "Third task");
-    let second = ok(&d, &["add", "Second task"]).trim().to_string();
+    let second = ok(&d, &["add", "Second task", "--proposed"])
+        .trim()
+        .to_string();
     ok(&d, &["dep", "add", &third, &first]);
     ok(&d, &["claim", &first, "--by", "agent-1"]);
     ok(&d, &["review", &first, "--summary", "done"]);
@@ -2649,7 +2644,7 @@ fn init_keeps_antigravity_on_agents_without_a_hook() {
     for fragment in [
         "Since `AGENTS.md` already tells `agy` to run `blt start`",
         "`blt init` does not add an Antigravity hook.",
-        "An agent adds `--approved` when a person asked for the issue or agreed to it. Work that the agent found itself stays a proposal, and the agent leaves a `blt note` on the issue where it found the work.",
+        "`blt add` creates an `open` issue. `blt add --proposed` creates a proposal, for an idea that is not thought through yet. An agent adds work that it found itself with `--proposed`, and leaves a `blt note` on the issue where it found the work.",
     ] {
         assert!(prose.contains(fragment), "README.md lacks {fragment:?}");
     }
@@ -2685,7 +2680,8 @@ fn start_covers_workflow_rules_in_order() {
         "blt claim ID --by NAME",
         "your role or session name, not the account or machine name",
         "blt review ID --summary TEXT",
-        "blt add TITLE --body TEXT --approved",
+        "blt add TITLE --body TEXT`",
+        "blt add TITLE --body TEXT --proposed",
         "blt note ID TEXT",
         "blt update ID --body -",
         "- Keep large work in one issue",
@@ -2721,7 +2717,7 @@ fn start_covers_workflow_rules_in_order() {
         ),
         (
             "- If a person asked",
-            "- If a person asked for an issue or agreed to it, add it with `blt add TITLE --body TEXT --approved`. Work you found yourself stays a proposal: add it with `blt add TITLE --body TEXT` and put a `blt note ID TEXT` on the issue where you found it.",
+            "- If a person asked for an issue or agreed to it, add it with `blt add TITLE --body TEXT`. Work you found yourself is a proposal: add it with `blt add TITLE --body TEXT --proposed` and put a `blt note ID TEXT` on the issue where you found it.",
         ),
         (
             "- The issue description",
@@ -2729,7 +2725,7 @@ fn start_covers_workflow_rules_in_order() {
         ),
         (
             "- Keep large work in one issue",
-            "- Keep large work in one issue and put its steps in that issue's documents, not in new issues. Work that must be done before your issue, and that already has an issue or is outside your issue, is a separate issue and a blocker. If that work has no issue yet, add one with `blt add TITLE --body TEXT`. Then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER. Then put a `blt note` on your issue and run `blt unclaim ID`. A closed blocker no longer blocks, but the link stays. Use `blt dep rm` only to undo your own mistake, with a note.",
+            "- Keep large work in one issue and put its steps in that issue's documents, not in new issues. Work that must be done before your issue, and that already has an issue or is outside your issue, is a separate issue and a blocker. If that work has no issue yet, add one with `blt add TITLE --body TEXT --proposed`. Then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER. Then put a `blt note` on your issue and run `blt unclaim ID`. A closed blocker no longer blocks, but the link stays. Use `blt dep rm` only to undo your own mistake, with a note.",
         ),
         (
             "- If you stop",
@@ -2963,7 +2959,7 @@ fn mcp_tools_list_dispatcher_consistency() {
         .unwrap();
     assert_eq!(
         add_description,
-        "add issue (proposed by default); set `approved` when a person asked for the issue or agreed to it; work you found yourself stays a proposal, with a `note` on the issue where you found it"
+        "add issue (open by default); set `proposed` for an idea that is not thought through yet and for work you found yourself, with a `note` on the issue where you found it"
     );
 }
 
@@ -3088,7 +3084,12 @@ fn mcp_protocol_transport() {
             mcp_call(4, "add", json!({"extra":true})),
             mcp_call(5, "add", json!({"title":"x","priority":"1"})),
             mcp_call(6, "add", json!({})),
+            mcp_call(7, "add", json!({"title":"x","approved":true})),
         ],
+    );
+    assert_eq!(
+        invalid[3]["error"],
+        json!({"code":-32602,"message":"unknown argument \"approved\""})
     );
     assert!(
         invalid[0]["error"]["message"]
@@ -3303,10 +3304,10 @@ fn mcp_cli_parity_all_tools() {
         ("ready", json!({}), vec!["--json", "ready"]),
         (
             "add",
-            json!({"title":"--force","approved":true,"priority":1,"body":"line1\nline2","dep":[b]}),
+            json!({"title":"--force","proposed":true,"priority":1,"body":"line1\nline2","dep":[b]}),
             vec![
                 "add",
-                "--approved",
+                "--proposed",
                 "-p",
                 "1",
                 "--body",
@@ -3617,7 +3618,9 @@ fn seeded(name: &str) -> Seeded {
     ok(&base, &["init", "--no-hooks"]);
     let open = add(&base, "open");
     let other = add(&base, "other");
-    let proposed = ok(&base, &["add", "proposed"]).trim().to_string();
+    let proposed = ok(&base, &["add", "proposed", "--proposed"])
+        .trim()
+        .to_string();
     let claimed = add(&base, "claimed");
     let review = add(&base, "review");
     let closed = add(&base, "closed");
@@ -4376,7 +4379,7 @@ fn lifecycle_transition_matrix() {
 fn lifecycle_lists_and_release(d: &Path) {
     fs::create_dir(d).unwrap();
     ok(d, &["init", "--no-hooks"]);
-    let proposed = ok(d, &["add", "proposed"]).trim().to_string();
+    let proposed = ok(d, &["add", "proposed", "--proposed"]).trim().to_string();
     let file =
         fs::read_to_string(d.join(format!(".blt/open/{}.md", key_of(d, &proposed)))).unwrap();
     assert!(
@@ -4395,7 +4398,30 @@ fn lifecycle_lists_and_release(d: &Path) {
     let approval = dir("approval");
     ok(&approval, &["init", "--no-hooks"]);
     let direct = add(&approval, "added as approved");
-    let later = ok(&approval, &["add", "approved later"]).trim().to_string();
+    let later = ok(&approval, &["add", "approved later", "--proposed"])
+        .trim()
+        .to_string();
+    let refused = run(&approval, &["add", "old flag", "--approved"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).starts_with("blt: unknown option --approved\n"),
+        "{refused:?}"
+    );
+    let listed: Value = serde_json::from_str(&ok(&approval, &["--json", "list"])).unwrap();
+    let mut statuses: Vec<(&str, &str)> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["title"].as_str().unwrap(), i["status"].as_str().unwrap()))
+        .collect();
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [
+            ("added as approved", "open"),
+            ("approved later", "proposed")
+        ]
+    );
     assert!(events(&approval, &later).is_empty(), "add records nothing");
     ok(&approval, &["approve", &later]);
     assert_eq!(events(&approval, &direct), vec!["approved".to_string()]);
@@ -4574,7 +4600,7 @@ fn readiness_rows_status(d: &Path) -> Vec<Row> {
     let mut rows = Vec::new();
 
     rows.push(ready("ready", add(d, "ready")));
-    let proposed = ok(d, &["add", "proposed"]).trim().to_string();
+    let proposed = ok(d, &["add", "proposed", "--proposed"]).trim().to_string();
     rows.push(status("proposed", proposed, "proposed"));
     let claimed = add(d, "claimed");
     ok(d, &["claim", &claimed]);
@@ -6849,15 +6875,14 @@ fn command_contract_globals(reg: &Path, help: &str) {
     assert_eq!(ok(reg, &["add", "X", "-h"]), ok(reg, &["help", "add"]));
     assert_eq!(
         ok(reg, &["help", "add"]),
-        "Usage: blt add TITLE [--approved] [-p PRIORITY] [--body BODY|-] [--dep ID...]\n\
+        "Usage: blt add TITLE [--proposed] [-p PRIORITY] [--body BODY|-] [--dep ID...]\n\
          \n\
-         add issue (proposed by default)\n\
-         Use --approved when a person asked for the issue or agreed to it.\n\
-         Work that you found yourself stays a proposal. Put a `blt note` on the issue\n\
-         where you found it.\n\
+         add issue (open by default)\n\
+         Use --proposed for an idea that is not thought through yet, and for work\n\
+         that you found yourself. Put a `blt note` on the issue where you found it.\n\
          \n\
          Options:\n  \
-         --approved               create the issue as open, not proposed\n  \
+         --proposed               create the issue as proposed, not open\n  \
          -p, --priority PRIORITY  0 (highest) to 4, default 2\n  \
          --body BODY|-            issue text, or - to read standard input\n  \
          --dep ID...              issues to close first\n  \
@@ -6946,9 +6971,7 @@ fn command_contract_globals(reg: &Path, help: &str) {
     ok(&d, &["init", "--no-hooks"]);
     let marker = "SECRET-BODY-žluťoučký \"quoted\" `tick`";
     let title = "t \"dq\" pol";
-    let id = ok(&d, &["add", title, "--body", marker, "--approved"])
-        .trim()
-        .to_string();
+    let id = ok(&d, &["add", title, "--body", marker]).trim().to_string();
     ok(&d, &["remember", "topic", "SECRET-MEMORY"]);
     for args in [&["ready"][..], &["list"][..]] {
         let out = ok(&d, args);
@@ -7451,7 +7474,9 @@ fn crew_review_loop() {
         );
     }
 
-    let proposal = ok(&d, &["add", "Proposal"]).trim().to_string();
+    let proposal = ok(&d, &["add", "Proposal", "--proposed"])
+        .trim()
+        .to_string();
     assert!(crew_ok(&sub, &["status", &proposal]).ends_with(&format!(
         "\nNext: a person approves it (blt approve {proposal}), optionally after blt-crew designer {proposal} and blt-crew architect {proposal}\n"
     )));
@@ -7469,7 +7494,7 @@ fn crew_review_loop() {
         "designer prompt lacks contract-audit findings instructions: {out}"
     );
     let permission = format!(
-        "Of the commands that change the registry, you may run only `{blt} update` (description), `{blt} add` (only for proposals outside this issue's scope), `{blt} dep add`, and `{blt} note`."
+        "Of the commands that change the registry, you may run only `{blt} update` (description), `{blt} add --proposed` (only for proposals outside this issue's scope), `{blt} dep add`, and `{blt} note`."
     );
     let registry_rule = "Of the commands that change the registry, you may";
     assert_eq!(passage(&out, registry_rule, "\n\n"), permission);
@@ -7496,7 +7521,7 @@ fn crew_review_loop() {
     assert_eq!(
         passage(&out, "5. **Large work.**", "6. **Finish.**"),
         format!(
-            "5. **Large work.** Large work stays in this issue. Never create issues for parts of this issue's work. If the work is large, divide it into steps in the `## Steps` section of the architecture document, in the order the developer does them. The developer does every step in this issue. If you find work outside this issue's contract, write it as a separate proposal with `{blt} add TITLE --body TEXT`, and do not link it as a part. Use `{blt} dep add {proposal} BLOCKER` only when other work must be done first and that work already exists or is outside this issue's scope."
+            "5. **Large work.** Large work stays in this issue. Never create issues for parts of this issue's work. If the work is large, divide it into steps in the `## Steps` section of the architecture document, in the order the developer does them. The developer does every step in this issue. If you find work outside this issue's contract, write it as a separate proposal with `{blt} add TITLE --body TEXT --proposed`, and do not link it as a part. Use `{blt} dep add {proposal} BLOCKER` only when other work must be done first and that work already exists or is outside this issue's scope."
         )
     );
     assert_eq!(passage(&out, registry_rule, "\n\n"), permission);
@@ -8320,7 +8345,9 @@ fn crew_roles_act_on_the_person_s_contract_decisions() {
         assert!(out.ends_with(&approval), "{out}");
     }
 
-    let legacy = ok(&d, &["add", "Old revise"]).trim().to_owned();
+    let legacy = ok(&d, &["add", "Old revise", "--proposed"])
+        .trim()
+        .to_owned();
     let key = key_of(&d, &legacy);
     let file = d.join(format!(".blt/open/{key}.md"));
     let mut issue = billet::issue::decode(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -8412,9 +8439,7 @@ fn crew_follows_blt_dir() {
         git_repo(place, &["init", "-q", "-b", "main"]);
         ok(place, &["init", "--no-hooks"]);
     }
-    let id = ok(&b, &["add", "only in b", "--approved"])
-        .trim()
-        .to_string();
+    let id = ok(&b, &["add", "only in b"]).trim().to_string();
     git_repo(&a, &["add", "-A"]);
     git_repo(&a, &["commit", "-qm", "registry"]);
     let wt = s.join("a-wt");
@@ -8668,7 +8693,9 @@ fn crew_linked_worktree() {
     fs::write(main.join("code.txt"), "a\n").unwrap();
     ok(&main, &["init", "--no-hooks"]);
     let id = add(&main, "Worktree issue");
-    let proposal = ok(&main, &["add", "Proposal"]).trim().to_string();
+    let proposal = ok(&main, &["add", "Proposal", "--proposed"])
+        .trim()
+        .to_string();
     git(&main, &["add", "-A"]);
     git(&main, &["commit", "-qm", "init"]);
     let wt = main.with_file_name("main-b1");
@@ -8721,7 +8748,7 @@ fn crew_linked_worktree() {
     for command in [
         format!("show {id}"),
         format!("review {id} --summary \"round 01: <one line>\""),
-        "add TITLE --body TEXT".to_string(),
+        "add TITLE --body TEXT --proposed".to_string(),
     ] {
         assert!(
             out.contains(&format!("`{rooted}{command}")),
@@ -10233,7 +10260,9 @@ fn crew_work_checks_the_crew_file_and_chooses_a_profile() {
 fn crew_sessions_run_the_agents() {
     let s = Supervised::new("ssession", &["claude", "codex"]);
     s.write_crew_file(&mixed_crew_file(&profile_json("", "claude")));
-    let id = ok(&s.main, &["add", "Sessions"]).trim().to_string();
+    let id = ok(&s.main, &["add", "Sessions", "--proposed"])
+        .trim()
+        .to_string();
     let key = key_of(&s.main, &id);
     let docs = format!(".blt/docs/{key}");
     s.refused(
@@ -10622,7 +10651,9 @@ fn crew_status_names_the_agent_of_each_document() {
         "{status}"
     );
 
-    let plain = ok(&s.main, &["add", "Prepared"]).trim().to_string();
+    let plain = ok(&s.main, &["add", "Prepared", "--proposed"])
+        .trim()
+        .to_string();
     ok(
         &s.main,
         &[

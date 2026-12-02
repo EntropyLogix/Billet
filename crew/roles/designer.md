@@ -34,5 +34,5 @@ issue.
    issues are ready for their approval (`{{BLT}} approve ID`).
 
 Of the commands that change the registry, you may run only
-`{{BLT}} update` (description), `{{BLT}} add` (only for proposals outside
+`{{BLT}} update` (description), `{{BLT}} add --proposed` (only for proposals outside
 this issue's scope), `{{BLT}} dep add`, and `{{BLT}} note`.

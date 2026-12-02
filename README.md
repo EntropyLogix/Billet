@@ -44,7 +44,6 @@ cd myproject
 blt init
 blt start
 id=$(blt add "Fix flaky test" -p 1 --body "details here")
-blt approve "$id"
 blt ready
 blt show "$id"
 blt claim "$id" --by agent-1
@@ -58,17 +57,18 @@ An issue moves through five statuses:
 
 | Status | Meaning | Next step |
 | --- | --- | --- |
-| `proposed` | definition: the contract is being worked out, not work yet | `approve` → `open`; `close` rejects it |
-| `open` | the contract is agreed and can be implemented | `claim` → `claimed`; `revise` → `proposed` |
+| `proposed` | an idea that is not thought through yet; not work | `approve` → `open`; `close` rejects it |
+| `open` | work that a person wants; it can be implemented | `claim` → `claimed`; `revise` → `proposed` |
 | `claimed` | one agent or person is working on it | `review` → `review`; `unclaim` → `open` |
 | `review` | the work is handed over for review | `rework` → `claimed` (same assignee); `close` → `closed` |
 | `closed` | done or rejected; the file moves to `.blt/closed/` | `reopen` → `open` |
 
 A person may close an issue from any active status, with or without a review.
-`blt add` creates a proposal unless `--approved` is supplied. An agent adds
-`--approved` when a person asked for the issue or agreed to it. Work that the
-agent found itself stays a proposal, and the agent leaves a `blt note` on the
-issue where it found the work. Approving, revising, returning for rework, and
+`blt add` creates an `open` issue. `blt add --proposed` creates a proposal,
+for an idea that is not thought through yet. An agent adds work that it found
+itself with `--proposed`, and leaves a `blt note` on the issue where it found
+the work. `blt revise` returns an `open` issue to `proposed` when its idea is
+not thought through yet. Approving, revising, returning for rework, and
 closing issues are human decisions unless a person explicitly instructs an
 agent for that issue.
 
@@ -317,7 +317,7 @@ in the repository of the session. Set the client permission at the top level:
 ```text
 blt init [--no-hooks] [--prefix P]
 blt start [--json|--hook-json]
-blt add TITLE [--approved] [-p|--priority N] [--body TEXT|-] [--dep ID ...]
+blt add TITLE [--proposed] [-p|--priority N] [--body TEXT|-] [--dep ID ...]
 blt ready [--json]
 blt show ID [--json]
 blt list [--status proposed|open|claimed|review|closed|all] [--release NAME] [--sort oldest|newest] [--json | --markdown FILE]
@@ -452,7 +452,7 @@ When an agent discovers such prerequisite work, it creates the issue,
 adds the dependency, records a note, and releases its claim:
 
 ```sh
-blocker=$(blt add "Fix prerequisite")
+blocker=$(blt add "Fix prerequisite" --proposed)
 blt dep add CURRENT "$blocker"
 blt note CURRENT "Blocked by prerequisite work"
 blt unclaim CURRENT
@@ -463,11 +463,11 @@ leave a note explaining the correction.
 
 ### Releases
 
-Plan a release with an ordinary issue and dependencies. Approve the release
-issue, then add each planned issue as a dependency:
+Plan a release with an ordinary issue and dependencies. Add the release issue,
+then add each planned issue as a dependency:
 
 ```sh
-rel=$(blt add "Release 1.3.0" --approved)
+rel=$(blt add "Release 1.3.0")
 blt dep add "$rel" ID
 blt dep add "$rel" ANOTHER_ID
 blt show "$rel"

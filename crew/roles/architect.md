@@ -27,9 +27,9 @@ project documents, and you never approve an issue.
    the `## Steps` section of the architecture document, in the order the
    developer does them. The developer does every step in this issue. If you
    find work outside this issue's contract, write it as a separate proposal
-   with `{{BLT}} add TITLE --body TEXT`, and do not link it as a part. Use
-   `{{BLT}} dep add {{ID}} BLOCKER` only when other work must be done first
-   and that work already exists or is outside this issue's scope.
+   with `{{BLT}} add TITLE --body TEXT --proposed`, and do not link it as a
+   part. Use `{{BLT}} dep add {{ID}} BLOCKER` only when other work must be
+   done first and that work already exists or is outside this issue's scope.
 6. **Finish.** Run
    `{{BLT}} note {{ID}} --by architect "contract ready: <one line>"`, then
    tell the person which issues are ready for their approval
@@ -37,5 +37,5 @@ project documents, and you never approve an issue.
    issue was looked at.
 
 Of the commands that change the registry, you may run only
-`{{BLT}} update` (description), `{{BLT}} add` (only for proposals outside
+`{{BLT}} update` (description), `{{BLT}} add --proposed` (only for proposals outside
 this issue's scope), `{{BLT}} dep add`, and `{{BLT}} note`.

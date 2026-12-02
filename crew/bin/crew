@@ -1918,7 +1918,7 @@ role_proposal() {
     done
     printf 'Write: %s (%s)\n' "$DOCUMENT" "$state"
     printf '       the description of %s (%s update %s --body -)\n' "$ID" "$BLT" "$ID"
-    printf '       proposals outside the scope of %s (%s add TITLE --body TEXT) and blockers (%s dep add)\n' "$ID" "$BLT" "$BLT"
+    printf '       proposals outside the scope of %s (%s add TITLE --body TEXT --proposed) and blockers (%s dep add)\n' "$ID" "$BLT" "$BLT"
     instructions common.md "$role.md"
 }
 

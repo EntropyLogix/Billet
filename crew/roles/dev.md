@@ -4,8 +4,8 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
 `{{DECISION}}` and contract; ask if unclear.
 
 - Work in `Worktree:`. Change only the contract scope. Record unrelated
-  work with `{{BLT}} add TITLE --body TEXT`; do not fix it.
-- Run required checks. Do not commit, push or tag unless the person asks.
+  work with `{{BLT}} add TITLE --body TEXT --proposed`; do not fix it.
+- Run required checks. Commit, push or tag only when the person asks.
 - Release work: prepare metadata and packaging; person runs `{{BLT}} release`, tags, publishes.
 - If work is large or unclear and `Architect:` says "not reviewed", ask the
   person if the architect goes first. For a visible change, ask the same if

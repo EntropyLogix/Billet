@@ -167,26 +167,26 @@ contract and acceptance checks for v1.
 ### Issue Workflow
 
 - The lifecycle is `proposed` → `open` → `claimed` → `review` → `closed`.
-  `proposed` means the contract is not approved yet and the issue is not
-  work. `add` creates a `proposed` issue; `add --approved` creates it
-  directly as `open` and records the same `approved` history entry as
-  `approve`. Agents create issues without `--approved`; approving is a
-  human action.
-- `proposed` is where an issue is defined. Discussion and analysis happen
-  while the issue is `proposed`; their outcome is folded into the
-  description, which states the current contract (problem, decisions,
-  scope, acceptance) and is rewritten as decisions change rather than
-  appended to. Agents may `update` the description and add issue documents
-  (see Issue Documents) while working on the definition with a person;
-  `claim` still refuses a `proposed` issue. `approve` means the contract is
-  agreed and the issue can be implemented.
+  `proposed` is an idea that is not thought through yet; it is not work.
+  `open` is work that a person wants. `add` creates an `open` issue and
+  records the same `approved` history entry as `approve`; `add --proposed`
+  creates a `proposed` issue, only for an idea that is not thought through
+  yet. Agents create work they found themselves with `--proposed`;
+  approving is a human action.
+- While an issue is `proposed`, people and agents think the idea through.
+  The outcome goes into the description, which states the current contract
+  (problem, decisions, scope, acceptance) and is rewritten as decisions
+  change rather than appended to. Agents may `update` the description and
+  add issue documents (see Issue Documents) while they work on the idea
+  with a person; `claim` still refuses a `proposed` issue. `approve` makes
+  the issue work that a person wants, and it can be implemented.
 - Every issue has a priority from 0 (highest) to 4; there is no issue
   without a priority. `add` without `-p` sets 2. People set the intended
   priority with `update ID -p N`, typically when approving. `update -p`
   works in every status and adds no history entry.
 - `approve ID` moves a `proposed` issue to `open`, records a history
   entry, and prints `approved ID`. `revise ID --reason TEXT` returns an
-  `open` issue to `proposed` when its approved contract has to be reworked
+  `open` issue to `proposed` when its idea is not thought through yet,
   before anyone starts on it, and prints `returned ID to proposed`. Both
   change only the named issue. Both are workflow rules for humans, not an
   access-control boundary.
@@ -376,8 +376,8 @@ contract and acceptance checks for v1.
   - submit with `blt review ID --summary TEXT`; approving, revising,
     returning for rework, and closing are for people unless a person
     explicitly says otherwise for that issue;
-  - work found along the way becomes `blt add TITLE --body TEXT` (a
-    proposal, not work) plus a `blt note` on the issue where it was found;
+  - work found along the way becomes `blt add TITLE --body TEXT --proposed`
+    (a proposal, not work) plus a `blt note` on the issue where it was found;
   - the issue description is the current contract: rewrite it with
     `blt update ID --body -` as decisions change instead of appending, and
     write long analyses and reports directly in the `Documents:` directory
@@ -386,8 +386,8 @@ contract and acceptance checks for v1.
     documents, not in new issues; work that must happen first, and that
     already exists or is outside the issue's scope, is a separate issue and
     a blocker: if that work has no issue yet, the agent creates one with
-    `blt add TITLE --body TEXT`, then runs `blt dep add ID BLOCKER` (ID
-    waits for BLOCKER), leaves a `blt note` on its issue, and runs
+    `blt add TITLE --body TEXT --proposed`, then runs
+    `blt dep add ID BLOCKER` (ID waits for BLOCKER), leaves a `blt note` on its issue, and runs
     `blt unclaim ID`; a closed blocker stops blocking without removing the
     link; the agent removes a dependency with `blt dep rm` only to undo its
     own mistake, with a `blt note`;
@@ -633,10 +633,10 @@ contract and acceptance checks for v1.
 - Check one-line note bounds, both `--body` input modes, compact JSON, and
   selective memory loading. Verify that read commands never dump unrelated
   bodies into agent context.
-- Walk the full lifecycle: `add` creates `proposed`, which neither `ready`
-  nor `claim` (also with `--force`) accepts; `approve` makes it ready;
-  `revise` returns it to `proposed`; `add --approved` starts at `open`
-  with the same `approved` history entry as `approve`;
+- Walk the full lifecycle: `add --proposed` creates `proposed`, which
+  neither `ready` nor `claim` (also with `--force`) accepts; `approve` makes
+  it ready; `revise` returns it to `proposed`; `add` starts at `open` with
+  the same `approved` history entry as `approve`; `--approved` is refused;
   `rework` returns `review` to `claimed`; a rejected proposal closes.
 - Run `init` against existing `.claude/settings.json` and
   `.codex/hooks.json` with custom key order and formatting, and verify that

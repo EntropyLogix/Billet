@@ -101,7 +101,7 @@ writes `blt.exe` and adds the directory to the user `PATH` when needed. The
 From source, with Rust 1.89 or newer:
 
 ```sh
-cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.3.1
+cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.4.0
 cargo install --path . --locked    # from a checkout
 ```
 
@@ -493,21 +493,42 @@ person runs the release actions after review: `blt release`, the version tag and
 publication. The developer does not run those actions unless the person gives
 separate permission.
 
-Before the person publishes a release, run this checklist:
+The person publishes a release with one script:
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo package --locked
-blt release 1.3.0
-blt list --release 1.3.0
-git tag v1.3.0
-git push origin v1.3.0
+packaging/release.sh 1.3.0
 ```
 
-The repository has no changelog file. `.github/workflows/release.yml` generates
-GitHub release notes with `gh release create --generate-notes`.
+Each step stops on an error:
+
+1. Check: `git`, `cargo`, `blt` and `gh` are installed and `gh auth status`
+   passes; the tree is on `main` with no changes, `main` is not behind
+   `origin/main`, `packaging/check-release.sh 1.3.0` passes, and the tag
+   `v1.3.0` does not exist here or on `origin`.
+2. Run the gates: `cargo fmt --check`,
+   `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`
+   and `cargo package --locked`.
+3. Ask, then push `main` and wait for its `ci` run.
+4. Start a trial run of `.github/workflows/release.yml` on `main` and wait for
+   it. A trial run tests and builds, and publishes nothing.
+5. Run `blt release 1.3.0`, commit the `.blt` change and add the tag `v1.3.0`.
+6. Ask, then push `main` and the tag, wait for the `release.yml` run of the
+   tag, and show `gh release view v1.3.0`.
+7. Print `Next:` with `blt-loop archive ID...` for the issues of the
+   release.
+
+If the run of the tag fails before `gh release create`, nothing is published.
+Delete the tag, fix the problem, and run the script again:
+
+```sh
+git push --delete origin v1.3.0
+git tag -d v1.3.0
+```
+
+The repository has no changelog file. `release.yml` gives
+`packaging/notes/TAG.md` (for example `packaging/notes/v1.3.0.md`), when it
+exists, to `gh release create --notes-file`; GitHub adds the generated notes
+after it.
 
 If `blt release 1.2.4` was forgotten, `blt release 1.2.5` seals every still
 unsealed closed issue. Correct an individual issue with

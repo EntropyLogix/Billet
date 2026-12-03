@@ -17711,6 +17711,263 @@ fn release_metadata_check_matches_package_lock_readme_and_tag() {
     assert!(String::from_utf8_lossy(&wrong_lock.stderr).contains("Cargo.lock"));
 }
 
+#[test]
+fn release_workflow_trial_run_publishes_nothing() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let yml = fs::read_to_string(root.join(".github/workflows/release.yml")).unwrap();
+    let lines: Vec<&str> = yml.lines().collect();
+    let jobs = lines.iter().position(|l| *l == "jobs:").unwrap();
+    assert!(lines[..jobs].contains(&"  workflow_dispatch:"));
+    let release = lines.iter().position(|l| *l == "  release:").unwrap();
+    assert_eq!(lines[release + 1], "    needs: build");
+    assert_eq!(lines[release + 2], "    if: github.ref_type == 'tag'");
+    assert!(
+        lines[..release]
+            .iter()
+            .all(|l| !l.contains("gh release") && !l.contains("TAP_TOKEN"))
+    );
+    let trial = lines
+        .iter()
+        .position(|l| *l == "      - name: Check that a trial run is on main")
+        .unwrap();
+    assert!(trial < release);
+    assert_eq!(lines[trial + 1], "        if: github.ref_type != 'tag'");
+    assert_eq!(
+        lines[trial + 4],
+        "          [ \"$GITHUB_REF\" = refs/heads/main ] || {"
+    );
+    assert_eq!(lines[trial + 6], "            exit 1");
+    assert!(yml.contains("notes=(--notes-file \"packaging/notes/$GITHUB_REF_NAME.md\")"));
+    assert!(yml.contains("\"${notes[@]}\" --generate-notes"));
+    assert!(!yml.contains("${GITHUB_REF_NAME#v}-"));
+    assert!(
+        root.join(format!("packaging/notes/v{}.md", env!("CARGO_PKG_VERSION")))
+            .is_file()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn release_script_refuses_before_network() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("release-script");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version = env!("CARGO_PKG_VERSION");
+    let repo = d.join("repo");
+    fs::create_dir_all(repo.join("packaging")).unwrap();
+    for name in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        "packaging/check-release.sh",
+        "packaging/release.sh",
+    ] {
+        fs::copy(root.join(name), repo.join(name)).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "Initial"]);
+    let origin = d.join("origin.git");
+    let o = Command::new("git")
+        .args(["init", "-q", "--bare", "-b", "main"])
+        .arg(&origin)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&["push", "-q", "origin", "main"]);
+
+    let log = d.join("calls.log");
+    let tools = d.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    for name in ["sh", "git", "tr", "sed", "head", "awk", "grep"] {
+        let found = std::env::split_paths(&path)
+            .map(|p| p.join(name))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("{name} not on PATH"));
+        std::os::unix::fs::symlink(found, tools.join(name)).unwrap();
+    }
+    let stub = |dir: &Path, name: &str| {
+        let p = dir.join(name);
+        fs::write(
+            &p,
+            format!(
+                "#!/bin/sh\necho \"{name} $*\" >> '{}'\nexit 1\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    stub(&tools, "cargo");
+    stub(&tools, "blt");
+    let gh_out = d.join("gh-out");
+    fs::create_dir_all(&gh_out).unwrap();
+    stub(&gh_out, "gh");
+    let gh_in = d.join("gh-in");
+    fs::create_dir_all(&gh_in).unwrap();
+    let p = gh_in.join("gh");
+    fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\necho \"gh $*\" >> '{}'\n[ \"$*\" = \"auth status\" ]\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    let git_off = d.join("git-off");
+    fs::create_dir_all(&git_off).unwrap();
+    let p = git_off.join("git");
+    fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = ls-remote ] && exit 128\nexec '{}' \"$@\"\n",
+            tools.join("git").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run = |ver: &str, extra: &[&PathBuf]| {
+        let _ = fs::remove_file(&log);
+        let mut search: Vec<PathBuf> = extra.iter().map(|p| (*p).clone()).collect();
+        search.push(tools.clone());
+        let o = Command::new(tools.join("sh"))
+            .arg("packaging/release.sh")
+            .arg(ver)
+            .current_dir(&repo)
+            .env("PATH", std::env::join_paths(search).unwrap())
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let calls = fs::read_to_string(&log).unwrap_or_default();
+        (o, calls)
+    };
+    let release = |ver: &str, gh: Option<&PathBuf>| run(ver, gh.as_slice());
+    let refuses = |ver: &str, gh: Option<&PathBuf>, message: &str, expected_calls: &str| {
+        let (o, calls) = release(ver, gh);
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{message}: {stderr}");
+        assert!(stderr.contains(message), "{message}: {stderr}");
+        assert_eq!(calls, expected_calls, "{message}");
+    };
+
+    let o = Command::new("sh")
+        .arg("packaging/release.sh")
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("usage: packaging/release.sh VERSION"));
+
+    let out = Some(&gh_out);
+    let logged_in = Some(&gh_in);
+    let tag = format!("v{version}");
+    refuses(version, None, "gh is not installed", "");
+    refuses(version, out, "gh is not logged in", "gh auth status\n");
+
+    git(&["checkout", "-q", "-b", "other"]);
+    refuses(version, out, "not on main", "");
+    git(&["checkout", "-q", "main"]);
+
+    fs::write(repo.join("new.txt"), "x").unwrap();
+    refuses(version, out, "the tree has changes", "");
+    fs::remove_file(repo.join("new.txt")).unwrap();
+    fs::write(repo.join("README.md"), "changed").unwrap();
+    refuses(version, out, "the tree has changes", "");
+    git(&["checkout", "-q", "--", "README.md"]);
+
+    refuses("9.9.9", out, "version 9.9.9 does not match", "");
+
+    let (o, calls) = release(version, logged_in);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(calls, "gh auth status\ncargo fmt --check\n");
+
+    let (o, calls) = run(version, &[&git_off, &gh_in]);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("release: cannot list the tags on origin"),
+        "{stderr}"
+    );
+    assert_eq!(calls, "gh auth status\n");
+
+    git(&["tag", "-a", &tag, "-m", "tag"]);
+    git(&["push", "-q", "origin", &format!("refs/tags/{tag}")]);
+    git(&["tag", "-d", &tag]);
+    refuses(
+        version,
+        logged_in,
+        &format!("release: tag {tag} exists on origin"),
+        "gh auth status\n",
+    );
+
+    let other = d.join("other");
+    for args in [
+        vec![
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+        vec![
+            "-C",
+            other.to_str().unwrap(),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "Ahead",
+        ],
+        vec![
+            "-C",
+            other.to_str().unwrap(),
+            "push",
+            "-q",
+            "origin",
+            "main",
+        ],
+    ] {
+        let o = Command::new("git").args(&args).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    let tracked = |r: &str| {
+        let o = Command::new("git")
+            .args(["rev-parse", r])
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    assert_eq!(tracked("refs/remotes/origin/main"), tracked("main"));
+    refuses(
+        version,
+        logged_in,
+        "release: main is behind origin/main",
+        "gh auth status\n",
+    );
+
+    git(&["tag", "-a", &tag, "-m", "tag"]);
+    refuses(version, out, &format!("release: tag {tag} exists\n"), "");
+}
+
 #[cfg(unix)]
 #[test]
 fn release_scripts_trust_only_published_checksums() {

@@ -1,0 +1,110 @@
+#!/bin/sh
+set -eu
+
+fail() {
+    echo "release: $*" >&2
+    exit 1
+}
+
+step() {
+    echo
+    echo "== $*"
+}
+
+ask() {
+    printf '%s [y/N] ' "$1"
+    read -r answer || answer=
+    [ "$answer" = y ] || [ "$answer" = Y ] || fail "stopped: $1 not confirmed"
+}
+
+last_run() {
+    gh run list --workflow "$1" --event "$2" --commit "$3" \
+        --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+}
+
+wait_run() {
+    workflow=$1
+    event=$2
+    commit=$3
+    old=${4-}
+    id=
+    tries=0
+    while [ -z "$id" ]; do
+        id=$(last_run "$workflow" "$event" "$commit")
+        [ "$id" != "$old" ] || id=
+        if [ -z "$id" ]; then
+            tries=$((tries + 1))
+            [ "$tries" -le 60 ] || fail "no $workflow run for $commit"
+            sleep 5
+        fi
+    done
+    gh run watch "$id" --exit-status || fail "the $workflow run $id failed"
+}
+
+if [ "$#" -ne 1 ]; then
+    echo "usage: packaging/release.sh VERSION" >&2
+    exit 2
+fi
+version=$1
+tag=v$version
+
+step "Check"
+for tool in git cargo blt gh; do
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
+done
+root=$(git rev-parse --show-toplevel) || fail "not in a git repository"
+cd "$root"
+branch=$(git symbolic-ref --quiet --short HEAD) || branch=
+[ "$branch" = main ] || fail "not on main"
+[ -z "$(git status --porcelain)" ] || fail "the tree has changes"
+sh packaging/check-release.sh "$version" "$tag" || fail "version $version does not match the package"
+if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
+    fail "tag $tag exists"
+fi
+gh auth status >/dev/null 2>&1 || fail "gh is not logged in (gh auth login)"
+git fetch --quiet origin main || fail "cannot fetch origin main"
+[ "$(git rev-list --count main..origin/main)" = 0 ] || fail "main is behind origin/main"
+status=0
+git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || status=$?
+case $status in
+0) fail "tag $tag exists on origin" ;;
+2) ;;
+*) fail "cannot list the tags on origin" ;;
+esac
+
+step "Gates"
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo package --locked
+
+step "Push main"
+ask "Push main to origin?"
+git push origin main
+commit=$(git rev-parse HEAD)
+wait_run ci.yml push "$commit"
+
+step "Trial run of release.yml"
+old=$(last_run release.yml workflow_dispatch "$commit")
+gh workflow run release.yml --ref main
+wait_run release.yml workflow_dispatch "$commit" "$old"
+
+step "Seal and tag"
+blt release "$version"
+git add .blt
+if ! git diff --cached --quiet; then
+    git commit -m "Seal release $version"
+fi
+git tag -a "$tag" -m "Billet $tag"
+commit=$(git rev-parse HEAD)
+
+step "Push main and $tag"
+ask "Push main and $tag to origin?"
+old=$(last_run release.yml push "$commit")
+git push --atomic origin main "refs/tags/$tag"
+wait_run release.yml push "$commit" "$old"
+gh release view "$tag"
+
+ids=$(blt list --release "$version" | awk '{print $1}' | tr '\n' ' ')
+echo
+echo "Next: blt-loop archive ${ids% }"

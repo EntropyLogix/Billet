@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-02T12:37:39Z"
-updated_at: "2026-12-02T14:00:46Z"
+updated_at: "2026-12-03T20:44:22Z"
 closed_at: "2026-12-02T13:22:25Z"
 release: "1.3.1"
 claim_id: null
@@ -69,4 +69,5 @@ Write all text for agents in simple Basic English: few tokens, clear, one meanin
 
 - 2026-12-02 12:41:38 UTC dev: found B53 (proposed): the workflow text itself says 'Run blt start', so the hook payload can still cause a second run
 - 2026-12-02 12:52:36 UTC lead: contract changed with the person's approval: init removes the old line when the new line is also present
+- 2026-12-03 20:44:22 UTC archivist: archive: summary written
 

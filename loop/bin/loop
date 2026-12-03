@@ -54,6 +54,7 @@ Usage:
 
 Internal forms, for agents, not for people:
     blt-loop archive --finish ID...
+    blt-loop close ID --finish [--summary TEXT]
     blt-loop invoke
     blt-loop session start ID ROLE [--extra N]
     blt-loop session one ID ROLE [--extra [N]]
@@ -198,6 +199,7 @@ render() {
         -e "s|{{ROOT}}|$(escape "$(quote "$ROOT")")|g" \
         -e "s|{{BASE}}|$(escape "$BASE")|g" \
         -e "s|{{FILES}}|$(escape "${FILES:-}")|g" \
+        -e "s|{{FINISH}}|$(escape "${FINISH_CMD:-}")|g" \
         -e "s|{{CONFIG}}|$(escape "$CONFIG_SHOWN")|g" \
         -e "s|{{LOOP_FILE}}|$(escape "${LOOP_SHOWN:-}")|g" \
         "$1"
@@ -245,7 +247,17 @@ next_step() {
             ;;
         claimed | open) open_next ;;
         proposed) printf 'a person approves it (blt approve %s)' "$ID" ;;
-        closed) archive_next ;;
+        closed)
+            if new_case; then
+                if closer_session_running; then
+                    pending_text
+                else
+                    printf '%s close %s --finish (commits the files of %s)' "$(loop_command_str)" "$ID" "$ID"
+                fi
+            else
+                archive_next
+            fi
+            ;;
         *) printf 'none' ;;
     esac
 }
@@ -1320,8 +1332,87 @@ worktree_listed() {
 }
 
 registry_committed() {
-    [ "$STATUS" = closed ] &&
-        [ -z "$(git status --porcelain -- ":(glob).blt/*/$KEY.md" "$DOCS")" ]
+    [ "$STATUS" = closed ] && [ -z "$(issue_files)" ]
+}
+
+issue_files() {
+    git --no-optional-locks -C "$ROOT" status --porcelain -z --untracked-files=all --no-renames \
+        -- ":(glob).blt/*/$KEY.md" "$DOCS" 2>/dev/null | tr '\0' '\n' | cut -c4- | awk 'NF'
+}
+
+issue_prefix() {
+    issue_top=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null) || return 1
+    issue_top=$(absolute "$issue_top") || return 1
+    issue_pre=
+    [ "$ROOT" = "$issue_top" ] || issue_pre=${ROOT#"$issue_top/"}/
+}
+
+new_case() {
+    [ "$STATUS" = closed ] || return 1
+    case $(archive_state) in
+        full | none) ;;
+        *) return 1 ;;
+    esac
+    [ -z "$(git --no-optional-locks -C "$ROOT" status --porcelain --untracked-files=all -- "$DOCS/summary.md" 2>/dev/null)" ] &&
+        [ -n "$(issue_files)" ]
+}
+
+uncommitted_line() {
+    issue_prefix || return 0
+    issue_files | while IFS= read -r issue_file; do
+        printf ' %s' "${issue_file#"$issue_pre"}"
+    done
+}
+
+closer_session_running() {
+    cs_hash=$(printf '%s' "$ROOT" | git hash-object --stdin | cut -c1-16)
+    for cs_dir in "${XDG_STATE_HOME:-$HOME/.local/state}/blt-loop/$cs_hash/$KEY/sessions"/*; do
+        [ -f "$cs_dir/info" ] || continue
+        [ "$cs_dir" = "${OWN_SESSION:-}" ] && continue
+        [ "$(value "$cs_dir/info" role)" = closer ] || continue
+        session_running "$cs_dir" && return 0
+    done
+    return 1
+}
+
+pending_text() {
+    printf 'none: blt-loop commits the files of %s when this session ends' "$ID"
+}
+
+commit_issue_files() {
+    issue_prefix || return 1
+    subject="Record the sessions of $TITLE"
+    set --
+    list=$(issue_files)
+    while IFS= read -r issue_file; do
+        [ -n "$issue_file" ] || continue
+        set -- "$@" "$issue_file"
+        case ${issue_file#"$issue_pre"} in
+            .blt/*/*/*) ;;
+            .blt/*/"$KEY.md") subject="Close $TITLE" ;;
+        esac
+    done <<EOF
+$list
+EOF
+    [ $# -gt 0 ] || return 1
+    real_index=$(git -C "$issue_top" rev-parse --git-path index) || return 1
+    case $real_index in /*) ;; *) real_index=$issue_top/$real_index ;; esac
+    if [ -e "$real_index.lock" ]; then
+        printf 'fatal: Unable to create %s.lock: File exists.\n' "$real_index" >&2
+        return 1
+    fi
+    temp_index=$real_index.loop-finish.$$
+    rm -f "$temp_index"
+    if GIT_INDEX_FILE=$temp_index git -C "$issue_top" read-tree HEAD >&2 &&
+        GIT_INDEX_FILE=$temp_index git -C "$issue_top" --literal-pathspecs add -A -- "$@" >&2 &&
+        GIT_INDEX_FILE=$temp_index git -C "$issue_top" commit -q -m "$subject" >&2; then
+        rm -f "$temp_index"
+        git -C "$issue_top" --literal-pathspecs reset -q -- "$@" >&2 || return 1
+        COMMITTED="$(git -C "$issue_top" rev-parse --short HEAD) $subject"
+        return 0
+    fi
+    rm -f "$temp_index"
+    return 1
 }
 
 check_registry() {
@@ -1339,6 +1430,12 @@ check_registry() {
 }
 
 role_close() {
+    for arg do
+        if [ "$arg" = --finish ]; then
+            close_finish "$@"
+            return
+        fi
+    done
     [ $# -ge 1 ] || refuse "usage: blt-loop close ID..."
     for arg do
         case $arg in
@@ -1367,6 +1464,177 @@ role_close() {
         close_archive "$@"
         return
     fi
+    close_checks
+    if [ "$start" = "$last" ]; then
+        registry_committed &&
+            refuse "$ID is closed and its registry files are committed: the closer has nothing left to do." \
+                "Next: $(next_step)"
+        new_case && closer_session_running && pending_refusal
+    fi
+    shown_start=$start
+    shown_last=4
+    if [ "$steps" = closer-main.md ]; then
+        shown_last=2
+        [ "$start" -gt 2 ] && shown_start=2
+    else
+        [ "$start" -gt 4 ] && shown_start=4
+    fi
+    FINISH_CMD="cd $(quote "$ROOT") && $(loop_command_str) close $ID --finish"
+    [ "$STATUS" = review ] && FINISH_CMD="$FINISH_CMD --summary TEXT"
+    header "closer"
+    printf 'Worktree: %s (branch %s%s)\n' "$WORKTREE" "$BRANCH" "$removed"
+    printf 'Code:  %s\n' "$STATE"
+    printf 'Main:  %s (branch %s)\n' "$MAIN" "$MAIN_BRANCH"
+    if [ "$steps" = closer-main.md ]; then
+        printf 'Mode:  the code is in the main checkout: no rebase, merge, or removal\n'
+    else
+        printf 'Mode:  the code is on its own branch: rebase, merge, and removal\n'
+    fi
+    if [ "$shown_start" -gt 1 ]; then
+        printf 'Start: step %s of %s (the steps before it are done)\n' "$shown_start" "$shown_last"
+    else
+        printf 'Start: step 1 of %s\n' "$shown_last"
+    fi
+    printf 'Decision: accepted (%s)\n' "$DECISION"
+    printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
+    printf '       %s\n' "$HANDOFF"
+    printf 'Write: no loop documents\n'
+    instructions common.md closer.md
+    render "$SKILL_DIR/roles/$steps" | awk -v start="$shown_start" '
+        /^[0-9]+\. / { item = $0 + 0; print_item = item >= start; if (print_item) print; next }
+        item && /^   / { if (print_item) print; next }
+        { item = 0; print }'
+    printf '\n'
+}
+
+pending_refusal() {
+    refuse "$ID is closed, and blt-loop commits its files when this closer session ends: the closer has nothing left to do." \
+        "Next: $(next_step)"
+}
+
+close_recorded() {
+    [ "$ROUNDS" -gt 0 ] || return 1
+    round_file="$DOCS/review/$(round_name "$ROUNDS")"
+    [ -f "$ROOT/$round_file/decision.md" ] && [ "$(verdict "$ROOT/$round_file/decision.md")" = accepted ] &&
+        [ -f "$ROOT/$round_file/handoff.md" ] &&
+        [ -n "$(recorded Worktree "$ROOT/$round_file/handoff.md")" ] &&
+        [ -n "$(recorded Branch "$ROOT/$round_file/handoff.md")" ]
+}
+
+close_usage() {
+    refuse "usage: blt-loop close ID --finish [--summary TEXT]"
+}
+
+close_finish() {
+    finish_id=
+    finish_summary=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --finish) ;;
+            --summary)
+                [ $# -ge 2 ] && [ -n "$2" ] || close_usage
+                finish_summary=$2
+                shift
+                ;;
+            -*) close_usage ;;
+            *)
+                [ -z "$finish_id" ] || close_usage
+                finish_id=$1
+                ;;
+        esac
+        shift
+    done
+    case $finish_id in
+        '') close_usage ;;
+        *[[:space:]]*) refuse "invalid issue ID" ;;
+    esac
+    FINISH_MODE=finish
+    load "$finish_id"
+    finish_run
+}
+
+finish_line() {
+    FINISH_LINES="$FINISH_LINES$1
+"
+}
+
+finish_failed() {
+    printf '%s' "$FINISH_LINES"
+    refuse "$ID: $1 failed; the steps before it are done." \
+        "Next: fix the cause, then run $(loop_command_str) close $ID --finish"
+}
+
+finish_run() {
+    if [ "$STATUS" = closed ]; then
+        case $(archive_state) in
+            committed | uncommitted) finish_archived ;;
+        esac
+        [ -z "$(git --no-optional-locks -C "$ROOT" status --porcelain --untracked-files=all -- "$DOCS/summary.md" 2>/dev/null)" ] ||
+            finish_archived
+    fi
+    remove_worktree=no
+    delete_branch=no
+    if [ "$STATUS" != closed ] || close_recorded; then
+        close_checks
+        if [ "$steps" = closer-main.md ]; then
+            merged_start=2
+        else
+            merged_start=4
+        fi
+        [ "$start" -ge "$merged_start" ] ||
+            refuse "$ID: the code is not merged into $MAIN_BRANCH yet." "Next: $(loop_command_str) close $ID"
+        [ "$STATUS" = closed ] || [ -n "$finish_summary" ] || close_usage
+        if [ "$steps" = closer-branch.md ]; then
+            worktree_listed && remove_worktree=yes
+            (cd "$MAIN" && git rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null) && delete_branch=yes
+        fi
+        if [ "$FINISH_MODE" = session ] && { [ "$remove_worktree" = yes ] || [ "$delete_branch" = yes ]; }; then
+            printf 'Not committed: %s has closer steps left: %s close %s --finish\n' "$ID" "$(loop_command_str)" "$ID"
+            exit 0
+        fi
+    fi
+    if [ "$STATUS" = closed ] && [ "$remove_worktree" = no ] && [ "$delete_branch" = no ]; then
+        new_case ||
+            refuse "$ID is closed and its registry files are committed: the closer has nothing left to do." \
+                "Next: $(next_step)"
+        closer_session_running && pending_refusal
+    fi
+    FINISH_LINES=
+    if [ "$remove_worktree" = yes ]; then
+        (cd "$MAIN" && git worktree remove "$WORKTREE") >/dev/null || finish_failed "git worktree remove $WORKTREE"
+        finish_line "Worktree: removed $WORKTREE"
+    fi
+    if [ "$delete_branch" = yes ]; then
+        (cd "$MAIN" && git branch -d "$BRANCH") >/dev/null || finish_failed "git branch -d $BRANCH"
+        finish_line "Branch: deleted $BRANCH"
+    fi
+    if [ "$STATUS" != closed ]; then
+        (cd "$ROOT" && blt close "$ID" --reason "accepted in round $ROUND" --summary "$finish_summary") >/dev/null ||
+            finish_failed "blt close $ID"
+        finish_line "Closed: $ID (accepted in round $ROUND)"
+        load "$ID"
+    fi
+    if new_case; then
+        if closer_session_running; then
+            finish_line "Commit: blt-loop commits the files of $ID when this session ends"
+        else
+            commit_issue_files || finish_failed "the commit of the files of $ID"
+            finish_line "Commit: $COMMITTED"
+        fi
+    fi
+    if [ "$FINISH_MODE" = session ]; then
+        printf '%s' "$FINISH_LINES" | grep '^Commit: '
+        return 0
+    fi
+    printf '%s: finished\n%s' "$ID" "$FINISH_LINES"
+    printf 'Next: %s\n' "$(next_step)"
+}
+
+finish_archived() {
+    refuse "$ID is archived or being archived: close --finish does not change it." "Next: $(next_step)"
+}
+
+close_checks() {
     case $STATUS in
         review | closed) ;;
         *)
@@ -1476,36 +1744,6 @@ role_close() {
             [ "$STATUS" = closed ] && start=7
         fi
     fi
-    if [ "$start" = "$last" ] && registry_committed; then
-        refuse "$ID is closed and its registry files are committed: the closer has nothing left to do." \
-            "Next: $(next_step)"
-    fi
-    header "closer"
-    printf 'Worktree: %s (branch %s%s)\n' "$WORKTREE" "$BRANCH" "$removed"
-    printf 'Code:  %s\n' "$STATE"
-    printf 'Main:  %s (branch %s)\n' "$MAIN" "$MAIN_BRANCH"
-    if [ "$steps" = closer-main.md ]; then
-        printf 'Mode:  the code is in the main checkout: no rebase, merge, or removal\n'
-    else
-        printf 'Mode:  the code is on its own branch: rebase, merge, and removal\n'
-    fi
-    if [ "$start" -gt 1 ]; then
-        printf 'Start: step %s of %s (the steps before it are done)\n' "$start" "$last"
-    else
-        printf 'Start: step 1 of %s\n' "$last"
-    fi
-    printf 'Decision: accepted (%s)\n' "$DECISION"
-    printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
-    printf '       %s\n' "$HANDOFF"
-    printf 'Write: no loop documents\n'
-    instructions common.md closer.md
-    skip=
-    [ "$STATUS" = closed ] && [ "$steps" = closer-branch.md ] && skip=6
-    render "$SKILL_DIR/roles/$steps" | SKIP_STEP="$skip" awk -v start="$start" '
-        /^[0-9]+\. / { item = $0 + 0; print_item = item >= start && item != ENVIRON["SKIP_STEP"]; if (print_item) print; next }
-        item && /^   / { if (print_item) print; next }
-        { item = 0; print }'
-    printf '\n'
 }
 
 loop_command_str() {
@@ -2333,6 +2571,7 @@ role_status() {
                 return
                 ;;
         esac
+        new_case && printf 'Uncommitted:%s\n' "$(uncommitted_line)"
     fi
     [ "$STATUS" = review ] && printf 'Code:  %s\n' "$(code_state)"
     if [ "$ROUNDS" -eq 0 ]; then
@@ -2848,6 +3087,20 @@ $tmp"
     [ -f "$dir/exit" ] && return 0
     set_value "$info" ended "$(now)"
     record_session "$dir" "$code"
+    if [ "$(value "$info" role)" = closer ] && ! question_pending "$dir"; then
+        id=$(value "$info" id)
+        if [ -n "$id" ]; then
+            commit_out=$(cd "$ROOT" && "$SELF" session _commit "$id" "$dir" 2>&1)
+            commit_status=$?
+            if [ "$commit_status" -eq 0 ]; then
+                commit_line=$(printf '%s\n' "$commit_out" | grep -E '^(Commit|Not committed): ' | tail -n 1 || true)
+                [ -n "$commit_line" ] && printf '%s\n' "$commit_line" >"$dir/result"
+            else
+                commit_line=$(printf '%s\n' "$commit_out" | grep '^blt-loop: ' | head -n 1 | sed 's/^blt-loop: //' || true)
+                [ -n "$commit_line" ] && printf 'Not committed: %s\n' "$commit_line" >"$dir/result"
+            fi
+        fi
+    fi
     question_pending "$dir" || rm -rf "$tmp"
     printf '%s\n' "$code" >"$dir/exit.loop-tmp" && mv "$dir/exit.loop-tmp" "$dir/exit"
 }
@@ -3127,6 +3380,7 @@ session_launch() {
     sid=
     [ "$agent" = claude ] && sid=$(new_uuid)
     {
+        printf 'id=%s\n' "$ID"
         printf 'root=%s\n' "$ROOT"
         printf 'docs=%s\n' "$DOCS"
         printf 'state=%s\n' "$STATE"
@@ -3183,6 +3437,9 @@ session_report() {
         gone) printf '%s: ended, the process is gone without an exit code\n' "$name" ;;
         *) printf '%s: ended, exit code %s\n' "$name" "$code" ;;
     esac
+    if [ -f "$dir/result" ]; then
+        printf '  %s\n' "$(cat "$dir/result")"
+    fi
     if [ "$code" != 0 ] && [ "$code" != stopped ]; then
         printf '  log: %s, its end:\n' "$dir/log"
         tail -n 10 "$dir/log" 2>/dev/null | sed 's/^/    /'
@@ -3256,7 +3513,7 @@ session_answer() {
     cksum <"$ROOT/$wanted" >"$found/answered"
     tmp=$(value "$found/info" tmp)
     mkdir -p "$tmp"
-    rm -f "$found/exit" "$found/reported"
+    rm -f "$found/exit" "$found/reported" "$found/result"
     set_value "$found/info" ended ""
     pid=$(detach "$SELF" session _run "$found" resume) || exit 2
     printf '%s\n' "$pid" >"$found/pid"
@@ -3330,6 +3587,14 @@ Then reply with its output only."
     exit 1
 }
 
+session_commit() {
+    FINISH_MODE=session
+    OWN_SESSION=$2
+    load "$1"
+    new_case || return 0
+    finish_run
+}
+
 role_session() {
     [ $# -ge 1 ] || refuse "usage: blt-loop session start|one|wait|answer|stop|probe ..."
     form=$1
@@ -3342,6 +3607,7 @@ role_session() {
         stop) need && session_stop "$@" ;;
         probe) session_probe "$@" ;;
         _run) session_run "$@" ;;
+        _commit) need && session_commit "$@" ;;
         *) refuse "unknown session form \"$form\"; use start, one, wait, answer, stop, or probe" ;;
     esac
 }

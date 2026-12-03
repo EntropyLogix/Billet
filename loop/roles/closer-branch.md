@@ -1,9 +1,8 @@
 # Steps: code on its own branch
 
 Do the steps below in this order. blt-loop printed only the steps that are
-not done: it left out the steps before the first one that is not done,
-and for an issue that is already closed it also left out step 6. Each
-step keeps its number in the full list of 7.
+not done: it left out the steps before the first one that is not done.
+Each step keeps its number in the full list of 4.
 Never use `--force` or `-D`.
 
 1. **Commit the code.** In {{WORKTREE}}, run `git status --porcelain`. If
@@ -26,17 +25,10 @@ Never use `--force` or `-D`.
    in {{WORKTREE}} also fails, {{MAIN_BRANCH}} moved after the rebase:
    this is not a stop. Do step 2 and this step again; keep GATED. After 3
    failed merges, stop.
-4. **Remove the worktree.** Do this from {{MAIN}}, not from inside the worktree:
-   `cd {{MAIN}} && git worktree remove {{WORKTREE}}`.
-5. **Delete the branch.** `cd {{MAIN}} && git branch -d {{BRANCH}}`.
-6. **Close.** `{{BLT}} close {{ID}} --reason TEXT --summary TEXT`. The
-   reason is "accepted in round {{ROUND}}"; the summary is one line about
-   what the work changed, from the handoff.
-7. **Commit the registry.** Commit only the files of {{ID}}, so that
-   {{MAIN_BRANCH}} has the issue closed:
-   `cd {{ROOT}} && git add -A -- ':(glob).blt/*/{{KEY}}.md' {{DOCS}} && git commit`.
-   Before the commit, `git diff --cached --name-only` must show only those
-   files; other changes in the registry stay as they are.
+4. **Finish.** Run `{{FINISH}}`. When the command has `--summary TEXT`,
+   put one line about what the work changed, from the handoff, in place
+   of TEXT.
 
-Then tell the person the commits (hash and subject), that {{ID}} is closed,
-that the worktree and the branch are removed, and that nothing was pushed.
+Then tell the person the hash and subject of the code commit of step 1,
+if there is one, the lines of the `--finish` output, and that nothing was
+pushed.

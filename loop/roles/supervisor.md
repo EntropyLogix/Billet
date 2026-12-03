@@ -75,7 +75,8 @@ one exception to "never start a role yourself".
    If `Next:` names the designer or the architect, run that role first.
    Then go to step 3.
 6. **Closer:** when the lead accepts, `{{LOOP}} session start {{ID}} close`.
-   When it ends, show `{{LOOP}} status {{ID}}` to the person.
+   When it ends, tell the person the `Commit:` or `Not committed:` line of
+   wait, if there is one, and show `{{LOOP}} status {{ID}}`.
 
 After each start, run `{{LOOP}} session wait {{ID}}`. It blocks for up to
 about 9 minutes. Do not poll in another way.

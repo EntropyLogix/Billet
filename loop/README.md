@@ -22,7 +22,7 @@ audit, development) in role notes and documents, not in a status.
 | 2 | optional: `/blt-loop audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
 | 3 | `/blt-loop audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
 | 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
-| 5 | `/blt-loop close ID` after an accepted decision | the code committed and merged into `main`, the issue's branch removed, the issue closed, its `.blt` files committed on `main` |
+| 5 | `/blt-loop close ID` after an accepted decision | the code committed and merged into `main`, then `blt-loop close ID --finish` removes the issue's branch, closes the issue, and commits its `.blt` files on `main` |
 | 6 | optional, after close: `/blt-loop archive ID...` | the archivist writes `summary.md` for each closed issue, then runs `blt-loop archive --finish ID...`: other documents leave the working tree, an archivist note is added, no commit |
 | 7 | optional: `/blt-loop audit ID...` | the archive auditor checks uncommitted summaries, writes no file, and adds an `archive-auditor` note |
 | 8 | `/blt-loop close ID...` (or commit by hand) | checks each `summary.md` and makes one `Archive issue documents` commit with only the documents directories and issue files |
@@ -40,7 +40,7 @@ round. After the lead accepts a round, the person starts the closer; it
 closes the issue.
 
 `blt-loop status ID` shows the contract audit and its verdict, when
-present, before the first review round. For archived issues, it lists the summary under `Read:`. For
+present, before the first review round. For archived issues, it lists the summary under `Read:`. For a closed issue with uncommitted issue files (and not archived), it lists them under `Uncommitted:` with `Next: blt-loop close ID --finish` (or says when a running closer session commits them at session end). For
 reviewed issues it shows every round: the developer handoff, each
 audit report and the decision with its verdict and the number of findings or
 changes by priority. It ends with a `Next:` line naming the next step and its
@@ -174,7 +174,11 @@ Role sessions:
 - blt-loop adds a line to `.blt/docs/KEY/sessions.jsonl` each time a session
   ends (role, round, agent, model, effort, session id, times, exit code).
   A session that ends again after an answer has more than one line; its
-  last line is its current state.
+  last line is its current state. When a closer session ends without a
+  pending question and the issue is closed with uncommitted files,
+  blt-loop commits the issue files once (if only the commit is left) and
+  saves `Commit: HASH SUBJECT` or `Not committed: TEXT`, without changing
+  the session exit code.
   `blt-loop status ID` shows the agent, model and effort next to each
   document a session made (also `contract-audit.md`), and `[by hand]`
   next to the others.
@@ -221,7 +225,9 @@ Agents use these internal forms; people do not need them:
   are refused. The run ends when `session wait` reports its session
   ended, or with `session stop`.
 - `blt-loop session wait ID`: wait up to about 9 minutes; print each
-  session that ended (with its exit code), asks a question, or still runs.
+  session that ended (with its exit code, and for a closer session its
+  `Commit:` or `Not committed:` line when present), asks a question, or
+  still runs.
 - `blt-loop session answer ID QUESTION-FILE`: add the answer from standard
   input and resume the session.
 - `blt-loop session stop ID`: kill the process group of each running
@@ -504,19 +510,21 @@ with BLT_DIR and without it: the registry commit runs in the registry's
 directory. Invoking the closer for an issue is the person's permission,
 for that issue only, to do these steps without asking, in this order:
 
-- code in a linked worktree: commit the code on its branch, rebase it on
-  the main checkout's branch, merge it with `git merge --ff-only`, remove
-  the worktree, delete the branch, run `blt close`, and commit the issue's
-  `.blt` files on the main checkout's branch, so the issue is closed
-  there. Before the merge, the closer runs the repository's gates again
-  only when the main checkout's branch changed files outside `.blt` since
-  the base on which the gates last passed (first the audited base). When
-  the merge fails because that branch moved during the gates, this is not
-  a stop: the closer rebases again, uses the same rule for the gates, and
-  merges again; after 3 failed merges it stops;
-- code in the main checkout: commit the code on its branch, run
-  `blt close`, and commit the issue's `.blt` files; there is nothing to
-  rebase, merge, or remove.
+- code in a linked worktree (4 steps): commit the code on its branch,
+  rebase it on the main checkout's branch, merge it with
+  `git merge --ff-only`, and run `blt-loop close ID --finish --summary TEXT`
+  (which removes the worktree, deletes the branch, runs `blt close`, and
+  commits the issue's `.blt` files on the main checkout's branch, so the
+  issue is closed there). Before the merge, the closer runs the
+  repository's gates again only when the main checkout's branch changed
+  files outside `.blt` since the base on which the gates last passed (first
+  the audited base). When the merge fails because that branch moved during
+  the gates, this is not a stop: the closer rebases again, uses the same
+  rule for the gates, and merges again; after 3 failed merges it stops;
+- code in the main checkout (2 steps): commit the code on its branch, and
+  run `blt-loop close ID --finish --summary TEXT` (which runs `blt close`
+  and commits the issue's `.blt` files); there is nothing to rebase, merge,
+  or remove.
 
 In a linked worktree the fingerprint check makes every change outside
 `.blt` the accepted work, so the code commit takes all of them. In the
@@ -533,8 +541,8 @@ branch not yet merged, a worktree or branch not yet removed, an issue not
 yet closed, registry files not yet committed). For an issue that is
 already closed, blt-loop first looks for proof that its accepted code is on
 the main branch (merged, or committed in the main checkout). With that
-proof, `blt close` counts as done and is not printed, and blt-loop prints the
-other steps that are not done. Without it, for example when the worktree
+proof, blt-loop prints the finish step without `--summary TEXT`, and
+`--finish` skips `blt close`. Without it, for example when the worktree
 still has code that is not committed or the branch is not merged, blt-loop
 refuses before any step: the issue was closed by hand before
 integration, and a person reopens it (`blt reopen ID`) or integrates the
@@ -577,6 +585,20 @@ main branch and those files changed after it.
 A step counts as done only when blt-loop can prove it: the
 worktree counts as removed only when `git worktree list` in the main
 checkout no longer lists it, not when only its directory is missing.
+
+`blt-loop close ID --finish [--summary TEXT]` runs the steps after the
+merge in code: only the steps not done run, and if a step fails, the steps
+done before it stay done. For an issue that is not closed, and for a
+closed issue with an accepted decision and `Worktree:` and `Branch:` lines
+in its handoff, all code checks of `close ID` run first, and `--finish`
+refuses while the code is not merged. On a closed issue (including one
+closed by hand) `--summary` is not needed; `--finish` commits only the
+files of the issue (subject `Close TITLE`, or `Record the sessions of
+TITLE` when only documents changed) and never archives. It refuses
+archived issues and archives in progress. While a closer session of the
+issue runs, `--finish` does not commit; when that session ends without a
+pending question, blt-loop makes the one registry commit (if only the
+commit is left) and `session wait` prints `Commit:` or `Not committed:`.
 
 Archive is its own optional local step after close; it never reads
 `origin` or any other remote, and `blt-loop close ID...` is the only loop

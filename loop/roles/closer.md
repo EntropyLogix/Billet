@@ -9,12 +9,12 @@ only the files of the accepted change are the accepted work; other
 sessions may change other files there.
 
 The person who started this role for {{ID}} allows, for this issue only,
-the steps below: the commits they name, the rebase, the merge, the
-removal of a worktree and a branch, and `{{BLT}} close {{ID}}`. For these
-steps only, this permission comes before the rules above and in AGENTS.md
-on commits and closing. Do not ask the person before these steps. Never
-push, unless the person tells you to. Do not change code, tests, or
-documents: if something needs a change, stop.
+the steps below: the code commit they name, the rebase, the merge, and
+`{{LOOP}} close {{ID}} --finish`. For these steps only, this permission
+comes before the rules above and in AGENTS.md on commits and closing. Do
+not ask the person before these steps. Never push, unless the person
+tells you to. Do not change code, tests, or documents: if something
+needs a change, stop.
 
 **Stop rule.** If a step fails (a conflict, a failed gate, a git or Billet
 error, or anything you do not expect), stop at once, unless the step
@@ -25,6 +25,5 @@ person runs `{{LOOP}} close {{ID}}` again; blt-loop then prints only the
 steps that are not done.
 
 **Commit messages** keep the repository's rules (AGENTS.md). If it has
-no rules, use one short line that starts with a verb: for the code, take
-it from the issue title; for the registry, use "Close" and the issue
-title.
+no rules, use one short line that starts with a verb for the code commit,
+taken from the issue title.

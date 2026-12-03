@@ -2785,6 +2785,19 @@ repeat_allowed() {
     esac
 }
 
+last_session() {
+    session_dirs | while read -r dir; do
+        [ "$(session_name "$dir")" = "$1" ] && printf '%s %s\n' "$(basename "$dir" | sed 's/^0*//')" "$dir"
+    done | sort -n | tail -n 1 | cut -d ' ' -f 2-
+}
+
+session_failed() {
+    session_running "$1" && return 1
+    case $(cat "$1/exit" 2>/dev/null) in
+        '' | 0 | *[!0-9]*) return 1 ;;
+    esac
+}
+
 need_run() {
     state_dir
     [ "$(run_state)" = running ] ||
@@ -2870,26 +2883,28 @@ session_start() {
         count=$(grep -c '^audit-' "$ROLES_FILE")
         refuse "the run of $ID has no extra auditor $number: it has $count, numbered from 2."
     fi
-    if [ -n "$number" ]; then
-        report="$DOCS/review/round-$round/audit-$number.md"
-        [ -e "$ROOT/$report" ] && refuse "$report already exists; blt-loop does not start a second auditor $number."
-        AUDITOR=$number
-        ROUND=$round
-        mkdir -p "$ROOT/$DOCS/review/round-$round" || exit 2
-        render "$SKILL_DIR/templates/audit.md" >"$ROOT/$report"
-    fi
     for dir in $(session_dirs); do
         if [ "$(session_name "$dir")" = "$round-$key" ] && session_running "$dir"; then
             refuse "a session of $key in round $round of $ID is already running." \
                 "Next: wait for it with $LOOP session wait $ID"
         fi
     done
-    again=
-    repeat_allowed "$round" "$key" && again=yes
-    for dir in $(session_dirs); do
-        [ "$(session_name "$dir")" = "$round-$key" ] && [ -z "$again" ] &&
-            refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again."
-    done
+    last=$(last_session "$round-$key")
+    failed=
+    [ -n "$last" ] && session_failed "$last" && failed=yes
+    report=
+    [ -n "$number" ] && report="$DOCS/review/round-$round/audit-$number.md"
+    [ -n "$report" ] && [ -e "$ROOT/$report" ] && [ -z "$failed" ] &&
+        refuse "$report already exists; blt-loop does not start a second auditor $number."
+    if [ -n "$last" ] && [ -z "$failed" ] && ! repeat_allowed "$round" "$key"; then
+        refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again."
+    fi
+    if [ -n "$report" ] && [ ! -e "$ROOT/$report" ]; then
+        AUDITOR=$number
+        ROUND=$round
+        mkdir -p "$ROOT/$DOCS/review/round-$round" || exit 2
+        render "$SKILL_DIR/templates/audit.md" >"$ROOT/$report"
+    fi
     if [ "$key" = dev ]; then
         prepared=$(cd "$ROOT" && "$SELF" dev "$ID" 2>&1 >/dev/null) ||
             refuse "blt-loop could not prepare the developer session:" "$prepared"

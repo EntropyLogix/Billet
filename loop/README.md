@@ -187,7 +187,15 @@ not need them:
   contract auditor on an open issue or one claimed by the designer, the
   architect or the contract auditor; the contract auditor uses the
   `audit.lead` entry of the profile. In one round, a second session of
-  the same role is refused, with two exceptions. The contract audit
+  the same role is refused, with three exceptions. A role starts again
+  when its last session in that round is not running and ended with a
+  non-zero exit code (for example after a network error or an API
+  limit); a stopped session or one whose process is gone does not count.
+  With `--extra N`, `audit-N.md` of the failed session stays, and the
+  new session works on it. Each session adds its own lines to
+  `sessions.jsonl`. A running session always blocks a new start; one
+  that ended with exit code 0 blocks it, except in the two cases below.
+  The contract audit
   starts again when a designer or architect session ended after the last
   contract audit session, or when the issue is open and
   `contract-audit.md` says `changes needed`. The designer or the architect

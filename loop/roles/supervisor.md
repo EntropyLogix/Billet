@@ -87,8 +87,15 @@ about 9 minutes. Do not poll in another way.
   person. Pass their answer, word for word, on standard input:
   `{{LOOP}} session answer {{ID}} FILE`.
 - `ended, exit code 0`: run `{{LOOP}} status {{ID}}`, go to the next step.
-- any other end: show the person the log lines that wait printed and ask
-  what to do. blt-loop does not retry.
+- `ended, exit code N` with N not 0: read the log lines that wait
+  printed. If they show a short error (network, API limit, service busy),
+  start the same role again with the same `session start` command, once
+  for that role in that round. The new session goes on from the files of
+  the failed one. If it fails again, or the error is of another kind (for
+  example login, model name, a refused tool), show the person the log
+  lines and ask what to do.
+- any other end (stopped, process gone): show the person the log lines
+  that wait printed and ask what to do. blt-loop does not retry by itself.
 
 ## Other cases
 

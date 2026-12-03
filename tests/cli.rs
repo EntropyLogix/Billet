@@ -11020,13 +11020,6 @@ fn loop_sessions_run_the_agents() {
             && out.ends_with("    There's an issue with the selected model\n"),
         "{out}"
     );
-    s.refused(
-        &["session", "start", &id, "dev"],
-        &[],
-        &format!(
-            "a session of dev in round 01 of {id} already exists; blt-loop does not start it again.\n"
-        ),
-    );
     into_review(&s.main, &id);
     let before = s.calls().len();
     s.refused(
@@ -11467,6 +11460,120 @@ fn loop_probe_runs_agy() {
         &["session", "probe", "gemini", "gem", "high"],
         &[],
         "unsupported agent \"gemini\"; use claude, codex or agy",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_starts_a_failed_role_again() {
+    let s = Supervised::new("srestart", &["claude"]);
+    s.write_loop_file(&format!(
+        r#"{{"supervisor": {{"default": "solo", "profiles": {{"solo": {}}}}}}}"#,
+        profile_json(
+            r#"{"agent": "claude", "model": "opus", "effort": "xhigh"}"#,
+            "claude"
+        )
+    ));
+    let id = add(&s.main, "Restart");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    s.ok(&["work", &id], &[]);
+
+    s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "fail")]);
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("01-dev: ended, exit code 1\n")
+    );
+    let out = s.ok(&["session", "start", &id, "dev"], &[]);
+    assert!(out.starts_with("Started: 01-dev "), "{out}");
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+    s.refused(
+        &["session", "start", &id, "dev"],
+        &[],
+        &format!(
+            "a session of dev in round 01 of {id} already exists; blt-loop does not start it again.\n"
+        ),
+    );
+    let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
+    let dev: Vec<Value> = sessions
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|l| l["role"] == "dev")
+        .collect();
+    assert_eq!(dev.len(), 2, "{sessions}");
+    assert_eq!(dev[0]["exit"], "1");
+    assert_eq!(dev[1]["exit"], "0");
+    assert_ne!(dev[0]["session"], dev[1]["session"]);
+
+    into_review(&s.main, &id);
+    let report = s.main.join(format!("{docs}/review/round-01/audit-2.md"));
+    s.ok(
+        &["session", "start", &id, "audit", "--extra", "2"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("01-audit-2: ended, exit code 1\n")
+    );
+    fs::write(&report, "work of the failed session\n").unwrap();
+    let out = s.ok(&["session", "start", &id, "audit", "--extra", "2"], &[]);
+    assert!(out.starts_with("Started: 01-audit-2 "), "{out}");
+    assert_eq!(
+        fs::read_to_string(&report).unwrap(),
+        "work of the failed session\n"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-audit-2: ended, exit code 0\n");
+    s.refused(
+        &["session", "start", &id, "audit", "--extra", "2"],
+        &[],
+        &format!("{docs}/review/round-01/audit-2.md already exists"),
+    );
+
+    s.ok(&["session", "start", &id, "audit"], &[("FAKE_ACT", "fail")]);
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("01-lead: ended, exit code 1\n")
+    );
+    s.ok(
+        &["session", "start", &id, "audit"],
+        &[("FAKE_ACT", "sleep")],
+    );
+    s.refused(
+        &["session", "start", &id, "audit"],
+        &[],
+        &format!("a session of lead in round 01 of {id} is already running.\nNext: wait for it with blt-loop session wait {id}\n"),
+    );
+    s.ok(&["session", "stop", &id], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_does_not_start_a_gone_role_again() {
+    let s = Supervised::new("sgone", &["claude"]);
+    let id = add(&s.main, "Gone");
+    s.ok(&["work", &id], &CLAUDE_SESSION);
+    let out = s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "sleep")]);
+    let pid = out
+        .lines()
+        .next()
+        .and_then(|l| l.rsplit(' ').next())
+        .unwrap()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .status()
+        .unwrap();
+    assert!(killed.success(), "{out}");
+    assert_eq!(
+        s.wait_for(&id, &[]).lines().next(),
+        Some("01-dev: ended, the process is gone without an exit code")
+    );
+    s.refused(
+        &["session", "start", &id, "dev"],
+        &[],
+        &format!(
+            "a session of dev in round 01 of {id} already exists; blt-loop does not start it again.\n"
+        ),
     );
 }
 

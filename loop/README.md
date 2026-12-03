@@ -159,6 +159,12 @@ optional; `{}` is a valid file.
 the loop file, writes each file only after the person says yes to it, and
 tests each new agent, model and effort with one real probe.
 
+`blt-loop config [--show]`: with `--show` it only prints the settings that
+`work` uses: the loop mode, the loop file, `invoke`, the agent, model and
+effort of each role in each profile, and every problem of the file and of
+its agents. It starts no role and writes no file. The header of
+`blt-loop config` shows the same lines.
+
 Role sessions:
 
 - `claude -p --model M --effort E --permission-mode auto`;

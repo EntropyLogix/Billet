@@ -72,8 +72,9 @@ issue in progress keeps the worktree its handoff records.
 5. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.
-6. Run `{{LOOP}} config` again. Its `Loop mode:` and `Loop file:` lines
-   must show the choice and no problems. Run `{{BLT}} check`.
+6. Run `{{LOOP}} config` again. Its `Loop mode:` line and the lines from
+   `Loop file:` to `Problems:` must show the choice and no problems. Run
+   `{{BLT}} check`.
 7. For each changed profile, run one probe for each different agent,
    model and effort: `{{LOOP}} session probe AGENT MODEL EFFORT`, or
    `{{LOOP}} session probe agy MODEL ""` for an empty effort. Give

@@ -45,8 +45,9 @@ Usage:
   blt-loop work ID [--profile NAME] [--rounds N]
                                   supervisor: run the whole loop for one issue
   blt-loop archive ID...          archivist: sum up closed issues, remove other docs
-  blt-loop config                 configurator: the project's worktrees and
-                                  the agent and model of each role
+  blt-loop config [--show]        configurator: the project's worktrees and
+                                  the agent and model of each role;
+                                  with --show, only print the settings
   blt-loop status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
   blt-loop flow                   the review loop, step by step
@@ -1007,35 +1008,63 @@ record_code() {
     ' "$handoff_file" >"$handoff_file.loop-tmp" && mv "$handoff_file.loop-tmp" "$handoff_file" || exit 2
 }
 
-role_config() {
-    [ $# -eq 0 ] || refuse "usage: blt-loop config"
-    locate
-    read_mode
-    printf 'Role:  configurator\n'
-    printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
+mode_block() {
     if [ -n "$MODE_PROBLEMS" ]; then
         printf 'Loop mode: the loop section of %s is not valid:\n' "$CONFIG_SHOWN"
         printf '%s\n' "$MODE_PROBLEMS" | sed 's/^/  /'
     else
         mode_line
     fi
+}
+
+settings_block() {
     read_loop_file
-    LOOP_SHOWN=$LOOP_FILE
     if [ "$LOOP_FILE_STATE" = missing ]; then
-        printf 'Loop file: none at %s\n' "$LOOP_FILE"
-    elif [ -n "$LOOP_PROBLEMS" ]; then
-        printf 'Loop file: %s is not valid:\n' "$LOOP_FILE"
-        printf '%s\n' "$LOOP_PROBLEMS" | sed 's/^/  /'
+        printf 'Loop file: %s (does not exist)\n' "$LOOP_FILE"
     else
-        invoke=${LOOP_INVOKE:-off (not set)}
+        printf 'Loop file: %s\n' "$LOOP_FILE"
+    fi
+    if [ -n "$LOOP_PROBLEMS" ]; then
+        printf 'Invoke: off (the loop file is not valid)\n'
+        printf 'Profile: none: work refuses the file until its problems are corrected\n'
+        problems=$LOOP_PROBLEMS
+    else
+        printf 'Invoke: %s\n' "${LOOP_INVOKE:-off (not set)}"
+        problems=
         if [ "$LOOP_SUPERVISOR" = yes ]; then
-            printf 'Loop file: %s, invoke: %s, profiles: %s; default: %s\n' "$LOOP_FILE" "$invoke" \
-                "$(jq -r '.supervisor.profiles | keys_unsorted | join(", ")' "$LOOP_FILE")" \
-                "$(jq -r '.supervisor.default' "$LOOP_FILE")"
+            jq -r "$PROFILES_FILTER" "$LOOP_FILE" | role_rows
+            problems=$(agent_problems $(jq -r "$AGENTS_FILTER" "$LOOP_FILE"))
         else
-            printf 'Loop file: %s, invoke: %s, profiles: none\n' "$LOOP_FILE" "$invoke"
+            printf 'Profile: none: work runs every role in the agent of its own session, with that agent'"'"'s default model and effort\n'
         fi
     fi
+    if [ -n "$problems" ]; then
+        printf 'Problems:\n'
+        printf '%s\n' "$problems" | sed 's/^/  /'
+    else
+        printf 'Problems: none\n'
+    fi
+}
+
+role_config() {
+    show=no
+    case $#:${1-} in
+        0:) ;;
+        1:--show) show=yes ;;
+        *) refuse "usage: blt-loop config [--show]" ;;
+    esac
+    locate
+    read_mode
+    if [ "$show" = yes ]; then
+        mode_block
+        settings_block
+        return 0
+    fi
+    printf 'Role:  configurator\n'
+    printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
+    mode_block
+    settings_block
+    LOOP_SHOWN=$LOOP_FILE
     printf 'Read:  %s\n' "$CONFIG_SHOWN"
     printf '       %s\n' "$LOOP_FILE"
     printf 'Write: %s (only its loop section, after the person confirms)\n' "$CONFIG_SHOWN"
@@ -2804,6 +2833,21 @@ ROLES_FILTER='
 ($p.audit.extra | to_entries[] | .key as $i | .value | row("audit-\($i + 2)")),
 ($p.closer | row("closer"))'
 
+PROFILES_FILTER='
+.supervisor as $s
+| $s.profiles | to_entries[] | .key as $name | .value as $p
+| def row($r): "\($r)\t\(.agent)\t\(.model)\t\(.effort)";
+"profile\tProfile \($name)\(if $name == $s.default then " (default)" else "" end)",
+($p.designer | row("designer")),
+($p.architect | row("architect")),
+($p.dev | row("dev")),
+($p.audit.lead | row("lead")),
+($p.audit.extra | to_entries[] | .key as $i | .value | row("audit-\($i + 2)")),
+($p.closer | row("closer"))'
+
+AGENTS_FILTER='
+.supervisor.profiles[] | (.designer, .architect, .dev, .audit.lead, .audit.extra[], .closer) | .agent'
+
 loop_file() {
     case $(uname -s 2>/dev/null) in
         MINGW* | MSYS* | CYGWIN*)
@@ -3710,8 +3754,14 @@ role_session() {
     esac
 }
 
+role_rows() {
+    awk -F '\t' '
+        $1 == "profile" { print $2; next }
+        { printf "  %-10s %s, %s, %s\n", $1, $2, ($3 == "" ? "default model" : $3), ($4 == "" ? "default effort" : $4) }'
+}
+
 print_roles() {
-    awk -F '\t' '{ printf "  %-10s %s, %s, %s\n", $1, $2, ($3 == "" ? "default model" : $3), ($4 == "" ? "default effort" : $4) }' "$ROLES_FILE"
+    role_rows <"$ROLES_FILE"
 }
 
 role_work() {

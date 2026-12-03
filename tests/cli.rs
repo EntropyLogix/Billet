@@ -10553,7 +10553,7 @@ fn loop_config_role() {
     let out = loop_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: none at {0}/xdg-config/blt/loop.json\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
@@ -10571,7 +10571,7 @@ fn loop_config_role() {
     let sub = main.join("sub");
     fs::create_dir(&sub).unwrap();
     assert!(loop_ok(&sub, &["config"]).contains("\nLoop mode: worktree (.blt/config.json)\n"));
-    loop_refused(&main, &["config", "x"], "usage: blt-loop config\n");
+    loop_refused(&main, &["config", "x"], "usage: blt-loop config [--show]\n");
     assert_eq!(
         fs::read_to_string(main.join(".blt/config.json")).unwrap(),
         "{\n  \"prefix\": \"B\",\n  \"loop\": {\"mode\": \"worktree\"}\n}\n",
@@ -11769,11 +11769,11 @@ fn loop_file_with_invoke_and_without_supervisor() {
     let id = add(&s.main, "Invoke file");
     s.write_loop_file(r#"{"invoke": "here"}"#);
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}, invoke: here, profiles: none\n"
+        "\nLoop file: {file}\nInvoke: here\nProfile: none: "
     )));
     s.write_loop_file("{}");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}, invoke: off (not set), profiles: none\n"
+        "\nLoop file: {file}\nInvoke: off (not set)\nProfile: none: "
     )));
     s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")).replacen(
         "{",
@@ -11781,13 +11781,13 @@ fn loop_file_with_invoke_and_without_supervisor() {
         1,
     ));
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}, invoke: session, profiles: mixed, lone, other; default: mixed\n"
+        "\nLoop file: {file}\nInvoke: session\nProfile mixed (default)\n"
     )));
     s.write_loop_file(r#"{"invoke": "always"}"#);
     let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
     assert!(
         s.ok(&["config"], &[])
-            .contains(&format!("\nLoop file: {file} is not valid:\n  {problem}"))
+            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
     );
     s.refused(
         &["work", &id],
@@ -13481,7 +13481,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: none at {0}\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
             file.display()
         )),
         "{out}"
@@ -13499,7 +13499,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}, invoke: off (not set), profiles: mixed, lone, other; default: mixed\n",
+            "\nLoop file: {}\nInvoke: off (not set)\nProfile mixed (default)\n",
             file.display()
         )),
         "{out}"
@@ -13511,7 +13511,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     );
     s.write_loop_file("[]");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {} is not valid:\n  - the file is not a JSON object\n",
+        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
         file.display()
     )));
 
@@ -15290,6 +15290,109 @@ fn loop_closer_finish_b71_person_case_clean_and_archive_states() {
         let out = sub.loop_ok(&["close", &sub.id, "--finish"]);
         assert!(out.contains(" Close Closer issue\n"), "{out}");
         sub.assert_closed();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_config_show_prints_the_settings() {
+    let s = Supervised::new("sconfig-show", &["claude", "agy"]);
+    let file = s.loop_file().display().to_string();
+    let mode = "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\n";
+    let none = "Profile: none: work runs every role in the agent of its own session, with that agent's default model and effort\n";
+    let refused = "Profile: none: work refuses the file until its problems are corrected\n";
+    let solo = "  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\n";
+    let skill = s.root.join("home/.agents/skills/blt-loop/SKILL.md");
+    let cases = [
+        (
+            None,
+            format!(
+                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\n{none}Problems: none\n"
+            ),
+        ),
+        (
+            Some(format!(
+                r#"{{"supervisor": {{"default": "solo", "profiles": {{"solo": {}}}}}}}"#,
+                profile_json("", "claude")
+            )),
+            format!(
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nProfile solo (default)\n{solo}Problems: none\n"
+            ),
+        ),
+        (
+            Some(format!(
+                r#"{{"invoke": "here", "supervisor": {{"default": "second", "profiles": {{"first": {}, "second": {}}}}}}}"#,
+                profile_json(
+                    r#"{"agent": "agy", "model": "gemini", "effort": ""}"#,
+                    "claude"
+                ),
+                profile_json("", "claude")
+            )),
+            format!(
+                "{mode}Loop file: {file}\nInvoke: here\nProfile first\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default)\n{solo}Problems: none\n"
+            ),
+        ),
+        (
+            Some(format!(
+                r#"{{"invoke": "always", "supervisor": {{"default": "solo", "profiles": {{"solo": {}}}}}}}"#,
+                profile_json("", "claude").replace(
+                    r#""closer":    {"agent": "claude", "model": "haiku",  "effort": "low"}"#,
+                    r#""tester": {"agent": "claude", "model": "haiku", "effort": "low"}"#
+                )
+            )),
+            format!(
+                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
+            ),
+        ),
+        (
+            Some(format!(
+                r#"{{"supervisor": {{"default": "solo", "profiles": {{"solo": {}}}}}}}"#,
+                profile_json("", "codex")
+            )),
+            format!(
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nProfile solo (default)\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
+                solo.strip_suffix("  closer     claude, haiku, low\n")
+                    .unwrap(),
+                skill.display()
+            ),
+        ),
+        (
+            Some(r#"{"invoke": "session"}"#.to_string()),
+            format!("{mode}Loop file: {file}\nInvoke: session\n{none}Problems: none\n"),
+        ),
+    ];
+    for (text, expected) in cases {
+        if let Some(text) = text {
+            s.write_loop_file(&text);
+        }
+        let before = tree_bytes(&s.root);
+        let o = s.run(&["config", "--show"], &CLAUDE_SESSION);
+        assert_eq!(o.status.code(), Some(0), "{expected}");
+        assert!(
+            o.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(String::from_utf8(o.stdout).unwrap(), expected);
+        assert!(
+            tree_bytes(&s.root) == before,
+            "config --show writes no file: {expected}"
+        );
+        let header = s.ok(&["config"], &[]);
+        assert!(
+            header.starts_with(&format!(
+                "Role:  configurator\nRoot:  {} (paths below are relative to it)\n{expected}Read:  .blt/config.json\n",
+                s.main.display()
+            )),
+            "{header}"
+        );
+    }
+    for args in [
+        &["config", "--show", "x"][..],
+        &["config", "--shows"],
+        &["config", ""],
+    ] {
+        s.refused(args, &[], "blt-loop: usage: blt-loop config [--show]\n");
     }
 }
 

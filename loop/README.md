@@ -31,7 +31,9 @@ audit, development) in role notes and documents, not in a status.
 In Antigravity (`agy`), start a role with `/blt-loop dev ID`. In Codex, use
 `$blt-loop dev ID`, and in Devin use `/agents:blt-loop dev ID`. In a
 terminal, or when an agent proposes the next step, the same command is
-`blt-loop dev ID`.
+`blt-loop dev ID`. When the person's loop file allows it, an agent also
+starts a role when the person asks in words, for example "audit B55" (see
+[Roles from words](#roles-from-words)).
 
 Start each role in a new session for each round and keep that session for the
 round. After the lead accepts a round, the person starts the closer; it
@@ -91,7 +93,10 @@ hand stays as it is.
 
 The agent, model and effort of each role come from the person's loop file:
 `$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
-Windows `%APPDATA%\blt\loop.json`. Only `work` and `config` read it.
+Windows `%APPDATA%\blt\loop.json`. `work`, `config`, `invoke` and
+`session one` read it. Its two top-level keys, `"invoke"` (see
+[Roles from words](#roles-from-words)) and `"supervisor"`, are both
+optional; `{}` is a valid file.
 
 ```json
 {
@@ -133,11 +138,12 @@ Windows `%APPDATA%\blt\loop.json`. Only `work` and `config` read it.
   blt-loop skill (for `agy` in `~/.gemini/antigravity-cli/skills/blt-loop/`
   or `~/.gemini/config/skills/blt-loop/`). Model and effort names are passed to the agent as they
   are.
-- Without the file every role runs in the agent of the supervisor
+- Without the file, or without `"supervisor"`, every role runs in the agent of the supervisor
   (`claude` when `CLAUDECODE=1`, `codex` when `CODEX_THREAD_ID` is set,
   `agy` when `ANTIGRAVITY_AGENT=1`),
   with that agent's default model and effort, and one extra auditor. When
   blt-loop cannot tell the agent, `work` refuses and names `blt-loop config`.
+  `--profile NAME` needs `"supervisor"`.
 
 `blt-loop config` sets the loop mode of the project and the profiles of
 the loop file, writes each file only after the person says yes to it, and
@@ -159,7 +165,7 @@ Role sessions:
   first `conversation_id`) from the log when the session ends. An answer
   resumes the same session (`agy --conversation ID`); without the id
   `session answer` refuses.
-- The session starts with the explicit skill call of its role (for
+- Each session of `work` and of `session one` starts with the explicit skill call of its role (for
   example `/blt-loop dev ID` or `$blt-loop dev ID`) and the text of
   `roles/supervised.md` (for `claude` as `--append-system-prompt`; for `codex` and `agy` after
   the call, with an empty line between them). A role that needs the person
@@ -177,8 +183,10 @@ Role sessions:
   `work` again attaches to the run and its running sessions and starts no
   second one.
 
-The supervisor and the configurator use these internal forms; people do
-not need them:
+Agents use these internal forms; people do not need them:
+
+- `blt-loop invoke`: print the `"invoke"` value of the loop file and the
+  rules for it. An agent that picked the skill on its own runs it first.
 
 - `blt-loop session start ID ROLE [--extra N]`: start a role session in its
   own process group and return at once. `ROLE` is `designer`,
@@ -202,6 +210,16 @@ not need them:
   starts again when a contract audit session ended after the last session
   of that designer or architect and `contract-audit.md` says
   `changes needed`.
+- `blt-loop session one ID ROLE [--extra [N]]`: make a run of one role
+  and start its session, with the agent, model and effort of the default
+  profile. It needs `"invoke"` set to `here` or `session`. It takes the
+  roles and checks of `session start`; without N it takes the lowest
+  extra auditor number whose `audit-N.md` is missing or whose last
+  session failed. It makes a new run as `work` does, but only after every
+  check passed; a refused `session one` changes nothing. While the run
+  runs, `work`, `session start` and a second `session one` of the issue
+  are refused. The run ends when `session wait` reports its session
+  ended, or with `session stop`.
 - `blt-loop session wait ID`: wait up to about 9 minutes; print each
   session that ended (with its exit code), asks a question, or still runs.
 - `blt-loop session answer ID QUESTION-FILE`: add the answer from standard
@@ -210,6 +228,32 @@ not need them:
   session and stop the run.
 - `blt-loop session probe AGENT MODEL EFFORT`: one short real session that
   must run a command.
+
+## Roles from words
+
+By default an agent starts no role on its own: when the person writes
+"audit B55" instead of the command `/blt-loop audit ID`, the agent only
+runs `status` or `flow` and gives the command. The person can change this with
+the top-level key `"invoke"` of their loop file (`blt-loop config` sets
+it):
+
+| Value | The person writes | The agent |
+| --- | --- | --- |
+| `"off"` (also with no key, and when the file has a problem) | "audit B55" | runs `blt-loop status ID` for B55 and gives the command |
+| `"here"` | "audit B55" | takes the role in its own session, as if the person typed `/blt-loop audit ID` |
+| `"session"` | "audit B55" | starts the role in a new, clean session with `blt-loop session one ID ROLE`, waits for it, gives its questions to the person, and at the end shows `blt-loop status ID` |
+
+The person's words come before the value: "here" or "in this session"
+means here; "in a new session" means a new session. With `"off"`, words
+start no role. The agent starts only a role that the person clearly asked
+for, only for the issue the person named, and never the next step of the
+loop on its own (that is `blt-loop work ID`). `work`, `config`, `archive`,
+`close ID...` and `audit ID...` with more than one ID, and `audit` and
+`close` of a closed issue always run in the person's session.
+
+A new session is better for audits: the auditor sees only the contract
+and the code, not the talk that made them, so its eyes are independent,
+and it runs with the agent, model and effort of the default profile.
 
 ## Worktrees
 
@@ -308,9 +352,12 @@ Codex, and also lists the Claude Code copy as `/claude:blt-loop`. Antigravity
 can also load a project copy from `.agents/skills/blt-loop`.
 
 An agent may pick the skill on its own when the person talks about a
-review or the next step of an issue. It then runs only `status` or `flow`
-and proposes the command; a role starts only when the person invokes the
-skill explicitly, as shown in [The loop](#the-loop).
+review or the next step of an issue. It then runs `blt-loop invoke` first.
+Without `"invoke"` in the loop file it runs only `status` or `flow` and
+proposes the command; a role starts only when the person invokes the
+skill explicitly, as shown in [The loop](#the-loop). With `"invoke"` set
+to `here` or `session`, it starts the role the person asked for in words
+(see [Roles from words](#roles-from-words)).
 
 ## Layout
 
@@ -327,7 +374,9 @@ skill explicitly, as shown in [The loop](#the-loop).
   `closer-branch.md` or `closer-main.md` to `closer.md`, by where the code
   is. `config.md` is the configurator; it works on the project, not on an
   issue. `supervisor.md` is the supervisor of `work`, and `supervised.md`
-  is added to every role session it starts. `archivist.md` is the
+  is added to every role session that blt-loop starts (`work` and
+  `session one`). `invoke-off.md` and `invoke.md` are the rules that
+  `blt-loop invoke` prints for an agent that picked the skill on its own. `archivist.md` is the
   archivist of `archive`, and `archive-audit.md` is the archive auditor of
   `audit` on closed issues.
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,

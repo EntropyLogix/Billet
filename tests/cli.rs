@@ -11547,6 +11547,517 @@ fn loop_session_starts_a_failed_role_again() {
 }
 
 #[cfg(unix)]
+fn solo_loop_file(invoke: &str) -> String {
+    format!(
+        r#"{{{invoke}"supervisor": {{"default": "solo", "profiles": {{"solo": {}}}}}}}"#,
+        profile_json(
+            r#"{"agent": "claude", "model": "opus", "effort": "xhigh"}"#,
+            "claude"
+        )
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_invoke_prints_the_value_and_its_rules() {
+    let s = Supervised::new("sinvoke", &["claude"]);
+    let file = s.loop_file().display().to_string();
+    let rules = |out: &str, heading: &str| {
+        assert!(
+            out.contains(&format!("\n\n--- instructions ---\n\n# {heading}\n")),
+            "{out}"
+        );
+    };
+    let out = s.ok(&["invoke"], &[]);
+    assert!(
+        out.starts_with(&format!("Invoke: off (no loop file at {file})\n")),
+        "{out}"
+    );
+    rules(&out, "Invoke: off");
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        prose.contains("Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`) yourself."),
+        "{out}"
+    );
+    assert!(prose.contains("`blt-loop config`"), "{out}");
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let out = s.ok(&["invoke"], &[]);
+    assert!(
+        out.starts_with(&format!("Invoke: off (no \"invoke\" key in {file})\n")),
+        "{out}"
+    );
+    rules(&out, "Invoke: off");
+    for (value, heading) in [
+        ("off", "Invoke: off"),
+        ("here", "Invoke: here or session"),
+        ("session", "Invoke: here or session"),
+    ] {
+        s.write_loop_file(&format!(r#"{{"invoke": "{value}"}}"#));
+        let out = s.ok(&["invoke"], &[]);
+        assert!(
+            out.starts_with(&format!(
+                "Invoke: {value} (loop file {file})\n\n--- instructions ---\n"
+            )),
+            "{out}"
+        );
+        rules(&out, heading);
+    }
+    let out = s.ok(&["invoke"], &[]);
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "Start only a role that the person clearly asked for, and only for the issue that the person named.",
+        "Never start the next step of the loop yourself; that is `blt-loop work ID`.",
+        "`blt-loop session one ID ROLE`",
+        "`blt-loop session wait ID`",
+    ] {
+        assert!(prose.contains(rule), "{rule}: {out}");
+    }
+    s.write_loop_file(&format!(
+        r#"{{"invoke": "here", "supervisor": {{"default": "x", "profiles": {{"x": {}}}}}}}"#,
+        profile_json("", "codex")
+    ));
+    let out = s.ok(&["invoke"], &[]);
+    assert!(
+        out.starts_with(&format!("Invoke: here (loop file {file})\n")),
+        "an agent of the profile that is not on PATH: {out}"
+    );
+    s.write_loop_file(r#"{"invoke": 1, "other": 2}"#);
+    let out = s.ok(&["invoke"], &[]);
+    assert!(
+        out.starts_with(&format!(
+            "Invoke: off (the loop file {file} is not valid:)\n  - unknown key \"other\"\n  - invoke: unknown value 1; use \"off\", \"here\" or \"session\"\nNext: the person runs blt-loop config\n\n--- instructions ---\n\n# Invoke: off\n"
+        )),
+        "{out}"
+    );
+    let o = s.run(&["invoke", "x"], &[]);
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "blt-loop: usage: blt-loop invoke\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_file_with_invoke_and_without_supervisor() {
+    let s = Supervised::new("sinvoke-file", &["claude"]);
+    let file = s.loop_file().display().to_string();
+    let id = add(&s.main, "Invoke file");
+    s.write_loop_file(r#"{"invoke": "here"}"#);
+    assert!(s.ok(&["config"], &[]).contains(&format!(
+        "\nLoop file: {file}, invoke: here, profiles: none\n"
+    )));
+    s.write_loop_file("{}");
+    assert!(s.ok(&["config"], &[]).contains(&format!(
+        "\nLoop file: {file}, invoke: off (not set), profiles: none\n"
+    )));
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")).replacen(
+        "{",
+        r#"{"invoke": "session", "#,
+        1,
+    ));
+    assert!(s.ok(&["config"], &[]).contains(&format!(
+        "\nLoop file: {file}, invoke: session, profiles: mixed, lone, other; default: mixed\n"
+    )));
+    s.write_loop_file(r#"{"invoke": "always"}"#);
+    let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
+    assert!(
+        s.ok(&["config"], &[])
+            .contains(&format!("\nLoop file: {file} is not valid:\n  {problem}"))
+    );
+    s.refused(
+        &["work", &id],
+        &CLAUDE_SESSION,
+        &format!("blt-loop: the loop file {file} is not valid:\n{problem}Next: the person runs blt-loop config, or corrects the file by hand\n"),
+    );
+
+    s.write_loop_file(r#"{"invoke": "session"}"#);
+    s.refused(
+        &["work", &id, "--profile", "mixed"],
+        &CLAUDE_SESSION,
+        &format!("blt-loop: --profile needs profiles in the loop file {file}; it has no \"supervisor\" key.\nNext: the person runs blt-loop config\n"),
+    );
+    s.refused(
+        &["work", &id],
+        &[],
+        &format!("blt-loop: the loop file {file} has no \"supervisor\" key, and blt-loop cannot tell which agent runs this session.\nNext: the person runs blt-loop config to choose the agent and model of each role\n"),
+    );
+    let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   new; review rounds of this run: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nRunning sessions: none\n"),
+        "{out}"
+    );
+    let out = s.ok(&["session", "start", &id, "dev"], &[]);
+    assert!(
+        out.starts_with("Started: 01-dev (claude, default model, default effort), process group "),
+        "{out}"
+    );
+    s.wait_for(&id, &[]);
+}
+
+#[cfg(unix)]
+fn run_snapshot(s: &Supervised, key: &str) -> (Option<String>, Option<String>, Vec<String>) {
+    let Ok(hashes) = fs::read_dir(s.root.join("state/blt-loop")) else {
+        return (None, None, Vec::new());
+    };
+    let dirs: Vec<PathBuf> = hashes
+        .map(|e| e.unwrap().path().join(key))
+        .filter(|p| p.exists())
+        .collect();
+    assert!(dirs.len() <= 1, "{dirs:?}");
+    let Some(state) = dirs.first() else {
+        return (None, None, Vec::new());
+    };
+    let mut sessions: Vec<String> = fs::read_dir(state.join("sessions"))
+        .map(|entries| {
+            entries
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect()
+        })
+        .unwrap_or_default();
+    sessions.sort();
+    (
+        fs::read_to_string(state.join("run")).ok(),
+        fs::read_to_string(state.join("roles")).ok(),
+        sessions,
+    )
+}
+
+#[cfg(unix)]
+fn run_value(s: &Supervised, key: &str, name: &str) -> String {
+    let run = run_snapshot(s, key).0.unwrap();
+    run.lines()
+        .filter_map(|line| line.strip_prefix(&format!("{name}=")))
+        .next_back()
+        .unwrap()
+        .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_one_runs_one_role() {
+    let s = Supervised::new("sone", &["claude"]);
+    let file = s.loop_file().display().to_string();
+    let id = add(&s.main, "One role");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    let off = format!(
+        "blt-loop: session one needs \"invoke\" set to \"here\" or \"session\" in the loop file {file}; the value is off.\nNext: the person runs blt-loop config\n"
+    );
+    s.refused(&["session", "one", &id, "dev"], &CLAUDE_SESSION, &off);
+    s.write_loop_file(&solo_loop_file(""));
+    s.refused(&["session", "one", &id, "dev"], &[], &off);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "off", "#));
+    s.refused(&["session", "one", &id, "dev"], &[], &off);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    s.refused(
+        &["session", "one", &id, "close"],
+        &[],
+        &format!("blt-loop: {id} is open: the closer works on an issue in review.\n"),
+    );
+    assert_eq!(run_snapshot(&s, &key), (None, None, Vec::new()));
+    s.refused(
+        &["session", "one", &id, "audit", "--extra", "1"],
+        &[],
+        "usage: blt-loop session one ID ROLE [--extra [N]]\nExtra auditors are numbered from 2.\n",
+    );
+
+    let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "question")]);
+    assert!(
+        out.starts_with("Started: 01-dev (claude, sonnet, medium), process group "),
+        "{out}"
+    );
+    let question = format!("{docs}/questions/01-dev.md");
+    assert!(
+        out.contains(&format!("\nQuestion file: {question}\n"))
+            && out.ends_with(&format!("\nNext: blt-loop session wait {id}\n")),
+        "{out}"
+    );
+    let (run, _, _) = run_snapshot(&s, &key);
+    let run = run.unwrap();
+    assert!(
+        run.starts_with("state=running\nkind=one\nprofile=solo\n")
+            && run.contains("\nlimit=1\nbase=0\n"),
+        "{run}"
+    );
+    let wait_or_stop = format!(
+        "Next: wait for it with blt-loop session wait {id}, or stop it with blt-loop session stop {id}\n"
+    );
+    s.refused(
+        &["session", "one", &id, "dev"],
+        &[],
+        &format!(
+            "blt-loop: {id} has a running run; session one starts no second run.\n{wait_or_stop}"
+        ),
+    );
+    s.refused(
+        &["work", &id],
+        &[],
+        &format!("blt-loop: {id} has a running run of one role; work does not take it over.\n{wait_or_stop}"),
+    );
+    s.refused(
+        &["session", "start", &id, "dev"],
+        &[],
+        &format!("blt-loop: {id} has a run of one role, not a supervisor run; session start starts no role in it.\n{wait_or_stop}"),
+    );
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("01-dev: question for the person in {question}\n")
+    );
+    assert_eq!(run_value(&s, &key, "state"), "running");
+    s.answer(&id, &question, "The first one.");
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+    assert_eq!(run_value(&s, &key, "state"), "ended");
+    let calls = s.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let start = &calls[0].1;
+    for (flag, value) in [("--model", "sonnet"), ("--effort", "medium")] {
+        let at = start.iter().position(|a| a == flag).unwrap();
+        assert_eq!(start[at + 1], value, "{start:?}");
+    }
+    assert_eq!(start.last().unwrap(), &format!("/blt-loop dev {id}"));
+    let text = &start[start
+        .iter()
+        .position(|a| a == "--append-system-prompt")
+        .unwrap()
+        + 1];
+    assert!(
+        text.starts_with(&format!(
+            "# Supervised session\n\nAn agent started this session for {id} with blt-loop. No person reads it\nor can type into it.\n"
+        )),
+        "{text}"
+    );
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("No session of {id} is running or waiting to be reported.\n")
+    );
+
+    let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "fail")]);
+    assert!(out.starts_with("Started: 01-dev "), "{out}");
+    assert!(
+        out.contains(&format!("\nQuestion file: {docs}/questions/02-dev.md\n")),
+        "a new session skips the number of an existing question file: {out}"
+    );
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("01-dev: ended, exit code 1\n")
+    );
+    assert_eq!(run_value(&s, &key, "state"), "ended");
+    let before = run_snapshot(&s, &key);
+    s.refused(
+        &["session", "one", &id, "audit", "--extra"],
+        &[],
+        &format!(
+            "blt-loop: {id} is claimed: an extra auditor works on an issue in review.\nNext: "
+        ),
+    );
+    s.refused(
+        &["session", "one", &id, "close"],
+        &[],
+        &format!("blt-loop: {id} is claimed: the closer works on an issue in review.\n"),
+    );
+    assert_eq!(run_snapshot(&s, &key), before);
+
+    into_review(&s.main, &id);
+    let report = s.main.join(format!("{docs}/review/round-01/audit-2.md"));
+    let out = s.ok(
+        &["session", "one", &id, "audit", "--extra"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert!(
+        out.starts_with("Started: 01-audit-2 (claude, opus, xhigh)"),
+        "{out}"
+    );
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("01-audit-2: ended, exit code 1\n")
+    );
+    fs::write(&report, "work of the failed session\n").unwrap();
+    let out = s.ok(
+        &["session", "one", &id, "audit", "--extra"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert!(out.starts_with("Started: 01-audit-2 "), "{out}");
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("01-audit-2: ended, exit code 1\n")
+    );
+    let out = s.ok(&["session", "one", &id, "audit", "--extra", "2"], &[]);
+    assert!(out.starts_with("Started: 01-audit-2 "), "{out}");
+    assert_eq!(s.wait_for(&id, &[]), "01-audit-2: ended, exit code 0\n");
+    assert_eq!(
+        fs::read_to_string(&report).unwrap(),
+        "work of the failed session\n"
+    );
+    let before = run_snapshot(&s, &key);
+    s.refused(
+        &["session", "one", &id, "audit", "--extra", "2"],
+        &[],
+        &format!("blt-loop: {docs}/review/round-01/audit-2.md already exists; blt-loop does not start a second auditor 2.\n"),
+    );
+    s.refused(
+        &["session", "one", &id, "audit", "--extra"],
+        &[],
+        &format!("blt-loop: the run of {id} has no extra auditor 3: it has 1, numbered from 2.\n"),
+    );
+    s.refused(
+        &["session", "one", &id, "audit", "--extra", "5"],
+        &[],
+        &format!("blt-loop: the run of {id} has no extra auditor 5: it has 1, numbered from 2.\n"),
+    );
+    assert_eq!(run_snapshot(&s, &key), before);
+    assert!(
+        !s.main
+            .join(format!("{docs}/review/round-01/audit-3.md"))
+            .exists()
+    );
+
+    let out = s.ok(&["session", "one", &id, "audit"], &[("FAKE_ACT", "sleep")]);
+    assert!(
+        out.starts_with("Started: 01-lead (claude, opus, max)"),
+        "a refused session one leaves no running run: {out}"
+    );
+    assert_eq!(
+        s.ok(&["session", "stop", &id], &[]),
+        format!("Stopped: 01-lead\nThe run of {id} is stopped.\n")
+    );
+    s.wait_for(&id, &[]);
+    s.refused(
+        &["session", "one", &id, "audit", "--extra", "5"],
+        &[],
+        "has no extra auditor 5",
+    );
+    let out = s.ok(&["work", &id], &[]);
+    assert!(
+        out.contains("\nRun:   new; review rounds of this run: 0 of 3\n"),
+        "{out}"
+    );
+    assert_eq!(
+        s.ok(&["session", "stop", &id], &[]),
+        format!(
+            "No session of {id} was running.\nThe run of {id} is stopped; a new run starts with blt-loop work {id}\n"
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_one_checks_the_loop_file_and_the_agents() {
+    let s = Supervised::new("sone-file", &["claude"]);
+    let file = s.loop_file().display().to_string();
+    let id = add(&s.main, "One role file");
+    s.write_loop_file(r#"{"invoke": "here", "x": 1}"#);
+    s.refused(
+        &["session", "one", &id, "dev"],
+        &[],
+        &format!("blt-loop: the loop file {file} is not valid:\n- unknown key \"x\"\nNext: the person runs blt-loop config, or corrects the file by hand\n"),
+    );
+    s.write_loop_file(&format!(
+        r#"{{"invoke": "here", "supervisor": {{"default": "x", "profiles": {{"x": {}}}}}}}"#,
+        profile_json("", "codex")
+    ));
+    s.refused(
+        &["session", "one", &id, "dev"],
+        &[],
+        "\n- agent codex is not on PATH\n",
+    );
+    s.write_loop_file(r#"{"invoke": "here"}"#);
+    s.refused(
+        &["session", "one", &id, "dev"],
+        &[],
+        &format!("blt-loop: the loop file {file} has no \"supervisor\" key, and blt-loop cannot tell which agent runs this session.\n"),
+    );
+    s.refused(
+        &["session", "one", &id, "dev"],
+        &[("CODEX_THREAD_ID", "t")],
+        "blt-loop: the agent of this session cannot run the roles:\n- agent codex is not on PATH\n",
+    );
+    let err = s.refused(
+        &["session", "one", &id, "dev"],
+        &[("CODEX_THREAD_ID", "t")],
+        "Next: install what is missing, then ask for the role again\n",
+    );
+    assert!(!err.contains("work"), "{err}");
+    let out = s.ok(&["session", "one", &id, "designer"], &CLAUDE_SESSION);
+    assert!(
+        out.starts_with("Started: 00-designer (claude, default model, default effort)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "00-designer: ended, exit code 0\n");
+    s.refused(
+        &["session", "x", &id],
+        &[],
+        "blt-loop: unknown session form \"x\"; use start, one, wait, answer, stop, or probe\n",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_one_reads_a_failure_only_in_its_round() {
+    let s = Supervised::new("sone-round", &["claude"]);
+    let id = add(&s.main, "One role round");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    into_review(&s.main, &id);
+    let out = s.ok(
+        &["session", "one", &id, "audit", "--extra", "2"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert!(out.starts_with("Started: 01-audit-2 "), "{out}");
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("01-audit-2: ended, exit code 1\n")
+    );
+    ok(&s.main, &["rework", &id, "--reason", "again"]);
+    into_review(&s.main, &id);
+    let report = s.main.join(format!("{docs}/review/round-02/audit-2.md"));
+    fs::create_dir_all(report.parent().unwrap()).unwrap();
+    fs::write(&report, "report of round 02\n").unwrap();
+    let before = run_snapshot(&s, &key);
+    s.refused(
+        &["session", "one", &id, "audit", "--extra", "2"],
+        &[],
+        &format!("blt-loop: {docs}/review/round-02/audit-2.md already exists; blt-loop does not start a second auditor 2.\n"),
+    );
+    s.refused(
+        &["session", "one", &id, "audit", "--extra"],
+        &[],
+        &format!("blt-loop: the run of {id} has no extra auditor 3: it has 1, numbered from 2.\n"),
+    );
+    assert_eq!(run_snapshot(&s, &key), before);
+    assert_eq!(fs::read_to_string(&report).unwrap(), "report of round 02\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_one_ends_its_run_when_the_start_fails() {
+    let s = Supervised::new("sone-fail", &["claude"]);
+    let id = add(&s.main, "One role start fails");
+    let key = key_of(&s.main, &id);
+    let docs = s.main.join(format!(".blt/docs/{key}"));
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    fs::create_dir_all(&docs).unwrap();
+    let questions = docs.join("questions");
+    fs::write(&questions, "not a directory\n").unwrap();
+    let o = s.run(&["session", "one", &id, "dev"], &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(run_value(&s, &key, "kind"), "one");
+    assert_eq!(run_value(&s, &key, "state"), "ended");
+    assert!(s.calls().is_empty(), "{:?}", s.calls());
+    fs::remove_file(&questions).unwrap();
+    let out = s.ok(&["session", "one", &id, "dev"], &[]);
+    assert!(out.starts_with("Started: 01-dev "), "{out}");
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+    assert_eq!(run_value(&s, &key, "state"), "ended");
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_session_does_not_start_a_gone_role_again() {
     let s = Supervised::new("sgone", &["claude"]);
@@ -12306,7 +12817,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}, profiles: mixed, lone, other; default: mixed\n",
+            "\nLoop file: {}, invoke: off (not set), profiles: mixed, lone, other; default: mixed\n",
             file.display()
         )),
         "{out}"
@@ -13367,7 +13878,7 @@ fn loop_shows_people_only_the_usage_forms() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let usage = String::from_utf8(Command::new(loop_script()).output().unwrap().stdout).unwrap();
     let (people, internal) = usage
-        .split_once("\nInternal forms, for the supervisor, the configurator and the archivist, not for people:\n")
+        .split_once("\nInternal forms, for agents, not for people:\n")
         .unwrap();
     let forms: Vec<String> = people
         .lines()
@@ -13384,47 +13895,87 @@ fn loop_shows_people_only_the_usage_forms() {
         internal_forms,
         [
             "archive --finish ID...",
+            "invoke",
             "session start ID ROLE [--extra N]",
+            "session one ID ROLE [--extra [N]]",
             "session wait ID [--timeout SECONDS]",
             "session answer ID QUESTION-FILE",
             "session stop ID",
             "session probe AGENT MODEL EFFORT",
         ]
     );
+    fn expand(form: &str) -> Vec<String> {
+        let Some(open) = form.find('[') else {
+            return vec![form.to_string()];
+        };
+        let mut depth = 0;
+        let mut close = open;
+        for (i, c) in form[open..].char_indices() {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = open + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let head = form[..open].trim_end();
+        let inner = expand(&form[open + 1..close]);
+        expand(&form[close + 1..])
+            .into_iter()
+            .flat_map(|rest| {
+                std::iter::once(format!("{head}{rest}"))
+                    .chain(inner.iter().map(move |part| format!("{head} {part}{rest}")))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
     let spellings: Vec<String> = forms
         .iter()
         .chain(&internal_forms)
-        .flat_map(|form| {
-            let mut words = form.as_str();
-            let mut optional = Vec::new();
-            while let Some((short, last)) =
-                words.strip_suffix(']').and_then(|f| f.rsplit_once(" ["))
-            {
-                optional.insert(0, last);
-                words = short;
-            }
-            std::iter::once(form.clone()).chain((0..1usize << optional.len()).map(move |mask| {
-                let mut spelling = words.to_string();
-                for (i, part) in optional.iter().enumerate() {
-                    if mask & (1 << i) != 0 {
-                        spelling = format!("{spelling} {part}");
-                    }
-                }
-                spelling
-            }))
-        })
+        .flat_map(|form| std::iter::once(form.clone()).chain(expand(form)))
         .collect();
+    for spelling in [
+        "session one ID ROLE",
+        "session one ID ROLE --extra",
+        "session one ID ROLE --extra N",
+        "work ID --profile NAME --rounds N",
+        "work ID --rounds N",
+    ] {
+        assert!(
+            spellings.iter().any(|s| s == spelling),
+            "{spelling}: {spellings:?}"
+        );
+    }
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let skill = fs::read_to_string(root.join("loop/SKILL.md")).unwrap();
     assert!(
-        skill
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .contains(
-                "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`) yourself."
-            ),
-        "an agent never starts the closer or the configurator on its own choice: {skill}"
+        flat(&skill).contains(
+            "**You loaded the skill yourself.** Run `blt-loop invoke` first, and do what its output says."
+        ),
+        "{skill}"
     );
+    assert!(!skill.contains("Never start a role ("), "{skill}");
+    let off = fs::read_to_string(root.join("loop/roles/invoke-off.md")).unwrap();
+    assert!(
+        flat(&off).contains(
+            "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`) yourself."
+        ),
+        "an agent never starts the closer or the configurator on its own choice: {off}"
+    );
+    let invoke = fs::read_to_string(root.join("loop/roles/invoke.md"))
+        .unwrap()
+        .replace("{{LOOP}}", "blt-loop");
+    for rule in [
+        "Start only a role that the person clearly asked for, and only for the issue that the person named.",
+        "Never start the next step of the loop yourself; that is `blt-loop work ID`.",
+    ] {
+        assert!(flat(&invoke).contains(rule), "{rule}: {invoke}");
+    }
     let hint = skill
         .lines()
         .find_map(|line| line.strip_prefix("argument-hint: "))

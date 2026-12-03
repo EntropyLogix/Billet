@@ -52,9 +52,11 @@ Usage:
   blt-loop flow                   the review loop, step by step
   blt-loop fingerprint            code fingerprint for a handoff
 
-Internal forms, for the supervisor, the configurator and the archivist, not for people:
+Internal forms, for agents, not for people:
     blt-loop archive --finish ID...
+    blt-loop invoke
     blt-loop session start ID ROLE [--extra N]
+    blt-loop session one ID ROLE [--extra [N]]
     blt-loop session wait ID [--timeout SECONDS]
     blt-loop session answer ID QUESTION-FILE
     blt-loop session stop ID
@@ -935,9 +937,14 @@ role_config() {
         printf 'Loop file: %s is not valid:\n' "$LOOP_FILE"
         printf '%s\n' "$LOOP_PROBLEMS" | sed 's/^/  /'
     else
-        printf 'Loop file: %s, profiles: %s; default: %s\n' "$LOOP_FILE" \
-            "$(jq -r '.supervisor.profiles | keys_unsorted | join(", ")' "$LOOP_FILE")" \
-            "$(jq -r '.supervisor.default' "$LOOP_FILE")"
+        invoke=${LOOP_INVOKE:-off (not set)}
+        if [ "$LOOP_SUPERVISOR" = yes ]; then
+            printf 'Loop file: %s, invoke: %s, profiles: %s; default: %s\n' "$LOOP_FILE" "$invoke" \
+                "$(jq -r '.supervisor.profiles | keys_unsorted | join(", ")' "$LOOP_FILE")" \
+                "$(jq -r '.supervisor.default' "$LOOP_FILE")"
+        else
+            printf 'Loop file: %s, invoke: %s, profiles: none\n' "$LOOP_FILE" "$invoke"
+        fi
     fi
     printf 'Read:  %s\n' "$CONFIG_SHOWN"
     printf '       %s\n' "$LOOP_FILE"
@@ -2431,8 +2438,11 @@ def profile($p):
         + (if has("audit") then (.audit | audit("\($p).audit")) else [] end)
     end;
 if type != "object" then ["the file is not a JSON object"]
-else [keys_unsorted[] | select(. != "supervisor") | "unknown key \(tojson)"]
-    + (if has("supervisor") | not then ["no \"supervisor\" key"]
+else [keys_unsorted[] | select(IN("invoke", "supervisor") | not) | "unknown key \(tojson)"]
+    + (if has("invoke") and (.invoke | IN("off", "here", "session") | not)
+       then ["invoke: unknown value \(.invoke | tojson); use \"off\", \"here\" or \"session\""]
+       else [] end)
+    + (if has("supervisor") | not then []
        else .supervisor as $s
        | if ($s | type) != "object" then ["supervisor: not a JSON object"]
          else [$s | keys_unsorted[] | select(IN("default", "profiles") | not) | "supervisor: unknown key \(tojson)"]
@@ -2480,6 +2490,8 @@ loop_file() {
 read_loop_file() {
     LOOP_FILE=$(loop_file)
     LOOP_PROBLEMS=
+    LOOP_INVOKE=
+    LOOP_SUPERVISOR=no
     if [ ! -f "$LOOP_FILE" ]; then
         LOOP_FILE_STATE=missing
         return
@@ -2489,7 +2501,97 @@ read_loop_file() {
         LOOP_PROBLEMS="- the file is not valid JSON"
         return
     }
-    [ -z "$result" ] || LOOP_PROBLEMS=$(printf '%s\n' "$result" | sed 's/^/- /')
+    if [ -n "$result" ]; then
+        LOOP_PROBLEMS=$(printf '%s\n' "$result" | sed 's/^/- /')
+        return
+    fi
+    LOOP_INVOKE=$(jq -r '.invoke // ""' "$LOOP_FILE")
+    LOOP_SUPERVISOR=$(jq -r 'if has("supervisor") then "yes" else "no" end' "$LOOP_FILE")
+}
+
+role_invoke() {
+    [ $# -eq 0 ] || refuse "usage: blt-loop invoke"
+    command -v jq >/dev/null 2>&1 || refuse "jq is required but not installed"
+    read_loop_file
+    rules=invoke-off.md
+    if [ "$LOOP_FILE_STATE" = missing ]; then
+        printf 'Invoke: off (no loop file at %s)\n' "$LOOP_FILE"
+    elif [ -n "$LOOP_PROBLEMS" ]; then
+        printf 'Invoke: off (the loop file %s is not valid:)\n' "$LOOP_FILE"
+        printf '%s\n' "$LOOP_PROBLEMS" | sed 's/^/  /'
+        printf 'Next: the person runs %s config\n' "$LOOP"
+    elif [ -z "$LOOP_INVOKE" ]; then
+        printf 'Invoke: off (no "invoke" key in %s)\n' "$LOOP_FILE"
+    else
+        printf 'Invoke: %s (loop file %s)\n' "$LOOP_INVOKE" "$LOOP_FILE"
+        [ "$LOOP_INVOKE" = off ] || rules=invoke.md
+    fi
+    instructions "$rules"
+}
+
+choose_roles() {
+    TABLE=
+    CHOSEN=
+    if [ "$LOOP_FILE_STATE" = missing ] || { [ -z "$LOOP_PROBLEMS" ] && [ "$LOOP_SUPERVISOR" = no ]; }; then
+        if [ -n "$1" ]; then
+            [ "$LOOP_FILE_STATE" = missing ] &&
+                refuse "--profile needs the loop file $LOOP_FILE, and it does not exist." \
+                    "Next: the person runs $LOOP config"
+            refuse "--profile needs profiles in the loop file $LOOP_FILE; it has no \"supervisor\" key." \
+                "Next: the person runs $LOOP config"
+        fi
+        agent=$(own_agent)
+        if [ -z "$agent" ]; then
+            where="there is no loop file ($LOOP_FILE),"
+            [ "$LOOP_FILE_STATE" = missing ] || where="the loop file $LOOP_FILE has no \"supervisor\" key,"
+            refuse "$where and blt-loop cannot tell which agent runs this session." \
+                "Next: the person runs $LOOP config to choose the agent and model of each role"
+        fi
+        problems=$(agent_problems "$agent")
+        [ -z "$problems" ] ||
+            refuse "the agent of this session cannot run the roles:" "$problems" "$2"
+        TABLE=$(for role in designer architect dev lead audit-2 closer; do
+            printf '%s\t%s\t\t\n' "$role" "$agent"
+        done)
+        return
+    fi
+    if [ -z "$LOOP_PROBLEMS" ]; then
+        table=$(jq -r --arg chosen "$1" "$ROLES_FILTER" "$LOOP_FILE")
+        tab=$(printf '\t')
+        CHOSEN=$(printf '%s\n' "$table" | sed -n "1s/^profile$tab//p")
+        LOOP_PROBLEMS=$(agent_problems $(printf '%s\n' "$table" | sed 1d | cut -f2))
+        TABLE=$(printf '%s\n' "$table" | sed 1d)
+    fi
+    [ -z "$LOOP_PROBLEMS" ] || loop_file_refusal
+}
+
+loop_file_refusal() {
+    refuse "the loop file $LOOP_FILE is not valid:" "$LOOP_PROBLEMS" \
+        "Next: the person runs $LOOP config, or corrects the file by hand"
+}
+
+new_run() {
+    mkdir -p "$STATE" || exit 2
+    printf '%s\n' "$TABLE" >"$ROLES_FILE" || exit 2
+    rm -rf "$STATE/sessions" || exit 2
+    {
+        printf 'state=running\n'
+        printf 'kind=%s\n' "$1"
+        printf 'profile=%s\n' "$CHOSEN"
+        printf 'file=%s\n' "$LOOP_FILE"
+        printf 'limit=%s\n' "$2"
+        printf 'base=%s\n' "$ROUNDS"
+        printf 'started=%s\n' "$(now)"
+    } >"$RUN_FILE" || exit 2
+}
+
+run_kind() {
+    kind=$(value "$RUN_FILE" kind)
+    printf '%s' "${kind:-work}"
+}
+
+wait_or_stop() {
+    printf 'Next: wait for it with %s session wait %s, or stop it with %s session stop %s' "$LOOP" "$ID" "$LOOP" "$ID"
 }
 
 own_agent() {
@@ -2753,11 +2855,18 @@ $tmp"
 new_session_dir() {
     mkdir -p "$STATE/sessions" || exit 2
     n=1
-    until mkdir "$STATE/sessions/$(printf '%02d' "$n")" 2>/dev/null; do
+    until ! question_file_taken "$(printf '%02d' "$n")" && mkdir "$STATE/sessions/$(printf '%02d' "$n")" 2>/dev/null; do
         n=$((n + 1))
         [ "$n" -gt 999 ] && refuse "cannot make a session directory in $STATE/sessions"
     done
     printf '%s/sessions/%02d' "$STATE" "$n"
+}
+
+question_file_taken() {
+    for file in "$ROOT/$DOCS/questions/$1-"*.md; do
+        [ -e "$file" ] && return 0
+    done
+    return 1
 }
 
 repeat_allowed() {
@@ -2803,21 +2912,46 @@ need_run() {
     [ "$(run_state)" = running ] ||
         refuse "$ID has no running supervisor run." \
             "Next: the person runs $LOOP work $ID"
+    if [ "$(run_kind)" = one ]; then
+        refuse "$ID has a run of one role, not a supervisor run; session start starts no role in it." "$(wait_or_stop)"
+    fi
 }
 
-session_start() {
-    [ $# -eq 2 ] || [ $# -eq 4 ] || refuse "usage: blt-loop session start ID ROLE [--extra N]"
+recorded_failure() {
+    sessions="$ROOT/$DOCS/sessions.jsonl"
+    [ -f "$sessions" ] || return 1
+    code=$(jq -Rr --arg role "$1" --arg round "$2" \
+        'fromjson? // empty | objects | select(.role == $role and .round == $round) | .exit // "" | tostring' \
+        "$sessions" | tail -n 1)
+    case $code in
+        '' | 0 | *[!0-9]*) return 1 ;;
+    esac
+}
+
+free_auditor() {
+    n=2
+    while [ -e "$ROOT/$DOCS/review/round-$1/audit-$n.md" ] && ! recorded_failure "audit-$n" "$1"; do
+        n=$((n + 1))
+    done
+    printf '%s' "$n"
+}
+
+table_setting() {
+    printf '%s\n' "$1" | awk -F '\t' -v role="$2" '$1 == role { print $2 "\t" $3 "\t" $4; exit }'
+}
+
+extra_number() {
+    case $1 in
+        '' | 0* | 1 | *[!0-9]*) refuse "$2" "Extra auditors are numbered from 2." ;;
+    esac
+}
+
+role_checks() {
+    form=$1
     role=$2
-    number=
-    if [ $# -eq 4 ]; then
-        [ "$role" = audit ] && [ "$3" = --extra ] || refuse "usage: blt-loop session start ID ROLE [--extra N]"
-        number=$4
-        case $number in
-            '' | 0* | 1 | *[!0-9]*) refuse "usage: blt-loop session start ID ROLE [--extra N]" "Extra auditors are numbered from 2." ;;
-        esac
-    fi
-    load "$1"
-    need_run
+    extra=$3
+    number=$4
+    table=$5
     case $role in
         designer | architect)
             contract_gate "$role"
@@ -2830,11 +2964,13 @@ session_start() {
                 open | claimed) ;;
                 *) refuse "$ID is $STATUS: the developer works on an open or claimed issue." "Next: $(next_step)" ;;
             esac
-            limit=$(value "$RUN_FILE" limit)
-            if [ "$(run_rounds)" -ge "$limit" ]; then
-                set_value "$RUN_FILE" state stopped
-                refuse "the run of $ID reached its limit of $limit review rounds; the run is stopped." \
-                    "Next: show $LOOP status $ID to the person and ask what to do; a new run starts with $LOOP work $ID"
+            if [ "$form" = start ]; then
+                limit=$(value "$RUN_FILE" limit)
+                if [ "$(run_rounds)" -ge "$limit" ]; then
+                    set_value "$RUN_FILE" state stopped
+                    refuse "the run of $ID reached its limit of $limit review rounds; the run is stopped." \
+                        "Next: show $LOOP status $ID to the person and ask what to do; a new run starts with $LOOP work $ID"
+                fi
             fi
             round=$(printf '%02d' $((ROUNDS + 1)))
             key=dev
@@ -2843,7 +2979,7 @@ session_start() {
         audit)
             round=$(printf '%02d' "$ROUNDS")
             if [ "$STATUS" != review ]; then
-                [ -z "$number" ] ||
+                [ "$extra" = no ] ||
                     refuse "$ID is $STATUS: an extra auditor works on an issue in review." "Next: $(next_step)"
                 case $STATUS:$ASSIGNEE in
                     proposed:* | open:* | claimed:designer | claimed:architect | claimed:contract-auditor)
@@ -2858,7 +2994,8 @@ session_start() {
                 esac
                 key=contract-audit
                 call="audit $ID"
-            elif [ -n "$number" ]; then
+            elif [ "$extra" = yes ]; then
+                [ -n "$number" ] || number=$(free_auditor "$round")
                 key=audit-$number
                 call="audit $ID --extra $number"
             else
@@ -2875,14 +3012,42 @@ session_start() {
         *) refuse "unknown role \"$role\"; use designer, architect, dev, audit, or close" ;;
     esac
     if [ "$key" = contract-audit ]; then
-        setting=$(role_setting lead)
+        setting=$(table_setting "$table" lead)
     else
-        setting=$(role_setting "$key")
+        setting=$(table_setting "$table" "$key")
     fi
     if [ -z "$setting" ]; then
-        count=$(grep -c '^audit-' "$ROLES_FILE")
+        count=$(printf '%s\n' "$table" | grep -c '^audit-')
         refuse "the run of $ID has no extra auditor $number: it has $count, numbered from 2."
     fi
+    report=
+    [ -n "$number" ] && report="$DOCS/review/round-$round/audit-$number.md"
+    return 0
+}
+
+prepare_dev() {
+    [ "$key" = dev ] || return 0
+    prepared=$(cd "$ROOT" && "$SELF" dev "$ID" 2>&1 >/dev/null) ||
+        refuse "blt-loop could not prepare the developer session:" "$prepared"
+    load "$ID"
+    state_dir
+}
+
+session_start() {
+    usage="usage: blt-loop session start ID ROLE [--extra N]"
+    [ $# -eq 2 ] || [ $# -eq 4 ] || refuse "$usage"
+    role=$2
+    extra=no
+    number=
+    if [ $# -eq 4 ]; then
+        [ "$role" = audit ] && [ "$3" = --extra ] || refuse "$usage"
+        extra=yes
+        number=$4
+        extra_number "$number" "$usage"
+    fi
+    load "$1"
+    need_run
+    role_checks start "$role" "$extra" "$number" "$(cat "$ROLES_FILE")"
     for dir in $(session_dirs); do
         if [ "$(session_name "$dir")" = "$round-$key" ] && session_running "$dir"; then
             refuse "a session of $key in round $round of $ID is already running." \
@@ -2892,24 +3057,61 @@ session_start() {
     last=$(last_session "$round-$key")
     failed=
     [ -n "$last" ] && session_failed "$last" && failed=yes
-    report=
-    [ -n "$number" ] && report="$DOCS/review/round-$round/audit-$number.md"
     [ -n "$report" ] && [ -e "$ROOT/$report" ] && [ -z "$failed" ] &&
         refuse "$report already exists; blt-loop does not start a second auditor $number."
     if [ -n "$last" ] && [ -z "$failed" ] && ! repeat_allowed "$round" "$key"; then
         refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again."
     fi
+    prepare_dev
+    session_launch
+}
+
+session_one() {
+    usage="usage: blt-loop session one ID ROLE [--extra [N]]"
+    [ $# -ge 2 ] && [ $# -le 4 ] || refuse "$usage"
+    role=$2
+    extra=no
+    number=
+    if [ $# -ge 3 ]; then
+        [ "$role" = audit ] && [ "$3" = --extra ] || refuse "$usage"
+        extra=yes
+        if [ $# -eq 4 ]; then
+            number=$4
+            extra_number "$number" "$usage"
+        fi
+    fi
+    load "$1"
+    read_loop_file
+    [ -z "$LOOP_PROBLEMS" ] || loop_file_refusal
+    case $LOOP_INVOKE in
+        here | session) ;;
+        *)
+            refuse "session one needs \"invoke\" set to \"here\" or \"session\" in the loop file $LOOP_FILE; the value is off." \
+                "Next: the person runs $LOOP config"
+            ;;
+    esac
+    choose_roles "" "Next: install what is missing, then ask for the role again"
+    state_dir
+    [ "$(run_state)" != running ] ||
+        refuse "$ID has a running run; session one starts no second run." "$(wait_or_stop)"
+    role_checks one "$role" "$extra" "$number" "$TABLE"
+    if [ -n "$report" ] && [ -e "$ROOT/$report" ] && ! recorded_failure "$key" "$round"; then
+        refuse "$report already exists; blt-loop does not start a second auditor $number."
+    fi
+    prepare_dev
+    new_run one 1
+    (session_launch) || {
+        set_value "$RUN_FILE" state ended
+        exit 2
+    }
+}
+
+session_launch() {
     if [ -n "$report" ] && [ ! -e "$ROOT/$report" ]; then
         AUDITOR=$number
         ROUND=$round
         mkdir -p "$ROOT/$DOCS/review/round-$round" || exit 2
         render "$SKILL_DIR/templates/audit.md" >"$ROOT/$report"
-    fi
-    if [ "$key" = dev ]; then
-        prepared=$(cd "$ROOT" && "$SELF" dev "$ID" 2>&1 >/dev/null) ||
-            refuse "blt-loop could not prepare the developer session:" "$prepared"
-        load "$ID"
-        state_dir
     fi
     worktree=$ROOT
     kept_place
@@ -2990,6 +3192,7 @@ session_report() {
         state_dir
         [ "$STATUS" = closed ] && set_value "$RUN_FILE" state ended
     fi
+    [ "$(run_kind)" = one ] && [ "$(run_state)" = running ] && set_value "$RUN_FILE" state ended
     return 0
 }
 
@@ -3089,7 +3292,11 @@ session_stop() {
     else
         printf 'No session of %s was running.\n' "$ID"
     fi
-    printf 'The run of %s is stopped; a new run starts with %s work %s\n' "$ID" "$LOOP" "$ID"
+    if [ "$(run_kind)" = one ]; then
+        printf 'The run of %s is stopped.\n' "$ID"
+    else
+        printf 'The run of %s is stopped; a new run starts with %s work %s\n' "$ID" "$LOOP" "$ID"
+    fi
 }
 
 session_probe() {
@@ -3124,17 +3331,18 @@ Then reply with its output only."
 }
 
 role_session() {
-    [ $# -ge 1 ] || refuse "usage: blt-loop session start|wait|answer|stop|probe ..."
+    [ $# -ge 1 ] || refuse "usage: blt-loop session start|one|wait|answer|stop|probe ..."
     form=$1
     shift
     case $form in
         start) need && session_start "$@" ;;
+        one) need && session_one "$@" ;;
         wait) need && session_wait "$@" ;;
         answer) need && session_answer "$@" ;;
         stop) need && session_stop "$@" ;;
         probe) session_probe "$@" ;;
         _run) session_run "$@" ;;
-        *) refuse "unknown session form \"$form\"; use start, wait, answer, stop, or probe" ;;
+        *) refuse "unknown session form \"$form\"; use start, one, wait, answer, stop, or probe" ;;
     esac
 }
 
@@ -3173,49 +3381,15 @@ role_work() {
     valid_mode
     state_dir
     attached=no
+    if [ "$(run_state)" = running ] && [ "$(run_kind)" = one ]; then
+        refuse "$ID has a running run of one role; work does not take it over." "$(wait_or_stop)"
+    fi
     if [ "$(run_state)" = running ] && [ -f "$ROLES_FILE" ]; then
         attached=yes
     else
         read_loop_file "$profile"
-        if [ "$LOOP_FILE_STATE" = missing ]; then
-            [ -z "$profile" ] ||
-                refuse "--profile needs the loop file $LOOP_FILE, and it does not exist." \
-                    "Next: the person runs $LOOP config"
-            agent=$(own_agent)
-            [ -n "$agent" ] ||
-                refuse "there is no loop file ($LOOP_FILE), and blt-loop cannot tell which agent runs this session." \
-                    "Next: the person runs $LOOP config to choose the agent and model of each role"
-            problems=$(agent_problems "$agent")
-            [ -z "$problems" ] ||
-                refuse "the agent of this session cannot run the roles:" "$problems" \
-                    "Next: install what is missing, then run $LOOP work $ID again"
-            mkdir -p "$STATE" || exit 2
-            for role in designer architect dev lead audit-2 closer; do
-                printf '%s\t%s\t\t\n' "$role" "$agent"
-            done >"$ROLES_FILE"
-            chosen=
-        else
-            if [ -z "$LOOP_PROBLEMS" ]; then
-                table=$(jq -r --arg chosen "$profile" "$ROLES_FILTER" "$LOOP_FILE")
-                tab=$(printf '\t')
-                chosen=$(printf '%s\n' "$table" | sed -n "1s/^profile$tab//p")
-                LOOP_PROBLEMS=$(agent_problems $(printf '%s\n' "$table" | sed 1d | cut -f2))
-            fi
-            [ -z "$LOOP_PROBLEMS" ] ||
-                refuse "the loop file $LOOP_FILE is not valid:" "$LOOP_PROBLEMS" \
-                    "Next: the person runs $LOOP config, or corrects the file by hand"
-            mkdir -p "$STATE" || exit 2
-            printf '%s\n' "$table" | sed 1d >"$ROLES_FILE"
-        fi
-        rm -rf "$STATE/sessions" || exit 2
-        {
-            printf 'state=running\n'
-            printf 'profile=%s\n' "$chosen"
-            printf 'file=%s\n' "$LOOP_FILE"
-            printf 'limit=%s\n' "$limit"
-            printf 'base=%s\n' "$ROUNDS"
-            printf 'started=%s\n' "$(now)"
-        } >"$RUN_FILE"
+        choose_roles "$profile" "Next: install what is missing, then run $LOOP work $ID again"
+        new_run work "$limit"
     fi
     printf 'Role:  supervisor\n'
     printf 'Issue: %s (%s)\n' "$ID" "$STATUS"
@@ -3296,6 +3470,9 @@ case $command in
     flow)
         [ $# -eq 0 ] || refuse "usage: blt-loop flow"
         flow
+        ;;
+    invoke)
+        role_invoke "$@"
         ;;
     fingerprint)
         [ $# -eq 0 ] || refuse "usage: blt-loop fingerprint"

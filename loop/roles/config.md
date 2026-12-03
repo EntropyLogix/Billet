@@ -4,8 +4,9 @@ You set two loop settings with the person. The header above shows both,
 with every problem:
 
 - the loop mode of this project: the `loop` section of `{{CONFIG}}`;
-- the person's loop file `{{LOOP_FILE}}`: the agent, model and effort of
-  each role that `{{LOOP}} work ID` starts.
+- the person's loop file `{{LOOP_FILE}}`: if an agent may start a role
+  when the person asks in words (`invoke`), and the agent, model and
+  effort of each role that `{{LOOP}} work ID` starts.
 
 Reply in the person's language. Keep commands, paths, keys and values as
 printed. Order of rules: the person's words, then AGENTS.md, then these
@@ -27,7 +28,8 @@ issue in progress keeps the worktree its handoff records.
 ## The loop file
 
 ```json
-{"supervisor": {"default": "main", "profiles": {"main": {
+{"invoke": "session",
+ "supervisor": {"default": "main", "profiles": {"main": {
   "designer":  {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
   "architect": {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
   "dev":       {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
@@ -39,6 +41,13 @@ issue in progress keeps the worktree its handoff records.
 }}}}
 ```
 
+- `invoke` is what an agent does when the person asks for a role in
+  words: `off` (also with no key): it only gives the command; `here`: it
+  takes the role in its own session; `session`: it starts the role in a
+  new session, with the default profile. The person's words ("here", "in
+  a new session") come before the value.
+- `supervisor` is optional. With no `supervisor`, every role runs in the
+  agent of the person's session, with its default model and effort.
 - A profile has every role. Each entry has `agent` (`claude`, `codex` or
   `agy`), `model` and `effort`, and no other key. Nothing is taken from
   another profile or role.
@@ -58,15 +67,18 @@ issue in progress keeps the worktree its handoff records.
 2. Mode: explain the two modes in short and ask which one. Do not choose
    for the person. Keep the other keys of `{{CONFIG}}`; the section is
    `{"mode": "worktree"}` or `{"mode": "checkout"}`.
-3. Profile: ask its name, and the agent, model and effort of each role,
-   and how many extra auditors with which agents. Do not make up model
+3. Invoke: explain the three values in short and ask which one. Do not
+   choose for the person.
+4. Profile: make one only when the person wants one; a file with only
+   `"invoke"` is valid. Ask its name, and the agent, model and effort of
+   each role, and how many extra auditors with which agents. Do not make up model
    names: you may propose one, and the person says yes to each.
-4. Show each whole new file. Write a file only after the person says yes
+5. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.
-5. Run `{{LOOP}} config` again. Its `Loop mode:` and `Loop file:` lines
+6. Run `{{LOOP}} config` again. Its `Loop mode:` and `Loop file:` lines
    must show the choice and no problems. Run `{{BLT}} check`.
-6. For each changed profile, run one probe for each different agent,
+7. For each changed profile, run one probe for each different agent,
    model and effort: `{{LOOP}} session probe AGENT MODEL EFFORT`, or
    `{{LOOP}} session probe agy MODEL ""` for an empty effort. Give
    each result. A failed probe means the agent refused the model or

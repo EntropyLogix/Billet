@@ -1,7 +1,7 @@
 # Supervised session
 
-The supervisor of {{ID}} started this session. No person reads it or can
-type into it.
+An agent started this session for {{ID}} with blt-loop. No person reads it
+or can type into it.
 
 - Do your role as its instructions say.
 - When you need the person (a question, a decision, a refused tool), add

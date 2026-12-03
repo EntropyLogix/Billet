@@ -1,6 +1,6 @@
 ---
 name: blt-loop
-description: "Review loop for Billet issues: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, archive auditor, configurator. Use it when the person talks about the review, audit, handoff, rework or next step of a Billet issue. A role starts only when the person calls blt-loop by name. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | work ID [--profile NAME] [--rounds N] | archive ID... | config | status ID [ROUND] | flow"
+description: "Review loop for Billet issues: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, archive auditor, configurator. Use it when the person talks about the review, audit, handoff, rework or next step of a Billet issue. A role starts only when the person calls blt-loop by name, or asks in words when the person's loop file lets the agent do it. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | work ID [--profile NAME] [--rounds N] | archive ID... | config | status ID [ROUND] | flow"
 argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | work ID [--profile NAME] [--rounds N] | archive ID... | config | status ID [ROUND] | flow"
 allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*)
 ---
@@ -24,16 +24,15 @@ and the only files you write. If it printed a `blt-loop:` refusal, give the
 person that message with its `Next:` line, and stop. Without arguments,
 show the usage it printed, and stop.
 
-**You loaded the skill yourself.** Run only `blt-loop status ID` or
-`blt-loop flow`, show the result, and give the person the command from its
-`Next:` line. Never start a role (`designer`, `architect`, `dev`, `audit`,
-`close`, `archive`, `config`, `work`) yourself.
+**You loaded the skill yourself.** Run `blt-loop invoke` first, and do
+what its output says.
 
-**The two exceptions.** When the person started `blt-loop work ID`, you
+**The exceptions.** When the person started `blt-loop work ID`, you
 are its supervisor: you start the roles of that issue, and only of that
 issue, with `blt-loop session start ID ROLE`, as its output says. When the
 person started `blt-loop archive ID...`, you are its archivist: you write the summaries it names and run the `Finish:` command
-it prints.
+it prints. When the output of `blt-loop invoke` lets you, you start the
+role that the person asked for in words, as that output says.
 
 **Showing `status` and `flow`.** Put the explanations in the language of
 your reply. Keep commands, paths, issue IDs, report numbers and verdicts as

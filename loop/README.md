@@ -20,10 +20,10 @@ audit, development) in role notes and documents, not in a status.
 | 0d | optional: `/blt-loop audit ID` on an open issue | `contract-audit.md` with findings about the contract before development |
 | 1 | `/blt-loop dev ID` | the issue is claimed, implemented, handed over with `blt review` |
 | 2 | optional: `/blt-loop audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
-| 3 | `/blt-loop audit ID` (the lead, interactive) | `audit-lead.md`, `decision.md` |
-| 4 | the lead runs `blt rework ID` | back to step 1; the developer reads only `decision.md` |
-| 5 | `/blt-loop close ID` after an accepted decision | the code committed and merged into `main`, then `blt-loop close ID --finish` removes the issue's branch, closes the issue, and commits its `.blt` files on `main` |
-| 6 | optional, after close: `/blt-loop archive ID...` | the archivist writes `summary.md` for each closed issue, then runs `blt-loop archive --finish ID...`: other documents leave the working tree, an archivist note is added, no commit |
+| 3 | `/blt-loop audit ID` (the lead, with the person) | `audit-lead.md`, `decision.md` |
+| 4 | the lead runs `blt rework ID` | back to step 1; the developer reads the contract and `decision.md`, not the audit reports |
+| 5 | `/blt-loop close ID` after an accepted decision | the closer commits the code and merges it into `main`; then `blt-loop close ID --finish` deletes the issue's branch, closes the issue, and commits its `.blt` files on `main` |
+| 6 | optional, after close: `/blt-loop archive ID...` | the archivist writes `summary.md` for each closed issue, then runs `blt-loop archive --finish ID...`: it removes the other documents from the working tree (Git keeps them) and adds an archivist note; no commit |
 | 7 | optional: `/blt-loop audit ID...` | the archive auditor checks uncommitted summaries, writes no file, and adds an `archive-auditor` note |
 | 8 | `/blt-loop close ID...` (or commit by hand) | checks each `summary.md` and makes one `Archive issue documents` commit with only the documents directories and issue files |
 | all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5; step 0d when the designer or the architect writes the contract of large or risky work) | the person only answers questions and makes decisions |
@@ -40,14 +40,18 @@ round. After the lead accepts a round, the person starts the closer; it
 closes the issue.
 
 `blt-loop status ID` shows the contract audit and its verdict, when
-present, before the first review round. For archived issues, it lists the summary under `Read:`. For a closed issue with uncommitted issue files (and not archived), it lists them under `Uncommitted:` with `Next: blt-loop close ID --finish` (or says when a running closer session commits them at session end). For
-reviewed issues it shows every round: the developer handoff, each
-audit report and the decision with its verdict and the number of findings or
-changes by priority. It ends with a `Next:` line naming the next step and its
-command. `blt-loop status ID ROUND` shows one round in full: the paths of its
-documents, each whole verdict, and the titles of the findings and changes.
-`blt-loop flow` prints this person-facing loop. Every role ends its work with
-the same `Next:` line.
+present, before the first review round. For an archived issue, it shows
+the summary under `Read:`. For a closed issue that is not archived and
+has issue files not committed, it lists them under `Uncommitted:`, and
+`Next:` is `blt-loop close ID --finish`; when a closer session is
+running, it says that blt-loop commits them when that closer session
+ends. For each review round, it shows the developer handoff, each audit
+report, and the decision, with its verdict and the number of findings or
+changes by priority. It ends with a `Next:` line that names the next step
+and its command. `blt-loop status ID ROUND` shows one round in full: the
+paths of its documents, each full verdict, and the titles of the findings
+and changes. `blt-loop flow` prints this person-facing loop. Every role
+ends its work with this `Next:` line.
 
 ## Supervisor
 

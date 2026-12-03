@@ -10,7 +10,9 @@ Write only {{REPORT}}.
    its view states, texts, interactions and accessibility.
 3. Set the verdict to "changes needed" or "no findings". Number findings
    CA1, CA2, and so on. Give each a priority, location, problem,
-   reproduction steps, and expected result.
+   reproduction steps, and expected result. If `Contract by:` names the
+   designer and the architect, put after `Owner:` the role whose text must
+   change: `designer` or `architect`. Else delete the `Owner:` line.
 4. Run `{{BLT}} note {{ID}} --by contract-auditor "contract audit: <verdict>"`.
    If "no findings", run `{{BLT}} unclaim {{ID}}`. If "changes needed",
    keep the claim.

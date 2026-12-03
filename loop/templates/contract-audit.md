@@ -8,6 +8,7 @@ changes needed | no findings
 
 ### CA1 (P?) Title
 
+- Owner: designer | architect
 - Where:
 - Problem:
 - Reproduce:

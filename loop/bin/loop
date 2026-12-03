@@ -257,8 +257,7 @@ open_next() {
         printf '%s %s %s (the %s goes first)' "$LOOP" "$first" "$ID" "$first"
     elif [ "$holder" = contract-auditor ]; then
         if [ "$(contract_verdict)" = 'changes needed' ]; then
-            printf '%s designer %s, %s architect %s, or change the contract by hand and run blt unclaim %s' \
-                "$LOOP" "$ID" "$LOOP" "$ID" "$ID"
+            contract_changes_next
         else
             printf '%s audit %s (the contract auditor continues)' "$LOOP" "$ID"
         fi
@@ -282,6 +281,56 @@ open_next() {
                 "$LOOP" "$ID" "$LOOP" "$ID" "$LOOP" "$ID" "$LOOP" "$ID" ;;
         esac
     fi
+}
+
+contract_changes_next() {
+    case $(contract_authors) in
+        designer) printf '%s designer %s (the designer wrote the contract)' "$LOOP" "$ID" ;;
+        architect) printf '%s architect %s (the architect wrote the contract)' "$LOOP" "$ID" ;;
+        'designer architect')
+            case $(finding_owners) in
+                designer) printf '%s designer %s (the owner of the findings)' "$LOOP" "$ID" ;;
+                architect) printf '%s architect %s (the owner of the findings)' "$LOOP" "$ID" ;;
+                'designer architect') printf '%s designer %s, then %s architect %s (the owners of the findings)' \
+                    "$LOOP" "$ID" "$LOOP" "$ID" ;;
+                *) printf '%s designer %s, then %s architect %s (no finding names an owner)' \
+                    "$LOOP" "$ID" "$LOOP" "$ID" ;;
+            esac
+            ;;
+        *) printf 'change the contract by hand and run blt unclaim %s' "$ID" ;;
+    esac
+}
+
+contract_authors() {
+    authors=
+    [ -n "$(role_note designer "$NOTES")" ] && authors=designer
+    [ -n "$(role_note architect "$NOTES")" ] && authors="${authors:+$authors }architect"
+    printf '%s' "$authors"
+}
+
+finding_owners() {
+    section "$ROOT/$DOCS/contract-audit.md" Findings | awk '
+        /^- Owner:[ \t]*designer[ \t]*$/ { d = 1 }
+        /^- Owner:[ \t]*architect[ \t]*$/ { a = 1 }
+        END { if (d) printf "designer"; if (d && a) printf " "; if (a) printf "architect" }'
+}
+
+contract_audit_state() {
+    if [ ! -f "$ROOT/$DOCS/contract-audit.md" ]; then
+        printf 'none'
+        return
+    fi
+    printf '%s\n' "$NOTES" | VERDICT=$(contract_verdict) awk '
+        /^- [^ ]+ [^ ]+ UTC contract-auditor: / { at = $2 " " $3; d = 0; a = 0; next }
+        /^- [^ ]+ [^ ]+ UTC designer: / { d = 1 }
+        /^- [^ ]+ [^ ]+ UTC architect: / { a = 1 }
+        END {
+            v = ENVIRON["VERDICT"]
+            if (at == "") { print v " (no contract-auditor note: the order is not known)"; exit }
+            later = d && a ? "s: designer, architect" : d ? ": designer" : a ? ": architect" : ""
+            if (later == "") print v " (contract-auditor " at "); no later designer or architect note"
+            else print v " (contract-auditor " at "); later note" later
+        }'
 }
 
 contract_holder() {
@@ -839,6 +888,7 @@ role_dev() {
 prepared_for() {
     case $2 in
         *"$1 not needed"*) printf 'not needed' ;;
+        *"$1 done by hand"*) printf 'done by hand' ;;
         *"$1 needed"*) printf 'needed, not reviewed' ;;
         *) printf 'not reviewed, not asked' ;;
     esac
@@ -849,6 +899,7 @@ prepared_audit() {
     choices=${choices%%:*}
     case $choices in
         *"contract audit not needed"*) printf 'not needed' ;;
+        *"contract audit done by hand"*) printf 'done by hand' ;;
         *"contract audit needed"*) printf 'needed' ;;
         *) printf 'not decided' ;;
     esac
@@ -922,6 +973,11 @@ role_contract_audit() {
         grep -v -F -x "$REPORT (contract audit)" || true)
     header "contract auditor"
     printf 'Claim: %s\n' "$CLAIM"
+    case $(contract_authors) in
+        'designer architect') printf 'Contract by: designer, architect\n' ;;
+        '') printf 'Contract by: the person\n' ;;
+        *) printf 'Contract by: %s\n' "$(contract_authors)" ;;
+    esac
     printf 'Read:  %s show %s (the contract)\n' "$BLT" "$ID"
     print_documents
     printf '       AGENTS.md and the repository guidelines\n'
@@ -3175,6 +3231,18 @@ role_work() {
     else
         printf 'Running sessions: none\n'
     fi
+    lineage
+    if [ -n "$DESIGNER" ]; then
+        printf 'Designer: reviewed (%s)\n' "$DESIGNER"
+    else
+        printf 'Designer: not reviewed\n'
+    fi
+    if [ -n "$ARCHITECT" ]; then
+        printf 'Architect: reviewed (%s)\n' "$ARCHITECT"
+    else
+        printf 'Architect: not reviewed\n'
+    fi
+    printf 'Contract audit: %s\n' "$(contract_audit_state)"
     note=$(preparation_note)
     [ -n "$note" ] && printf 'Preparation: %s\n' "$note"
     mode_line

@@ -8013,7 +8013,13 @@ fn loop_review_loop() {
     assert!(report.starts_with(&format!("# Contract audit: {proposal}\n")));
     assert!(report.contains("changes needed | no findings"));
     assert!(report.contains("### CA1 (P?) Title"));
-    for field in ["- Where:", "- Problem:", "- Reproduce:", "- Expected:"] {
+    for field in [
+        "- Owner: designer | architect",
+        "- Where:",
+        "- Problem:",
+        "- Reproduce:",
+        "- Expected:",
+    ] {
         assert!(
             report.contains(field),
             "contract audit template lacks {field}"
@@ -8064,7 +8070,7 @@ fn loop_review_loop() {
         "Contract audit: {contract_audit} [by hand]\n  verdict: changes needed, 1 finding\n"
     )));
     let changes = format!(
-        "blt-loop designer {proposal}, blt-loop architect {proposal}, or change the contract by hand and run blt unclaim {proposal}"
+        "blt-loop designer {proposal}, then blt-loop architect {proposal} (no finding names an owner)"
     );
     status_next(changes.clone());
     loop_refused(
@@ -10740,9 +10746,9 @@ fn loop_work_without_a_loop_file() {
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
         format!("Proposed: ask a person to approve {id} (`blt approve {id}`) and wait."),
-        "Open, and the header has no `Preparation:` line: decide if the designer is needed"
+        "Open, or claimed by the designer, the architect or the contract auditor, and the header has no `Preparation:` line: decide if the designer is needed"
             .to_owned(),
-        "Run the chosen roles, designer first, then go to step 2.".to_owned(),
+        "Run the chosen roles that are not done, designer first, then go to step 2.".to_owned(),
         "If `Next:` names the designer or the architect, run that role first.".to_owned(),
     ] {
         assert!(prose.contains(&rule), "supervisor lacks {rule:?}: {out}");
@@ -11712,7 +11718,7 @@ fn loop_session_starts_the_contract_auditor() {
     let out = s.ok(&["work", &id, "--profile", "other"], &[]);
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
-        "contract audit <needed|not needed>: <reason>\"`.".to_owned(),
+        "contract audit <needed|not needed|done by hand>: <reason>\"`.".to_owned(),
         format!("`blt-loop session start {id} audit`."),
         "The second `changes needed` in a row: show its findings to the person and ask what to do."
             .to_owned(),
@@ -11882,6 +11888,10 @@ fn loop_shows_the_contract_audit_decision() {
             "preparation: designer needed, architect needed, contract audit needed: the old preparation: said contract audit not needed",
             "needed",
         ),
+        (
+            "preparation: designer not needed, architect done by hand, contract audit done by hand: the person ran them",
+            "done by hand",
+        ),
     ] {
         let id = add(&s.main, "Decision");
         ok(&s.main, &["note", &id, "--by", "supervisor", note]);
@@ -11904,6 +11914,226 @@ fn loop_shows_the_contract_audit_decision() {
         assert!(
             out.contains(&format!("\nContract audit decision: {shown} (supervisor ")),
             "{out}"
+        );
+        if shown == "done by hand" {
+            assert!(
+                out.contains("\nArchitect: done by hand (supervisor "),
+                "{out}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_shows_preparation_done_by_hand() {
+    let s = Supervised::new("sbyhand", &["claude"]);
+    let id = add(&s.main, "By hand");
+    let report = s.main.join(format!(
+        ".blt/docs/{}/contract-audit.md",
+        key_of(&s.main, &id)
+    ));
+    let note = |by: &str, text: &str| {
+        ok(&s.main, &["note", &id, "--by", by, text]);
+    };
+    let audit = |verdict: &str| {
+        fs::create_dir_all(report.parent().unwrap()).unwrap();
+        fs::write(&report, format!("## Verdict\n\n{verdict}\n")).unwrap();
+        note("contract-auditor", &format!("contract audit: {verdict}"));
+    };
+    let header = || {
+        let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+        out.split_once("\n--- instructions ---\n")
+            .unwrap()
+            .0
+            .to_owned()
+    };
+    let out = header();
+    assert!(
+        out.contains(
+            "\nRunning sessions: none\nDesigner: not reviewed\nArchitect: not reviewed\nContract audit: none\n"
+        ),
+        "{out}"
+    );
+    note("architect", "contract ready: split");
+    let out = header();
+    assert!(
+        out.contains(&format!("\nArchitect: reviewed ({id} ")),
+        "{out}"
+    );
+    assert!(out.contains(": contract ready: split)\n"), "{out}");
+    assert!(out.contains("\nDesigner: not reviewed\n"), "{out}");
+    assert!(out.contains("\nContract audit: none\n"), "{out}");
+    audit("changes needed");
+    let out = header();
+    assert!(
+        out.contains("\nContract audit: changes needed (contract-auditor "),
+        "{out}"
+    );
+    assert!(
+        out.contains("); no later designer or architect note\n"),
+        "{out}"
+    );
+    note("architect", "contract ready: answers");
+    let out = header();
+    assert!(
+        out.contains("\nContract audit: changes needed (contract-auditor "),
+        "{out}"
+    );
+    assert!(out.contains("); later note: architect\n"), "{out}");
+    note("designer", "design ready: views");
+    let out = header();
+    assert!(
+        out.contains(&format!("\nDesigner: reviewed ({id} ")),
+        "{out}"
+    );
+    assert!(out.contains(": design ready: views)\n"), "{out}");
+    assert!(
+        out.contains("); later notes: designer, architect\n"),
+        "{out}"
+    );
+    audit("no findings");
+    let out = header();
+    assert!(
+        out.contains("\nContract audit: no findings (contract-auditor "),
+        "{out}"
+    );
+    assert!(
+        out.contains("); no later designer or architect note\n"),
+        "{out}"
+    );
+    note("designer", "design ready: states");
+    let out = header();
+    assert!(
+        out.contains("\nContract audit: no findings (contract-auditor "),
+        "{out}"
+    );
+    assert!(out.contains("); later note: designer\n"), "{out}");
+    note(
+        "supervisor",
+        "preparation: designer done by hand, architect done by hand, contract audit done by hand: the person ran them",
+    );
+    let out = header();
+    assert!(
+        out.contains("); later note: designer\nPreparation: "),
+        "{out}"
+    );
+
+    let lone = add(&s.main, "Report only");
+    let lone_report = s.main.join(format!(
+        ".blt/docs/{}/contract-audit.md",
+        key_of(&s.main, &lone)
+    ));
+    fs::create_dir_all(lone_report.parent().unwrap()).unwrap();
+    fs::write(&lone_report, "## Verdict\n\nno findings\n").unwrap();
+    let out = s.ok(&["work", &lone], &CLAUDE_SESSION);
+    assert!(
+        out.contains(
+            "\nContract audit: no findings (no contract-auditor note: the order is not known)\n"
+        ),
+        "{out}"
+    );
+
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    let named = format!(" status {lone}` names that role.");
+    for rule in [
+        named.as_str(),
+        "Open, or claimed by the designer, the architect or the contract auditor, and the header has no `Preparation:` line",
+        "A designer or architect with `reviewed` is done. Do not run it again, unless `Contract audit:` says `changes needed`, has no later note of that role, and `Next:` of `",
+        "names that role. If `Next:` says to change the contract by hand, show the findings to the person and ask what to do; do not run the contract audit again.",
+        "A contract audit with `no findings` and no later designer or architect note is done.",
+        "A contract audit that ran and is not done is needed.",
+        "contract audit <needed|not needed|done by hand>: <reason>\"`.",
+        "run the roles that `Next:` of",
+        "If `Next:` says to change the contract by hand, show the findings to the person and ask what to do.",
+    ] {
+        assert!(prose.contains(rule), "supervisor lacks {rule:?}: {out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contract_audit_next_names_the_contract_writers() {
+    let d = dir("loopowners");
+    git_repo(&d, &["init", "-q"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let finding = |owner: &str| format!("### CA1 (P1) Gap\n\n- Owner: {owner}\n- Where: here\n\n");
+    for (writers, owners, by, next) in [
+        (
+            vec![],
+            vec![],
+            "the person",
+            "change the contract by hand and run blt unclaim {id}",
+        ),
+        (
+            vec!["designer"],
+            vec![],
+            "designer",
+            "blt-loop designer {id} (the designer wrote the contract)",
+        ),
+        (
+            vec!["architect"],
+            vec!["designer"],
+            "architect",
+            "blt-loop architect {id} (the architect wrote the contract)",
+        ),
+        (
+            vec!["designer", "architect"],
+            vec!["architect", "architect"],
+            "designer, architect",
+            "blt-loop architect {id} (the owner of the findings)",
+        ),
+        (
+            vec!["architect", "designer"],
+            vec!["designer"],
+            "designer, architect",
+            "blt-loop designer {id} (the owner of the findings)",
+        ),
+        (
+            vec!["designer", "architect"],
+            vec!["architect", "designer"],
+            "designer, architect",
+            "blt-loop designer {id}, then blt-loop architect {id} (the owners of the findings)",
+        ),
+        (
+            vec!["designer", "architect"],
+            vec!["designer | architect"],
+            "designer, architect",
+            "blt-loop designer {id}, then blt-loop architect {id} (no finding names an owner)",
+        ),
+    ] {
+        let id = add(&d, "Owners");
+        for writer in &writers {
+            ok(&d, &["note", &id, "--by", writer, "ready: contract"]);
+        }
+        let out = loop_ok(&d, &["audit", &id]);
+        assert!(out.contains(&format!("\nContract by: {by}\n")), "{out}");
+        let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            prose.contains("If `Contract by:` names the designer and the architect, put after `Owner:` the role whose text must change: `designer` or `architect`. Else delete the `Owner:` line."),
+            "{out}"
+        );
+        let findings: String = owners.iter().map(|owner| finding(owner)).collect();
+        fs::write(
+            d.join(format!(".blt/docs/{}/contract-audit.md", key_of(&d, &id))),
+            format!("# Contract audit: {id}\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n{findings}## Sources\n\n- Owner: designer\n"),
+        )
+        .unwrap();
+        ok(
+            &d,
+            &[
+                "note",
+                &id,
+                "--by",
+                "contract-auditor",
+                "contract audit: changes needed",
+            ],
+        );
+        let status = loop_ok(&d, &["status", &id]);
+        let want = next.replace("{id}", &id);
+        assert!(
+            status.ends_with(&format!("\nNext: {want}\n")),
+            "{writers:?} {owners:?}: {status}"
         );
     }
 }

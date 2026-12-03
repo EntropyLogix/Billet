@@ -27,24 +27,40 @@ one exception to "never start a role yourself".
 1. **Preparation.**
    - Proposed: ask a person to approve {{ID}} (`blt approve {{ID}}`) and
      wait.
-   - Open, and the header has no `Preparation:` line: decide if the
+   - Open, or claimed by the designer, the architect or the contract
+     auditor, and the header has no `Preparation:` line: decide if the
      designer is needed (the user sees a change), if the architect is
      needed (large or unclear work), and if the contract audit is needed.
      The contract audit is needed when the designer or the architect
      writes the contract of large or risky work. It is not needed for
      small, clear work, or when neither of them runs (the person wrote the
-     contract). Record it:
-     `{{BLT}} note {{ID}} --by supervisor "preparation: designer <needed|not needed>, architect <needed|not needed>, contract audit <needed|not needed>: <reason>"`.
-     Run the chosen roles, designer first, then go to step 2.
-   - Claimed, and the header has no `Preparation:` line: record
+     contract).
+     Work done by hand, from the header lines `Designer:`, `Architect:`
+     and `Contract audit:`:
+     - A designer or architect with `reviewed` is done. Do not run it
+       again, unless `Contract audit:` says `changes needed`, has no
+       later note of that role, and `Next:` of `{{LOOP}} status {{ID}}`
+       names that role. If `Next:` says to change the contract by hand,
+       show the findings to the person and ask what to do; do not run the
+       contract audit again.
+     - A contract audit with `no findings` and no later designer or
+       architect note is done.
+     - A contract audit that ran and is not done is needed.
+     Record it:
+     `{{BLT}} note {{ID}} --by supervisor "preparation: designer <needed|not needed|done by hand>, architect <needed|not needed|done by hand>, contract audit <needed|not needed|done by hand>: <reason>"`.
+     Run the chosen roles that are not done, designer first, then go to
+     step 2.
+   - Claimed by another name, and the header has no `Preparation:` line:
+     record
      `{{BLT}} note {{ID}} --by supervisor "preparation: the issue was already claimed"`.
-2. **Contract audit**, only when the preparation note says it is needed,
-   after the designer and the architect:
+2. **Contract audit**, only when the preparation note says it is needed
+   and it is not done, after the designer and the architect:
    `{{LOOP}} session start {{ID}} audit`.
    - `no findings`: go to step 3.
-   - `changes needed`: run the role that `Next:` of `{{LOOP}} status {{ID}}`
-     names. If it names the designer and the architect, run again the
-     ones that ran, designer first. Then run the contract audit again.
+   - `changes needed`: run the roles that `Next:` of `{{LOOP}} status {{ID}}`
+     names, designer first. Then run the contract audit again. If `Next:`
+     says to change the contract by hand, show the findings to the person
+     and ask what to do.
    - The second `changes needed` in a row: show its findings to the person
      and ask what to do.
    Contract audits do not count toward the `--rounds` limit.

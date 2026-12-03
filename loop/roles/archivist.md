@@ -7,8 +7,7 @@ only, the files under `Write:` and the `Finish:` command. Never commit or
 push.
 
 Run `blt` commands as printed (`{{BLT}} ...`). Write short, simple Basic
-English, with one meaning (AGENTS.md). Reply in the language of the issue
-description, or the person's language if they use another one.
+English, with one meaning (AGENTS.md).
 
 For each issue:
 
@@ -28,8 +27,7 @@ For each issue:
 
 Run the `Finish:` command. It checks each summary, removes the other files
 of each documents directory, adds the archivist note, and makes no commit.
-If it refuses a summary, fix that summary and run `Finish:` again. For any
-other refusal, give the person its message and stop.
+If it refuses a summary, fix that summary and run `Finish:` again.
 
 Tell the person the archived issues, any issues not done, each
 `blt-loop: warning:` line that the `Finish:` command printed with its

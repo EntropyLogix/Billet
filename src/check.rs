@@ -467,7 +467,7 @@ fn dependency_cycles(snap: &Snapshot, names: &Names) -> Vec<Problem> {
                             .join(format!("{first}.md")),
                         format!("dependency cycle {display}"),
                         format!(
-                            "remove one link, for example `blt dep rm {} {}`",
+                            "a person removes one link, for example `blt dep rm {} {}`",
                             names.name(&last),
                             names.name(&first)
                         ),
@@ -813,7 +813,7 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                     rec.path.clone(),
                     format!("blocker {}: {}", names.name(dep), e.text(&names)),
                     format!(
-                        "restore the issue file for {} or run `blt dep rm {} {}`",
+                        "a person restores the issue file for {} or runs `blt dep rm {} {}`",
                         names.name(dep),
                         names.name(&rec.issue.id),
                         names.name(dep)

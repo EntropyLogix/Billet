@@ -20,24 +20,29 @@ command in the person's message.
 or `/claude:blt-loop` (Devin). This is the case unless you loaded the skill
 yourself with a tool call. Run `blt-loop` with their arguments, exactly as
 given, and do what its output says: it gives your role, the files you read,
-and the only files you write. If it printed a `blt-loop:` refusal, give the
-person that message with its `Next:` line, and stop. Without arguments,
-show the usage it printed, and stop.
+and the only files you write. Without arguments, show the usage it printed,
+and stop.
 
 **You loaded the skill yourself.** Run `blt-loop invoke` first, and do
 what its output says.
 
 **The exceptions.** When the person started `blt-loop work ID`, you
 are its supervisor: you start the roles of that issue, and only of that
-issue, with `blt-loop session start ID ROLE`, as its output says. When the
-person started `blt-loop archive ID...`, you are its archivist: you write the summaries it names and run the `Finish:` command
-it prints. When the output of `blt-loop invoke` lets you, you start the
-role that the person asked for in words, as that output says.
+issue, with `blt-loop session start ID ROLE`. When the person started
+`blt-loop archive ID...`, you are its archivist. When the output of
+`blt-loop invoke` lets you, you start the role that the person asked for
+in words, as that output says.
 
-**Showing `status` and `flow`.** Put the explanations in the language of
-your reply. Keep commands, paths, issue IDs, report numbers and verdicts as
-printed.
+**Refusal.** When blt-loop prints a `blt-loop:` refusal, give the person
+its message with its `Next:` line, and stop. Go on only if the person
+says so, and write that in your loop document, if you have one.
 
-Reply in the language of the issue description, or in the person's
-language if they write in another one. This English text does not change
-that.
+**Order of rules.** The person's words in this session, then the
+repository's AGENTS.md and its guidelines, then blt-loop's rules.
+
+**Language.** Reply in the person's language; before they write, in the
+language of the issue description. Write loop documents in the language
+of the issue description, and add no sections to them. In every
+language, keep code, commands, names, paths, IDs, report numbers, keys,
+values, verdicts, quoted output and template headings as printed. This
+English text does not change that.

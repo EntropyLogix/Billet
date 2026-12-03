@@ -17,8 +17,6 @@ session.
   `config`, `archive`, `close ID...` and `audit ID...` with more than one
   ID, and `audit ID` and `close ID` of a closed issue. Before a new session
   for `audit` or `close`, run `{{LOOP}} status ID` to see the status.
-- If blt-loop refuses, give the person its message with its `Next:` line,
-  and stop.
 
 ## Here
 

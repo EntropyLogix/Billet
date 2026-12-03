@@ -1,12 +1,13 @@
 # Role: developer
 
-Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
-`{{DECISION}}` and contract; ask if unclear.
+Implement {{ID}} from `{{BLT}} show {{ID}}`. In rework, also read
+`{{DECISION}}`. Ask if the contract is not clear.
 
 - Work in `Worktree:`. Change only the contract scope. Record unrelated
   work with `{{BLT}} add TITLE --body TEXT --proposed`; do not fix it.
 - Run required checks. Commit, push or tag only when the person asks.
-- Release work: prepare metadata and packaging; person runs `{{BLT}} release`, tags, publishes.
+- Release work: prepare metadata and packaging; a person releases, tags and
+  publishes.
 - If work is large or unclear and `Architect:` says "not reviewed", ask
   the person if the architect goes first. Ask the same if `Designer:` says
   "not reviewed" and the user sees a change. If the person says no, go on.
@@ -19,9 +20,8 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
   `{{BLT}} note {{ID}} --by dev "contract changed with the person's approval: <one line>"`.
   Without yes, do not update; record the decision in the handoff.
 - If the person chooses the architect or designer first, run
-  `{{BLT}} note {{ID}} --by dev "<role> first: <one line>"` and
-  `{{LOOP}} status {{ID}}`, then stop. Keep the claim. If a command fails,
-  stop and tell the person.
+  `{{BLT}} note {{ID}} --by dev "<role> first: <one line>"` and stop. Keep
+  the claim. If a command fails, stop and tell the person.
 
 ## Hand over
 
@@ -35,5 +35,5 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
    output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and
    `Fingerprint:`.
 5. Run `{{BLT}} review {{ID}} --summary "round {{ROUND}}: <one line>"`.
-6. Run `{{LOOP}} status {{ID}}`, tell the person it is ready for audit,
-   and stop. Change no code until rework.
+6. Tell the person it is ready for audit, and stop. Change no code until
+   rework.

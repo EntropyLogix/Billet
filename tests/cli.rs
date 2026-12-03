@@ -2949,7 +2949,7 @@ fn start_covers_workflow_rules_in_order() {
         ),
         (
             "- Keep large work in one issue",
-            "- Keep large work in one issue and put its steps in that issue's documents, not in new issues. Work that must be done before your issue, and that already has an issue or is outside your issue, is a separate issue and a blocker. If that work has no issue yet, add one with `blt add TITLE --body TEXT --proposed`. Then run `blt dep add ID BLOCKER`, which means ID waits for BLOCKER. Then put a `blt note` on your issue and run `blt unclaim ID`. A closed blocker no longer blocks, but the link stays. Use `blt dep rm` only to undo your own mistake, with a note.",
+            "- Keep large work in one issue and put its steps in that issue's documents, not in new issues. Work that must be done before your issue is a blocker when it has its own issue or is outside your issue. If it has no issue, add one with `blt add TITLE --body TEXT --proposed`. Then run `blt dep add ID BLOCKER` (ID waits for BLOCKER), put a `blt note` on your issue, and run `blt unclaim ID`. A closed blocker no longer blocks, but the link stays. Use `blt dep rm` only to undo your own mistake, with a note.",
         ),
         (
             "- If you stop",
@@ -3092,7 +3092,7 @@ fn mcp_initialize_protocol() {
     assert_eq!(result["capabilities"], json!({"tools":{}}));
     let start = ok(&d, &["start"]);
     let expected = format!(
-        "{}\n\nUse these MCP tools instead of `blt` in a shell. Each tool does the same as the `blt` command with its name. A person's refusal is final. Do not retry it in a shell.",
+        "{}\n\nUse these MCP tools, not `blt` in a shell. Each tool does what the `blt` command of the same name does. If a person refuses a call, do not retry it in a shell.",
         start.trim_end_matches('\n')
     );
     assert_eq!(result["instructions"], expected);
@@ -3128,7 +3128,7 @@ fn mcp_instructions(dir: &Path) -> (String, String) {
 
 #[test]
 fn mcp_initialize_gives_project_memory() {
-    let paragraph = "Use these MCP tools instead of `blt` in a shell. Each tool does the same as the `blt` command with its name. A person's refusal is final. Do not retry it in a shell.";
+    let paragraph = "Use these MCP tools, not `blt` in a shell. Each tool does what the `blt` command of the same name does. If a person refuses a call, do not retry it in a shell.";
     let d = dir("mcp-init-memory");
     ok(&d, &["init", "--no-hooks"]);
     ok(&d, &["remember", "build", "run cargo test"]);
@@ -5679,7 +5679,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             "blocker missing",
             dmg_path(v),
             "blocker 1dead0: missing issue 1dead0",
-            format!("restore the issue file for 1dead0 or run `blt dep rm {v} 1dead0`"),
+            format!("a person restores the issue file for 1dead0 or runs `blt dep rm {v} 1dead0`"),
             Reaction::Unresolved(v),
             move |d: &Path| {
                 let path = d.join(dmg_path(v));
@@ -5695,7 +5695,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
             "two-issue cycle",
             dmg_path(DMG_HEALTHY),
             format!("dependency cycle {DMG_HEALTHY} -> 2e0000 -> {DMG_HEALTHY}"),
-            format!("remove one link, for example `blt dep rm 2e0000 {DMG_HEALTHY}`"),
+            format!("a person removes one link, for example `blt dep rm 2e0000 {DMG_HEALTHY}`"),
             Reaction::Unaffected,
             move |d: &Path| {
                 let path = d.join(dmg_path(DMG_HEALTHY));
@@ -7937,9 +7937,7 @@ fn loop_review_loop() {
     );
     assert_eq!(
         passage(&out, "5. **Large work.**", "6. **Finish.**"),
-        format!(
-            "5. **Large work.** Large work stays in this issue. Never create issues for parts of this issue's work. If the work is large, divide it into steps in the `## Steps` section of the architecture document, in the order the developer does them. The developer does every step in this issue. If you find work outside this issue's contract, write it as a separate proposal with `{blt} add TITLE --body TEXT --proposed`, and do not link it as a part. Use `{blt} dep add {proposal} BLOCKER` only when other work must be done first and that work already exists or is outside this issue's scope."
-        )
+        "5. **Large work.** If the work is large, divide it into steps in the `## Steps` section of the architecture document, in the order the developer does them. The developer does every step in this issue."
     );
     assert_eq!(passage(&out, registry_rule, "\n\n"), permission);
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -8194,9 +8192,6 @@ fn loop_review_loop() {
         "keep the other points and the history",
         "Without yes, do not update; record the decision in the handoff",
         "Approving, revising, closing, reopening and releasing are for people; your role names the only exceptions.",
-        &format!(
-            "Write loop documents in the language of the issue description of {id}. Talk to the person in the person's language."
-        ),
     ] {
         assert!(
             dev_prose.contains(rule),
@@ -8407,7 +8402,7 @@ fn loop_review_loop() {
     let lead_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         lead_prose.contains(&format!(
-            "If nothing needs changing, set the verdict to `accepted` and tell the person to start `blt-loop close {id}`. Never run `"
+            "If nothing needs changing, set the verdict to `accepted` and tell the person to start `blt-loop close {id}`."
         )),
         "the lead hands an accepted issue to the closer: {out}"
     );
@@ -8428,7 +8423,10 @@ fn loop_review_loop() {
         "{out}"
     );
     assert!(!out.contains("cannot see auditors"), "{out}");
-    assert!(lead_prose.contains("Give every point a verdict"), "{out}");
+    assert!(
+        lead_prose.contains("Give every finding of every report a verdict"),
+        "{out}"
+    );
     assert!(
         out.contains("Name every contract point changed by the person's decision"),
         "{out}"
@@ -8729,8 +8727,8 @@ fn loop_roles_act_on_the_person_s_contract_decisions() {
     let first_role_block = format!(
         concat!(
             "If the person chooses the architect or designer first, run ",
-            "`{blt} note {id} --by dev \"<role> first: <one line>\"` and ",
-            "`blt-loop status {id}`, then stop. Keep the claim. ",
+            "`{blt} note {id} --by dev \"<role> first: <one line>\"` and stop. Keep ",
+            "the claim. ",
             "If a command fails, stop and tell the person."
         ),
         blt = blt,
@@ -13081,7 +13079,7 @@ fn loop_contract_audit_verdicts_and_contract_notes() {
             .contains("If `Read:` lists a previous contract audit, read it and check only:")
             && second_prose.contains("that each finding of the last audit is fixed;")
             && second_prose.contains("the text that changed since the last audit.")
-            && second_prose.contains("A new finding in text that did not change must be P1."),
+            && second_prose.contains("In text that did not change, report only P1 findings."),
         "{second_audit}"
     );
     let retry_audit = loop_ok(&d, &["audit", &id2]);
@@ -15444,10 +15442,18 @@ fn loop_shows_people_only_the_usage_forms() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains(
-                "When the person started `blt-loop archive ID...`, you are its archivist: you write the summaries it names and run the `Finish:` command it prints."
-            ),
+            .contains("When the person started `blt-loop archive ID...`, you are its archivist."),
         "the archivist exception names the start: {skill}"
+    );
+    assert!(
+        skill
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains(
+                "Reply in the person's language; before they write, in the language of the issue description. Write loop documents in the language of the issue description, and add no sections to them. In every language, keep code, commands, names, paths, IDs, report numbers, keys,"
+            ),
+        "SKILL.md gives the language rule for every role: {skill}"
     );
     let loop_readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
     let loop_prose = loop_readme.split_whitespace().collect::<Vec<_>>().join(" ");

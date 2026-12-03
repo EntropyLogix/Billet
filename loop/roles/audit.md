@@ -7,5 +7,4 @@ auditors' reports or work with them. Your only output is `{{REPORT}}`.
 2. Fill in every section of the report. The verdict is "changes needed" or
    "no findings".
 3. Tell the person the verdict, the number of findings for each priority,
-   and the path of the report. Do not change the issue's status: the lead
-   decides what is next.
+   and the path of the report. The lead decides what is next.

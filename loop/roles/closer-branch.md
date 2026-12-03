@@ -1,9 +1,6 @@
 # Steps: code on its own branch
 
-Do the steps below in this order. blt-loop printed only the steps that are
-not done: it left out the steps before the first one that is not done.
-Each step keeps its number in the full list of 4.
-Never use `--force` or `-D`.
+Do the steps below in this order. Never use `--force` or `-D`.
 
 1. **Commit the code.** In {{WORKTREE}}, run `git status --porcelain`. If
    it shows changes outside the registry, commit all of them as one commit
@@ -28,7 +25,3 @@ Never use `--force` or `-D`.
 4. **Finish.** Run `{{FINISH}}`. When the command has `--summary TEXT`,
    put one line about what the work changed, from the handoff, in place
    of TEXT.
-
-Then tell the person the hash and subject of the code commit of step 1,
-if there is one, the lines of the `--finish` output, and that nothing was
-pushed.

@@ -1,15 +1,8 @@
 # blt-loop: rules for every role
 
-Write loop documents in the language of the issue description of {{ID}}.
-Talk to the person in the person's language. These English rules do not
-change that. Keep code, commands, names, paths, quoted output and template
-headings as they are, and add no sections.
-
 You have one role in a review loop on Billet issue {{ID}}. The header above
 gives the issue, the round, the files to read and the files you may write.
 
-- **Order of rules.** The person's words in this session, then the
-  repository's AGENTS.md and its guidelines, then these rules.
 - **Files.** Of the loop documents, write only those under `Write:`. Only
   the developer changes code, tests and project documents. Make no other
   reports, notes or copies in the repository. Put probes and scratch
@@ -30,10 +23,7 @@ gives the issue, the round, the files to read and the files you may write.
 - **Questions about the loop** (how it works, what is next): show the
   output of `{{LOOP}} flow` and `{{LOOP}} status {{ID}}`; do not answer
   from memory.
-- **Refusal.** If blt-loop refuses, give the person its message and stop. Go on
-  only if the person says so, and write that in your document.
 - **Messages.** Short: the result, then what the person must decide, then
   the path of your document.
 - **Next step.** When your work is done, run `{{LOOP}} status {{ID}}`
   and end your last message with its `Next:` line, without being asked.
-  Translate the explanation; keep the command as printed.

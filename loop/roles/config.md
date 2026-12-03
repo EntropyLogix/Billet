@@ -8,10 +8,6 @@ with every problem:
   when the person asks in words (`invoke`), and the agent, model and
   effort of each role that `{{LOOP}} work ID` starts.
 
-Reply in the person's language. Keep commands, paths, keys and values as
-printed. Order of rules: the person's words, then AGENTS.md, then these
-rules.
-
 ## The modes
 
 - `worktree`: `{{LOOP}} dev ID` makes a linked worktree

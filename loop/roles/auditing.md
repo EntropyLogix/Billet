@@ -2,10 +2,11 @@
 
 These rules are for every audit, the lead's own audit included.
 
-- **Read only.** Change no code, tests, documents, configuration, git state
-  or Billet state in the working tree: other auditors use it at the same
-  time, and the fingerprint must stay the same. Run no tools that rewrite
-  files. Build and test output in ignored directories is fine.
+- **Read only.** Change no code, tests, documents, configuration or git
+  state, except the files under `Write:`: other auditors use the working
+  tree at the same time, and the fingerprint must stay the same. Run no
+  tools that rewrite files. Build and test output in ignored directories
+  is fine.
 - **Code state.** Read the code in the worktree under `Worktree:`. blt-loop
   makes the `Code:` line by comparing that worktree with the handoff's
   fingerprint; trust it. If it reports a change or no fingerprint, put
@@ -18,8 +19,8 @@ These rules are for every audit, the lead's own audit included.
   the gate. A claim you could not confirm is a finding.
 - **Previous decision.** If one is listed above, check each of its items.
 - **Past the handoff.** Look for required behavior nobody claimed,
-  regressions and edge cases. Use probes (small scripts in a temporary
-  directory), not only reading.
+  regressions and edge cases. Use probes (small scripts), not only
+  reading.
 - **Mutants.** A mutant breaks one contract point in the product code, in
   a likely way that is not the old bug (a fixed result, a dropped
   condition, a missing case), and runs only the tests for that point.
@@ -29,8 +30,8 @@ These rules are for every audit, the lead's own audit included.
   - A mutant the tests do not catch is a finding.
   - Under "Verified claims", list the points with mutants and the result,
     and the points without them and why.
-  - Work only in a copy of the repository in a temporary directory, and
-    delete it at the end.
+  - Make mutants only in a copy of the repository in a temporary
+    directory.
 - **Findings.** Number them `{{AUDITOR}}-1`, `{{AUDITOR}}-2`, … Each has a
   priority, a place (file:line or command), what is wrong, how to
   reproduce it, and the expected result.

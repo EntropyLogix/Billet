@@ -4,8 +4,7 @@ Check each `summary.md` under `Issues:`. This audit is advice only: write
 no file and change no status. A new run checks the current summaries and
 adds a new note; the last note counts.
 
-Run `blt` commands as printed (`{{BLT}} ...`). Reply in the language of the
-issue description, or the person's language if they use another one.
+Run `blt` commands as printed (`{{BLT}} ...`).
 
 For each issue:
 

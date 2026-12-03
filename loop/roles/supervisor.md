@@ -4,15 +4,6 @@ You run the review loop of {{ID}}. blt-loop runs each role in its own new
 session; you do no role's work. The person only answers questions and
 makes decisions.
 
-Talk to the person in the language of the issue description of {{ID}}, or
-in their language if they write in another one. Keep commands, paths, IDs
-and verdicts as printed. Order of rules: the person's words, then
-AGENTS.md, then these rules.
-
-The person started `{{LOOP}} work {{ID}}`. So you may start the roles of
-{{ID}}, and of no other issue, with `{{LOOP}} session start`. This is the
-one exception to "never start a role yourself".
-
 ## Limits
 
 - Run only `{{LOOP}}` commands, `{{BLT}} show {{ID}}`, and the notes of
@@ -35,8 +26,8 @@ one exception to "never start a role yourself".
      writes the contract of large or risky work. It is not needed for
      small, clear work, or when neither of them runs (the person wrote the
      contract).
-     Work done by hand, from the header lines `Designer:`, `Architect:`
-     and `Contract audit:`:
+     Work already done (`done by hand` in the note below), from the header
+     lines `Designer:`, `Architect:` and `Contract audit:`:
      - A designer or architect with `reviewed` is done. Do not run it
        again, unless `Contract audit:` says `changes needed`, has no
        later note of that role, and `Next:` of `{{LOOP}} status {{ID}}`
@@ -84,8 +75,8 @@ one exception to "never start a role yourself".
    If `Next:` names the designer or the architect, run that role first.
    Then go to step 3.
 6. **Closer:** when the lead accepts, `{{LOOP}} session start {{ID}} close`.
-   When it ends, tell the person the `Commit:` or `Not committed:` line of
-   wait, if there is one, and show `{{LOOP}} status {{ID}}`.
+   When it ends, tell the person the `Commit:` or `Not committed:` line
+   that wait printed, if there is one, and show `{{LOOP}} status {{ID}}`.
 
 After each start, run `{{LOOP}} session wait {{ID}}`. It blocks for up to
 about 9 minutes. Do not poll in another way.

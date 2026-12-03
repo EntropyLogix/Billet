@@ -74,16 +74,22 @@ hand stays as it is.
   later contract audit says `changes needed` and `Next:` names it. When
   `Next:` says to change the contract by hand, the supervisor shows the
   findings to the person and asks what to do. A contract audit with
-  `no findings` that is later than every designer and architect note is
-  done. The note says what was done by hand, for example
+  `no findings` or `accepted with notes` that is later than every
+  designer and architect note is done. The note says what was done by
+  hand, for example
   `preparation: designer not needed, architect done by hand, contract audit needed: <reason>`.
 - The contract audit is needed when the designer or the architect writes
   the contract of large or risky work. It runs after them, before the
-  developer. With `changes needed` the supervisor runs the roles that
-  `Next:` names, then the contract audit again; when `Next:` says to
-  change the contract by hand, it asks the person. After the second
-  `changes needed` in a row it asks the person. The developer starts only
-  after `no findings`. Contract audits do not count toward `--rounds`.
+  developer, at most 3 times for one issue. With `changes needed` before
+  the third audit, the supervisor runs the roles that `Next:` names, then
+  the contract audit again; when `Next:` says to change the contract by
+  hand, it asks the person. After the third `changes needed`, it asks the
+  person: one more audit (`blt note ID --by supervisor "contract audit: one
+  more audit"`), or go to the developer with the open findings as contract
+  notes (`blt note ID --by supervisor "contract audit: go to dev"`). Only
+  an answer to this question lets it go on. The developer starts after
+  `no findings`, `accepted with notes`, or that `go to dev` note. Contract
+  audits do not count toward `--rounds`.
 - In each round it runs the lead alone, or first every extra auditor of
   the profile (large or risky work), and says why. Rework rounds run the
   same auditors.
@@ -213,7 +219,10 @@ Agents use these internal forms; people do not need them:
   `contract-audit.md` says `changes needed`. The designer or the architect
   starts again when a contract audit session ended after the last session
   of that designer or architect and `contract-audit.md` says
-  `changes needed`.
+  `changes needed`. At most 3 contract audits may run for one issue;
+  `session start ID audit` refuses a fourth one without a supervisor note
+  `contract audit: one more audit` (and refuses again once that extra audit
+  runs, or after `contract audit: go to dev`).
 - `blt-loop session one ID ROLE [--extra [N]]`: make a run of one role
   and start its session, with the agent, model and effort of the default
   profile. It needs `"invoke"` set to `here` or `session`. It takes the
@@ -397,7 +406,7 @@ printed command runs as shown.
 
 Every refusal also ends with a `Next:` line. A report or decision counts as
 finished once its `## Verdict` section starts with `changes needed`,
-`accepted`, or `no findings`; until it is filled in `status` shows it as in
+`accepted with notes`, `accepted`, or `no findings`; until it is filled in `status` shows it as in
 progress, and any other text shows as an unrecognized verdict. Running the
 lead again reopens its report and decision and prints their verdicts. An
 extra auditor prints a `Continue:` line with its number;
@@ -419,16 +428,26 @@ refused. At its end the role leaves its note and runs `blt unclaim ID`.
 All three write no code.
 
 The designer settles what the user sees and writes `.blt/docs/KEY/design.md`.
-The architect writes the contract and `.blt/docs/KEY/architecture.md`. Both
+The architect writes the contract and `.blt/docs/KEY/architecture.md`,
+leaving internal code details to the developer (the contract states what
+people and other code see: commands, output, files, errors, tests). Both
 roles are optional. The contract auditor (`blt-loop audit ID` on an open
 issue, or on an issue that the designer, the architect or the contract
 auditor claimed) reads the contract, design and architecture documents,
 named code, repository guidelines, and touched issues. When `design.md`
 exists, it also checks view states, texts, interactions and accessibility.
-It writes `contract-audit.md` with `changes needed` or `no findings`, and
+When `contract-audit.md` already says `changes needed`, running `blt-loop
+audit ID` again saves the last report to `contract-audit-prev.md` and
+lists it under `Read:`; the next audit checks only that each finding of
+the last audit is fixed and the text that changed since the last audit
+(a new finding in unchanged text must be P1).
+It writes `contract-audit.md` with `changes needed` (at least one P1 or
+P2), `accepted with notes` (only P3; work goes on to the developer), or
+`no findings`, and
 ends with `blt note ID --by contract-auditor "contract audit: <verdict>"`.
 Running it again replaces the report. It changes no code, description or
-other document. With `no findings` it runs `blt unclaim ID`. With
+other document. With `no findings` or `accepted with notes` it runs
+`blt unclaim ID`. With
 `changes needed` it keeps the claim, so the issue stays out of `blt ready`,
 also for agents without blt-loop. `Next:` then names only the roles that
 wrote the contract (a designer or architect note): the designer, the
@@ -437,7 +456,13 @@ first. Each finding then has a line `- Owner: designer` or
 `- Owner: architect`; the contract auditor fills it only when both roles
 have a note, and its header says who wrote the contract (`Contract by:`).
 With no designer or architect note the person wrote the contract: the way
-out is to change the contract by hand and run `blt unclaim ID`. The
+out is to change the contract by hand and run `blt unclaim ID`. After
+`accepted with notes`, or after `changes needed` with a supervisor note
+`contract audit: go to dev`, the `dev` and `lead` headers list the open
+notes (`Contract notes: CA2, CA4 in PATH`), `dev` writes `done` with
+evidence or `not done` with a reason for each under `Contract notes` in the
+handoff, and `lead` makes a finding for each one that is missing or
+`not done` with no good reason. The
 architect and designer answer its findings in their documents and the
 description. The developer, auditors and lead see these documents under
 `Read:`. The developer also sees whether each role reviewed the issue, and
@@ -453,9 +478,10 @@ For an issue that is open or claimed, `Next:` follows the last role note:
 | `open`, no role note | `blt-loop dev ID`, optionally after `blt-loop designer ID`, `blt-loop architect ID` and `blt-loop audit ID` |
 | `open`, last role note by the designer | `blt-loop dev ID`, optionally after `blt-loop architect ID` and `blt-loop audit ID` |
 | `open`, last role note by the architect | `blt-loop dev ID`, optionally after `blt-loop audit ID` |
-| `open`, last role note by the contract auditor | `blt-loop dev ID` after `no findings`; else `blt-loop dev ID`, optionally after `blt-loop audit ID` |
+| `open`, last role note by the contract auditor | `blt-loop dev ID` after `no findings`, `blt-loop dev ID` (contract accepted with notes) after `accepted with notes`, `blt-loop dev ID` (open contract findings as notes) after `go to dev`; else `blt-loop dev ID`, optionally after `blt-loop audit ID` |
 | claimed by the designer or the architect | `blt-loop designer ID` (the designer continues), or the same for the architect |
 | claimed by the contract auditor, verdict not set | `blt-loop audit ID` (the contract auditor continues) |
+| claimed by the contract auditor, `changes needed`, supervisor note `contract audit: go to dev` | `blt-loop dev ID` (open contract findings as notes) |
 | claimed by the contract auditor, `changes needed`, only a designer note | `blt-loop designer ID` (the designer wrote the contract) |
 | claimed by the contract auditor, `changes needed`, only an architect note | `blt-loop architect ID` (the architect wrote the contract) |
 | claimed by the contract auditor, `changes needed`, designer and architect notes | the owners of the findings, designer first: `blt-loop designer ID`, `blt-loop architect ID`, or `blt-loop designer ID`, then `blt-loop architect ID`; both when no finding names an owner |

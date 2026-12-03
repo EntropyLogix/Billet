@@ -9,6 +9,8 @@
 | Item | Evidence (test file:line, or command and result) |
 | --- | --- |
 
+## Contract notes
+
 ## Checks run
 
 ## Disputed

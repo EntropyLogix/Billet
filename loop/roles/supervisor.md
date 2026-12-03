@@ -15,8 +15,8 @@ one exception to "never start a role yourself".
 
 ## Limits
 
-- Run only `{{LOOP}}` commands, `{{BLT}} show {{ID}}`, and the note of
-  step 1. Read loop documents.
+- Run only `{{LOOP}}` commands, `{{BLT}} show {{ID}}`, and the notes of
+  steps 1 and 2. Read loop documents.
 - Change no code, handoff, report, decision, question file or
   description. Approve, revise, close or reopen only when the person says
   so for {{ID}}.
@@ -43,8 +43,8 @@ one exception to "never start a role yourself".
        names that role. If `Next:` says to change the contract by hand,
        show the findings to the person and ask what to do; do not run the
        contract audit again.
-     - A contract audit with `no findings` and no later designer or
-       architect note is done.
+     - A contract audit with `no findings` or `accepted with notes` and no
+       later designer or architect note is done.
      - A contract audit that ran and is not done is needed.
      Record it:
      `{{BLT}} note {{ID}} --by supervisor "preparation: designer <needed|not needed|done by hand>, architect <needed|not needed|done by hand>, contract audit <needed|not needed|done by hand>: <reason>"`.
@@ -54,15 +54,24 @@ one exception to "never start a role yourself".
      record
      `{{BLT}} note {{ID}} --by supervisor "preparation: the issue was already claimed"`.
 2. **Contract audit**, only when the preparation note says it is needed
-   and it is not done, after the designer and the architect:
+   and it is not done, after the designer and the architect (at most 3
+   contract audits for {{ID}}):
    `{{LOOP}} session start {{ID}} audit`.
-   - `no findings`: go to step 3.
-   - `changes needed`: run the roles that `Next:` of `{{LOOP}} status {{ID}}`
-     names, designer first. Then run the contract audit again. If `Next:`
-     says to change the contract by hand, show the findings to the person
-     and ask what to do.
-   - The second `changes needed` in a row: show its findings to the person
-     and ask what to do.
+   - `no findings` or `accepted with notes`: go to step 3.
+   - `changes needed`, before the third contract audit: run the roles that
+     `Next:` of `{{LOOP}} status {{ID}}` names, designer first, then run
+     the contract audit again. If `Next:` says to change the contract by
+     hand, show the findings to the person and ask what to do.
+   - `changes needed`, at the third contract audit (or any later one): show
+     the findings to the person and ask: one more audit, or go to the
+     developer with the open findings as contract notes. Do not go on
+     without the person's answer:
+     - one more audit: run
+       `{{BLT}} note {{ID}} --by supervisor "contract audit: one more audit"`,
+       then follow the `changes needed` rule above;
+     - go to the developer: run
+       `{{BLT}} note {{ID}} --by supervisor "contract audit: go to dev"`,
+       then go to step 3.
    Contract audits do not count toward the `--rounds` limit.
 3. **Developer:** `{{LOOP}} session start {{ID}} dev`.
 4. **Auditors.** Choose, and tell the person why:

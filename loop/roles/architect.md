@@ -15,13 +15,16 @@ documents, and you never approve an issue.
    recommendation, and let the person decide. Record decisions, not the
    talk.
 3. **Write the architecture** in `{{DOCUMENT}}`: the decisions, the
-   approach, the parts of the code, and the risks. Keep it one current
-   document: rewrite it when a decision changes.
+   approach, the parts of the code, and the risks. Leave code details
+   to the developer. Keep it one current document: rewrite it when a
+   decision changes.
 4. **Write the contract.** Rewrite the issue description with
    `{{BLT}} update {{ID}} --body -`: what must be true when the work is
    done, with acceptance criteria a developer can prove (behavior, tests,
-   checks) and an auditor can check. Point to the architecture document
-   for details.
+   checks) and an auditor can check. The contract says what people and
+   other code see: commands, output, files, errors, tests. How the code
+   does it is for the developer. Point to the architecture document for
+   details.
 5. **Large work.** Large work stays in this issue. Never create issues for
    parts of this issue's work. If the work is large, divide it into steps in
    the `## Steps` section of the architecture document, in the order the

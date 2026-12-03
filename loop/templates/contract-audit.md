@@ -2,7 +2,7 @@
 
 ## Verdict
 
-changes needed | no findings
+changes needed | accepted with notes | no findings
 
 ## Findings
 

@@ -7,9 +7,9 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
   work with `{{BLT}} add TITLE --body TEXT --proposed`; do not fix it.
 - Run required checks. Commit, push or tag only when the person asks.
 - Release work: prepare metadata and packaging; person runs `{{BLT}} release`, tags, publishes.
-- If work is large or unclear and `Architect:` says "not reviewed", ask the
-  person if the architect goes first. For a visible change, ask the same if
-  `Designer:` says "not reviewed". If the person says no, continue.
+- If work is large or unclear and `Architect:` says "not reviewed", ask
+  the person if the architect goes first. Ask the same if `Designer:` says
+  "not reviewed" and the user sees a change. If the person says no, go on.
 - If `Designer:` or `Architect:` names a supervisor decision, that question
   is answered. Do not ask the person about it, in any round.
 - If the person decides a contract change in this session, show the exact
@@ -25,13 +25,15 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. For fixes, read
 
 ## Hand over
 
-1. Fill in `{{HANDOFF}}`. For every contract or decision item, give evidence:
-   a test and assertion path, or an exact command and result. Mark items
-   without evidence as not verified.
-2. Put any disagreement under `Disputed`; do not omit an item.
-3. After the last check, put the output of
-   `cd {{WORKTREE}} && {{LOOP}} fingerprint` after `Fingerprint:`. Keep the
-   `Worktree:`, `Branch:` and `Fingerprint:` lines.
-4. Submit `{{BLT}} review {{ID}} --summary "round {{ROUND}}: <one line>"`.
-5. Run `{{LOOP}} status {{ID}}`, tell the person the issue is ready for audit,
-   and stop. Do not change the code until the lead asks for rework.
+1. Fill in `{{HANDOFF}}`. For each contract or decision item, give evidence
+   (test and assertion, or command and result), or mark not verified.
+2. If `Contract notes:` is in the header, list each ID under
+   `Contract notes` in `{{HANDOFF}}`: `done` with evidence or `not done`
+   with a reason.
+3. Put disagreements under `Disputed`; do not leave out an item.
+4. After the last check, put `cd {{WORKTREE}} && {{LOOP}} fingerprint`
+   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and
+   `Fingerprint:`.
+5. Run `{{BLT}} review {{ID}} --summary "round {{ROUND}}: <one line>"`.
+6. Run `{{LOOP}} status {{ID}}`, tell the person it is ready for audit,
+   and stop. Change no code until rework.

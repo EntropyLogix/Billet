@@ -7994,7 +7994,7 @@ fn loop_review_loop() {
         "If `design.md` exists, also check its view states, texts, interactions and accessibility."
             .to_owned(),
         format!(
-            "Run `{blt} note {proposal} --by contract-auditor \"contract audit: <verdict>\"`. If \"no findings\", run `{blt} unclaim {proposal}`. If \"changes needed\", keep the claim."
+            "Run `{blt} note {proposal} --by contract-auditor \"contract audit: <verdict>\"`. If \"no findings\" or \"accepted with notes\", run `{blt} unclaim {proposal}`. If \"changes needed\", keep the claim."
         ),
     ] {
         assert!(
@@ -8022,7 +8022,7 @@ fn loop_review_loop() {
     let contract_audit_path = d.join(&contract_audit);
     let report = fs::read_to_string(&contract_audit_path).unwrap();
     assert!(report.starts_with(&format!("# Contract audit: {proposal}\n")));
-    assert!(report.contains("changes needed | no findings"));
+    assert!(report.contains("changes needed | accepted with notes | no findings"));
     assert!(report.contains("### CA1 (P?) Title"));
     for field in [
         "- Owner: designer | architect",
@@ -8060,7 +8060,7 @@ fn loop_review_loop() {
     );
     let report = fs::read_to_string(&contract_audit_path).unwrap();
     assert!(report.starts_with(&format!("# Contract audit: {proposal}\n")));
-    assert!(report.contains("changes needed | no findings"));
+    assert!(report.contains("changes needed | accepted with notes | no findings"));
     assert!(!report.contains("stale contract audit"));
     assert!(
         out.contains("\nClaim: kept: claimed by contract-auditor\n"),
@@ -12464,12 +12464,14 @@ fn loop_session_starts_the_contract_auditor() {
     for rule in [
         "contract audit <needed|not needed|done by hand>: <reason>\"`.".to_owned(),
         format!("`blt-loop session start {id} audit`."),
-        "The second `changes needed` in a row: show its findings to the person and ask what to do."
+        "- `changes needed`, at the third contract audit (or any later one): show the findings to the person and ask: one more audit, or go to the developer with the open findings as contract notes."
             .to_owned(),
+        "then follow the `changes needed` rule above;".to_owned(),
         "Contract audits do not count toward the `--rounds` limit.".to_owned(),
     ] {
         assert!(prose.contains(&rule), "supervisor lacks {rule:?}: {out}");
     }
+    assert!(!prose.contains("ask what to do first"), "{out}");
     s.refused(
         &["session", "start", &id, "audit", "--extra", "2"],
         &[],
@@ -12534,6 +12536,23 @@ fn loop_session_starts_the_contract_auditor() {
     );
     exists("designer", "designer with no contract audit between");
     exists("architect", "architect with no contract audit between");
+    s.refused(
+        &["session", "start", &id, "audit"],
+        &[],
+        &format!(
+            "{id} reached the limit of 3 contract audits; a new audit needs the person's answer.\n"
+        ),
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "supervisor",
+            "contract audit: one more audit",
+        ],
+    );
     starts(
         "audit",
         "contract audit after the designer and the architect",
@@ -12550,6 +12569,23 @@ fn loop_session_starts_the_contract_auditor() {
     ok(&s.main, &["unclaim", &id]);
     exists("audit", "contract audit after no findings on an open issue");
     set_verdict("changes needed");
+    s.refused(
+        &["session", "start", &id, "audit"],
+        &[],
+        &format!(
+            "{id} reached the limit of 4 contract audits; a new audit needs the person's answer.\n"
+        ),
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "supervisor",
+            "contract audit: one more audit",
+        ],
+    );
     starts(
         "audit",
         "contract audit on an open issue with changes needed",
@@ -12785,7 +12821,7 @@ fn loop_work_shows_preparation_done_by_hand() {
         "Open, or claimed by the designer, the architect or the contract auditor, and the header has no `Preparation:` line",
         "A designer or architect with `reviewed` is done. Do not run it again, unless `Contract audit:` says `changes needed`, has no later note of that role, and `Next:` of `",
         "names that role. If `Next:` says to change the contract by hand, show the findings to the person and ask what to do; do not run the contract audit again.",
-        "A contract audit with `no findings` and no later designer or architect note is done.",
+        "A contract audit with `no findings` or `accepted with notes` and no later designer or architect note is done.",
         "A contract audit that ran and is not done is needed.",
         "contract audit <needed|not needed|done by hand>: <reason>\"`.",
         "run the roles that `Next:` of",
@@ -12880,6 +12916,528 @@ fn loop_contract_audit_next_names_the_contract_writers() {
             "{writers:?} {owners:?}: {status}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contract_audit_verdicts_and_contract_notes() {
+    let d = dir("ca-verdicts");
+    git_repo(&d, &["init", "-q"]);
+    ok(&d, &["init", "--no-hooks"]);
+
+    let id = add(&d, "Accepted with notes");
+    let key = key_of(&d, &id);
+    let docs = format!(".blt/docs/{key}");
+    let report = d.join(format!("{docs}/contract-audit.md"));
+    fs::create_dir_all(report.parent().unwrap()).unwrap();
+    fs::write(
+        &report,
+        format!(
+            "# Contract audit: {id}\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA1 (P?) Title\n\n### CA2 (P3) Check error line\n\n- Where: spec\n\n### CA4 (P3): Check help text\n\n- Where: help\n"
+        ),
+    )
+    .unwrap();
+    ok(
+        &d,
+        &[
+            "note",
+            &id,
+            "--by",
+            "contract-auditor",
+            "contract audit: accepted with notes",
+        ],
+    );
+    let status = loop_ok(&d, &["status", &id]);
+    assert!(
+        status.contains(&format!(
+            "\nContract audit: {docs}/contract-audit.md [by hand]\n  verdict: accepted with notes, 3 findings (P3: 2)\n  audits: 1 of 3\n"
+        )),
+        "{status}"
+    );
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop dev {id} (contract accepted with notes)\n"
+        )),
+        "{status}"
+    );
+
+    let dev_out = loop_ok(&d, &["dev", &id]);
+    assert!(
+        dev_out.contains("\nContract audit: accepted with notes, 3 findings (P3: 2)\n"),
+        "{dev_out}"
+    );
+    assert!(
+        dev_out.contains(&format!(
+            "\nContract notes: CA2, CA4 in {docs}/contract-audit.md\n"
+        )),
+        "{dev_out}"
+    );
+    let dev_prose = dev_out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        dev_prose.contains(
+            "If `Contract notes:` is in the header, list each ID under `Contract notes` in `"
+        ) && dev_prose.contains("Run required checks.")
+            && dev_prose.contains("For each contract or decision item")
+            && dev_prose.contains("do not leave out an item.")
+            && dev_prose.contains("After the last check, put"),
+        "{dev_out}"
+    );
+    let handoff = fs::read_to_string(round_handoff(&d, &id, 1)).unwrap();
+    assert!(
+        handoff.contains(
+            "\n## Evidence\n\n| Item | Evidence (test file:line, or command and result) |\n| --- | --- |\n\n## Contract notes\n\n## Checks run\n"
+        ),
+        "{handoff}"
+    );
+    ok(&d, &["review", &id, "--summary", "round 01: done"]);
+    let lead_out = loop_ok(&d, &["audit", &id]);
+    assert!(
+        lead_out.contains(&format!(
+            "\nContract notes: CA2, CA4 in {docs}/contract-audit.md\n"
+        )),
+        "{lead_out}"
+    );
+    let lead_prose = lead_out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        lead_prose.contains("Add a finding for each `Contract notes:` ID missing from `Contract notes` in `")
+            && lead_prose.contains("or `not done` with no good reason.")
+            && lead_prose.contains("Give the person one short list of every contract or scope point with advice; record answers.")
+            && lead_prose.contains("each change (ID, place, exact change, proof it is done)"),
+        "{lead_out}"
+    );
+
+    let id2 = add(&d, "Re-audit scope");
+    let key2 = key_of(&d, &id2);
+    let docs2 = format!(".blt/docs/{key2}");
+    let report2 = d.join(format!("{docs2}/contract-audit.md"));
+    let prev2 = d.join(format!("{docs2}/contract-audit-prev.md"));
+    let arch_out = loop_ok(&d, &["architect", &id2]);
+    let arch_prose = arch_out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        arch_prose.contains("Leave code details to the developer.")
+            && arch_prose.contains("The contract says what people and other code see: commands, output, files, errors, tests. How the code does it is for the developer."),
+        "{arch_out}"
+    );
+    ok(
+        &d,
+        &["note", &id2, "--by", "architect", "contract ready: done"],
+    );
+    ok(&d, &["unclaim", &id2]);
+
+    let first_audit = loop_ok(&d, &["audit", &id2]);
+    assert!(!prev2.exists());
+    assert!(
+        !first_audit.contains("(previous contract audit)"),
+        "{first_audit}"
+    );
+    let audit_prose = first_audit.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "Set the verdict to \"changes needed\" (at least one P1 or P2 finding), \"accepted with notes\" (only P3 findings; work goes on to the developer), or \"no findings\".",
+        "If \"no findings\" or \"accepted with notes\", run `",
+    ] {
+        assert!(audit_prose.contains(rule), "{first_audit}");
+    }
+    let first_body = format!(
+        "# Contract audit: {id2}\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n\n- Where: spec\n"
+    );
+    fs::write(&report2, &first_body).unwrap();
+    ok(
+        &d,
+        &[
+            "note",
+            &id2,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    let status2 = loop_ok(&d, &["status", &id2]);
+    assert!(
+        status2.contains("  verdict: changes needed, 1 finding (P2: 1)\n  audits: 1 of 3\n"),
+        "{status2}"
+    );
+    assert!(
+        status2.ends_with(&format!(
+            "\nNext: blt-loop architect {id2} (the architect wrote the contract)\n"
+        )),
+        "{status2}"
+    );
+
+    let second_audit = loop_ok(&d, &["audit", &id2]);
+    assert!(prev2.exists());
+    assert_eq!(fs::read_to_string(&prev2).unwrap(), first_body);
+    assert!(
+        second_audit.contains(&format!(
+            "       {docs2}/contract-audit-prev.md (previous contract audit)\n"
+        )),
+        "{second_audit}"
+    );
+    let second_prose = second_audit
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        second_prose
+            .contains("If `Read:` lists a previous contract audit, read it and check only:")
+            && second_prose.contains("that each finding of the last audit is fixed;")
+            && second_prose.contains("the text that changed since the last audit.")
+            && second_prose.contains("A new finding in text that did not change must be P1."),
+        "{second_audit}"
+    );
+    let retry_audit = loop_ok(&d, &["audit", &id2]);
+    assert_eq!(fs::read_to_string(&prev2).unwrap(), first_body);
+    assert!(
+        retry_audit.contains("(previous contract audit)"),
+        "{retry_audit}"
+    );
+    fs::write(
+        &report2,
+        format!("# Contract audit: {id2}\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA1 (P3) Small\n"),
+    )
+    .unwrap();
+    ok(&d, &["unclaim", &id2]);
+    let after_accept = loop_ok(&d, &["audit", &id2]);
+    assert!(!prev2.exists());
+    assert!(
+        !after_accept.contains("(previous contract audit)"),
+        "{after_accept}"
+    );
+
+    let id3 = add(&d, "No findings");
+    let key3 = key_of(&d, &id3);
+    let docs3 = format!(".blt/docs/{key3}");
+    let report3 = d.join(format!("{docs3}/contract-audit.md"));
+    fs::create_dir_all(report3.parent().unwrap()).unwrap();
+    fs::write(
+        &report3,
+        format!("# Contract audit: {id3}\n\n## Verdict\n\nno findings\n\n## Findings\n"),
+    )
+    .unwrap();
+    ok(
+        &d,
+        &[
+            "note",
+            &id3,
+            "--by",
+            "contract-auditor",
+            "contract audit: no findings",
+        ],
+    );
+    let status3 = loop_ok(&d, &["status", &id3]);
+    assert!(
+        status3.contains("  verdict: no findings\n  audits: 1 of 3\n")
+            && status3.ends_with(&format!("\nNext: blt-loop dev {id3}\n")),
+        "{status3}"
+    );
+    let dev3 = loop_ok(&d, &["dev", &id3]);
+    assert!(dev3.contains("\nContract audit: no findings\n"), "{dev3}");
+    assert!(!dev3.contains("\nContract notes:"), "{dev3}");
+    ok(&d, &["review", &id3, "--summary", "round 01: done"]);
+    let lead3 = loop_ok(&d, &["audit", &id3]);
+    assert!(!lead3.contains("\nContract notes:"), "{lead3}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contract_audit_limit_and_person_answer() {
+    let s = Supervised::new("ca-limit", &["claude", "codex"]);
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+
+    let id = add(&s.main, "Audit limit");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    let report = s.main.join(format!("{docs}/contract-audit.md"));
+    let write_ca = |verdict: &str, findings: &str| {
+        fs::create_dir_all(report.parent().unwrap()).unwrap();
+        fs::write(
+            &report,
+            format!(
+                "# Contract audit: {id}\n\n## Verdict\n\n{verdict}\n\n## Findings\n\n{findings}"
+            ),
+        )
+        .unwrap();
+    };
+    let work_header = |issue: &str| {
+        let out = s.ok(&["work", issue], &[]);
+        out.split_once("\n--- instructions ---\n")
+            .unwrap()
+            .0
+            .to_owned()
+    };
+
+    s.ok(&["work", &id], &[]);
+    s.ok(&["session", "start", &id, "audit"], &[("FAKE_ACT", "fail")]);
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("00-contract-audit: ended, exit code 1\n")
+    );
+    s.ok(&["session", "start", &id, "audit"], &[]);
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        "00-contract-audit: ended, exit code 0\n"
+    );
+    write_ca("changes needed", "### CA1 (P2) Gap 1\n");
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    assert!(
+        s.ok(&["status", &id], &[]).contains("  audits: 1 of 3\n"),
+        "{}",
+        s.ok(&["status", &id], &[])
+    );
+    assert!(work_header(&id).contains("\nContract audits: 1 of 3\n"));
+
+    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.wait_for(&id, &[]);
+    s.ok(&["session", "start", &id, "audit"], &[]);
+    s.wait_for(&id, &[]);
+    write_ca("changes needed", "### CA2 (P2) Gap 2\n");
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+
+    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.wait_for(&id, &[]);
+    s.ok(&["session", "start", &id, "audit"], &[]);
+    s.wait_for(&id, &[]);
+    write_ca(
+        "changes needed",
+        "### CA3 (P2) Gap 3\n\n### CA4 (P3) Note\n",
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(status.contains("  audits: 3 of 3\n"), "{status}");
+
+    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.wait_for(&id, &[]);
+    ok(
+        &s.main,
+        &["claim", &id, "--by", "contract-auditor", "--force"],
+    );
+    let err = s.refused(
+        &["session", "start", &id, "audit"],
+        &[],
+        &format!(
+            "{id} reached the limit of 3 contract audits; a new audit needs the person's answer.\n"
+        ),
+    );
+    assert!(
+        err.contains("contract audit: one more audit") && err.contains("contract audit: go to dev"),
+        "{err}"
+    );
+    assert_eq!(run_value(&s, &key, "state"), "running");
+
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "supervisor",
+            "contract audit: one more audit",
+        ],
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(status.contains("  audits: 3 of 4\n"), "{status}");
+    assert!(work_header(&id).contains("\nContract audits: 3 of 4\n"));
+    let fourth = s.ok(&["session", "start", &id, "audit"], &[]);
+    assert!(
+        fourth.starts_with("Started: 00-contract-audit "),
+        "{fourth}"
+    );
+    s.wait_for(&id, &[]);
+    write_ca(
+        "changes needed",
+        "### CA5 (P2) Open\n\n### CA6 (P3) Small\n",
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(status.contains("  audits: 4 of 4\n"), "{status}");
+
+    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.wait_for(&id, &[]);
+    s.refused(
+        &["session", "start", &id, "audit"],
+        &[],
+        &format!(
+            "{id} reached the limit of 4 contract audits; a new audit needs the person's answer.\n"
+        ),
+    );
+
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "supervisor",
+            "contract audit: go to dev",
+        ],
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop dev {id} (open contract findings as notes)\n"
+        )),
+        "{status}"
+    );
+    s.refused(
+        &["session", "start", &id, "audit"],
+        &[],
+        &format!(
+            "{id} reached the limit of 4 contract audits; a new audit needs the person's answer.\n"
+        ),
+    );
+    let dev_hdr = s.ok(&["dev", &id], &[]);
+    assert_eq!(show_value(&s.main, &id)["assignee"], "dev");
+    assert!(
+        dev_hdr.contains(&format!(
+            "\nClaim: claimed {id} as dev (taken over from contract-auditor)\n"
+        )),
+        "{dev_hdr}"
+    );
+    assert!(
+        dev_hdr.contains(&format!(
+            "\nContract notes: CA5, CA6 in {docs}/contract-audit.md\n"
+        )),
+        "{dev_hdr}"
+    );
+
+    let id_p3 = add(&s.main, "Accepted with notes flow");
+    let key_p3 = key_of(&s.main, &id_p3);
+    let docs_p3 = format!(".blt/docs/{key_p3}");
+    s.ok(&["work", &id_p3], &[]);
+    s.ok(&["session", "start", &id_p3, "architect"], &[]);
+    s.wait_for(&id_p3, &[]);
+    s.ok(&["session", "start", &id_p3, "audit"], &[]);
+    s.wait_for(&id_p3, &[]);
+    fs::create_dir_all(s.main.join(&docs_p3)).unwrap();
+    fs::write(
+        s.main.join(format!("{docs_p3}/contract-audit.md")),
+        format!("# Contract audit: {id_p3}\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA2 (P3) Wording\n"),
+    )
+    .unwrap();
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id_p3,
+            "--by",
+            "contract-auditor",
+            "contract audit: accepted with notes",
+        ],
+    );
+    let hdr_p3 = work_header(&id_p3);
+    assert!(
+        hdr_p3.contains("\nContract audit: accepted with notes (contract-auditor "),
+        "{hdr_p3}"
+    );
+    assert!(hdr_p3.contains("\nContract audits: 1 of 3\n"), "{hdr_p3}");
+    s.refused(
+        &["session", "start", &id_p3, "architect"],
+        &[],
+        &format!("a session of architect in round 00 of {id_p3} already exists;"),
+    );
+    let dev_start = s.ok(&["session", "start", &id_p3, "dev"], &[]);
+    assert!(dev_start.starts_with("Started: 01-dev "), "{dev_start}");
+    s.wait_for(&id_p3, &[]);
+
+    let by_hand = add(&s.main, "Three by hand");
+    let key_bh = key_of(&s.main, &by_hand);
+    let docs_bh = format!(".blt/docs/{key_bh}");
+    fs::create_dir_all(s.main.join(&docs_bh)).unwrap();
+    fs::write(
+        s.main.join(format!("{docs_bh}/contract-audit.md")),
+        format!("# Contract audit: {by_hand}\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"),
+    )
+    .unwrap();
+    for _ in 0..3 {
+        ok(
+            &s.main,
+            &[
+                "note",
+                &by_hand,
+                "--by",
+                "contract-auditor",
+                "contract audit: changes needed",
+            ],
+        );
+    }
+    s.ok(&["work", &by_hand], &[]);
+    s.refused(
+        &["session", "start", &by_hand, "audit"],
+        &[],
+        &format!("{by_hand} reached the limit of 3 contract audits; a new audit needs the person's answer.\n"),
+    );
+    ok(&s.main, &["claim", &by_hand, "--by", "contract-auditor"]);
+    ok(
+        &s.main,
+        &[
+            "note",
+            &by_hand,
+            "--by",
+            "supervisor",
+            "contract audit: go to dev",
+        ],
+    );
+    let bh_dev = s.ok(&["session", "start", &by_hand, "dev"], &[]);
+    assert!(bh_dev.starts_with("Started: 01-dev "), "{bh_dev}");
+    assert_eq!(show_value(&s.main, &by_hand)["assignee"], "dev");
+    s.wait_for(&by_hand, &[]);
+
+    let resumed = add(&s.main, "Resumed session count");
+    let key_res = key_of(&s.main, &resumed);
+    let docs_res = format!(".blt/docs/{key_res}");
+    fs::create_dir_all(s.main.join(&docs_res)).unwrap();
+    fs::write(
+        s.main.join(format!("{docs_res}/contract-audit.md")),
+        format!("# Contract audit: {resumed}\n\n## Verdict\n\nchanges needed\n"),
+    )
+    .unwrap();
+    fs::write(
+        s.main.join(format!("{docs_res}/sessions.jsonl")),
+        concat!(
+            r#"{"role":"contract-audit","round":"00","session":"s1","started":"t1","question":"q1","exit":"0"}"#,
+            "\n",
+            r#"{"role":"contract-audit","round":"00","session":"s1","started":"t1","question":"q1","exit":"0"}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    let res_status = s.ok(&["status", &resumed], &[]);
+    assert!(res_status.contains("  audits: 1 of 3\n"), "{res_status}");
 }
 
 #[cfg(unix)]

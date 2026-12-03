@@ -13,11 +13,19 @@ Never use `--force` or `-D`.
    If `git status --porcelain` still shows changes after the commit, stop.
 2. **Rebase.** `cd {{WORKTREE}} && git rebase {{MAIN_BRANCH}}`. On a conflict, run
    `git rebase --abort` so the branch is as before, and stop.
-3. **Merge.** In {{WORKTREE}}, run `git merge-base HEAD {{MAIN_BRANCH}}`. If
-   it does not print {{BASE}} (the base of the audited code), the rebase
-   moved the code onto a new base: run the repository's gates (AGENTS.md
-   and the guidelines it names) in {{WORKTREE}} again. If a gate fails, stop.
-   Then merge: `cd {{MAIN}} && git merge --ff-only {{BRANCH}}`.
+3. **Merge.** GATED is the base on which the gates last passed: first
+   {{BASE}}, the base of the audited code. In {{WORKTREE}}, run
+   `git merge-base HEAD {{MAIN_BRANCH}}`: this is NEW, the new base. Then
+   run `git diff --name-only GATED NEW -- . ':(glob,exclude)**/.blt/**'`
+   there. If it prints nothing, {{MAIN_BRANCH}} changed no files outside
+   `.blt`, and the gate result stays valid. If it prints files, run the
+   repository's gates (AGENTS.md and the guidelines it names) in
+   {{WORKTREE}} again. If a gate fails, stop. If they pass, set GATED to
+   NEW. Then merge: `cd {{MAIN}} && git merge --ff-only {{BRANCH}}`.
+   If the merge fails and `git merge-base --is-ancestor {{MAIN_BRANCH}} HEAD`
+   in {{WORKTREE}} also fails, {{MAIN_BRANCH}} moved after the rebase:
+   this is not a stop. Do step 2 and this step again; keep GATED. After 3
+   failed merges, stop.
 4. **Remove the worktree.** Do this from {{MAIN}}, not from inside the worktree:
    `cd {{MAIN}} && git worktree remove {{WORKTREE}}`.
 5. **Delete the branch.** `cd {{MAIN}} && git branch -d {{BRANCH}}`.

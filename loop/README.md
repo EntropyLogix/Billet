@@ -415,8 +415,12 @@ for that issue only, to do these steps without asking, in this order:
   the main checkout's branch, merge it with `git merge --ff-only`, remove
   the worktree, delete the branch, run `blt close`, and commit the issue's
   `.blt` files on the main checkout's branch, so the issue is closed
-  there. If the rebase moved the code onto a new base, the closer runs
-  the repository's gates again before the merge;
+  there. Before the merge, the closer runs the repository's gates again
+  only when the main checkout's branch changed files outside `.blt` since
+  the base on which the gates last passed (first the audited base). When
+  the merge fails because that branch moved during the gates, this is not
+  a stop: the closer rebases again, uses the same rule for the gates, and
+  merges again; after 3 failed merges it stops;
 - code in the main checkout: commit the code on its branch, run
   `blt close`, and commit the issue's `.blt` files; there is nothing to
   rebase, merge, or remove.
@@ -425,8 +429,9 @@ In a linked worktree the fingerprint check makes every change outside
 `.blt` the accepted work, so the code commit takes all of them. In the
 main checkout the code commit takes only the files of the accepted change
 (see below). On a conflict, a failed gate,
-or any other error the closer stops, does nothing more, and tells the
-person. It never pushes unless the person says so.
+or any other error (but not the moved branch above) the closer stops,
+does nothing more, and tells the person. It never pushes unless the
+person says so.
 
 When the closer stopped, `blt-loop close ID` again prints only the steps
 from the first one that is not done; it finds them from git and Billet

@@ -9814,10 +9814,19 @@ impl Closer {
                 "--reason 'accepted in round 01' --summary done",
             )
         };
+        let o = self.shell(&self.d, &command);
+        assert!(
+            o.status.success(),
+            "step {n}: {command}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+
+    fn shell(&self, dir: &Path, command: &str) -> Output {
         let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
-        let o = Command::new("sh")
+        Command::new("sh")
             .arg("-c")
-            .arg(&command)
+            .arg(command)
             .env_remove("BLT_DIR")
             .env(
                 "PATH",
@@ -9828,14 +9837,23 @@ impl Closer {
             .env("GIT_AUTHOR_EMAIL", "t@t")
             .env("GIT_COMMITTER_NAME", "t")
             .env("GIT_COMMITTER_EMAIL", "t@t")
-            .current_dir(&self.d)
+            .current_dir(dir)
             .output()
-            .unwrap();
-        assert!(
-            o.status.success(),
-            "step {n}: {command}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
+            .unwrap()
+    }
+
+    fn gate_files(&self, out: &str, gated: &str) -> String {
+        let diff = out
+            .split('`')
+            .find(|code| code.starts_with("git diff --name-only GATED NEW "))
+            .unwrap_or_else(|| panic!("{out}"));
+        let new = closer_git(&self.code, &["merge-base", "HEAD", "main"]);
+        let command = diff
+            .replace("GATED", gated.trim())
+            .replace("NEW", new.trim());
+        let o = self.shell(&self.code, &command);
+        assert!(o.status.success(), "{command}: {o:?}");
+        String::from_utf8(o.stdout).unwrap()
     }
 
     fn assert_closed(&self) {
@@ -11802,13 +11820,16 @@ fn loop_closer() {
     for rule in [
         "allows, for this issue only, the steps below",
         "Never push, unless the person tells you to.",
-        "(a conflict, a failed gate, a git or Billet error, or anything you do not expect), stop at once.",
+        "(a conflict, a failed gate, a git or Billet error, or anything you do not expect), stop at once, unless the step says that this failure is not a stop.",
         "On a conflict, run `git rebase --abort` so the branch is as before, and stop.",
         &format!(
-            "If it does not print {} (the base of the audited code), the rebase moved the code onto a new base: run the repository's gates",
+            "GATED is the base on which the gates last passed: first {}, the base of the audited code.",
             base.trim()
         ),
-        "If a gate fails, stop.",
+        "If it prints nothing, main changed no files outside `.blt`, and the gate result stays valid. If it prints files, run the repository's gates",
+        "If a gate fails, stop. If they pass, set GATED to NEW.",
+        "If the merge fails and `git merge-base --is-ancestor main HEAD` in",
+        "also fails, main moved after the rebase: this is not a stop. Do step 2 and this step again; keep GATED. After 3 failed merges, stop.",
         "If `git status --porcelain` still shows changes after the commit, stop.",
         "Before the commit, `git diff --cached --name-only` must show only those files; other changes in the registry stay as they are.",
         "Never use `--force` or `-D`.",
@@ -11850,10 +11871,10 @@ fn loop_closer() {
     );
     let left = c.steps(&out);
     c.run_step(2, &left[0].1);
-    assert_ne!(
-        closer_git(&c.code, &["merge-base", "HEAD", "main"]),
-        base,
-        "the rebase moved the code onto a new base, so the gates run again"
+    assert_eq!(
+        c.gate_files(&out, &base),
+        "other.txt\n",
+        "main changed code since the audited base, so the gates run again"
     );
     c.run_step(3, &left[1].1);
     fs::write(c.code.join("code.txt"), "z\n").unwrap();
@@ -11979,6 +12000,69 @@ fn loop_closer_resumes_committed_branch_after_main_moves() {
     );
     c.run_step(7, &c.steps(&out)[0].1);
     assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_merges_again_when_main_moves() {
+    closer_merges_again_when_main_moves("closer-moved", "main");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_merges_again_when_main_moves_with_a_registry_in_a_subdirectory() {
+    closer_merges_again_when_main_moves("closer-moved-sub", "main/sub");
+}
+
+#[cfg(unix)]
+fn closer_merges_again_when_main_moves(name: &str, registry: &str) {
+    let c = Closer::new(name, registry, false, true, false);
+    let base = closer_git(&c.main, &["rev-parse", "main~1"]);
+    let out = c.close();
+    let steps = c.steps(&out);
+    let (rebase, merge) = (&steps[1].1, &steps[2].1);
+    c.run_step(1, &steps[0].1);
+    c.run_step(2, rebase);
+    assert_eq!(c.gate_files(&out, &base), "other.txt\n");
+    let gated = closer_git(&c.code, &["merge-base", "HEAD", "main"]);
+    let moved = |file: &str| {
+        closer_git(&c.main, &["add", file]);
+        closer_git(&c.main, &["commit", "-qm", file]);
+        let o = c.shell(&c.d, merge);
+        assert!(!o.status.success(), "{merge}: {o:?}");
+        let o = c.shell(&c.code, "git merge-base --is-ancestor main HEAD");
+        assert!(!o.status.success(), "{o:?}");
+        c.run_step(2, rebase);
+    };
+
+    moved(&c.other_file);
+    assert_eq!(
+        c.gate_files(&out, &gated),
+        "",
+        "main changed only .blt files, so the gates do not run again"
+    );
+
+    fs::write(c.main.join("code2.txt"), "c\n").unwrap();
+    moved("code2.txt");
+    assert_eq!(
+        c.gate_files(&out, &gated),
+        "code2.txt\n",
+        "main changed code, so the gates run again"
+    );
+
+    c.run_step(3, merge);
+    let out = c.close();
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["log", "--format=%s", "main"]),
+        format!(
+            "Close the issue\nAdd code\ncode2.txt\n{}\nother\ninit\n",
+            c.other_file
+        )
+    );
 }
 
 #[cfg(unix)]

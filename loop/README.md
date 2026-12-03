@@ -51,7 +51,7 @@ the same `Next:` line.
 
 `blt-loop work ID [--profile NAME] [--rounds N]` makes the agent in the
 person's session the supervisor of one issue. It starts every role in a
-new, clean, non-interactive session, waits for it, gives its questions to
+new, clean, non-interactive session (`claude`, `codex` or `agy`), waits for it, gives its questions to
 the person, and gives the answers back to the same session. The loop by
 hand stays as it is.
 
@@ -102,9 +102,12 @@ Windows `%APPDATA%\blt\loop.json`. Only `work` and `config` read it.
 }
 ```
 
-- A profile has every role, and each entry has `agent` (`claude` or
-  `codex`), `model` and `effort`. There are no defaults in code and nothing
-  is taken from another profile or role.
+- A profile has every role, and each entry has `agent` (`claude`,
+  `codex` or `agy`), `model` and `effort`. There are no defaults in code and nothing
+  is taken from another profile or role. Only for `agy` may `effort` be
+  `""`: then the session gets no `--effort` and the model uses its own
+  level. Use it for a model name with a level and for an Orchestrator
+  model, which do not take `--effort`. The key stays required.
 - `audit.extra[i]` is extra auditor `i + 2` (`audit-2.md`, ...). `[]`
   means the lead alone.
 - `default` names the profile of `work`; `--profile NAME` chooses another
@@ -113,10 +116,12 @@ Windows `%APPDATA%\blt\loop.json`. Only `work` and `config` read it.
   own session.
 - `work` checks the whole file first and lists every problem at once. For
   the chosen profile it also checks that each agent is on PATH and has the
-  blt-loop skill. Model and effort names are passed to the agent as they
+  blt-loop skill (for `agy` in `~/.gemini/antigravity-cli/skills/blt-loop/`
+  or `~/.gemini/config/skills/blt-loop/`). Model and effort names are passed to the agent as they
   are.
 - Without the file every role runs in the agent of the supervisor
-  (`claude` when `CLAUDECODE=1`, `codex` when `CODEX_THREAD_ID` is set),
+  (`claude` when `CLAUDECODE=1`, `codex` when `CODEX_THREAD_ID` is set,
+  `agy` when `ANTIGRAVITY_AGENT=1`),
   with that agent's default model and effort, and one extra auditor. When
   blt-loop cannot tell the agent, `work` refuses and names `blt-loop config`.
 
@@ -129,12 +134,21 @@ Role sessions:
 - `claude -p --model M --effort E --permission-mode auto`;
   `codex exec --skip-git-repo-check -m M -c model_reasoning_effort=E --approve-for-me` (the
   workspace-write sandbox with automatic review).
-  Both get `--add-dir` for Root, the code worktree and the session's own
+  `agy --output-format stream-json --dangerously-skip-permissions --model M --effort E -p TEXT`
+  (every tool call is approved; the `agy` denylist still applies).
+  All three get `--add-dir` for Root, the code worktree and the session's own
   temporary directory. These permissions are fixed in the code. Codex gets
-  no network.
+  no network. An `agy` session is not limited to these directories, unlike
+  `claude` and `codex`: it can write any file the person can write. It has
+  network access, unlike `codex`.
+- blt-loop reads the session id of `codex` (`thread_id`) and `agy` (the
+  first `conversation_id`) from the log when the session ends. An answer
+  resumes the same session (`agy --conversation ID`); without the id
+  `session answer` refuses.
 - The session starts with the explicit skill call of its role (for
   example `/blt-loop dev ID` or `$blt-loop dev ID`) and the text of
-  `roles/supervised.md` (for `claude` as `--append-system-prompt`). A role that needs the person
+  `roles/supervised.md` (for `claude` as `--append-system-prompt`; for `codex` and `agy` after
+  the call, with an empty line between them). A role that needs the person
   writes its question in `.blt/docs/KEY/questions/NN-ROLE.md` and ends;
   the answer is added to the same file, and the same session goes on.
 - blt-loop adds a line to `.blt/docs/KEY/sessions.jsonl` each time a session

@@ -585,7 +585,11 @@ worktree it appends the `Registry:` line naming the registry.
 [`loop/`](loop/) is an optional review skill for Claude Code, Codex, Devin,
 and Google Antigravity that runs a review loop on top of Billet; the `blt`
 binary does not depend on it. Install it with `loop/install.sh`. In Google
-Antigravity (`agy`), start a role with `/blt-loop dev ID`.
+Antigravity (`agy`), start a role with `/blt-loop dev ID`. `blt-loop work ID`
+can run role sessions in `claude`, `codex` or `agy`; an `agy` role session
+runs with `--dangerously-skip-permissions`, so its writes are not limited to
+the project, and it has network access (see
+[`loop/README.md`](loop/README.md#supervisor)).
 
 Its designer, architect and contract auditor work on `open` issues, so a
 person approves a proposal before them.

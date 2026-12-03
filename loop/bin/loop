@@ -2350,9 +2350,10 @@ def text($p; $k):
 def entry($p):
     if type != "object" then ["\($p): not a JSON object"]
     else [keys_unsorted[] | select(IN("agent", "model", "effort") | not) | "\($p): unknown key \(tojson)"]
-        + text($p; "agent") + text($p; "model") + text($p; "effort")
-        + (if (.agent | type) == "string" and .agent != "" and (.agent | IN("claude", "codex") | not)
-           then ["\($p).agent: unsupported agent \(.agent | tojson); use \"claude\" or \"codex\""]
+        + text($p; "agent") + text($p; "model")
+        + (if .agent == "agy" and .effort == "" then [] else text($p; "effort") end)
+        + (if (.agent | type) == "string" and .agent != "" and (.agent | IN("claude", "codex", "agy") | not)
+           then ["\($p).agent: unsupported agent \(.agent | tojson); use \"claude\", \"codex\" or \"agy\""]
            else [] end)
     end;
 def audit($p):
@@ -2440,6 +2441,8 @@ own_agent() {
         printf claude
     elif [ -n "${CODEX_THREAD_ID:-}" ]; then
         printf codex
+    elif [ "${ANTIGRAVITY_AGENT:-}" = 1 ]; then
+        printf agy
     fi
 }
 
@@ -2447,6 +2450,15 @@ skill_file() {
     case $1 in
         claude) printf '%s/skills/blt-loop/SKILL.md' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;;
         codex) printf '%s/.agents/skills/blt-loop/SKILL.md' "$HOME" ;;
+        agy)
+            for place in "$HOME/.gemini/antigravity-cli" "$HOME/.gemini/config"; do
+                if [ -f "$place/skills/blt-loop/SKILL.md" ]; then
+                    printf '%s/skills/blt-loop/SKILL.md' "$place"
+                    return
+                fi
+            done
+            printf '%s/.gemini/antigravity-cli/skills/blt-loop/SKILL.md or %s/.gemini/config/skills/blt-loop/SKILL.md' "$HOME" "$HOME"
+            ;;
     esac
 }
 
@@ -2567,6 +2579,22 @@ launch() {
 $system"
             set -- "$@" "$prompt"
             ;;
+        agy)
+            set -- agy --output-format stream-json --dangerously-skip-permissions
+            [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
+            [ -n "$EFFORT" ] && set -- "$@" --effort "$EFFORT"
+            IFS='
+'
+            for dir in $DIRS; do
+                set -- "$@" --add-dir "$dir"
+            done
+            IFS=$old_ifs
+            [ "$mode" = resume ] && set -- "$@" --conversation "$SID"
+            [ -n "$system" ] && prompt="$prompt
+
+$system"
+            set -- "$@" -p "$prompt"
+            ;;
     esac
     set +f
     "$@"
@@ -2654,6 +2682,9 @@ $tmp"
     code=$?
     if [ "$AGENT" = codex ] && [ -z "$SID" ]; then
         SID=$(jq -Rr 'fromjson? // empty | .thread_id // empty' "$dir/log" | head -n 1)
+        [ -n "$SID" ] && set_value "$info" sid "$SID"
+    elif [ "$AGENT" = agy ] && [ -z "$SID" ]; then
+        SID=$(jq -Rr 'fromjson? // empty | objects | .conversation_id // empty' "$dir/log" | head -n 1)
         [ -n "$SID" ] && set_value "$info" sid "$SID"
     fi
     [ -f "$dir/exit" ] && return 0
@@ -2838,7 +2869,7 @@ session_start() {
         printf 'worktree=%s\n' "$worktree"
         printf 'started=%s\n' "$(now)"
         case $agent in
-            claude) printf 'call=/blt-loop %s\n' "$call" ;;
+            claude | agy) printf 'call=/blt-loop %s\n' "$call" ;;
             *) printf 'call=$blt-loop %s\n' "$call" ;;
         esac
     } >"$dir/info"
@@ -2940,8 +2971,10 @@ session_answer() {
     [ -n "$found" ] || refuse "no session of $ID has the question file $2."
     session_running "$found" && refuse "the session $(session_name "$found") still runs; wait for it with $LOOP session wait $ID"
     question_pending "$found" || refuse "$wanted has no question without an answer."
-    [ "$(value "$found/info" agent)" = codex ] && [ -z "$(value "$found/info" sid)" ] &&
-        refuse "the codex session id of $(session_name "$found") is not in its log, so blt-loop cannot resume it." \
+    agent=$(value "$found/info" agent)
+    case $agent in codex | agy) ;; *) agent= ;; esac
+    [ -n "$agent" ] && [ -z "$(value "$found/info" sid)" ] &&
+        refuse "the $agent session id of $(session_name "$found") is not in its log, so blt-loop cannot resume it." \
             "Next: show the log $found/log to the person"
     answer=$(cat)
     [ -n "$(printf '%s' "$answer" | tr -d ' \n\t')" ] || refuse "the answer on standard input is empty."
@@ -2994,8 +3027,8 @@ session_probe() {
     MODEL=$2
     EFFORT=$3
     case $AGENT in
-        claude | codex) ;;
-        *) refuse "unsupported agent \"$AGENT\"; use claude or codex" ;;
+        claude | codex | agy) ;;
+        *) refuse "unsupported agent \"$AGENT\"; use claude, codex or agy" ;;
     esac
     command -v "$AGENT" >/dev/null 2>&1 || {
         printf 'probe %s: failed: %s is not on PATH\n' "$(described_setting "$AGENT" "$MODEL" "$EFFORT")" "$AGENT"

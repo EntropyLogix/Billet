@@ -7461,6 +7461,8 @@ fn loop_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
         .env_remove("BLT_DIR")
         .env_remove("CLAUDECODE")
         .env_remove("CODEX_THREAD_ID")
+        .env_remove("ANTIGRAVITY_AGENT")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
         .env_remove("CLAUDE_CONFIG_DIR")
         .args(args)
         .current_dir(dir)
@@ -10471,12 +10473,17 @@ text=
 prev=
 for a in "$@"; do
     [ "$prev" = --append-system-prompt ] && text=$a
-    if [ "$a" = -r ] || [ "$a" = resume ]; then resume=yes; fi
+    if [ "$a" = -r ] || [ "$a" = resume ] || [ "$a" = --conversation ]; then resume=yes; fi
     prev=$a
 done
 if [ "$name" = codex ]; then
     text=$prev
     printf '{"type":"thread.started","thread_id":"thread-%s"}\n' "$$"
+fi
+if [ "$name" = agy ]; then
+    text=$prev
+    [ -n "${FAKE_NO_ID:-}" ] ||
+        printf '{"event":"init","conversation_id":"conv-%s"}\n{"event":"step","conversation_id":"later"}\n' "$$"
 fi
 act=${FAKE_ACT:-done}
 [ "$resume" = yes ] && act=${FAKE_RESUME:-done}
@@ -10530,6 +10537,10 @@ impl Supervised {
     fn install_skill(&self, agent: &str) {
         let dir = match agent {
             "claude" => self.root.join("home/.claude/skills/blt-loop"),
+            "agy" => self
+                .root
+                .join("home/.gemini/antigravity-cli/skills/blt-loop"),
+            "agy-config" => self.root.join("home/.gemini/config/skills/blt-loop"),
             _ => self.root.join("home/.agents/skills/blt-loop"),
         };
         fs::create_dir_all(&dir).unwrap();
@@ -10558,6 +10569,7 @@ impl Supervised {
             .filter(|entry| {
                 !Path::new(entry).join("claude").exists()
                     && !Path::new(entry).join("codex").exists()
+                    && !Path::new(entry).join("agy").exists()
             })
             .collect::<Vec<_>>()
             .join(":");
@@ -10774,7 +10786,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let err = s.refused(&["work", &id, "--profile", "nope"], &[], "is not valid:");
     assert!(
         err.contains(&format!(
-            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\" or \"codex\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\" or \"agy\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
             file.display()
         )),
         "{err}"
@@ -10789,7 +10801,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     s.refused(
         &["work", &id, "--profile", "nope"],
         &[],
-        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\" or \"codex\"\n- --profile: no profile named \"nope\"\n",
+        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\" or \"agy\"\n- --profile: no profile named \"nope\"\n",
     );
     s.write_loop_file(&mixed_loop_file(&profile_json("", "nobody")));
     s.refused(&["work", &id], &[], "unsupported agent \"nobody\"");
@@ -11147,6 +11159,308 @@ fn loop_sessions_run_the_agents() {
     assert!(
         status.contains("report 2: in progress [codex, gpt-x, high]\n"),
         "{status}"
+    );
+}
+
+#[cfg(unix)]
+fn agy_profile(dev_model: &str, dev_effort: &str) -> String {
+    format!(
+        r#"{{
+      "designer":  {{"agent": "agy", "model": "gem", "effort": ""}},
+      "architect": {{"agent": "agy", "model": "gem", "effort": ""}},
+      "dev":       {{"agent": "agy", "model": "{dev_model}", "effort": "{dev_effort}"}},
+      "audit": {{
+        "lead":  {{"agent": "agy", "model": "gem", "effort": "high"}},
+        "extra": []
+      }},
+      "closer":    {{"agent": "agy", "model": "gem", "effort": ""}}
+    }}"#
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_file_accepts_agy_and_its_empty_effort() {
+    let s = Supervised::new("sagy-file", &["claude", "codex", "agy"]);
+    let id = add(&s.main, "Agy profiles");
+    s.write_loop_file(&format!(
+        r#"{{"supervisor": {{"default": "plain", "profiles": {{"plain": {}, "full": {}}}}}}}"#,
+        agy_profile("gem", ""),
+        agy_profile("gem", "high")
+    ));
+    let out = s.ok(&["work", &id], &[]);
+    assert!(
+        out.contains("\n  dev        agy, gem, default effort\n  lead       agy, gem, high\n"),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    for (agent, at) in [("claude", "dev"), ("codex", "closer")] {
+        let profile = profile_json("", "claude")
+            .replace(
+                r#""dev":       {"agent": "claude", "model": "sonnet", "effort": "medium"}"#,
+                &format!(r#""dev": {{"agent": "{agent}", "model": "m", "effort": ""}}"#),
+            )
+            .replace(
+                r#""closer":    {"agent": "claude", "model": "haiku",  "effort": "low"}"#,
+                &format!(r#""closer": {{"agent": "{agent}", "model": "m", "effort": ""}}"#),
+            );
+        s.write_loop_file(&format!(
+            r#"{{"supervisor": {{"default": "p", "profiles": {{"p": {profile}}}}}}}"#
+        ));
+        s.refused(
+            &["work", &id],
+            &[],
+            &format!("\n- supervisor.profiles.p.{at}.effort: not a text\n"),
+        );
+    }
+    s.write_loop_file(&format!(
+        r#"{{"supervisor": {{"default": "p", "profiles": {{"p": {}}}}}}}"#,
+        agy_profile("gem", "high").replace(
+            r#""agent": "agy", "model": "gem", "effort": "high""#,
+            r#""agent": "gemini", "model": "gem", "effort": "high""#
+        )
+    ));
+    s.refused(
+        &["work", &id],
+        &[],
+        "- supervisor.profiles.p.audit.lead.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\" or \"agy\"\n",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_without_a_loop_file_in_agy_and_its_skill_check() {
+    let s = Supervised::new("sagy-nofile", &[]);
+    let fake = s.root.join("bin/agy");
+    fs::write(&fake, FAKE_AGENT).unwrap();
+    set_mode(&fake, 0o755);
+    let id = add(&s.main, "Agy work");
+    let home = s.root.join("home");
+    let err = s.refused(
+        &["work", &id],
+        &[("ANTIGRAVITY_AGENT", "1")],
+        "the agent of this session cannot run the roles:",
+    );
+    assert!(
+        err.contains(&format!(
+            "\n- agent agy has no blt-loop skill ({0}/.gemini/antigravity-cli/skills/blt-loop/SKILL.md or {0}/.gemini/config/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n",
+            home.display()
+        )),
+        "{err}"
+    );
+    s.install_skill("agy-config");
+    let out = s.ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
+    assert!(
+        out.contains("\nProfile: none: every role runs in agy with its default model and effort;"),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    fs::remove_dir_all(home.join(".gemini/config")).unwrap();
+    s.refused(
+        &["work", &id],
+        &[("ANTIGRAVITY_AGENT", "1")],
+        "has no blt-loop skill",
+    );
+    s.install_skill("agy");
+    s.ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
+    s.ok(&["session", "stop", &id], &[]);
+    s.refused(
+        &["work", &id],
+        &[("ANTIGRAVITY_CONVERSATION_ID", "c1")],
+        "blt-loop cannot tell which agent runs this session.",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sessions_run_agy() {
+    let s = Supervised::new("sagy-session", &["agy"]);
+    let root = s.main.display().to_string();
+    let agy_calls = |from: usize| -> Vec<Vec<String>> {
+        s.calls()[from..]
+            .iter()
+            .filter(|(a, _)| a == "agy")
+            .map(|(_, args)| args.clone())
+            .collect()
+    };
+    let head = [
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+    ];
+
+    let id = add(&s.main, "Agy question");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    s.ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question")],
+    );
+    assert!(
+        out.starts_with("Started: 01-dev (agy, default model, default effort), process group "),
+        "{out}"
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("01-dev: question for the person in {question}\n")
+    );
+    let out = s.answer(&id, &question, "Yes.");
+    assert!(
+        out.starts_with("Resumed: 01-dev (agy, default model, default effort)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+    let calls = agy_calls(0);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let start = &calls[0];
+    assert_eq!(start[..3], head);
+    let p = start.len() - 2;
+    assert_eq!(start[p], "-p");
+    let dirs = &start[3..p];
+    assert!(dirs.len() >= 4 && dirs.len() % 2 == 0, "{start:?}");
+    assert!(
+        dirs.iter().step_by(2).all(|a| a == "--add-dir"),
+        "{start:?}"
+    );
+    assert_eq!(dirs[1], root);
+    assert!(!start.contains(&"--model".to_string()) && !start.contains(&"--effort".to_string()));
+    let prompt = &start[p + 1];
+    assert!(
+        prompt.starts_with(&format!("/blt-loop dev {id}\n\n# Supervised session\n")),
+        "{prompt}"
+    );
+    let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
+    let first: Value = serde_json::from_str(sessions.lines().next().unwrap()).unwrap();
+    let sid = first["session"].as_str().unwrap().to_string();
+    assert!(
+        sid.starts_with("conv-"),
+        "the first conversation_id of the log: {sessions}"
+    );
+    let resume = &calls[1];
+    let mut expected: Vec<String> = start[..p].to_vec();
+    expected.push("--conversation".to_string());
+    expected.push(sid.clone());
+    expected.push("-p".to_string());
+    assert_eq!(resume[..resume.len() - 1], expected[..]);
+    let text = prompt.split_once("\n\n").unwrap().1;
+    assert_eq!(
+        resume.last().unwrap(),
+        &format!(
+            "The person answered your question. Read the answer at the end of {question}, then go on with your role.\n\n{text}"
+        )
+    );
+    let last: Value = serde_json::from_str(sessions.lines().last().unwrap()).unwrap();
+    assert_eq!(last["agent"], "agy");
+    assert_eq!(last["session"], Value::String(sid));
+
+    s.write_loop_file(&format!(
+        r#"{{"supervisor": {{"default": "plain", "profiles": {{"plain": {}, "full": {}}}}}}}"#,
+        agy_profile("gem-low", ""),
+        agy_profile("gem", "high")
+    ));
+    for (profile, flags) in [
+        ("full", vec!["--model", "gem", "--effort", "high"]),
+        ("plain", vec!["--model", "gem-low"]),
+    ] {
+        let id = add(&s.main, &format!("Agy {profile}"));
+        s.ok(&["work", &id, "--profile", profile], &[]);
+        let before = s.calls().len();
+        s.ok(&["session", "start", &id, "dev"], &[]);
+        assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+        let calls = agy_calls(before);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0][..3], head);
+        assert_eq!(calls[0][3..3 + flags.len()], flags[..], "{calls:?}");
+        assert_eq!(calls[0][3 + flags.len()], "--add-dir", "{calls:?}");
+    }
+
+    let id = add(&s.main, "Agy without id");
+    s.ok(&["work", &id], &[]);
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question"), ("FAKE_NO_ID", "1")],
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert!(
+        s.wait_for(&id, &[])
+            .contains("01-dev: question for the person in ")
+    );
+    let o = s
+        .command(&["session", "answer", &id, &question], &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            let _ = child.stdin.take().unwrap().write_all(b"Yes.");
+            child.wait_with_output()
+        })
+        .unwrap();
+    loop_checked_refused(
+        o,
+        &["session", "answer"],
+        "the agy session id of 01-dev is not in its log, so blt-loop cannot resume it.\nNext: show the log ",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_probe_runs_agy() {
+    let s = Supervised::new("sagy-probe", &["agy"]);
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "agy", "gem", "high"],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe agy, gem, high: ok\n"
+    );
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "agy", "gem-low", ""],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe agy, gem-low, default effort: ok\n"
+    );
+    let calls: Vec<Vec<String>> = s.calls().into_iter().map(|(_, a)| a).collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0][..7],
+        [
+            "--output-format",
+            "stream-json",
+            "--dangerously-skip-permissions",
+            "--model",
+            "gem",
+            "--effort",
+            "high"
+        ]
+    );
+    assert_eq!(
+        calls[1][..6],
+        [
+            "--output-format",
+            "stream-json",
+            "--dangerously-skip-permissions",
+            "--model",
+            "gem-low",
+            "--add-dir"
+        ]
+    );
+    assert_eq!(calls[1][calls[1].len() - 2], "-p");
+    s.refused(
+        &["session", "probe", "gemini", "gem", "high"],
+        &[],
+        "unsupported agent \"gemini\"; use claude, codex or agy",
     );
 }
 

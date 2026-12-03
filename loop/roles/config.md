@@ -39,9 +39,12 @@ issue in progress keeps the worktree its handoff records.
 }}}}
 ```
 
-- A profile has every role. Each entry has `agent` (`claude` or `codex`),
-  `model` and `effort`, and no other key. Nothing is taken from another
-  profile or role.
+- A profile has every role. Each entry has `agent` (`claude`, `codex` or
+  `agy`), `model` and `effort`, and no other key. Nothing is taken from
+  another profile or role.
+- For `agy` only, `effort` may be `""`: no `--effort`, and the model uses
+  its own level. Use it when the model name has a level (for example
+  `-low`) or is an Orchestrator model; these do not take `--effort`.
 - `extra` lists the extra auditors, numbered from 2. `[]` means the lead
   alone.
 - `default` names the profile of `work`; `--profile NAME` chooses another
@@ -64,7 +67,8 @@ issue in progress keeps the worktree its handoff records.
 5. Run `{{LOOP}} config` again. Its `Loop mode:` and `Loop file:` lines
    must show the choice and no problems. Run `{{BLT}} check`.
 6. For each changed profile, run one probe for each different agent,
-   model and effort: `{{LOOP}} session probe AGENT MODEL EFFORT`. Give
+   model and effort: `{{LOOP}} session probe AGENT MODEL EFFORT`, or
+   `{{LOOP}} session probe agy MODEL ""` for an empty effort. Give
    each result. A failed probe means the agent refused the model or
    effort, or cannot run commands here; show its output.
 

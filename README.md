@@ -101,7 +101,7 @@ writes `blt.exe` and adds the directory to the user `PATH` when needed. The
 From source, with Rust 1.89 or newer:
 
 ```sh
-cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.4.0
+cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.4.1
 cargo install --path . --locked    # from a checkout
 ```
 

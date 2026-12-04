@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Billet is a file-based issue tracker and project memory for people and coding agents.">
-  <meta property="og:title" content="Billet — issues that live with your code">
-  <meta property="og:description" content="A file-based issue tracker and project memory for people and coding agents.">
+  <meta name="description" content="Billet is a file-based issue tracker and review loop for people and coding agents.">
+  <meta property="og:title" content="Billet — issue tracker and review loop for coding agents">
+  <meta property="og:description" content="A file-based issue tracker and review loop for people and coding agents.">
   <meta property="og:image" content="https://billet.entropylogix.com/social-preview.png">
   <meta property="og:url" content="https://billet.entropylogix.com/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://billet.entropylogix.com/">
   <link rel="stylesheet" href="styles.css">
-  <title>Billet — issues that live with your code</title>
+  <title>Billet — issue tracker and review loop for coding agents</title>
 </head>
 <body>
   <header class="topbar">
@@ -27,7 +27,7 @@
       <div class="hero-copy">
         <p class="eyebrow">File-based issue tracking</p>
         <h1>Keep the work<br><em>close to the code.</em></h1>
-        <p class="lead">Billet is an issue tracker and project memory for people and coding agents. Issues are plain Markdown files in your repository, with a workflow for dependencies, claims, reviews, and history.</p>
+        <p class="lead">Billet is an issue tracker and review loop for people and coding agents. Issues are plain Markdown files in your repository, with a workflow for dependencies, claims, reviews, and history.</p>
         <div class="actions">
           <a class="button" href="#install">Install Billet</a>
           <a class="text-link" href="https://github.com/EntropyLogix/Billet/releases">View releases <span aria-hidden="true">↗</span></a>
@@ -51,6 +51,135 @@
         <div class="flow-card"><span>02</span><code>blt claim</code><p>Make ownership clear.</p></div>
         <div class="flow-card"><span>03</span><code>blt review</code><p>Hand it over with evidence.</p></div>
         <div class="flow-card"><span>04</span><code>blt close</code><p>Keep the result in history.</p></div>
+      </div>
+    </section>
+    <section class="loop-section" id="blt-loop">
+      <div class="loop-copy">
+        <p class="eyebrow">Review loop for coding agents</p>
+        <h2>Review loop for coding agents</h2>
+        <p class="loop-lead">Each role runs in its own agent session. A supervisor runs the loop and asks the person only for decisions.</p>
+      </div>
+      <figure class="loop-figure">
+        <figcaption>Person starts <code>/blt-loop work ID</code>. The supervisor brings questions and decisions to the person. The supervisor passes work through optional Designer, Architect and Contract audit roles, then Developer, Auditors, Lead and Closer. Contract audit returns to Designer or Architect for up to 3 contract audits. Lead returns to Developer for another round, 3 by default.</figcaption>
+        <svg class="loop-diagram" role="img" aria-labelledby="loop-diagram-title">
+          <title id="loop-diagram-title">blt-loop review flow</title>
+          <defs>
+            <marker id="loop-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
+            </marker>
+          </defs>
+          <svg class="loop-wide" viewBox="0 0 1124 596" width="100%" height="100%">
+            <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
+              <path d="M330 88V228"></path>
+              <path d="M210 228V92" marker-start="url(#loop-arrow)"></path>
+              <path d="M370 268H416"></path>
+              <path d="M620 268H666"></path>
+              <path d="M870 268H916"></path>
+              <path d="M1020 232V196H520V228"></path>
+              <path d="M770 196V228"></path>
+              <path d="M1020 304V368H270V424"></path>
+              <path d="M370 464H416"></path>
+              <path d="M620 464H666"></path>
+              <path d="M870 464H916"></path>
+              <path d="M770 500V552H270V504"></path>
+            </g>
+            <g class="loop-node" text-anchor="middle">
+              <rect x="170" y="16" width="200" height="72" rx="8"></rect>
+              <text x="270" y="60">Person</text>
+              <rect x="170" y="232" width="200" height="72" rx="8"></rect>
+              <text x="270" y="276">Supervisor</text>
+              <rect x="420" y="232" width="200" height="72" rx="8"></rect>
+              <text x="520" y="263">Designer</text>
+              <text x="520" y="289">(optional)</text>
+              <rect x="670" y="232" width="200" height="72" rx="8"></rect>
+              <text x="770" y="263">Architect</text>
+              <text x="770" y="289">(optional)</text>
+              <rect x="920" y="232" width="200" height="72" rx="8"></rect>
+              <text x="1020" y="263">Contract audit</text>
+              <text x="1020" y="289">(optional)</text>
+              <rect x="170" y="428" width="200" height="72" rx="8"></rect>
+              <text x="270" y="472">Developer</text>
+              <rect x="420" y="428" width="200" height="72" rx="8"></rect>
+              <text x="520" y="472">Auditors</text>
+              <rect x="670" y="428" width="200" height="72" rx="8"></rect>
+              <text x="770" y="472">Lead</text>
+              <rect x="920" y="428" width="200" height="72" rx="8"></rect>
+              <text x="1020" y="472">Closer</text>
+            </g>
+            <g class="loop-label">
+              <text x="198" y="150" text-anchor="end">questions and</text>
+              <text x="198" y="177" text-anchor="end">decisions</text>
+              <text x="342" y="150">person starts</text>
+              <text x="342" y="177">/blt-loop work ID</text>
+              <text x="770" y="184" text-anchor="middle">up to 3 contract audits</text>
+              <text x="645" y="396" text-anchor="middle">handoffs stay in .blt/docs/</text>
+              <text x="520" y="582" text-anchor="middle">another round, 3 by default</text>
+            </g>
+          </svg>
+          <svg class="loop-tall" viewBox="0 0 400 1024" width="100%" height="100%">
+            <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
+              <path d="M176 30H18V214H172"></path>
+              <path d="M376 228H392V44H376" marker-start="url(#loop-arrow)"></path>
+              <path d="M274 260V292"></path>
+              <path d="M274 360V396"></path>
+              <path d="M274 464V500"></path>
+              <path d="M274 568V600"></path>
+              <path d="M274 668V704"></path>
+              <path d="M274 772V808"></path>
+              <path d="M274 876V912"></path>
+              <path d="M176 536H18V328H172"></path>
+              <path d="M18 432H172"></path>
+              <path d="M176 844H18V636H172"></path>
+            </g>
+            <g class="loop-node" text-anchor="middle">
+              <rect x="176" y="12" width="196" height="64" rx="8"></rect>
+              <text x="274" y="50">Person</text>
+              <rect x="176" y="196" width="196" height="64" rx="8"></rect>
+              <text x="274" y="234">Supervisor</text>
+              <rect x="176" y="296" width="196" height="64" rx="8"></rect>
+              <text x="274" y="324">Designer</text>
+              <text x="274" y="346">(optional)</text>
+              <rect x="176" y="400" width="196" height="64" rx="8"></rect>
+              <text x="274" y="428">Architect</text>
+              <text x="274" y="450">(optional)</text>
+              <rect x="176" y="504" width="196" height="64" rx="8"></rect>
+              <text x="274" y="532">Contract audit</text>
+              <text x="274" y="554">(optional)</text>
+              <rect x="176" y="604" width="196" height="64" rx="8"></rect>
+              <text x="274" y="642">Developer</text>
+              <rect x="176" y="708" width="196" height="64" rx="8"></rect>
+              <text x="274" y="746">Auditors</text>
+              <rect x="176" y="812" width="196" height="64" rx="8"></rect>
+              <text x="274" y="850">Lead</text>
+              <rect x="176" y="916" width="196" height="64" rx="8"></rect>
+              <text x="274" y="954">Closer</text>
+            </g>
+            <g class="loop-label">
+              <text x="28" y="104">person starts</text>
+              <text x="28" y="126">/blt-loop work ID</text>
+              <text x="382" y="150" text-anchor="end">questions and</text>
+              <text x="382" y="172" text-anchor="end">decisions</text>
+              <text x="28" y="470">up to 3</text>
+              <text x="28" y="490">contract</text>
+              <text x="28" y="510">audits</text>
+              <text x="28" y="730">another round,</text>
+              <text x="28" y="750">3 by default</text>
+              <text x="200" y="1012" text-anchor="middle">handoffs stay in .blt/docs/</text>
+            </g>
+          </svg>
+        </svg>
+      </figure>
+      <div class="loop-details">
+        <p class="loop-command-label">Run the whole loop with</p>
+        <p class="loop-command"><code>/blt-loop work ID</code></p>
+        <p>Supported agents: Claude Code, Codex, Devin and Antigravity. Each role uses its own model and effort from a profile.</p>
+        <p>Handoffs, audit reports and decisions stay as files in <code>.blt/docs/</code>.</p>
+        <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md">Read loop/README.md <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="loop-install">
+        <p class="eyebrow">Install blt-loop</p>
+        <p>Requirements: blt, git, jq, and a POSIX shell. On Windows, use Git Bash or WSL.</p>
+        <p class="loop-install-command"><code>loop/install.sh</code></p>
       </div>
     </section>
     <section class="install-section" id="install">

@@ -17968,6 +17968,420 @@ fn release_script_refuses_before_network() {
     refuses(version, out, &format!("release: tag {tag} exists\n"), "");
 }
 
+#[cfg(target_os = "linux")]
+const RELEASE_GH: &str = r##"#!/bin/sh
+echo "gh $*" >> '@LOG@'
+s='@STATE@'
+outcome() {
+    n=$(cat "$s/attempt-$1" 2>/dev/null || echo 1)
+    o=$(awk -v n="$n" '{print $n}' "$s/runs-$1" 2>/dev/null)
+    echo "${o:-pass}"
+}
+start() {
+    n=$(cat "$s/attempt-$1" 2>/dev/null || echo 1)
+    echo $((n + 1)) > "$s/attempt-$1"
+    : > "$s/started-$1"
+}
+case "$1 $2" in
+"auth status") ;;
+"workflow run") : > "$s/dispatched" ;;
+"release view") echo "release $3" ;;
+"run list")
+    case "$3 $4 $5 $6" in
+    "--workflow ci.yml --event push") echo 101 ;;
+    "--workflow release.yml --event workflow_dispatch") [ ! -e "$s/dispatched" ] || echo 201 ;;
+    "--workflow release.yml --event push")
+        if [ -e "$s/listed" ]; then echo 301; else : > "$s/listed"; fi ;;
+    *) exit 1 ;;
+    esac ;;
+"run watch")
+    o=$(outcome "$3")
+    rm -f "$s/started-$3"
+    if [ "$o" = dirty ]; then
+        echo x > .blt/new.md
+        o=pass
+    fi
+    [ "$o" = pass ] ;;
+"run view")
+    case $5 in
+    status)
+        if [ -e "$s/pending-$3" ]; then
+            p=$(cat "$s/pending-$3")
+            if [ "$p" -gt 0 ]; then
+                echo $((p - 1)) > "$s/pending-$3"
+            else
+                rm "$s/pending-$3"
+                start "$3"
+            fi
+        fi
+        if [ -e "$s/started-$3" ]; then st=in_progress; else st=completed; fi
+        printf '{"status":"%s"}' "$st" ;;
+    jobs)
+        case $(outcome "$3") in
+        norunner) printf '%s' '{"jobs":[{"name":"check (ubuntu-latest)","conclusion":"success","steps":[{"name":"test","conclusion":"success"}]},{"name":"check (macos-latest)","conclusion":"failure","steps":[]},{"name":"release","conclusion":"skipped","steps":[]}]}' ;;
+        step) printf '%s' '{"jobs":[{"name":"check (ubuntu-latest)","conclusion":"failure","steps":[{"name":"test","conclusion":"failure"}]},{"name":"check (macos-latest)","conclusion":"failure","steps":[]},{"name":"check (windows-latest)","conclusion":"success","steps":[{"name":"test","conclusion":"success"}]}]}' ;;
+        esac ;;
+    esac | jq -r "$7" ;;
+"run rerun")
+    d=$(cat "$s/delay-$3" 2>/dev/null || echo 0)
+    if [ "$d" -gt 0 ]; then echo "$d" > "$s/pending-$3"; else start "$3"; fi ;;
+*) exit 1 ;;
+esac
+"##;
+
+#[cfg(target_os = "linux")]
+struct ReleaseRun {
+    _d: TestDir,
+    repo: PathBuf,
+    tools: PathBuf,
+    state: PathBuf,
+    log: PathBuf,
+    hold: PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("release-run");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo = d.join("repo");
+    fs::create_dir_all(repo.join("packaging")).unwrap();
+    fs::create_dir_all(repo.join(".blt")).unwrap();
+    fs::write(repo.join(".blt/sealed"), "").unwrap();
+    for name in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        "packaging/check-release.sh",
+        "packaging/release.sh",
+    ] {
+        fs::copy(root.join(name), repo.join(name)).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "Initial"]);
+    let origin = d.join("origin.git");
+    let o = Command::new("git")
+        .args(["init", "-q", "--bare", "-b", "main"])
+        .arg(&origin)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&["push", "-q", "origin", "main"]);
+
+    let log = d.join("calls.log");
+    let state = d.join("state");
+    fs::create_dir_all(&state).unwrap();
+    for (id, outcomes) in runs {
+        fs::write(state.join(format!("runs-{id}")), outcomes).unwrap();
+    }
+    let hold = d.join("hold");
+    let tools = d.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    for name in [
+        "sh", "git", "tr", "sed", "head", "awk", "grep", "cat", "stty", "sleep", "rm", "jq",
+        "script", "setsid",
+    ] {
+        let found = std::env::split_paths(&path)
+            .map(|p| p.join(name))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("{name} not on PATH"));
+        let link = if name == "sleep" { "real-sleep" } else { name };
+        std::os::unix::fs::symlink(found, tools.join(link)).unwrap();
+    }
+    let log_text = log.to_str().unwrap();
+    let hold_text = hold.to_str().unwrap();
+    for (name, text) in [
+        (
+            "sleep",
+            format!(
+                "#!/bin/sh\n[ \"$1\" = 5 ] && echo \"sleep $*\" >> '{log_text}'\nexec '{}' 0.01\n",
+                tools.join("real-sleep").display()
+            ),
+        ),
+        (
+            "gh",
+            RELEASE_GH
+                .replace("@LOG@", log_text)
+                .replace("@STATE@", state.to_str().unwrap()),
+        ),
+        (
+            "cargo",
+            format!(
+                "#!/bin/sh\necho \"cargo $*\" >> '{log_text}'\n[ \"$1\" = package ] || exit 0\nwhile [ -e '{hold_text}' ]; do sleep 0.1; done\n"
+            ),
+        ),
+        (
+            "blt",
+            format!(
+                "#!/bin/sh\necho \"blt $*\" >> '{log_text}'\ncase $1 in\nrelease) echo \"$2\" >> .blt/sealed ;;\nlist) echo \"B1 x\" ;;\nesac\n"
+            ),
+        ),
+    ] {
+        let p = tools.join(name);
+        fs::write(&p, text).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    ReleaseRun {
+        _d: d,
+        repo,
+        tools,
+        state,
+        log,
+        hold,
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl ReleaseRun {
+    fn command(&self, program: &str) -> Command {
+        let mut c = Command::new(self.tools.join(program));
+        c.current_dir(&self.repo)
+            .env("PATH", &self.tools)
+            .env("SHELL", self.tools.join("sh"))
+            .env("GIT_ALLOW_PROTOCOL", "file");
+        c
+    }
+
+    fn calls(&self) -> String {
+        fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let o = Command::new("git")
+            .args(args)
+            .current_dir(&self.repo)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
+    fn run(&self, typed_before: Option<&str>) -> (Option<i32>, String) {
+        let script = format!("sh packaging/release.sh {}", env!("CARGO_PKG_VERSION"));
+        if typed_before.is_some() {
+            fs::write(&self.hold, "").unwrap();
+        }
+        let mut child = self
+            .command("script")
+            .args(["-qec", &script, "/dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (send, receive) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = stdout.read(&mut buf) {
+                if n == 0 || send.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        if let Some(text) = typed_before {
+            stdin.write_all(text.as_bytes()).unwrap();
+            stdin.flush().unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut out = String::new();
+        let mut answered = 0;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match receive.recv_timeout(left) {
+                Ok(chunk) => out.push_str(&String::from_utf8_lossy(&chunk)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = child.kill();
+                    panic!("release script did not finish:\n{out}");
+                }
+            }
+            if let Some(text) = typed_before
+                && self.hold.exists()
+                && out.contains(text)
+            {
+                fs::remove_file(&self.hold).unwrap();
+            }
+            while out.matches("[y/N] ").count() > answered {
+                answered += 1;
+                stdin.write_all(b"y\n").unwrap();
+                stdin.flush().unwrap();
+            }
+        }
+        drop(stdin);
+        let status = child.wait().unwrap();
+        (status.code(), out)
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_reruns_jobs_with_no_runner() {
+    let version = env!("CARGO_PKG_VERSION");
+    let r = release_run(&[
+        ("101", "norunner pass"),
+        ("201", "norunner norunner pass"),
+        ("301", "norunner pass"),
+    ]);
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("no runner: check (macos-latest)"), "{out}");
+    assert!(
+        out.contains("release: no runner for the ci.yml run 101; rerun 1 of 3"),
+        "{out}"
+    );
+    assert!(out.contains("Next: blt-loop archive B1"), "{out}");
+    let calls = r.calls();
+    for (id, reruns) in [("101", 1), ("201", 2), ("301", 1)] {
+        let rerun = format!("gh run rerun {id} --failed\n");
+        assert_eq!(calls.matches(&rerun).count(), reruns, "{id}: {calls}");
+    }
+    assert!(
+        calls.contains(&format!("blt release {version}\n")),
+        "{calls}"
+    );
+    assert_eq!(
+        r.git(&["log", "-1", "--format=%s"]),
+        format!("Seal release {version}\n")
+    );
+    assert_eq!(
+        r.git(&["show", "--name-only", "--format=", "HEAD"]),
+        ".blt/sealed\n"
+    );
+    assert_eq!(
+        r.git(&["ls-remote", "--tags", "origin"]).lines().count(),
+        2,
+        "the annotated tag and its peeled line"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_waits_for_the_rerun_to_start() {
+    let r = release_run(&[("101", "norunner pass")]);
+    fs::write(r.state.join("delay-101"), "2").unwrap();
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(0), "{out}");
+    let calls = r.calls();
+    assert_eq!(
+        calls.matches("gh run rerun 101 --failed\n").count(),
+        1,
+        "{calls}"
+    );
+    assert_eq!(
+        calls
+            .matches("gh run view 101 --json status --jq .status\n")
+            .count(),
+        3,
+        "{calls}"
+    );
+    assert_eq!(calls.matches("sleep 5\n").count(), 2, "{calls}");
+    assert_eq!(calls.matches("gh run watch 101 --exit-status\n").count(), 2);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_stops_after_three_reruns_with_no_runner() {
+    let r = release_run(&[("101", "norunner norunner norunner norunner pass")]);
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains(
+            "release: the ci.yml run 101 had no runner after 3 reruns; rerun it with: gh run rerun 101 --failed"
+        ),
+        "{out}"
+    );
+    let calls = r.calls();
+    assert_eq!(
+        calls.matches("gh run rerun 101 --failed\n").count(),
+        3,
+        "{calls}"
+    );
+    assert_eq!(calls.matches("gh run watch 101 --exit-status\n").count(), 4);
+    assert!(!calls.contains("gh workflow run"), "{calls}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_stops_without_rerun_when_a_step_failed() {
+    let r = release_run(&[("101", "step pass")]);
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("failed: check (ubuntu-latest)"), "{out}");
+    assert!(out.contains("release: the ci.yml run 101 failed"), "{out}");
+    let calls = r.calls();
+    assert!(!calls.contains("gh run rerun"), "{calls}");
+    assert!(!calls.contains("gh workflow run"), "{calls}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_ask_drops_input_typed_before_the_question() {
+    let r = release_run(&[]);
+    let (code, out) = r.run(Some("junk"));
+    assert_eq!(code, Some(0), "{out}");
+    assert!(!out.contains("not confirmed"), "{out}");
+    assert!(
+        r.calls().contains("gh run watch 101 --exit-status\n"),
+        "{out}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_ask_needs_a_terminal() {
+    let r = release_run(&[]);
+    let mut child = r
+        .command("setsid")
+        .args([
+            "-w",
+            "sh",
+            "packaging/release.sh",
+            env!("CARGO_PKG_VERSION"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"y\n").unwrap();
+    let o = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("release: no terminal to confirm"),
+        "{stderr}"
+    );
+    assert!(r.calls().ends_with("cargo package --locked\n"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_seal_stops_on_changes_made_after_the_check() {
+    let r = release_run(&[("201", "dirty")]);
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("release: the tree has changes:"), "{out}");
+    assert!(out.contains("?? .blt/new.md"), "{out}");
+    assert!(!r.calls().contains("blt release"));
+    assert_eq!(r.git(&["log", "-1", "--format=%s"]), "Initial\n");
+    assert_eq!(r.git(&["tag", "-l"]), "");
+}
+
 #[cfg(unix)]
 #[test]
 fn release_scripts_trust_only_published_checksums() {

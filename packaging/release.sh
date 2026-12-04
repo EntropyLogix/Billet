@@ -12,8 +12,13 @@ step() {
 }
 
 ask() {
+    true 2>/dev/null </dev/tty || fail "no terminal to confirm"
+    saved=$(stty -g </dev/tty)
+    stty -icanon min 0 time 0 </dev/tty
+    cat </dev/tty >/dev/null
+    stty "$saved" </dev/tty
     printf '%s [y/N] ' "$1"
-    read -r answer || answer=
+    read -r answer </dev/tty || answer=
     [ "$answer" = y ] || [ "$answer" = Y ] || fail "stopped: $1 not confirmed"
 }
 
@@ -38,7 +43,35 @@ wait_run() {
             sleep 5
         fi
     done
-    gh run watch "$id" --exit-status || fail "the $workflow run $id failed"
+    watch_run "$workflow" "$id"
+}
+
+failed_jobs='.jobs[] | select(.conclusion != "" and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | if (.steps | length) == 0 then "no runner: " + .name else "failed: " + .name end'
+
+watch_run() {
+    workflow=$1
+    id=$2
+    reruns=0
+    while ! gh run watch "$id" --exit-status; do
+        jobs=$(gh run view "$id" --json jobs --jq "$failed_jobs") ||
+            fail "cannot read the jobs of the $workflow run $id"
+        [ -n "$jobs" ] || fail "the $workflow run $id failed"
+        printf '%s\n' "$jobs" >&2
+        if printf '%s\n' "$jobs" | grep -qv '^no runner: '; then
+            fail "the $workflow run $id failed"
+        fi
+        [ "$reruns" -lt 3 ] ||
+            fail "the $workflow run $id had no runner after 3 reruns; rerun it with: gh run rerun $id --failed"
+        reruns=$((reruns + 1))
+        echo "release: no runner for the $workflow run $id; rerun $reruns of 3"
+        gh run rerun "$id" --failed || fail "cannot rerun the $workflow run $id"
+        tries=0
+        while [ "$(gh run view "$id" --json status --jq .status)" = completed ]; do
+            tries=$((tries + 1))
+            [ "$tries" -le 60 ] || fail "the rerun of the $workflow run $id did not start"
+            sleep 5
+        done
+    done
 }
 
 if [ "$#" -ne 1 ]; then
@@ -90,6 +123,9 @@ gh workflow run release.yml --ref main
 wait_run release.yml workflow_dispatch "$commit" "$old"
 
 step "Seal and tag"
+changed=$(git status --porcelain)
+[ -z "$changed" ] || fail "the tree has changes:
+$changed"
 blt release "$version"
 git add .blt
 if ! git diff --cached --quiet; then

@@ -511,14 +511,27 @@ Each step stops on an error:
 3. Ask, then push `main` and wait for its `ci` run.
 4. Start a trial run of `.github/workflows/release.yml` on `main` and wait for
    it. A trial run tests and builds, and publishes nothing.
-5. Run `blt release 1.3.0`, commit the `.blt` change and add the tag `v1.3.0`.
+5. Check again that the tree has no changes, run `blt release 1.3.0`, commit
+   the `.blt` change and add the tag `v1.3.0`.
 6. Ask, then push `main` and the tag, wait for the `release.yml` run of the
    tag, and show `gh release view v1.3.0`.
 7. Print `Next:` with `blt-loop archive ID...` for the issues of the
    release.
 
-If the run of the tag fails before `gh release create`, nothing is published.
-Delete the tag, fix the problem, and run the script again:
+The script reads each answer from the terminal, after it drops input typed
+before the question. With no terminal it stops.
+
+GitHub can fail a job that got no runner: the job ran no step. When every
+failed job of a run ran no step, the script runs `gh run rerun ID --failed` and
+waits again, at most 3 times for one run. Then it stops and prints the rerun
+command. When a failed job ran a step, the script stops.
+
+If the run of the tag failed with no runner, do not delete the tag: run
+`gh run rerun ID --failed` and wait for the run. When the rerun passes, run
+`gh release view v1.3.0` and `blt-loop archive ID...` for the issues of the
+release; do not run the script again. If the run of the tag failed in the
+code before `gh release create`, nothing is published. Delete the tag, fix the
+problem, and run the script again:
 
 ```sh
 git push --delete origin v1.3.0

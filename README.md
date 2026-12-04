@@ -6,6 +6,18 @@ under `.blt/`; there is no database, service, or mandatory Git integration.
 Each checkout sees its own files. People can read the records without the CLI;
 `blt` adds a shared workflow for dependencies, claims, and review.
 
+A typical flow is:
+
+```sh
+id=$(blt add "Fix flaky test" --body "details here")
+blt claim "$id" --by agent-1
+blt review "$id" --summary "approach: quarantine the test"
+blt close "$id" --reason "verified fixed" --summary "quarantined"
+```
+
+Billet keeps issues and project memory in your repository, so the workflow stays
+with the code instead of requiring a hosted tracker.
+
 See [the v1 specification](SPEC.md) for the workflow and file format. Billet
 lives at [EntropyLogix/Billet](https://github.com/EntropyLogix/Billet).
 

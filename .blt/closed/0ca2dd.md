@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-02T14:20:09Z"
-updated_at: "2026-12-03T21:02:44Z"
+updated_at: "2026-12-04T05:22:24Z"
 closed_at: "2026-12-02T15:16:07Z"
 release: "1.4.0"
 claim_id: null
@@ -46,4 +46,5 @@ Dependencies are stored only on the waiting issue (`depends_on`). `blt show ID` 
 ## Notes
 
 - 2026-12-02 15:05:50 UTC supervisor: preparation: designer not needed, architect not needed: the description fixes the visible output (Blocks: line, blocks field); the work is small and clear
+- 2026-12-04 05:22:24 UTC archivist: archive: summary written
 

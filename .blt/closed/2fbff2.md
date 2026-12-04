@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-02T17:12:01Z"
-updated_at: "2026-12-03T21:02:44Z"
+updated_at: "2026-12-04T05:22:54Z"
 closed_at: "2026-12-03T07:21:01Z"
 release: "1.4.0"
 claim_id: null
@@ -68,4 +68,5 @@ Update `loop/README.md` (supervisor, loop file, role sessions: the `agy` command
 - 2026-12-03 06:42:52 UTC contract-auditor: contract audit: changes needed
 - 2026-12-03 06:45:54 UTC architect: contract ready: answered round 2 CA1-CA2 (tests remove ANTIGRAVITY_* and take agy off PATH; network unlike codex only)
 - 2026-12-03 06:51:20 UTC contract-auditor: contract audit: no findings
+- 2026-12-04 05:22:54 UTC archivist: archive: summary written
 

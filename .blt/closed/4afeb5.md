@@ -8,7 +8,7 @@ depends_on: ["83d66f"]
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-02T14:57:50Z"
-updated_at: "2026-12-03T21:02:44Z"
+updated_at: "2026-12-04T05:22:54Z"
 closed_at: "2026-12-03T09:27:01Z"
 release: "1.4.0"
 claim_id: null
@@ -135,4 +135,5 @@ A new session (of `work` or `session one`) never gets a number NN for which `que
 - 2026-12-03 08:56:26 UTC B65 waits for B57. Restart after a failed session uses the rule of B57; do not design it again in B65.
 - 2026-12-03 08:57:12 UTC architect: contract ready: answers CA1 of the seventh audit: session one reads a failed extra auditor from sessions.jsonl and starts it again, also --extra without N (decision 23); B57 and B67 are on main; see architecture.md
 - 2026-12-03 09:00:11 UTC contract-auditor: contract audit: no findings
+- 2026-12-04 05:22:54 UTC archivist: archive: summary written
 

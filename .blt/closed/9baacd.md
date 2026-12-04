@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-03T19:26:22Z"
-updated_at: "2026-12-03T21:02:44Z"
+updated_at: "2026-12-04T05:23:45Z"
 closed_at: "2026-12-03T19:37:44Z"
 release: "1.4.0"
 claim_id: null
@@ -65,4 +65,5 @@ claim_id: null
 
 - 2026-12-03 19:27:00 UTC supervisor: preparation: designer needed, architect not needed, contract audit not needed: new output the person sees; the work is clear and not large
 - 2026-12-03 19:29:31 UTC designer: design ready: config --show prints loop mode, loop file, invoke, role rows of each profile and problems; config header shows the same
+- 2026-12-04 05:23:45 UTC archivist: archive: summary written
 

@@ -18098,8 +18098,13 @@ fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
             .map(|p| p.join(name))
             .find(|p| p.is_file())
             .unwrap_or_else(|| panic!("{name} not on PATH"));
-        let link = if name == "sleep" { "real-sleep" } else { name };
-        std::os::unix::fs::symlink(found, tools.join(link)).unwrap();
+        let dir = if name == "sleep" {
+            tools.join("real")
+        } else {
+            tools.clone()
+        };
+        fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(found, dir.join(name)).unwrap();
     }
     let log_text = log.to_str().unwrap();
     let hold_text = hold.to_str().unwrap();
@@ -18108,7 +18113,7 @@ fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
             "sleep",
             format!(
                 "#!/bin/sh\n[ \"$1\" = 5 ] && echo \"sleep $*\" >> '{log_text}'\nexec '{}' 0.01\n",
-                tools.join("real-sleep").display()
+                tools.join("real").join("sleep").display()
             ),
         ),
         (

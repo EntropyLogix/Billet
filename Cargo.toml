@@ -1,10 +1,16 @@
 [package]
-name = "billet"
+name = "blt"
 version = "1.4.1"
 description = "A file-based issue tracker and project memory for people and coding agents"
 license = "MIT"
 edition = "2024"
 rust-version = "1.89"
+repository = "https://github.com/EntropyLogix/Billet"
+homepage = "https://github.com/EntropyLogix/Billet#readme"
+readme = "README.md"
+keywords = ["issue-tracker", "cli", "ai-agents", "git", "tasks"]
+categories = ["command-line-utilities", "development-tools"]
+include = ["/src/**", "/README.md", "/SPEC.md", "/LICENSE", "/licenses/**"]
 
 [lib]
 name = "billet"

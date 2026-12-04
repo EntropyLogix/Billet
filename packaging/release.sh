@@ -19,7 +19,7 @@ ask() {
     stty "$saved" </dev/tty
     printf '%s [y/N] ' "$1"
     read -r answer </dev/tty || answer=
-    [ "$answer" = y ] || [ "$answer" = Y ] || fail "stopped: $1 not confirmed"
+    [ "$answer" = y ] || [ "$answer" = Y ] || fail "${2:-stopped: $1 not confirmed}"
 }
 
 last_run() {
@@ -95,6 +95,8 @@ if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
     fail "tag $tag exists"
 fi
 gh auth status >/dev/null 2>&1 || fail "gh is not logged in (gh auth login)"
+[ -n "${CARGO_REGISTRY_TOKEN-}" ] || [ -f "${CARGO_HOME:-$HOME/.cargo}/credentials.toml" ] ||
+    fail "no crates.io token (cargo login, or set CARGO_REGISTRY_TOKEN)"
 git fetch --quiet origin main || fail "cannot fetch origin main"
 [ "$(git rev-list --count main..origin/main)" = 0 ] || fail "main is behind origin/main"
 status=0
@@ -140,6 +142,12 @@ old=$(last_run release.yml push "$commit")
 git push --atomic origin main "refs/tags/$tag"
 wait_run release.yml push "$commit" "$old"
 gh release view "$tag"
+
+step "Publish to crates.io"
+ask "Publish $tag to crates.io?" \
+    "not published; $tag and its release stay; on $tag, run later: cargo publish --locked"
+cargo publish --locked ||
+    fail "cargo publish failed; $tag and its release stay; on $tag, run again: cargo publish --locked"
 
 ids=$(blt list --release "$version" | awk '{print $1}' | tr '\n' ' ')
 echo

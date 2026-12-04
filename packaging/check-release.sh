@@ -17,9 +17,9 @@ package_version=$(tr -d '\r' < "$root/Cargo.toml" | sed -n 's/^version = "\(.*\)
 }
 
 lock_version=$(tr -d '\r' < "$root/Cargo.lock" | awk '
-/^\[\[package\]\]$/{in_billet=0}
-/^name = "billet"$/{in_billet=1; next}
-in_billet && /^version = /{gsub(/"/, "", $3); print $3; exit}
+/^\[\[package\]\]$/{in_blt=0}
+/^name = "blt"$/{in_blt=1; next}
+in_blt && /^version = /{gsub(/"/, "", $3); print $3; exit}
 ')
 [ "$lock_version" = "$version" ] || {
     echo "release check: Cargo.lock has version $lock_version, expected $version" >&2

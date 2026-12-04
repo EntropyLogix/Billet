@@ -31,6 +31,12 @@ With PowerShell, on Windows:
 irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
 ```
 
+With Cargo, from crates.io, on any platform:
+
+```sh
+cargo install --locked blt
+```
+
 To build from source, see [Installation details](#installation-details); to
 set up tab completion, see [Shell completion](#shell-completion).
 
@@ -101,6 +107,7 @@ writes `blt.exe` and adds the directory to the user `PATH` when needed. The
 From source, with Rust 1.89 or newer:
 
 ```sh
+cargo install --locked blt         # from crates.io
 cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.4.1
 cargo install --path . --locked    # from a checkout
 ```
@@ -501,10 +508,12 @@ packaging/release.sh 1.3.0
 
 Each step stops on an error:
 
-1. Check: `git`, `cargo`, `blt` and `gh` are installed and `gh auth status`
-   passes; the tree is on `main` with no changes, `main` is not behind
-   `origin/main`, `packaging/check-release.sh 1.3.0` passes, and the tag
-   `v1.3.0` does not exist here or on `origin`.
+1. Check: `git`, `cargo`, `blt` and `gh` are installed, `gh auth status`
+   passes, and there is a crates.io token (`~/.cargo/credentials.toml` from
+   `cargo login`, or `CARGO_REGISTRY_TOKEN`); the tree is on `main` with no
+   changes, `main` is not behind `origin/main`,
+   `packaging/check-release.sh 1.3.0` passes, and the tag `v1.3.0` does not
+   exist here or on `origin`.
 2. Run the gates: `cargo fmt --check`,
    `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`
    and `cargo package --locked`.
@@ -515,8 +524,14 @@ Each step stops on an error:
    the `.blt` change and add the tag `v1.3.0`.
 6. Ask, then push `main` and the tag, wait for the `release.yml` run of the
    tag, and show `gh release view v1.3.0`.
-7. Print `Next:` with `blt-loop archive ID...` for the issues of the
+7. Ask, then run `cargo publish --locked`.
+8. Print `Next:` with `blt-loop archive ID...` for the issues of the
    release.
+
+If the answer to the publish question is not `y`, or `cargo publish` fails,
+the tag and the GitHub release stay, and the script stops. When you are ready,
+or after you fix the problem, run `cargo publish --locked` on the tag, then
+`blt-loop archive ID...` for the issues of the release.
 
 The script reads each answer from the terminal, after it drops input typed
 before the question. With no terminal it stops.

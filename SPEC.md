@@ -9,8 +9,8 @@ contract and acceptance checks for v1.
 ### Installation And Project Discovery
 
 - Install `blt` once per user and machine, on `PATH`. The project lives at
-  `https://github.com/EntropyLogix/Billet`; the package and library are named
-  `billet` and the binary `blt`. Machine-local state lives under
+  `https://github.com/EntropyLogix/Billet`; the package and the binary are named
+  `blt` and the library `billet`. Machine-local state lives under
   `$XDG_STATE_HOME/blt` (or `~/.local/state/blt`).
 - `blt init`, run in the project root, creates `.blt/`. Subsequent commands
   find it by walking up from the current directory. Without a registry in the

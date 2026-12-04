@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "billet"
+name = "blt"
 version = "1.4.1"
 dependencies = [
  "serde_json",

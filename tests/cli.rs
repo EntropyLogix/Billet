@@ -17839,23 +17839,45 @@ fn release_script_refuses_before_network() {
     )
     .unwrap();
     fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    let git_log = d.join("git-log");
+    fs::create_dir_all(&git_log).unwrap();
+    let p = git_log.join("git");
+    fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = fetch ] && echo \"git $*\" >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            tools.join("git").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let run = |ver: &str, extra: &[&PathBuf]| {
+    let home = d.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let run_with = |ver: &str, extra: &[&PathBuf], token: Option<&str>| {
         let _ = fs::remove_file(&log);
         let mut search: Vec<PathBuf> = extra.iter().map(|p| (*p).clone()).collect();
         search.push(tools.clone());
-        let o = Command::new(tools.join("sh"))
+        let mut command = Command::new(tools.join("sh"));
+        command
             .arg("packaging/release.sh")
             .arg(ver)
             .current_dir(&repo)
             .env("PATH", std::env::join_paths(search).unwrap())
             .env("GIT_ALLOW_PROTOCOL", "file")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
+            .env("HOME", &home)
+            .env_remove("CARGO_HOME")
+            .env_remove("CARGO_REGISTRY_TOKEN")
+            .stdin(Stdio::null());
+        if let Some(token) = token {
+            command.env("CARGO_REGISTRY_TOKEN", token);
+        }
+        let o = command.output().unwrap();
         let calls = fs::read_to_string(&log).unwrap_or_default();
         (o, calls)
     };
+    let run = |ver: &str, extra: &[&PathBuf]| run_with(ver, extra, Some("token"));
     let release = |ver: &str, gh: Option<&PathBuf>| run(ver, gh.as_slice());
     let refuses = |ver: &str, gh: Option<&PathBuf>, message: &str, expected_calls: &str| {
         let (o, calls) = release(ver, gh);
@@ -17895,6 +17917,33 @@ fn release_script_refuses_before_network() {
     let (o, calls) = release(version, logged_in);
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(calls, "gh auth status\ncargo fmt --check\n");
+
+    let (o, calls) = run(version, &[&git_log, &gh_in]);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        calls,
+        "gh auth status\ngit fetch --quiet origin main\ncargo fmt --check\n"
+    );
+
+    let (o, calls) = run_with(version, &[&git_log, &gh_in], None);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("release: no crates.io token (cargo login, or set CARGO_REGISTRY_TOKEN)"),
+        "{stderr}"
+    );
+    assert_eq!(calls, "gh auth status\n");
+
+    let (o, calls) = run_with(version, &[&gh_in], Some(""));
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(calls, "gh auth status\n");
+
+    fs::create_dir_all(home.join(".cargo")).unwrap();
+    fs::write(home.join(".cargo/credentials.toml"), "").unwrap();
+    let (o, calls) = run_with(version, &[&gh_in], None);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(calls, "gh auth status\ncargo fmt --check\n");
+    fs::remove_dir_all(home.join(".cargo")).unwrap();
 
     let (o, calls) = run(version, &[&git_off, &gh_in]);
     let stderr = String::from_utf8_lossy(&o.stderr);
@@ -18125,7 +18174,8 @@ fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
         (
             "cargo",
             format!(
-                "#!/bin/sh\necho \"cargo $*\" >> '{log_text}'\n[ \"$1\" = package ] || exit 0\nwhile [ -e '{hold_text}' ]; do sleep 0.1; done\n"
+                "#!/bin/sh\necho \"cargo $*\" >> '{log_text}'\n[ \"$1\" = publish ] && [ -e '{}/publish-fails' ] && exit 101\n[ \"$1\" = package ] || exit 0\nwhile [ -e '{hold_text}' ]; do sleep 0.1; done\n",
+                state.display()
             ),
         ),
         (
@@ -18156,7 +18206,10 @@ impl ReleaseRun {
         c.current_dir(&self.repo)
             .env("PATH", &self.tools)
             .env("SHELL", self.tools.join("sh"))
-            .env("GIT_ALLOW_PROTOCOL", "file");
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("HOME", self.repo.parent().unwrap().join("home"))
+            .env_remove("CARGO_HOME")
+            .env("CARGO_REGISTRY_TOKEN", "token");
         c
     }
 
@@ -18175,6 +18228,14 @@ impl ReleaseRun {
     }
 
     fn run(&self, typed_before: Option<&str>) -> (Option<i32>, String) {
+        self.run_answering(typed_before, None)
+    }
+
+    fn run_answering(
+        &self,
+        typed_before: Option<&str>,
+        no_to: Option<&str>,
+    ) -> (Option<i32>, String) {
         let script = format!("sh packaging/release.sh {}", env!("CARGO_PKG_VERSION"));
         if typed_before.is_some() {
             fs::write(&self.hold, "").unwrap();
@@ -18223,7 +18284,14 @@ impl ReleaseRun {
             }
             while out.matches("[y/N] ").count() > answered {
                 answered += 1;
-                stdin.write_all(b"y\n").unwrap();
+                let end = out.match_indices("[y/N] ").nth(answered - 1).unwrap().0;
+                let question = out[..end].rsplit('\n').next().unwrap().trim();
+                let answer: &[u8] = if no_to == Some(question) {
+                    b"n\n"
+                } else {
+                    b"y\n"
+                };
+                stdin.write_all(answer).unwrap();
                 stdin.flush().unwrap();
             }
         }
@@ -18267,6 +18335,87 @@ fn release_script_reruns_jobs_with_no_runner() {
         r.git(&["show", "--name-only", "--format=", "HEAD"]),
         ".blt/sealed\n"
     );
+    assert_eq!(
+        r.git(&["ls-remote", "--tags", "origin"]).lines().count(),
+        2,
+        "the annotated tag and its peeled line"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_publishes_to_crates_io_after_the_release() {
+    let r = release_run(&[]);
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(0), "{out}");
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    assert!(
+        out.contains(&format!("Publish {tag} to crates.io? [y/N] ")),
+        "{out}"
+    );
+    let calls = r.calls();
+    let view = calls
+        .find(&format!("gh release view {tag}\n"))
+        .unwrap_or_else(|| panic!("{calls}"));
+    let publish = calls
+        .find("cargo publish --locked\n")
+        .unwrap_or_else(|| panic!("{calls}"));
+    let list = calls.find("blt list").unwrap_or_else(|| panic!("{calls}"));
+    assert!(view < publish && publish < list, "{calls}");
+    assert_eq!(calls.matches("cargo publish").count(), 1, "{calls}");
+    assert!(out.find("Publish").unwrap() < out.find("Next: blt-loop archive B1").unwrap());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_keeps_the_tag_when_the_publish_fails() {
+    let r = release_run(&[]);
+    fs::write(r.state.join("publish-fails"), "").unwrap();
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(1), "{out}");
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    assert!(
+        out.contains(&format!(
+            "release: cargo publish failed; {tag} and its release stay; on {tag}, run again: cargo publish --locked"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("Next:"), "{out}");
+    let calls = r.calls();
+    assert!(calls.ends_with("cargo publish --locked\n"), "{calls}");
+    assert!(!calls.contains("gh release delete"), "{calls}");
+    assert_eq!(r.git(&["tag", "-l"]), format!("{tag}\n"));
+    assert_eq!(
+        r.git(&["ls-remote", "--tags", "origin"]).lines().count(),
+        2,
+        "the annotated tag and its peeled line"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_publishes_only_after_a_yes() {
+    let r = release_run(&[]);
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let question = format!("Publish {tag} to crates.io?");
+    let (code, out) = r.run_answering(None, Some(&question));
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("Push main and "), "{out}");
+    assert!(
+        out.contains(&format!(
+            "release: not published; {tag} and its release stay; on {tag}, run later: cargo publish --locked"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("Next:"), "{out}");
+    let calls = r.calls();
+    assert!(!calls.contains("cargo publish"), "{calls}");
+    assert!(
+        calls.ends_with(&format!("gh release view {tag}\n")),
+        "{calls}"
+    );
+    assert!(!calls.contains("gh release delete"), "{calls}");
+    assert_eq!(r.git(&["tag", "-l"]), format!("{tag}\n"));
     assert_eq!(
         r.git(&["ls-remote", "--tags", "origin"]).lines().count(),
         2,
@@ -18585,23 +18734,23 @@ fn extract_package_version(cargo_toml: &str) -> Result<String, String> {
 
 fn extract_lock_version(cargo_lock: &str) -> Result<String, String> {
     for block in cargo_lock.split("[[package]]").skip(1) {
-        let mut is_billet = false;
+        let mut is_blt = false;
         let mut version = None;
         for line in block.lines() {
             let trimmed = line.trim();
-            if trimmed == "name = \"billet\"" {
-                is_billet = true;
+            if trimmed == "name = \"blt\"" {
+                is_blt = true;
             } else if let Some(rest) = trimmed.strip_prefix("version = \"")
                 && let Some(found) = rest.strip_suffix('"')
             {
                 version = Some(found.to_string());
             }
         }
-        if is_billet {
-            return version.ok_or_else(|| "Cargo.lock billet package lacks version".to_string());
+        if is_blt {
+            return version.ok_or_else(|| "Cargo.lock blt package lacks version".to_string());
         }
     }
-    Err("Cargo.lock lacks billet package".to_string())
+    Err("Cargo.lock lacks blt package".to_string())
 }
 
 fn extract_release_tag_check_script(release_yml: &str) -> Result<String, String> {

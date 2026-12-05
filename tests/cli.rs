@@ -2265,26 +2265,62 @@ fn broken_pipe_stdout_exits_zero() {
 }
 
 fn tree_bytes(root: &Path) -> Vec<(String, Vec<u8>)> {
-    fn walk(dir: &Path, rel: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+    tree_bytes_with(root, |_| {})
+}
+
+fn tree_bytes_with<F>(root: &Path, mut before_read: F) -> Vec<(String, Vec<u8>)>
+where
+    F: FnMut(&Path),
+{
+    fn walk<F>(dir: &Path, rel: &Path, out: &mut Vec<(String, Vec<u8>)>, before_read: &mut F)
+    where
+        F: FnMut(&Path),
+    {
         let mut ents: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap()).collect();
         ents.sort_by_key(|e| e.file_name());
         for e in ents {
             let p = rel.join(e.file_name());
-            let ft = e.file_type().unwrap();
+            let ft = match e.file_type() {
+                Ok(ft) => ft,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => panic!("{}: {error}", e.path().display()),
+            };
             if ft.is_dir() {
-                walk(&e.path(), &p, out);
+                if e.file_name() != ".git" {
+                    walk(&e.path(), &p, out, before_read);
+                }
             } else if ft.is_file() && e.file_name() == ".lock" {
                 out.push((p.to_string_lossy().to_string(), b"LOCK".to_vec()));
             } else if ft.is_file() {
-                out.push((p.to_string_lossy().to_string(), fs::read(e.path()).unwrap()));
+                before_read(&e.path());
+                match fs::read(e.path()) {
+                    Ok(bytes) => out.push((p.to_string_lossy().to_string(), bytes)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => panic!("{}: {error}", e.path().display()),
+                }
             } else {
                 out.push((p.to_string_lossy().to_string(), b"LINK".to_vec()));
             }
         }
     }
     let mut out = Vec::new();
-    walk(root, Path::new(""), &mut out);
+    walk(root, Path::new(""), &mut out, &mut before_read);
     out
+}
+
+#[test]
+fn tree_bytes_skips_file_removed_during_walk() {
+    let d = dir("tree-bytes");
+    fs::write(d.join("gone"), b"gone").unwrap();
+    fs::write(d.join("kept"), b"kept").unwrap();
+    let mut removed = false;
+    let tree = tree_bytes_with(&d, |path| {
+        if path.file_name().and_then(|name| name.to_str()) == Some("gone") && !removed {
+            fs::remove_file(path).unwrap();
+            removed = true;
+        }
+    });
+    assert_eq!(tree, vec![("kept".to_string(), b"kept".to_vec())]);
 }
 
 fn seed_bare_registry(d: &Path) -> PathBuf {

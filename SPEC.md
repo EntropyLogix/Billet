@@ -565,7 +565,10 @@ contract and acceptance checks for v1.
   status in the order `review`, `proposed`, `claimed`, `open`, `blocked`, so
   the work waiting for a person comes first. Open issues that are not ready
   are in `blocked`, and each such row ends with its readiness reason in
-  parentheses. The `open` group contains exactly the issues from `blt ready`.
+  parentheses. A `proposed` or `claimed` issue with a reason other than its
+  status (a blocker that is not closed, a deferral, an unresolved reference)
+  stays in its group, and its row ends with that reason in parentheses too.
+  The `open` group contains exactly the issues from `blt ready`.
   Each group starts with a `STATUS (N)`
   header line, followed by its rows indented by two spaces, in the usual
   `list` order. Empty groups are omitted; when nothing matches, the output

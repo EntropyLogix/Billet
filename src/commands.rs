@@ -2438,8 +2438,17 @@ fn cmd_list(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                 out.push_str(&format!("{label} ({})\n", group.len()));
                 for i in group {
                     let who = i.assignee.as_deref().unwrap_or("-");
+                    let mut waiting = readiness[&i.id].clone();
+                    waiting.status = None;
+                    let reason = if matches!(status, Status::Proposed | Status::Claimed)
+                        && !waiting.ready()
+                    {
+                        format!(" ({})", waiting.reason_text(&names, false))
+                    } else {
+                        String::new()
+                    };
                     out.push_str(&format!(
-                        "  {} {} P{} {who} {}\n",
+                        "  {} {} P{} {who} {}{reason}\n",
                         names.name(&i.id),
                         i.status.as_str(),
                         i.priority,

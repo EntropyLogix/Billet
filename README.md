@@ -399,6 +399,8 @@ standard input; omitting `--body` never reads stdin. `ID` is a handle (`B12`,
 Text `blt list` without arguments groups issues by status in the order `review`,
 `proposed`, `claimed`, `open`, `blocked`. An `open` issue appears in `blocked`
 when it is not ready, and its row ends with the readiness reason in parentheses.
+A `proposed` or `claimed` issue stays in its group; if it has a blocker that is
+not closed, or another reason, its row ends with that reason too.
 The `open` group contains exactly the issues shown by `blt ready`. A status,
 release, or chronological sort filter keeps the flat list format; `--status all`
 is flat too. Rows label priorities as `P0` through `P4`. JSON is always a flat

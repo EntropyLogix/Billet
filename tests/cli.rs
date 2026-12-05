@@ -7454,6 +7454,109 @@ fn grouped_and_flat_lists(s: &Seeded) {
     );
 }
 
+#[test]
+fn grouped_list_shows_reasons_of_proposed_and_claimed_issues() {
+    let d = dir("grouped-reasons");
+    ok(&d, &["init", "--no-hooks"]);
+    let open_blocker = add(&d, "open blocker");
+    let done_blocker = add(&d, "done blocker");
+    ok(&d, &["close", &done_blocker, "--reason", "done"]);
+    let proposed_blocked = ok(&d, &["add", "proposed blocked", "--proposed"])
+        .trim()
+        .to_string();
+    let proposed_clear = ok(&d, &["add", "proposed clear", "--proposed"])
+        .trim()
+        .to_string();
+    let claimed_blocked = add(&d, "claimed blocked");
+    let claimed_clear = add(&d, "claimed clear");
+    let claimed_deferred = add(&d, "claimed deferred");
+    let open_blocked = add(&d, "open blocked");
+    let review_blocked = add(&d, "review blocked");
+    for id in [
+        &claimed_blocked,
+        &claimed_clear,
+        &claimed_deferred,
+        &review_blocked,
+    ] {
+        ok(&d, &["claim", id]);
+    }
+    ok(&d, &["defer", &claimed_deferred, "--until", LATER]);
+    ok(&d, &["dep", "add", &proposed_blocked, &open_blocker]);
+    ok(&d, &["dep", "add", &proposed_clear, &done_blocker]);
+    ok(&d, &["dep", "add", &claimed_blocked, &open_blocker]);
+    ok(&d, &["dep", "add", &claimed_clear, &done_blocker]);
+    ok(&d, &["dep", "add", &open_blocked, &open_blocker]);
+    ok(&d, &["dep", "add", &review_blocked, &open_blocker]);
+    ok(&d, &["review", &review_blocked, "--summary", "done"]);
+    let grouped = ok(&d, &["list"]);
+    let headers: Vec<&str> = grouped
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .collect();
+    assert_eq!(
+        headers,
+        [
+            "REVIEW (1)",
+            "PROPOSED (2)",
+            "CLAIMED (3)",
+            "OPEN (1)",
+            "BLOCKED (1)"
+        ]
+    );
+    let blocker_name = &open_blocker;
+    for expected in [
+        format!(
+            "  {} proposed P2 - proposed blocked (blocked by {blocker_name})",
+            proposed_blocked
+        ),
+        format!("  {} proposed P2 - proposed clear", proposed_clear),
+        format!(
+            "  {} claimed P2 - claimed blocked (blocked by {blocker_name})",
+            claimed_blocked
+        ),
+        format!("  {} claimed P2 - claimed clear", claimed_clear),
+        format!(
+            "  {} claimed P2 - claimed deferred (deferred until {LATER})",
+            claimed_deferred
+        ),
+        format!("  {} review P2 - review blocked", review_blocked),
+        format!(
+            "  {} open P2 - open blocked (blocked by {blocker_name})",
+            open_blocked
+        ),
+    ] {
+        assert!(
+            grouped.lines().any(|line| line == expected),
+            "missing {expected:?} in {grouped}"
+        );
+    }
+    assert!(
+        grouped
+            .lines()
+            .all(|line| !line.contains("status proposed") && !line.contains("status claimed")),
+        "the status is not a reason: {grouped}"
+    );
+    for (status, id) in [
+        ("proposed", &proposed_blocked),
+        ("claimed", &claimed_blocked),
+    ] {
+        let flat = ok(&d, &["list", "--status", status]);
+        let row = flat
+            .lines()
+            .find(|line| line.starts_with(&format!("{id} ")))
+            .unwrap();
+        assert!(!row.ends_with(')'), "flat rows have no reason: {flat}");
+    }
+    let listed: Value = serde_json::from_str(&ok(&d, &["list", "--json"])).unwrap();
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == proposed_blocked)
+        .unwrap();
+    assert_eq!(row["readiness"]["blockers"], json!([open_blocker]));
+}
+
 #[cfg(unix)]
 fn loop_script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("loop/bin/loop")

@@ -672,6 +672,12 @@ bytes), removes the other files of `.blt/docs/KEY/` from the working tree,
 adds `blt note ID --by archivist "archive: summary written"`, and makes no
 commit. On a refusal nothing changes, and blt-loop names the issues left, the
 issues already archived, and the retry command.
+When the only cause is issues that are not closed (for `archive` and
+`archive --finish`), `Next:` gives the command without them and names
+them with their status, for example
+`Next: blt-loop archive B85 (B90 is open; archive it after it is closed)`.
+When no ID is left, `Next:` names only the issues and their status, for
+example `Next: B90 is open`.
 
 `blt-loop audit ID...` starts the archive auditor when every named issue
 is closed and has an uncommitted `summary.md`. `audit` with no ID is

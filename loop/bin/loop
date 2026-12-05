@@ -1964,8 +1964,47 @@ archive_next() {
 archive_refuse() {
     [ -z "$1" ] || printf 'blt-loop: %s\n' "$1" >&2
     [ "${archive_tracking:-no}" = yes ] && archive_left >&2
-    printf 'Next: a person fixes the cause, then runs %s again\n' "${archive_again:-$LOOP archive}" >&2
+    if [ -n "${archive_hint:-}" ]; then
+        printf 'Next: %s\n' "$archive_hint" >&2
+    else
+        printf 'Next: a person fixes the cause, then runs %s again\n' "${archive_again:-$LOOP archive}" >&2
+    fi
     exit 2
+}
+
+archive_open_listed() {
+    case "
+$archive_open_ids
+" in
+        *"
+$ID "*) return 0 ;;
+    esac
+    return 1
+}
+
+archive_refuse_open() {
+    archive_open_text=
+    archive_open_count=0
+    while IFS= read -r archive_open_line; do
+        [ -n "$archive_open_line" ] || continue
+        printf 'blt-loop: %s is %s: only closed issues can be archived\n' \
+            "${archive_open_line%% *}" "${archive_open_line#* }" >&2
+        archive_open_text="${archive_open_text}${archive_open_text:+, }${archive_open_line%% *} is ${archive_open_line#* }"
+        archive_open_count=$((archive_open_count + 1))
+    done <<END
+$archive_open_ids
+END
+    if [ -n "$archive_kept" ]; then
+        if [ "$archive_open_count" -eq 1 ]; then
+            archive_open_text="$archive_open_text; archive it after it is closed"
+        else
+            archive_open_text="$archive_open_text; archive them after they are closed"
+        fi
+        archive_hint="$archive_again_base$archive_kept ($archive_open_text)"
+    else
+        archive_hint=$archive_open_text
+    fi
+    archive_refuse ''
 }
 
 archive_words() {
@@ -1980,7 +2019,7 @@ archive_left() {
         [ -n "$archive_left_id" ] || continue
         archive_left_list="$archive_left_list $archive_left_id"
     done <<END
-$archive_ids
+$archive_order
 END
     if [ -n "${archive_current:-}" ]; then
         case "$archive_left_list " in
@@ -2137,13 +2176,20 @@ $archive_seen
 $ID
 "*)
         archive_current=
+        archive_open_listed && archive_dropped=yes
         return 0
         ;;
     esac
     archive_seen="${archive_seen}${archive_seen:+
 }$ID"
     if [ "$STATUS" != closed ]; then
-        archive_refuse "$ID is $STATUS: only closed issues can be archived"
+        archive_open_ids="${archive_open_ids}${archive_open_ids:+
+}$ID $STATUS"
+        archive_order="${archive_order}${archive_order:+
+}$ID"
+        archive_dropped=yes
+        archive_current=
+        return 0
     fi
     archive_safe_paths "$DOCS" || archive_refuse "unsafe document path for $ID"
     if [ -z "$old_head" ]; then
@@ -2165,6 +2211,8 @@ $ID
         problem=$(archive_summary_problem "$ROOT/$DOCS/summary.md") || archive_refuse "$problem"
     fi
     archive_ids="${archive_ids}${archive_ids:+
+}$ID"
+    archive_order="${archive_order}${archive_order:+
 }$ID"
     archive_current=
 }
@@ -2593,9 +2641,9 @@ role_archive() {
         archive_skip=yes
         shift
     fi
-    archive_again="$archive_loop archive"
-    [ "$archive_skip" = yes ] && archive_again="$archive_loop archive --finish"
-    archive_again="$archive_again$(archive_words "$@")"
+    archive_again_base="$archive_loop archive"
+    [ "$archive_skip" = yes ] && archive_again_base="$archive_loop archive --finish"
+    archive_again="$archive_again_base$(archive_words "$@")"
     [ $# -ge 1 ] || refuse "$archive_usage"
     for candidate do
         case $candidate in
@@ -2608,9 +2656,12 @@ role_archive() {
     old_head=
     archive_seen=
     archive_ids=
+    archive_order=
     archive_done=
     archive_current=
     archive_rest=
+    archive_open_ids=
+    archive_kept=
     archive_tracking=yes
     while [ $# -gt 0 ]; do
         candidate=$1
@@ -2622,9 +2673,12 @@ role_archive() {
                 archive_refuse 'invalid issue ID'
                 ;;
         esac
+        archive_dropped=no
         archive_one "$candidate"
+        [ "$archive_dropped" = yes ] || archive_kept="$archive_kept$(archive_words "$candidate")"
     done
     archive_rest=
+    [ -z "$archive_open_ids" ] || archive_refuse_open
     [ -n "$archive_ids" ] || {
         printf 'No documents needed archiving.\n'
         return 0

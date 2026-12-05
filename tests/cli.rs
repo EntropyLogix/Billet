@@ -17367,6 +17367,106 @@ fn loop_archive_refusal_names_issues_left() {
 
 #[cfg(unix)]
 #[test]
+fn loop_archive_next_names_command_without_issues_not_closed() {
+    let d = archive_repo("loop-archive-next-not-closed");
+    let (a, a_docs) = archive_seed_closed(&d, "Archive a", &[("old.md", "a\n")]);
+    let (b, _) = archive_seed_closed(&d, "Archive b", &[("old.md", "b\n")]);
+    let x = add(&d, "Open x");
+    let y = add(&d, "Claimed y");
+    ok(&d, &["claim", &y, "--by", "dev"]);
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let one = "archive it after it is closed";
+    let many = "archive them after they are closed";
+    let mut summary = Vec::new();
+    for command in ["archive", "archive --finish"] {
+        if command == "archive --finish" {
+            let start = loop_ok(&d, &["archive", &a, &b]);
+            archive_write_summaries(&d, &start);
+            summary = fs::read(a_docs.join("summary.md")).unwrap();
+        }
+        let before = archive_snapshot(&d);
+        let words: Vec<&str> = command.split(' ').collect();
+        let run = |ids: &[&String]| {
+            let mut args = words.clone();
+            args.extend(ids.iter().map(|id| id.as_str()));
+            let err = loop_refused_err(&d, &args);
+            for id in ids {
+                let status = if **id == y { "claimed" } else { "open" };
+                let line =
+                    format!("blt-loop: {id} is {status}: only closed issues can be archived");
+                if **id == x || **id == y {
+                    assert!(err.lines().any(|l| l == line), "{command}: {err}");
+                }
+            }
+            err
+        };
+        let next = |err: &str| -> Vec<String> {
+            err.lines()
+                .filter(|l| l.starts_with("Next: "))
+                .map(str::to_string)
+                .collect()
+        };
+
+        let err = run(&[&a, &x, &b]);
+        assert_eq!(
+            next(&err),
+            vec![format!(
+                "Next: blt-loop {command} {a} {b} ({x} is open; {one})"
+            )],
+            "{err}"
+        );
+        let err = run(&[&x, &a, &y, &b]);
+        assert_eq!(
+            next(&err),
+            vec![format!(
+                "Next: blt-loop {command} {a} {b} ({x} is open, {y} is claimed; {many})"
+            )],
+            "{err}"
+        );
+        let err = run(&[&x, &a, &x]);
+        assert_eq!(
+            next(&err),
+            vec![format!("Next: blt-loop {command} {a} ({x} is open; {one})")],
+            "{err}"
+        );
+        let err = run(&[&y]);
+        assert_eq!(next(&err), vec![format!("Next: {y} is claimed")], "{err}");
+        let err = run(&[&x, &y]);
+        assert_eq!(
+            next(&err),
+            vec![format!("Next: {x} is open, {y} is claimed")],
+            "{err}"
+        );
+        assert!(
+            err.lines()
+                .any(|l| l == format!("No issues were archived in this run; issues left: {x} {y}")),
+            "{err}"
+        );
+        assert_eq!(archive_snapshot(&d), before, "{command}");
+        if command == "archive --finish" {
+            assert_eq!(fs::read(a_docs.join("summary.md")).unwrap(), summary);
+        }
+    }
+
+    fs::write(a_docs.join("old.md"), "edited\n").unwrap();
+    let err = loop_refused_err(&d, &["archive", "--finish", &x, &a]);
+    assert!(
+        err.lines().any(|l| l
+            == format!(
+                "Next: a person fixes the cause, then runs blt-loop archive --finish {x} {a} again"
+            )),
+        "{err}"
+    );
+    assert!(
+        err.lines()
+            .any(|l| l == format!("No issues were archived in this run; issues left: {x} {a}")),
+        "{err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_archive_start_refuses_edited_committed_summary_and_reruns_uncommitted() {
     let d = archive_repo("loop-archive-summary-edited");
     let (id, docs) = archive_seed_closed(&d, "Archive summary only", &[]);

@@ -1,0 +1,23 @@
+name: Idea
+description: A new feature or a change to how blt or blt-loop works.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you want to do, and what stops you now.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: How blt could do it.
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Other ways
+      description: Other ways you tried or thought about.

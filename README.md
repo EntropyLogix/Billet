@@ -701,6 +701,12 @@ cargo +1.89 test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
+## Contributing
+
+Report bugs and ideas as GitHub issues, and send changes as pull requests to
+`main`. See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems in
+private, as [SECURITY.md](SECURITY.md) says.
+
 ## License
 
 Billet is released under the [MIT License](LICENSE). Third-party notices

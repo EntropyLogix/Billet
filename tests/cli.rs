@@ -10854,7 +10854,7 @@ fn loop_work_without_a_loop_file() {
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
         out.starts_with(&format!(
-            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; review rounds of this run: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nRunning sessions: none\n",
+            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nRunning sessions: none\n",
             s.main.display()
         )),
         "{out}"
@@ -11781,7 +11781,7 @@ fn loop_file_with_invoke_and_without_supervisor() {
         1,
     ));
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: session\nProfile mixed (default)\n"
+        "\nLoop file: {file}\nInvoke: session\nProfile mixed (default), rounds: 3\n"
     )));
     s.write_loop_file(r#"{"invoke": "always"}"#);
     let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
@@ -11808,7 +11808,7 @@ fn loop_file_with_invoke_and_without_supervisor() {
     );
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
-        out.contains("\nRun:   new; review rounds of this run: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nRunning sessions: none\n"),
+        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nRunning sessions: none\n"),
         "{out}"
     );
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
@@ -12053,7 +12053,7 @@ fn loop_session_one_runs_one_role() {
     );
     let out = s.ok(&["work", &id], &[]);
     assert!(
-        out.contains("\nRun:   new; review rounds of this run: 0 of 3\n"),
+        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\n"),
         "{out}"
     );
     assert_eq!(
@@ -12304,7 +12304,7 @@ fn loop_work_keeps_its_run_and_round_limit() {
     let out = s.ok(&["work", &id, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; review rounds of this run: 1 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 0 of 1, review rounds: 1 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
         "after a supervisor crash, work attaches to the same run and its counter: {out}"
     );
     s.refused(
@@ -12314,7 +12314,7 @@ fn loop_work_keeps_its_run_and_round_limit() {
     );
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
-        out.contains("\nRun:   new; review rounds of this run: 0 of 3\n"),
+        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\n"),
         "{out}"
     );
     s.ok(&["session", "start", &id, "dev"], &[]);
@@ -12462,10 +12462,10 @@ fn loop_session_starts_the_contract_auditor() {
     for rule in [
         "contract audit <needed|not needed|done by hand>: <reason>\"`.".to_owned(),
         format!("`blt-loop session start {id} audit`."),
-        "- `changes needed`, at the third contract audit (or any later one): show the findings to the person and ask: one more audit, or go to the developer with the open findings as contract notes."
+        "- `changes needed`, at contract audit N (or any later one): show the findings to the person and ask: one more audit, or go to the developer with the open findings as contract notes."
             .to_owned(),
         "then follow the `changes needed` rule above;".to_owned(),
-        "Contract audits do not count toward the `--rounds` limit.".to_owned(),
+        "`--rounds` limits contract audits and review rounds, each on its own.".to_owned(),
     ] {
         assert!(prose.contains(&rule), "supervisor lacks {rule:?}: {out}");
     }
@@ -13137,6 +13137,289 @@ fn loop_contract_audit_verdicts_and_contract_notes() {
 
 #[cfg(unix)]
 #[test]
+fn loop_rounds_limits_each_loop() {
+    let s = Supervised::new("ca-rounds", &["claude", "codex"]);
+    let other = profile_json("", "claude").replacen("{", r#"{"rounds": 1e1,"#, 1);
+    s.write_loop_file(&mixed_loop_file(&other).replacen(
+        r#""mixed": {"#,
+        r#""mixed": {"rounds": 2.0,"#,
+        1,
+    ));
+    let show = s.ok(&["config", "--show"], &[]);
+    assert!(
+        show.contains("\nProfile mixed (default), rounds: 2\n")
+            && show.contains("\nProfile lone, rounds: 3\n")
+            && show.contains("\nProfile other, rounds: 10\n")
+            && show.contains("\nProblems: none\n"),
+        "{show}"
+    );
+    let clean = |args: &[&str]| {
+        let o = s.run(args, &[]);
+        assert!(
+            o.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        loop_checked_ok(o, args)
+    };
+    let audit = |id: &str, n: u32| {
+        let key = key_of(&s.main, id);
+        let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
+        let out = clean(&["session", "start", id, "audit"]);
+        assert!(out.starts_with("Started: 00-contract-audit "), "{out}");
+        s.wait_for(id, &[]);
+        fs::create_dir_all(report.parent().unwrap()).unwrap();
+        fs::write(
+            &report,
+            format!("# Contract audit: {id}\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA{n} (P2) Gap\n"),
+        )
+        .unwrap();
+        ok(
+            &s.main,
+            &[
+                "note",
+                id,
+                "--by",
+                "contract-auditor",
+                "contract audit: changes needed",
+            ],
+        );
+    };
+
+    let id = add(&s.main, "Profile rounds");
+    let header = clean(&["work", &id]);
+    assert!(
+        header.contains("\nRun:   new; contract audits: 0 of 2, review rounds: 0 of 2\n"),
+        "{header}"
+    );
+    for n in 1..=2 {
+        audit(&id, n);
+    }
+    s.refused(
+        &["session", "start", &id, "audit"],
+        &[],
+        &format!(
+            "{id} reached the limit of 2 contract audits; a new audit needs the person's answer.\n"
+        ),
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "supervisor",
+            "contract audit: one more audit",
+        ],
+    );
+    let header = s.ok(&["work", &id], &[]);
+    assert!(
+        header.contains("; contract audits: 2 of 3, review rounds: 0 of 2\n"),
+        "{header}"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(status.contains("  audits: 2 of 3\n"), "{status}");
+    let third = s.ok(&["session", "start", &id, "audit"], &[]);
+    assert!(third.starts_with("Started: 00-contract-audit "), "{third}");
+    s.wait_for(&id, &[]);
+
+    let flag = add(&s.main, "Flag rounds");
+    let header = s.ok(&["work", &flag, "--rounds", "1"], &[]);
+    assert!(
+        header.contains("\nRun:   new; contract audits: 0 of 1, review rounds: 0 of 1\n"),
+        "{header}"
+    );
+
+    let named = add(&s.main, "Named profile rounds");
+    let header = clean(&["work", &named, "--profile", "other"]);
+    assert!(
+        header.contains("\nRun:   new; contract audits: 0 of 10, review rounds: 0 of 10\n")
+            && header.contains("\nProfile: other ("),
+        "{header}"
+    );
+
+    let to_dev = add(&s.main, "Go to dev");
+    let header = s.ok(&["work", &to_dev, "--rounds", "2"], &[]);
+    assert!(
+        header.contains("\nRun:   new; contract audits: 0 of 2, review rounds: 0 of 2\n"),
+        "{header}"
+    );
+    for n in 1..=2 {
+        audit(&to_dev, n);
+    }
+    for answer in [
+        "contract audit: one more audit",
+        "contract audit: go to dev",
+    ] {
+        ok(&s.main, &["note", &to_dev, "--by", "supervisor", answer]);
+    }
+    s.refused(
+        &["session", "start", &to_dev, "audit"],
+        &[],
+        &format!(
+            "{to_dev} reached the limit of 3 contract audits; a new audit needs the person's answer.\n"
+        ),
+    );
+
+    let bad = add(&s.main, "Bad rounds");
+    let lone = profile_json("", "claude");
+    let with_rounds = |v: &str| lone.replacen("{", &format!(r#"{{"rounds": {v},"#), 1);
+    s.write_loop_file(&format!(
+        r#"{{"supervisor": {{"default": "a", "profiles": {{"a": {}, "b": {}, "c": {}, "d": {}, "e": {}}}}}}}"#,
+        with_rounds("0"),
+        with_rounds("1.5"),
+        with_rounds(r#""3""#),
+        with_rounds("10000"),
+        with_rounds("9999"),
+    ));
+    let err = s.refused(&["work", &bad], &[], "is not valid:");
+    for p in ["a", "b", "c", "d"] {
+        assert!(
+            err.contains(&format!(
+                "\n- supervisor.profiles.{p}.rounds: not a whole number from 1 to 9999\n"
+            )),
+            "{err}"
+        );
+    }
+    assert!(!err.contains("profiles.e."), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_status_audit_limit_ignores_one_runs() {
+    let s = Supervised::new("ca-one", &["claude"]);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    let id = add(&s.main, "One audits");
+    let key = key_of(&s.main, &id);
+    let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
+    for n in 1..=2 {
+        let out = s.ok(&["session", "one", &id, "audit"], &[]);
+        assert!(out.starts_with("Started: 00-contract-audit "), "{out}");
+        s.wait_for(&id, &[]);
+        fs::create_dir_all(report.parent().unwrap()).unwrap();
+        fs::write(
+            &report,
+            format!("# Contract audit: {id}\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA{n} (P2) Gap\n"),
+        )
+        .unwrap();
+        ok(
+            &s.main,
+            &[
+                "note",
+                &id,
+                "--by",
+                "contract-auditor",
+                "contract audit: changes needed",
+            ],
+        );
+        let status = s.ok(&["status", &id], &[]);
+        assert!(
+            status.contains(&format!("  audits: {n} of 3\n")),
+            "{status}"
+        );
+    }
+    let header = s.ok(&["work", &id], &[]);
+    assert!(
+        header.contains("\nRun:   new; contract audits: 2 of 3, review rounds: 0 of 3\n"),
+        "{header}"
+    );
+
+    let kept = add(&s.main, "Kept limit");
+    let kept_key = key_of(&s.main, &kept);
+    let header = s.ok(&["work", &kept, "--rounds", "5"], &[]);
+    assert!(
+        header.contains("\nRun:   new; contract audits: 0 of 5, review rounds: 0 of 5\n"),
+        "{header}"
+    );
+    s.ok(&["session", "stop", &kept], &[]);
+    let out = s.ok(&["session", "one", &kept, "audit"], &[]);
+    assert!(out.starts_with("Started: 00-contract-audit "), "{out}");
+    s.wait_for(&kept, &[]);
+    let kept_report = s
+        .main
+        .join(format!(".blt/docs/{kept_key}/contract-audit.md"));
+    fs::create_dir_all(kept_report.parent().unwrap()).unwrap();
+    fs::write(
+        &kept_report,
+        format!("# Contract audit: {kept}\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"),
+    )
+    .unwrap();
+    ok(
+        &s.main,
+        &[
+            "note",
+            &kept,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    let status = s.ok(&["status", &kept], &[]);
+    assert!(status.contains("  audits: 1 of 5\n"), "{status}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_run_file_without_audits_key() {
+    let s = Supervised::new("ca-old-run", &["claude"]);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    let id = add(&s.main, "Old run file");
+    let key = key_of(&s.main, &id);
+    let out = s.ok(&["session", "one", &id, "audit"], &[]);
+    assert!(out.starts_with("Started: 00-contract-audit "), "{out}");
+    s.wait_for(&id, &[]);
+    let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
+    fs::create_dir_all(report.parent().unwrap()).unwrap();
+    fs::write(
+        &report,
+        format!("# Contract audit: {id}\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"),
+    )
+    .unwrap();
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    let runs: Vec<PathBuf> = fs::read_dir(s.root.join("state/blt-loop"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join(&key).join("run"))
+        .filter(|p| p.exists())
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let run = &runs[0];
+    let old = |kind: &str, limit: &str| {
+        let text: String = fs::read_to_string(run)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with("audits="))
+            .map(|l| {
+                if l.starts_with("kind=") {
+                    format!("kind={kind}\n")
+                } else if l.starts_with("limit=") {
+                    format!("limit={limit}\n")
+                } else {
+                    format!("{l}\n")
+                }
+            })
+            .collect();
+        assert!(text.lines().any(|l| l == format!("kind={kind}")), "{text}");
+        fs::write(run, text).unwrap();
+    };
+    old("one", "1");
+    let status = s.ok(&["status", &id], &[]);
+    assert!(status.contains("  audits: 1 of 3\n"), "{status}");
+    old("work", "4");
+    let status = s.ok(&["status", &id], &[]);
+    assert!(status.contains("  audits: 1 of 4\n"), "{status}");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_contract_audit_limit_and_person_answer() {
     let s = Supervised::new("ca-limit", &["claude", "codex"]);
     s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")));
@@ -13190,7 +13473,11 @@ fn loop_contract_audit_limit_and_person_answer() {
         "{}",
         s.ok(&["status", &id], &[])
     );
-    assert!(work_header(&id).contains("\nContract audits: 1 of 3\n"));
+    let h = work_header(&id);
+    assert!(
+        h.contains("; contract audits: 1 of 3, review rounds: 0 of 3\n"),
+        "{h}"
+    );
 
     s.ok(&["session", "start", &id, "architect"], &[]);
     s.wait_for(&id, &[]);
@@ -13260,7 +13547,7 @@ fn loop_contract_audit_limit_and_person_answer() {
     );
     let status = s.ok(&["status", &id], &[]);
     assert!(status.contains("  audits: 3 of 4\n"), "{status}");
-    assert!(work_header(&id).contains("\nContract audits: 3 of 4\n"));
+    assert!(work_header(&id).contains("; contract audits: 3 of 4, review rounds: 0 of 3\n"));
     let fourth = s.ok(&["session", "start", &id, "audit"], &[]);
     assert!(
         fourth.starts_with("Started: 00-contract-audit "),
@@ -13362,7 +13649,10 @@ fn loop_contract_audit_limit_and_person_answer() {
         hdr_p3.contains("\nContract audit: accepted with notes (contract-auditor "),
         "{hdr_p3}"
     );
-    assert!(hdr_p3.contains("\nContract audits: 1 of 3\n"), "{hdr_p3}");
+    assert!(
+        hdr_p3.contains("; contract audits: 1 of 3, review rounds: 0 of 3\n"),
+        "{hdr_p3}"
+    );
     s.refused(
         &["session", "start", &id_p3, "architect"],
         &[],
@@ -13499,7 +13789,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}\nInvoke: off (not set)\nProfile mixed (default)\n",
+            "\nLoop file: {}\nInvoke: off (not set)\nProfile mixed (default), rounds: 3\n",
             file.display()
         )),
         "{out}"
@@ -15316,7 +15606,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nProfile solo (default)\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -15329,7 +15619,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: here\nProfile first\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default)\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: here\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -15350,7 +15640,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "codex")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nProfile solo (default)\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
                 solo.strip_suffix("  closer     claude, haiku, low\n")
                     .unwrap(),
                 skill.display()

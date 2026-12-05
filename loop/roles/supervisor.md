@@ -45,15 +45,16 @@ makes decisions.
      record
      `{{BLT}} note {{ID}} --by supervisor "preparation: the issue was already claimed"`.
 2. **Contract audit**, only when the preparation note says it is needed
-   and it is not done, after the designer and the architect (at most 3
-   contract audits for {{ID}}):
+   and it is not done, after the designer and the architect (at most N
+   contract audits for {{ID}}; N is the contract audit limit in the
+   `Run:` line):
    `{{LOOP}} session start {{ID}} audit`.
    - `no findings` or `accepted with notes`: go to step 3.
-   - `changes needed`, before the third contract audit: run the roles that
+   - `changes needed`, before contract audit N: run the roles that
      `Next:` of `{{LOOP}} status {{ID}}` names, designer first, then run
      the contract audit again. If `Next:` says to change the contract by
      hand, show the findings to the person and ask what to do.
-   - `changes needed`, at the third contract audit (or any later one): show
+   - `changes needed`, at contract audit N (or any later one): show
      the findings to the person and ask: one more audit, or go to the
      developer with the open findings as contract notes. Do not go on
      without the person's answer:
@@ -63,7 +64,7 @@ makes decisions.
      - go to the developer: run
        `{{BLT}} note {{ID}} --by supervisor "contract audit: go to dev"`,
        then go to step 3.
-   Contract audits do not count toward the `--rounds` limit.
+   `--rounds` limits contract audits and review rounds, each on its own.
 3. **Developer:** `{{LOOP}} session start {{ID}} dev`.
 4. **Auditors.** Choose, and tell the person why:
    - large or risky work: every extra auditor of the header at once

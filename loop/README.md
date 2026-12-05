@@ -84,21 +84,24 @@ hand stays as it is.
   `preparation: designer not needed, architect done by hand, contract audit needed: <reason>`.
 - The contract audit is needed when the designer or the architect writes
   the contract of large or risky work. It runs after them, before the
-  developer, at most 3 times for one issue. With `changes needed` before
-  the third audit, the supervisor runs the roles that `Next:` names, then
-  the contract audit again; when `Next:` says to change the contract by
-  hand, it asks the person. After the third `changes needed`, it asks the
-  person: one more audit (`blt note ID --by supervisor "contract audit: one
+  developer, at most N times for one issue (see `--rounds` below). With
+  `changes needed` before audit N, the supervisor runs the roles that
+  `Next:` names, then the contract audit again; when `Next:` says to
+  change the contract by hand, it asks the person. After `changes needed`
+  at audit N, it asks the person: one more audit (`blt note ID --by supervisor "contract audit: one
   more audit"`), or go to the developer with the open findings as contract
   notes (`blt note ID --by supervisor "contract audit: go to dev"`). Only
   an answer to this question lets it go on. The developer starts after
-  `no findings`, `accepted with notes`, or that `go to dev` note. Contract
-  audits do not count toward `--rounds`.
+  `no findings`, `accepted with notes`, or that `go to dev` note.
 - In each round it runs the lead alone, or first every extra auditor of
   the profile (large or risky work), and says why. Rework rounds run the
   same auditors.
-- After N review rounds of one run (`--rounds`, default 3), it stops and
-  asks the person. A new `work` after a stop starts a new count.
+- `--rounds N` limits each loop on its own: at most N contract audits
+  for the issue, and at most N review rounds in one run. Without
+  `--rounds`, N is `"rounds"` of the profile; without that, 3. After N
+  review rounds, it stops and asks the person. A new `work` after a stop
+  starts a new count of review rounds. The `work` header shows both
+  counts, for example `contract audits: 1 of 3, review rounds: 0 of 3`.
 - It never changes code, reports, decisions or the description.
 
 The agent, model and effort of each role come from the person's loop file:
@@ -114,6 +117,7 @@ optional; `{}` is a valid file.
     "default": "mixed",
     "profiles": {
       "mixed": {
+        "rounds": 3,
         "designer":  {"agent": "claude", "model": "opus",   "effort": "high"},
         "architect": {"agent": "claude", "model": "opus",   "effort": "max"},
         "dev":       {"agent": "claude", "model": "sonnet", "effort": "medium"},
@@ -139,6 +143,10 @@ optional; `{}` is a valid file.
   model, which do not take `--effort`. The key stays required.
 - `audit.extra[i]` is extra auditor `i + 2` (`audit-2.md`, ...). `[]`
   means the lead alone.
+- `"rounds"` is optional: the limit of each loop of `work` with this
+  profile, a whole number from 1 to 9999; without it, 3. `--rounds N`
+  comes before it. `config --show` shows it after the profile name, for
+  example `Profile mixed (default), rounds: 3`.
 - `default` names the profile of `work`; `--profile NAME` chooses another
   one for one run.
 - The supervisor is not in the file: the person chooses its model in their
@@ -229,8 +237,9 @@ Agents use these internal forms; people do not need them:
   `contract-audit.md` says `changes needed`. The designer or the architect
   starts again when a contract audit session ended after the last session
   of that designer or architect and `contract-audit.md` says
-  `changes needed`. At most 3 contract audits may run for one issue;
-  `session start ID audit` refuses a fourth one without a supervisor note
+  `changes needed`. At most N contract audits may run for one issue (N
+  from the run: `--rounds`, or `"rounds"` of the profile, or 3);
+  `session start ID audit` refuses one more without a supervisor note
   `contract audit: one more audit` (and refuses again once that extra audit
   runs, or after `contract audit: go to dev`).
 - `blt-loop session one ID ROLE [--extra [N]]`: make a run of one role

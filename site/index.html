@@ -60,7 +60,7 @@
         <p class="loop-lead">Each role runs in its own agent session. A supervisor runs the loop and asks the person only for decisions.</p>
       </div>
       <figure class="loop-figure">
-        <figcaption>Person starts <code>/blt-loop work ID</code>. The supervisor brings questions and decisions to the person. The supervisor passes work through optional Designer, Architect and Contract audit roles, then Developer, Auditors, Lead and Closer. Contract audit returns to Designer or Architect for up to 3 contract audits. Lead returns to Developer for another round, 3 by default.</figcaption>
+        <figcaption>Person starts <code>/blt-loop work ID</code>. The supervisor brings questions and decisions to the person. The supervisor passes work through optional Designer, Architect and Contract audit roles, then Developer, Auditors, Lead and Closer. Contract audit returns to Designer or Architect for another audit, 3 by default. Lead returns to Developer for another round, 3 by default.</figcaption>
         <svg class="loop-diagram" role="img" aria-labelledby="loop-diagram-title">
           <title id="loop-diagram-title">blt-loop review flow</title>
           <defs>
@@ -111,7 +111,7 @@
               <text x="198" y="177" text-anchor="end">decisions</text>
               <text x="342" y="150">person starts</text>
               <text x="342" y="177">/blt-loop work ID</text>
-              <text x="770" y="184" text-anchor="middle">up to 3 contract audits</text>
+              <text x="770" y="184" text-anchor="middle">3 audits by default</text>
               <text x="645" y="396" text-anchor="middle">handoffs stay in .blt/docs/</text>
               <text x="520" y="582" text-anchor="middle">another round, 3 by default</text>
             </g>
@@ -159,9 +159,8 @@
               <text x="28" y="126">/blt-loop work ID</text>
               <text x="382" y="150" text-anchor="end">questions and</text>
               <text x="382" y="172" text-anchor="end">decisions</text>
-              <text x="28" y="470">up to 3</text>
-              <text x="28" y="490">contract</text>
-              <text x="28" y="510">audits</text>
+              <text x="28" y="470">another audit,</text>
+              <text x="28" y="490">3 by default</text>
               <text x="28" y="730">another round,</text>
               <text x="28" y="750">3 by default</text>
               <text x="200" y="1012" text-anchor="middle">handoffs stay in .blt/docs/</text>

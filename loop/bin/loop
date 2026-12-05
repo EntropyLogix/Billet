@@ -43,7 +43,10 @@ Usage:
   blt-loop close ID               closer: integrate and close an accepted issue
   blt-loop close ID...            closer: commit uncommitted issue archives
   blt-loop work ID [--profile NAME] [--rounds N]
-                                  supervisor: run the whole loop for one issue
+                                  supervisor: run the whole loop for one issue;
+                                  N limits contract audits and review rounds,
+                                  each on its own (default: "rounds" of the
+                                  profile, else 3)
   blt-loop archive ID...          archivist: sum up closed issues, remove other docs
   blt-loop config [--show]        configurator: the project's worktrees and
                                   the agent and model of each role;
@@ -406,9 +409,15 @@ contract_audit_count() {
     fi
 }
 
+run_limit() {
+    run_limit_n=$(value "${RUN_FILE:-}" audits)
+    [ -z "$run_limit_n" ] && [ "$(value "${RUN_FILE:-}" kind)" != one ] && run_limit_n=$(value "${RUN_FILE:-}" limit)
+    printf '%s' "${run_limit_n:-3}"
+}
+
 contract_audit_limit() {
     extra_n=$(printf '%s\n' "$NOTES" | grep -Ec '^- [^ ]+ [^ ]+ UTC supervisor: contract audit: one more audit([: ]|$)' || true)
-    printf '%s' $((3 + extra_n))
+    printf '%s' $(($(run_limit) + extra_n))
 }
 
 contract_notes_ids() {
@@ -2696,6 +2705,7 @@ role_status() {
             printf '\nContract audit: %s/contract-audit.md%s\n' "$DOCS" "$(made_by contract-audit)"
             printf '  verdict: %s\n' "$(summary "$ROOT/$DOCS/contract-audit.md" Findings finding)"
             ca_count=$(contract_audit_count)
+            state_dir
             [ "$ca_count" -gt 0 ] && printf '  audits: %s of %s\n' "$ca_count" "$(contract_audit_limit)"
         fi
         printf 'No review rounds yet.\n'
@@ -2789,8 +2799,11 @@ def profile($p):
     if type != "object" then ["\($p): not a JSON object"]
     else [keys_unsorted[] | select(. == "supervisor")
             | "\($p): \"supervisor\" is not a role here: choose the supervisor model in your own session"]
-        + [keys_unsorted[] | select(IN("designer", "architect", "dev", "audit", "closer", "supervisor") | not)
+        + [keys_unsorted[] | select(IN("designer", "architect", "dev", "audit", "closer", "rounds", "supervisor") | not)
             | "\($p): unknown key \(tojson)"]
+        + (if has("rounds") and ((.rounds | type) != "number" or .rounds < 1 or .rounds != (.rounds | floor) or .rounds > 9999)
+           then ["\($p).rounds: not a whole number from 1 to 9999"]
+           else [] end)
         + [("designer", "architect", "dev", "audit", "closer") as $r | select(has($r) | not) | "\($p): no \"\($r)\" key"]
         + [("designer", "architect", "dev", "closer") as $r | select(has($r)) | .[$r] | entry("\($p).\($r)")[]]
         + (if has("audit") then (.audit | audit("\($p).audit")) else [] end)
@@ -2837,7 +2850,7 @@ PROFILES_FILTER='
 .supervisor as $s
 | $s.profiles | to_entries[] | .key as $name | .value as $p
 | def row($r): "\($r)\t\(.agent)\t\(.model)\t\(.effort)";
-"profile\tProfile \($name)\(if $name == $s.default then " (default)" else "" end)",
+"profile\tProfile \($name)\(if $name == $s.default then " (default)" else "" end), rounds: \($p.rounds // 3 | floor)",
 ($p.designer | row("designer")),
 ($p.architect | row("architect")),
 ($p.dev | row("dev")),
@@ -2905,6 +2918,7 @@ role_invoke() {
 choose_roles() {
     TABLE=
     CHOSEN=
+    PROFILE_ROUNDS=
     if [ "$LOOP_FILE_STATE" = missing ] || { [ -z "$LOOP_PROBLEMS" ] && [ "$LOOP_SUPERVISOR" = no ]; }; then
         if [ -n "$1" ]; then
             [ "$LOOP_FILE_STATE" = missing ] &&
@@ -2932,6 +2946,7 @@ choose_roles() {
         table=$(jq -r --arg chosen "$1" "$ROLES_FILTER" "$LOOP_FILE")
         tab=$(printf '\t')
         CHOSEN=$(printf '%s\n' "$table" | sed -n "1s/^profile$tab//p")
+        PROFILE_ROUNDS=$(jq -r --arg name "$CHOSEN" '.supervisor.profiles[$name].rounds | if . == null then "" else floor end' "$LOOP_FILE")
         LOOP_PROBLEMS=$(agent_problems $(printf '%s\n' "$table" | sed 1d | cut -f2))
         TABLE=$(printf '%s\n' "$table" | sed 1d)
     fi
@@ -2944,6 +2959,8 @@ loop_file_refusal() {
 }
 
 new_run() {
+    audits=$2
+    [ "$1" = work ] || audits=$(run_limit)
     mkdir -p "$STATE" || exit 2
     printf '%s\n' "$TABLE" >"$ROLES_FILE" || exit 2
     rm -rf "$STATE/sessions" || exit 2
@@ -2954,6 +2971,7 @@ new_run() {
         printf 'file=%s\n' "$LOOP_FILE"
         printf 'limit=%s\n' "$2"
         printf 'base=%s\n' "$ROUNDS"
+        printf 'audits=%s\n' "$audits"
         printf 'started=%s\n' "$(now)"
     } >"$RUN_FILE" || exit 2
 }
@@ -3452,7 +3470,7 @@ session_start() {
     if [ "$key" = contract-audit ]; then
         ca_count=$(contract_audit_count)
         ca_limit=$(contract_audit_limit)
-        if [ "$ca_count" -ge "$ca_limit" ] || { [ "$ca_count" -ge 3 ] && [ "$(contract_audit_decision)" = 'go to dev' ]; }; then
+        if [ "$ca_count" -ge "$ca_limit" ] || { [ "$ca_count" -ge "$(run_limit)" ] && [ "$(contract_audit_decision)" = 'go to dev' ]; }; then
             refuse "$ID reached the limit of $ca_limit contract audits; a new audit needs the person's answer." \
                 "Next: ask the person: one more audit ($BLT note $ID --by supervisor \"contract audit: one more audit\"), or go to the developer with the open findings as contract notes ($BLT note $ID --by supervisor \"contract audit: go to dev\", then $LOOP session start $ID dev)"
         fi
@@ -3770,7 +3788,7 @@ role_work() {
     id=$1
     shift
     profile=
-    limit=3
+    limit=
     while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || refuse "$usage"
         case $1 in
@@ -3803,18 +3821,19 @@ role_work() {
     else
         read_loop_file "$profile"
         choose_roles "$profile" "Next: install what is missing, then run $LOOP work $ID again"
+        [ -n "$limit" ] || limit=${PROFILE_ROUNDS:-3}
         new_run work "$limit"
     fi
     printf 'Role:  supervisor\n'
     printf 'Issue: %s (%s)\n' "$ID" "$STATUS"
     printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
+    counts="contract audits: $(contract_audit_count) of $(contract_audit_limit), review rounds: $(run_rounds) of $(value "$RUN_FILE" limit)"
     if [ "$attached" = yes ]; then
-        printf 'Run:   attached to the run started %s; review rounds of this run: %s of %s\n' \
-            "$(value "$RUN_FILE" started)" "$(run_rounds)" "$(value "$RUN_FILE" limit)"
-        [ -n "$profile" ] || [ "$limit" != 3 ] &&
+        printf 'Run:   attached to the run started %s; %s\n' "$(value "$RUN_FILE" started)" "$counts"
+        [ -n "$profile" ] || [ -n "$limit" ] &&
             printf '       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n'
     else
-        printf 'Run:   new; review rounds of this run: 0 of %s\n' "$limit"
+        printf 'Run:   new; %s\n' "$counts"
     fi
     chosen=$(value "$RUN_FILE" profile)
     if [ -n "$chosen" ]; then
@@ -3848,8 +3867,6 @@ role_work() {
     printf 'Contract audit: %s\n' "$(contract_audit_state)"
     note=$(preparation_note)
     [ -n "$note" ] && printf 'Preparation: %s\n' "$note"
-    ca_count=$(contract_audit_count)
-    [ "$ca_count" -gt 0 ] && printf 'Contract audits: %s of %s\n' "$ca_count" "$(contract_audit_limit)"
     mode_line
     instructions supervisor.md
 }

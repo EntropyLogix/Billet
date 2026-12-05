@@ -52,6 +52,9 @@ issue in progress keeps the worktree its handoff records.
   `-low`) or is an Orchestrator model; these do not take `--effort`.
 - `extra` lists the extra auditors, numbered from 2. `[]` means the lead
   alone.
+- `rounds` is optional, a whole number from 1 to 9999: the limit of contract
+  audits and of review rounds of `work`, each on its own. With no key, it
+  is 3. `--rounds N` comes before it.
 - `default` names the profile of `work`; `--profile NAME` chooses another
   for one run.
 - The supervisor is not in the file; the person chooses its model in their
@@ -67,8 +70,8 @@ issue in progress keeps the worktree its handoff records.
    choose for the person.
 4. Profile: make one only when the person wants one; a file with only
    `"invoke"` is valid. Ask its name, and the agent, model and effort of
-   each role, and how many extra auditors with which agents. Do not make up model
-   names: you may propose one, and the person says yes to each.
+   each role, how many extra auditors with which agents, and `rounds`
+   (no key means 3). Do not make up model names: you may propose one, and the person says yes to each.
 5. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.

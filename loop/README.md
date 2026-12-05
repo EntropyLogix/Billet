@@ -281,9 +281,15 @@ The person's words come before the value: "here" or "in this session"
 means here; "in a new session" means a new session. With `"off"`, words
 start no role. The agent starts only a role that the person clearly asked
 for, only for the issue the person named, and never the next step of the
-loop on its own (that is `blt-loop work ID`). `work`, `config`, `archive`,
-`close ID...` and `audit ID...` with more than one ID, and `audit` and
-`close` of a closed issue always run in the person's session.
+loop on its own (that is `blt-loop work ID`). Words start `work` only
+when the person asks for the whole loop: the command `work` (`work B89`),
+or words such as "run the whole loop" or "run the supervisor". Words such
+as "take over", "continue" or "do" an issue are not clear, also with the
+word "work" ("take over the work on B89"): the agent asks which role or
+`work`, and recommends the next step from `blt-loop status ID`. `work`,
+`config`, `archive`, `close ID...` and `audit ID...` with more than one
+ID, and `audit` and `close` of a closed issue always run in the person's
+session.
 
 A new session is better for audits: the auditor sees only the contract
 and the code, not the talk that made them, so its eyes are independent,

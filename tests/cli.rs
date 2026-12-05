@@ -11731,6 +11731,8 @@ fn loop_invoke_prints_the_value_and_its_rules() {
     for rule in [
         "Start only a role that the person clearly asked for, and only for the issue that the person named.",
         "Never start the next step of the loop yourself; that is `blt-loop work ID`.",
+        "Start `work` only when the person asks for the whole loop: the command `work` (`work B89`), or words such as \"run the whole loop\" or \"run the supervisor\".",
+        "Words such as \"take over\", \"continue\" or \"do\" an issue are not clear, also with the word \"work\" (\"take over the work on B89\"): ask which role or `work`, and recommend the next step from `blt-loop status ID`.",
         "`blt-loop session one ID ROLE`",
         "`blt-loop session wait ID`",
     ] {
@@ -15788,6 +15790,8 @@ fn loop_shows_people_only_the_usage_forms() {
     for rule in [
         "Start only a role that the person clearly asked for, and only for the issue that the person named.",
         "Never start the next step of the loop yourself; that is `blt-loop work ID`.",
+        "Start `work` only when the person asks for the whole loop: the command `work` (`work B89`), or words such as \"run the whole loop\" or \"run the supervisor\".",
+        "Words such as \"take over\", \"continue\" or \"do\" an issue are not clear, also with the word \"work\" (\"take over the work on B89\"): ask which role or `work`, and recommend the next step from `blt-loop status ID`.",
     ] {
         assert!(flat(&invoke).contains(rule), "{rule}: {invoke}");
     }

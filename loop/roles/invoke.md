@@ -10,6 +10,12 @@ session.
 - Start only a role that the person clearly asked for, and only for the
   issue that the person named. If the role, the issue or the place is not
   clear, ask.
+- Start `work` only when the person asks for the whole loop: the command
+  `work` (`work B89`), or words such as "run the whole loop" or "run the
+  supervisor". Words such as "take over", "continue" or "do" an issue are
+  not clear, also with the word "work" ("take over the work on B89"): ask
+  which role or `work`, and recommend the next step from
+  `{{LOOP}} status ID`.
 - Never start the next step of the loop yourself; that is
   `{{LOOP}} work ID`.
 - `status` and `flow`: run them when asked.

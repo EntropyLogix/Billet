@@ -1407,6 +1407,9 @@ fn command_details(name: &str) -> Option<&'static str> {
         "add" => Some(
             "Use --proposed for an idea that is not clear yet, and for work\nthat you found yourself. Put a `blt note` on the issue where you found it.",
         ),
+        "show" => Some(
+            "ID is a handle (B12), a number (12), or a key (5a3f35 or 5a3f35c9e1).\nA new issue gets a key of 10 characters; a key of 6 characters stays valid.",
+        ),
         "completion" => Some("SHELL is bash, zsh, fish, or powershell."),
         "recall" => Some("Without TOPIC, prints every project fact in memory.md order."),
         _ => None,

@@ -20719,3 +20719,201 @@ fn show_lists_the_issues_an_issue_blocks() {
     let shown: Value = serde_json::from_str(mcp_text(&shown)).unwrap();
     assert_eq!(shown["blocks"], json!(by_number));
 }
+
+fn issue_text(id: &str, number: u64, deps: &[&str]) -> String {
+    let list: Vec<String> = deps.iter().map(|k| format!("\"{k}\"")).collect();
+    fm(id, "open", "")
+        .replace(
+            &format!("number: {}", number_of(id)),
+            &format!("number: {number}"),
+        )
+        .replace(
+            "depends_on: []",
+            &format!("depends_on: [{}]", list.join(", ")),
+        )
+}
+
+#[test]
+fn new_issues_get_ten_character_keys() {
+    let d = dir("tenkeys");
+    ok(&d, &["init", "--no-hooks"]);
+    let mut seen = Vec::new();
+    for n in 0..24 {
+        let handle = add(&d, &format!("t{n}"));
+        let key = key_of(&d, &handle);
+        assert_eq!(key.len(), 10, "{key}");
+        assert!(billet::issue::valid_key(&key), "{key}");
+        assert!(key.as_bytes()[0].is_ascii_digit(), "{key}");
+        assert!(key.bytes().any(|c| c.is_ascii_lowercase()), "{key}");
+        assert!(
+            key.bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
+            "{key}"
+        );
+        assert!(d.join(format!(".blt/open/{key}.md")).is_file());
+        assert!(!seen.contains(&key), "{key}");
+        seen.push(key);
+    }
+    let key = seen[0].clone();
+    assert_eq!(show_value(&d, &key)["key"], json!(key));
+    assert_eq!(show_value(&d, "B1")["key"], json!(key));
+    let shown = ok(&d, &["show", "B1"]);
+    assert!(
+        shown.contains(&format!("Documents: .blt/docs/{key}/")),
+        "{shown}"
+    );
+    assert!(run(&d, &["check"]).status.success());
+}
+
+#[test]
+fn registry_with_both_key_lengths_works_in_every_command() {
+    let d = dir("mixedkeys");
+    ok(&d, &["init", "--no-hooks"]);
+    let six = "1abcde";
+    let ten = "2bcdef0123";
+    let six_closed = "3cdef0";
+    fs::write(
+        d.join(format!(".blt/open/{six}.md")),
+        issue_text(six, 1, &[]),
+    )
+    .unwrap();
+    fs::write(
+        d.join(format!(".blt/open/{ten}.md")),
+        issue_text(ten, 2, &[six]),
+    )
+    .unwrap();
+    let mut closed = issue_text(six_closed, 3, &[ten]).replace("status: open", "status: closed");
+    closed = closed.replace("closed_at: null", "closed_at: \"2026-01-01T00:00:00Z\"");
+    fs::write(d.join(format!(".blt/closed/{six_closed}.md")), closed).unwrap();
+
+    let out = run(&d, &["check"]);
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let listed = ok(&d, &["list", "--status", "all"]);
+    for handle in ["B1", "B2", "B3"] {
+        assert!(listed.contains(handle), "{listed}");
+    }
+    assert_eq!(show_value(&d, "B1")["key"], json!(six));
+    assert_eq!(show_value(&d, "B2")["key"], json!(ten));
+    assert_eq!(show_value(&d, six)["id"], json!("B1"));
+    assert_eq!(show_value(&d, ten)["id"], json!("B2"));
+    assert_eq!(ok(&d, &["ready"]).trim().lines().count(), 1);
+    assert!(ok(&d, &["ready"]).contains("B1"));
+
+    let fresh = add(&d, "fresh");
+    assert_eq!(fresh, "B4");
+    assert_eq!(key_of(&d, &fresh).len(), 10);
+
+    ok(&d, &["note", six, "six note"]);
+    ok(&d, &["close", six, "--reason", "done"]);
+    assert!(d.join(format!(".blt/closed/{six}.md")).is_file());
+    assert!(!d.join(format!(".blt/open/{six}.md")).exists());
+    ok(&d, &["claim", ten, "--by", "t"]);
+    ok(&d, &["note", "B2", "ten note"]);
+    assert!(
+        fs::read_to_string(d.join(format!(".blt/open/{ten}.md")))
+            .unwrap()
+            .contains("ten note")
+    );
+    ok(&d, &["unclaim", ten]);
+    assert!(ok(&d, &["ready"]).contains("B2"));
+    ok(&d, &["close", ten, "--reason", "done"]);
+    assert!(d.join(format!(".blt/closed/{ten}.md")).is_file());
+    assert!(run(&d, &["check"]).status.success());
+}
+
+#[test]
+fn depends_on_takes_both_key_lengths() {
+    let d = dir("depkeys");
+    ok(&d, &["init", "--no-hooks"]);
+    let six = "1abcde";
+    fs::write(
+        d.join(format!(".blt/open/{six}.md")),
+        issue_text(six, 1, &[]),
+    )
+    .unwrap();
+    let ten = key_of(&d, &add(&d, "ten"));
+    let ten_two = key_of(&d, &add(&d, "ten two"));
+    ok(&d, &["dep", "add", &ten, "B1"]);
+    ok(&d, &["dep", "add", "B1", &ten_two]);
+    let text = fs::read_to_string(d.join(format!(".blt/open/{ten}.md"))).unwrap();
+    assert!(text.contains(&format!("depends_on: [\"{six}\"]")), "{text}");
+    let text = fs::read_to_string(d.join(format!(".blt/open/{six}.md"))).unwrap();
+    assert!(
+        text.contains(&format!("depends_on: [\"{ten_two}\"]")),
+        "{text}"
+    );
+    assert!(run(&d, &["check"]).status.success());
+    assert_eq!(show_value(&d, "B1")["readiness"]["ready"], json!(false));
+    assert_eq!(show_value(&d, &ten)["readiness"]["ready"], json!(false));
+    assert_eq!(show_value(&d, &ten_two)["readiness"]["ready"], json!(true));
+    ok(&d, &["dep", "rm", &ten, "B1"]);
+    let text = fs::read_to_string(d.join(format!(".blt/open/{ten}.md"))).unwrap();
+    assert!(text.contains("depends_on: []"), "{text}");
+}
+
+#[test]
+fn keys_of_other_lengths_are_invalid() {
+    let d = dir("wrongkeys");
+    ok(&d, &["init", "--no-hooks"]);
+    for key in [
+        "1abcd",
+        "1abcdef",
+        "1abcdef0",
+        "1abcdef01",
+        "1abcdef0123",
+        "1abcdef012345",
+    ] {
+        assert!(!billet::issue::valid_key(key), "{key}");
+        let e = bad(&d, &["show", key]);
+        assert!(e.contains("invalid issue reference"), "{key}: {e}");
+    }
+    for key in ["1abcde", "1abcdef012"] {
+        assert!(billet::issue::valid_key(key), "{key}");
+    }
+    for key in ["abcdef0123", "1234567890", "1ABCDEF012"] {
+        assert!(!billet::issue::valid_key(key), "{key}");
+    }
+    let good = key_of(&d, &add(&d, "good"));
+    for bad_key in ["1abcdef", "1abcdef0123"] {
+        fs::write(
+            d.join(format!(".blt/open/{bad_key}.md")),
+            issue_text(bad_key, 9, &[]),
+        )
+        .unwrap();
+        let out = run(&d, &["check"]);
+        assert!(!out.status.success(), "{bad_key}");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            text.contains(&format!("invalid issue key \"{bad_key}\"")),
+            "{text}"
+        );
+        fs::remove_file(d.join(format!(".blt/open/{bad_key}.md"))).unwrap();
+    }
+    for dep in ["1abcdef", "1abcdef0123", "1abcd"] {
+        fs::write(
+            d.join(format!(".blt/open/{good}.md")),
+            issue_text(&good, 1, &[dep]),
+        )
+        .unwrap();
+        let out = run(&d, &["check"]);
+        assert!(!out.status.success(), "{dep}");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            text.contains(&format!("invalid dependency key \"{dep}\"")),
+            "{text}"
+        );
+    }
+}

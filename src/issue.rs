@@ -87,7 +87,7 @@ pub fn valid_release(text: &str) -> bool {
 }
 
 pub fn valid_key(key: &str) -> bool {
-    key.len() == 6
+    (key.len() == 6 || key.len() == 10)
         && key.as_bytes()[0].is_ascii_digit()
         && key
             .bytes()
@@ -901,7 +901,14 @@ mod tests {
 
     #[test]
     fn keys_references_and_handles() {
-        for key in ["1abcde", "9f0000", "0a1b2c"] {
+        for key in [
+            "1abcde",
+            "9f0000",
+            "0a1b2c",
+            "5a3f35c9e1",
+            "000000000a",
+            "123456789a",
+        ] {
             assert!(valid_key(key), "{key}");
         }
         for key in [
@@ -912,6 +919,15 @@ mod tests {
             "1ABCDE",
             "B-1abcde",
             "B440",
+            "1abcd",
+            "1abcdef",
+            "1abcdef0",
+            "1abcdef01",
+            "1abcdef0123",
+            "abcdef0123",
+            "1234567890",
+            "1ABCDEF012",
+            "5a3f35c9e1.1",
         ] {
             assert!(!valid_key(key), "{key}");
         }
@@ -925,6 +941,11 @@ mod tests {
             parse_reference("1abcde", "B"),
             Some(Reference::Key("1abcde".into()))
         );
+        assert_eq!(
+            parse_reference("5a3f35c9e1", "B"),
+            Some(Reference::Key("5a3f35c9e1".into()))
+        );
+        assert_eq!(parse_reference("1abcdef", "B"), None);
         for raw in [
             "B012", "B-12", "AN7", "X12", "B12.3", "B12.0", "12.3", "1abcde.2", "B", "",
         ] {

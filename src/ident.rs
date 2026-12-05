@@ -120,10 +120,49 @@ pub fn new_issue_id(salt: &[u8; 16], taken: impl Fn(&str) -> bool) -> Result<Str
         let mut h = DefaultHasher::new();
         h.write(salt);
         h.write(&rand);
-        let key = format!("{:06x}", h.finish() & 0x00ff_ffff);
+        let key = format!("{:010x}", h.finish() & 0xff_ffff_ffff);
         if crate::issue::valid_key(&key) && !taken(&key) {
             return Ok(key);
         }
     }
     Err("could not allocate a fresh issue key".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::new_issue_id;
+
+    #[test]
+    fn new_keys_have_ten_characters_and_skip_taken_ones() {
+        let salt = [7u8; 16];
+        for _ in 0..200 {
+            let key = new_issue_id(&salt, |_| false).unwrap();
+            assert_eq!(key.len(), 10, "{key}");
+            assert!(crate::issue::valid_key(&key), "{key}");
+        }
+        let calls = std::cell::Cell::new(0);
+        let key = new_issue_id(&salt, |_| {
+            calls.set(calls.get() + 1);
+            calls.get() < 3
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 3);
+        assert_eq!(key.len(), 10);
+        assert!(new_issue_id(&salt, |_| true).is_err());
+    }
+
+    #[test]
+    fn new_keys_use_all_forty_bits() {
+        let salt = [7u8; 16];
+        let mut seen = [false; 10];
+        for _ in 0..200 {
+            let key = new_issue_id(&salt, |_| false).unwrap();
+            for (flag, c) in seen.iter_mut().zip(key.chars()) {
+                if c != '0' {
+                    *flag = true;
+                }
+            }
+        }
+        assert_eq!(seen, [true; 10]);
+    }
 }

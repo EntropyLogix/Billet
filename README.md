@@ -263,15 +263,19 @@ also take the bare number (`blt show 12`) and ignore case (`b12`).
 does not read it; blt-loop checks it (see
 [Worktrees](loop/README.md#worktrees)). Any other key makes the file invalid.
 
-Behind every handle is a random six-character key (`5a3f35`) that names the
-issue's file and documents directory and that `depends_on` stores. It keeps
-copies of a registry edited on different machines from ever merging two
-issues into one. Two copies can still give the same number to
+Behind every handle is a random key that names the issue's file and
+documents directory and that `depends_on` stores. A new issue gets a
+ten-character key (`5a3f35c9e1`); six-character keys (`5a3f35`) stay
+valid, and no file is renamed. A key of any other length is invalid.
+`blt` 1.4.3 and older cannot read ten-character keys; a registry that has
+them needs `blt` 1.4.4 or later, in every copy (see the release notes).
+A key keeps copies of a registry edited on different machines from ever
+merging two issues into one. Two copies can still give the same number to
 different issues before they are synchronized: `list` and `ready` then
-warn, the handle is refused as ambiguous, `blt check` reports both files, and
-a person gives one of them a free number with `blt update KEY --number N`.
-An issue whose number cannot be read, such as a blocker whose file is gone,
-is shown by its key.
+warn, the handle is refused as ambiguous, `blt check` reports both files,
+and a person gives one of them a free number with
+`blt update KEY --number N`. An issue whose number cannot be read, such as
+a blocker whose file is gone, is shown by its key.
 
 ### MCP server
 

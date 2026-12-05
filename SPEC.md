@@ -128,12 +128,15 @@ contract and acceptance checks for v1.
   stays in one issue, and its steps go in the issue's documents. Work that
   must happen first, and that already exists or is outside the issue's
   scope, is a separate issue and a blocker (`dep add`).
-- A key is six lowercase hex digits that start with a digit and
-  contain at least one letter (`5a3f35`). Generate it from a hash of a
-  random local installation identifier and fresh system randomness, and
-  retry values of any other shape. The installation identifier stays out
-  of the project; do not use the IP, MAC, or hostname. Check both
-  directories under the lock and retry on a local collision.
+- A key is lowercase hex digits that start with a digit and contain at
+  least one letter. A new issue gets ten characters (`5a3f35c9e1`).
+  Six characters (`5a3f35`) stay valid everywhere, and no file is
+  renamed; a key of any other length is invalid. Generate a key from a
+  hash of a random local installation identifier and fresh system
+  randomness, and retry values of any other shape. The installation
+  identifier stays out of the project; do not use the IP, MAC, or
+  hostname. Check both directories under the lock and retry on a local
+  collision.
 - `add` gives an issue the largest number in the registry, open
   and closed, plus one, under the lock; numbers are never reused. The
   `number:` line of a file Billet cannot read still counts, so repairing that
@@ -150,10 +153,10 @@ contract and acceptance checks for v1.
   at once. A missing or invalid configuration stops every command except
   `check`, which reports it, and `init`, which writes a missing one.
 - Commands take an issue as a handle (case-insensitive: `B494`, `b494`),
-  a bare number (`494`), or a key (`5a3f35`, for tools that read paths and
-  for references whose issue no longer exists). A handle always starts with
-  a letter, a number has none, and a key starts with a digit and has one,
-  so no input is ambiguous between the forms.
+  a bare number (`494`), or a key (`5a3f35c9e1` or `5a3f35`, for tools
+  that read paths and for references whose issue no longer exists). A
+  handle always starts with a letter, a number has none, and a key starts
+  with a digit and has one, so no input is ambiguous between the forms.
 - Writes use a local lock and atomic file replacement. Processes using the
   same `.blt/` cannot both claim the same issue. Independently edited copies
   may conflict after synchronization; we accept that rather than partition

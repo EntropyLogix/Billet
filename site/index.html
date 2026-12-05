@@ -55,14 +55,14 @@
     </section>
     <section class="loop-section" id="blt-loop">
       <div class="loop-copy">
-        <p class="eyebrow">Review loop for coding agents</p>
+        <p class="eyebrow">blt-loop</p>
         <h2>Review loop for coding agents</h2>
         <p class="loop-lead">Each role runs in its own agent session. A supervisor runs the loop and asks the person only for decisions.</p>
       </div>
       <figure class="loop-figure">
-        <figcaption>Person starts <code>/blt-loop work ID</code>. The supervisor brings questions and decisions to the person. The supervisor passes work through optional Designer, Architect and Contract audit roles, then Developer, Auditors, Lead and Closer. Contract audit returns to Designer or Architect for another audit, 3 by default. Lead returns to Developer for another round, 3 by default.</figcaption>
-        <svg class="loop-diagram" role="img" aria-labelledby="loop-diagram-title">
+        <svg class="loop-diagram" role="img" aria-labelledby="loop-diagram-title" aria-describedby="loop-diagram-desc">
           <title id="loop-diagram-title">blt-loop review flow</title>
+          <desc id="loop-diagram-desc">Person starts /blt-loop work ID. The supervisor brings questions and decisions to the person. The supervisor passes work through optional Designer, Architect and Contract audit roles, then Developer, Auditors, Lead and Closer. Contract audit returns to Designer or Architect for another audit, 3 by default. Lead returns to Developer for another round, 3 by default.</desc>
           <defs>
             <marker id="loop-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
@@ -178,7 +178,8 @@
       <div class="loop-install">
         <p class="eyebrow">Install blt-loop</p>
         <p>Requirements: blt, git, jq, and a POSIX shell. On Windows, use Git Bash or WSL.</p>
-        <p class="loop-install-command"><code>loop/install.sh</code></p>
+        <div class="code-block"><code>git clone https://github.com/EntropyLogix/Billet
+Billet/loop/install.sh</code></div>
       </div>
     </section>
     <section class="install-section" id="install">
@@ -196,7 +197,11 @@ curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh
 irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
 
 <span class="muted"># Cargo</span>
-cargo install --locked blt</code></div>
+cargo install --locked blt
+
+<span class="muted"># Optional: blt-loop, the review loop</span>
+git clone https://github.com/EntropyLogix/Billet
+Billet/loop/install.sh</code></div>
     </section>
   </main>
   <footer>

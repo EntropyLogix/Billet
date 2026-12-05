@@ -5,10 +5,14 @@ usage() {
     cat <<'EOF'
 Installs blt, the Billet command, from a GitHub release.
 
-Usage: install.sh [--version X.Y.Z] [--dir DIR]
+Usage: install.sh [--version X.Y.Z] [--dir DIR] [--no-loop]
 
   --version X.Y.Z   install that release instead of the latest one
   --dir DIR         install into DIR instead of ~/.local/bin
+  --no-loop         install only blt, not blt-loop
+
+By default it also installs blt-loop: the skill for your agents, and the
+blt-loop command in DIR. It needs jq and git.
 
 BLT_RELEASES_URL replaces https://github.com/EntropyLogix/Billet/releases,
 for example to install from a mirror.
@@ -23,6 +27,8 @@ fail() {
 releases=${BLT_RELEASES_URL:-https://github.com/EntropyLogix/Billet/releases}
 version=
 dir="$HOME/.local/bin"
+dir_given=no
+loop=yes
 while [ $# -gt 0 ]; do
     case $1 in
         --version)
@@ -33,7 +39,12 @@ while [ $# -gt 0 ]; do
         --dir)
             [ $# -ge 2 ] || fail "--dir needs a value"
             dir=$2
+            dir_given=yes
             shift 2
+            ;;
+        --no-loop)
+            loop=no
+            shift
             ;;
         -h | --help)
             usage
@@ -110,3 +121,24 @@ case ":$PATH:" in
     *":$dir:"*) ;;
     *) echo "add $dir to PATH to run blt" ;;
 esac
+
+[ "$loop" = yes ] || exit 0
+if [ ! -f "$work/blt-$version-$target/loop/install.sh" ]; then
+    echo "blt $version has no blt-loop; install blt-loop from a newer release or from a clone"
+    exit 0
+fi
+share="$HOME/.local/share/blt"
+mkdir -p "$share"
+rm -rf "$share/.loop.$$"
+cp -R "$work/blt-$version-$target/loop" "$share/.loop.$$"
+rm -rf "$share/loop"
+mv "$share/.loop.$$" "$share/loop"
+if ! PATH="$dir:$PATH" "$share/loop/install.sh" "--bin=$dir"; then
+    next='Next: ~/.local/share/blt/loop/install.sh'
+    if [ "$dir_given" = yes ]; then
+        quoted=$(printf '%s' "$dir" | sed "s/'/'\\\\''/g")
+        next="$next --bin='$quoted'"
+    fi
+    echo "$next"
+fi
+exit 0

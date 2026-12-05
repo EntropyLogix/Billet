@@ -25,25 +25,38 @@ lives at [EntropyLogix/Billet](https://github.com/EntropyLogix/Billet).
 
 Billet runs natively on macOS, Linux, and Windows.
 
-With Homebrew, on macOS or Linux:
+Billet is `blt` and [blt-loop](#blt-loop), its review loop for coding agents.
 
-```sh
-brew install entropylogix/tap/blt
-```
-
-With the shell installer, on macOS or Linux without Homebrew:
+With the shell installer, on macOS or Linux (also WSL): it installs `blt` and
+blt-loop. blt-loop needs `git` and `jq`. Add `--no-loop` after `sh -s --` to
+install only `blt`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh
 ```
 
-With PowerShell, on Windows:
+With Homebrew, on macOS or Linux: it installs `blt` and puts the blt-loop files
+in place. Then run the `Next:` command that `brew` prints (run it again after
+`brew upgrade blt`):
+
+```sh
+brew install entropylogix/tap/blt
+sh "$(brew --prefix)/share/blt/loop/install.sh"
+```
+
+With PowerShell, on Windows: it installs `blt.exe` and puts the blt-loop files
+in `$Dir\loop` (by default `%LOCALAPPDATA%\Programs\blt\loop`). Then run the
+`Next:` command that it prints, in Git Bash (add `-NoLoop` to skip blt-loop).
+Git Bash needs `jq`. If `loop/install.sh` stops with `refusing to replace …: it
+is not a blt-loop link`, remove `~/.local/bin/blt-loop` and run it again. WSL
+has no such limit: in WSL, use the shell installer.
 
 ```powershell
 irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
 ```
 
-With Cargo, from crates.io, on any platform:
+With Cargo, from crates.io, on any platform (`blt` only; for blt-loop, see
+[blt-loop](#blt-loop)):
 
 ```sh
 cargo install --locked blt
@@ -106,15 +119,21 @@ reference material.
 
 `brew upgrade blt` installs later releases. The shell installer downloads the
 latest release for the platform, checks it against the release's `SHA256SUMS`,
-and installs `blt` into `~/.local/bin`. Pass `--version X.Y.Z` or `--dir DIR`
-after `sh -s --` to choose another release or directory. It installs nothing
-when the checksum does not match.
+and installs `blt` into `~/.local/bin`. Then it copies the archive's `loop/` to
+`~/.local/share/blt/loop/` and runs its `install.sh`, which installs the
+blt-loop skill for all agents and the `blt-loop` command next to `blt`. If that
+fails (for example no `jq`), `blt` stays, and the last line is
+`Next: ~/.local/share/blt/loop/install.sh`. A release without `loop/` prints
+`blt X.Y.Z has no blt-loop`. Pass `--version X.Y.Z` or `--dir DIR` after
+`sh -s --` to choose another release or directory, and `--no-loop` to skip
+blt-loop. It installs nothing when the checksum does not match.
 
 On Windows, the installer accepts `-Version X.Y.Z` or `-Dir C:\Tools\blt` to
 select a release or install directory. It verifies `SHA256SUMS` before it
 writes `blt.exe` and adds the directory to the user `PATH` when needed. The
-`blt-<version>-<target>.zip` archive contains `blt.exe`, `LICENSE`, and
-`licenses/`.
+`blt-<version>-<target>.zip` archive contains `blt.exe`, `LICENSE`,
+`licenses/`, and `loop/`. The installer puts `loop` in `$Dir\loop` and prints
+the Git Bash command that installs blt-loop; `-NoLoop` skips both.
 
 From source, with Rust 1.89 or newer:
 
@@ -239,7 +258,7 @@ The prefix is set once with `blt init --prefix AN-` (default `B`) and lives in
 also take the bare number (`blt show 12`) and ignore case (`b12`).
 
 `.blt/config.json` may also hold a `loop` object with the project settings of
-[blt-loop](#optional-blt-loop), for example
+[blt-loop](#blt-loop), for example
 `{"prefix": "B", "loop": {"mode": "worktree"}}`. `blt` accepts that object and
 does not read it; blt-loop checks it (see
 [Worktrees](loop/README.md#worktrees)). Any other key makes the file invalid.
@@ -641,11 +660,13 @@ or with `BLT_DIR` it runs no other executables; in a linked worktree it runs
 Git to find the main checkout's registry. With `BLT_DIR` or in a linked
 worktree it appends the `Registry:` line naming the registry.
 
-### Optional: blt-loop
+### blt-loop
 
-[`loop/`](loop/) is an optional review skill for Claude Code, Codex, Devin,
-and Google Antigravity that runs a review loop on top of Billet; the `blt`
-binary does not depend on it. Install it with `loop/install.sh`. In Google
+[`loop/`](loop/) is the review skill of Billet for Claude Code, Codex, Devin,
+and Google Antigravity. It runs a review loop on top of Billet; the `blt`
+binary does not depend on it. `install.sh` installs it with `blt` (see
+[Install](#install)); each release archive has `loop/`. Or run
+`loop/install.sh` from a clone. In Google
 Antigravity (`agy`), start a role with `/blt-loop dev ID`. `blt-loop work ID`
 can run role sessions in `claude`, `codex` or `agy`; an `agy` role session
 runs with `--dangerously-skip-permissions`, so its writes are not limited to

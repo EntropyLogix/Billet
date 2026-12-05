@@ -19109,25 +19109,50 @@ fn release_scripts_trust_only_published_checksums() {
     fs::copy(env!("CARGO_BIN_EXE_blt"), staged.join("blt")).unwrap();
     fs::copy(root.join("LICENSE"), staged.join("LICENSE")).unwrap();
     let archive = download.join(format!("{name}.tar.gz"));
-    let tar = Command::new("tar")
-        .arg("-C")
-        .arg(d.join("stage"))
-        .arg("-czf")
-        .arg(&archive)
-        .arg(&name)
+    let pack = || {
+        let tar = Command::new("tar")
+            .arg("-C")
+            .arg(d.join("stage"))
+            .arg("-czf")
+            .arg(&archive)
+            .arg(&name)
+            .status()
+            .unwrap();
+        assert!(tar.success());
+    };
+    let copy = Command::new("cp")
+        .arg("-R")
+        .arg(root.join("loop"))
+        .arg(staged.join("loop"))
         .status()
         .unwrap();
-    assert!(tar.success());
+    assert!(copy.success());
+    pack();
     let good = format!("{}  {name}.tar.gz\n", sha256_of(&archive));
     let sums = download.join("SHA256SUMS");
+    let tools = d.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    for entry in std::env::split_paths(&std::env::var_os("PATH").unwrap()) {
+        let Ok(entries) = fs::read_dir(&entry) else {
+            continue;
+        };
+        for file in entries.flatten() {
+            let tool = file.file_name();
+            if tool != "blt" {
+                let _ = std::os::unix::fs::symlink(file.path(), tools.join(&tool));
+            }
+        }
+    }
     let install = |args: &[&str]| {
         Command::new(root.join("install.sh"))
             .args(args)
+            .env("PATH", &tools)
             .env(
                 "BLT_RELEASES_URL",
                 format!("file://{}", d.join("releases").display()),
             )
             .env("HOME", d.join("home"))
+            .env_remove("CLAUDE_CONFIG_DIR")
             .output()
             .unwrap()
     };
@@ -19135,7 +19160,51 @@ fn release_scripts_trust_only_published_checksums() {
     fs::write(&sums, &good).unwrap();
     let bin = d.join("bin");
     let bin_arg = bin.display().to_string();
+    let home = d.join("home");
+
     let o = install(&["--version", version, "--dir", &bin_arg]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+    let path_hint = format!("add {bin_arg} to PATH to run blt\n");
+    let hint_at = stdout.find(&path_hint).expect(&stdout);
+    let skill_at = stdout.find("installed blt-loop for ").expect(&stdout);
+    assert!(
+        stdout.find("installed fish completion").unwrap() < hint_at && hint_at < skill_at,
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with("or /agents:blt-loop ... (Devin)\n"),
+        "{stdout}"
+    );
+    let share = home.join(".local/share/blt/loop");
+    assert!(share.join("install.sh").is_file());
+    assert!(share.join("bin/loop").is_file());
+    for skill in [
+        ".claude/skills/blt-loop",
+        ".agents/skills/blt-loop",
+        ".gemini/antigravity-cli/skills/blt-loop",
+        ".gemini/config/skills/blt-loop",
+    ] {
+        assert!(home.join(skill).join("SKILL.md").is_file(), "{skill}");
+    }
+    assert_eq!(
+        fs::read_link(bin.join("blt-loop")).unwrap(),
+        home.join(".claude/skills/blt-loop/bin/loop")
+    );
+    fs::write(share.join("stale"), "old\n").unwrap();
+    let o = install(&["--version", version, "--dir", &bin_arg]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!share.join("stale").exists(), "the old copy was kept");
+    assert!(share.join("install.sh").is_file());
+    let left: Vec<String> = fs::read_dir(home.join(".local/share/blt"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(left, ["loop"], "temporary copies are left");
+    fs::remove_dir_all(&home).unwrap();
+    fs::remove_dir_all(&bin).unwrap();
+
+    let o = install(&["--version", version, "--dir", &bin_arg, "--no-loop"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(
         String::from_utf8_lossy(&o.stdout)
@@ -19149,7 +19218,6 @@ fn release_scripts_trust_only_published_checksums() {
         String::from_utf8_lossy(&installed.stdout),
         format!("blt {}\n", env!("CARGO_PKG_VERSION"))
     );
-    let home = d.join("home");
     let bash_file = home.join(".local/share/bash-completion/completions/blt");
     let fish_file = home.join(".config/fish/completions/blt.fish");
     let stdout = String::from_utf8_lossy(&o.stdout).to_string();
@@ -19187,7 +19255,113 @@ fn release_scripts_trust_only_published_checksums() {
         ]),
         "the installer writes only the two completion files under HOME"
     );
+    assert!(
+        !stdout.contains("blt-loop") && !stdout.contains("Next:"),
+        "{stdout}"
+    );
+    assert!(!bin.join("blt-loop").exists());
     fs::remove_dir_all(&home).unwrap();
+    fs::remove_dir_all(&bin).unwrap();
+
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("blt-loop"), "mine\n").unwrap();
+    let o = install(&["--version", version, "--dir", &bin_arg]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(stdout.contains("it is not a blt-loop link"), "{stdout}");
+    assert!(bin.join("blt").is_file());
+    assert_eq!(fs::read_to_string(bin.join("blt-loop")).unwrap(), "mine\n");
+    assert_eq!(
+        stdout.lines().last().unwrap(),
+        format!("Next: ~/.local/share/blt/loop/install.sh --bin='{bin_arg}'")
+    );
+    assert!(home.join(".local/share/blt/loop/install.sh").is_file());
+    fs::remove_dir_all(&home).unwrap();
+    fs::remove_dir_all(&bin).unwrap();
+
+    let default_bin = home.join(".local/bin");
+    fs::create_dir_all(&default_bin).unwrap();
+    fs::write(default_bin.join("blt-loop"), "mine\n").unwrap();
+    let o = install(&["--version", version]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+    assert_eq!(
+        stdout.lines().last().unwrap(),
+        "Next: ~/.local/share/blt/loop/install.sh",
+        "{stdout}"
+    );
+    fs::remove_dir_all(&home).unwrap();
+
+    let quoted = d.join("it's bin");
+    let quoted_arg = quoted.display().to_string();
+    fs::create_dir_all(&quoted).unwrap();
+    fs::write(quoted.join("blt-loop"), "mine\n").unwrap();
+    let o = install(&["--version", version, "--dir", &quoted_arg]);
+    let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+    assert_eq!(
+        stdout.lines().last().unwrap(),
+        format!(
+            "Next: ~/.local/share/blt/loop/install.sh --bin='{}'",
+            quoted_arg.replace('\'', "'\\''")
+        )
+    );
+    fs::remove_dir_all(&home).unwrap();
+    fs::remove_dir_all(&quoted).unwrap();
+
+    fs::remove_dir_all(staged.join("loop")).unwrap();
+    pack();
+    fs::write(&sums, format!("{}  {name}.tar.gz\n", sha256_of(&archive))).unwrap();
+    let o = install(&["--version", version, "--dir", &bin_arg]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+    assert_eq!(
+        stdout.lines().last().unwrap(),
+        format!(
+            "blt {version} has no blt-loop; install blt-loop from a newer release or from a clone"
+        )
+    );
+    assert!(bin.join("blt").is_file());
+    assert!(!home.join(".local/share/blt").exists());
+    fs::remove_dir_all(&home).unwrap();
+    fs::remove_dir_all(&bin).unwrap();
+    let o = install(&["--version", version, "--dir", &bin_arg, "--no-loop"]);
+    assert!(o.status.success());
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("has no blt-loop"));
+    fs::remove_dir_all(&home).unwrap();
+    fs::remove_dir_all(&bin).unwrap();
+    let copy = Command::new("cp")
+        .arg("-R")
+        .arg(root.join("loop"))
+        .arg(staged.join("loop"))
+        .status()
+        .unwrap();
+    assert!(copy.success());
+    pack();
+    assert!(
+        Command::new("tar")
+            .arg("-tzf")
+            .arg(&archive)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("/loop/install.sh"))
+            .unwrap()
+    );
+    let good = format!("{}  {name}.tar.gz\n", sha256_of(&archive));
+    fs::write(&sums, &good).unwrap();
 
     let tampered = format!("{}{}", "0".repeat(64), &good[64..]);
     for (sums_text, args, message) in [
@@ -19235,6 +19409,17 @@ fn release_scripts_trust_only_published_checksums() {
     assert!(formula.status.success());
     let text = String::from_utf8(formula.stdout).unwrap();
     assert!(text.starts_with("class Blt < Formula\n"), "{text}");
+    assert!(text.contains("    pkgshare.install \"loop\"\n"), "{text}");
+    assert!(
+        text.contains(
+            "      To install the blt-loop skill for your agents, run this; run it again after brew upgrade blt.\n      Next: #{HOMEBREW_PREFIX}/share/blt/loop/install.sh\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("assert_predicate pkgshare/\"loop/install.sh\", :executable?"),
+        "{text}"
+    );
     assert!(
         text.contains(&format!("  version \"{version}\"\n")),
         "{text}"

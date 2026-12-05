@@ -55,10 +55,19 @@ $linux_intel
 
   def install
     bin.install "blt"
+    pkgshare.install "loop"
+  end
+
+  def caveats
+    <<~EOS
+      To install the blt-loop skill for your agents, run this; run it again after brew upgrade blt.
+      Next: #{HOMEBREW_PREFIX}/share/blt/loop/install.sh
+    EOS
   end
 
   test do
     assert_match version.to_s, shell_output("#{bin}/blt --version")
+    assert_predicate pkgshare/"loop/install.sh", :executable?
   end
 end
 EOF

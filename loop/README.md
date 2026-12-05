@@ -1,6 +1,6 @@
 # blt-loop
 
-An optional review loop for coding agents on top of Billet. On an issue
+The review loop of Billet for coding agents. On an issue
 that the person wants, a designer designs what the user sees and an
 architect writes the contract, a developer implements it, one or more auditors
 check it independently, and a lead auditor merges their reports into the
@@ -378,9 +378,20 @@ steps for an accepted issue (see [Role details](#role-details)).
 
 ## Install
 
-Requirements: `blt`, `git`, `jq`, and a POSIX shell. The installer checks
-them and says how to get a missing one; it installs nothing else. The skill
-uses POSIX shell scripts; on Windows run it from Git Bash or WSL.
+`install.sh` of Billet installs blt-loop with `blt` (add `--no-loop` to skip
+it). With Homebrew, run the `Next:` command that `brew` prints, after
+`brew install` and after each `brew upgrade blt`. On Windows, `install.ps1`
+puts `loop` in `$Dir\loop` and prints a `Next: sh '…/loop/install.sh'` command:
+run it in Git Bash. Git Bash needs `jq`. If `loop/install.sh` stops with
+`refusing to replace …: it is not a blt-loop link`, remove
+`~/.local/bin/blt-loop` and run it again. WSL has no such limit: in WSL, use
+`install.sh`.
+
+`loop/install.sh` from a clone (or from the copy in
+`~/.local/share/blt/loop/`) is one more way. Requirements: `blt`, `git`, `jq`,
+and a POSIX shell. The installer checks them and says how to get a missing one;
+it installs nothing else. The skill uses POSIX shell scripts; on Windows run it
+from Git Bash or WSL.
 
 ```sh
 loop/install.sh              # Claude Code, Codex, Devin, and Antigravity (agy)

@@ -177,9 +177,8 @@
       </div>
       <div class="loop-install">
         <p class="eyebrow">Install blt-loop</p>
-        <p>Requirements: blt, git, jq, and a POSIX shell. On Windows, use Git Bash or WSL.</p>
-        <div class="code-block"><code>git clone https://github.com/EntropyLogix/Billet
-Billet/loop/install.sh</code></div>
+        <p>blt-loop is part of Billet. The shell installer installs it with blt; it needs git and jq. Add --no-loop to skip it. With Homebrew or PowerShell, run the Next: command that the installer prints (on Windows, in Git Bash; WSL uses the shell installer).</p>
+        <div class="code-block"><code>curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh</code></div>
       </div>
     </section>
     <section class="install-section" id="install">
@@ -187,19 +186,19 @@ Billet/loop/install.sh</code></div>
         <p class="eyebrow">Start in a minute</p>
         <h2>Install, initialize, and work.</h2>
       </div>
-      <div class="code-block"><code><span class="muted"># Homebrew</span>
-brew install entropylogix/tap/blt
-
-<span class="muted"># Shell installer</span>
+      <div class="code-block"><code><span class="muted"># Shell installer: blt and blt-loop (--no-loop: only blt)</span>
 curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh
 
-<span class="muted"># PowerShell</span>
+<span class="muted"># Homebrew: then run the Next: command that brew prints</span>
+brew install entropylogix/tap/blt
+
+<span class="muted"># PowerShell: then run the Next: command in Git Bash</span>
 irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
 
-<span class="muted"># Cargo</span>
+<span class="muted"># Cargo: blt only</span>
 cargo install --locked blt
 
-<span class="muted"># Optional: blt-loop, the review loop</span>
+<span class="muted"># Or from a clone: blt-loop only</span>
 git clone https://github.com/EntropyLogix/Billet
 Billet/loop/install.sh</code></div>
     </section>

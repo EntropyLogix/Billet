@@ -89,7 +89,7 @@ jobs:
           name=blt-${{ steps.version.outputs.version }}-${{ matrix.target }}
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/blt" LICENSE "dist/$name/"
-          cp -R licenses "dist/$name/"
+          cp -R licenses loop "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - name: Package Windows archive
         if: runner.os == 'Windows'
@@ -100,6 +100,9 @@ jobs:
           Copy-Item "target/${{ matrix.target }}/release/blt.exe" "dist/$name/blt.exe"
           Copy-Item LICENSE "dist/$name/LICENSE"
           Copy-Item licenses "dist/$name/licenses" -Recurse
+          Copy-Item loop "dist/$name/loop" -Recurse
+          $crlf = Get-ChildItem "dist/$name/loop" -Recurse -File | Where-Object { [IO.File]::ReadAllBytes($_.FullName) -contains 13 }
+          if ($crlf) { $crlf | ForEach-Object { Write-Error "CR in $($_.FullName)" }; exit 1 }
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
       - uses: actions/upload-artifact@v7
         with:

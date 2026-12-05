@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$Version,
-    [string]$Dir = (Join-Path $env:LOCALAPPDATA 'Programs\blt')
+    [string]$Dir = (Join-Path $env:LOCALAPPDATA 'Programs\blt'),
+    [switch]$NoLoop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,6 +73,22 @@ try {
     }
     $env:Path = "$Dir;$env:Path"
     Write-Output "installed blt $Version to $destination"
+
+    if (-not $NoLoop) {
+        $loopSource = Join-Path $binary.DirectoryName 'loop'
+        if (-not (Test-Path -LiteralPath (Join-Path $loopSource 'install.sh'))) {
+            Write-Output "blt $Version has no blt-loop; install blt-loop from a newer release or from a clone"
+        } else {
+            $loopDir = Join-Path $Dir 'loop'
+            $staged = Join-Path $Dir ('.loop-' + [guid]::NewGuid().ToString('N'))
+            Copy-Item -LiteralPath $loopSource -Destination $staged -Recurse
+            if (Test-Path -LiteralPath $loopDir) { Remove-Item -LiteralPath $loopDir -Recurse -Force }
+            Move-Item -LiteralPath $staged -Destination $loopDir
+            $script = (Join-Path $loopDir 'install.sh').Replace('\', '/').Replace("'", "'\''")
+            Write-Output 'blt-loop needs Git Bash or WSL. To install it, run this in Git Bash:'
+            Write-Output "Next: sh '$script'"
+        }
+    }
 } finally {
     if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 }

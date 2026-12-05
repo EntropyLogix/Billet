@@ -15,6 +15,9 @@ makes decisions.
 
 ## Steps
 
+Before the first session, tell the person the `Profile:` line of the header:
+the profile and why blt-loop chose it.
+
 1. **Preparation.**
    - Proposed: ask a person to approve {{ID}} (`blt approve {{ID}}`) and
      wait.

@@ -40,7 +40,7 @@ issue in progress keeps the worktree its handoff records.
 - `invoke` is what an agent does when the person asks for a role in
   words: `off` (also with no key): it only gives the command; `here`: it
   takes the role in its own session; `session`: it starts the role in a
-  new session, with the default profile. The person's words ("here", "in
+  new session, with the default profile of its agent. The person's words ("here", "in
   a new session") come before the value.
 - `supervisor` is optional. With no `supervisor`, every role runs in the
   agent of the person's session, with its default model and effort.
@@ -55,8 +55,11 @@ issue in progress keeps the worktree its handoff records.
 - `rounds` is optional, a whole number from 1 to 9999: the limit of contract
   audits and of review rounds of `work`, each on its own. With no key, it
   is 3. `--rounds N` comes before it.
-- `default` names the profile of `work`; `--profile NAME` chooses another
-  for one run.
+- `default` is a profile name, or an object that maps an agent to a profile:
+  `{"claude": "main", "codex": "other", "*": "main"}`. Keys are `claude`,
+  `codex`, `agy` and `*`. `work` takes the profile of the agent of its own
+  session, else the `*` profile; with neither, it refuses. `--profile NAME`
+  chooses another for one run.
 - The supervisor is not in the file; the person chooses its model in their
   own session.
 
@@ -71,7 +74,9 @@ issue in progress keeps the worktree its handoff records.
 4. Profile: make one only when the person wants one; a file with only
    `"invoke"` is valid. Ask its name, and the agent, model and effort of
    each role, how many extra auditors with which agents, and `rounds`
-   (no key means 3). Do not make up model names: you may propose one, and the person says yes to each.
+   (no key means 3). Do not make up model names: you may propose one, and
+   the person says yes to each. With two or more profiles, ask which
+   profile each agent takes (`default` as an object, `*` for the rest).
 5. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.

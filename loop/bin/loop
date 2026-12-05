@@ -44,6 +44,8 @@ Usage:
   blt-loop close ID...            closer: commit uncommitted issue archives
   blt-loop work ID [--profile NAME] [--rounds N]
                                   supervisor: run the whole loop for one issue;
+                                  --profile NAME: that profile; else the
+                                  default of your agent (loop file);
                                   N limits contract audits and review rounds,
                                   each on its own (default: "rounds" of the
                                   profile, else 3)
@@ -2876,10 +2878,20 @@ else [keys_unsorted[] | select(IN("invoke", "supervisor") | not) | "unknown key 
                 elif ($s.profiles | length) == 0 then ["supervisor.profiles: no profile"]
                 else [$s.profiles | to_entries[] | .key as $n | .value | profile("supervisor.profiles.\($n)")[]] end)
              + (if ($s | has("default") | not) then ["supervisor: no \"default\" key"]
-                elif ($s.default | type) != "string" then ["supervisor.default: not a text"]
-                elif ($s.profiles | type) == "object" and ($s.profiles | has($s.default) | not)
-                then ["supervisor.default: no profile named \($s.default | tojson)"]
-                else [] end)
+                elif ($s.default | type) == "string" then
+                    (if ($s.profiles | type) == "object" and ($s.profiles | has($s.default) | not)
+                     then ["supervisor.default: no profile named \($s.default | tojson)"]
+                     else [] end)
+                elif ($s.default | type) == "object" then
+                    (if ($s.default | length) == 0 then ["supervisor.default: no entry"]
+                     else [$s.default | to_entries[] | .key as $a | .value as $n
+                         | if ($a | IN("claude", "codex", "agy", "*") | not)
+                           then "supervisor.default: unknown agent \($a | tojson); use \"claude\", \"codex\", \"agy\" or \"*\""
+                           elif ($n | type) != "string" or $n == "" then "supervisor.default.\($a): not a text"
+                           elif ($s.profiles | type) == "object" and ($s.profiles | has($n) | not)
+                           then "supervisor.default.\($a): no profile named \($n | tojson)"
+                           else empty end] end)
+                else ["supervisor.default: not a text or a JSON object"] end)
              + (if $chosen != "" and ($s.profiles | type) == "object" and ($s.profiles | has($chosen) | not)
                 then ["--profile: no profile named \($chosen | tojson)"]
                 else [] end)
@@ -2887,9 +2899,16 @@ else [keys_unsorted[] | select(IN("invoke", "supervisor") | not) | "unknown key 
        end)
 end | .[]'
 
+DEFAULT_FILTER='
+.supervisor.default as $d
+| if ($d | type) == "string" then "\($d)\tdefault"
+  elif $agent != "" and ($d | has($agent)) then "\($d[$agent])\tdefault for \($agent)"
+  elif $d | has("*") then "\($d["*"])\tdefault for *"
+  else empty end'
+
 ROLES_FILTER='
 .supervisor as $s
-| (if $chosen == "" then $s.default else $chosen end) as $name
+| $chosen as $name
 | $s.profiles[$name] as $p
 | def row($r): "\($r)\t\(.agent)\t\(.model)\t\(.effort)";
 "profile\t\($name)",
@@ -2903,8 +2922,11 @@ ROLES_FILTER='
 PROFILES_FILTER='
 .supervisor as $s
 | $s.profiles | to_entries[] | .key as $name | .value as $p
+| (if ($s.default | type) == "string" then (if $name == $s.default then " (default)" else "" end)
+   else ([$s.default | to_entries[] | select(.value == $name) | .key]
+         | if length == 0 then "" else " (default for \(join(", ")))" end) end) as $mark
 | def row($r): "\($r)\t\(.agent)\t\(.model)\t\(.effort)";
-"profile\tProfile \($name)\(if $name == $s.default then " (default)" else "" end), rounds: \($p.rounds // 3 | floor)",
+"profile\tProfile \($name)\($mark), rounds: \($p.rounds // 3 | floor)",
 ($p.designer | row("designer")),
 ($p.architect | row("architect")),
 ($p.dev | row("dev")),
@@ -2972,6 +2994,7 @@ role_invoke() {
 choose_roles() {
     TABLE=
     CHOSEN=
+    WHY=
     PROFILE_ROUNDS=
     if [ "$LOOP_FILE_STATE" = missing ] || { [ -z "$LOOP_PROBLEMS" ] && [ "$LOOP_SUPERVISOR" = no ]; }; then
         if [ -n "$1" ]; then
@@ -2997,7 +3020,33 @@ choose_roles() {
         return
     fi
     if [ -z "$LOOP_PROBLEMS" ]; then
-        table=$(jq -r --arg chosen "$1" "$ROLES_FILTER" "$LOOP_FILE")
+        tab=$(printf '\t')
+        if [ -n "$1" ]; then
+            name=$1
+            WHY=--profile
+        else
+            agent=$(own_agent)
+            resolved=$(jq -r --arg agent "$agent" "$DEFAULT_FILTER" "$LOOP_FILE")
+            if [ -z "$resolved" ]; then
+                who="the agent $agent"
+                next="to map the agent to a profile"
+                if [ -z "$agent" ]; then
+                    who="an agent that blt-loop cannot tell"
+                    next="to add a \"*\" entry"
+                elif [ "${3:-}" = one ]; then
+                    next="$next or to add a \"*\" entry"
+                fi
+                if [ "${3:-}" = one ]; then
+                    next="Next: the person runs $LOOP config $next"
+                else
+                    next="Next: the person runs $LOOP config $next, or runs $LOOP work $ID --profile NAME"
+                fi
+                refuse "the loop file $LOOP_FILE has no default profile for $who: \"supervisor.default\" has no entry for it and no \"*\" entry." "$next"
+            fi
+            name=${resolved%%"$tab"*}
+            WHY=${resolved#*"$tab"}
+        fi
+        table=$(jq -r --arg chosen "$name" "$ROLES_FILTER" "$LOOP_FILE")
         tab=$(printf '\t')
         CHOSEN=$(printf '%s\n' "$table" | sed -n "1s/^profile$tab//p")
         PROFILE_ROUNDS=$(jq -r --arg name "$CHOSEN" '.supervisor.profiles[$name].rounds | if . == null then "" else floor end' "$LOOP_FILE")
@@ -3022,6 +3071,7 @@ new_run() {
         printf 'state=running\n'
         printf 'kind=%s\n' "$1"
         printf 'profile=%s\n' "$CHOSEN"
+        printf 'why=%s\n' "$WHY"
         printf 'file=%s\n' "$LOOP_FILE"
         printf 'limit=%s\n' "$2"
         printf 'base=%s\n' "$ROUNDS"
@@ -3557,7 +3607,7 @@ session_one() {
                 "Next: the person runs $LOOP config"
             ;;
     esac
-    choose_roles "" "Next: install what is missing, then ask for the role again"
+    choose_roles "" "Next: install what is missing, then ask for the role again" one
     state_dir
     [ "$(run_state)" != running ] ||
         refuse "$ID has a running run; session one starts no second run." "$(wait_or_stop)"
@@ -3891,7 +3941,13 @@ role_work() {
     fi
     chosen=$(value "$RUN_FILE" profile)
     if [ -n "$chosen" ]; then
-        printf 'Profile: %s (%s)\n' "$chosen" "$(value "$RUN_FILE" file)"
+        why=$(value "$RUN_FILE" why)
+        [ -n "$why" ] || why=$(value "$RUN_FILE" file)
+        if [ -n "$why" ]; then
+            printf 'Profile: %s (%s)\n' "$chosen" "$why"
+        else
+            printf 'Profile: %s\n' "$chosen"
+        fi
         print_roles
     else
         printf 'Profile: none: every role runs in %s with its default model and effort; to choose the agent and model for each role, run %s config\n' \

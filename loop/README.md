@@ -102,6 +102,8 @@ hand stays as it is.
   review rounds, it stops and asks the person. A new `work` after a stop
   starts a new count of review rounds. The `work` header shows both
   counts, for example `contract audits: 1 of 3, review rounds: 0 of 3`.
+- Before the first session, it tells the person the profile and why it was
+  chosen.
 - It never changes code, reports, decisions or the description.
 
 The agent, model and effort of each role come from the person's loop file:
@@ -147,8 +149,15 @@ optional; `{}` is a valid file.
   profile, a whole number from 1 to 9999; without it, 3. `--rounds N`
   comes before it. `config --show` shows it after the profile name, for
   example `Profile mixed (default), rounds: 3`.
-- `default` names the profile of `work`; `--profile NAME` chooses another
-  one for one run.
+- `default` is a profile name, or an object that maps an agent to a profile,
+  for example `"default": {"claude": "claude", "codex": "codex", "agy": "agy"}`.
+  Keys are `claude`, `codex`, `agy` and `*`. Without `--profile`, `work`
+  takes the profile of the agent of its own session. With no
+  entry for that agent, or when blt-loop cannot tell the agent, it takes the
+  `*` profile; with none, it refuses and names the agent. `--profile NAME`
+  chooses another profile for one run. The `Profile:` line of `work` says
+  why: `Profile: codex (default for codex)`, `Profile: other (--profile)`.
+  `config --show` shows the map: `Profile codex (default for codex), rounds: 3`.
 - The supervisor is not in the file: the person chooses its model in their
   own session.
 - `work` checks the whole file first and lists every problem at once. For
@@ -244,7 +253,7 @@ Agents use these internal forms; people do not need them:
   runs, or after `contract audit: go to dev`).
 - `blt-loop session one ID ROLE [--extra [N]]`: make a run of one role
   and start its session, with the agent, model and effort of the default
-  profile. It needs `"invoke"` set to `here` or `session`. It takes the
+  profile of its agent. It needs `"invoke"` set to `here` or `session`. It takes the
   roles and checks of `session start`; without N it takes the lowest
   extra auditor number whose `audit-N.md` is missing or whose last
   session failed. It makes a new run as `work` does, but only after every
@@ -293,7 +302,7 @@ session.
 
 A new session is better for audits: the auditor sees only the contract
 and the code, not the talk that made them, so its eyes are independent,
-and it runs with the agent, model and effort of the default profile.
+and it runs with the agent, model and effort of the default profile of its agent.
 
 ## Worktrees
 

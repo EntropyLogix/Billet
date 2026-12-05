@@ -10874,6 +10874,7 @@ fn loop_work_without_a_loop_file() {
             .to_owned(),
         "Run the chosen roles that are not done, designer first, then go to step 2.".to_owned(),
         "If `Next:` names the designer or the architect, run that role first.".to_owned(),
+        "Before the first session, tell the person the `Profile:` line of the header: the profile and why blt-loop chose it.".to_owned(),
     ] {
         assert!(prose.contains(&rule), "supervisor lacks {rule:?}: {out}");
     }
@@ -10944,10 +10945,9 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     )));
     let out = s.ok(&["work", &id, "--profile", "lone"], &[]);
     assert!(
-        out.contains(&format!(
-            "\nProfile: lone ({})\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\nExtra auditors: 0\n",
-            s.loop_file().display()
-        )),
+        out.contains(
+            "\nProfile: lone (--profile)\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\nExtra auditors: 0\n"
+        ),
         "a profile with \"extra\": [] and an uninstalled agent only in a profile that is not chosen: {out}"
     );
     s.ok(&["session", "stop", &id], &[]);
@@ -10968,6 +10968,160 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
         out.contains("\nProfile: mixed (")
             && out.contains("\n  lead       claude, opus, max\n  audit-2    codex, gpt-x, high\n  audit-3    claude, opus, xhigh\n  closer     claude, haiku, low\nExtra auditors: 2\n"),
         "the default profile, with extra auditors from two agents: {out}"
+    );
+}
+
+#[cfg(unix)]
+fn agent_map_file(default: &str) -> String {
+    format!(
+        r#"{{"supervisor": {{"default": {default}, "profiles": {{"c": {}, "x": {}}}}}}}"#,
+        profile_json("", "claude"),
+        profile_json("", "codex")
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_takes_the_default_profile_of_the_agent() {
+    let s = Supervised::new("sagent-map", &["claude", "codex"]);
+    let codex = [("CODEX_THREAD_ID", "t1")];
+    let header = |args: &[&str], env: &[(&str, &str)]| {
+        let out = s.ok(args, env);
+        out.lines()
+            .find(|line| line.starts_with("Profile: "))
+            .unwrap()
+            .to_owned()
+    };
+    let work = |title: &str| add(&s.main, title);
+
+    s.write_loop_file(&agent_map_file(
+        r#"{"claude": "c", "codex": "x", "agy": "c"}"#,
+    ));
+    let id = work("Codex");
+    assert_eq!(
+        header(&["work", &id], &codex),
+        "Profile: x (default for codex)"
+    );
+    let again = s.ok(&["work", &id], &CLAUDE_SESSION);
+    assert!(
+        again.contains("\nProfile: x (default for codex)\n"),
+        "an attached run keeps its profile and its reason: {again}"
+    );
+    let file = s.loop_file();
+    let run = s
+        .root
+        .join("state/blt-loop")
+        .read_dir()
+        .unwrap()
+        .map(|e| e.unwrap().path().join(key_of(&s.main, &id)).join("run"))
+        .find(|p| p.exists())
+        .unwrap();
+    let without = |key: &str| {
+        let text: String = fs::read_to_string(&run)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with(key))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        fs::write(&run, text).unwrap();
+    };
+    without("why=");
+    assert_eq!(
+        header(&["work", &id], &codex),
+        format!("Profile: x ({})", file.display())
+    );
+    without("file=");
+    assert_eq!(header(&["work", &id], &codex), "Profile: x");
+    let id = work("Claude");
+    assert_eq!(
+        header(&["work", &id], &CLAUDE_SESSION),
+        "Profile: c (default for claude)"
+    );
+    let id = work("Chosen");
+    assert_eq!(
+        header(&["work", &id, "--profile", "c"], &codex),
+        "Profile: c (--profile)"
+    );
+
+    s.write_loop_file(&agent_map_file(r#"{"claude": "c", "*": "x"}"#));
+    let id = work("Star");
+    assert_eq!(header(&["work", &id], &codex), "Profile: x (default for *)");
+    let id = work("Unknown agent");
+    assert_eq!(header(&["work", &id], &[]), "Profile: x (default for *)");
+    let id = work("Own entry");
+    assert_eq!(
+        header(&["work", &id], &CLAUDE_SESSION),
+        "Profile: c (default for claude)"
+    );
+
+    s.write_loop_file(&agent_map_file(r#"{"claude": "c"}"#));
+    let id = work("No entry");
+    let err = s.refused(&["work", &id], &codex, "has no default profile for");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the loop file {} has no default profile for the agent codex: \"supervisor.default\" has no entry for it and no \"*\" entry.\nNext: the person runs blt-loop config to map the agent to a profile, or runs blt-loop work {id} --profile NAME\n",
+            file.display()
+        )
+    );
+    let err = s.refused(&["work", &id], &[], "has no default profile for");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the loop file {} has no default profile for an agent that blt-loop cannot tell: \"supervisor.default\" has no entry for it and no \"*\" entry.\nNext: the person runs blt-loop config to add a \"*\" entry, or runs blt-loop work {id} --profile NAME\n",
+            file.display()
+        )
+    );
+    s.write_loop_file(&format!(
+        r#"{{"invoke": "here", {}"#,
+        &agent_map_file(r#"{"claude": "c"}"#)[1..]
+    ));
+    let err = s.refused(&["session", "one", &id, "dev"], &codex, "Next: ");
+    assert!(
+        err.ends_with("\nNext: the person runs blt-loop config to map the agent to a profile or to add a \"*\" entry\n"),
+        "{err}"
+    );
+    let err = s.refused(&["session", "one", &id, "dev"], &[], "Next: ");
+    assert!(
+        err.ends_with("\nNext: the person runs blt-loop config to add a \"*\" entry\n"),
+        "{err}"
+    );
+    s.write_loop_file(&agent_map_file(r#"{"claude": "c"}"#));
+    assert_eq!(
+        header(&["work", &id, "--profile", "x"], &codex),
+        "Profile: x (--profile)"
+    );
+
+    s.write_loop_file(&agent_map_file(r#""c""#));
+    let id = work("String");
+    assert_eq!(header(&["work", &id], &codex), "Profile: c (default)");
+
+    s.write_loop_file(&agent_map_file(
+        r#"{"claude": "c", "gemini": "c", "codex": "gone", "agy": 3}"#,
+    ));
+    let id = work("Invalid");
+    s.refused(
+        &["work", &id],
+        &[],
+        "- supervisor.default: unknown agent \"gemini\"; use \"claude\", \"codex\", \"agy\" or \"*\"\n- supervisor.default.codex: no profile named \"gone\"\n- supervisor.default.agy: not a text\n",
+    );
+    s.write_loop_file(&agent_map_file("{}"));
+    s.refused(&["work", &id], &[], "\n- supervisor.default: no entry\n");
+    s.write_loop_file(&agent_map_file("3"));
+    s.refused(
+        &["work", &id],
+        &[],
+        "\n- supervisor.default: not a text or a JSON object\n",
+    );
+
+    s.write_loop_file(&agent_map_file(
+        r#"{"claude": "c", "codex": "x", "*": "c"}"#,
+    ));
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("\nProfile c (default for claude, *), rounds: 3\n")
+            && shown.contains("\nProfile x (default for codex), rounds: 3\n"),
+        "{shown}"
     );
 }
 

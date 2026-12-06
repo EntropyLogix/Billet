@@ -15,10 +15,11 @@ pub enum TextKind {
     Free,
     Prefix,
     Number,
+    Version,
 }
 
 impl TextKind {
-    pub const ALL: [TextKind; 11] = [
+    pub const ALL: [TextKind; 12] = [
         TextKind::Id,
         TextKind::Label,
         TextKind::Release,
@@ -30,6 +31,7 @@ impl TextKind {
         TextKind::Free,
         TextKind::Prefix,
         TextKind::Number,
+        TextKind::Version,
     ];
 
     pub fn check(self, field: &str, required: bool, value: &str) -> Result<(), String> {
@@ -49,6 +51,9 @@ impl TextKind {
                     || value.parse::<u64>().is_err() =>
             {
                 Err(format!("invalid issue number {value:?}"))
+            }
+            TextKind::Version if value.is_empty() || value.chars().any(line_break) => {
+                Err("--if-version needs the version from blt show".to_string())
             }
             TextKind::Label if !issue::valid_label(value) => {
                 Err(format!("{field} must be a non-empty single line"))
@@ -205,7 +210,8 @@ mod tests {
             | TextKind::Topic
             | TextKind::Date
             | TextKind::Prefix
-            | TextKind::Number => unreachable!(),
+            | TextKind::Number
+            | TextKind::Version => unreachable!(),
         };
         tags & refused == 0
     }

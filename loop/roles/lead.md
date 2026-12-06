@@ -15,8 +15,13 @@
    If `Code:` says the handoff is missing, add "next round starts with
    `{{LOOP}} dev {{ID}}`".
 5. If the person approves new contract text in this session, show the exact
-   replacement text for every changed point. Run `{{BLT}} update {{ID}} --body -`
-   only after the person says yes. Change only those points; run
+   replacement text for every changed point. Run
+   `{{BLT}} update {{ID}} --body - --if-version V` only after the person says
+   yes. Before the update, run `{{BLT}} show {{ID}}` again, after your
+   own claim and notes. V is its `Version:` line. Make your change on the
+   description in that output, and keep changes by others. If the update is
+   refused, read the issue again and make your change on the new text.
+   Change only those points; run
    `{{BLT}} note {{ID}} --by lead "contract changed with the person's approval: <one line>"`.
    Without yes, do not update; keep the decision in `{{DECISION}}`.
 6. If changes are needed:

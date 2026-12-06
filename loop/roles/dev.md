@@ -14,9 +14,13 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. In rework, also read
 - If `Designer:` or `Architect:` names a supervisor decision, that question
   is answered. Do not ask the person about it, in any round.
 - If the person decides a contract change in this session, show the exact
-  replacement text for every changed point. Run `{{BLT}} update {{ID}} --body -`
-  only after the person says yes. Change only those points; keep the other
-  points and the history. Then run
+  replacement text for every changed point. Run
+  `{{BLT}} update {{ID}} --body - --if-version V` only after the person says
+  yes. Before the update, run `{{BLT}} show {{ID}}` again, after your
+  own claim and notes. V is its `Version:` line. Make your change on the
+  description in that output, and keep changes by others. If the update is
+  refused, read the issue again and make your change on the new text. Change
+  only those points; keep the other points and the history. Then run
   `{{BLT}} note {{ID}} --by dev "contract changed with the person's approval: <one line>"`.
   Without yes, do not update; record the decision in the handoff.
 - If the person chooses the architect or designer first, run

@@ -23,11 +23,15 @@ of the contract that the developer builds and the auditors check.
    needed, put it in the same directory as a local file; never publish it.
    Keep one current document and rewrite it when a decision changes.
 4. **Add to the contract.** Rewrite the issue description with
-   `{{BLT}} update {{ID}} --body -` so it has acceptance criteria for the
-   visible behaviour that a developer can prove and an auditor can check.
-   Point to the design document for details. Keep every decision in one
-   place: if an architecture document exists, do not repeat or change its
-   decisions.
+   `{{BLT}} update {{ID}} --body - --if-version V` so it has acceptance
+   criteria for the visible behaviour that a developer can prove and an
+   auditor can check. Point to the design document for details. Keep every
+   decision in one place: if an architecture document exists, do not repeat
+   or change its decisions. Before the update, run `{{BLT}} show {{ID}}`
+   again, after your own claim and notes. V is its `Version:` line. Make
+   your change on the description in that output, and keep changes by
+   others. If the update is refused, read the issue again and make your
+   change on the new text.
 5. **Finish.** Run
    `{{BLT}} note {{ID}} --by designer "design ready: <one line>"`, then
    `{{BLT}} unclaim {{ID}}`.

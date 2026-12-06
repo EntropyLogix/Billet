@@ -55,6 +55,13 @@ pub fn now_stamp() -> String {
     format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02} UTC")
 }
 
+pub fn history_stamp(iso: &str) -> Option<String> {
+    if iso.len() != 20 || !valid_timestamp(iso) {
+        return None;
+    }
+    Some(format!("{} {} UTC", &iso[..10], &iso[11..19]))
+}
+
 pub fn today() -> String {
     let (y, m, d, ..) = utc_now();
     format!("{y:04}-{m:02}-{d:02}")

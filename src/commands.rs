@@ -329,6 +329,15 @@ const ARGS_UPDATE: &[ArgSpec] = &[
         alias: None,
         mcp: true,
     },
+    ArgSpec {
+        name: "if_version",
+        kind: ArgType::Text(TextKind::Version),
+        required: false,
+        positional: false,
+        cli: Some("--if-version"),
+        alias: None,
+        mcp: true,
+    },
 ];
 const ARGS_REVIEW: &[ArgSpec] = &[
     ArgSpec {
@@ -1040,7 +1049,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "update",
         group: HelpGroup::CreateAndEdit,
-        syntax: "update ID [--title TITLE] [-p PRIORITY] [--body BODY|-] [--release RELEASE] [--number NUMBER]",
+        syntax: "update ID [--title TITLE] [-p PRIORITY] [--body BODY|-] [--release RELEASE] [--number NUMBER] [--if-version VERSION]",
         description: "change issue fields",
         args: ARGS_UPDATE,
         handler: handle_update,
@@ -1340,6 +1349,7 @@ fn option_description(command: &str, option: &str) -> String {
         ("update", "title") => "replace the title".to_string(),
         ("update", "release") => "move a closed issue to RELEASE".to_string(),
         ("update", "number") => "give the issue an unused NUMBER".to_string(),
+        ("update", "if_version") => "write only if the issue is still at VERSION".to_string(),
         ("defer", "until") => "hide the issue until DATE (YYYY-MM-DD)".to_string(),
         ("defer", "clear") => "clear the deferral".to_string(),
         ("init", "no_hooks") => "do not install project hooks".to_string(),
@@ -1358,6 +1368,7 @@ fn command_examples(name: &str) -> &'static [&'static str] {
         "update" => &[
             "blt update B12 -p 1",
             "blt update B12 --title \"New title\"",
+            "blt update B12 --body - --if-version 3f9c2a7d41b8e605",
         ],
         "note" => &[
             "blt note B12 \"Investigate logs\"",
@@ -2253,7 +2264,7 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                 stdout: format!(
                     "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\
                  \"depends_on\":{},\"assignee\":{},\"defer_until\":{},\"created_at\":{},\
-                 \"updated_at\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
+                 \"updated_at\":{},\"version\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
                  \"closing_summary\":{},\"blocks\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]{registry}}}\n",
                     issue::esc(&names.name(&i.id)),
                     issue::esc(&i.id),
@@ -2265,6 +2276,7 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                     jopt(&i.defer_until),
                     jopt(&i.created_at),
                     jopt(&i.updated_at),
+                    issue::esc(&store::version_of(&l.text)),
                     jopt(&i.closed_at),
                     jopt(&i.release),
                     issue::esc(&i.body),
@@ -2285,6 +2297,9 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         } else {
             let mut output = named_text(&names, i, &l.text);
             output.push_str("\n\n");
+            output.push_str("Version: ");
+            output.push_str(&store::version_of(&l.text));
+            output.push('\n');
             if !waiting.is_empty() {
                 output.push_str("Blocks: ");
                 output.push_str(
@@ -2739,6 +2754,22 @@ fn cmd_update(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         return Err(fail(format!(
             "issue {} is not closed",
             names.name(&l.issue.id)
+        )));
+    }
+    if let Some(wanted) = opt(&p, "if_version")
+        && store::version_of(&l.text) != wanted
+    {
+        let handle = names.name(&l.issue.id);
+        let changed = l
+            .issue
+            .updated_at
+            .as_deref()
+            .and_then(clock::history_stamp)
+            .map_or_else(String::new, |stamp| format!("; it changed at {stamp}"));
+        return Err(fail(format!(
+            "{handle} is not at version {wanted}{changed}. Nothing was written.\n\
+             Read it again, make your change on the new text, then update with the new version.\n\
+             Next: blt show {handle}"
         )));
     }
     let mut i = l.issue.clone();

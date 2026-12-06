@@ -2934,7 +2934,8 @@ fn start_covers_workflow_rules_in_order() {
         "blt add TITLE --body TEXT`",
         "blt add TITLE --body TEXT --proposed",
         "blt note ID TEXT",
-        "blt update ID --body -",
+        "blt update ID --body - --if-version V",
+        "Before the update, run `blt show ID` again, after your own claim and notes. V is its `Version:` line. Make your change on the description in that output, and keep changes by others. If the update is refused, read the issue again and make your change on the new text.",
         "- Keep large work in one issue",
         "blt recall [TOPIC]",
         "blt remember TOPIC TEXT",
@@ -2981,7 +2982,7 @@ fn start_covers_workflow_rules_in_order() {
         ),
         (
             "- The issue description",
-            "- The issue description is the contract. When decisions change, rewrite it with `blt update ID --body -`; do not add to its end. Put long reports in the `Documents:` directory from `blt show ID`, not in other directories.",
+            "- The issue description is the contract. When decisions change, rewrite it with `blt update ID --body - --if-version V`; do not add to its end. Before the update, run `blt show ID` again, after your own claim and notes. V is its `Version:` line. Make your change on the description in that output, and keep changes by others. If the update is refused, read the issue again and make your change on the new text. Put long reports in the `Documents:` directory from `blt show ID`, not in other directories.",
         ),
         (
             "- Keep large work in one issue",
@@ -3700,6 +3701,18 @@ fn mcp_cli_parity_all_tools() {
         ),
         (
             "update",
+            json!({"id":b,"title":"late","if_version":"0000000000000000"}),
+            vec![
+                "update",
+                &b,
+                "--title",
+                "late",
+                "--if-version",
+                "0000000000000000",
+            ],
+        ),
+        (
+            "update",
             json!({"id":a,"number":"77"}),
             vec!["update", &a, "--number", "77"],
         ),
@@ -3993,6 +4006,7 @@ fn text_case_argv(s: &Seeded, command: &str, name: &str, value: &str) -> Option<
         ("update", "body") => vec!["update", &s.open, "--body", value],
         ("update", "release") => vec!["update", &s.closed, "--release", value],
         ("update", "number") => vec!["update", &s.open, "--number", value],
+        ("update", "if_version") => vec!["update", &s.open, "--body", "x", "--if-version", value],
         ("init", "prefix") => vec!["init", "--no-hooks", "--prefix", value],
         ("list", "release") => vec!["list", "--release", value],
         ("list", "markdown") => vec!["list", "--markdown", value],
@@ -4108,6 +4122,7 @@ fn text_representatives(s: &Seeded, field: &TextField) -> Vec<(String, bool)> {
         TextKind::Free if field.command == "recall" => owned(&[("topic", true)]),
         TextKind::Prefix => owned(&[("B", true), ("ab", false), ("B-1", false), ("", false)]),
         TextKind::Number => owned(&[("999", true), ("0", false), ("07", false), ("x1", false)]),
+        TextKind::Version => owned(&[("", false)]),
         TextKind::Free => owned(&[
             ("first\n\n> quoted\r\n## History\u{1b}", true),
             ("", true),
@@ -4253,6 +4268,7 @@ fn every_text_argument_by_kind() {
         ("update", "body", TextKind::Body),
         ("update", "release", TextKind::Release),
         ("update", "number", TextKind::Number),
+        ("update", "if_version", TextKind::Version),
         ("init", "prefix", TextKind::Prefix),
         ("note", "id", TextKind::Id),
         ("note", "text", TextKind::Note),
@@ -6907,9 +6923,9 @@ fn check_command_page(reg: &Path, command: &billet::commands::CommandSpec, argv:
     }
     let examples: Vec<&str> = examples.lines().collect();
     assert!(
-        (1..=2).contains(&examples.len()),
+        (1..=3).contains(&examples.len()),
         "{}",
-        label("one or two examples")
+        label("one to three examples")
     );
     for example in examples {
         let example = example.strip_prefix("  ").unwrap();
@@ -7761,7 +7777,7 @@ fn loop_review_loop() {
         assert!(
             prose.contains(&format!(
                 "show the exact replacement text for every changed point. \
-                 Run `{blt} update {id} --body -` only after the person says yes."
+                 Run `{blt} update {id} --body - --if-version V` only after the person says yes."
             )),
             "prompt must show the exact replacement text before the approved update: {out}"
         );
@@ -7871,7 +7887,7 @@ fn loop_review_loop() {
             .contains("`status` and the lead cannot show auditors that have not started"),
         "loop/README.md tells people about auditors that have not started"
     );
-    for (file, limit) in [("dev.md", 350), ("lead.md", 250)] {
+    for (file, limit) in [("dev.md", 400), ("lead.md", 310)] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("loop/roles")
@@ -7900,7 +7916,7 @@ fn loop_review_loop() {
     assert!(!readme_prose.contains("if the person writes to them in another language"));
     for rule in [
         "When a person changes the contract during a developer or lead session",
-        "runs `blt update ID --body -` only after the person says yes",
+        "runs `blt update ID --body - --if-version V` only after the person says yes",
         "changes only those points",
         "leaves `blt note ID --by ROLE \"contract changed with the person's approval: <one line>\"`",
         "Without that yes, the description stays as it is and the decision goes into the handoff or `decision.md`.",
@@ -9580,7 +9596,9 @@ fn loop_linked_worktree() {
     for role in ["designer", "architect"] {
         let out = loop_ok(&sub, &[role, &proposal]);
         assert!(
-            out.contains(&format!("({rooted}update {proposal} --body -)")),
+            out.contains(&format!(
+                "({rooted}update {proposal} --body - --if-version V)"
+            )),
             "{out}"
         );
         only_rooted(&out);
@@ -20119,14 +20137,18 @@ fn numbers_follow_the_configured_prefix() {
     for reference in ["B1", "b1", "1", key.as_str()] {
         assert_eq!(show_value(&d, reference)["id"], "B1", "{reference}");
     }
+    let version = show_value(&d, "B1")["version"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(
         normalize(
             &ok(&d, &["show", "B1", "--json"]),
-            &[(key.clone(), "<key>".into())]
+            &[(key.clone(), "<key>".into()), (version, "<version>".into())]
         ),
         "{\"id\":\"B1\",\"key\":\"<key>\",\"title\":\"first\",\"status\":\"open\",\
          \"priority\":2,\"depends_on\":[],\"assignee\":null,\"defer_until\":null,\
-         \"created_at\":\"<time>Z\",\"updated_at\":\"<time>Z\",\"closed_at\":null,\
+         \"created_at\":\"<time>Z\",\"updated_at\":\"<time>Z\",\"version\":\"<version>\",\"closed_at\":null,\
          \"release\":null,\"body\":\"\",\"history\":\"- <time> UTC approved\",\
          \"notes\":\"\",\"closing_summary\":null,\"blocks\":[],\"readiness\":{\"ready\":true,\
          \"deferred_until\":null,\"unresolved\":[],\"blockers\":[]},\
@@ -21019,4 +21041,466 @@ fn keys_of_other_lengths_are_invalid() {
             "{text}"
         );
     }
+}
+
+fn version_of_issue(d: &Path, id: &str) -> String {
+    show_value(d, id)["version"].as_str().unwrap().to_string()
+}
+
+fn issue_file(d: &Path, id: &str) -> PathBuf {
+    let key = key_of(d, id);
+    let open = d.join(format!(".blt/open/{key}.md"));
+    if open.exists() {
+        open
+    } else {
+        d.join(format!(".blt/closed/{key}.md"))
+    }
+}
+
+fn history_time(iso: &str) -> String {
+    format!("{} {} UTC", &iso[..10], &iso[11..19])
+}
+
+#[test]
+fn version_is_fnv1a_64_of_the_issue_file() {
+    assert_eq!(billet::store::version_of(""), "cbf29ce484222325");
+    assert_eq!(billet::store::version_of("a"), "af63dc4c8601ec8c");
+    assert_eq!(billet::store::version_of("foobar"), "85944171f73967e8");
+    let d = dir("version-file");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    let text = fs::read_to_string(issue_file(&d, &id)).unwrap();
+    let version = version_of_issue(&d, &id);
+    assert_eq!(version, billet::store::version_of(&text));
+    assert_eq!(version.len(), 16);
+    assert!(
+        version
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "{version}"
+    );
+}
+
+#[test]
+fn show_gives_the_version_for_every_status() {
+    let d = dir("version-show");
+    ok(&d, &["init", "--no-hooks"]);
+    let open = add(&d, "open one");
+    let blocker = add(&d, "blocker");
+    ok(&d, &["dep", "add", &open, &blocker]);
+    let closed = add(&d, "closed one");
+    ok(&d, &["close", &closed, "--reason", "done"]);
+    for (id, blocks) in [(&open, false), (&blocker, true), (&closed, false)] {
+        let version = version_of_issue(&d, id);
+        let text = ok(&d, &["show", id]);
+        let lines: Vec<&str> = text.lines().collect();
+        let at = lines
+            .iter()
+            .position(|line| line.starts_with("Version: "))
+            .unwrap_or_else(|| panic!("{id}: no Version line: {text}"));
+        assert_eq!(lines[at], format!("Version: {version}"), "{id}");
+        assert_eq!(lines[at - 1], "", "{id}: an empty line comes before");
+        let next = lines[at + 1];
+        if blocks {
+            assert!(next.starts_with("Blocks: "), "{id}: {next}");
+        } else {
+            assert!(next.starts_with("Ready: "), "{id}: {next}");
+        }
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("Version: ")).count(),
+            1
+        );
+        let raw = ok(&d, &["--json", "show", id]);
+        assert!(
+            raw.contains(&format!(
+                "\"updated_at\":{},\"version\":\"{version}\",",
+                show_value(&d, id)["updated_at"]
+            )),
+            "{raw}"
+        );
+        assert!(show_value(&d, id)["version"].is_string());
+    }
+}
+
+#[test]
+fn every_change_of_the_file_changes_the_version() {
+    let d = dir("version-change");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    let other = add(&d, "second");
+    let mut seen = vec![version_of_issue(&d, &id)];
+    assert_eq!(version_of_issue(&d, &id), seen[0], "show twice");
+    let mut step = |d: &Path, args: &[&str]| {
+        ok(d, args);
+        let version = version_of_issue(d, &id);
+        assert!(!seen.contains(&version), "{args:?} kept a known version");
+        seen.push(version);
+    };
+    step(&d, &["note", &id, "n"]);
+    step(&d, &["update", &id, "-p", "1"]);
+    step(&d, &["claim", &id, "--by", "x"]);
+    step(&d, &["dep", "add", &id, &other]);
+    step(&d, &["defer", &id, "--until", "2999-01-01"]);
+    step(&d, &["unclaim", &id]);
+    let path = issue_file(&d, &id);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.extend_from_slice(b" ");
+    fs::write(&path, bytes).unwrap();
+    let version = version_of_issue(&d, &id);
+    assert!(!seen.contains(&version), "a hand edit kept a known version");
+}
+
+#[test]
+fn update_with_the_current_version_writes() {
+    let d = dir("version-ok");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    let version = version_of_issue(&d, &id);
+    let o = run_stdin(
+        &d,
+        &["update", &id, "--body", "-", "--if-version", &version],
+        "new text",
+    );
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!("updated {id}\n")
+    );
+    assert_eq!(show_value(&d, &id)["body"], "new text");
+    let now = version_of_issue(&d, &id);
+    assert_ne!(now, version);
+    ok(
+        &d,
+        &[
+            "update",
+            &id,
+            "--title",
+            "t2",
+            "-p",
+            "3",
+            "--if-version",
+            &now,
+        ],
+    );
+    let shown = show_value(&d, &id);
+    assert_eq!(
+        (shown["title"].as_str(), shown["priority"].as_u64()),
+        (Some("t2"), Some(3))
+    );
+    let now = version_of_issue(&d, &id);
+    assert_eq!(
+        ok(&d, &["update", &id, "--number", "1", "--if-version", &now]),
+        format!("updated {id}\n")
+    );
+    assert_eq!(version_of_issue(&d, &id), now, "a no-op writes nothing");
+    let closed = add(&d, "closed");
+    ok(&d, &["close", &closed, "--reason", "done"]);
+    let now = version_of_issue(&d, &closed);
+    ok(
+        &d,
+        &["update", &closed, "--release", "1.0", "--if-version", &now],
+    );
+    assert_eq!(show_value(&d, &closed)["release"], "1.0");
+}
+
+fn refusal(handle: &str, version: &str, time: Option<&str>) -> String {
+    let head = match time {
+        Some(time) => format!(
+            "blt: {handle} is not at version {version}; it changed at {time}. Nothing was written.\n"
+        ),
+        None => format!("blt: {handle} is not at version {version}. Nothing was written.\n"),
+    };
+    format!(
+        "{head}Read it again, make your change on the new text, then update with the new version.\nNext: blt show {handle}\n"
+    )
+}
+
+#[test]
+fn update_with_an_old_version_is_refused() {
+    let d = dir("version-refused");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    let old = version_of_issue(&d, &id);
+    std::thread::sleep(Duration::from_millis(1100));
+    ok(&d, &["note", &id, "by another"]);
+    let time = history_time(show_value(&d, &id)["updated_at"].as_str().unwrap());
+    let before = tree_bytes(&d.join(".blt"));
+    let o = run_stdin(
+        &d,
+        &["update", &id, "--body", "-", "--if-version", &old],
+        "lost",
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        refusal(&id, &old, Some(&time))
+    );
+    assert!(o.stdout.is_empty());
+    assert_eq!(tree_bytes(&d.join(".blt")), before);
+    let number = id.trim_start_matches('B');
+    let key = key_of(&d, &id);
+    for given in [number, key.as_str()] {
+        let e = bad(&d, &["update", given, "--title", "x", "--if-version", &old]);
+        assert_eq!(e, refusal(&id, &old, Some(&time)), "{given}");
+    }
+    assert_eq!(tree_bytes(&d.join(".blt")), before);
+    let e = bad(&d, &["update", &id, "--title", "x", "--if-version", "zz"]);
+    assert_eq!(e, refusal(&id, "zz", Some(&time)));
+}
+
+#[test]
+fn closed_issue_with_an_old_version_is_refused_with_release() {
+    let d = dir("version-closed-release");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    ok(&d, &["close", &id, "--reason", "done"]);
+    ok(&d, &["update", &id, "--release", "1.0"]);
+    let wrong = "0000000000000000";
+    let time = history_time_of(&d, &id);
+    let before = tree_bytes(&d.join(".blt"));
+    for release in ["2.0", "1.0"] {
+        let o = run(
+            &d,
+            &["update", &id, "--release", release, "--if-version", wrong],
+        );
+        assert_eq!(o.status.code(), Some(1), "{release}");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stderr),
+            refusal(&id, wrong, time.as_deref()),
+            "{release}"
+        );
+        assert!(o.stdout.is_empty());
+        assert_eq!(tree_bytes(&d.join(".blt")), before, "{release}");
+    }
+}
+
+#[test]
+fn refusal_without_a_time_of_change() {
+    let d = dir("version-no-time");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    let path = issue_file(&d, &id);
+    let text = fs::read_to_string(&path).unwrap();
+    let edited: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("updated_at:") {
+                "updated_at: null".to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    fs::write(&path, format!("{}\n", edited.join("\n"))).unwrap();
+    let before = tree_bytes(&d.join(".blt"));
+    let e = bad(&d, &["update", &id, "--title", "x", "--if-version", "0000"]);
+    assert_eq!(e, refusal(&id, "0000", None));
+    assert_eq!(tree_bytes(&d.join(".blt")), before);
+}
+
+#[test]
+fn update_without_if_version_has_no_check() {
+    let d = dir("version-none");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    ok(&d, &["note", &id, "n"]);
+    assert_eq!(
+        ok(&d, &["update", &id, "--title", "x"]),
+        format!("updated {id}\n")
+    );
+    assert_eq!(show_value(&d, &id)["title"], "x");
+}
+
+#[test]
+fn if_version_errors_come_in_the_set_order() {
+    let d = dir("version-order");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    let taken = add(&d, "second");
+    let wrong = "0000000000000000";
+    let before = tree_bytes(&d.join(".blt"));
+
+    let e = bad(&d, &["update", &id, "--if-version", wrong]);
+    assert_eq!(
+        e,
+        usage_stderr("update", "update requires at least one change")
+    );
+    let e = bad(&d, &["update", &id, "--title", "x", "--if-version", ""]);
+    assert_eq!(
+        e,
+        usage_stderr("update", "--if-version needs the version from blt show")
+    );
+    let o = run(&d, &["update", &id, "--title", "x", "--if-version", ""]);
+    assert_eq!(o.status.code(), Some(2));
+    for value in ["abc\nNext: blt close B1", "ab\tc", "ab\rc"] {
+        for target in [id.as_str(), "B999"] {
+            let args = ["update", target, "--title", "y", "--if-version", value];
+            let o = run(&d, &args);
+            assert_eq!(o.status.code(), Some(2), "{value:?} {target}");
+            assert_eq!(
+                String::from_utf8_lossy(&o.stderr),
+                usage_stderr("update", "--if-version needs the version from blt show"),
+                "{value:?} {target}"
+            );
+            assert!(o.stdout.is_empty());
+            assert_eq!(tree_bytes(&d.join(".blt")), before, "{value:?} {target}");
+        }
+    }
+    let e = bad(
+        &d,
+        &["update", "B-zzzzzz", "--title", "x", "--if-version", wrong],
+    );
+    assert!(!e.contains("is not at version"), "{e}");
+    let e = bad(
+        &d,
+        &["update", &id, "--release", "1.0", "--if-version", wrong],
+    );
+    assert_eq!(e, format!("blt: issue {id} is not closed\n"));
+
+    let e = bad(&d, &["update", &id, "-p", "9", "--if-version", wrong]);
+    assert_eq!(e, refusal(&id, wrong, history_time_of(&d, &id).as_deref()));
+    let e = bad(
+        &d,
+        &[
+            "update",
+            &id,
+            "--number",
+            &taken[1..],
+            "--if-version",
+            wrong,
+        ],
+    );
+    assert_eq!(e, refusal(&id, wrong, history_time_of(&d, &id).as_deref()));
+    let e = bad(
+        &d,
+        &["update", &id, "--number", "x1", "--if-version", wrong],
+    );
+    assert_eq!(e, bad(&d, &["update", &id, "--number", "x1"]));
+    let e = bad(
+        &d,
+        &["update", &id, "--number", &id[1..], "--if-version", wrong],
+    );
+    assert_eq!(e, refusal(&id, wrong, history_time_of(&d, &id).as_deref()));
+    assert_eq!(tree_bytes(&d.join(".blt")), before);
+
+    let good = version_of_issue(&d, &id);
+    let e = bad(&d, &["update", &id, "-p", "9", "--if-version", &good]);
+    assert!(e.starts_with("blt: "), "{e}");
+    assert!(!e.contains("is not at version"), "{e}");
+    let e = bad(
+        &d,
+        &[
+            "update",
+            &id,
+            "--number",
+            &taken[1..],
+            "--if-version",
+            &good,
+        ],
+    );
+    assert_eq!(e, format!("blt: number {taken} is already used\n"));
+    assert_eq!(tree_bytes(&d.join(".blt")), before);
+}
+
+fn history_time_of(d: &Path, id: &str) -> Option<String> {
+    show_value(d, id)["updated_at"].as_str().map(history_time)
+}
+
+#[test]
+fn mcp_update_checks_the_version() {
+    let d = dir("version-mcp");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "first");
+    let old = version_of_issue(&d, &id);
+    ok(&d, &["note", &id, "n"]);
+    let time = history_time_of(&d, &id).unwrap();
+    let before = tree_bytes(&d.join(".blt"));
+    let response = mcp_run(
+        &d,
+        &[mcp_call(
+            1,
+            "update",
+            json!({"id": id, "title": "x", "if_version": old}),
+        )],
+    );
+    let result = &response[0]["result"];
+    assert_eq!(result["isError"], true);
+    let expected = refusal(&id, &old, Some(&time));
+    assert_eq!(
+        result["content"][0]["text"].as_str().unwrap(),
+        expected.strip_prefix("blt: ").unwrap().trim_end()
+    );
+    assert_eq!(tree_bytes(&d.join(".blt")), before);
+    let response = mcp_run(
+        &d,
+        &[mcp_call(
+            1,
+            "update",
+            json!({"id": id, "title": "x", "if_version": "a\nb"}),
+        )],
+    );
+    assert_eq!(response[0]["result"]["isError"], true);
+    assert_eq!(
+        response[0]["result"]["content"][0]["text"],
+        "--if-version needs the version from blt show"
+    );
+    assert_eq!(tree_bytes(&d.join(".blt")), before);
+    let now = version_of_issue(&d, &id);
+    let response = mcp_run(
+        &d,
+        &[mcp_call(
+            1,
+            "update",
+            json!({"id": id, "title": "x", "if_version": now}),
+        )],
+    );
+    assert_eq!(response[0]["result"]["isError"], false);
+    assert_eq!(show_value(&d, &id)["title"], "x");
+}
+
+#[test]
+fn help_and_texts_name_if_version() {
+    let d = dir("version-help");
+    let help = ok(&d, &["help", "update"]);
+    assert!(
+        help.contains("[--number NUMBER] [--if-version VERSION]"),
+        "{help}"
+    );
+    assert!(
+        help.contains("  --if-version VERSION     write only if the issue is still at VERSION\n"),
+        "{help}"
+    );
+    assert!(
+        help.contains("  blt update B12 --body - --if-version 3f9c2a7d41b8e605\n"),
+        "{help}"
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = fs::read_to_string(root.join("README.md")).unwrap();
+    assert!(
+        readme.contains("[--number N] [--if-version V]"),
+        "README command line"
+    );
+    let sentence = "Before the update, run `{{BLT}} show {{ID}}` again, after your own claim and notes. V is its `Version:` line. Make your change on the description in that output, and keep changes by others. If the update is refused, read the issue again and make your change on the new text.";
+    for role in ["designer", "architect", "dev", "lead"] {
+        let text = fs::read_to_string(root.join(format!("loop/roles/{role}.md"))).unwrap();
+        let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(prose.matches(sentence).count(), 1, "{role}");
+        assert!(
+            prose.contains("{{BLT}} update {{ID}} --body - --if-version V"),
+            "{role}"
+        );
+        assert!(
+            !prose.contains("update {{ID}} --body -`")
+                && !prose.contains("update {{ID}} --body - `"),
+            "{role}"
+        );
+    }
+    let loop_readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
+    assert!(
+        loop_readme
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("runs `blt update ID --body - --if-version V` only after"),
+    );
 }

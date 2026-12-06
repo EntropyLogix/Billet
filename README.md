@@ -268,7 +268,7 @@ documents directory and that `depends_on` stores. A new issue gets a
 ten-character key (`5a3f35c9e1`); six-character keys (`5a3f35`) stay
 valid, and no file is renamed. A key of any other length is invalid.
 `blt` 1.4.3 and older cannot read ten-character keys; a registry that has
-them needs `blt` 1.4.4 or later, in every copy (see the release notes).
+them needs `blt` 1.5.0 or later, in every copy (see the release notes).
 A key keeps copies of a registry edited on different machines from ever
 merging two issues into one. Two copies can still give the same number to
 different issues before they are synchronized: `list` and `ready` then

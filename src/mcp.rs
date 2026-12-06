@@ -183,6 +183,13 @@ fn tool_call_response(id: Value, params: &Value, cwd: &Path) -> Value {
             );
         }
     };
+    let mut arguments = arguments;
+    if tool.command.name == "update"
+        && !arguments.contains_key("if_hash")
+        && let Some(old) = arguments.remove("if_version")
+    {
+        arguments.insert("if_hash".to_string(), old);
+    }
     if let Err(message) = validate_arguments(tool, &arguments) {
         return error_response(id, -32602, &message);
     }

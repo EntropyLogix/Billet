@@ -611,7 +611,7 @@ For an issue that is open or claimed, `Next:` follows the last role note:
 
 When a person changes the contract during a developer or lead session, the
 role shows the exact replacement text for every changed point. The role
-runs `blt update ID --body - --if-version V` only after the person says
+runs `blt update ID --body - --if-hash H` only after the person says
 yes, changes only those points, and leaves `blt note ID --by ROLE "contract changed with the
 person's approval: <one line>"`. Without that yes, the description stays as
 it is and the decision goes into the handoff or `decision.md`. A lead's

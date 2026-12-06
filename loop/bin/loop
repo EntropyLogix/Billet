@@ -2827,7 +2827,7 @@ role_contract() {
         printf '       %s\n' "$line"
     done
     printf 'Write: %s (%s)\n' "$DOCUMENT" "$state"
-    printf '       the description of %s (%s update %s --body - --if-version V)\n' "$ID" "$BLT" "$ID"
+    printf '       the description of %s (%s update %s --body - --if-hash H)\n' "$ID" "$BLT" "$ID"
     printf '       proposals outside the scope of %s (%s add TITLE --body TEXT --proposed) and blockers (%s dep add)\n' "$ID" "$BLT" "$BLT"
     instructions common.md "$role.md"
 }

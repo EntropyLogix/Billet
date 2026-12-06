@@ -330,11 +330,11 @@ const ARGS_UPDATE: &[ArgSpec] = &[
         mcp: true,
     },
     ArgSpec {
-        name: "if_version",
-        kind: ArgType::Text(TextKind::Version),
+        name: "if_hash",
+        kind: ArgType::Text(TextKind::Hash),
         required: false,
         positional: false,
-        cli: Some("--if-version"),
+        cli: Some("--if-hash"),
         alias: None,
         mcp: true,
     },
@@ -630,6 +630,18 @@ fn parse_tail(args: &[String], spec: &[(&str, Arity, &str)], repeat: &[&str]) ->
 
 pub(crate) type OptionTable = (Vec<(&'static str, Arity, &'static str)>, Vec<&'static str>);
 
+const OLD_OPTIONS: &[(&str, &str, &str)] = &[("update", "--if-version", "if_hash")];
+
+pub(crate) fn parse_table(command: &CommandSpec) -> OptionTable {
+    let (mut spec, repeat) = option_table(command);
+    for (name, option, arg) in OLD_OPTIONS {
+        if *name == command.name {
+            spec.push((option, Arity::One, arg));
+        }
+    }
+    (spec, repeat)
+}
+
 pub(crate) fn option_table(command: &CommandSpec) -> OptionTable {
     let mut spec = Vec::new();
     let mut repeat = Vec::new();
@@ -657,7 +669,7 @@ pub(crate) fn option_table(command: &CommandSpec) -> OptionTable {
 }
 
 fn asks_for_help(command: &CommandSpec, args: &[String]) -> bool {
-    let (spec, _) = option_table(command);
+    let (spec, _) = parse_table(command);
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -679,7 +691,7 @@ fn parse_command_tail(args: &[String], name: &str) -> R<Parsed> {
         .iter()
         .find(|spec| spec.name == name)
         .ok_or_else(|| usage(format!("unknown command {name}")))?;
-    let (spec, repeat) = option_table(command);
+    let (spec, repeat) = parse_table(command);
     let parsed = parse_tail(args, &spec, &repeat)?;
     check_text_args(command, &parsed)?;
     Ok(parsed)
@@ -1049,7 +1061,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "update",
         group: HelpGroup::CreateAndEdit,
-        syntax: "update ID [--title TITLE] [-p PRIORITY] [--body BODY|-] [--release RELEASE] [--number NUMBER] [--if-version VERSION]",
+        syntax: "update ID [--title TITLE] [-p PRIORITY] [--body BODY|-] [--release RELEASE] [--number NUMBER] [--if-hash HASH]",
         description: "change issue fields",
         args: ARGS_UPDATE,
         handler: handle_update,
@@ -1349,7 +1361,7 @@ fn option_description(command: &str, option: &str) -> String {
         ("update", "title") => "replace the title".to_string(),
         ("update", "release") => "move a closed issue to RELEASE".to_string(),
         ("update", "number") => "give the issue an unused NUMBER".to_string(),
-        ("update", "if_version") => "write only if the issue is still at VERSION".to_string(),
+        ("update", "if_hash") => "write only if the issue is still at HASH".to_string(),
         ("defer", "until") => "hide the issue until DATE (YYYY-MM-DD)".to_string(),
         ("defer", "clear") => "clear the deferral".to_string(),
         ("init", "no_hooks") => "do not install project hooks".to_string(),
@@ -1368,7 +1380,7 @@ fn command_examples(name: &str) -> &'static [&'static str] {
         "update" => &[
             "blt update B12 -p 1",
             "blt update B12 --title \"New title\"",
-            "blt update B12 --body - --if-version 3f9c2a7d41b8e605",
+            "blt update B12 --body - --if-hash 3f9c2a7d41b8e605",
         ],
         "note" => &[
             "blt note B12 \"Investigate logs\"",
@@ -2264,7 +2276,7 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                 stdout: format!(
                     "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\
                  \"depends_on\":{},\"assignee\":{},\"defer_until\":{},\"created_at\":{},\
-                 \"updated_at\":{},\"version\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
+                 \"updated_at\":{},\"hash\":{},\"version\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
                  \"closing_summary\":{},\"blocks\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]{registry}}}\n",
                     issue::esc(&names.name(&i.id)),
                     issue::esc(&i.id),
@@ -2276,7 +2288,8 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                     jopt(&i.defer_until),
                     jopt(&i.created_at),
                     jopt(&i.updated_at),
-                    issue::esc(&store::version_of(&l.text)),
+                    issue::esc(&store::hash_of(&l.text)),
+                    issue::esc(&store::hash_of(&l.text)),
                     jopt(&i.closed_at),
                     jopt(&i.release),
                     issue::esc(&i.body),
@@ -2297,8 +2310,8 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
         } else {
             let mut output = named_text(&names, i, &l.text);
             output.push_str("\n\n");
-            output.push_str("Version: ");
-            output.push_str(&store::version_of(&l.text));
+            output.push_str("Hash: ");
+            output.push_str(&store::hash_of(&l.text));
             output.push('\n');
             if !waiting.is_empty() {
                 output.push_str("Blocks: ");
@@ -2756,8 +2769,8 @@ fn cmd_update(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
             names.name(&l.issue.id)
         )));
     }
-    if let Some(wanted) = opt(&p, "if_version")
-        && store::version_of(&l.text) != wanted
+    if let Some(wanted) = opt(&p, "if_hash")
+        && store::hash_of(&l.text) != wanted
     {
         let handle = names.name(&l.issue.id);
         let changed = l
@@ -2767,8 +2780,8 @@ fn cmd_update(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
             .and_then(clock::history_stamp)
             .map_or_else(String::new, |stamp| format!("; it changed at {stamp}"));
         return Err(fail(format!(
-            "{handle} is not at version {wanted}{changed}. Nothing was written.\n\
-             Read it again, make your change on the new text, then update with the new version.\n\
+            "{handle} is not at hash {wanted}{changed}. Nothing was written.\n\
+             Read it again, make your change on the new text, then update with the new hash.\n\
              Next: blt show {handle}"
         )));
     }

@@ -17,13 +17,13 @@ contract that the developer builds and the auditors check.
    to the developer. Keep it one current document: rewrite it when a
    decision changes.
 4. **Write the contract.** Rewrite the issue description with
-   `{{BLT}} update {{ID}} --body - --if-version V`: what must be true when the
+   `{{BLT}} update {{ID}} --body - --if-hash H`: what must be true when the
    work is done, with acceptance criteria a developer can prove (behavior,
    tests, checks) and an auditor can check. The contract says what people
    and other code see: commands, output, files, errors, tests. How the code
    does it is for the developer. Point to the architecture document for
    details. Before the update, run `{{BLT}} show {{ID}}` again, after your
-   own claim and notes. V is its `Version:` line. Make your change on the
+   own claim and notes. H is its `Hash:` line. Make your change on the
    description in that output, and keep changes by others. If the update is
    refused, read the issue again and make your change on the new text.
 5. **Large work.** If the work is large, divide it into steps in the

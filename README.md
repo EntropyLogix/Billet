@@ -372,7 +372,7 @@ blt approve ID
 blt revise ID --reason TEXT
 blt claim ID [--by NAME] [--force]
 blt unclaim ID
-blt update ID [--title T] [-p|--priority N] [--body TEXT|-] [--release NAME] [--number N] [--if-version V]
+blt update ID [--title T] [-p|--priority N] [--body TEXT|-] [--release NAME] [--number N] [--if-hash H]
 blt review ID [--summary TEXT]
 blt rework ID --reason TEXT
 blt close ID --reason TEXT [--summary TEXT]
@@ -453,12 +453,12 @@ date rather than priority. Unknown creation dates sort last in either
 direction. The text view includes the stored creation date; JSON keeps the
 same fields.
 
-`blt show ID` gives the version of the issue: a `Version:` line (JSON
-`version`) of 16 hex digits, a hash of the whole issue file. `blt update ID
-... --if-version V` writes only if the issue is still at V. If it changed,
-`update` names the time of the last change, writes nothing, and exits 1.
-Without `--if-version` there is no check. Agents use it for every rewrite of
-a description, with V from a `blt show ID` right before the update.
+`blt show ID` gives the hash of the issue: a `Hash:` line (JSON `hash`) of
+16 hex digits, a hash of the whole issue file. `blt update ID ... --if-hash H`
+writes only if the issue is still at H. If it changed, `update` names the time
+of the last change, writes nothing, and exits 1. Without `--if-hash` there is
+no check. Agents use it for every rewrite of a description, with H from a
+`blt show ID` right before the update.
 
 Every issue has a `priority` from 0 (highest) to 4; `blt add` without `-p`
 sets 2. `ready` and the default `list` order issues by priority.

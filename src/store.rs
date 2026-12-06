@@ -44,7 +44,7 @@ pub struct Loaded {
     pub text: String,
 }
 
-pub fn version_of(text: &str) -> String {
+pub fn hash_of(text: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.bytes() {
         hash ^= u64::from(byte);

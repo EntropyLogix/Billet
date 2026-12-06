@@ -16,9 +16,9 @@
    `{{LOOP}} dev {{ID}}`".
 5. If the person approves new contract text in this session, show the exact
    replacement text for every changed point. Run
-   `{{BLT}} update {{ID}} --body - --if-version V` only after the person says
+   `{{BLT}} update {{ID}} --body - --if-hash H` only after the person says
    yes. Before the update, run `{{BLT}} show {{ID}}` again, after your
-   own claim and notes. V is its `Version:` line. Make your change on the
+   own claim and notes. H is its `Hash:` line. Make your change on the
    description in that output, and keep changes by others. If the update is
    refused, read the issue again and make your change on the new text.
    Change only those points; run

@@ -223,10 +223,10 @@ contract and acceptance checks for v1.
   sorted by number and joined by `, `. It is computed when the command runs
   and is never stored in a file. With no such issue, the line is absent.
   JSON `show` has the same handles in `blocks`, `[]` when there are none.
-- `show ID` gives a `Version: V` line as the first line after the issue
-  text, before `Blocks:`, for every status. V is 16 lowercase hex digits:
+- `show ID` gives a `Hash: H` line as the first line after the issue
+  text, before `Blocks:`, for every status. H is 16 lowercase hex digits:
   the 64-bit FNV-1a hash of the bytes of the issue file, so any change of
-  the file (also a hand edit) changes it. JSON `show` has it as `version`.
+  the file (also a hand edit) changes it. JSON `show` has it as `hash`.
 - `list` never fails as a whole because of one bad issue file
   (unreadable, conflicted, duplicated, or in the wrong directory). It
   lists every readable issue, prints one warning per skipped file to stderr
@@ -281,14 +281,14 @@ contract and acceptance checks for v1.
   `edit`. For both `add` and `update`, `--body TEXT` takes literal text and
   `--body -` reads stdin. Omission does not read stdin; `update` then leaves
   the description alone. There is no `--body-file`.
-- `update ID ... --if-version V` writes only if the issue file is still at
-  version V (see `show`). The check covers every field of the update, runs
+- `update ID ... --if-hash H` writes only if the issue file is still at
+  hash H (see `show`). The check covers every field of the update, runs
   under the write lock after the lookup and the `--release` check, and also
-  covers an update that changes nothing. If the version differs, `update`
+  covers an update that changes nothing. If the hash differs, `update`
   writes nothing, exits 1, names the handle, the value given and the
   `updated_at` time, and says `Next: blt show ID`. An empty value, or a value with a line break or another control
-  character, is a usage error. Without `--if-version` there is no check. The MCP `update`
-  tool has the argument `if_version`.
+  character, is a usage error. Without `--if-hash` there is no check. The MCP `update`
+  tool has the argument `if_hash`.
 
 ### History, Notes, And Manual Summaries
 
@@ -418,8 +418,8 @@ contract and acceptance checks for v1.
   - work found along the way becomes `blt add TITLE --body TEXT --proposed`
     (a proposal, not work) plus a `blt note` on the issue where it was found;
   - the issue description is the current contract: rewrite it with
-    `blt update ID --body - --if-version V` as decisions change instead of
-    appending (V is the `Version:` line of a `blt show ID` run right before
+    `blt update ID --body - --if-hash H` as decisions change instead of
+    appending (H is the `Hash:` line of a `blt show ID` run right before
     the update), and
     write long analyses and reports directly in the `Documents:` directory
     from `blt show ID`, not in other directories;
@@ -563,7 +563,7 @@ contract and acceptance checks for v1.
   same `{ready,deferred_until,unresolved,blockers}` shape as `show`. `show`
   returns the issue's metadata (excluding internal `claim_id`) and `body`,
   `history`, `notes`, and `closing_summary` as separate Markdown values
-  (`closing_summary` is `null` when absent), plus `version`, `blocks` and `readiness`
+  (`closing_summary` is `null` when absent), plus `hash`, `blocks` and `readiness`
   (see Issue Workflow) and `docs_dir` and `docs` (see Issue Documents).
   `start` returns `{workflow}`; `recall` returns an array of `{topic,value}`
   objects in `memory.md` order (`[]` when empty), or `{topic,value}` for one

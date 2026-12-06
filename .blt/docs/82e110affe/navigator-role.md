@@ -11,9 +11,11 @@ unless the person asks.
    the open threads. Read a topic only when the talk comes to it.
 2. Read the repository rules (AGENTS.md and what it names) and
    `{{BLT}} recall`.
-3. If the output has no notes language, ask the person which language the
+3. If the output says the notes directory does not exist, ask the person:
+   make it there, or name another place. Then run the command it prints.
+4. If the output has no notes language, ask the person which language the
    notes use, and keep the answer with the command it prints.
-4. Give the person, in a few lines, the open threads and what is next.
+5. Give the person, in a few lines, the open threads and what is next.
 
 ## In the talk
 

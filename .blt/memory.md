@@ -1,4 +1,4 @@
 # Project Memory
 
 ## probes
-> A probe that writes (a test registry, git, files) runs only under the project's tmp/, in a new directory. The script stops at the first failed step (set -eu) and checks that the directory exists. For blt, also set BLT_DIR to the test registry. After the probe, check git status of the main checkout; a change you did not make is a stop: say it in your report.
+> A probe that writes: under set -eu, make its dir on its own line, d=$(mktemp -d tmp/probe.XXXXXX), and work only in $d; for blt, set BLT_DIR=$d/.blt. Then run git status: a change you did not make is a stop; report it.

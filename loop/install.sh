@@ -54,6 +54,8 @@ install_skill() {
     done
     install -m 0644 "$SRC/agents/openai.yaml" "$1/agents/openai.yaml"
     install -m 0644 "$SRC/README.md" "$1/README.md"
+    printf '%s\n' "${version:-unknown}" >"$1/VERSION"
+    printf '%s\n' "$SRC/install.sh" >"$1/SOURCE"
     sed -e "s|~/.claude/skills/blt-loop|$(escape "$(display "$CLAUDE_SKILL")")|g" \
         -e "s|~/.agents/skills/blt-loop|$(escape "$(display "$CODEX_SKILL")")|g" \
         -e "s|~/.gemini/antigravity-cli/skills/blt-loop|$(escape "$(display "$ANTIGRAVITY_CLI_SKILL")")|g" \
@@ -157,6 +159,12 @@ if [ -n "$missing" ]; then
 fi
 
 check_link
+version=
+if [ -f "$SRC/VERSION" ]; then
+    version=$(cat "$SRC/VERSION")
+elif [ -f "$SRC/../Cargo.toml" ]; then
+    version=$(tr -d '\r' <"$SRC/../Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
+fi
 [ "$claude" = yes ] && install_skill "$CLAUDE_SKILL" "Claude Code"
 [ "$codex" = yes ] && install_skill "$CODEX_SKILL" "Codex and Devin"
 if [ "$antigravity" = yes ]; then

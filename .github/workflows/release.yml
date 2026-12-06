@@ -90,6 +90,7 @@ jobs:
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/blt" LICENSE "dist/$name/"
           cp -R licenses loop "dist/$name/"
+          printf '%s\n' '${{ steps.version.outputs.version }}' >"dist/$name/loop/VERSION"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - name: Package Windows archive
         if: runner.os == 'Windows'
@@ -101,6 +102,7 @@ jobs:
           Copy-Item LICENSE "dist/$name/LICENSE"
           Copy-Item licenses "dist/$name/licenses" -Recurse
           Copy-Item loop "dist/$name/loop" -Recurse
+          [IO.File]::WriteAllText("dist/$name/loop/VERSION", "${{ steps.version.outputs.version }}`n")
           $crlf = Get-ChildItem "dist/$name/loop" -Recurse -File | Where-Object { [IO.File]::ReadAllBytes($_.FullName) -contains 13 }
           if ($crlf) { $crlf | ForEach-Object { Write-Error "CR in $($_.FullName)" }; exit 1 }
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"

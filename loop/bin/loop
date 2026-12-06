@@ -26,9 +26,11 @@ if [ -n "$on_path" ]; then
 fi
 if [ -z "$on_path" ]; then
     LOOP=$SELF
-    case $LOOP in
-        "$HOME"/*) LOOP="~${LOOP#"$HOME"}" ;;
-    esac
+    if [ -n "${HOME:-}" ]; then
+        case $LOOP in
+            "$HOME"/*) LOOP="~${LOOP#"$HOME"}" ;;
+        esac
+    fi
 fi
 
 usage() {
@@ -125,6 +127,80 @@ quote() {
         '' | *[!A-Za-z0-9_./~+,:@%=-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
         *) printf '%s' "$1" ;;
     esac
+}
+
+version_is_newer() {
+    LC_ALL=C awk -v old="$1" -v new="$2" '
+        function valid(v) {
+            return v ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/
+        }
+        function number_order(x, y) {
+            if (length(x) != length(y)) return length(x) > length(y) ? 1 : -1
+            return ("n" x > "n" y) - ("n" x < "n" y)
+        }
+        BEGIN {
+            if (!valid(new)) exit 1
+            if (old == "unknown") exit 0
+            if (!valid(old)) exit 1
+            sub(/\+.*/, "", old)
+            sub(/\+.*/, "", new)
+            oc = old; sub(/-.*/, "", oc)
+            nc = new; sub(/-.*/, "", nc)
+            split(oc, o, "[.]")
+            split(nc, n, "[.]")
+            for (i = 1; i <= 3; i++) {
+                cmp = number_order(n[i], o[i])
+                if (cmp != 0) exit (cmp < 0)
+            }
+            if (oc == old || nc == new) exit !(oc != old && nc == new)
+            no = split(substr(old, length(oc) + 2), o, "[.]")
+            nn = split(substr(new, length(nc) + 2), n, "[.]")
+            for (i = 1; i <= nn && i <= no; i++) {
+                onum = o[i] ~ /^[0-9]+$/
+                nnum = n[i] ~ /^[0-9]+$/
+                if (onum != nnum) exit nnum
+                cmp = nnum ? number_order(n[i], o[i]) : (("x" n[i] > "x" o[i]) - ("x" n[i] < "x" o[i]))
+                if (cmp != 0) exit (cmp < 0)
+            }
+            exit !(nn > no)
+        }'
+}
+
+warn_skill_version() {
+    blt_version=$(blt --version 2>/dev/null) || return 0
+    case $blt_version in
+        'blt '*) blt_version=${blt_version#blt } ;;
+        *) return 0 ;;
+    esac
+    skill_version=
+    installer=
+    if [ -f "$SKILL_DIR/VERSION" ]; then
+        skill_version=$(cat "$SKILL_DIR/VERSION" 2>/dev/null) || skill_version=
+    elif [ -f "$SKILL_DIR/install.sh" ] && [ -f "$SKILL_DIR/../Cargo.toml" ]; then
+        skill_version=$(tr -d '\r' <"$SKILL_DIR/../Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
+    fi
+    skill_version=${skill_version:-unknown}
+    [ "$skill_version" != "$blt_version" ] || return 0
+    version_is_newer "$skill_version" "$blt_version" || return 0
+    if [ -f "$SKILL_DIR/SOURCE" ]; then
+        installer=$(cat "$SKILL_DIR/SOURCE" 2>/dev/null) || installer=
+    elif [ -f "$SKILL_DIR/install.sh" ]; then
+        installer=$SKILL_DIR/install.sh
+    fi
+    if [ -f "$installer" ]; then
+        if [ -n "${HOME:-}" ]; then
+            case $installer in
+                "$HOME"/*) reinstall="~/$(quote "${installer#"$HOME"/}")" ;;
+                *) reinstall=$(quote "$installer") ;;
+            esac
+        else
+            reinstall=$(quote "$installer")
+        fi
+        [ -x "$installer" ] || reinstall="sh $reinstall"
+    else
+        reinstall=https://github.com/EntropyLogix/Billet#install
+    fi
+    printf 'blt-loop: the skill is %s, blt is %s; install the skill again: %s\n' "$skill_version" "$blt_version" "$reinstall" >&2
 }
 
 locate() {
@@ -3598,7 +3674,7 @@ role_checks() {
 
 prepare_dev() {
     [ "$key" = dev ] || return 0
-    prepared=$(cd "$ROOT" && "$SELF" dev "$ID" 2>&1 >/dev/null) ||
+    prepared=$(cd "$ROOT" && BLT_LOOP_INTERNAL=1 "$SELF" dev "$ID" 2>&1 >/dev/null) ||
         refuse "blt-loop could not prepare the developer session:" "$prepared"
     load "$ID"
     state_dir
@@ -5470,6 +5546,11 @@ fork_contribute() {
     fork_pull_request
     printf '\nNext: after the merge, %s sync\n' "$(loop_command_str)"
 }
+
+case ${1-}:${2-}:${BLT_LOOP_INTERNAL-} in
+    session:_run:* | session:_commit:* | *:*:1) unset BLT_LOOP_INTERNAL ;;
+    *) warn_skill_version ;;
+esac
 
 [ $# -ge 1 ] || {
     usage

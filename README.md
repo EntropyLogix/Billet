@@ -691,6 +691,10 @@ With the `"invoke"` setting of the person's loop file, an agent can also
 start a role when the person asks in words, in the same session or in a new
 one (see [`loop/README.md`](loop/README.md#roles-from-words)).
 
+A copy installed before blt-loop 1.4.5 cannot warn about its version.
+Install the skill again once to get the check. The new copy warns when
+`blt` is newer or the installed skill has no `VERSION` file.
+
 Its designer, architect and contract auditor work on `open` issues, so a
 person approves a proposal before them.
 [`loop/README.md`](loop/README.md#the-loop) describes the loop, and its

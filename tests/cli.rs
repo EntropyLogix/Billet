@@ -19350,6 +19350,7 @@ fn release_scripts_trust_only_published_checksums() {
         .status()
         .unwrap();
     assert!(copy.success());
+    fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
     pack();
     let good = format!("{}  {name}.tar.gz\n", sha256_of(&archive));
     let sums = download.join("SHA256SUMS");
@@ -19409,6 +19410,11 @@ fn release_scripts_trust_only_published_checksums() {
         ".gemini/config/skills/blt-loop",
     ] {
         assert!(home.join(skill).join("SKILL.md").is_file(), "{skill}");
+        assert_eq!(
+            fs::read_to_string(home.join(skill).join("VERSION")).unwrap(),
+            format!("{version}\n"),
+            "{skill}"
+        );
     }
     assert_eq!(
         fs::read_link(bin.join("blt-loop")).unwrap(),
@@ -19980,6 +19986,183 @@ fn release_metadata_matches_package_version_and_tag_check() {
 
 #[cfg(unix)]
 #[test]
+fn loop_warns_when_the_skill_is_older_than_blt() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = dir("loopversion");
+    let home = d.join("home");
+    let share = home.join(".local/share/blt/loop");
+    let tools = d.join("tools");
+    fs::create_dir_all(share.parent().unwrap()).unwrap();
+    fs::create_dir_all(&tools).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    assert!(
+        Command::new("cp")
+            .arg("-R")
+            .arg(source)
+            .arg(&share)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let blt = tools.join("blt");
+    fs::write(
+        &blt,
+        "#!/bin/sh\n[ \"$*\" = --version ] || exit 4\nprintf 'blt %s\\n' \"$CURRENT_BLT\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(blt, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}:{}",
+        home.join(".local/bin").display(),
+        tools.display(),
+        std::env::var("PATH").unwrap()
+    );
+    fs::write(share.join("VERSION"), "1.9.0\n").unwrap();
+    let installed = Command::new(share.join("install.sh"))
+        .arg("--codex")
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .output()
+        .unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    let skill = home.join(".agents/skills/blt-loop");
+    let run_with_home = |version: &str, args: &[&str], home_value: Option<&Path>| {
+        let mut command = Command::new("blt-loop");
+        if let Some(value) = home_value {
+            command.env("HOME", value);
+        } else {
+            command.env_remove("HOME");
+        }
+        command
+            .args(args)
+            .env("PATH", &path)
+            .env("CURRENT_BLT", version)
+            .current_dir(&*d)
+            .output()
+            .unwrap()
+    };
+    let run = |version: &str, args: &[&str]| run_with_home(version, args, Some(&home));
+    let equal = run("1.9.0", &["flow"]);
+    assert_eq!(equal.status.code(), Some(0));
+    assert!(equal.stderr.is_empty(), "{equal:?}");
+    assert!(String::from_utf8_lossy(&equal.stdout).contains("| Step |"));
+    let newer_skill = run("1.8.0", &["flow"]);
+    assert_eq!(newer_skill.status, equal.status);
+    assert_eq!(newer_skill.stdout, equal.stdout);
+    assert!(newer_skill.stderr.is_empty(), "{newer_skill:?}");
+    let older = run("1.10.0", &["flow"]);
+    assert_eq!(older.status, equal.status);
+    assert_eq!(older.stdout, equal.stdout);
+    let warn = |version: &str, current: &str, command: &str| {
+        format!(
+            "blt-loop: the skill is {version}, blt is {current}; install the skill again: {command}\n"
+        )
+    };
+    let source_command = "~/.local/share/blt/loop/install.sh";
+    assert_eq!(
+        String::from_utf8(older.stderr).unwrap(),
+        warn("1.9.0", "1.10.0", source_command)
+    );
+    for home_value in [None, Some(Path::new(""))] {
+        let result = run_with_home("1.10.0", &["flow"], home_value);
+        assert_eq!(result.status, equal.status);
+        assert_eq!(result.stdout, equal.stdout);
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            warn(
+                "1.9.0",
+                "1.10.0",
+                share.join("install.sh").to_str().unwrap()
+            )
+        );
+    }
+
+    let equal_failure = run("1.9.0", &["flow", "extra"]);
+    let older_failure = run("1.10.0", &["flow", "extra"]);
+    assert_eq!(equal_failure.status.code(), Some(2));
+    assert_eq!(older_failure.status, equal_failure.status);
+    assert_eq!(older_failure.stdout, equal_failure.stdout);
+    assert_eq!(
+        older_failure.stderr,
+        [
+            warn("1.9.0", "1.10.0", source_command).into_bytes(),
+            equal_failure.stderr
+        ]
+        .concat()
+    );
+
+    let moved = d.join("brew's prefix/share/blt/loop");
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    fs::rename(&share, &moved).unwrap();
+    let installer = moved.join("install.sh");
+    fs::set_permissions(&installer, fs::Permissions::from_mode(0o644)).unwrap();
+    let installed = Command::new("sh")
+        .arg(&installer)
+        .arg("--codex")
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .output()
+        .unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    let result = run("1.10.0", &["flow"]);
+    assert_eq!(result.status, equal.status);
+    assert_eq!(result.stdout, equal.stdout);
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    let prefix = warn("1.9.0", "1.10.0", "");
+    let command = stderr
+        .strip_prefix(prefix.trim_end_matches('\n'))
+        .unwrap()
+        .trim_end_matches('\n');
+    assert!(command.starts_with("sh "), "{command}");
+    fs::write(moved.join("VERSION"), "1.10.0\n").unwrap();
+    let reinstalled = Command::new("sh")
+        .args(["-c", command])
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .output()
+        .unwrap();
+    assert!(reinstalled.status.success(), "{reinstalled:?}");
+    assert_eq!(
+        fs::read_to_string(skill.join("VERSION")).unwrap(),
+        "1.10.0\n"
+    );
+    assert!(run("1.10.0", &["flow"]).stderr.is_empty());
+
+    fs::remove_file(installer).unwrap();
+    let readme = "https://github.com/EntropyLogix/Billet#install";
+    assert_eq!(
+        String::from_utf8(run("1.11.0", &["flow"]).stderr).unwrap(),
+        warn("1.10.0", "1.11.0", readme)
+    );
+    let linked = fs::read_link(home.join(".local/bin/blt-loop")).unwrap();
+    let skill = linked.parent().unwrap().parent().unwrap().to_path_buf();
+    fs::remove_file(skill.join("VERSION")).unwrap();
+    let unknown = run("1.11.0", &["flow"]);
+    assert_eq!(unknown.status, equal.status);
+    assert_eq!(unknown.stdout, equal.stdout);
+    assert_eq!(
+        String::from_utf8(unknown.stderr).unwrap(),
+        warn("unknown", "1.11.0", readme)
+    );
+
+    fs::write(skill.join("VERSION"), "1.10.0-rc.9+old\n").unwrap();
+    assert!(run("1.10.0-rc.9+new", &["flow"]).stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(run("1.10.0-rc.10", &["flow"]).stderr).unwrap(),
+        warn("1.10.0-rc.9+old", "1.10.0-rc.10", readme)
+    );
+    assert_eq!(
+        String::from_utf8(run("1.10.0", &["flow"]).stderr).unwrap(),
+        warn("1.10.0-rc.9+old", "1.10.0", readme)
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_install_and_uninstall() {
     let home = dir("loophome");
     let custom = dir("loopclaude");
@@ -20049,6 +20232,14 @@ fn loop_install_and_uninstall() {
         assert_eq!(
             fs::read_to_string(skill.join("SKILL.md")).unwrap(),
             fs::read_to_string(source.join("SKILL.md")).unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(skill.join("VERSION")).unwrap(),
+            concat!(env!("CARGO_PKG_VERSION"), "\n")
+        );
+        assert_eq!(
+            fs::read_to_string(skill.join("SOURCE")).unwrap(),
+            format!("{}/install.sh\n", source.display())
         );
         let usage = Command::new(skill.join("bin/loop")).output().unwrap();
         assert!(String::from_utf8_lossy(&usage.stdout).contains("blt-loop dev ID "));

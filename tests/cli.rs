@@ -7623,6 +7623,8 @@ fn loop_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
         .env_remove("ANTIGRAVITY_AGENT")
         .env_remove("ANTIGRAVITY_CONVERSATION_ID")
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_HOME")
         .args(args)
         .current_dir(dir)
         .env("PATH", path)
@@ -10866,6 +10868,8 @@ impl Supervised {
                 format!("{}:{path}", self.root.join("bin").display()),
             )
             .env("HOME", self.root.join("home"))
+            .env("CLAUDE_CONFIG_DIR", self.root.join("home/.claude"))
+            .env("CODEX_HOME", self.root.join("home/.codex"))
             .env("XDG_CONFIG_HOME", self.root.join("config"))
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("FAKE_DIR", &self.root);
@@ -11770,7 +11774,11 @@ fn loop_sessions_run_agy() {
         "{prompt}"
     );
     let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
-    let first: Value = serde_json::from_str(sessions.lines().next().unwrap()).unwrap();
+    let first: Value = sessions
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|l| l["role"] != "supervisor")
+        .unwrap();
     let sid = first["session"].as_str().unwrap().to_string();
     assert!(
         sid.starts_with("conv-"),
@@ -12549,7 +12557,13 @@ fn loop_sessions_that_end_together_both_stay_recorded() {
     let file = s.main.join(format!("{docs}/sessions.jsonl"));
     for _ in 0..5 {
         s.wait_for(&id, &[]);
-        if fs::read_to_string(&file).map_or(0, |t| t.lines().count()) >= 2 {
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        let roles = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v["role"] != "supervisor")
+            .count();
+        if roles >= 2 {
             break;
         }
     }
@@ -12558,6 +12572,7 @@ fn loop_sessions_that_end_together_both_stay_recorded() {
     let roles: Vec<String> = sessions
         .lines()
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["role"].to_string())
+        .filter(|role| role != "\"supervisor\"")
         .collect();
     assert_eq!(roles.len(), 2, "{sessions}");
     assert!(roles.contains(&"\"dev\"".to_string()), "{sessions}");
@@ -15764,7 +15779,14 @@ fn loop_closer_session_exit_one_b71_order_unmerged_left_steps_stopped_and_questi
     assert!(q_text.contains("## Answer\n\nyes\n"), "{q_text}");
     let sessions =
         fs::read_to_string(c.root.join(format!(".blt/docs/{}/sessions.jsonl", c.key))).unwrap();
-    assert_eq!(sessions.lines().count(), 2, "{sessions}");
+    assert_eq!(
+        sessions
+            .lines()
+            .filter(|l| !l.contains("\"role\":\"supervisor\""))
+            .count(),
+        2,
+        "{sessions}"
+    );
     assert_eq!(
         closer_git(&c.main, &["status", "--porcelain", "--untracked-files=all"]),
         format!("?? {}\n", c.other_file)
@@ -21502,5 +21524,1255 @@ fn help_and_texts_name_if_version() {
             .collect::<Vec<_>>()
             .join(" ")
             .contains("runs `blt update ID --body - --if-version V` only after"),
+    );
+}
+
+#[cfg(unix)]
+fn report_stamp(secs: u64) -> String {
+    format!(
+        "2026-12-05T{:02}:{:02}:{:02}Z",
+        10 + secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+#[cfg(unix)]
+fn report_time(secs: u64) -> String {
+    format!("{}.250Z", report_stamp(secs).trim_end_matches('Z'))
+}
+
+#[cfg(unix)]
+struct Report {
+    _dir: TestDir,
+    d: PathBuf,
+    main: PathBuf,
+    id: String,
+    key: String,
+}
+
+#[cfg(unix)]
+type Times = (u64, u64, u64);
+
+#[cfg(unix)]
+impl Report {
+    fn new(name: &str) -> Report {
+        let dir = dir(name);
+        let d = fs::canonicalize(&*dir).unwrap();
+        let main = d.join("main");
+        fs::create_dir(&main).unwrap();
+        closer_git(&main, &["init", "-q", "-b", "main"]);
+        fs::write(main.join("a.txt"), "x1\nx2\nx3\n").unwrap();
+        ok(&main, &["init", "--no-hooks"]);
+        let id = add(&main, "Report issue");
+        let key = key_of(&main, &id);
+        closer_git(&main, &["add", "-A"]);
+        closer_git(&main, &["commit", "-qm", "init"]);
+        let r = Report {
+            _dir: dir,
+            d,
+            main,
+            id,
+            key,
+        };
+        fs::create_dir_all(r.docs()).unwrap();
+        r
+    }
+
+    fn docs(&self) -> PathBuf {
+        self.main.join(format!(".blt/docs/{}", self.key))
+    }
+
+    fn row(
+        &self,
+        role: &str,
+        round: &str,
+        setting: (&str, &str, &str),
+        session: &str,
+        times: Times,
+        exit: &str,
+    ) -> Value {
+        let (started, part, ended) = times;
+        json!({
+            "role": role, "round": round, "auditor": "", "agent": setting.0, "model": setting.1,
+            "effort": setting.2, "session": session, "started": report_stamp(started),
+            "part_started": report_stamp(part), "run": report_stamp(0),
+            "ended": report_stamp(ended), "exit": exit, "question": ""
+        })
+    }
+
+    fn claude_row(
+        &self,
+        role: &str,
+        round: &str,
+        model: &str,
+        effort: &str,
+        session: &str,
+        times: Times,
+    ) -> Value {
+        self.row(role, round, ("claude", model, effort), session, times, "0")
+    }
+
+    fn supervisor(&self, agent: &str, session: &str, run: u64) -> Value {
+        json!({
+            "role": "supervisor", "round": "", "auditor": "", "agent": agent, "model": "",
+            "effort": "", "session": session, "started": report_stamp(run),
+            "part_started": report_stamp(run), "run": report_stamp(run), "ended": "",
+            "exit": "", "question": ""
+        })
+    }
+
+    fn write_sessions(&self, rows: &[Value]) {
+        let text: Vec<String> = rows.iter().map(Value::to_string).collect();
+        fs::write(
+            self.docs().join("sessions.jsonl"),
+            format!("{}\n", text.join("\n")),
+        )
+        .unwrap();
+    }
+
+    fn claude(&self, sid: &str, model: &str, answers: &[(&str, u64, [u64; 4])]) {
+        let dir = self.d.join("claude/projects/p");
+        fs::create_dir_all(&dir).unwrap();
+        let mut text =
+            String::from("{\"type\":\"user\",\"timestamp\":\"2026-12-05T10:00:01.000Z\"}\n");
+        for (id, secs, [i, o, cr, cw]) in answers {
+            let line = json!({
+                "type": "assistant",
+                "timestamp": report_time(*secs),
+                "message": {"id": id, "model": model, "usage": {
+                    "input_tokens": i, "output_tokens": o,
+                    "cache_read_input_tokens": cr, "cache_creation_input_tokens": cw}}
+            });
+            text.push_str(&format!("{line}\n{line}\n"));
+        }
+        fs::write(dir.join(format!("{sid}.jsonl")), text).unwrap();
+    }
+
+    fn codex(&self, sid: &str, lines: &[Value]) {
+        let dir = self.d.join("codex/sessions/2026/12/05");
+        fs::create_dir_all(&dir).unwrap();
+        let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+        fs::write(
+            dir.join(format!("rollout-2026-12-05T10-00-00-{sid}.jsonl")),
+            format!("{}\n", text.join("\n")),
+        )
+        .unwrap();
+    }
+
+    fn context(&self, time: &str, model: &str, effort: &str) -> Value {
+        json!({"timestamp": time, "type": "turn_context", "payload": {"model": model, "effort": effort}})
+    }
+
+    fn record(&self, id: &str, time: &str, usage: [u64; 3]) -> Value {
+        json!({"timestamp": time, "type": "token_usage_record",
+               "payload": {"response_id": id, "usage": {
+                   "input_tokens": usage[0], "cached_input_tokens": usage[1], "output_tokens": usage[2]}}})
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = loop_command(&self.main, args, true);
+        command
+            .env("CLAUDE_CONFIG_DIR", self.d.join("claude"))
+            .env("CODEX_HOME", self.d.join("codex"))
+            .env("XDG_STATE_HOME", self.d.join("xdg"));
+        command
+    }
+
+    fn report(&self) -> Output {
+        self.command(&["report", &self.id]).output().unwrap()
+    }
+
+    fn text(&self) -> String {
+        let o = self.report();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    }
+
+    fn header(&self) -> String {
+        self.text().lines().next().unwrap().to_string()
+    }
+
+    fn state_sessions(&self) -> PathBuf {
+        let mut hash = Command::new("git")
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        hash.stdin
+            .take()
+            .unwrap()
+            .write_all(self.main.to_str().unwrap().as_bytes())
+            .unwrap();
+        let out = hash.wait_with_output().unwrap();
+        let hash = String::from_utf8(out.stdout).unwrap();
+        self.d
+            .join("xdg/blt-loop")
+            .join(&hash.trim()[..16])
+            .join(&self.key)
+            .join("sessions")
+    }
+
+    fn live_session(&self, n: &str, role: &str, round: &str, started: u64) {
+        let dir = self.state_sessions().join(n);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("info"),
+            format!(
+                "role={role}\nround={round}\nstarted={}\nquestion=none\n",
+                report_stamp(started)
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("pid"), format!("{}\n", std::process::id())).unwrap();
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let file = self.main.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    fn standard(&self) {
+        let sonnet = "claude-sonnet-5-5";
+        let opus = "claude-opus-5-5";
+        let sessions = [
+            self.supervisor("codex", "sup1", 0),
+            self.claude_row("dev", "01", sonnet, "high", "dev1", (10, 10, 70)),
+            self.claude_row("dev", "01", sonnet, "high", "dev1", (10, 190, 220)),
+            self.claude_row("lead", "01", opus, "high", "lead1", (230, 230, 412)),
+            self.claude_row("dev", "02", sonnet, "high", "dev2", (420, 420, 492)),
+            self.claude_row("lead", "02", opus, "high", "lead2", (500, 500, 620)),
+            self.claude_row(
+                "closer",
+                "02",
+                "claude-haiku-5-5",
+                "medium",
+                "clo1",
+                (630, 630, 654),
+            ),
+        ];
+        self.write_sessions(&sessions);
+        self.claude(
+            "dev1",
+            sonnet,
+            &[
+                ("m1", 20, [21, 3050, 206_150, 19100]),
+                ("m2", 200, [21, 3050, 206_150, 19100]),
+            ],
+        );
+        self.claude("lead1", opus, &[("m1", 240, [55, 11800, 1_100_000, 61000])]);
+        self.claude("dev2", sonnet, &[("m1", 430, [30, 4000, 301_700, 12900])]);
+        self.claude("lead2", opus, &[("m1", 510, [47, 7700, 880_400, 20300])]);
+        self.claude(
+            "clo1",
+            "claude-haiku-5-5",
+            &[("m1", 640, [12, 905, 98000, 9100])],
+        );
+        self.codex(
+            "sup1",
+            &[
+                self.context("2026-12-05T09:00:00.000Z", "gpt-5.4", "low"),
+                self.record("r0", "2026-12-05T09:59:59.900Z", [5000, 1000, 7]),
+                self.context(&report_time(1), "gpt-5.5", "high"),
+                self.record("r1", &report_time(60), [1_010_400, 800_000, 5000]),
+                self.record("r2", &report_time(120), [800_000, 800_000, 4900]),
+                self.record("r2", &report_time(121), [800_000, 800_000, 4900]),
+                self.record("r3", &report_time(3600), [9999, 0, 9]),
+            ],
+        );
+    }
+
+    fn code_commit(&self) -> (String, String) {
+        let init = closer_git(&self.main, &["rev-parse", "HEAD"])
+            .trim()
+            .to_string();
+        let lines = |prefix: &str, n: usize| {
+            (1..=n)
+                .map(|i| format!("{prefix}{i}\n"))
+                .collect::<String>()
+        };
+        fs::write(self.main.join("a.txt"), format!("x1\n{}", lines("n", 20))).unwrap();
+        fs::write(self.main.join("b.txt"), lines("b", 40)).unwrap();
+        fs::write(self.main.join("c.txt"), lines("c", 40)).unwrap();
+        fs::write(self.main.join("d.txt"), lines("d", 19)).unwrap();
+        closer_git(&self.main, &["add", "a.txt", "b.txt", "c.txt", "d.txt"]);
+        closer_git(
+            &self.main,
+            &[
+                "commit",
+                "-qm",
+                "Show blockers of proposed and claimed issues in blt list",
+            ],
+        );
+        (
+            init,
+            closer_git(&self.main, &["rev-parse", "--short", "HEAD"])
+                .trim()
+                .to_string(),
+        )
+    }
+
+    fn change_hash(&self, from: &str, to: &str) -> String {
+        let script = format!(
+            "git diff-tree -p -U0 --no-renames --binary --full-index {from} {to} -- . ':(glob,exclude)**/.blt/**' | sed -e 's/^@@ .*/@@/' -e '/^index /d' | git hash-object --stdin"
+        );
+        let out = Command::new("sh")
+            .args(["-c", &script])
+            .current_dir(&self.main)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    fn handoff(&self, round: &str, head: &str, change: Option<&str>) {
+        let change = change.map(|c| format!("Change: {c}\n")).unwrap_or_default();
+        self.write(
+            &format!(".blt/docs/{}/review/round-{round}/handoff.md", self.key),
+            &format!(
+                "# Handoff\n\nWorktree: {}\nBranch: main\nFingerprint: HEAD {head} diff 000000000000 untracked 000000000000\n{change}",
+                self.main.display()
+            ),
+        );
+    }
+
+    fn decision(&self, round: &str, verdict: &str, changes: &[&str]) {
+        let headings: String = changes
+            .iter()
+            .map(|c| format!("### {c}\n\n- Change: x\n\n"))
+            .collect();
+        self.write(
+            &format!(".blt/docs/{}/review/round-{round}/decision.md", self.key),
+            &format!(
+                "# Decision\n\n## Verdict\n\n{verdict}\n\n## Changes\n\n{headings}## Sources\n"
+            ),
+        );
+    }
+
+    fn close_commit(&self) {
+        closer_git(&self.main, &["add", ".blt"]);
+        closer_git(&self.main, &["commit", "-qm", "Close Report issue"]);
+    }
+}
+
+#[cfg(unix)]
+fn report_success_text(id: &str, commit: &str) -> String {
+    format!(
+        "Run of {id}: 2 review rounds, 6 sessions, wall time 10m54s, active 8m08s, waiting 2m00s, other 46s
+
+Role        Round  Sessions  Agent   Model              Effort   Time   Input  Output  Cache read  Cache write
+dev         01            1  claude  claude-sonnet-5-5  high    1m30s      42    6.1k      412.3k        38.2k
+lead        01            1  claude  claude-opus-5-5    high    3m02s      55   11.8k        1.1M        61.0k
+dev         02            1  claude  claude-sonnet-5-5  high    1m12s      30    4.0k      301.7k        12.9k
+lead        02            1  claude  claude-opus-5-5    high    2m00s      47    7.7k      880.4k        20.3k
+closer      02            1  claude  claude-haiku-5-5   medium    24s      12     905       98.0k         9.1k
+supervisor  -             1  codex   gpt-5.5            high        -  210.4k    9.9k        1.6M          n/a
+Total                     6                                     8m08s  210.6k   40.4k        4.4M      141.5k+
+
+round 01: changes needed, P3 1
+round 02: accepted
+questions to the person: 1
+sessions failed or started again: 0
+commit: {commit} Show blockers of proposed and claimed issues in blt list, 4 files, +119 -2
+"
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_matches_the_design_of_a_run() {
+    let r = Report::new("reportmock");
+    r.standard();
+    let (init, commit) = r.code_commit();
+    let change = r.change_hash(&init, "HEAD");
+    r.handoff("02", &init, Some(&change));
+    r.decision("01", "changes needed", &["D1 (P3) Fix the text"]);
+    r.decision("02", "accepted", &[]);
+    r.write(
+        &format!(".blt/docs/{}/questions/01-dev.md", r.key),
+        "## Question\n\nWhich one?\n\n## Answer\n\nThis one.\n",
+    );
+    r.close_commit();
+    let out = r.text();
+    assert_eq!(out, report_success_text(&r.id, &commit));
+    assert!(
+        out.is_ascii() && !out.contains('\t') && !out.contains("Next:"),
+        "{out}"
+    );
+    assert!(out.lines().all(|line| line == line.trim_end()), "{out}");
+    assert!(!out.contains('$') && !out.contains("\u{1b}"), "{out}");
+    let before = closer_git(&r.main, &["status", "--porcelain", "--", ".blt"]);
+    r.text();
+    assert_eq!(
+        closer_git(&r.main, &["status", "--porcelain", "--", ".blt"]),
+        before
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_shows_n_a_and_sums_with_a_plus() {
+    let r = Report::new("reportna");
+    r.standard();
+    let mut sessions = fs::read_to_string(r.docs().join("sessions.jsonl")).unwrap();
+    sessions = sessions.replacen("\"agent\":\"codex\"", "\"agent\":\"agy\"", 1);
+    fs::write(r.docs().join("sessions.jsonl"), sessions).unwrap();
+    fs::remove_file(r.d.join("claude/projects/p/dev1.jsonl")).unwrap();
+    let out = r.text();
+    let table: Vec<&str> = out.lines().skip(2).take(9).collect();
+    assert_eq!(
+        table,
+        [
+            "Role        Round  Sessions  Agent   Model              Effort   Time  Input  Output  Cache read  Cache write",
+            "dev         01            1  claude  claude-sonnet-5-5  high    1m30s    n/a     n/a         n/a          n/a",
+            "lead        01            1  claude  claude-opus-5-5    high    3m02s     55   11.8k        1.1M        61.0k",
+            "dev         02            1  claude  claude-sonnet-5-5  high    1m12s     30    4.0k      301.7k        12.9k",
+            "lead        02            1  claude  claude-opus-5-5    high    2m00s     47    7.7k      880.4k        20.3k",
+            "closer      02            1  claude  claude-haiku-5-5   medium    24s     12     905       98.0k         9.1k",
+            "supervisor  -             1  agy     n/a                n/a         -    n/a     n/a         n/a          n/a",
+            "Total                     6                                     8m08s   144+  24.4k+       2.4M+      103.3k+",
+            "",
+        ],
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_counts_the_supervisor_only_inside_its_run() {
+    let r = Report::new("reportwindow");
+    r.standard();
+    let mut later = r.claude_row(
+        "dev",
+        "03",
+        "claude-sonnet-5-5",
+        "high",
+        "dev3",
+        (5000, 5000, 5100),
+    );
+    later["run"] = json!(report_stamp(5000));
+    let text = fs::read_to_string(r.docs().join("sessions.jsonl")).unwrap();
+    fs::write(r.docs().join("sessions.jsonl"), format!("{text}{later}\n")).unwrap();
+    r.codex(
+        "sup1",
+        &[
+            r.context("2026-12-05T09:00:00.000Z", "gpt-5.4", "low"),
+            r.record("r0", "2026-12-05T09:59:59.900Z", [5000, 1000, 7]),
+            r.context(&report_time(1), "gpt-5.5", "high"),
+            r.record("r1", &report_time(60), [1_010_400, 800_000, 5000]),
+            r.record("r2", &report_time(120), [800_000, 800_000, 4900]),
+            r.record("r4", &report_time(654), [1000, 0, 100]),
+            r.record("r3", &report_time(655), [9999, 0, 9]),
+            r.record("r5", &report_time(5050), [7777, 0, 77]),
+        ],
+    );
+    let out = r.text();
+    assert!(
+        out.contains("\nsupervisor  -             1  codex   gpt-5.5            high        -   211.4k   10.0k        1.6M          n/a\n"),
+        "{out}"
+    );
+    assert!(
+        out.starts_with(&format!("Run of {}: 3 review rounds, 7 sessions, ", r.id)),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "\ndev         03            1  claude  claude-sonnet-5-5  high    1m40s      n/a"
+        ),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_reads_subagents_archives_and_older_codex_files() {
+    let r = Report::new("reportfiles");
+    let sonnet = "claude-sonnet-5-5";
+    r.write_sessions(&[
+        r.supervisor("codex", "sup1", 0),
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (10, 10, 100)),
+        r.row(
+            "designer",
+            "01",
+            ("codex", "gpt-x", "low"),
+            "des1",
+            (110, 110, 200),
+            "0",
+        ),
+    ]);
+    r.claude("dev1", sonnet, &[("m1", 20, [10, 20, 30, 40])]);
+    let sub = r.d.join("claude/projects/p/dev1/subagents");
+    fs::create_dir_all(&sub).unwrap();
+    let mut text = String::new();
+    for (id, usage) in [("m1", [10, 20, 30, 40]), ("m9", [1, 2, 3, 4])] {
+        let line = json!({"type": "assistant", "timestamp": report_time(30), "message": {"id": id,
+            "model": sonnet, "usage": {"input_tokens": usage[0], "output_tokens": usage[1],
+            "cache_read_input_tokens": usage[2], "cache_creation_input_tokens": usage[3]}}});
+        text.push_str(&format!("{line}\n"));
+    }
+    fs::write(sub.join("agent-x.jsonl"), text).unwrap();
+    let total = |input: u64, cached: u64, output: u64| {
+        json!({"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {
+            "input_tokens": input, "cached_input_tokens": cached, "output_tokens": output}}}})
+    };
+    let at = |mut line: Value, time: &str| {
+        line["timestamp"] = json!(time);
+        line
+    };
+    let archived = r.d.join("codex/archived_sessions");
+    fs::create_dir_all(&archived).unwrap();
+    let lines = [
+        at(total(500, 200, 20), &report_time(120)),
+        at(total(1000, 400, 50), &report_time(150)),
+    ];
+    let body: Vec<String> = lines.iter().map(Value::to_string).collect();
+    fs::write(
+        archived.join("rollout-2026-12-05T10-01-50-des1.jsonl"),
+        format!("{}\n", body.join("\n")),
+    )
+    .unwrap();
+    r.codex(
+        "sup1",
+        &[
+            r.context("2026-12-05T09:00:00.000Z", "gpt-5.4", "low"),
+            at(total(100, 0, 10), "2026-12-05T09:30:00.000Z"),
+            r.context(&report_time(1), "gpt-5.5", "high"),
+            at(total(1000, 500, 60), &report_time(60)),
+            at(total(1800, 900, 100), &report_time(120)),
+            at(total(5000, 900, 900), &report_time(3600)),
+        ],
+    );
+    let out = r.text();
+    let table: Vec<&str> = out.lines().skip(2).take(6).collect();
+    assert_eq!(
+        table,
+        [
+            "Role        Round  Sessions  Agent   Model              Effort   Time  Input  Output  Cache read  Cache write",
+            "dev         01            1  claude  claude-sonnet-5-5  high    1m30s     11      22          33           44",
+            "designer    01            1  codex   gpt-x              low     1m30s    600      50         400          n/a",
+            "supervisor  -             1  codex   gpt-5.5            high        -    800      90         900          n/a",
+            "Total                     3                                     3m00s   1.4k     162        1.3k          44+",
+            "",
+        ],
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_splits_the_wall_time_in_three() {
+    let r = Report::new("reporttimes");
+    let sonnet = "claude-sonnet-5-5";
+    let first = |text: &str| text.lines().next().unwrap().to_string();
+
+    r.write_sessions(&[
+        r.supervisor("claude", "sup1", 0),
+        r.supervisor("claude", "sup1", 1000),
+        r.row(
+            "dev",
+            "01",
+            ("claude", sonnet, "high"),
+            "dev1",
+            (10, 10, 70),
+            "stopped",
+        ),
+        {
+            let mut line = r.claude_row("dev", "01", sonnet, "high", "dev2", (1010, 1010, 1070));
+            line["run"] = json!(report_stamp(1000));
+            line
+        },
+    ]);
+    let out = r.text();
+    assert_eq!(
+        first(&out),
+        format!(
+            "Run of {}: 1 review round, 3 sessions, wall time 17m50s, active 2m00s, waiting 0s, other 15m50s",
+            r.id
+        )
+    );
+    assert!(
+        out.contains("\nsessions failed or started again: 1 (dev 01 started again)\n"),
+        "{out}"
+    );
+
+    r.write_sessions(&[
+        r.supervisor("claude", "sup1", 0),
+        r.row(
+            "dev",
+            "01",
+            ("claude", sonnet, "high"),
+            "dev1",
+            (10, 10, 70),
+            "1",
+        ),
+        r.claude_row("dev", "01", sonnet, "high", "dev2", (80, 80, 200)),
+    ]);
+    let out = r.text();
+    assert_eq!(
+        first(&out),
+        format!(
+            "Run of {}: 1 review round, 3 sessions, wall time 3m20s, active 3m00s, waiting 0s, other 20s",
+            r.id
+        )
+    );
+    assert!(
+        out.contains(
+            "\nsessions failed or started again: 2 (dev 01 failed, dev 01 started again)\n"
+        ),
+        "{out}"
+    );
+
+    r.write_sessions(&[
+        r.supervisor("claude", "sup1", 0),
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (10, 10, 60)),
+        r.claude_row("lead", "01", sonnet, "high", "lead1", (100, 100, 160)),
+        r.claude_row("audit-2", "01", sonnet, "high", "aud2", (110, 110, 200)),
+    ]);
+    let out = r.text();
+    assert_eq!(
+        first(&out),
+        format!(
+            "Run of {}: 1 review round, 4 sessions, wall time 3m20s, active 2m30s, waiting 0s, other 50s",
+            r.id
+        )
+    );
+    assert!(
+        out.lines()
+            .any(|line| line.starts_with("Total") && line.contains("  3m20s  ")),
+        "{out}"
+    );
+
+    r.standard();
+    let text = fs::read_to_string(r.docs().join("sessions.jsonl")).unwrap();
+    let old: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let mut value: Value = serde_json::from_str(line).unwrap();
+            let object = value.as_object_mut().unwrap();
+            object.remove("part_started");
+            object.remove("run");
+            value.to_string()
+        })
+        .collect();
+    fs::write(
+        r.docs().join("sessions.jsonl"),
+        format!("{}\n", old.join("\n")),
+    )
+    .unwrap();
+    let out = r.text();
+    assert_eq!(
+        first(&out),
+        format!(
+            "Run of {}: 2 review rounds, 6 sessions, wall time 10m54s, active 10m08s, waiting n/a, other n/a",
+            r.id
+        )
+    );
+    assert!(
+        out.contains("\ndev         01            1  claude  claude-sonnet-5-5  high     3m30s "),
+        "{out}"
+    );
+
+    r.standard();
+    r.live_session("07", "dev", "03", 700);
+    assert_eq!(
+        r.header(),
+        format!(
+            "Run of {}: 2 review rounds, 6 sessions, wall time 10m54s, active 8m08s, waiting 2m00s, other 46s, 1 session still running",
+            r.id
+        )
+    );
+    r.live_session("08", "dev", "01", 10);
+    assert_eq!(
+        r.header(),
+        format!(
+            "Run of {}: 2 review rounds, 5 sessions, wall time 10m54s, active 6m38s, waiting 0s, other 4m16s, 2 sessions still running",
+            r.id
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_lists_rows_in_the_order_of_the_first_start() {
+    let r = Report::new("reportorder");
+    let sonnet = "claude-sonnet-5-5";
+    r.write_sessions(&[
+        r.supervisor("claude", "sup1", 0),
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (0, 0, 60)),
+        r.claude_row("audit-2", "01", sonnet, "high", "aud2", (90, 90, 120)),
+        r.claude_row("lead", "01", sonnet, "high", "lead1", (70, 70, 300)),
+    ]);
+    let out = r.text();
+    let roles: Vec<&str> = out
+        .lines()
+        .skip(3)
+        .take_while(|l| !l.is_empty())
+        .map(|l| l.split_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(
+        roles,
+        ["dev", "lead", "audit-2", "supervisor", "Total"],
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_shows_n_a_for_a_transcript_that_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Report::new("reportunreadable");
+    r.standard();
+    let dir = r.d.join("claude/projects/p");
+    fs::set_permissions(dir.join("dev1.jsonl"), fs::Permissions::from_mode(0o000)).unwrap();
+    fs::write(dir.join("lead1.jsonl"), "garbage\nmore garbage\n").unwrap();
+    fs::write(dir.join("dev2.jsonl"), "{\"type\":\"user\"}\n").unwrap();
+    let out = r.text();
+    let rows: Vec<&str> = out.lines().skip(3).take_while(|l| !l.is_empty()).collect();
+    let cells =
+        |row: &str| -> Vec<String> { row.split_whitespace().skip(7).map(str::to_string).collect() };
+    assert_eq!(cells(rows[0]), ["n/a"; 4], "{out}");
+    assert_eq!(cells(rows[1]), ["n/a"; 4], "{out}");
+    assert_eq!(cells(rows[2]), ["0"; 4], "{out}");
+    let total = rows.last().unwrap();
+    assert!(total.starts_with("Total"), "{out}");
+    assert!(total.contains('+'), "{out}");
+}
+
+#[cfg(unix)]
+fn report_with_subagent_file(name: &str, content: &str, mode: u32) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Report::new(name);
+    let sonnet = "claude-sonnet-5-5";
+    r.write_sessions(&[r.claude_row("dev", "01", sonnet, "high", "dev1", (0, 0, 60))]);
+    r.claude("dev1", sonnet, &[("m1", 10, [1, 2, 3, 4])]);
+    let sub = r.d.join("claude/projects/p/dev1/subagents");
+    fs::create_dir_all(&sub).unwrap();
+    let file = sub.join("agent-1.jsonl");
+    fs::write(&file, content).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    let out = r.text();
+    let row = out
+        .lines()
+        .skip(3)
+        .find(|l| l.starts_with("dev "))
+        .unwrap()
+        .to_string();
+    row.split_whitespace().skip(7).map(str::to_string).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_shows_n_a_when_a_subagent_file_cannot_be_read() {
+    let cells = report_with_subagent_file("reportsubunreadable", "{\"type\":\"user\"}\n", 0o000);
+    assert_eq!(cells, ["n/a"; 4]);
+    let cells = report_with_subagent_file("reportsubreadable", "{\"type\":\"user\"}\n", 0o644);
+    assert_eq!(cells, ["1", "2", "3", "4"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_shows_n_a_when_a_subagent_file_is_not_json() {
+    let cells = report_with_subagent_file("reportsubgarbage", "garbage\n", 0o644);
+    assert_eq!(cells, ["n/a"; 4]);
+    let cells =
+        report_with_subagent_file("reportsubskip", "preamble\n{\"type\":\"user\"}\n", 0o644);
+    assert_eq!(cells, ["1", "2", "3", "4"]);
+    let cells = report_with_subagent_file("reportsubindent", "  {\"type\":\"user\"}\n", 0o644);
+    assert_eq!(cells, ["n/a"; 4]);
+    let cells = report_with_subagent_file(
+        "reportsubfirstbrace",
+        "{broken\n{\"type\":\"user\"}\n",
+        0o644,
+    );
+    assert_eq!(cells, ["n/a"; 4]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_counts_a_round_whose_only_session_still_runs() {
+    let r = Report::new("reportliveround");
+    let sonnet = "claude-sonnet-5-5";
+    r.write_sessions(&[
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (0, 0, 60)),
+        r.claude_row("lead", "01", sonnet, "high", "lead1", (70, 70, 120)),
+        r.claude_row("dev", "02", sonnet, "high", "dev2", (130, 130, 160)),
+    ]);
+    r.live_session("09", "dev", "02", 130);
+    let out = r.text();
+    assert!(
+        out.starts_with(&format!(
+            "Run of {}: 2 review rounds, 2 sessions, wall time 2m00s, active 1m50s, waiting 0s, other 10s, 1 session still running\n",
+            r.id
+        )),
+        "{out}"
+    );
+    assert!(out.contains("\nround 02: no decision\n"), "{out}");
+    assert!(
+        !out.lines().any(|l| {
+            let mut words = l.split_whitespace();
+            words.next() == Some("dev") && words.next() == Some("02")
+        }),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_counts_a_wait_that_overlaps_a_part_of_another_session() {
+    let r = Report::new("reportoverlap");
+    let sonnet = "claude-sonnet-5-5";
+    r.write_sessions(&[
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (0, 0, 60)),
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (0, 180, 240)),
+        r.claude_row("lead", "01", sonnet, "high", "lead1", (100, 100, 200)),
+    ]);
+    assert_eq!(
+        r.header(),
+        format!(
+            "Run of {}: 1 review round, 2 sessions, wall time 4m00s, active 3m20s, waiting 40s, other 0s",
+            r.id
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_leaves_out_a_line_with_a_time_that_cannot_be_read() {
+    let r = Report::new("reportbadline");
+    let sonnet = "claude-sonnet-5-5";
+    let mut bad_start = r.claude_row("lead", "01", sonnet, "high", "lead1", (100, 100, 200));
+    bad_start["started"] = json!("bad");
+    let mut bad_end = r.claude_row("closer", "01", sonnet, "high", "clo1", (300, 300, 400));
+    bad_end["ended"] = json!("");
+    let mut bad_part = r.claude_row("audit-2", "01", sonnet, "high", "aud2", (300, 300, 400));
+    bad_part["part_started"] = json!("bad");
+    r.write_sessions(&[
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (0, 0, 60)),
+        bad_start,
+        bad_end,
+        bad_part,
+    ]);
+    let o = r.report();
+    assert!(o.status.success());
+    assert!(
+        o.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.starts_with(&format!(
+            "Run of {}: 1 review round, 1 session, wall time 1m00s, active 1m00s, waiting 0s, other 0s\n",
+            r.id
+        )),
+        "{out}"
+    );
+    assert!(out.contains("\ndev   "), "{out}");
+    assert!(!out.contains("\nlead "), "{out}");
+    let mut only_bad = r.claude_row("dev", "01", sonnet, "high", "dev1", (0, 0, 60));
+    only_bad["ended"] = json!("");
+    r.write_sessions(&[only_bad]);
+    assert_eq!(r.text(), format!("Run of {}: no sessions yet\n", r.id));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_starts_again_only_after_a_session_that_did_not_end_well() {
+    let r = Report::new("reportagain");
+    let sonnet = "claude-sonnet-5-5";
+    r.write_sessions(&[
+        r.claude_row("designer", "00", sonnet, "high", "des1", (0, 0, 60)),
+        r.claude_row(
+            "contract-auditor",
+            "00",
+            sonnet,
+            "high",
+            "ca1",
+            (70, 70, 120),
+        ),
+        r.claude_row("designer", "00", sonnet, "high", "des2", (130, 130, 200)),
+    ]);
+    let out = r.text();
+    assert!(
+        out.contains("\nsessions failed or started again: 0\n"),
+        "{out}"
+    );
+    r.write_sessions(&[
+        r.row(
+            "dev",
+            "01",
+            ("claude", sonnet, "high"),
+            "dev1",
+            (0, 0, 60),
+            "gone",
+        ),
+        r.claude_row("dev", "01", sonnet, "high", "dev2", (70, 70, 120)),
+        r.claude_row("dev", "01", sonnet, "high", "dev3", (130, 130, 200)),
+    ]);
+    let out = r.text();
+    assert!(
+        out.contains("\nsessions failed or started again: 1 (dev 01 started again)\n"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_writes_numbers_and_times_in_short_form() {
+    let r = Report::new("reportforms");
+    let sonnet = "claude-sonnet-5-5";
+    r.write_sessions(&[
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (10, 10, 34)),
+        r.claude_row("lead", "01", sonnet, "high", "lead1", (40, 40, 222)),
+        r.claude_row("closer", "01", sonnet, "high", "clo1", (300, 300, 4020)),
+        r.row(
+            "designer",
+            "00",
+            ("agy", "", ""),
+            "des1",
+            (4100, 4100, 4101),
+            "0",
+        ),
+    ]);
+    r.claude(
+        "dev1",
+        sonnet,
+        &[("m1", 20, [842, 412_300, 999_950, 12_400_000])],
+    );
+    r.claude("lead1", sonnet, &[("m1", 50, [999_949, 6100, 0, 1000])]);
+    r.claude("clo1", sonnet, &[("m1", 310, [1, 2, 3, 4])]);
+    let out = r.text();
+    let table: Vec<&str> = out.lines().skip(2).take(7).collect();
+    assert_eq!(
+        table,
+        [
+            "Role      Round  Sessions  Agent   Model              Effort   Time   Input   Output  Cache read  Cache write",
+            "dev       01            1  claude  claude-sonnet-5-5  high      24s     842   412.3k        1.0M        12.4M",
+            "lead      01            1  claude  claude-sonnet-5-5  high    3m02s  999.9k     6.1k           0         1.0k",
+            "closer    01            1  claude  claude-sonnet-5-5  high    1h02m       1        2           3            4",
+            "designer  00            1  agy     -                  -          1s     n/a      n/a         n/a          n/a",
+            "Total                   4                                     1h05m   1.0M+  418.4k+       1.0M+       12.4M+",
+            "",
+        ],
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_names_the_verdicts_questions_and_commits() {
+    let r = Report::new("reportlines");
+    r.standard();
+    ok(
+        &r.main,
+        &[
+            "note",
+            &r.id,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    ok(
+        &r.main,
+        &[
+            "note",
+            &r.id,
+            "--by",
+            "contract-auditor",
+            "contract audit: accepted with notes",
+        ],
+    );
+    r.write(
+        &format!(".blt/docs/{}/contract-audit.md", r.key),
+        "# Contract audit\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA1 (P3) One\n\n### CA2 (P2) Two\n\n## Sources\n",
+    );
+    r.decision(
+        "01",
+        "changes needed",
+        &["D1 (P1) One", "D2 (P2) Two", "D3 (P2) Three"],
+    );
+    r.write(
+        &format!(".blt/docs/{}/questions/01-dev.md", r.key),
+        "## Question\n\nA?\n\n## Answer\n\nYes.\n\n## Question\n\nB?\n\n## Answer\n\nNo.\n",
+    );
+    r.write(
+        &format!(".blt/docs/{}/questions/02-lead.md", r.key),
+        "## Question\n\nC?\n",
+    );
+    let out = r.text();
+    assert!(
+        out.ends_with("\n\ncontract audit 1: changes needed\ncontract audit 2: accepted with notes, P2 1, P3 1\nround 01: changes needed, P1 1, P2 2\nround 02: no decision\nquestions to the person: 3\nsessions failed or started again: 0\ncommit: none\n"),
+        "{out}"
+    );
+
+    r.decision("02", "accepted with notes", &["D1 (P3) One"]);
+    assert!(r.text().contains("\nround 02: accepted with notes, P3 1\n"));
+    r.decision("02", "changes needed | accepted", &[]);
+    assert!(r.text().contains("\nround 02: no decision\n"));
+
+    r.decision("02", "accepted", &[]);
+    r.write(
+        &format!(".blt/docs/{}/review/round-02/handoff.md", r.key),
+        "Worktree: x\nBranch: main\nFingerprint: HEAD 0000000 diff 0 untracked 0\n",
+    );
+    let sessions = r.state_sessions().join("01");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(
+        sessions.join("info"),
+        "role=closer\nround=02\nstarted=2026-12-05T10:10:30Z\n",
+    )
+    .unwrap();
+    fs::write(sessions.join("exit"), "0\n").unwrap();
+    fs::write(
+        sessions.join("result"),
+        "Not committed: the registry has other changes\n",
+    )
+    .unwrap();
+    assert!(
+        r.text()
+            .ends_with("\ncommit: none (Not committed: the registry has other changes)\n"),
+        "{}",
+        r.text()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_names_every_code_commit_of_the_change() {
+    let r = Report::new("reportcommits");
+    r.standard();
+    let init = closer_git(&r.main, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    fs::write(r.main.join("a.txt"), "x1\nx2\nx3\ny1\n").unwrap();
+    closer_git(&r.main, &["add", "a.txt"]);
+    closer_git(&r.main, &["commit", "-qm", "First part"]);
+    let first = closer_git(&r.main, &["rev-parse", "--short", "HEAD"])
+        .trim()
+        .to_string();
+    fs::write(r.main.join("a.txt"), "x2\nx3\ny1\n").unwrap();
+    fs::write(r.main.join("b.txt"), "b1\nb2\n").unwrap();
+    closer_git(&r.main, &["add", "a.txt", "b.txt"]);
+    closer_git(&r.main, &["commit", "-qm", "Second part"]);
+    let second = closer_git(&r.main, &["rev-parse", "--short", "HEAD"])
+        .trim()
+        .to_string();
+    let change = r.change_hash(&init, "HEAD");
+    r.handoff("02", &init, Some(&change));
+    r.decision("02", "accepted", &[]);
+    r.close_commit();
+    let out = r.text();
+    assert!(
+        out.ends_with(&format!(
+            "\ncommits: 2, {first}..{second}, 2 files, +3 -1\n"
+        )),
+        "{out}"
+    );
+
+    r.handoff("02", &init, None);
+    assert!(r.text().ends_with("\ncommit: none\n"));
+    r.handoff(
+        "02",
+        &init,
+        Some("0123456789012345678901234567890123456789"),
+    );
+    assert!(r.text().ends_with("\ncommit: none\n"));
+}
+
+#[cfg(unix)]
+fn report_listing(dir: &Path, into: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
+        let meta = fs::symlink_metadata(&path).unwrap();
+        into.push((path.clone(), meta.len(), meta.modified().unwrap()));
+        if meta.is_dir() {
+            report_listing(&path, into);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_states_and_refusals() {
+    let r = Report::new("reportstates");
+    let empty = format!("Run of {}: no sessions yet\n", r.id);
+    let o = r.report();
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), empty);
+    assert!(o.stderr.is_empty());
+
+    r.write_sessions(&[r.supervisor("claude", "sup1", 0)]);
+    assert_eq!(r.text(), empty);
+
+    let sonnet = "claude-sonnet-5-5";
+    r.write_sessions(&[
+        r.supervisor("claude", "sup1", 0),
+        r.claude_row("dev", "01", sonnet, "high", "dev1", (10, 10, 70)),
+    ]);
+    r.live_session("01", "dev", "01", 10);
+    assert_eq!(r.text(), empty);
+
+    r.standard();
+    r.live_session("02", "audit-2", "02", 600);
+    let mut before = Vec::new();
+    report_listing(&r.d, &mut before);
+    let text = r.text();
+    assert!(
+        text.lines()
+            .next()
+            .unwrap()
+            .ends_with(", 2 sessions still running"),
+        "{text}"
+    );
+    let mut after = Vec::new();
+    report_listing(&r.d, &mut after);
+    assert_eq!(before, after, "report writes no file");
+    assert!(
+        !r.state_sessions()
+            .parent()
+            .unwrap()
+            .join("sessions.lock")
+            .exists(),
+        "report takes no lock"
+    );
+
+    for args in [
+        vec!["report"],
+        vec!["report", "a", "b"],
+        vec!["report", ""],
+        vec!["report", "--x"],
+    ] {
+        let o = r.command(&args).output().unwrap();
+        loop_checked_refused(o, &args, "blt-loop: usage: blt-loop report ID");
+    }
+    let o = r.command(&["report", "B999"]).output().unwrap();
+    assert!(!o.status.success());
+    assert!(o.stdout.is_empty());
+    assert!(!o.stderr.is_empty());
+    assert!(
+        loop_ok(&r.main, &["--help"]).contains("findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop flow ")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_tells_the_supervisor_to_show_the_report() {
+    let s = Supervised::new("sreportstep", &["claude"]);
+    let id = add(&s.main, "Report step");
+    let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+    let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    let step = format!(
+        "6. **Closer:** when the lead accepts, `blt-loop session start {id} close`. When it ends, tell the person the `Commit:` or `Not committed:` line that wait printed, if there is one, and show `blt-loop status {id}`. Then run `blt-loop report {id}` and put its output, as it is, in a code block before `Next:`. If it fails, say so in one line and go on."
+    );
+    assert!(prose.contains(&step), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_records_the_parts_the_run_and_the_supervisor() {
+    let s = Supervised::new("srecord", &["claude"]);
+    let id = add(&s.main, "Parts");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    let env = [
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "supervisor-session-1"),
+    ];
+    let lines = || -> Vec<Value> {
+        fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl")))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let work = s.ok(&["work", &id], &env);
+    assert!(
+        work.contains("contract audits: 0 of 3, review rounds: 0 of 3"),
+        "{work}"
+    );
+    let state = fs::read_dir(s.root.join("state/blt-loop"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join(&key))
+        .find(|p| p.is_dir())
+        .unwrap();
+    let run = fs::read_to_string(state.join("run")).unwrap();
+    let run = run
+        .lines()
+        .find_map(|l| l.strip_prefix("started="))
+        .unwrap()
+        .to_string();
+    let first = lines();
+    assert_eq!(first.len(), 1);
+    let supervisor = &first[0];
+    assert_eq!(supervisor["role"], "supervisor");
+    assert_eq!(supervisor["agent"], "claude");
+    assert_eq!(supervisor["session"], "supervisor-session-1");
+    assert_eq!(supervisor["run"], run.as_str());
+    assert_eq!(supervisor["part_started"], supervisor["started"]);
+    assert_eq!(supervisor["ended"], "");
+    let status = s.ok(&["status", &id], &[]);
+    assert!(!status.contains("supervisor"), "{status}");
+
+    s.ok(
+        &["session", "start", &id, "architect"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("00-architect: ended, exit code 1\n")
+    );
+    let out = s.ok(
+        &["session", "start", &id, "architect"],
+        &[("FAKE_ACT", "question")],
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    s.wait_for(&id, &[]);
+    std::thread::sleep(Duration::from_millis(1100));
+    s.answer(&id, &question, "Yes.");
+    assert_eq!(s.wait_for(&id, &[]), "00-architect: ended, exit code 0\n");
+    let all = lines();
+    let architect: Vec<&Value> = all.iter().filter(|l| l["role"] == "architect").collect();
+    assert_eq!(architect.len(), 3, "{all:?}");
+    assert_eq!(architect[0]["exit"], "1");
+    assert_eq!(architect[0]["part_started"], architect[0]["started"]);
+    assert_ne!(architect[1]["session"], architect[0]["session"]);
+    assert_eq!(architect[1]["part_started"], architect[1]["started"]);
+    assert_eq!(architect[2]["session"], architect[1]["session"]);
+    assert_eq!(architect[2]["started"], architect[1]["started"]);
+    assert_ne!(architect[2]["part_started"], architect[1]["part_started"]);
+    assert!(architect[2]["part_started"].as_str() > architect[1]["part_started"].as_str());
+    for line in &architect {
+        assert_eq!(line["run"], run.as_str(), "{line}");
+    }
+
+    let before = s.ok(&["status", &id], &[]);
+    let again = s.ok(&["work", &id], &env);
+    assert!(
+        again.contains("contract audits: 0 of 3, review rounds: 0 of 3"),
+        "{again}"
+    );
+    assert_eq!(
+        lines().iter().filter(|l| l["role"] == "supervisor").count(),
+        2
+    );
+    assert_eq!(s.ok(&["status", &id], &[]), before);
+    s.refused(
+        &["session", "start", &id, "architect"],
+        &[],
+        &format!("a session of architect in round 00 of {id} already exists; blt-loop does not start it again.\n"),
     );
 }

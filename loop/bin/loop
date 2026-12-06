@@ -55,6 +55,7 @@ Usage:
                                   with --show, only print the settings
   blt-loop status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
+  blt-loop report ID              run summary: sessions, time, tokens
   blt-loop flow                   the review loop, step by step
   blt-loop fingerprint            code fingerprint for a handoff
 
@@ -1395,6 +1396,8 @@ accepted_on_main() {
                 { [ -z "$floor" ] || (cd "$MAIN" && git merge-base --is-ancestor "$floor" "$base"); } &&
                 [ "$(cd "$MAIN" && change_of "$base" "$candidate")" = "$accepted" ]; then
                 PROOF=$(cd "$MAIN" && git rev-parse --short "$candidate")
+                FOUND_BASE=$base
+                FOUND_TIP=$candidate
                 STATE="the accepted change of round $ROUND, on $MAIN_BRANCH ($PROOF)"
                 return 0
             fi
@@ -3298,11 +3301,14 @@ record_session() {
         --arg effort "$(value "$dir/info" effort)" \
         --arg session "$(value "$dir/info" sid)" \
         --arg started "$(value "$dir/info" started)" \
+        --arg part "$(value "$dir/info" part)" \
+        --arg run "$(value "$dir/info" run)" \
         --arg ended "$(value "$dir/info" ended)" \
         --arg exit "${2:-$(cat "$dir/exit" 2>/dev/null)}" \
         --arg question "$(value "$dir/info" question)" \
         '{role: $role, round: $round, auditor: $auditor, agent: $agent, model: $model, effort: $effort,
-          session: $session, started: $started, ended: $ended, exit: $exit, question: $question}')
+          session: $session, started: $started, part_started: $part, run: $run, ended: $ended, exit: $exit,
+          question: $question}')
     mkdir -p "$(dirname "$sessions")"
     printf '%s\n' "$line" >>"$sessions"
 }
@@ -3643,6 +3649,7 @@ session_launch() {
     tmp=$(mktemp -d) || refuse "cannot make a temporary directory"
     sid=
     [ "$agent" = claude ] && sid=$(new_uuid)
+    began=$(now)
     {
         printf 'id=%s\n' "$ID"
         printf 'root=%s\n' "$ROOT"
@@ -3658,7 +3665,9 @@ session_launch() {
         printf 'question=%s\n' "$question"
         printf 'tmp=%s\n' "$tmp"
         printf 'worktree=%s\n' "$worktree"
-        printf 'started=%s\n' "$(now)"
+        printf 'started=%s\n' "$began"
+        printf 'part=%s\n' "$began"
+        printf 'run=%s\n' "$(value "$RUN_FILE" started)"
         case $agent in
             claude | agy) printf 'call=/blt-loop %s\n' "$call" ;;
             *) printf 'call=$blt-loop %s\n' "$call" ;;
@@ -3779,6 +3788,7 @@ session_answer() {
     mkdir -p "$tmp"
     rm -f "$found/exit" "$found/reported" "$found/result"
     set_value "$found/info" ended ""
+    set_value "$found/info" part "$(now)"
     pid=$(detach "$SELF" session _run "$found" resume) || exit 2
     printf '%s\n' "$pid" >"$found/pid"
     printf 'Resumed: %s (%s), process group %s\n' "$(session_name "$found")" \
@@ -3928,6 +3938,7 @@ role_work() {
         [ -n "$limit" ] || limit=${PROFILE_ROUNDS:-3}
         new_run work "$limit"
     fi
+    record_supervisor
     printf 'Role:  supervisor\n'
     printf 'Issue: %s (%s)\n' "$ID" "$STATUS"
     printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
@@ -3981,9 +3992,448 @@ role_work() {
     instructions supervisor.md
 }
 
+record_supervisor() {
+    own=$(own_agent)
+    [ -n "$own" ] || return 0
+    case $own in
+        claude) own_sid=${CLAUDE_CODE_SESSION_ID:-} ;;
+        codex) own_sid=${CODEX_THREAD_ID:-} ;;
+        agy) own_sid=${ANTIGRAVITY_CONVERSATION_ID:-} ;;
+    esac
+    began=$(now)
+    line=$(jq -nc --arg agent "$own" --arg session "$own_sid" --arg started "$began" \
+        --arg run "$(value "$RUN_FILE" started)" \
+        '{role: "supervisor", round: "", auditor: "", agent: $agent, model: "", effort: "",
+          session: $session, started: $started, part_started: $started, run: $run, ended: "", exit: "",
+          question: ""}')
+    mkdir -p "$ROOT/$DOCS" || exit 2
+    printf '%s\n' "$line" >>"$ROOT/$DOCS/sessions.jsonl"
+}
+
 preparation_note() {
     printf '%s\n' "$NOTES" | grep '^- [^ ]* [^ ]* UTC supervisor: preparation: ' | tail -n 1 |
         sed -E 's/^- ([^ ]* [^ ]*) UTC supervisor: /\1: /'
+}
+
+US=$(printf '\037')
+
+report_key() {
+    printf '%s|%s|%s' "$(value "$1/info" role)" "$(value "$1/info" round)" "$(value "$1/info" started)"
+}
+
+report_data() {
+    jq -Rrn --arg running "$1" '
+        def e: (.[0:19] + "Z") | fromdateiso8601;
+        def ok: try (e | true) catch false;
+        def good: if .role == "supervisor" then (.started | ok) and ((.run // "") == "" or (.run | ok))
+            else (.started | ok) and (.ended | ok) and ((.part_started // "") == "" or (.part_started | ok)) end;
+        def row: map(tostring) | join("\u001f");
+        def skey: if ((.session // "") != "") then .session else "\(.role)|\(.round)|\(.started)" end;
+        def rkey: "\(.role)|\(.round)|\(.started)";
+        def merge: sort_by(.[0]) | reduce .[] as $i ([]; if length > 0 and $i[0] <= .[-1][1] then .[-1][1] |= ([., $i[1]] | max) else . + [$i] end);
+        def span: map(.[1] - .[0]) | add // 0;
+        def cut($act): map(. as $w | ($w[1] - $w[0]) - ([$act[] | ([.[1], $w[1]] | min) - ([.[0], $w[0]] | max) | select(. > 0)] | add // 0)) | add // 0;
+        [inputs | fromjson? | objects] | to_entries | map(.value + {n: .key}) | map(select(good)) as $all
+        | ($running | split("\n") | map(select(. != ""))) as $run
+        | [$all[] | select(.role != "supervisor") | select((rkey) as $k | ($run | any(. == $k)) | not)] as $roles
+        | [$all[] | select(.role == "supervisor")] as $sups
+        | if ($roles | length) == 0 then "E" else
+          ($roles | group_by(skey) | map(sort_by(.n)) | map(
+              . as $g
+              | ($g | any(.[]; (.part_started // "") == "")) as $old
+              | (if $old then [[($g[0].started | e), ($g | map(.ended | e) | max)]]
+                 else ($g | map([(.part_started | e), (.ended | e)]) | sort_by(.[0])) end) as $parts
+              | {first: $g[0], n: $g[0].n, old: $old, parts: $parts, active: ($parts | span),
+                 gaps: (if $old then [] else [range(1; $parts | length) as $i | [$parts[$i - 1][1], $parts[$i][0]] | select(.[1] > .[0])] end),
+                 exit: ($g[-1].exit // "" | tostring), start: ($g[0].started | e), end: ($parts | map(.[1]) | max)}
+          ) | sort_by([.start, .n])) as $S
+          | ($S | map(.parts[]) | merge) as $act
+          | ($S | map(.gaps[]) | merge) as $wt
+          | ([$S[].start] + [$sups[] | .started | e] | min) as $t0
+          | ([$S[].end] | max) as $t1
+          | ($t1 - $t0) as $wall
+          | ($act | span) as $A
+          | ($wt | cut($act)) as $W
+          | ($S | any(.[]; .old)) as $old
+          | ([$wall - $A - $W, 0] | max) as $O
+          | ([$all[] | select(.role != "supervisor") | .round | tonumber? // empty] | max // 0) as $R
+          | (["H", $R, $wall, $A, (if $old then "n/a" else $W end), (if $old then "n/a" else $O end)] | row),
+            ($S[] | ["S", .first.role, .first.round, .first.agent, .first.model, .first.effort, (.first.session // ""), .active] | row),
+            ($sups | group_by(skey) | map(sort_by(.n)) | sort_by(.[0].n)[] | . as $g
+              | ($g | map(.run // "") | unique | map(select(. != "")) | map(. as $r
+                  | ([$roles[] | select((.run // "") == $r) | .ended | e] | max) as $z
+                  | select($z != null) | [($r | e), $z])) as $w
+              | ["U", $g[0].agent, ($g[0].session // ""), ($w | tojson)] | row),
+            (([$S[] | select(.exit | test("^[0-9]+$") and . != "0") | {t: .end, i: .n, text: "\(.first.role) \(.first.round) failed"}]
+              + [$S | group_by([.first.role, .first.round])[] | sort_by([.start, .n]) | . as $q
+                 | range(1; length) as $i | $q[$i] | select($q[$i - 1].exit | (test("^[0-9]+$") and . != "0") or . == "stopped" or . == "gone")
+                 | {t: .start, i: .n, text: "\(.first.role) \(.first.round) started again"}])
+              | sort_by([.t, .i])[] | ["F", .text] | row)
+          end' "$2"
+}
+
+report_cells() {
+    jq -Rrn --argjson win "$1" '
+        def e: (.[0:19] + "Z") | fromdateiso8601;
+        def row: map(tostring) | join("\u001f");
+        def cell(f): . as $a | ([$a[] | f | select(. != null)]) as $v
+            | if ($a | length) > 0 and ($v | length) == 0 then "n/a" else ($v | add // 0) end;
+        '"$2"'
+        | map(select($win == null or (.t as $t | $win | any(.[0] <= $t and $t <= .[1])))) | sort_by(.t)
+        | [cell(.i), cell(.o), cell(.r), cell(.w),
+           (([.[] | .model | select(. != null and . != "" and . != "<synthetic>")] | last) // "n/a"),
+           (([.[] | .effort | select(. != null and . != "")] | last) // "n/a")] | row'
+}
+
+report_claude_program='[inputs | fromjson? | objects
+    | select(.type == "assistant" and (.message.id? != null) and (.message.usage? != null))
+    | {id: .message.id, t: ((.timestamp // "1970-01-01T00:00:00Z") | e), model: .message.model, effort: null,
+       i: .message.usage.input_tokens, o: .message.usage.output_tokens,
+       r: .message.usage.cache_read_input_tokens, w: .message.usage.cache_creation_input_tokens}]
+    | unique_by(.id)'
+
+report_codex_program='[inputs | fromjson? | objects] | to_entries as $lines
+    | (reduce $lines[] as $l ({ctx: {model: null, effort: null}, rec: [], tot: []};
+        ($l.value) as $v
+        | if $v.type == "turn_context" then
+            .ctx = {model: ($v.payload.model // null),
+                    effort: ($v.payload.effort // $v.payload.collaboration_mode.settings.reasoning_effort // null)}
+          elif $v.type == "token_usage_record" and ($v.payload.usage? != null) then
+            .rec += [{id: ($v.payload.response_id // "line \($l.key)"), t: (($v.timestamp // "1970-01-01T00:00:00Z") | e),
+                      model: .ctx.model, effort: .ctx.effort,
+                      i: (if $v.payload.usage.input_tokens == null then null else $v.payload.usage.input_tokens - ($v.payload.usage.cached_input_tokens // 0) end),
+                      o: $v.payload.usage.output_tokens, r: $v.payload.usage.cached_input_tokens,
+                      w: $v.payload.usage.cache_write_input_tokens}]
+          elif $v.type == "event_msg" and $v.payload.type == "token_count" and ($v.payload.info.total_token_usage? != null) then
+            .tot += [{t: (($v.timestamp // "1970-01-01T00:00:00Z") | e), model: .ctx.model, effort: .ctx.effort, u: $v.payload.info.total_token_usage}]
+          else . end)) as $s
+    | if ($s.rec | length) > 0 then $s.rec | unique_by(.id)
+      else
+        def at($u): {i: (if $u.input_tokens == null then null else $u.input_tokens - ($u.cached_input_tokens // 0) end),
+                     o: $u.output_tokens, r: $u.cached_input_tokens, w: null};
+        def sub($a; $b): {i: (if $a.i == null then null else $a.i - ($b.i // 0) end), o: (if $a.o == null then null else $a.o - ($b.o // 0) end),
+                          r: (if $a.r == null then null else $a.r - ($b.r // 0) end), w: null};
+        ($s.tot) as $t
+        | ($win // [[0, 99999999999]]) as $w
+        | [$w[] | . as $x
+            | ([$t[] | select(.t <= $x[1])] | last) as $after
+            | ([$t[] | select(.t < $x[0])] | last) as $before
+            | select($after != null)
+            | sub(at($after.u); (if $before == null then {} else at($before.u) end))
+              + {t: $x[0], model: $after.model, effort: $after.effort}]
+      end'
+
+report_tokens() {
+    agent=$1
+    sid=$2
+    win=$3
+    none="n/a${US}n/a${US}n/a${US}n/a${US}n/a${US}n/a"
+    if [ -z "$sid" ]; then
+        printf '%s\n' "$none"
+        return
+    fi
+    set --
+    case $agent in
+        claude)
+            base=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+            for file in "$base"/projects/*/"$sid".jsonl "$base"/projects/*/"$sid"/subagents/*.jsonl; do
+                [ -f "$file" ] && set -- "$@" "$file"
+            done
+            program=$report_claude_program
+            ;;
+        codex)
+            base=${CODEX_HOME:-$HOME/.codex}
+            for file in "$base"/sessions/*/*/*/rollout-*-"$sid".jsonl "$base"/archived_sessions/rollout-*-"$sid".jsonl; do
+                [ -f "$file" ] && set -- "$@" "$file"
+            done
+            program=$report_codex_program
+            ;;
+        *) set -- ;;
+    esac
+    if [ $# -eq 0 ]; then
+        printf '%s\n' "$none"
+        return
+    fi
+    for file in "$@"; do
+        if [ ! -r "$file" ]; then
+            printf '%s\n' "$none"
+            return
+        fi
+    done
+    for file in "$@"; do
+        seen=$(grep -h -m 1 '^{' -- "$file" 2>/dev/null |
+            jq -Rn '[inputs | fromjson? | objects] | length > 0' 2>/dev/null) || seen=
+        if [ "$seen" != true ]; then
+            printf '%s\n' "$none"
+            return
+        fi
+    done
+    if [ "$agent" = codex ]; then
+        grep -h -e turn_context -e token_usage_record -e token_count -- "$@" 2>/dev/null
+    else
+        cat "$@" 2>/dev/null
+    fi | report_cells "$win" "$program" 2>/dev/null || printf '%s\n' "$none"
+}
+
+report_table() {
+    awk -F "$US" -v id="$1" -v running="$2" '
+        function num(n,   k) {
+            if (n < 1000) return sprintf("%d", n)
+            if (n < 999950) { k = int((n + 50) / 100); return sprintf("%d.%dk", int(k / 10), k % 10) }
+            k = int((n + 50000) / 100000)
+            return sprintf("%d.%dM", int(k / 10), k % 10)
+        }
+        function clock(s) {
+            s = int(s)
+            if (s < 60) return s "s"
+            if (s < 3600) return sprintf("%dm%02ds", int(s / 60), s % 60)
+            return sprintf("%dh%02dm", int(s / 3600), int((s % 3600) / 60))
+        }
+        function plural(n, one, many) { return n " " (n == 1 ? one : many) }
+        function add(r, j, t) {
+            if (t == "n/a" || t == "") unk[r, j]++
+            else { sum[r, j] += t; kn[r, j]++ }
+        }
+        function shown(s, k, u) { return k == 0 ? "n/a" : num(s) (u > 0 ? "+" : "") }
+        function pad(s, w, right) {
+            return right ? sprintf("%" w "s", s) : sprintf("%-" w "s", s)
+        }
+        $1 == "H" { rounds = $2; wall = $3; active = $4; waiting = $5; other = $6 }
+        $1 == "S" {
+            key = $2 SUBSEP $3 SUBSEP $4 SUBSEP $5 SUBSEP $6
+            if (!(key in at)) {
+                n++
+                at[key] = n
+                cell[n, 1] = $2; cell[n, 2] = $3; cell[n, 4] = ($4 == "" ? "-" : $4)
+                cell[n, 5] = ($5 == "" ? "-" : $5); cell[n, 6] = ($6 == "" ? "-" : $6)
+            }
+            r = at[key]
+            count[r]++
+            secs[r] += $8
+            for (j = 1; j <= 4; j++) add(r, j, $(8 + j))
+        }
+        $1 == "U" {
+            key = "supervisor" SUBSEP $2
+            if (!(key in at)) {
+                n++
+                at[key] = n
+                sup[n] = 1
+                cell[n, 1] = "supervisor"; cell[n, 2] = "-"; cell[n, 4] = $2
+                cell[n, 5] = "n/a"; cell[n, 6] = "n/a"
+            }
+            r = at[key]
+            count[r]++
+            for (j = 1; j <= 4; j++) add(r, j, $(4 + j))
+            if ($9 != "n/a" && $9 != "") cell[r, 5] = $9
+            if ($10 != "n/a" && $10 != "") cell[r, 6] = $10
+        }
+        END {
+            ordered = 0
+            for (r = 1; r <= n; r++) if (!sup[r]) order[++ordered] = r
+            for (r = 1; r <= n; r++) if (sup[r]) order[++ordered] = r
+            head[1] = "Role"; head[2] = "Round"; head[3] = "Sessions"; head[4] = "Agent"; head[5] = "Model"
+            head[6] = "Effort"; head[7] = "Time"; head[8] = "Input"; head[9] = "Output"; head[10] = "Cache read"
+            head[11] = "Cache write"
+            for (c = 1; c <= 11; c++) width[c] = length(head[c])
+            lines = 0
+            totalcount = 0; totaltime = 0
+            for (i = 1; i <= ordered; i++) {
+                r = order[i]
+                lines++
+                out[lines, 1] = cell[r, 1]; out[lines, 2] = cell[r, 2]; out[lines, 3] = count[r]
+                out[lines, 4] = cell[r, 4]; out[lines, 5] = cell[r, 5]; out[lines, 6] = cell[r, 6]
+                out[lines, 7] = sup[r] ? "-" : clock(secs[r])
+                for (j = 1; j <= 4; j++) {
+                    out[lines, 7 + j] = shown(sum[r, j], kn[r, j], unk[r, j])
+                    tsum[j] += sum[r, j]; tkn[j] += kn[r, j]; tunk[j] += unk[r, j]
+                }
+                totalcount += count[r]
+                if (!sup[r]) totaltime += secs[r]
+            }
+            lines++
+            out[lines, 1] = "Total"; out[lines, 3] = totalcount; out[lines, 7] = clock(totaltime)
+            for (j = 1; j <= 4; j++) out[lines, 7 + j] = shown(tsum[j], tkn[j], tunk[j])
+            for (l = 1; l <= lines; l++)
+                for (c = 1; c <= 11; c++) if (length(out[l, c]) > width[c]) width[c] = length(out[l, c])
+            printf "Run of %s: %s, %s, wall time %s, active %s, waiting %s, other %s", id, plural(rounds, "review round", "review rounds"),
+                plural(totalcount, "session", "sessions"), clock(wall), clock(active),
+                (waiting == "n/a" ? "n/a" : clock(waiting)), (other == "n/a" ? "n/a" : clock(other))
+            if (running > 0) printf ", %s still running", plural(running, "session", "sessions")
+            printf "\n\n"
+            for (l = 0; l <= lines; l++) {
+                text = ""
+                for (c = 1; c <= 11; c++) {
+                    value = (l == 0 ? head[c] : out[l, c])
+                    right = (c == 3 || c >= 7)
+                    text = text (c > 1 ? "  " : "") pad(value, width[c], right)
+                }
+                sub(/ +$/, "", text)
+                print text
+            }
+        }'
+}
+
+report_counts() {
+    items "$1" "$2" | awk '
+        match($0, /^[^ ]+ \(P[0-9]+\)/) {
+            p = substr($0, RSTART, RLENGTH)
+            sub(/^[^ ]+ \(P/, "", p)
+            sub(/\)$/, "", p)
+            count[p + 0]++
+            if (p + 0 > top) top = p + 0
+        }
+        END { for (i = 0; i <= top; i++) if (i in count) printf ", P%d %d", i, count[i] }'
+}
+
+report_verdicts() {
+    found=$(printf '%s\n' "$NOTES" | sed -n -E 's/^- [^ ]+ [^ ]+ UTC contract-auditor: contract audit: (.*)$/\1/p')
+    total=$(printf '%s\n' "$found" | grep -c . || true)
+    n=0
+    printf '%s\n' "$found" | while IFS= read -r text; do
+        [ -n "$text" ] || continue
+        n=$((n + 1))
+        line="contract audit $n: $text"
+        if [ "$n" -eq "$total" ] && [ -f "$ROOT/$DOCS/contract-audit.md" ]; then
+            case $text in
+                'changes needed' | 'accepted with notes') line="$line$(report_counts "$ROOT/$DOCS/contract-audit.md" Findings)" ;;
+            esac
+        fi
+        printf '%s\n' "$line"
+    done
+    n=1
+    while [ "$n" -le "$1" ]; do
+        label=$(printf '%02d' "$n")
+        decision="$ROOT/$DOCS/review/round-$label/decision.md"
+        text=none
+        [ -f "$decision" ] && text=$(verdict "$decision")
+        case $text in
+            none | 'in progress') printf 'round %s: no decision\n' "$label" ;;
+            'changes needed' | 'accepted with notes') printf 'round %s: %s%s\n' "$label" "$text" "$(report_counts "$decision" Changes)" ;;
+            *) printf 'round %s: %s\n' "$label" "$text" ;;
+        esac
+        n=$((n + 1))
+    done
+}
+
+report_questions() {
+    count=$(cat "$ROOT/$DOCS"/questions/*.md 2>/dev/null | grep -c '^## Question$' || true)
+    printf 'questions to the person: %s\n' "${count:-0}"
+}
+
+report_failures() {
+    events=$(printf '%s\n' "$1" | awk -F "$US" '$1 == "F" { print $2 }')
+    if [ -z "$events" ]; then
+        printf 'sessions failed or started again: 0\n'
+        return
+    fi
+    printf '%s\n' "$events" | awk '{ n++; list = list (n > 1 ? ", " : "") $0 } END { printf "sessions failed or started again: %d (%s)\n", n, list }'
+}
+
+report_code_commits() (
+    top=
+    for dir in "$ROOT/$DOCS"/review/round-*; do
+        [ -f "$dir/decision.md" ] || continue
+        [ "$(verdict "$dir/decision.md")" = accepted ] && top=${dir##*round-}
+    done
+    [ -n "$top" ] || exit 1
+    ROUND=$top
+    HANDOFF="$DOCS/review/round-$ROUND/handoff.md"
+    [ -f "$ROOT/$HANDOFF" ] || exit 1
+    RECORDED=$(grep '^Fingerprint: HEAD ' "$ROOT/$HANDOFF" | tail -n 1 | sed 's/^Fingerprint: //')
+    HEAD0=${RECORDED#HEAD }
+    HEAD0=${HEAD0%% *}
+    [ -n "$HEAD0" ] || exit 1
+    MAIN=$(cd "$ROOT" && git worktree list --porcelain | sed -n '1s/^worktree //p')
+    [ -n "$MAIN" ] || exit 1
+    MAIN_BRANCH=$(cd "$MAIN" && git symbolic-ref -q --short HEAD) || exit 1
+    BASE=$(cd "$MAIN" && git merge-base "$HEAD0" "$MAIN_BRANCH" 2>/dev/null) || BASE=$HEAD0
+    [ "$(closer_lines Change | tail -n 1)" != "$(printf '' | git hash-object --stdin)" ] || exit 1
+    accepted_on_main || exit 1
+    kept=
+    for commit in $(cd "$MAIN" && git rev-list --reverse --no-merges "$FOUND_BASE..$FOUND_TIP"); do
+        [ -n "$(cd "$MAIN" && git diff-tree -r --name-only --no-commit-id --no-renames "$commit" -- . "$CODE_EXCLUDE")" ] &&
+            kept="$kept $commit"
+    done
+    [ -n "$kept" ] || exit 1
+    count=0
+    for commit in $kept; do
+        count=$((count + 1))
+        first=${first:-$commit}
+        last=$commit
+    done
+    stats=$(for commit in $kept; do
+        (cd "$MAIN" && git -c core.quotePath=false diff-tree -r --numstat --no-commit-id --no-renames "$commit" -- . "$CODE_EXCLUDE")
+    done | awk -F '\t' '
+        { if (!($3 in seen)) { seen[$3] = 1; files++ } if ($1 != "-") added += $1; if ($2 != "-") removed += $2 }
+        END { printf "%d file%s, +%d -%d", files, (files == 1 ? "" : "s"), added, removed }')
+    short() { (cd "$MAIN" && git rev-parse --short "$1"); }
+    if [ "$count" -eq 1 ]; then
+        printf 'commit: %s %s, %s\n' "$(short "$last")" "$(cd "$MAIN" && git log -1 --format=%s "$last")" "$stats"
+    else
+        printf 'commits: %s, %s..%s, %s\n' "$count" "$(short "$first")" "$(short "$last")" "$stats"
+    fi
+)
+
+report_commit() {
+    line=$(report_code_commits 2>/dev/null) && [ -n "$line" ] && {
+        printf '%s\n' "$line"
+        return
+    }
+    held=
+    for dir in $(session_dirs); do
+        [ "$(value "$dir/info" role)" = closer ] || continue
+        held=$(grep '^Not committed: ' "$dir/result" 2>/dev/null | tail -n 1 || true)
+    done
+    if [ -n "$held" ]; then
+        printf 'commit: none (%s)\n' "$held"
+    else
+        printf 'commit: none\n'
+    fi
+}
+
+role_report() {
+    [ $# -eq 1 ] || refuse "usage: blt-loop report ID"
+    case $1 in
+        '' | -* | *[[:space:]]*) refuse "usage: blt-loop report ID" ;;
+    esac
+    load "$1"
+    state_dir
+    for name in ROUND AUDITOR REPORT DECISION PREVIOUS DOCUMENT HANDOFF WORKTREE MAIN MAIN_BRANCH BASE CONFIG_SHOWN; do
+        eval ": \${$name:=}"
+    done
+    sessions="$ROOT/$DOCS/sessions.jsonl"
+    if [ ! -f "$sessions" ]; then
+        printf 'Run of %s: no sessions yet\n' "$ID"
+        return 0
+    fi
+    running=
+    running_n=0
+    for dir in $(session_dirs); do
+        if session_running "$dir"; then
+            running="$running$(report_key "$dir")
+"
+            running_n=$((running_n + 1))
+        fi
+    done
+    data=$(report_data "$running" "$sessions") || data=
+    if [ -z "$data" ] || [ "$data" = E ]; then
+        printf 'Run of %s: no sessions yet\n' "$ID"
+        return 0
+    fi
+    printf '%s\n' "$data" | while IFS=$US read -r kind a b c d e f g; do
+        case $kind in
+            S) printf '%s\n' "$kind$US$a$US$b$US$c$US$d$US$e$US$f$US$g$US$(report_tokens "$c" "$f" null)" ;;
+            U) printf '%s\n' "$kind$US$a$US$b$US$c$US$(report_tokens "$a" "$b" "$c")" ;;
+            H) printf '%s\n' "$kind$US$a$US$b$US$c$US$d$US$e" ;;
+        esac
+    done | report_table "$ID" "$running_n"
+    rounds=$(printf '%s\n' "$data" | awk -F "$US" '$1 == "H" { print $2 }')
+    printf '\n'
+    report_verdicts "${rounds:-0}"
+    report_questions
+    report_failures "$data"
+    report_commit
+    return 0
 }
 
 made_by() {
@@ -4069,6 +4519,10 @@ case $command in
     status)
         need
         role_status "$@"
+        ;;
+    report)
+        need
+        role_report "$@"
         ;;
     config)
         need

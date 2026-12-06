@@ -207,7 +207,11 @@ Role sessions:
 - blt-loop adds a line to `.blt/docs/KEY/sessions.jsonl` each time a session
   ends (role, round, agent, model, effort, session id, times, exit code).
   A session that ends again after an answer has more than one line; its
-  last line is its current state. When a closer session ends without a
+  last line is its current state. `started` is the first start;
+  `part_started` is the start of the part that the line ends, and `run` is
+  the start of the `work` or `session one` run. `work` also adds a line
+  with role `supervisor` and the session id of its own agent (not for an
+  agent that blt-loop does not know). When a closer session ends without a
   pending question and the issue is closed with uncommitted files,
   blt-loop commits the issue files once (if only the commit is left) and
   saves `Commit: HASH SUBJECT` or `Not committed: TEXT`, without changing
@@ -271,6 +275,77 @@ Agents use these internal forms; people do not need them:
   session and stop the run.
 - `blt-loop session probe AGENT MODEL EFFORT`: one short real session that
   must run a command.
+
+### Report
+
+`blt-loop report ID` prints what the runs of one issue cost: sessions,
+time and tokens. A tool makes it, not an agent. The supervisor runs it
+after the closer ends and shows it as it is; a person can run it at any
+time. It only reads: it writes no file and takes no lock. It has no
+colour and no `Next:` line.
+
+```
+Run of B97: 2 review rounds, 6 sessions, wall time 10m54s, active 8m08s, waiting 2m00s, other 46s
+
+Role        Round  Sessions  Agent   Model              Effort   Time   Input  Output  Cache read  Cache write
+dev         01            1  claude  claude-sonnet-5-5  high    1m30s      42    6.1k      412.3k        38.2k
+lead        01            1  claude  claude-opus-5-5    high    3m02s      55   11.8k        1.1M        61.0k
+dev         02            1  claude  claude-sonnet-5-5  high    1m12s      30    4.0k      301.7k        12.9k
+lead        02            1  claude  claude-opus-5-5    high    2m00s      47    7.7k      880.4k        20.3k
+closer      02            1  claude  claude-haiku-5-5   medium    24s      12     905       98.0k         9.1k
+supervisor  -             1  codex   gpt-5.5            high        -  210.4k    9.9k        1.6M          n/a
+Total                     6                                     8m08s  210.6k   40.4k        4.4M      141.5k+
+
+round 01: changes needed, P3 1
+round 02: accepted
+questions to the person: 1
+sessions failed or started again: 0
+commit: 5e4a7f5 Show blockers of proposed and claimed issues in blt list, 4 files, +119 -2
+```
+
+- The header has four times. Wall time is from the first start to the last
+  end. Active time is the time in which at least one session part ran
+  (the agent process ran; a wait inside the agent, for example for an API
+  limit, is active time). Waiting time is the other time in which a
+  session waited for the answer of the person. Other time is the rest: the
+  supervisor between sessions, a stopped run, the time before a failed
+  session starts again. Active, waiting and other add up to wall time.
+  For a run from before `part_started` was recorded, waiting and other are
+  `n/a`.
+- One row for each role, round, agent, model and effort. `Sessions` counts
+  distinct sessions; a session that goes on after an answer counts once.
+  `Time` is the active time of the row. `Total` time is the sum of the
+  rows; with sessions at the same time (extra auditors) it can be more
+  than the active time of the header. `Input` is input not read from a
+  cache; `Output` has the reasoning tokens.
+- The `supervisor` row counts only the answers of the supervisor session
+  from the `work` start of a run to the end of the last session of that
+  run. A later `session one` run does not widen it. Its model and effort
+  come from its transcript; `n/a` when they cannot be read.
+- Numbers: `842`, `6.1k`, `412.3k`, `1.0M`. Times: `24s`, `3m02s`, `1h02m`.
+  `n/a` is a value that cannot be read; a total with an `n/a` value is the
+  known sum with `+` (`141.5k+`), or `n/a` when all are `n/a`.
+- Token sources: `claude` reads
+  `~/.claude/projects/*/SESSION.jsonl` and its subagent files (`usage` of
+  each answer, once for each message id); `codex` reads
+  `~/.codex/sessions/.../rollout-*-SESSION.jsonl` (`token_usage_record`
+  lines, or the `token_count` totals in an older file). `CLAUDE_CONFIG_DIR`
+  and `CODEX_HOME` move these places. `agy` and Devin show `n/a` in the
+  four token cells: B100 adds the `agy` tokens and B101 the Devin tokens.
+- Under the table: one line for each contract audit and review round with
+  its verdict and its findings by priority, the number of questions to the
+  person, the sessions that failed or started again, and the code commit
+  (or commits) of the accepted change, without the commit of the issue
+  files, as `blt-loop close ID` finds it; `commit: none` when there is none.
+  A session started again is one that starts after a session of the same
+  role and round that failed, was stopped or is gone. A second session of
+  a role and round after a session that ended with exit `0` is not.
+- Rows are in the order of the first start of each row. A line of
+  `sessions.jsonl` with a time that cannot be read is left out. A transcript
+  file is JSON when its first line that starts with `{` is a JSON object.
+  The check is made for each file of the session. When one file cannot be
+  read or is not JSON, the four token cells of the session are `n/a`. A
+  JSON file with no answers gives `0`.
 
 ## Roles from words
 

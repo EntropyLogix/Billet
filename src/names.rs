@@ -75,6 +75,28 @@ impl Names {
             .map(|(number, roots)| (*number, roots.as_slice()))
     }
 
+    pub(crate) fn gaps(&self) -> Vec<(u64, u64, &Root)> {
+        let mut used: Vec<u64> = self
+            .roots
+            .keys()
+            .chain(self.reserved.iter())
+            .copied()
+            .collect();
+        used.sort_unstable();
+        used.dedup();
+        let mut found = Vec::new();
+        let mut previous = 0;
+        for number in used {
+            if number > previous + 1
+                && let Some(root) = self.roots.get(&number).and_then(|roots| roots.first())
+            {
+                found.push((number, previous, root));
+            }
+            previous = number;
+        }
+        found
+    }
+
     pub(crate) fn resolve(&self, reference: &Reference) -> Resolved {
         match reference {
             Reference::Key(key) => Resolved::Key(key.clone()),

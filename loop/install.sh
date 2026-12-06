@@ -165,3 +165,5 @@ if [ "$antigravity" = yes ]; then
 fi
 link_command
 echo "start a role in a new session: /blt-loop ... (Claude Code or agy), \$blt-loop ... (Codex), or /agents:blt-loop ... (Devin)"
+command -v gh >/dev/null 2>&1 ||
+    echo "blt-loop contribute and receive need gh: see https://cli.github.com, then run gh auth login"

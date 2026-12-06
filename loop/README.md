@@ -26,6 +26,7 @@ audit, development) in role notes and documents, not in a status.
 | 6 | optional, after close: `/blt-loop archive ID...` | the archivist writes `summary.md` for each closed issue, then runs `blt-loop archive --finish ID...`: it removes the other documents from the working tree (Git keeps them) and adds an archivist note; no commit |
 | 7 | optional: `/blt-loop audit ID...` | the archive auditor checks uncommitted summaries, writes no file, and adds an `archive-auditor` note |
 | 8 | `/blt-loop close ID...` (or commit by hand) | checks each `summary.md` and makes one `Archive issue documents` commit with only the documents directories and issue files |
+| 9 | optional, in a fork: `/blt-loop contribute ID` on a closed issue; after the merge, `blt-loop sync` | a pull request to upstream with the issue's commits and a new number; sync takes upstream work and gives new numbers to local issues |
 | all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5; step 0d when the designer or the architect writes the contract of large or risky work) | the person only answers questions and makes decisions |
 
 In Antigravity (`agy`), start a role with `/blt-loop dev ID`. In Codex, use
@@ -450,6 +451,49 @@ in the main checkout), commit the issue's `.blt` files on `main`. Keep
 `.blt` out of the branch's commits, so the merge never meets the main
 checkout's uncommitted registry changes. `blt-loop close ID` does these
 steps for an accepted issue (see [Role details](#role-details)).
+
+## Work in a fork
+
+A person who works in a fork keeps accepted work on the local `main`, and
+later sends one closed issue to the upstream repository as a pull request.
+The remote `upstream` is the repository you forked; `origin` is your fork
+(`gh repo fork` makes both). An issue that is only in your fork is a local
+issue. It has a temporary number: the number changes when the fork takes
+new upstream work. `blt-loop` shows which issues are upstream; `blt` does not
+run Git. Both commands are tools: they ask nothing, and they run in the
+main checkout, on the main branch of upstream.
+
+- `blt-loop sync` takes new upstream work into `main`. It fetches upstream
+  and replays the local commits on `upstream/main`. The files of an issue
+  that is closed upstream stay as upstream has them; a commit that is then
+  empty is dropped. Upstream changes to an issue that is open upstream, for
+  example the owner's notes, are merged into the file; if both sides changed
+  the same field or the body, sync stops and overwrites nothing. Then it
+  gives each local issue a number after the largest upstream number, in its
+  old order, with one history line each, and commits the files as
+  `Renumber local issues after sync`. A stop leaves `main`, its files and
+  its branches as before.
+- `blt-loop contribute ID [--force]` runs after the closer, and needs `gh`
+  (logged in). It runs sync, then makes the branch `contribute/KEY` from
+  `upstream/main` in a temporary worktree: the code commits that the closer
+  recorded in the issue (`code commits:` note), one commit `Close TITLE` with
+  the issue files, and `Renumber TITLE` when the number is not the one
+  after the largest upstream number. It prints the list of files, runs the
+  gates (the commands in `.github/pull_request_template.md`), pushes only
+  that branch to `origin`, and opens the pull request to upstream with
+  `gh`. It stops for files that look like secrets, unless `--force`. Run
+  again, it rebuilds the branch on the new upstream, gives a new number if
+  needed, and updates the same pull request. It replaces the pushed branch
+  only with a lease on the local `contribute/KEY`, the tip this fork pushed
+  the last time: when `origin` has another commit on that branch, it stops
+  before the gates and pushes nothing.
+- Both commands stop while a blt-loop session runs, while another sync or
+  contribute runs, while a linked worktree or a branch with work not on
+  `main` exists, and while `main` has changes that are not committed.
+
+The owner merges with "Rebase and merge" and should turn on "Require
+branches to be up to date before merging" for the main branch, so a number
+that changed upstream reaches the branch before the merge.
 
 ## Install
 

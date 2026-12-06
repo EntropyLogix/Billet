@@ -25,6 +25,20 @@ Report a security problem in private. See [SECURITY.md](SECURITY.md).
 4. Open a pull request to `main`. The `ci` checks must pass before it is
    merged. Pull requests are merged with rebase, so history stays linear.
 
+### With `blt-loop`
+
+If you work in a fork with [blt-loop](loop/README.md#work-in-a-fork), keep
+the remote `upstream` (this repository) and the remote `origin` (your fork).
+After the closer closes an issue, `blt-loop contribute ID` makes the branch
+`contribute/KEY`, runs the gates, pushes it to your fork and opens the pull
+request; it needs `gh`. After the maintainer merges it, `blt-loop sync` takes
+the new upstream work and gives new numbers to the issues that are only in
+your fork. If sync stops at a conflict, run `git rebase upstream/main` by
+hand. For each issue that is closed upstream, take upstream's copy of its
+files under `.blt/`, and fix only the files that Git names. Then run
+`blt-loop sync` again. Without blt-loop, make the pull request by hand with
+the steps above.
+
 ### Commits
 
 The commit subject is a short English imperative, capitalized, with no

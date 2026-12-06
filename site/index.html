@@ -62,13 +62,13 @@
       <figure class="loop-figure">
         <svg class="loop-diagram" role="img" aria-labelledby="loop-diagram-title" aria-describedby="loop-diagram-desc">
           <title id="loop-diagram-title">blt-loop review flow</title>
-          <desc id="loop-diagram-desc">Person starts /blt-loop work ID. The supervisor brings questions and decisions to the person. The supervisor passes work through optional Designer, Architect and Contract audit roles, then Developer, Auditors, Lead and Closer. Contract audit returns to Designer or Architect for another audit, 3 by default. Lead returns to Developer for another round, 3 by default.</desc>
+          <desc id="loop-diagram-desc">Person starts /blt-loop work ID. The supervisor brings questions and decisions to the person. The supervisor passes work through optional Designer, Architect and Contract audit roles, then Developer, Auditors, Lead and Closer. Contract audit returns to Designer or Architect for another audit, 3 by default. Lead returns to Developer for another round, 3 by default. After the Closer, outside work, the person can run the optional Contribute step from a fork: it sends one closed issue to the upstream repository as a pull request.</desc>
           <defs>
             <marker id="loop-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
             </marker>
           </defs>
-          <svg class="loop-wide" viewBox="0 0 1124 596" width="100%" height="100%">
+          <svg class="loop-wide" viewBox="0 0 1124 728" width="100%" height="100%">
             <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
               <path d="M330 88V228"></path>
               <path d="M210 228V92" marker-start="url(#loop-arrow)"></path>
@@ -82,6 +82,10 @@
               <path d="M620 464H666"></path>
               <path d="M870 464H916"></path>
               <path d="M770 500V552H270V504"></path>
+            </g>
+            <g class="loop-path loop-optional" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
+              <path d="M1020 500V584"></path>
+              <path d="M1020 660V692"></path>
             </g>
             <g class="loop-node" text-anchor="middle">
               <rect x="170" y="16" width="200" height="72" rx="8"></rect>
@@ -105,6 +109,9 @@
               <text x="770" y="472">Lead</text>
               <rect x="920" y="428" width="200" height="72" rx="8"></rect>
               <text x="1020" y="472">Closer</text>
+              <rect x="920" y="588" width="200" height="72" rx="8"></rect>
+              <text x="1020" y="619">Contribute</text>
+              <text x="1020" y="645">(optional)</text>
             </g>
             <g class="loop-label">
               <text x="198" y="150" text-anchor="end">questions and</text>
@@ -114,9 +121,12 @@
               <text x="770" y="184" text-anchor="middle">3 audits by default</text>
               <text x="645" y="396" text-anchor="middle">handoffs stay in .blt/docs/</text>
               <text x="520" y="582" text-anchor="middle">another round, 3 by default</text>
+              <text x="900" y="619" text-anchor="end">in a fork,</text>
+              <text x="900" y="645" text-anchor="end">after work</text>
+              <text x="1020" y="716" text-anchor="middle">pull request</text>
             </g>
           </svg>
-          <svg class="loop-tall" viewBox="0 0 400 1024" width="100%" height="100%">
+          <svg class="loop-tall" viewBox="0 0 400 1152" width="100%" height="100%">
             <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
               <path d="M176 30H18V214H172"></path>
               <path d="M376 228H392V44H376" marker-start="url(#loop-arrow)"></path>
@@ -130,6 +140,10 @@
               <path d="M176 536H18V328H172"></path>
               <path d="M18 432H172"></path>
               <path d="M176 844H18V636H172"></path>
+            </g>
+            <g class="loop-path loop-optional" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
+              <path d="M274 980V1012"></path>
+              <path d="M274 1080V1112"></path>
             </g>
             <g class="loop-node" text-anchor="middle">
               <rect x="176" y="12" width="196" height="64" rx="8"></rect>
@@ -153,6 +167,9 @@
               <text x="274" y="850">Lead</text>
               <rect x="176" y="916" width="196" height="64" rx="8"></rect>
               <text x="274" y="954">Closer</text>
+              <rect x="176" y="1016" width="196" height="64" rx="8"></rect>
+              <text x="274" y="1044">Contribute</text>
+              <text x="274" y="1066">(optional)</text>
             </g>
             <g class="loop-label">
               <text x="28" y="104">person starts</text>
@@ -163,7 +180,11 @@
               <text x="28" y="490">3 by default</text>
               <text x="28" y="730">another round,</text>
               <text x="28" y="750">3 by default</text>
-              <text x="200" y="1012" text-anchor="middle">handoffs stay in .blt/docs/</text>
+              <text x="28" y="944">handoffs stay</text>
+              <text x="28" y="966">in .blt/docs/</text>
+              <text x="28" y="1044">in a fork,</text>
+              <text x="28" y="1066">after work</text>
+              <text x="274" y="1136" text-anchor="middle">pull request</text>
             </g>
           </svg>
         </svg>
@@ -174,6 +195,12 @@
         <p>Supported agents: Claude Code, Codex, Devin and Antigravity. Each role uses its own model and effort from a profile.</p>
         <p>Handoffs, audit reports and decisions stay as files in <code>.blt/docs/</code>.</p>
         <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md">Read loop/README.md <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="loop-fork">
+        <p class="eyebrow">Work in a fork</p>
+        <p>Keep your work in your fork. An issue that is only in your fork has a temporary number: it changes when you take new upstream work.</p>
+        <p><code>blt-loop contribute ID</code> sends one closed issue to the upstream repository as a pull request.</p>
+        <p><code>blt-loop sync</code> takes new upstream work and gives new numbers to the issues that are only in your fork.</p>
       </div>
       <div class="loop-install">
         <p class="eyebrow">Install blt-loop</p>

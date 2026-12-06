@@ -145,7 +145,11 @@ contract and acceptance checks for v1.
   that matches two issues is refused and names every match; `list` and
   `ready` warn once per duplicate; `check` reports it. A person fixes it
   with `blt update ID --number N` (an unused number, recorded in the
-  history); agents do not renumber.
+  history); agents do not renumber, except `blt-loop contribute` and
+  `blt-loop sync`, and only local issues (issues not upstream, in a fork)
+  to the numbers after the largest upstream number, each change in the
+  history. `check` also reports a gap: a number after one or more unused
+  numbers, or a first number above 1.
 - The prefix is the project setting `prefix` in `.blt/config.json`
   (`{"prefix": "B"}`), written by `blt init [--prefix P]` with default `B`:
   1 to 8 uppercase ASCII letters, optionally followed by `-` (`B`, `AN`,

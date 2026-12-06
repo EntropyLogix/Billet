@@ -5431,6 +5431,7 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
         )
     };
     Ok(match kind {
+        K::NumberGap => return Err("a gap needs a registry with contiguous numbers"),
         K::IssueDirectory => vec![damage(
             "closed directory is a file",
             ".blt/closed",
@@ -6508,12 +6509,47 @@ fn assert_check_registry(report: &Value, billet: &Path) {
 fn check_problems(d: &Path, o: &Output) -> Vec<Value> {
     let report: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_check_registry(&report, &d.join(".blt"));
-    report["problems"].as_array().unwrap().clone()
+    report["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| !is_gap(p))
+        .cloned()
+        .collect()
+}
+
+fn without_gaps(text: &str) -> String {
+    let mut out = String::new();
+    let mut skip = false;
+    for line in text.split_inclusive('\n') {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if line.contains(" comes after ") && line.trim_end().ends_with(" not used") {
+            skip = true;
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+fn is_gap(problem: &Value) -> bool {
+    problem["problem"]
+        .as_str()
+        .is_some_and(|text| text.contains(" comes after ") && text.ends_with(" not used"))
 }
 
 fn check_json(d: &Path) -> (i32, Vec<Value>) {
     let o = run(d, &["--json", "check"]);
-    (o.status.code().unwrap(), check_problems(d, &o))
+    let problems = check_problems(d, &o);
+    let code = if problems.is_empty() {
+        0
+    } else {
+        o.status.code().unwrap()
+    };
+    (code, problems)
 }
 
 fn check_entries(d: &Path) -> Vec<(String, String, String)> {
@@ -6649,7 +6685,7 @@ fn check_all_damages_at_once(base: &Path, root: &Path) {
     let o = run(&d, &["check"]);
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(
-        String::from_utf8_lossy(&o.stdout),
+        without_gaps(&String::from_utf8_lossy(&o.stdout)),
         text,
         "the text report lists the same problems"
     );
@@ -6704,6 +6740,7 @@ fn damaged_registry_by_problem_kind() {
                 billet::ProblemKind::IssueEntryUnlistable,
                 billet::ProblemKind::DocsEntryUnlistable,
                 billet::ProblemKind::DocsEntryUninspectable,
+                billet::ProblemKind::NumberGap,
             ]
             .contains(kind)
                 || (!non_utf8_names_supported() && name_kinds.contains(kind))
@@ -9818,7 +9855,7 @@ impl Closer {
             .join(format!(".blt/docs/{}/review/round-01", self.key))
     }
 
-    fn blt_loop(&self, args: &[&str]) -> Output {
+    fn loop_cmd(&self, args: &[&str]) -> Command {
         let run = match self.run.strip_prefix(&self.code) {
             Ok(inner) if !self.run.exists() => self.main.join(inner),
             _ => self.run.clone(),
@@ -9828,7 +9865,11 @@ impl Closer {
         if let Some(blt_dir) = &self.blt_dir {
             command.env("BLT_DIR", blt_dir);
         }
-        command.output().unwrap()
+        command
+    }
+
+    fn blt_loop(&self, args: &[&str]) -> Output {
+        self.loop_cmd(args).output().unwrap()
     }
 
     fn loop_ok(&self, args: &[&str]) -> String {
@@ -15373,6 +15414,11 @@ fn loop_closer_finish_failed_commit_keeps_index_and_reports_in_session() {
     );
     fs::remove_file(&hook).unwrap();
     let out = c.loop_ok(&["close", &c.id, "--finish"]);
+    assert_eq!(
+        code_commit_notes(&c).len(),
+        1,
+        "a second --finish adds no note"
+    );
     assert!(!out.contains("Closed:"), "{out}");
     assert!(out.contains(" Close Closer issue\n"), "{out}");
     assert_eq!(
@@ -22786,4 +22832,2105 @@ fn loop_records_the_parts_the_run_and_the_supervisor() {
         &[],
         &format!("a session of architect in round 00 of {id} already exists; blt-loop does not start it again.\n"),
     );
+}
+
+#[test]
+fn check_reports_a_gap_in_the_numbers() {
+    let d = dir("gap");
+    ok(&d, &["init"]);
+    for title in ["one", "two", "three", "four"] {
+        add(&d, title);
+    }
+    let clean = run(&d, &["check"]);
+    assert_eq!(clean.status.code(), Some(0));
+    let key = |handle: &str| key_of(&d, handle);
+    let k4 = key("B4");
+
+    ok(&d, &["update", &k4, "--number", "6"]);
+    let o = run(&d, &["check"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!(
+            ".blt/open/{k4}.md: number B6 comes after B3; B4 to B5 are not used\n  hint: a person should give this issue the number B4: `blt update {k4} --number 4`\n"
+        )
+    );
+
+    ok(&d, &["update", &k4, "--number", "5"]);
+    let o = run(&d, &["check"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!(
+            ".blt/open/{k4}.md: number B5 comes after B3; B4 is not used\n  hint: a person should give this issue the number B4: `blt update {k4} --number 4`\n"
+        )
+    );
+
+    ok(&d, &["update", &k4, "--number", "4"]);
+    assert_eq!(run(&d, &["check"]).status.code(), Some(0));
+
+    let first = dir("gap-first");
+    ok(&first, &["init"]);
+    add(&first, "only");
+    let only = key_of(&first, "B1");
+    ok(&first, &["update", "B1", "--number", "3"]);
+    let o = run(&first, &["check"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!(
+            ".blt/open/{only}.md: number B3 comes after B0; B1 to B2 are not used\n  hint: a person should give this issue the number B1: `blt update {only} --number 1`\n"
+        )
+    );
+    let o = run(&first, &["--json", "check"]);
+    assert_eq!(o.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(report["problems"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        report["problems"][0]["problem"],
+        "number B3 comes after B0; B1 to B2 are not used"
+    );
+}
+
+#[cfg(unix)]
+fn change_id(c: &Closer, dir: &Path, commit: &str) -> String {
+    let command = format!(
+        "git diff-tree -p -U0 --no-renames --binary --full-index {commit}^ {commit} -- . ':(glob,exclude)**/.blt/**' | sed -e 's/^@@ .*/@@/' -e '/^index /d' | git hash-object --stdin"
+    );
+    let o = c.shell(dir, &command);
+    assert!(o.status.success(), "{o:?}");
+    String::from_utf8(o.stdout).unwrap().trim().to_string()
+}
+
+#[cfg(unix)]
+fn code_commit_notes(c: &Closer) -> Vec<String> {
+    show_value(&c.root, &c.id)["notes"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains(" closer: code commits: "))
+        .map(|line| line.split(" closer: ").nth(1).unwrap().to_string())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_records_the_code_commit_from_the_main_checkout() {
+    let c = Closer::new("closer-code-main", "main", false, false, false);
+    c.merge_steps();
+    let head = closer_git(&c.main, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    let out = c.loop_ok(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert!(
+        out.ends_with(&format!("\nNext: optional: blt-loop archive {}\n", c.id)),
+        "{out}"
+    );
+    let code = head.clone();
+    let change = change_id(&c, &c.main, &code);
+    let handoff = fs::read_to_string(c.round().join("handoff.md")).unwrap();
+    assert!(
+        handoff.contains(&format!("Change: {change}\n")),
+        "one commit holds the whole accepted change: {handoff}"
+    );
+    assert_eq!(
+        code_commit_notes(&c),
+        vec![format!("code commits: {code} {change}")]
+    );
+    let notes = show_value(&c.root, &c.id)["notes"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(notes.matches("code commits:").count(), 1, "{notes}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_records_the_commits_of_a_branch_oldest_first() {
+    let mut c =
+        Closer::new_with_committed_code("closer-code-branch", "main", false, true, false, true);
+    let blt_only = format!(".blt/docs/{}/extra.md", c.key);
+    fs::create_dir_all(c.code.join(&blt_only).parent().unwrap()).unwrap();
+    fs::write(c.code.join(&blt_only), "x\n").unwrap();
+    closer_git(&c.code, &["add", &blt_only]);
+    closer_git(&c.code, &["commit", "-qm", "Only registry files"]);
+    fs::write(c.code.join("third.txt"), "t\n").unwrap();
+    c.record_fingerprint();
+    let out = c.close();
+    for (n, command) in c.steps(&out).into_iter().take(3) {
+        let command = if n == 1 {
+            command.replace("&& git commit", "&& git commit -qm 'Closer commit'")
+        } else {
+            command
+        };
+        c.run_step(n, &command);
+    }
+    let out = c.loop_ok(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert!(out.contains("\nClosed: "), "{out}");
+    let log = closer_git(&c.main, &["log", "--reverse", "--format=%H %s", "main"]);
+    let mut expected = Vec::new();
+    for subject in ["Add code", "Add new file", "Closer commit"] {
+        let line = log
+            .lines()
+            .find(|line| line.ends_with(&format!(" {subject}")))
+            .unwrap_or_else(|| panic!("{subject}: {log}"));
+        let hash = line.split(' ').next().unwrap();
+        expected.push(format!("{hash} {}", change_id(&c, &c.main, hash)));
+    }
+    assert_eq!(
+        code_commit_notes(&c),
+        vec![format!("code commits: {}", expected.join(", "))]
+    );
+    assert_eq!(
+        expected
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        3
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_records_none_for_an_empty_change() {
+    let mut c = Closer::new("closer-code-none", "main", false, false, false);
+    closer_git(&c.main, &["checkout", "-q", "--", "code.txt"]);
+    fs::remove_file(c.main.join("new.txt")).unwrap();
+    c.record_fingerprint();
+    let out = c.loop_ok(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert!(out.contains("\nClosed: "), "{out}");
+    assert_eq!(
+        code_commit_notes(&c),
+        vec!["code commits: none".to_string()]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_names_contribute_only_with_an_upstream_remote() {
+    let c = Closer::new("closer-next-upstream", "main", false, false, false);
+    closer_git(
+        &c.main,
+        &["remote", "add", "upstream", "https://example.invalid/u.git"],
+    );
+    c.merge_steps();
+    let out = c.loop_ok(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert!(
+        out.ends_with(&format!(
+            "\nNext: optional: blt-loop archive {id}, then optional: blt-loop contribute {id} (a pull request to upstream)\n",
+            id = c.id
+        )),
+        "{out}"
+    );
+    assert_eq!(code_commit_notes(&c).len(), 1);
+}
+
+#[cfg(unix)]
+const GH_SHIM: &str = r#"#!/bin/sh
+echo "$*" >> "$GH_DIR/gh.log"
+case "$1 $2" in
+    "auth status")
+        [ -f "$GH_DIR/gh-no-auth" ] && exit 1
+        exit 0
+        ;;
+    "pr list")
+        [ -f "$GH_DIR/gh-open-url" ] && cat "$GH_DIR/gh-open-url"
+        exit 0
+        ;;
+    "pr create" | "pr edit")
+        [ -f "$GH_DIR/gh-fail" ] && { echo "gh refused" >&2; exit 1; }
+        while [ $# -gt 0 ]; do
+            if [ "$1" = --body-file ]; then
+                cp "$2" "$GH_DIR/body.md"
+            fi
+            shift
+        done
+        [ -n "${GH_URL:-}" ] || GH_URL=https://github.com/OWNER/REPO/pull/7
+        echo "$GH_URL"
+        exit 0
+        ;;
+esac
+exit 0
+"#;
+
+#[cfg(unix)]
+fn fork_tools_dir() -> &'static Path {
+    static TOOLS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    TOOLS.get_or_init(|| {
+        let tools = dir_path("forktools");
+        let path = std::env::var("PATH").unwrap();
+        for name in [
+            "git", "jq", "sed", "awk", "grep", "tr", "cut", "sort", "head", "tail", "basename",
+            "dirname", "cat", "mkdir", "rm", "cp", "mv", "tar", "env", "readlink", "ls", "cksum",
+            "date", "uname", "wc", "od", "sleep", "perl", "setsid", "tee", "touch", "sh", "ps",
+            "find", "uniq", "expr", "test", "true", "false", "install", "ln", "chmod",
+        ] {
+            for entry in path.split(':') {
+                let candidate = Path::new(entry).join(name);
+                if candidate.is_file() {
+                    let _ = std::os::unix::fs::symlink(&candidate, tools.join(name));
+                    break;
+                }
+            }
+        }
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_blt"), tools.join("blt")).unwrap();
+        std::os::unix::fs::symlink(loop_script(), tools.join("blt-loop")).unwrap();
+        tools
+    })
+}
+
+#[cfg(unix)]
+struct Fork {
+    _dir: TestDir,
+    d: PathBuf,
+    upstream: PathBuf,
+    origin: PathBuf,
+    fork: PathBuf,
+    owner: PathBuf,
+}
+
+#[cfg(unix)]
+fn fork_git(dir: &Path, args: &[&str]) -> String {
+    closer_git(dir, args)
+}
+
+#[cfg(unix)]
+fn change_id_in(dir: &Path, commit: &str) -> String {
+    let command = format!(
+        "git diff-tree -p -U0 --no-renames --binary --full-index {commit}^ {commit} -- . ':(glob,exclude)**/.blt/**' | sed -e 's/^@@ .*/@@/' -e '/^index /d' | git hash-object --stdin"
+    );
+    let o = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    String::from_utf8(o.stdout).unwrap().trim().to_string()
+}
+
+#[cfg(unix)]
+struct Made {
+    id: String,
+    key: String,
+    code: String,
+}
+
+#[cfg(unix)]
+impl Fork {
+    fn new(name: &str) -> Fork {
+        Self::with_template(
+            name,
+            "- [ ] `echo gate-one`\n- [ ] `echo gate-two`\n- [ ] The commit subject follows [CONTRIBUTING.md](x)\n- [ ] With `blt`: the pull request has the issue file and its documents\n",
+        )
+    }
+
+    fn with_template(name: &str, gates: &str) -> Fork {
+        let dir = dir(name);
+        let d = fs::canonicalize(&*dir).unwrap();
+        let upstream = d.join("upstream.git");
+        let origin = d.join("origin.git");
+        for bare in [&upstream, &origin] {
+            fork_git(
+                &d,
+                &[
+                    "-c",
+                    "init.defaultBranch=main",
+                    "init",
+                    "-q",
+                    "--bare",
+                    bare.to_str().unwrap(),
+                ],
+            );
+        }
+        let seed = d.join("seed");
+        fs::create_dir(&seed).unwrap();
+        fork_git(&seed, &["init", "-q", "-b", "main"]);
+        ok(&seed, &["init", "--no-hooks"]);
+        fs::write(seed.join("code.txt"), "a\n").unwrap();
+        fs::create_dir(seed.join(".github")).unwrap();
+        fs::write(
+            seed.join(".github/pull_request_template.md"),
+            format!("Issue:\n\n## What changes\n\n## Why\n\n## Gates\n\n{gates}"),
+        )
+        .unwrap();
+        add(&seed, "Upstream one");
+        fork_git(&seed, &["add", "-A"]);
+        fork_git(&seed, &["commit", "-qm", "Start the project"]);
+        fork_git(
+            &seed,
+            &["push", "-q", upstream.to_str().unwrap(), "main:main"],
+        );
+        let fork = d.join("fork");
+        let owner = d.join("owner");
+        for (clone, remote) in [(&fork, "upstream"), (&owner, "origin")] {
+            fork_git(
+                &d,
+                &[
+                    "clone",
+                    "-q",
+                    upstream.to_str().unwrap(),
+                    clone.to_str().unwrap(),
+                ],
+            );
+            for (key, value) in [
+                ("user.name", "t"),
+                ("user.email", "t@t"),
+                ("commit.gpgsign", "false"),
+            ] {
+                fork_git(clone, &["config", key, value]);
+            }
+            if remote == "upstream" {
+                fork_git(clone, &["remote", "rename", "origin", "upstream"]);
+                fork_git(
+                    clone,
+                    &["remote", "add", "origin", origin.to_str().unwrap()],
+                );
+            }
+        }
+        let bin = d.join("bin");
+        fs::create_dir(&bin).unwrap();
+        fs::write(bin.join("gh"), GH_SHIM).unwrap();
+        set_mode(&bin.join("gh"), 0o755);
+        Fork {
+            _dir: dir,
+            d,
+            upstream,
+            origin,
+            fork,
+            owner,
+        }
+    }
+
+    fn command(&self, dir: &Path, args: &[&str], gh: bool) -> Command {
+        let mut command = loop_command(dir, args, true);
+        let path = if gh {
+            format!(
+                "{}:{}",
+                self.d.join("bin").display(),
+                command
+                    .get_envs()
+                    .find_map(|(key, value)| (key == "PATH").then_some(value))
+                    .flatten()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            )
+        } else {
+            fork_tools_dir().display().to_string()
+        };
+        command
+            .env("PATH", path)
+            .env("XDG_STATE_HOME", self.d.join("xdg"))
+            .env("GH_DIR", &self.d);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(&self.fork, args, true).output().unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        loop_checked_ok(self.run(args), args)
+    }
+
+    fn stopped(&self, args: &[&str], message: &str, next: &str) -> String {
+        let o = self.run(args);
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {err}");
+        assert!(
+            err.contains(&format!("blt-loop: {message}")),
+            "{args:?}: {err:?} lacks {message:?}"
+        );
+        assert!(
+            err.trim_end().ends_with(&format!("Next: {next}")),
+            "{args:?}: {err:?} lacks {next:?}"
+        );
+        err
+    }
+
+    fn state(&self) -> Vec<String> {
+        vec![
+            fork_git(&self.fork, &["rev-parse", "HEAD"]),
+            fork_git(&self.fork, &["for-each-ref", "refs/heads", "refs/tags"]),
+            fork_git(&self.fork, &["worktree", "list", "--porcelain"]),
+            fork_git(
+                &self.fork,
+                &["status", "--porcelain", "--untracked-files=all"],
+            ),
+            fork_git(&self.d.join("upstream.git"), &["for-each-ref"]),
+            fork_git(&self.d.join("origin.git"), &["for-each-ref"]),
+        ]
+    }
+
+    fn assert_clean_stop(&self, before: &[String]) {
+        assert_eq!(self.state(), before);
+        assert!(!self.fork.join(".git/blt-loop-fork").exists());
+    }
+
+    fn short(&self, dir: &Path, rev: &str) -> String {
+        fork_git(dir, &["rev-parse", "--short=7", rev])
+            .trim()
+            .to_string()
+    }
+
+    fn commit_all(&self, dir: &Path, message: &str) {
+        fork_git(dir, &["add", "-A"]);
+        fork_git(dir, &["commit", "-qm", message]);
+    }
+
+    fn owner_push(&self) {
+        fork_git(&self.owner, &["push", "-q", "origin", "main"]);
+    }
+
+    fn owner_issue(&self, title: &str) -> String {
+        let id = add(&self.owner, title);
+        self.commit_all(&self.owner, &format!("Add {title}"));
+        self.owner_push();
+        id
+    }
+
+    fn make(&self, title: &str, file: &str, content: &str) -> Made {
+        self.make_with(title, "", file, content)
+    }
+
+    fn make_with(&self, title: &str, body: &str, file: &str, content: &str) -> Made {
+        let id = ok(&self.fork, &["add", title, "--body", body])
+            .trim()
+            .to_string();
+        let key = key_of(&self.fork, &id);
+        ok(&self.fork, &["claim", &id, "--by", "dev"]);
+        fs::write(self.fork.join(file), content).unwrap();
+        fork_git(&self.fork, &["add", file]);
+        fork_git(&self.fork, &["commit", "-qm", &format!("Add {file}")]);
+        let code = fork_git(&self.fork, &["rev-parse", "HEAD"])
+            .trim()
+            .to_string();
+        self.close(&id, &key, &[&code]);
+        Made { id, key, code }
+    }
+
+    fn close(&self, id: &str, key: &str, codes: &[&str]) {
+        let note = if codes.is_empty() {
+            "code commits: none".to_string()
+        } else {
+            format!(
+                "code commits: {}",
+                codes
+                    .iter()
+                    .map(|code| format!("{code} {}", change_id_in(&self.fork, code)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        ok(&self.fork, &["note", id, "--by", "closer", &note]);
+        ok(
+            &self.fork,
+            &[
+                "close",
+                id,
+                "--reason",
+                "accepted in round 01",
+                "--summary",
+                "done",
+            ],
+        );
+        let _ = key;
+        self.commit_all(&self.fork, &format!("Close {id}"));
+    }
+
+    fn merge_branch(&self, key: &str) {
+        fork_git(&self.owner, &["pull", "-q", "--rebase", "origin", "main"]);
+        let branch = format!("contribute/{key}");
+        fork_git(
+            &self.owner,
+            &["fetch", "-q", self.origin.to_str().unwrap(), &branch],
+        );
+        let base = fork_git(&self.owner, &["merge-base", "HEAD", "FETCH_HEAD"]);
+        let commits = fork_git(
+            &self.owner,
+            &[
+                "rev-list",
+                "--reverse",
+                &format!("{}..FETCH_HEAD", base.trim()),
+            ],
+        );
+        for commit in commits.lines() {
+            fork_git(&self.owner, &["cherry-pick", commit]);
+        }
+        self.owner_push();
+    }
+
+    fn sessions_dir(&self) -> PathBuf {
+        let hash = Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "printf %s '{}' | git hash-object --stdin",
+                self.fork.display()
+            ))
+            .output()
+            .unwrap();
+        let hash = String::from_utf8(hash.stdout).unwrap();
+        self.d.join("xdg/blt-loop").join(&hash.trim()[..16])
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_with_nothing_new_changes_nothing() {
+    let f = Fork::new("sync-none");
+    let head = f.short(&f.fork, "HEAD");
+    let before = f.state();
+    assert_eq!(
+        f.ok(&["sync"]),
+        format!(
+            "Upstream: upstream/main at {head} (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n\nNext: none\n"
+        )
+    );
+    assert_eq!(f.state(), before);
+    f.make("Local one", "one.txt", "1\n");
+    let before = f.state();
+    let out = f.ok(&["sync"]);
+    assert!(out.ends_with("numbers: no change\n\nNext: none\n"), "{out}");
+    assert_eq!(f.state(), before);
+    let stale = f.fork.join(".git/blt-loop-fork/work");
+    fork_git(
+        &f.fork,
+        &["worktree", "add", "-q", "--detach", stale.to_str().unwrap()],
+    );
+    let out = f.ok(&["sync"]);
+    assert!(
+        out.ends_with("Next: none\n"),
+        "a run that was killed leaves nothing in the way: {out}"
+    );
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert!(!fork_git(&f.fork, &["worktree", "list"]).contains("blt-loop-fork"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_gives_local_issues_numbers_after_upstream() {
+    let f = Fork::new("sync-numbers");
+    let one = f.make("Local one", "one.txt", "1\n");
+    let two = f.make("Local two", "two.txt", "2\n");
+    assert_eq!((one.id.as_str(), two.id.as_str()), ("B2", "B3"));
+    f.owner_issue("Owner a");
+    f.owner_issue("Owner b");
+    let out = f.ok(&["sync"]);
+    let up = f.short(&f.fork, "upstream/main");
+    let renumber = f.short(&f.fork, "HEAD");
+    assert_eq!(
+        out,
+        format!(
+            "Upstream: upstream/main at {up} (2 new commits)\nMain: rebased on upstream/main (4 local commits on top)\nB2 ({}) -> B4\nB3 ({}) -> B5\nCommitted: {renumber} Renumber local issues after sync\n\nNext: none\n",
+            one.key, two.key
+        )
+    );
+    assert_eq!(
+        fork_git(&f.fork, &["log", "-1", "--format=%s"]),
+        "Renumber local issues after sync\n"
+    );
+    let files = fork_git(&f.fork, &["show", "--name-only", "--format=", "HEAD"]);
+    let mut listed: Vec<&str> = files.lines().collect();
+    listed.sort_unstable();
+    let mut expected = [
+        format!(".blt/closed/{}.md", one.key),
+        format!(".blt/closed/{}.md", two.key),
+    ];
+    expected.sort_unstable();
+    assert_eq!(
+        listed,
+        expected.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    for (key, old, new) in [(&one.key, "B2", "B4"), (&two.key, "B3", "B5")] {
+        let shown = show_value(&f.fork, new);
+        assert_eq!(shown["key"], key.as_str());
+        let history = shown["history"].as_str().unwrap();
+        assert_eq!(
+            history.matches(&format!("number: {old} -> {new}")).count(),
+            1,
+            "{history}"
+        );
+    }
+    assert_eq!(run(&f.fork, &["check"]).status.code(), Some(0));
+    assert_eq!(
+        f.ok(&["sync"]).lines().last(),
+        Some("Next: none"),
+        "a second sync is quiet"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_after_a_merged_contribution_ends_with_one_copy() {
+    let f = Fork::new("sync-merged");
+    let one = f.make("Local one", "one.txt", "1\n");
+    f.owner_issue("Owner a");
+    let out = f.ok(&["contribute", &one.id]);
+    assert!(
+        out.contains("Pull request: https://github.com/OWNER/REPO/pull/7 (opened)\n"),
+        "{out}"
+    );
+    f.merge_branch(&one.key);
+    let out = f.ok(&["sync"]);
+    assert!(
+        out.contains("Main: rebased on upstream/main (no local commits on top)\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("numbers: no change\n\nNext: none\n"), "{out}");
+    let upstream = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    assert_eq!(fork_git(&f.fork, &["rev-parse", "HEAD"]), upstream);
+    assert_eq!(show_value(&f.fork, "B3")["key"], one.key.as_str());
+    let copies = fs::read_dir(f.fork.join(".blt/closed"))
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&one.key)
+        })
+        .count();
+    assert_eq!(copies, 1);
+    assert!(!f.fork.join(format!(".blt/open/{}.md", one.key)).exists());
+    let again = f.ok(&["contribute", "B3"]);
+    assert!(
+        again.ends_with("B3 is already upstream as B3.\n\nNext: none\n"),
+        "{again}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_keeps_the_files_of_the_other_issue_in_a_shared_commit() {
+    let f = Fork::new("sync-shared");
+    let other = add(&f.fork, "Other local");
+    let other_key = key_of(&f.fork, &other);
+    let mine = f.make("Mine", "mine.txt", "m\n");
+    let shared = fork_git(&f.fork, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        shared.contains(&format!(".blt/closed/{}.md", mine.key))
+            && shared.contains(&format!(".blt/open/{other_key}.md")),
+        "{shared}"
+    );
+    f.ok(&["contribute", &mine.id]);
+    f.merge_branch(&mine.key);
+    let out = f.ok(&["sync"]);
+    assert!(
+        out.contains(&format!("B2 ({other_key}) -> B3\n")),
+        "the other issue is renumbered after the merged one: {out}"
+    );
+    assert_eq!(show_value(&f.fork, "B2")["key"], mine.key.as_str());
+    let kept = show_value(&f.fork, "B3");
+    assert_eq!(kept["key"], other_key.as_str());
+    assert_eq!(kept["status"], "open");
+    assert!(f.fork.join(format!(".blt/open/{other_key}.md")).exists());
+    assert_eq!(run(&f.fork, &["check"]).status.code(), Some(0));
+    assert_eq!(fork_git(&f.fork, &["status", "--porcelain"]), "");
+}
+
+#[cfg(unix)]
+fn issue_notes(d: &Path, id: &str) -> Vec<String> {
+    show_value(d, id)["notes"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_takes_the_owner_s_notes_on_an_issue_open_upstream() {
+    let f = Fork::new("sync-notes");
+    let shared = f.owner_issue("Shared issue");
+    assert_eq!(shared, "B2");
+    f.ok(&["sync"]);
+    let key = key_of(&f.fork, "B2");
+    ok(&f.fork, &["claim", "B2", "--by", "dev"]);
+    ok(&f.fork, &["note", "B2", "--by", "dev", "fork note"]);
+    fs::write(f.fork.join("shared.txt"), "s\n").unwrap();
+    fork_git(&f.fork, &["add", "shared.txt"]);
+    fork_git(&f.fork, &["commit", "-qm", "Add shared.txt"]);
+    let code = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    f.close("B2", &key, &[&code]);
+    ok(&f.owner, &["note", "B2", "--by", "owner", "owner remark"]);
+    f.commit_all(&f.owner, "Owner note");
+    f.owner_push();
+    let out = f.ok(&["sync"]);
+    assert!(out.contains("(1 new commit)\n"), "{out}");
+    assert!(out.ends_with("numbers: no change\n\nNext: none\n"), "{out}");
+    let shown = show_value(&f.fork, "B2");
+    assert_eq!(shown["status"], "closed");
+    assert_eq!(shown["assignee"], "dev");
+    let notes = issue_notes(&f.fork, "B2");
+    let texts: Vec<&str> = notes
+        .iter()
+        .filter(|line| !line.is_empty())
+        .map(|line| line.splitn(5, ' ').nth(4).unwrap())
+        .collect();
+    assert!(texts.contains(&"owner: owner remark"), "{notes:?}");
+    assert!(texts.contains(&"dev: fork note"), "{notes:?}");
+    let stamps: Vec<&str> = notes
+        .iter()
+        .filter(|line| line.starts_with("- "))
+        .map(|line| &line[2..25])
+        .collect();
+    let mut sorted = stamps.clone();
+    sorted.sort_unstable();
+    assert_eq!(stamps, sorted, "notes in time order: {notes:?}");
+    assert!(f.fork.join(format!(".blt/closed/{key}.md")).exists());
+    assert!(!f.fork.join(format!(".blt/open/{key}.md")).exists());
+    assert_eq!(run(&f.fork, &["check"]).status.code(), Some(0));
+    assert_eq!(fork_git(&f.fork, &["status", "--porcelain"]), "");
+
+    let out = f.ok(&["contribute", "B2"]);
+    assert!(out.contains("\nnumbers: no change\n"), "{out}");
+    assert!(!out.contains("Renumber"), "{out}");
+    let log = fork_git(
+        &f.fork,
+        &[
+            "log",
+            "--reverse",
+            "--format=%s",
+            &format!("upstream/main..contribute/{key}"),
+        ],
+    );
+    assert_eq!(log, "Add shared.txt\nClose Shared issue\n");
+    let branch_tree = fork_git(
+        &f.fork,
+        &["ls-tree", "-r", "--name-only", &format!("contribute/{key}")],
+    );
+    assert!(
+        !branch_tree.contains(&format!(".blt/open/{key}.md")),
+        "{branch_tree}"
+    );
+    let closed = fork_git(
+        &f.fork,
+        &["show", &format!("contribute/{key}:.blt/closed/{key}.md")],
+    );
+    assert!(
+        closed.contains("owner: owner remark") && closed.contains("dev: fork note"),
+        "{closed}"
+    );
+    let files = out.split("Files: ").nth(1).unwrap();
+    assert!(
+        files.starts_with("3 changed against upstream/main\n")
+            && files.contains(&format!("\n  D .blt/open/{key}.md\n"))
+            && files.contains(&format!("\n  A .blt/closed/{key}.md\n")),
+        "{files}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_stops_when_both_sides_changed_an_issue_in_a_way_it_cannot_merge() {
+    for (what, owner_args, fork_args) in [
+        (
+            "the body",
+            vec!["update", "B2", "--body", "-"],
+            vec!["update", "B2", "--body", "-"],
+        ),
+        (
+            "the claim",
+            vec!["claim", "B2", "--by", "owner"],
+            vec!["claim", "B2", "--by", "dev"],
+        ),
+    ] {
+        let f = Fork::new("sync-conflict");
+        f.owner_issue("Shared issue");
+        f.ok(&["sync"]);
+        let key = key_of(&f.fork, "B2");
+        let run_side = |dir: &Path, args: &[&str], text: &str| {
+            if args.contains(&"-") {
+                let o = run_stdin(dir, args, text);
+                assert!(o.status.success(), "{o:?}");
+            } else {
+                ok(dir, args);
+            }
+        };
+        run_side(&f.owner, &owner_args, "owner text\n");
+        f.commit_all(&f.owner, "Owner edit");
+        f.owner_push();
+        run_side(&f.fork, &fork_args, "fork text\n");
+        f.commit_all(&f.fork, "Fork edit");
+        let before = f.state();
+        let err = f.stopped(
+            &["sync"],
+            &format!("the rebase of main on upstream/main stopped at a conflict in: .blt/open/{key}.md. Main is unchanged.\n"),
+            "rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again",
+        );
+        assert!(!err.contains("Upstream:"), "{what}: {err}");
+        f.assert_clean_stop(&before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_and_contribute_stop_for_the_checkout_and_the_sessions() {
+    let f = Fork::new("sync-stops");
+    let made = f.make("Local one", "one.txt", "1\n");
+    let again = |command: &str| format!("blt-loop {command} again");
+
+    fork_git(&f.fork, &["remote", "rename", "upstream", "elsewhere"]);
+    f.stopped(
+        &["sync"],
+        "there is no remote upstream.\n",
+        "git remote add upstream URL (the repository you forked), then run blt-loop sync again",
+    );
+    fork_git(&f.fork, &["remote", "rename", "elsewhere", "upstream"]);
+
+    fork_git(&f.fork, &["remote", "remove", "origin"]);
+    f.stopped(
+        &["contribute", &made.id],
+        "there is no remote origin for your fork.\n",
+        "git remote add origin URL (your fork), then run blt-loop contribute B2 again",
+    );
+    fork_git(
+        &f.fork,
+        &["remote", "add", "origin", f.upstream.to_str().unwrap()],
+    );
+    f.stopped(
+        &["contribute", &made.id],
+        "origin is the upstream repository, not your fork.\n",
+        "point origin to your fork (git remote set-url origin URL), then run blt-loop contribute B2 again",
+    );
+    fork_git(
+        &f.fork,
+        &["remote", "set-url", "origin", f.origin.to_str().unwrap()],
+    );
+
+    fork_git(&f.fork, &["switch", "-q", "-c", "side"]);
+    let main = f.fork.display();
+    f.stopped(
+        &["sync"],
+        &format!("sync runs in the main checkout {main}, on main.\n"),
+        &format!("cd {main} && git switch main, then run {}", again("sync")),
+    );
+    fork_git(&f.fork, &["switch", "-q", "main"]);
+    fork_git(&f.fork, &["branch", "-q", "-d", "side"]);
+
+    let linked = f.d.join("linked");
+    fork_git(
+        &f.fork,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "b9-x",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let o = f.command(&linked, &["sync"], true).output().unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains(&format!(
+            "blt-loop: sync runs in the main checkout {main}, on main.\n"
+        )),
+        "{o:?}"
+    );
+    fork_git(
+        &f.fork,
+        &["worktree", "remove", "--force", linked.to_str().unwrap()],
+    );
+    fork_git(&f.fork, &["branch", "-q", "-D", "b9-x"]);
+
+    fs::write(f.fork.join("dirty.txt"), "d\n").unwrap();
+    f.stopped(
+        &["sync"],
+        "main has changes that are not committed.\n",
+        &format!("commit or stash them, then run {}", again("sync")),
+    );
+    f.stopped(
+        &["contribute", &made.id],
+        "main has changes that are not committed.\n",
+        &format!("commit or stash them, then run {}", again("contribute B2")),
+    );
+    fs::remove_file(f.fork.join("dirty.txt")).unwrap();
+
+    let session = f.sessions_dir().join(&made.key).join("sessions/1-dev");
+    fs::create_dir_all(&session).unwrap();
+    fs::write(session.join("info"), "role=dev\nround=01\n").unwrap();
+    fs::write(session.join("pid"), format!("{}\n", std::process::id())).unwrap();
+    let before = f.state();
+    f.stopped(
+        &["sync"],
+        "a blt-loop session runs for B2: main must not change under it.\n",
+        &format!(
+            "wait for it (blt-loop session wait B2), then run {}",
+            again("sync")
+        ),
+    );
+    f.stopped(
+        &["contribute", &made.id],
+        "a blt-loop session runs for B2: main must not change under it.\n",
+        &format!(
+            "wait for it (blt-loop session wait B2), then run {}",
+            again("contribute B2")
+        ),
+    );
+    f.assert_clean_stop(&before);
+    fs::write(session.join("exit"), "0\n").unwrap();
+    assert!(f.ok(&["sync"]).ends_with("Next: none\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_stops_for_work_that_would_stay_on_the_old_main() {
+    let f = Fork::new("sync-stay");
+    f.make("Local one", "one.txt", "1\n");
+    let linked = f.d.join("linked-b9");
+    fork_git(
+        &f.fork,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "b9-add-x",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let detached = f.d.join("detached");
+    fork_git(
+        &f.fork,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            detached.to_str().unwrap(),
+        ],
+    );
+    fork_git(&f.fork, &["branch", "merged-already"]);
+    fork_git(&f.fork, &["branch", "contribute/zzz"]);
+    fork_git(&f.fork, &["switch", "-q", "-c", "b10-fix"]);
+    fs::write(f.fork.join("fix.txt"), "f\n").unwrap();
+    f.commit_all(&f.fork, "Fix");
+    fork_git(&f.fork, &["switch", "-q", "main"]);
+    let before = f.state();
+    f.stopped(
+        &["sync"],
+        &format!(
+            "main moves in sync, and these would stay on the old main: worktree {} (detached), worktree {} (branch b9-add-x), branch b10-fix.\n",
+            detached.display(),
+            linked.display()
+        ),
+        "finish them (blt-loop close ID) or remove them, then run blt-loop sync again",
+    );
+    f.assert_clean_stop(&before);
+    f.stopped(
+        &["contribute", "B2"],
+        &format!(
+            "main moves in sync, and these would stay on the old main: worktree {} (detached), worktree {} (branch b9-add-x), branch b10-fix.\n",
+            detached.display(),
+            linked.display()
+        ),
+        "finish them (blt-loop close ID) or remove them, then run blt-loop contribute B2 again",
+    );
+    fork_git(
+        &f.fork,
+        &["worktree", "remove", "--force", linked.to_str().unwrap()],
+    );
+    fork_git(
+        &f.fork,
+        &["worktree", "remove", "--force", detached.to_str().unwrap()],
+    );
+    fork_git(&f.fork, &["branch", "-q", "-D", "b9-add-x", "b10-fix"]);
+    let out = f.ok(&["sync"]);
+    assert!(
+        out.ends_with("Next: none\n"),
+        "a merged branch and contribute/* do not stop: {out}"
+    );
+}
+
+#[cfg(unix)]
+fn fork_body(f: &Fork) -> String {
+    fs::read_to_string(f.d.join("body.md")).unwrap()
+}
+
+#[cfg(unix)]
+fn fork_gh_log(f: &Fork) -> String {
+    fs::read_to_string(f.d.join("gh.log")).unwrap_or_default()
+}
+
+#[cfg(unix)]
+fn write_handoff(f: &Fork, key: &str, summary: &str) {
+    let dir = f.fork.join(format!(".blt/docs/{key}/review/round-01"));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("handoff.md"),
+        format!("# Handoff: B2, round 01\n\n## Summary\n\n{summary}\n\n## Changes\n\nx\n"),
+    )
+    .unwrap();
+    f.commit_all(&f.fork, "Add the handoff");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_sends_a_local_issue_with_a_free_number() {
+    let f = Fork::new("contribute-free");
+    let made = f.make_with(
+        "Mine",
+        "Why text.\n\nSecond paragraph.\n\n## Words\n\nnot in the pull request",
+        "mine.txt",
+        "m\n",
+    );
+    write_handoff(&f, &made.key, "Adds mine.txt.");
+    let up = f.short(&f.fork, "upstream/main");
+    let out = f.ok(&["contribute", &made.id]);
+    let key = &made.key;
+    let branch = format!("contribute/{key}");
+    let picked = f.short(&f.fork, &format!("{branch}~1"));
+    let close = f.short(&f.fork, &branch);
+    let files = fork_git(
+        &f.fork,
+        &["diff", "--name-status", "upstream/main", &branch],
+    );
+    assert_eq!(files.lines().count(), 3, "{files}");
+    assert_eq!(
+        out,
+        format!(
+            "Upstream: upstream/main at {up} (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nBranch: {branch} from upstream/main {up}\nPicked: {picked} Add mine.txt\nCommitted: {close} Close Mine\nnumbers: no change\nFiles: 3 changed against upstream/main\n  A .blt/closed/{key}.md\n  A .blt/docs/{key}/review/round-01/handoff.md\n  A mine.txt\nGates: running\nGates: passed\nPushed: {branch} to origin\nPull request: https://github.com/OWNER/REPO/pull/7 (opened)\n\nNext: after the merge, blt-loop sync\n"
+        )
+    );
+    let log = fork_git(
+        &f.fork,
+        &[
+            "log",
+            "--reverse",
+            "--format=%s",
+            &format!("upstream/main..{branch}"),
+        ],
+    );
+    assert_eq!(log, "Add mine.txt\nClose Mine\n");
+    assert_eq!(
+        fork_git(&f.origin, &["rev-parse", &branch]),
+        fork_git(&f.fork, &["rev-parse", &branch])
+    );
+    assert_eq!(fork_git(&f.upstream, &["branch", "--list"]), "* main\n");
+    assert_eq!(
+        fork_git(&f.fork, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main\n"
+    );
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert_eq!(fork_git(&f.fork, &["status", "--porcelain"]), "");
+    let body = fork_body(&f);
+    assert!(body.starts_with(&format!("Issue: B2 ({key})\n\n## What changes\n\nAdds mine.txt.\n\n## Why\n\nWhy text.\n\nSecond paragraph.\n\n## Gates\n")), "{body}");
+    assert!(
+        body.contains(
+            "- [x] `echo gate-one`\n- [x] `echo gate-two`\n- [ ] The commit subject follows"
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains("- [x] With `blt`: the pull request has the issue file and its documents\n"),
+        "{body}"
+    );
+    assert!(!body.contains("not in the pull request"), "{body}");
+    let log = fork_gh_log(&f);
+    assert!(log.contains("auth status\n"), "{log}");
+    assert!(
+        log.contains(&format!(
+            "pr create --repo {} --base main --head {branch} --title Mine --body-file",
+            f.upstream.to_str().unwrap().trim_end_matches(".git")
+        )),
+        "{log}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_gives_a_taken_number_on_the_branch_and_finds_the_code_by_its_change() {
+    let f = Fork::new("contribute-taken");
+    let one = f.make("Local one", "one.txt", "1\n");
+    let two = f.make("Local two", "two.txt", "2\n");
+    f.owner_issue("Owner a");
+    f.owner_issue("Owner b");
+    let up = f.short(&f.owner, "HEAD");
+    let old = two.code.clone();
+    let out = f.ok(&["contribute", &two.id]);
+    let key = &two.key;
+    let branch = format!("contribute/{key}");
+    let renumber = f.short(&f.fork, "main");
+    let picked = f.short(&f.fork, &format!("{branch}~2"));
+    let close = f.short(&f.fork, &format!("{branch}~1"));
+    let number = f.short(&f.fork, &branch);
+    assert_eq!(
+        out,
+        format!(
+            "Upstream: upstream/main at {up} (2 new commits)\nMain: rebased on upstream/main (4 local commits on top)\nB2 ({}) -> B4\nB3 ({key}) -> B5\nCommitted: {renumber} Renumber local issues after sync\nBranch: {branch} from upstream/main {up}\nPicked: {picked} Add two.txt\nCommitted: {close} Close Local two\nB5 ({key}) -> B4\nCommitted: {number} Renumber Local two\nFiles: 2 changed against upstream/main\n  A .blt/closed/{key}.md\n  A two.txt\nGates: running\nGates: passed\nPushed: {branch} to origin\nPull request: https://github.com/OWNER/REPO/pull/7 (opened)\n\nNext: after the merge, blt-loop sync\n",
+            one.key
+        )
+    );
+    assert!(
+        !Command::new("git")
+            .args(["merge-base", "--is-ancestor", &old, "main"])
+            .current_dir(&f.fork)
+            .status()
+            .unwrap()
+            .success(),
+        "sync gave the code commit a new hash"
+    );
+    assert_eq!(
+        fork_git(&f.fork, &["log", "-1", "--format=%s", &branch]),
+        "Renumber Local two\n"
+    );
+    let shown = fork_git(
+        &f.fork,
+        &["show", &format!("{branch}:.blt/closed/{key}.md")],
+    );
+    assert!(
+        shown.contains("number: 4\n") && shown.contains("number: B5 -> B4"),
+        "{shown}"
+    );
+    assert!(fork_body(&f).starts_with(&format!("Issue: B4 ({key})\n")));
+    assert_eq!(show_value(&f.fork, "B5")["key"], key.as_str());
+    f.merge_branch(key);
+    f.ok(&["sync"]);
+    assert_eq!(show_value(&f.fork, "B4")["key"], key.as_str());
+    assert_eq!(show_value(&f.fork, "B5")["key"], one.key.as_str());
+    assert_eq!(run(&f.fork, &["check"]).status.code(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_leaves_out_the_files_of_other_issues_and_a_missing_code_commit() {
+    let f = Fork::new("contribute-others");
+    let other = add(&f.fork, "Other local");
+    let other_key = key_of(&f.fork, &other);
+    fs::write(f.fork.join("shared.txt"), "s\n").unwrap();
+    let id = add(&f.fork, "Mine");
+    let key = key_of(&f.fork, &id);
+    ok(&f.fork, &["claim", &id, "--by", "dev"]);
+    f.commit_all(&f.fork, "Add shared.txt and the registry");
+    let code = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    f.close(&id, &key, &[&code]);
+    let out = f.ok(&["contribute", &id]);
+    let branch = format!("contribute/{key}");
+    let tree = fork_git(&f.fork, &["ls-tree", "-r", "--name-only", &branch]);
+    assert!(tree.contains("shared.txt\n"), "{tree}");
+    assert!(
+        !tree.contains(&other_key),
+        "no file of another issue: {tree}"
+    );
+    assert!(!tree.contains(&format!(".blt/open/{key}.md")), "{tree}");
+    assert!(out.contains("Picked: "), "{out}");
+
+    let g = Fork::new("contribute-none");
+    let id = add(&g.fork, "No code");
+    let key = key_of(&g.fork, &id);
+    g.close(&id, &key, &[]);
+    let out = g.ok(&["contribute", &id]);
+    assert!(!out.contains("Picked:"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Committed: {} Close No code\n",
+            g.short(&g.fork, &format!("contribute/{key}"))
+        )),
+        "{out}"
+    );
+    assert_eq!(
+        fork_git(
+            &g.fork,
+            &[
+                "log",
+                "--format=%s",
+                &format!("upstream/main..contribute/{key}")
+            ]
+        ),
+        "Close No code\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_checks_gh_before_it_syncs() {
+    let f = Fork::new("contribute-gh");
+    let made = f.make("Mine", "mine.txt", "1\n");
+    f.owner_issue("Owner a");
+    let before = f.state();
+    let upstream_before = fork_git(&f.fork, &["rev-parse", "upstream/main"]);
+    let o = f
+        .command(&f.fork, &["contribute", &made.id], false)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(o.stdout.is_empty());
+    assert_eq!(
+        err,
+        "blt-loop: gh is required but not installed\nNext: install gh and run gh auth login, then run blt-loop contribute B2 again\n"
+    );
+    f.assert_clean_stop(&before);
+    fs::write(f.d.join("gh-no-auth"), "").unwrap();
+    let err = f.stopped(
+        &["contribute", &made.id],
+        "gh is not logged in (gh auth status failed).\n",
+        "gh auth login, then run blt-loop contribute B2 again",
+    );
+    assert!(!err.contains("Upstream:"), "{err}");
+    f.assert_clean_stop(&before);
+    assert_eq!(
+        fork_git(&f.fork, &["rev-parse", "upstream/main"]),
+        upstream_before,
+        "sync did not fetch"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_uses_the_handoff_or_the_archive_summary() {
+    let f = Fork::new("contribute-archived");
+    let made = f.make("Archived", "a.txt", "a\n");
+    let dir = f.fork.join(format!(".blt/docs/{}", made.key));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("summary.md"),
+        "# Summary: B2\n\n## Work\n\nDid the archived work.\n\n## Decisions\n\nnone\n",
+    )
+    .unwrap();
+    f.commit_all(&f.fork, "Archive issue documents");
+    let out = f.ok(&["contribute", &made.id]);
+    assert!(
+        out.contains(&format!("  A .blt/docs/{}/summary.md\n", made.key)),
+        "{out}"
+    );
+    let body = fork_body(&f);
+    assert!(
+        body.contains("## What changes\n\nDid the archived work.\n\n## Why\n"),
+        "{body}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_lists_the_files_and_stops_for_secrets() {
+    let f = Fork::new("contribute-secrets");
+    let id = add(&f.fork, "Secrets");
+    let key = key_of(&f.fork, &id);
+    ok(&f.fork, &["claim", &id, "--by", "dev"]);
+    fs::create_dir(f.fork.join("deploy")).unwrap();
+    fs::write(f.fork.join("deploy/id_rsa"), "k\n").unwrap();
+    fs::write(f.fork.join(".env"), "A=1\n").unwrap();
+    fs::write(f.fork.join("ok.txt"), "o\n").unwrap();
+    fs::write(f.fork.join("code.txt"), "b\n").unwrap();
+    fork_git(
+        &f.fork,
+        &["add", "-A", "--", "deploy", ".env", "ok.txt", "code.txt"],
+    );
+    fork_git(&f.fork, &["commit", "-qm", "Add files"]);
+    let code = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    f.close(&id, &key, &[&code]);
+    let before = f.state();
+    let o = f.run(&["contribute", &id]);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(
+        out.contains(&format!(
+            "Files: 5 changed against upstream/main\n  A .blt/closed/{key}.md\n  A .env (looks like a secret)\n  M code.txt\n  A deploy/id_rsa (looks like a secret)\n  A ok.txt\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("Gates:") && !out.contains("Pushed:"), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the branch has files that look like secrets: .env, deploy/id_rsa\nNext: blt-loop contribute {id} --force (only if these files hold no secrets)\n"
+        )
+    );
+    assert_eq!(f.state()[1..], before[1..]);
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert_eq!(fork_git(&f.origin, &["for-each-ref"]), "");
+    assert_eq!(fork_git(&f.fork, &["branch", "--list", "contribute/*"]), "");
+
+    let out = f.ok(&["contribute", &id, "--force"]);
+    assert!(out.contains("  A .env (looks like a secret)\n  M code.txt\n  A deploy/id_rsa (looks like a secret)\n  A ok.txt\n"), "{out}");
+    assert!(out.contains("Gates: passed\nPushed: "), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_runs_the_gates_of_the_template() {
+    let f = Fork::with_template(
+        "contribute-gates",
+        "- [ ] `echo first-ok`\n- [ ] `echo broken-output >&2; false`\n- [ ] `echo never-run`\n",
+    );
+    let made = f.make("Mine", "mine.txt", "1\n");
+    let before = f.state();
+    let o = f.run(&["contribute", &made.id]);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(2));
+    assert!(out.ends_with("Gates: running\n"), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the gates fail on contribute/{}:\necho broken-output >&2; false\nbroken-output\nNext: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n",
+            made.key
+        )
+    );
+    assert_eq!(f.state()[1..], before[1..]);
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert_eq!(fork_git(&f.origin, &["for-each-ref"]), "");
+    assert!(!fork_gh_log(&f).contains("pr create"));
+
+    let g = Fork::with_template(
+        "contribute-nogates",
+        "- [ ] The commit subject follows the rules\n",
+    );
+    let made = g.make("Mine", "mine.txt", "1\n");
+    let out = g.ok(&["contribute", &made.id]);
+    assert!(
+        out.contains("Gates: none (no commands in .github/pull_request_template.md)\nPushed: "),
+        "{out}"
+    );
+    assert!(!fork_body(&g).contains("[x]"), "{}", fork_body(&g));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_rebuilds_the_branch_and_updates_the_pull_request() {
+    let f = Fork::new("contribute-rerun");
+    let made = f.make("Mine", "mine.txt", "1\n");
+    f.ok(&["contribute", &made.id]);
+    let key = &made.key;
+    let branch = format!("contribute/{key}");
+    let first = fork_git(&f.origin, &["rev-parse", &branch]);
+    assert!(fork_body(&f).starts_with(&format!("Issue: B2 ({key})\n")));
+    f.owner_issue("Owner a");
+    fs::write(
+        f.d.join("gh-open-url"),
+        "https://github.com/OWNER/REPO/pull/9\n",
+    )
+    .unwrap();
+    let up = f.short(&f.owner, "HEAD");
+    let out = f.ok(&["contribute", "B2"]);
+    assert!(out.contains("Upstream: upstream/main at "), "{out}");
+    assert!(out.contains(&format!("B2 ({key}) -> B3\n")), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Branch: {branch} rebuilt from upstream/main {up}\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("Pushed: {branch} to origin (replaced)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains("Pull request: https://github.com/OWNER/REPO/pull/9 (updated)\n"),
+        "{out}"
+    );
+    assert!(!out.contains("(opened)"), "{out}");
+    assert_ne!(fork_git(&f.origin, &["rev-parse", &branch]), first);
+    assert_eq!(
+        fork_git(&f.origin, &["rev-parse", &branch]),
+        fork_git(&f.fork, &["rev-parse", &branch])
+    );
+    assert!(fork_body(&f).starts_with(&format!("Issue: B3 ({key})\n")));
+    let log = fork_gh_log(&f);
+    assert!(
+        log.contains("pr edit https://github.com/OWNER/REPO/pull/9 --title Mine --body-file"),
+        "{log}"
+    );
+    assert_eq!(log.matches("pr create").count(), 1, "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_stops_for_an_issue_that_cannot_go_upstream() {
+    let f = Fork::new("contribute-stops");
+    let by_hand =
+        |id: &str| format!("a person sends {id} by hand (see CONTRIBUTING.md, Send a change)");
+
+    let open = add(&f.fork, "Still open");
+    f.commit_all(&f.fork, "Add an issue");
+    f.stopped(
+        &["contribute", &open],
+        &format!("{open} is open: only a closed issue goes upstream.\n"),
+        &format!("blt-loop dev {open}, optionally after blt-loop designer {open}, blt-loop architect {open} and blt-loop audit {open}"),
+    );
+
+    let bare = add(&f.fork, "No note");
+    ok(
+        &f.fork,
+        &["close", &bare, "--reason", "done", "--summary", "done"],
+    );
+    f.commit_all(&f.fork, "Close by hand");
+    f.stopped(
+        &["contribute", &bare],
+        &format!(
+            "{bare} has no recorded code commit (it was closed before blt-loop recorded it).\n"
+        ),
+        &by_hand(&bare),
+    );
+
+    let lost = add(&f.fork, "Lost code");
+    ok(
+        &f.fork,
+        &[
+            "note",
+            &lost,
+            "--by",
+            "closer",
+            &format!("code commits: {} {}", "1".repeat(40), "2".repeat(40)),
+        ],
+    );
+    ok(
+        &f.fork,
+        &["close", &lost, "--reason", "done", "--summary", "done"],
+    );
+    f.commit_all(&f.fork, "Close lost");
+    f.stopped(
+        &["contribute", &lost],
+        &format!("the code commit {} of {lost} is not on main: no single commit in upstream/main..main has its change.\n", "1".repeat(40)),
+        &by_hand(&lost),
+    );
+
+    fs::write(f.fork.join("dup.txt"), "x\n").unwrap();
+    f.commit_all(&f.fork, "Add dup");
+    let first = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    fs::remove_file(f.fork.join("dup.txt")).unwrap();
+    f.commit_all(&f.fork, "Remove dup");
+    fs::write(f.fork.join("dup.txt"), "x\n").unwrap();
+    f.commit_all(&f.fork, "Add dup again");
+    let twice = add(&f.fork, "Twice");
+    ok(
+        &f.fork,
+        &[
+            "note",
+            &twice,
+            "--by",
+            "closer",
+            &format!(
+                "code commits: {} {}",
+                "3".repeat(40),
+                change_id_in(&f.fork, &first)
+            ),
+        ],
+    );
+    ok(
+        &f.fork,
+        &["close", &twice, "--reason", "done", "--summary", "done"],
+    );
+    f.commit_all(&f.fork, "Close twice");
+    f.stopped(
+        &["contribute", &twice],
+        &format!("the code commit {} of {twice} is not on main: no single commit in upstream/main..main has its change.\n", "3".repeat(40)),
+        &by_hand(&twice),
+    );
+    assert_eq!(fork_git(&f.fork, &["branch", "--list", "contribute/*"]), "");
+    assert_eq!(fork_git(&f.origin, &["for-each-ref"]), "");
+
+    let dep = f.make("Dependency", "dep.txt", "d\n");
+    let child = f.make("Child", "child.txt", "c\n");
+    ok(&f.fork, &["dep", "add", &child.id, &dep.id]);
+    f.commit_all(&f.fork, "Add the dependency");
+    f.stopped(
+        &["contribute", &child.id],
+        &format!("{} depends on {}, which is not upstream.\n", child.id, dep.id),
+        &format!("blt-loop contribute {} first; after its merge, blt-loop sync, then blt-loop contribute {}", dep.id, child.id),
+    );
+    assert_eq!(fork_git(&f.origin, &["for-each-ref"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_stops_when_a_code_commit_does_not_apply_upstream() {
+    let f = Fork::new("contribute-conflict");
+    let base = f.make("Base", "code.txt", "b\n");
+    let child = f.make("Child", "code.txt", "c\n");
+    let before = f.state();
+    let o = f.run(&["contribute", &child.id]);
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    let hash = f.short(&f.fork, &child.code);
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: commit {hash} (Add code.txt) of {} does not apply to upstream/main: conflict in code.txt. Main is unchanged.\nNext: find the local change that {} builds on; if it is another issue, run blt-loop contribute with that issue first\n",
+            child.id, child.id
+        )
+    );
+    assert_eq!(f.state(), before);
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert_eq!(fork_git(&f.fork, &["branch", "--list", "contribute/*"]), "");
+    assert_eq!(fork_git(&f.origin, &["for-each-ref"]), "");
+    assert!(!fork_gh_log(&f).contains("pr create"));
+    assert_eq!(
+        fork_git(&f.fork, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main\n"
+    );
+    f.ok(&["contribute", &base.id]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_warns_when_gh_is_missing() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let warning = "blt-loop contribute and receive need gh: see https://cli.github.com, then run gh auth login\n";
+    let install = |path: String, name: &str| {
+        let home = dir(name);
+        let o = Command::new(source.join("install.sh"))
+            .arg("--claude")
+            .env("HOME", &*home)
+            .env("PATH", path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap();
+        (o.status.code(), String::from_utf8(o.stdout).unwrap())
+    };
+    let (code, out) = install(fork_tools_dir().display().to_string(), "installnogh");
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.ends_with(warning), "{out}");
+    assert_eq!(out.matches("need gh").count(), 1, "{out}");
+    let shim = dir_path("installgh");
+    fs::write(shim.join("gh"), "#!/bin/sh\n").unwrap();
+    set_mode(&shim.join("gh"), 0o755);
+    let (code, out) = install(
+        format!("{}:{}", shim.display(), fork_tools_dir().display()),
+        "installgh",
+    );
+    assert_eq!(code, Some(0), "{out}");
+    assert!(!out.contains("need gh"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_merges_each_commit_of_an_issue_open_upstream() {
+    let f = Fork::new("sync-steps");
+    f.owner_issue("Shared issue");
+    f.ok(&["sync"]);
+    let key = key_of(&f.fork, "B2");
+    ok(&f.fork, &["claim", "B2", "--by", "dev"]);
+    f.commit_all(&f.fork, "Claim it");
+    ok(&f.owner, &["note", "B2", "--by", "owner", "first remark"]);
+    f.commit_all(&f.owner, "Owner note");
+    f.owner_push();
+    fs::write(f.fork.join("shared.txt"), "s\n").unwrap();
+    fork_git(&f.fork, &["add", "shared.txt"]);
+    fork_git(&f.fork, &["commit", "-qm", "Add shared.txt"]);
+    let code = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    f.close("B2", &key, &[&code]);
+    ok(&f.owner, &["note", "B2", "--by", "owner", "second remark"]);
+    f.commit_all(&f.owner, "Owner note again");
+    f.owner_push();
+    let out = f.ok(&["sync"]);
+    assert!(out.contains("(2 new commits)\n"), "{out}");
+    assert!(out.contains("(3 local commits on top)\n"), "{out}");
+    let shown = show_value(&f.fork, "B2");
+    assert_eq!(shown["status"], "closed");
+    let notes = issue_notes(&f.fork, "B2").join("\n");
+    assert!(
+        notes.contains("owner: first remark") && notes.contains("owner: second remark"),
+        "{notes}"
+    );
+    assert!(notes.contains("closer: code commits:"), "{notes}");
+    assert_eq!(run(&f.fork, &["check"]).status.code(), Some(0));
+    assert_eq!(fork_git(&f.fork, &["status", "--porcelain"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_second_finish_adds_no_second_code_commits_note() {
+    let c = Closer::new("closer-fin-note-once", "main", false, false, false);
+    c.merge_steps();
+    let shim = dir_path("closer-close-shim");
+    let flag = c.d.join("fail-close");
+    fs::write(
+        shim.join("blt"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = close ] && [ -f \"{}\" ]; then echo refused >&2; exit 1; fi\nexec {} \"$@\"\n",
+            flag.display(),
+            env!("CARGO_BIN_EXE_blt")
+        ),
+    )
+    .unwrap();
+    set_mode(&shim.join("blt"), 0o755);
+    let finish = |c: &Closer| {
+        let mut command = c.loop_cmd(&["close", &c.id, "--finish", "--summary", "done"]);
+        let path = command
+            .get_envs()
+            .find_map(|(key, value)| (key == "PATH").then_some(value))
+            .flatten()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        command
+            .env("PATH", format!("{}:{path}", shim.display()))
+            .output()
+            .unwrap()
+    };
+    fs::write(&flag, "").unwrap();
+    let o = finish(&c);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains(&format!("{}: blt close {} failed", c.id, c.id)),
+        "{err}"
+    );
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    assert_eq!(code_commit_notes(&c).len(), 1);
+    fs::remove_file(&flag).unwrap();
+    let o = finish(&c);
+    assert!(o.status.success(), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stdout).contains("\nClosed: "));
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        code_commit_notes(&c).len(),
+        1,
+        "the second --finish adds no second note"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_names_contribute_when_the_archive_step_is_not_offered() {
+    let c = Closer::new("closer-next-noarchive", "main", false, false, false);
+    closer_git(
+        &c.main,
+        &["remote", "add", "upstream", "https://example.invalid/u.git"],
+    );
+    c.merge_steps();
+    let hook = c.main.join(".git/hooks/post-commit");
+    fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\n[ -f \"{flag}\" ] && exit 0\ntouch \"{flag}\"\nrm -rf \"{docs}\"\ngit add -A \"{docs}\"\ngit commit -q --amend --no-edit\n",
+            flag = c.d.join("amended").display(),
+            docs = c.root.join(format!(".blt/docs/{}", c.key)).display()
+        ),
+    )
+    .unwrap();
+    set_mode(&hook, 0o755);
+    let out = c.loop_ok(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert!(
+        out.ends_with(&format!(
+            "\nNext: optional: blt-loop contribute {} (a pull request to upstream)\n",
+            c.id
+        )),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_stops_for_a_commit_on_origin_that_it_did_not_push() {
+    let f = Fork::new("contribute-lease");
+    let made = f.make("Mine", "mine.txt", "1\n");
+    f.ok(&["contribute", &made.id]);
+    let branch = format!("contribute/{}", made.key);
+    fs::write(f.owner.join("other.txt"), "o\n").unwrap();
+    f.commit_all(&f.owner, "Other work");
+    let other = fork_git(&f.owner, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    fork_git(
+        &f.owner,
+        &[
+            "push",
+            "-q",
+            "--force",
+            f.origin.to_str().unwrap(),
+            &format!("HEAD:refs/heads/{branch}"),
+        ],
+    );
+    let before = f.state();
+    let message = format!(
+        "origin has a commit on {branch} that blt-loop did not push: {}.\n",
+        &other[..7]
+    );
+    let next = format!(
+        "take it into main, or delete the branch on origin, then run blt-loop contribute {} again",
+        made.id
+    );
+    f.stopped(&["contribute", &made.id], &message, &next);
+    assert_eq!(f.state(), before);
+    assert_eq!(fork_git(&f.origin, &["rev-parse", &branch]).trim(), other);
+    assert!(!fork_gh_log(&f).contains("pr edit"));
+    fork_git(&f.fork, &["branch", "-D", &branch]);
+    let before = f.state();
+    f.stopped(&["contribute", &made.id], &message, &next);
+    assert_eq!(f.state(), before);
+    assert_eq!(fork_git(&f.origin, &["rev-parse", &branch]).trim(), other);
+    fork_git(&f.fork, &["push", "-q", "origin", "--delete", &branch]);
+    let out = f.ok(&["contribute", &made.id]);
+    assert!(
+        out.contains(&format!("Pushed: {branch} to origin\n")),
+        "{out}"
+    );
+    assert_eq!(
+        fork_git(&f.origin, &["rev-parse", &branch]),
+        fork_git(&f.fork, &["rev-parse", &branch])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_does_not_replace_a_branch_that_moved_during_the_run() {
+    let f = Fork::with_template(
+        "contribute-lease-move",
+        "- [ ] `[ ! -f \"$GH_DIR/move\" ] || git -C \"$GH_DIR/owner\" push -q --force \"$GH_DIR/origin.git\" HEAD:refs/heads/$(cat \"$GH_DIR/branch\")`\n",
+    );
+    let made = f.make("Mine", "mine.txt", "1\n");
+    let branch = format!("contribute/{}", made.key);
+    fs::write(f.d.join("branch"), &branch).unwrap();
+    f.ok(&["contribute", &made.id]);
+    let pushed = fork_git(&f.origin, &["rev-parse", &branch]);
+    fs::write(f.owner.join("other.txt"), "o\n").unwrap();
+    f.commit_all(&f.owner, "Other work");
+    let other = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    fs::write(f.d.join("move"), "").unwrap();
+    let before = f.state();
+    let o = f.run(&["contribute", &made.id]);
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(
+        err.contains("blt-loop: git push to origin failed:"),
+        "{err}"
+    );
+    assert!(
+        err.trim_end().ends_with(&format!(
+            "Next: fix the cause (access to origin, gh auth login), then run blt-loop contribute {} again",
+            made.id
+        )),
+        "{err}"
+    );
+    assert_eq!(fork_git(&f.origin, &["rev-parse", &branch]), other);
+    assert_ne!(other, pushed);
+    assert_eq!(f.state()[..4], before[..4]);
+    assert_eq!(fork_git(&f.fork, &["rev-parse", &branch]), pushed);
+    assert!(!fork_gh_log(&f).contains("pr edit"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_puts_back_the_branch_when_the_push_of_a_new_tip_fails() {
+    let f = Fork::with_template(
+        "contribute-lease-new-tip",
+        "- [ ] `[ ! -f \"$GH_DIR/move\" ] || git -C \"$GH_DIR/owner\" push -q --force \"$GH_DIR/origin.git\" HEAD:refs/heads/$(cat \"$GH_DIR/branch\")`\n",
+    );
+    let made = f.make("Mine", "mine.txt", "1\n");
+    let branch = format!("contribute/{}", made.key);
+    fs::write(f.d.join("branch"), &branch).unwrap();
+    f.ok(&["contribute", &made.id]);
+    let pushed = fork_git(&f.origin, &["rev-parse", &branch]);
+    assert_eq!(fork_git(&f.fork, &["rev-parse", &branch]), pushed);
+    f.owner_issue("Owner a");
+    fs::write(f.d.join("move"), "").unwrap();
+    let o = f.run(&["contribute", &made.id]);
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(
+        err.contains("blt-loop: git push to origin failed:"),
+        "{err}"
+    );
+    let moved = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    assert_eq!(fork_git(&f.origin, &["rev-parse", &branch]), moved);
+    assert_ne!(moved, pushed);
+    assert_eq!(fork_git(&f.fork, &["rev-parse", &branch]), pushed);
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert!(!fork_gh_log(&f).contains("pr edit"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_first_run_removes_the_new_branch_when_the_push_fails() {
+    let f = Fork::with_template(
+        "contribute-first-push-fails",
+        "- [ ] `[ ! -f \"$GH_DIR/move\" ] || git -C \"$GH_DIR/owner\" push -q --force \"$GH_DIR/origin.git\" HEAD:refs/heads/$(cat \"$GH_DIR/branch\")`\n",
+    );
+    let made = f.make("Mine", "mine.txt", "1\n");
+    let branch = format!("contribute/{}", made.key);
+    fs::write(f.d.join("branch"), &branch).unwrap();
+    fs::write(f.owner.join("other.txt"), "o\n").unwrap();
+    f.commit_all(&f.owner, "Other work");
+    let other = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    fs::write(f.d.join("move"), "").unwrap();
+    let o = f.run(&["contribute", &made.id]);
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(
+        err.contains("blt-loop: git push to origin failed:"),
+        "{err}"
+    );
+    assert_eq!(fork_git(&f.origin, &["rev-parse", &branch]), other);
+    let local = Command::new("git")
+        .current_dir(&f.fork)
+        .args([
+            "rev-parse",
+            "-q",
+            "--verify",
+            &format!("refs/heads/{branch}"),
+        ])
+        .output()
+        .unwrap();
+    assert!(!local.status.success());
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert!(!fork_gh_log(&f).contains("pr create"));
+}
+
+#[cfg(unix)]
+fn ended_process_id() -> u32 {
+    let mut child = Command::new("true").spawn().unwrap();
+    let id = child.id();
+    child.wait().unwrap();
+    id
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_and_contribute_remove_the_lock_of_a_run_that_was_killed() {
+    let f = Fork::new("lock-killed");
+    let made = f.make("Mine", "mine.txt", "1\n");
+    let lock = f.fork.join(".git/blt-loop-fork");
+    for command in ["blt-loop sync", &format!("blt-loop contribute {}", made.id)] {
+        fork_git(
+            &f.fork,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                lock.join("work").to_str().unwrap(),
+            ],
+        );
+        fs::write(
+            lock.join(".pid"),
+            format!("{}\n{command}\n", ended_process_id()),
+        )
+        .unwrap();
+        let args: Vec<&str> = command.split(' ').skip(1).collect();
+        let out = f.ok(&args);
+        assert!(
+            out.ends_with("Next: none\n") || out.contains("Pull request: "),
+            "{command}: {out}"
+        );
+        assert!(!lock.exists(), "{command}");
+        assert!(!fork_git(&f.fork, &["worktree", "list"]).contains("blt-loop-fork"));
+    }
+}
+
+#[cfg(unix)]
+fn pause() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
+#[cfg(unix)]
+fn note_texts(d: &Path, id: &str) -> Vec<String> {
+    issue_notes(d, id)
+        .iter()
+        .filter(|line| line.starts_with("- "))
+        .map(|line| line.splitn(5, ' ').nth(4).unwrap().to_string())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_merges_notes_in_time_order_and_keeps_the_fork_s_later_update_time() {
+    let f = Fork::new("sync-order");
+    f.owner_issue("Shared issue");
+    f.ok(&["sync"]);
+    pause();
+    ok(&f.fork, &["claim", "B2", "--by", "dev"]);
+    ok(&f.fork, &["note", "B2", "--by", "dev", "first fork note"]);
+    pause();
+    ok(
+        &f.owner,
+        &["note", "B2", "--by", "owner", "owner note between"],
+    );
+    f.commit_all(&f.owner, "Owner note");
+    f.owner_push();
+    pause();
+    ok(&f.fork, &["note", "B2", "--by", "dev", "last fork note"]);
+    f.commit_all(&f.fork, "Claim and notes");
+    let fork_time = show_value(&f.fork, "B2")["updated_at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let owner_time = show_value(&f.owner, "B2")["updated_at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(fork_time > owner_time, "{fork_time} {owner_time}");
+    f.ok(&["sync"]);
+    let texts = note_texts(&f.fork, "B2");
+    let order: Vec<&str> = texts
+        .iter()
+        .map(String::as_str)
+        .filter(|text| text.contains("note"))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "dev: first fork note",
+            "owner: owner note between",
+            "dev: last fork note"
+        ],
+        "{texts:?}"
+    );
+    assert_eq!(show_value(&f.fork, "B2")["updated_at"], fork_time.as_str());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_keeps_the_owner_s_later_update_time() {
+    let f = Fork::new("sync-owner-later");
+    f.owner_issue("Shared issue");
+    f.ok(&["sync"]);
+    pause();
+    ok(&f.fork, &["claim", "B2", "--by", "dev"]);
+    ok(&f.fork, &["note", "B2", "--by", "dev", "fork note"]);
+    f.commit_all(&f.fork, "Claim and note");
+    let fork_time = show_value(&f.fork, "B2")["updated_at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    pause();
+    ok(&f.owner, &["note", "B2", "--by", "owner", "owner note"]);
+    f.commit_all(&f.owner, "Owner note");
+    f.owner_push();
+    let owner_time = show_value(&f.owner, "B2")["updated_at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(owner_time > fork_time, "{owner_time} {fork_time}");
+    f.ok(&["sync"]);
+    assert_eq!(show_value(&f.fork, "B2")["updated_at"], owner_time.as_str());
+    assert_eq!(show_value(&f.fork, "B2")["status"], "claimed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_stops_for_a_dependency_that_is_open_upstream() {
+    let f = Fork::new("contribute-open-dependency");
+    f.owner_issue("Owner open");
+    f.ok(&["sync"]);
+    let child = f.make("Child", "child.txt", "c\n");
+    assert_eq!(child.id, "B3");
+    ok(&f.fork, &["dep", "add", "B3", "B2"]);
+    f.commit_all(&f.fork, "Add the dependency");
+    f.stopped(
+        &["contribute", "B3"],
+        "B3 depends on B2, which is not upstream.\n",
+        "blt-loop contribute B2 first; after its merge, blt-loop sync, then blt-loop contribute B3",
+    );
+    assert_eq!(fork_git(&f.origin, &["for-each-ref"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_marks_every_secret_pattern_and_the_name_a_file_was_renamed_to() {
+    let f = Fork::new("contribute-patterns");
+    fs::write(f.owner.join("config.txt"), "c\n").unwrap();
+    f.commit_all(&f.owner, "Add config.txt");
+    f.owner_push();
+    f.ok(&["sync"]);
+    let id = add(&f.fork, "Secrets");
+    let key = key_of(&f.fork, &id);
+    ok(&f.fork, &["claim", &id, "--by", "dev"]);
+    let secrets = [
+        ".env",
+        ".env.local",
+        "a.pem",
+        "a.key",
+        "a.p12",
+        "a.pfx",
+        "id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ed25519",
+        "credentials.json",
+    ];
+    for name in secrets.iter().chain(&["env.txt"]) {
+        fs::write(f.fork.join(name), "x\n").unwrap();
+    }
+    fork_git(&f.fork, &["mv", "config.txt", "config.pem"]);
+    fork_git(&f.fork, &["add", "-A", "--", "."]);
+    fork_git(&f.fork, &["reset", "-q", "--", ".blt"]);
+    fork_git(&f.fork, &["commit", "-qm", "Add files"]);
+    let code = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    f.close(&id, &key, &[&code]);
+    let o = f.run(&["contribute", &id]);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    for name in secrets {
+        assert!(
+            out.contains(&format!("\n  A {name} (looks like a secret)\n")),
+            "{name}: {out}"
+        );
+    }
+    assert!(out.contains("\n  A env.txt\n"), "{out}");
+    assert!(
+        out.contains("\n  R config.txt -> config.pem (looks like a secret)\n"),
+        "{out}"
+    );
+    assert!(err.contains("config.pem"), "{err}");
+    assert!(!out.contains("Gates:"), "{out}");
+    assert_eq!(fork_git(&f.origin, &["for-each-ref"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_and_contribute_do_not_remove_the_worktree_of_a_run_that_goes_on() {
+    let f = Fork::with_template(
+        "contribute-running",
+        "- [ ] `touch \"$GH_DIR/started\"; while [ ! -f \"$GH_DIR/go\" ]; do sleep 0.1; done`\n",
+    );
+    let made = f.make("Mine", "mine.txt", "1\n");
+    let child = f
+        .command(&f.fork, &["contribute", &made.id], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..300 {
+        if f.d.join("started").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(f.d.join("started").exists(), "the gate did not start");
+    let pid = child.id();
+    f.stopped(
+        &["sync"],
+        &format!(
+            "blt-loop contribute {} runs in this repository (process {pid}).\n",
+            made.id
+        ),
+        "wait for it, then run blt-loop sync again",
+    );
+    f.stopped(
+        &["contribute", &made.id],
+        &format!(
+            "blt-loop contribute {} runs in this repository (process {pid}).\n",
+            made.id
+        ),
+        &format!(
+            "wait for it, then run blt-loop contribute {} again",
+            made.id
+        ),
+    );
+    assert!(f.fork.join(".git/blt-loop-fork/work").is_dir());
+    fs::write(f.d.join("go"), "").unwrap();
+    let o = child.wait_with_output().unwrap();
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    assert!(out.contains("Gates: passed\nPushed: "), "{out}");
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    f.ok(&["sync"]);
 }

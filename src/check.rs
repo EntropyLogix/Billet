@@ -1,7 +1,7 @@
 use crate::config;
 use crate::domain;
 use crate::instructions;
-use crate::issue::Issue;
+use crate::issue::{self, Issue};
 use crate::memory;
 use crate::names::Names;
 use crate::store::{self, Place};
@@ -48,10 +48,11 @@ pub enum ProblemKind {
     ConfigMissing,
     ConfigInvalid,
     DuplicateNumber,
+    NumberGap,
 }
 
 impl ProblemKind {
-    pub const ALL: [ProblemKind; 37] = [
+    pub const ALL: [ProblemKind; 38] = [
         ProblemKind::IssueDirectory,
         ProblemKind::IssueDirectoryUnlistable,
         ProblemKind::IssueEntryUnlistable,
@@ -89,6 +90,7 @@ impl ProblemKind {
         ProblemKind::ConfigMissing,
         ProblemKind::ConfigInvalid,
         ProblemKind::DuplicateNumber,
+        ProblemKind::NumberGap,
     ];
 }
 
@@ -657,6 +659,32 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
                     ),
                 ));
             }
+        }
+        for (number, previous, root) in names.gaps() {
+            let first = previous + 1;
+            let missing = if number - first == 1 {
+                format!("{} is not used", issue::handle(&names.prefix, first))
+            } else {
+                format!(
+                    "{} to {} are not used",
+                    issue::handle(&names.prefix, first),
+                    issue::handle(&names.prefix, number - 1)
+                )
+            };
+            problems.push(Problem::at(
+                ProblemKind::NumberGap,
+                root.path.clone(),
+                format!(
+                    "number {} comes after {}; {missing}",
+                    issue::handle(&names.prefix, number),
+                    issue::handle(&names.prefix, previous)
+                ),
+                format!(
+                    "a person should give this issue the number {}: `blt update {} --number {first}`",
+                    issue::handle(&names.prefix, first),
+                    root.key
+                ),
+            ));
         }
     }
 

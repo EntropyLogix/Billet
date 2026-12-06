@@ -42,6 +42,13 @@ Usage:
   blt-loop architect ID           architect: write the contract
   blt-loop close ID               closer: integrate and close an accepted issue
   blt-loop close ID...            closer: commit uncommitted issue archives
+  blt-loop contribute ID [--force]
+                                  contributor: send a closed issue from a
+                                  fork to upstream as a pull request;
+                                  --force: do not stop for files that
+                                  look like secrets
+  blt-loop sync                   take new upstream work into main; give
+                                  new numbers to issues only in this fork
   blt-loop work ID [--profile NAME] [--rounds N]
                                   supervisor: run the whole loop for one issue;
                                   --profile NAME: that profile; else the
@@ -1684,6 +1691,34 @@ close_finish() {
     finish_run
 }
 
+code_commits() {
+    accepted=$(closer_lines Change | tail -n 1)
+    empty=$(printf '' | git hash-object --stdin)
+    if [ -n "$BRANCH_TIP" ] && [ -n "$accepted" ] && [ "$accepted" != "$empty" ]; then
+        FOUND_BASE=
+        FOUND_TIP=
+        j=1
+        while [ "$j" -le 200 ]; do
+            base=$(cd "$MAIN" && git rev-parse -q --verify "$BRANCH_TIP~$j") || break
+            if [ "$(cd "$MAIN" && change_of "$base" "$BRANCH_TIP")" = "$accepted" ]; then
+                FOUND_BASE=$base
+                FOUND_TIP=$BRANCH_TIP
+                break
+            fi
+            j=$((j + 1))
+        done
+    fi
+    listed=
+    if [ -n "$FOUND_BASE" ] && [ -n "$FOUND_TIP" ] && [ "$accepted" != "$empty" ]; then
+        for commit in $(cd "$MAIN" && git rev-list --reverse --no-merges "$FOUND_BASE..$FOUND_TIP"); do
+            change=$(cd "$MAIN" && change_of "$commit^" "$commit")
+            [ "$change" = "$empty" ] && continue
+            listed="$listed${listed:+, }$commit $change"
+        done
+    fi
+    printf 'code commits: %s' "${listed:-none}"
+}
+
 finish_line() {
     FINISH_LINES="$FINISH_LINES$1
 "
@@ -1740,6 +1775,9 @@ finish_run() {
         finish_line "Branch: deleted $BRANCH"
     fi
     if [ "$STATUS" != closed ]; then
+        printf '%s\n' "$NOTES" | grep -q ' UTC closer: code commits: ' ||
+            (cd "$ROOT" && blt note "$ID" --by closer "$(code_commits)") >/dev/null ||
+            finish_failed "blt note $ID"
         (cd "$ROOT" && blt close "$ID" --reason "accepted in round $ROUND" --summary "$finish_summary") >/dev/null ||
             finish_failed "blt close $ID"
         finish_line "Closed: $ID (accepted in round $ROUND)"
@@ -1758,7 +1796,21 @@ finish_run() {
         return 0
     fi
     printf '%s: finished\n%s' "$ID" "$FINISH_LINES"
-    printf 'Next: %s\n' "$(next_step)"
+    printf 'Next: %s\n' "$(finish_next)"
+}
+
+finish_next() {
+    step=$(next_step)
+    git -C "$ROOT" remote get-url upstream >/dev/null 2>&1 || {
+        printf '%s' "$step"
+        return
+    }
+    offer="optional: $(loop_command_str) contribute $ID (a pull request to upstream)"
+    case $step in
+        none) printf '%s' "$offer" ;;
+        "optional: "*" archive $ID") printf '%s, then %s' "$step" "$offer" ;;
+        *) printf '%s' "$step" ;;
+    esac
 }
 
 finish_archived() {
@@ -1774,6 +1826,9 @@ close_checks() {
             ;;
     esac
     ROUND=$(printf '%02d' "$ROUNDS")
+    FOUND_BASE=
+    FOUND_TIP=
+    BRANCH_TIP=
     dir="$DOCS/review/round-$ROUND"
     HANDOFF="$dir/handoff.md"
     DECISION="$dir/decision.md"
@@ -1843,6 +1898,7 @@ close_checks() {
     else
         tip=$(cd "$MAIN" && git rev-parse -q --verify "refs/heads/$BRANCH") || tip=
         if [ -n "$tip" ]; then
+            BRANCH_TIP=$tip
             check_code "$tip"
             merged=no
             if (cd "$MAIN" && git merge-base --is-ancestor "$tip" "$MAIN_BRANCH"); then
@@ -4450,6 +4506,971 @@ made_by() {
     fi
 }
 
+issue_merge() {
+    awk 'function fail(why) {
+    print why > "/dev/stderr"
+    failed = 1
+    exit 1
+}
+function readside(file, side,    n, line, i, p, key, val, e, h, nt, j, body, hc, nc) {
+    n = 0
+    while ((getline line < file) > 0) {
+        L[side, ++n] = line
+    }
+    close(file)
+    if (n < 3 || L[side, 1] != "---") return 0
+    i = 2
+    nf = 0
+    while (i <= n && L[side, i] != "---") {
+        line = L[side, i]
+        p = index(line, ": ")
+        if (p > 0) {
+            key = substr(line, 1, p - 1)
+            val = substr(line, p + 2)
+        } else if (line ~ /:$/) {
+            key = substr(line, 1, length(line) - 1)
+            val = ""
+        } else {
+            return 0
+        }
+        F[side, key] = val
+        HAS[side, key] = 1
+        FK[side, ++nf] = key
+        i++
+    }
+    if (i > n) return 0
+    FN[side] = nf
+    e = i
+    h = 0
+    for (j = e + 1; j <= n; j++) if (L[side, j] == "## History") h = j
+    if (!h) return 0
+    nt = 0
+    for (j = h + 1; j <= n; j++) if (L[side, j] == "## Notes") { nt = j; break }
+    if (!nt) return 0
+    body = ""
+    for (j = e + 1; j < h; j++) body = body L[side, j] "\n"
+    BODY[side] = body
+    hc = 0
+    for (j = h + 1; j < nt; j++) {
+        if (L[side, j] ~ /^- /) LINE["H", side, ++hc] = L[side, j]
+        else if (hc > 0 && L[side, j] != "") LINE["H", side, hc] = LINE["H", side, hc] "\n" L[side, j]
+    }
+    LN["H", side] = hc
+    nc = 0
+    for (j = nt + 1; j <= n; j++) {
+        if (L[side, j] ~ /^- /) LINE["T", side, ++nc] = L[side, j]
+        else if (nc > 0 && L[side, j] != "") LINE["T", side, nc] = LINE["T", side, nc] "\n" L[side, j]
+    }
+    LN["T", side] = nc
+    return 1
+}
+function value(side, key) {
+    return HAS[side, key] ? F[side, key] : SENT
+}
+function three(b, o, t) {
+    if (o == t) return o
+    if (t == b) return o
+    if (o == b) return t
+    return CONFLICT
+}
+function later(o, t) {
+    if (o == "null") return t
+    if (t == "null") return o
+    return (o > t) ? o : t
+}
+function mergelines(kind,    n, i, j, k, line, key, tmp, tkey, seen) {
+    n = 0
+    delete seen
+    for (i = 1; i <= LN[kind, 3]; i++) {
+        line = LINE[kind, 3, i]
+        if (!(line in seen)) { seen[line] = 1; OUT[++n] = line }
+    }
+    for (i = 1; i <= LN[kind, 2]; i++) {
+        line = LINE[kind, 2, i]
+        if (!(line in seen)) { seen[line] = 1; OUT[++n] = line }
+    }
+    for (i = 2; i <= n; i++) {
+        tmp = OUT[i]
+        tkey = substr(tmp, 3, 23)
+        j = i - 1
+        while (j >= 1 && substr(OUT[j], 3, 23) > tkey) {
+            OUT[j + 1] = OUT[j]
+            j--
+        }
+        OUT[j + 1] = tmp
+    }
+    return n
+}
+BEGIN {
+    SENT = "\001missing"
+    CONFLICT = "\001conflict"
+    if (ARGC != 4) fail("merge needs three files")
+    for (s = 1; s <= 3; s++) {
+        if (!readside(ARGV[s], s)) fail("not a readable issue file: " ARGV[s])
+    }
+    nk = 0
+    for (i = 1; i <= FN[3]; i++) {
+        k = FK[3, i]
+        if (!(k in K)) { K[k] = 1; ORDER[++nk] = k }
+    }
+    for (i = 1; i <= FN[2]; i++) {
+        k = FK[2, i]
+        if (!(k in K)) { K[k] = 1; ORDER[++nk] = k }
+    }
+    print "---"
+    for (i = 1; i <= nk; i++) {
+        k = ORDER[i]
+        b = value(1, k)
+        o = value(2, k)
+        t = value(3, k)
+        r = three(b, o, t)
+        if (r == CONFLICT) {
+            if (k == "updated_at") r = later(o, t)
+            else fail("both sides changed " k)
+        }
+        if (r != SENT) print k ": " r
+    }
+    print "---"
+    b = BODY[1]
+    o = BODY[2]
+    t = BODY[3]
+    r = three(b, o, t)
+    if (r == CONFLICT) fail("both sides changed the body")
+    printf "%s", r
+    n = mergelines("H")
+    print "## History"
+    print ""
+    for (i = 1; i <= n; i++) print OUT[i]
+    if (n > 0) print ""
+    n = mergelines("T")
+    print "## Notes"
+    print ""
+    for (i = 1; i <= n; i++) print OUT[i]
+    if (n > 0) print ""
+    exit 0
+}' "$1" "$2" "$3"
+}
+
+fork_wt() {
+    git -C "$FORK_WT" -c core.hooksPath=/dev/null "$@"
+}
+
+fork_again() {
+    if [ "$FORK_CMD" = contribute ]; then
+        printf '%s contribute %s' "$(loop_command_str)" "$FORK_ID"
+    else
+        printf '%s sync' "$(loop_command_str)"
+    fi
+}
+
+fork_stop() {
+    refuse "$1" "Next: $2"
+}
+
+fork_plural() {
+    if [ "$1" -eq 1 ]; then
+        printf '1 %s' "$2"
+    else
+        printf '%s %ss' "$1" "$2"
+    fi
+}
+
+fork_short() {
+    git -C "$MAIN" rev-parse --short=7 "$1"
+}
+
+fork_normal_url() {
+    fn_url=${1%/}
+    printf '%s' "${fn_url%.git}"
+}
+
+fork_repo_ref() {
+    fr_url=$(fork_normal_url "$1")
+    case $fr_url in
+        *://*)
+            fr_rest=${fr_url#*://}
+            fr_host=${fr_rest%%/*}
+            fr_host=${fr_host##*@}
+            fr_path=${fr_rest#*/}
+            ;;
+        *@*:*)
+            fr_rest=${fr_url#*@}
+            fr_host=${fr_rest%%:*}
+            fr_path=${fr_rest#*:}
+            ;;
+        *)
+            printf '%s' "$fr_url"
+            return
+            ;;
+    esac
+    if [ "$fr_host" = github.com ]; then
+        printf '%s' "$fr_path"
+    else
+        printf '%s/%s' "$fr_host" "$fr_path"
+    fi
+}
+
+fork_owner() {
+    fo_url=$(fork_normal_url "$1")
+    case $fo_url in
+        *://*)
+            fo_path=${fo_url#*://}
+            fo_path=${fo_path#*/}
+            ;;
+        *@*:*) fo_path=${fo_url#*:} ;;
+        *) return 0 ;;
+    esac
+    printf '%s' "${fo_path%%/*}"
+}
+
+fork_clear() {
+    [ -n "${FORK_TMP:-}" ] || return 0
+    if [ -d "$FORK_TMP/work" ]; then
+        git -C "$MAIN" worktree remove --force "$FORK_TMP/work" >/dev/null 2>&1
+    fi
+    for fc_file in "$FORK_TMP"/*; do
+        [ -e "$fc_file" ] && rm -rf "$fc_file"
+    done
+    git -C "$MAIN" worktree prune >/dev/null 2>&1
+    return 0
+}
+
+fork_cleanup() {
+    [ -n "${FORK_TMP:-}" ] || return 0
+    fork_clear
+    rm -rf "$FORK_TMP"
+    git -C "$MAIN" worktree prune >/dev/null 2>&1
+}
+
+fork_mark() {
+    printf '%s\n%s\n' "$$" "$(fork_again)" >"$FORK_TMP/.pid"
+}
+
+fork_lock() {
+    fl_tries=0
+    while ! mkdir "$FORK_TMP" 2>/dev/null; do
+        fl_pid=$(sed -n 1p "$FORK_TMP/.pid" 2>/dev/null)
+        if [ -n "$fl_pid" ] && kill -0 "$fl_pid" 2>/dev/null; then
+            fork_stop "$(sed -n 2p "$FORK_TMP/.pid") runs in this repository (process $fl_pid)." \
+                "wait for it, then run $(fork_again) again"
+        fi
+        fork_cleanup
+        fl_tries=$((fl_tries + 1))
+        [ "$fl_tries" -lt 5 ] || refuse "cannot make $FORK_TMP"
+    done
+    trap fork_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    fork_mark
+}
+
+fork_setup() {
+    locate
+    issue_prefix || refuse "the registry $ROOT is not in a git repository."
+    MAIN=$issue_top
+    BLTREL=${issue_pre}.blt
+    FORK_PREFIX=$(jq -r '.prefix // "B"' "${BLT_DIR:-$ROOT/.blt}/config.json" 2>/dev/null) || FORK_PREFIX=B
+    [ -n "$FORK_PREFIX" ] || FORK_PREFIX=B
+    FORK_COMMON=$(cd "$MAIN" && absolute "$(git rev-parse --git-common-dir)")
+    FORK_TMP=$FORK_COMMON/blt-loop-fork
+    FORK_WT=$FORK_TMP/work
+    fork_lock
+}
+
+fork_tmp_begin() {
+    fork_clear
+}
+
+fork_checks() {
+    git -C "$MAIN" remote get-url upstream >/dev/null 2>&1 ||
+        fork_stop "there is no remote upstream." "git remote add upstream URL (the repository you forked), then run $(fork_again) again"
+    UP_URL=$(git -C "$MAIN" remote get-url upstream)
+    if [ "$FORK_CMD" = contribute ]; then
+        ORIGIN_URL=$(git -C "$MAIN" remote get-url origin 2>/dev/null) ||
+            fork_stop "there is no remote origin for your fork." "git remote add origin URL (your fork), then run $(fork_again) again"
+        [ "$(fork_normal_url "$ORIGIN_URL")" != "$(fork_normal_url "$UP_URL")" ] ||
+            fork_stop "origin is the upstream repository, not your fork." "point origin to your fork (git remote set-url origin URL), then run $(fork_again) again"
+        command -v gh >/dev/null 2>&1 ||
+            fork_stop "gh is required but not installed" "install gh and run gh auth login, then run $(fork_again) again"
+        gh auth status >/dev/null 2>&1 ||
+            fork_stop "gh is not logged in (gh auth status failed)." "gh auth login, then run $(fork_again) again"
+    fi
+    fc_heads=$(git -C "$MAIN" ls-remote --symref upstream HEAD 2>&1) ||
+        refuse "git ls-remote upstream failed:" "$fc_heads" "Next: fix the cause (access to upstream), then run $(fork_again) again"
+    MB=$(printf '%s\n' "$fc_heads" | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]][[:space:]]*HEAD$|\1|p' | head -n 1)
+    [ -n "$MB" ] ||
+        fork_stop "cannot tell the main branch of upstream." "check the remote upstream, then run $(fork_again) again"
+    UPREF=refs/remotes/upstream/$MB
+    UPNAME=upstream/$MB
+    if { [ -n "${CODE:-}" ] && [ "$CODE" != "$MAIN" ]; } ||
+        [ "$(git -C "$MAIN" symbolic-ref -q --short HEAD)" != "$MB" ]; then
+        fork_stop "$FORK_CMD runs in the main checkout $MAIN, on $MB." "cd $(quote "$MAIN") && git switch $MB, then run $(fork_again) again"
+    fi
+    [ -z "$(git -C "$MAIN" status --porcelain)" ] ||
+        fork_stop "$MB has changes that are not committed." "commit or stash them, then run $(fork_again) again"
+    fork_sessions
+    fork_stay
+}
+
+fork_sessions() {
+    fs_hash=$(printf '%s' "$ROOT" | git hash-object --stdin | cut -c1-16)
+    for fs_dir in "${XDG_STATE_HOME:-$HOME/.local/state}/blt-loop/$fs_hash"/*/sessions/*; do
+        [ -f "$fs_dir/info" ] || continue
+        [ "$fs_dir" = "${OWN_SESSION:-}" ] && continue
+        session_running "$fs_dir" || continue
+        fs_key=$(basename "$(dirname "$(dirname "$fs_dir")")")
+        fs_id=$(blt show "$fs_key" --json 2>/dev/null | jq -r '.id // empty')
+        [ -n "$fs_id" ] || fs_id=$fs_key
+        fork_stop "a blt-loop session runs for $fs_id: $MB must not change under it." "wait for it ($(loop_command_str) session wait $fs_id), then run $(fork_again) again"
+    done
+}
+
+fork_stay() {
+    fy_list=
+    fy_taken=
+    fy_lines=$(git -C "$MAIN" worktree list --porcelain | awk -v RS= -F'\n' '
+        NR > 1 {
+            path = ""
+            branch = ""
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^worktree /) path = substr($i, 10)
+                else if ($i ~ /^branch refs\/heads\//) branch = substr($i, 19)
+            }
+            print path "\t" branch
+        }')
+    tab=$(printf '\t')
+    while IFS= read -r fy_line; do
+        [ -n "$fy_line" ] || continue
+        fy_path=${fy_line%%"$tab"*}
+        fy_branch=${fy_line#*"$tab"}
+        if [ -n "$fy_branch" ]; then
+            fy_list="${fy_list:+$fy_list, }worktree $fy_path (branch $fy_branch)"
+            fy_taken="$fy_taken
+$fy_branch"
+        else
+            fy_list="${fy_list:+$fy_list, }worktree $fy_path (detached)"
+        fi
+    done <<EOF
+$fy_lines
+EOF
+    for fy_branch in $(git -C "$MAIN" for-each-ref --format='%(refname:short)' refs/heads/); do
+        [ "$fy_branch" = "$MB" ] && continue
+        case $fy_branch in contribute/*) continue ;; esac
+        printf '%s\n' "$fy_taken" | grep -Fxq -- "$fy_branch" && continue
+        git -C "$MAIN" merge-base --is-ancestor "refs/heads/$fy_branch" "refs/heads/$MB" && continue
+        fy_list="${fy_list:+$fy_list, }branch $fy_branch"
+    done
+    [ -z "$fy_list" ] ||
+        fork_stop "$MB moves in sync, and these would stay on the old $MB: $fy_list." "finish them ($(loop_command_str) close ID) or remove them, then run $(fork_again) again"
+}
+
+fork_fetch() {
+    ff_out=$(git -C "$MAIN" fetch -q upstream "+refs/heads/$MB:$UPREF" 2>&1) ||
+        refuse "git fetch upstream failed:" "$ff_out" "Next: fix the cause (access to upstream), then run $(fork_again) again"
+}
+
+fork_number_of() {
+    awk 'NR <= 8 && /^number: [0-9]+$/ { print $2; exit }' "$1"
+}
+
+fork_extract_upstream() {
+    mkdir -p "$FORK_TMP/up"
+    git -C "$MAIN" archive "$UPREF" -- "$BLTREL" 2>/dev/null | tar -x -C "$FORK_TMP/up" 2>/dev/null
+    UPDIR=$FORK_TMP/up/$BLTREL
+    UPMAX=0
+    for fe_file in "$UPDIR"/open/*.md "$UPDIR"/closed/*.md; do
+        [ -f "$fe_file" ] || continue
+        fe_number=$(fork_number_of "$fe_file")
+        [ -n "$fe_number" ] && [ "$fe_number" -gt "$UPMAX" ] && UPMAX=$fe_number
+    done
+    return 0
+}
+
+fork_patterns() {
+    fp_esc=$(printf '%s' "$BLTREL" | sed 's/[][\.*^$/]/\\&/g')
+    while IFS= read -r fp_key; do
+        [ -n "$fp_key" ] || continue
+        printf '^%s/(open|closed)/%s\\.md$\n^%s/docs/%s/\n' "$fp_esc" "$fp_key" "$fp_esc" "$fp_key"
+    done
+}
+
+fork_filtered() {
+    ft_commit=$1
+    ft_parent=$(fork_wt rev-parse -q --verify "$ft_commit^") || {
+        printf '%s' "$ft_commit"
+        return 0
+    }
+    ft_paths=$(fork_wt diff-tree -r --no-renames --name-only -z "$ft_parent" "$ft_commit" | tr '\0' '\n' | grep -E -f "$2")
+    if [ -z "$ft_paths" ]; then
+        printf '%s' "$ft_commit"
+        return 0
+    fi
+    ft_index=$FORK_TMP/filter-index
+    rm -f "$ft_index"
+    GIT_INDEX_FILE=$ft_index git -C "$FORK_WT" read-tree "$ft_commit" || return 1
+    printf '%s\n' "$ft_paths" | while IFS= read -r ft_path; do
+        ft_entry=$(git -C "$FORK_WT" -c core.quotePath=false ls-tree "$ft_parent" -- "$ft_path")
+        if [ -n "$ft_entry" ]; then
+            ft_mode=${ft_entry%% *}
+            ft_rest=${ft_entry#* }
+            ft_sha=${ft_rest%%"$(printf '\t')"*}
+            ft_sha=${ft_sha#* }
+            printf '%s %s\t%s\n' "$ft_mode" "$ft_sha" "$ft_path"
+        else
+            printf '0 0000000000000000000000000000000000000000\t%s\n' "$ft_path"
+        fi
+    done | GIT_INDEX_FILE=$ft_index git -C "$FORK_WT" update-index --index-info || return 1
+    ft_tree=$(GIT_INDEX_FILE=$ft_index git -C "$FORK_WT" write-tree) || return 1
+    rm -f "$ft_index"
+    git -C "$FORK_WT" commit-tree "$ft_tree" -p "$ft_parent" -m filtered
+}
+
+fork_issue_key() {
+    fk_name=${1#"$BLTREL"/}
+    [ "$fk_name" != "$1" ] || return 0
+    case $fk_name in
+        open/*.md | closed/*.md)
+            fk_name=${fk_name#*/}
+            case $fk_name in */*) return 0 ;; esac
+            printf '%s' "${fk_name%.md}"
+            ;;
+    esac
+}
+
+fork_merge_issue() {
+    fm_commit=$1
+    fm_key=$2
+    fm_dir=$FORK_TMP/merge
+    rm -rf "$fm_dir"
+    mkdir -p "$fm_dir"
+    fm_theirs=
+    fm_ours=
+    fm_base=
+    fm_local=
+    for fm_state in open closed; do
+        fm_path=$BLTREL/$fm_state/$fm_key.md
+        if git -C "$FORK_WT" cat-file -e "$fm_commit:$fm_path" 2>/dev/null; then
+            git -C "$FORK_WT" show "$fm_commit:$fm_path" >"$fm_dir/theirs" && fm_theirs=yes
+            fm_local=$fm_path
+        fi
+        if git -C "$FORK_WT" cat-file -e "$fm_commit^:$fm_path" 2>/dev/null; then
+            git -C "$FORK_WT" show "$fm_commit^:$fm_path" >"$fm_dir/base" && fm_base=yes
+        fi
+        if git -C "$FORK_WT" cat-file -e "HEAD:$fm_path" 2>/dev/null; then
+            git -C "$FORK_WT" show "HEAD:$fm_path" >"$fm_dir/ours" && fm_ours=yes
+        fi
+    done
+    if [ -z "$fm_theirs" ] || [ -z "$fm_ours" ] || [ -z "$fm_base" ]; then
+        FORK_CONFLICTS="${FORK_CONFLICTS:+$FORK_CONFLICTS, }$BLTREL/open/$fm_key.md"
+        return 1
+    fi
+    if ! issue_merge "$fm_dir/base" "$fm_dir/ours" "$fm_dir/theirs" >"$fm_dir/merged" 2>"$fm_dir/why"; then
+        FORK_CONFLICTS="${FORK_CONFLICTS:+$FORK_CONFLICTS, }$fm_local"
+        return 1
+    fi
+    for fm_state in open closed; do
+        fm_path=$BLTREL/$fm_state/$fm_key.md
+        [ "$fm_path" = "$fm_local" ] || fork_wt rm -q -f --ignore-unmatch -- "$fm_path" >/dev/null 2>&1
+    done
+    mkdir -p "$(dirname "$FORK_WT/$fm_local")"
+    cp "$fm_dir/merged" "$FORK_WT/$fm_local"
+    fork_wt add -- "$fm_local" >/dev/null 2>&1
+}
+
+fork_resolve() {
+    fr_commit=$1
+    fr_done=
+    FORK_CONFLICTS=
+    fr_files=$(fork_wt diff --name-only --diff-filter=U)
+    while IFS= read -r fr_file; do
+        [ -n "$fr_file" ] || continue
+        fr_key=
+        [ "$FORK_A4" = yes ] && fr_key=$(fork_issue_key "$fr_file")
+        if [ -z "$fr_key" ] || [ ! -f "$UPDIR/open/$fr_key.md" ]; then
+            FORK_CONFLICTS="${FORK_CONFLICTS:+$FORK_CONFLICTS, }$fr_file"
+            continue
+        fi
+        case " $fr_done " in *" $fr_key "*) continue ;; esac
+        fr_done="$fr_done $fr_key"
+        fork_merge_issue "$fr_commit" "$fr_key" || true
+    done <<EOF
+$fr_files
+EOF
+    [ -z "$FORK_CONFLICTS" ] || return 1
+    [ -z "$(fork_wt diff --name-only --diff-filter=U)" ]
+}
+
+fork_pick() {
+    fp_commit=$1
+    fp_source=$1
+    FORK_PICKED=no
+    if [ -n "${2:-}" ] && [ -s "$2" ]; then
+        fp_source=$(fork_filtered "$fp_commit" "$2") || {
+            FORK_CONFLICTS="the files of commit $fp_commit"
+            return 1
+        }
+    fi
+    if ! fork_wt cherry-pick -n "$fp_source" >"$FORK_TMP/pick.out" 2>&1; then
+        if [ -n "$(fork_wt diff --name-only --diff-filter=U)" ]; then
+            fork_resolve "$fp_commit" || return 1
+        else
+            FORK_CONFLICTS=$(tr '\n' ' ' <"$FORK_TMP/pick.out")
+            return 1
+        fi
+    fi
+    if fork_wt diff --cached --quiet; then
+        fork_wt reset -q --hard HEAD >/dev/null 2>&1
+        return 0
+    fi
+    fork_wt commit -q --no-verify -C "$fp_commit" >/dev/null 2>&1 || {
+        FORK_CONFLICTS="the commit of $fp_commit"
+        return 1
+    }
+    FORK_PICKED=yes
+}
+
+fork_replay() {
+    git -C "$MAIN" worktree add -q --detach "$FORK_WT" "$UPREF" >/dev/null 2>&1 ||
+        refuse "cannot make a temporary worktree in $FORK_TMP."
+    fork_extract_upstream
+    for fr_file in "$UPDIR"/closed/*.md; do
+        [ -f "$fr_file" ] || continue
+        basename "$fr_file" .md
+    done | fork_patterns >"$FORK_TMP/closed.pat"
+    FORK_A4=yes
+    FORK_KEPT=0
+    for fr_commit in $(git -C "$MAIN" rev-list --reverse --no-merges --cherry-pick --right-only "$UPREF...refs/heads/$MB"); do
+        if ! fork_pick "$fr_commit" "$FORK_TMP/closed.pat"; then
+            refuse "the rebase of $MB on $UPNAME stopped at a conflict in: $FORK_CONFLICTS. Main is unchanged." \
+                "Next: rebase by hand (git rebase $UPNAME), fix the conflict, then run $(loop_command_str) sync again"
+        fi
+        [ "$FORK_PICKED" = yes ] && FORK_KEPT=$((FORK_KEPT + 1))
+    done
+    FORK_NEW=$(fork_wt rev-parse HEAD)
+}
+
+fork_local_issues() {
+    for fl_file in "$MAIN/$BLTREL"/open/*.md "$MAIN/$BLTREL"/closed/*.md; do
+        [ -f "$fl_file" ] || continue
+        fl_key=$(basename "$fl_file" .md)
+        if [ -f "$UPDIR/open/$fl_key.md" ] || [ -f "$UPDIR/closed/$fl_key.md" ]; then
+            continue
+        fi
+        printf '%s %s\n' "$(fork_number_of "$fl_file")" "$fl_key"
+    done | sort -n
+}
+
+fork_renumber() {
+    fn_list=$(fork_local_issues)
+    fn_target=$UPMAX
+    fn_pending=
+    fn_lines=
+    while read -r fn_old fn_key; do
+        [ -n "$fn_key" ] || continue
+        fn_target=$((fn_target + 1))
+        [ "$fn_old" = "$fn_target" ] && continue
+        fn_pending="$fn_pending$fn_key $fn_old $fn_target
+"
+        fn_lines="$fn_lines$FORK_PREFIX$fn_old ($fn_key) -> $FORK_PREFIX$fn_target
+"
+    done <<EOF
+$fn_list
+EOF
+    if [ -z "$fn_pending" ]; then
+        printf 'numbers: no change\n'
+        return 0
+    fi
+    fn_used=
+    for fn_file in "$MAIN/$BLTREL"/open/*.md "$MAIN/$BLTREL"/closed/*.md; do
+        [ -f "$fn_file" ] || continue
+        fn_used="$fn_used $(fork_number_of "$fn_file") "
+    done
+    while [ -n "$fn_pending" ]; do
+        fn_rest=
+        fn_moved=no
+        while read -r fn_key fn_old fn_target; do
+            [ -n "$fn_key" ] || continue
+            case "$fn_used" in
+                *" $fn_target "*)
+                    fn_rest="$fn_rest$fn_key $fn_old $fn_target
+"
+                    ;;
+                *)
+                    (cd "$ROOT" && blt update "$fn_key" --number "$fn_target") >/dev/null ||
+                        fork_stop "blt update $fn_key --number $fn_target failed." "fix the cause, then run $(fork_again) again"
+                    fn_used="$(printf '%s' "$fn_used" | sed "s/ $fn_old / /") $fn_target "
+                    fn_moved=yes
+                    ;;
+            esac
+        done <<EOF
+$fn_pending
+EOF
+        [ "$fn_moved" = yes ] ||
+            fork_stop "the new numbers of the local issues wait for each other." "a person gives them numbers with blt update, then runs $(fork_again) again"
+        fn_pending=$fn_rest
+    done
+    printf '%s' "$fn_lines"
+    fn_paths=
+    while read -r fn_old fn_key; do
+        [ -n "$fn_key" ] || continue
+        for fn_state in open closed; do
+            [ -f "$MAIN/$BLTREL/$fn_state/$fn_key.md" ] && fn_paths="$fn_paths $BLTREL/$fn_state/$fn_key.md"
+        done
+    done <<EOF
+$fn_list
+EOF
+    git -C "$MAIN" add -- $fn_paths >/dev/null 2>&1 &&
+        git -C "$MAIN" commit -q -m "Renumber local issues after sync" -- $fn_paths >/dev/null 2>&1 ||
+        fork_stop "the commit of the new numbers failed." "fix the cause, then commit the changed issue files"
+    printf 'Committed: %s Renumber local issues after sync\n' "$(fork_short HEAD)"
+}
+
+fork_sync_run() {
+    fork_fetch
+    fs_new=$(git -C "$MAIN" rev-list --count "refs/heads/$MB..$UPREF")
+    if [ "$fs_new" -eq 0 ]; then
+        printf 'Upstream: %s at %s (no new commits)\n' "$UPNAME" "$(fork_short "$UPREF")"
+        fork_tmp_begin
+        fork_extract_upstream
+        printf 'Main: up to date with %s\n' "$UPNAME"
+    else
+        printf 'Upstream: %s at %s (%s)\n' "$UPNAME" "$(fork_short "$UPREF")" "$(fork_plural "$fs_new" "new commit")"
+        fork_tmp_begin
+        fork_replay
+        git -C "$MAIN" reset -q --hard "$FORK_NEW" >/dev/null 2>&1 ||
+            fork_stop "git reset to the replayed $MB failed." "fix the cause, then run $(fork_again) again"
+        if [ "$FORK_KEPT" -eq 0 ]; then
+            printf 'Main: rebased on %s (no local commits on top)\n' "$UPNAME"
+        else
+            printf 'Main: rebased on %s (%s on top)\n' "$UPNAME" "$(fork_plural "$FORK_KEPT" "local commit")"
+        fi
+    fi
+    fork_renumber
+}
+
+fork_sync() {
+    FORK_CMD=sync
+    FORK_ID=
+    fork_setup
+    fork_checks
+    fork_sync_run
+    printf '\nNext: none\n'
+}
+
+fork_secret() {
+    fx_base=${1##*/}
+    case $fx_base in
+        .env | .env.* | *.pem | *.key | *.p12 | *.pfx | id_rsa | id_dsa | id_ecdsa | id_ed25519 | credentials.json) return 0 ;;
+    esac
+    return 1
+}
+
+fork_by_hand() {
+    fork_stop "$1" "a person sends $ID by hand (see CONTRIBUTING.md, Send a change)"
+}
+
+fork_code_commits() {
+    fc_note=$(printf '%s\n' "$NOTES" | grep ' UTC closer: code commits: ' | tail -n 1 | sed 's/^.* UTC closer: code commits: //')
+    [ -n "$fc_note" ] ||
+        fork_by_hand "$ID has no recorded code commit (it was closed before blt-loop recorded it)."
+    FORK_CODE=
+    [ "$fc_note" = none ] && return 0
+    fc_range=$(git -C "$MAIN" rev-list --reverse --no-merges "$UPREF..refs/heads/$MB")
+    fc_pairs=$(printf '%s\n' "$fc_note" | tr ',' '\n' | sed 's/^ *//')
+    while read -r fc_hash fc_change; do
+        [ -n "$fc_hash" ] || continue
+        if printf '%s\n' "$fc_range" | grep -Fxq -- "$fc_hash"; then
+            FORK_CODE="$FORK_CODE $fc_hash"
+            continue
+        fi
+        fc_found=
+        fc_n=0
+        for fc_c in $fc_range; do
+            if [ "$(cd "$MAIN" && change_of "$fc_c^" "$fc_c")" = "$fc_change" ]; then
+                fc_found=$fc_c
+                fc_n=$((fc_n + 1))
+            fi
+        done
+        [ "$fc_n" -eq 1 ] ||
+            fork_by_hand "the code commit $fc_hash of $ID is not on $MB: no single commit in $UPNAME..$MB has its change."
+        FORK_CODE="$FORK_CODE $fc_found"
+    done <<EOF
+$fc_pairs
+EOF
+}
+
+fork_dependencies() {
+    fd_bad=
+    fd_first=
+    fd_count=0
+    for fd_dep in $(printf '%s' "$info" | jq -r '.depends_on[]?'); do
+        fd_info=$(blt show "$fd_dep" --json 2>/dev/null) || continue
+        fd_key=$(printf '%s' "$fd_info" | jq -r '.key')
+        [ -f "$UPDIR/closed/$fd_key.md" ] && continue
+        fd_id=$(printf '%s' "$fd_info" | jq -r '.id')
+        fd_bad="${fd_bad:+$fd_bad, }$fd_id"
+        [ -n "$fd_first" ] || fd_first=$fd_id
+        fd_count=$((fd_count + 1))
+    done
+    [ -z "$fd_bad" ] && return 0
+    if [ "$fd_count" -eq 1 ]; then
+        fd_verb="which is not upstream"
+    else
+        fd_verb="which are not upstream"
+    fi
+    fork_stop "$ID depends on $fd_bad, $fd_verb." "$(loop_command_str) contribute $fd_first first; after its merge, $(loop_command_str) sync, then $(loop_command_str) contribute $ID"
+}
+
+fork_trim() {
+    awk '{ line[NR] = $0 } END {
+        first = 1
+        while (first <= NR && line[first] ~ /^[[:space:]]*$/) first++
+        last = NR
+        while (last >= first && line[last] ~ /^[[:space:]]*$/) last--
+        for (i = first; i <= last; i++) print line[i]
+    }'
+}
+
+fork_what() {
+    fw_round=$(ls -d "$ROOT/$DOCS"/review/round-* 2>/dev/null | sort | tail -n 1)
+    if [ -n "$fw_round" ] && [ -f "$fw_round/handoff.md" ]; then
+        section "$fw_round/handoff.md" Summary | fork_trim
+    elif [ -f "$ROOT/$DOCS/summary.md" ]; then
+        section "$ROOT/$DOCS/summary.md" Work | fork_trim
+    fi
+}
+
+fork_why() {
+    blt show "$KEY" --json | jq -r '.body' | awk '/^#/ { exit } { print }' | fork_trim
+}
+
+fork_body() {
+    fb_template=$FORK_WT/.github/pull_request_template.md
+    fb_what=$(fork_what)
+    fb_why=$(fork_why)
+    if [ -f "$fb_template" ]; then
+        WHAT=$fb_what WHY=$fb_why ISSUE="$FORK_PREFIX$BNUM ($KEY)" PASSED="$FORK_TMP/passed" awk '
+            BEGIN { while ((getline gate < ENVIRON["PASSED"]) > 0) ok[gate] = 1 }
+            /^Issue:/ && !issue { print "Issue: " ENVIRON["ISSUE"]; issue = 1; next }
+            /^## What changes[[:space:]]*$/ { print; print ""; print ENVIRON["WHAT"]; print ""; skip = 1; next }
+            /^## Why[[:space:]]*$/ { print; print ""; print ENVIRON["WHY"]; print ""; skip = 1; next }
+            /^## / { skip = 0 }
+            skip { next }
+            {
+                line = $0
+                if (line ~ /^- \[ \] `[^`]*`[ \t]*$/) {
+                    cmd = line
+                    sub(/^- \[ \] `/, "", cmd)
+                    sub(/`[ \t]*$/, "", cmd)
+                    if (cmd in ok) sub(/\[ \]/, "[x]", line)
+                } else if (line ~ /^- \[ \] With `blt`:/) {
+                    sub(/\[ \]/, "[x]", line)
+                }
+                print line
+            }' "$fb_template" >"$FORK_TMP/body.md"
+    else
+        printf 'Issue: %s (%s)\n\n## What changes\n\n%s\n\n## Why\n\n%s\n' "$FORK_PREFIX$BNUM" "$KEY" "$fb_what" "$fb_why" >"$FORK_TMP/body.md"
+    fi
+}
+
+fork_branch() {
+    BR=contribute/$KEY
+    fork_tmp_begin
+    git -C "$MAIN" worktree add -q --detach "$FORK_WT" "$UPREF" >/dev/null 2>&1 ||
+        refuse "cannot make a temporary worktree in $FORK_TMP."
+    fork_extract_upstream
+    fb_remote=$(git -C "$MAIN" ls-remote origin "refs/heads/$BR" 2>&1) ||
+        refuse "git ls-remote origin failed:" "$fb_remote" "Next: fix the cause (access to origin), then run $(fork_again) again"
+    FORK_REMOTE_OLD=$(printf '%s\n' "$fb_remote" | cut -f1 | head -n 1)
+    fb_local=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BR") || fb_local=
+    if [ -n "$FORK_REMOTE_OLD" ] && [ "$FORK_REMOTE_OLD" != "$fb_local" ]; then
+        fork_stop "origin has a commit on $BR that blt-loop did not push: $(printf '%s' "$FORK_REMOTE_OLD" | cut -c1-7)." \
+            "take it into main, or delete the branch on origin, then run $(fork_again) again"
+    fi
+    fb_verb=from
+    if [ -n "$FORK_REMOTE_OLD" ] || [ -n "$fb_local" ]; then
+        fb_verb="rebuilt from"
+    fi
+    printf 'Branch: %s %s %s %s\n' "$BR" "$fb_verb" "$UPNAME" "$(fork_short "$UPREF")"
+    printf '(^|/)\\.blt/\n' >"$FORK_TMP/blt.pat"
+    FORK_A4=no
+    for fb_commit in $FORK_CODE; do
+        fb_subject=$(git -C "$MAIN" log -1 --format=%s "$fb_commit")
+        if ! fork_pick "$fb_commit" "$FORK_TMP/blt.pat"; then
+            refuse "commit $(fork_short "$fb_commit") ($fb_subject) of $ID does not apply to $UPNAME: conflict in $FORK_CONFLICTS. Main is unchanged." \
+                "Next: find the local change that $ID builds on; if it is another issue, run $(loop_command_str) contribute with that issue first"
+        fi
+        [ "$FORK_PICKED" = yes ] && printf 'Picked: %s %s\n' "$(fork_wt rev-parse --short=7 HEAD)" "$fb_subject"
+    done
+    for fb_state in open closed; do
+        fb_path=$BLTREL/$fb_state/$KEY.md
+        if git -C "$MAIN" cat-file -e "refs/heads/$MB:$fb_path" 2>/dev/null; then
+            fork_wt checkout "refs/heads/$MB" -- "$fb_path" >/dev/null 2>&1
+        else
+            fork_wt rm -q -f --ignore-unmatch -- "$fb_path" >/dev/null 2>&1
+        fi
+    done
+    fb_docs=$BLTREL/docs/$KEY
+    fork_wt rm -r -q -f --ignore-unmatch -- "$fb_docs" >/dev/null 2>&1
+    if git -C "$MAIN" cat-file -e "refs/heads/$MB:$fb_docs" 2>/dev/null; then
+        fork_wt checkout "refs/heads/$MB" -- "$fb_docs" >/dev/null 2>&1
+    fi
+    if ! fork_wt diff --cached --quiet; then
+        fork_wt commit -q --no-verify -m "Close $TITLE" >/dev/null 2>&1 ||
+            refuse "the commit of the issue files failed." "Next: fix the cause, then run $(fork_again) again"
+        printf 'Committed: %s Close %s\n' "$(fork_wt rev-parse --short=7 HEAD)" "$TITLE"
+    fi
+    fb_file=$FORK_WT/$BLTREL/closed/$KEY.md
+    BNUM=$(fork_number_of "$fb_file")
+    if [ -f "$UPDIR/open/$KEY.md" ] || [ -f "$UPDIR/closed/$KEY.md" ] || [ "$BNUM" = "$((UPMAX + 1))" ]; then
+        printf 'numbers: no change\n'
+    else
+        fb_want=$((UPMAX + 1))
+        (cd "$FORK_WT" && BLT_DIR=$FORK_WT/$BLTREL blt update "$KEY" --number "$fb_want") >/dev/null 2>&1 ||
+            refuse "blt update $KEY --number $fb_want failed on the branch." "Next: fix the cause, then run $(fork_again) again"
+        printf '%s%s (%s) -> %s%s\n' "$FORK_PREFIX" "$BNUM" "$KEY" "$FORK_PREFIX" "$fb_want"
+        BNUM=$fb_want
+        fork_wt add -- "$BLTREL/closed/$KEY.md" >/dev/null 2>&1
+        fork_wt commit -q --no-verify -m "Renumber $TITLE" -- "$BLTREL/closed/$KEY.md" >/dev/null 2>&1 ||
+            refuse "the commit of the new number failed." "Next: fix the cause, then run $(fork_again) again"
+        printf 'Committed: %s Renumber %s\n' "$(fork_wt rev-parse --short=7 HEAD)" "$TITLE"
+    fi
+}
+
+fork_files() {
+    tab=$(printf '\t')
+    ff_list=$(fork_wt -c core.quotePath=false diff --name-status -M "$UPREF" HEAD)
+    ff_count=$(printf '%s\n' "$ff_list" | grep -c .)
+    printf 'Files: %s changed against %s\n' "$ff_count" "$UPNAME"
+    FORK_SECRETS=
+    while IFS=$tab read -r ff_status ff_one ff_two; do
+        [ -n "$ff_status" ] || continue
+        ff_letter=$(printf '%s' "$ff_status" | cut -c1)
+        ff_name=$ff_one
+        ff_shown=$ff_one
+        if [ -n "$ff_two" ]; then
+            ff_name=$ff_two
+            ff_shown="$ff_one -> $ff_two"
+        fi
+        ff_mark=
+        if [ "$ff_letter" != D ] && fork_secret "$ff_name"; then
+            ff_mark=" (looks like a secret)"
+            FORK_SECRETS="${FORK_SECRETS:+$FORK_SECRETS, }$ff_name"
+        fi
+        printf '  %s %s%s\n' "$ff_letter" "$ff_shown" "$ff_mark"
+    done <<EOF
+$ff_list
+EOF
+    if [ -n "$FORK_SECRETS" ] && [ "$FORK_FORCE" != yes ]; then
+        fork_stop "the branch has files that look like secrets: $FORK_SECRETS" "$(loop_command_str) contribute $ID --force (only if these files hold no secrets)"
+    fi
+}
+
+fork_gates() {
+    fg_template=$FORK_WT/.github/pull_request_template.md
+    fg_gates=
+    [ -f "$fg_template" ] && fg_gates=$(sed -n 's/^- \[ \] `\([^`]*\)`[[:space:]]*$/\1/p' "$fg_template")
+    [ -d "$FORK_WT" ] && : >"$FORK_TMP/passed" ||
+        refuse "the temporary worktree $FORK_WT is gone." "Next: run $(fork_again) again"
+    if [ -z "$fg_gates" ]; then
+        printf 'Gates: none (no commands in .github/pull_request_template.md)\n'
+        return 0
+    fi
+    printf 'Gates: running\n'
+    while IFS= read -r fg_gate; do
+        [ -n "$fg_gate" ] || continue
+        if ! (cd "$FORK_WT" && env -u BLT_DIR sh -c "$fg_gate") </dev/null >"$FORK_TMP/gate.out" 2>&1; then
+            refuse "the gates fail on $BR:" "$fg_gate" "$(tail -n 20 "$FORK_TMP/gate.out")" \
+                "Next: fix the cause on $MB as a new issue, then run $(fork_again) again"
+        fi
+        printf '%s\n' "$fg_gate" >>"$FORK_TMP/passed"
+    done <<EOF
+$fg_gates
+EOF
+    printf 'Gates: passed\n'
+}
+
+fork_push() {
+    fp_tip=$(fork_wt rev-parse HEAD)
+    fp_old=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BR") || fp_old=
+    git -C "$MAIN" branch -f "$BR" "$fp_tip" >/dev/null 2>&1 ||
+        refuse "cannot make the branch $BR." "Next: fix the cause, then run $(fork_again) again"
+    if [ -n "$FORK_REMOTE_OLD" ]; then
+        fp_out=$(git -C "$MAIN" push -q --force-with-lease="refs/heads/$BR:$fp_old" origin "refs/heads/$BR:refs/heads/$BR" 2>&1)
+    else
+        fp_out=$(git -C "$MAIN" push -q origin "refs/heads/$BR:refs/heads/$BR" 2>&1)
+    fi || {
+        if [ -n "$fp_old" ]; then
+            git -C "$MAIN" branch -f "$BR" "$fp_old" >/dev/null 2>&1
+        else
+            git -C "$MAIN" branch -D "$BR" >/dev/null 2>&1
+        fi
+        refuse "git push to origin failed:" "$fp_out" "Next: fix the cause (access to origin, gh auth login), then run $(fork_again) again"
+    }
+    fp_note=
+    [ -n "$FORK_REMOTE_OLD" ] && [ "$FORK_REMOTE_OLD" != "$fp_tip" ] && fp_note=" (replaced)"
+    printf 'Pushed: %s to origin%s\n' "$BR" "$fp_note"
+}
+
+fork_pull_request() {
+    fq_repo=$(fork_repo_ref "$UP_URL")
+    fq_owner=$(fork_owner "$ORIGIN_URL")
+    fq_head=$BR
+    [ -n "$fq_owner" ] && fq_head=$fq_owner:$BR
+    fork_body
+    fq_next="fix the cause (access to origin, gh auth login), then run $(fork_again) again"
+    fq_url=$(gh pr list --repo "$fq_repo" --head "$BR" --state open --json url --jq '.[0].url // empty' 2>/dev/null) || fq_url=
+    if [ -n "$fq_url" ]; then
+        fq_out=$(gh pr edit "$fq_url" --title "$TITLE" --body-file "$FORK_TMP/body.md" 2>&1) ||
+            refuse "gh pr edit failed:" "$fq_out" "Next: $fq_next"
+        printf 'Pull request: %s (updated)\n' "$fq_url"
+    else
+        fq_out=$(gh pr create --repo "$fq_repo" --base "$MB" --head "$fq_head" --title "$TITLE" --body-file "$FORK_TMP/body.md" 2>&1) ||
+            refuse "gh pr create failed:" "$fq_out" "Next: $fq_next"
+        printf 'Pull request: %s (opened)\n' "$(printf '%s\n' "$fq_out" | tail -n 1)"
+    fi
+}
+
+fork_contribute() {
+    FORK_FORCE=no
+    fk_id=
+    for fk_arg do
+        case $fk_arg in
+            --force) FORK_FORCE=yes ;;
+            -*) refuse "usage: blt-loop contribute ID [--force]" ;;
+            *)
+                [ -z "$fk_id" ] || refuse "usage: blt-loop contribute ID [--force]"
+                fk_id=$fk_arg
+                ;;
+        esac
+    done
+    [ -n "$fk_id" ] || refuse "usage: blt-loop contribute ID [--force]"
+    FORK_CMD=contribute
+    load "$fk_id"
+    FORK_ID=$ID
+    fork_setup
+    fork_checks
+    fork_sync_run
+    load "$KEY"
+    FORK_ID=$ID
+    fork_mark
+    if [ -f "$UPDIR/closed/$KEY.md" ]; then
+        printf '%s is already upstream as %s%s.\n\nNext: none\n' "$ID" "$FORK_PREFIX" "$(fork_number_of "$UPDIR/closed/$KEY.md")"
+        exit 0
+    fi
+    [ "$STATUS" = closed ] ||
+        fork_stop "$ID is $STATUS: only a closed issue goes upstream." "$(next_step)"
+    fork_code_commits
+    fork_dependencies
+    fork_branch
+    fork_files
+    fork_gates
+    fork_push
+    fork_pull_request
+    printf '\nNext: after the merge, %s sync\n' "$(loop_command_str)"
+}
+
 [ $# -ge 1 ] || {
     usage
     exit 0
@@ -4515,6 +5536,15 @@ case $command in
     archive)
         need
         role_archive "$@"
+        ;;
+    contribute)
+        need
+        fork_contribute "$@"
+        ;;
+    sync)
+        need
+        [ $# -eq 0 ] || refuse "usage: blt-loop sync"
+        fork_sync
         ;;
     status)
         need

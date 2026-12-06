@@ -420,7 +420,9 @@ blt list --markdown ~/closed.md --status closed --sort newest
 
 `blt check` audits the registry and reports every problem in one run —
 unreadable issue files, name/ID mismatches, statuses in the wrong directory,
-duplicate IDs, conflict markers, missing blockers, dependency
+duplicate IDs, a gap in the issue numbers (a number that skips one or more
+unused numbers; give the issue the first unused number with
+`blt update KEY --number N`), conflict markers, missing blockers, dependency
 cycles, inconsistent fields, a pending or mismatched `.blt/.move` journal, an
 unreadable `memory.md`, unexpected files, and a leftover legacy `/.*.tmp-*` rule
 in `.blt/.gitignore` (the anchored form never ignored nested temporary
@@ -694,6 +696,13 @@ person approves a proposal before them.
 [`loop/README.md`](loop/README.md#the-loop) describes the loop, and its
 [Worktrees](loop/README.md#worktrees) section how blt-loop works with linked git
 worktrees.
+
+In a fork, `blt-loop contribute ID` sends one closed issue to the upstream
+repository as a pull request, and `blt-loop sync` takes new upstream work and
+gives new numbers to the issues that are only in the fork (see
+[`loop/README.md`](loop/README.md#work-in-a-fork)). The owner of the upstream
+repository should turn on "Require branches to be up to date before merging"
+for `main`, and merge pull requests with "Rebase and merge".
 
 Archiving closed issue documents is an optional local step after close, not
 part of a release: `blt-loop archive ID...` writes `summary.md` and removes

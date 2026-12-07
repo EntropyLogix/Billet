@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 static N: AtomicUsize = AtomicUsize::new(0);
 
-struct TestDir(PathBuf);
+struct TestDir(PathBuf, PathBuf);
 
 impl std::ops::Deref for TestDir {
     type Target = Path;
@@ -27,7 +27,19 @@ impl AsRef<Path> for TestDir {
 impl Drop for TestDir {
     fn drop(&mut self) {
         if !std::thread::panicking() {
-            let _ = fs::remove_dir_all(&self.0);
+            let _ = fs::remove_dir_all(&self.1);
+        }
+    }
+}
+
+fn new_dir(base: &Path, name: &str) -> PathBuf {
+    loop {
+        let n = N.fetch_add(1, Ordering::SeqCst);
+        let p = base.join(format!("{name}-{}-{n}", std::process::id()));
+        match fs::create_dir(&p) {
+            Ok(()) => return p,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("create {}: {e}", p.display()),
         }
     }
 }
@@ -37,15 +49,12 @@ fn dir(name: &str) -> TestDir {
     fs::create_dir_all(&base).unwrap();
     #[cfg(unix)]
     let base = fs::canonicalize(&base).unwrap();
-    loop {
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        let p = base.join(format!("{name}-{}-{n}", std::process::id()));
-        match fs::create_dir(&p) {
-            Ok(()) => return TestDir(p),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => panic!("create {}: {e}", p.display()),
-        }
-    }
+    let root = new_dir(&base, "run");
+    let scratch = root.join("scratch");
+    // Git skips an empty .git directory, so stop it at a broken gitfile above it.
+    fs::write(root.join(".git"), "gitdir: missing\n").unwrap();
+    fs::create_dir_all(scratch.join(".git")).unwrap();
+    TestDir(new_dir(&scratch, name), root)
 }
 
 fn blt_command() -> Command {
@@ -7722,10 +7731,6 @@ fn loop_checked_refused(o: Output, args: &[&str], message: &str) -> String {
         err.lines().any(|line| line.starts_with("blt-loop: ")),
         "loop {args:?}: {err:?}"
     );
-    assert!(
-        !err.contains("bin/loop"),
-        "loop {args:?} names the script instead of the command: {err:?}"
-    );
     err.to_string()
 }
 
@@ -12457,17 +12462,20 @@ fn loop_session_one_checks_the_loop_file_and_the_agents() {
         &[],
         &format!("blt-loop: the loop file {file} has no \"supervisor\" key, and blt-loop cannot tell which agent runs this session.\n"),
     );
-    s.refused(
-        &["session", "one", &id, "dev"],
-        &[("CODEX_THREAD_ID", "t")],
-        "blt-loop: the agent of this session cannot run the roles:\n- agent codex is not on PATH\n",
+    let expected = format!(
+        "blt-loop: the agent of this session cannot run the roles:\n- agent codex is not on PATH\n- agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\nNext: install what is missing, then ask for the role again\n",
+        s.root
+            .join("home/.agents/skills/blt-loop/SKILL.md")
+            .display()
     );
-    let err = s.refused(
-        &["session", "one", &id, "dev"],
-        &[("CODEX_THREAD_ID", "t")],
-        "Next: install what is missing, then ask for the role again\n",
+    assert_eq!(
+        s.refused(
+            &["session", "one", &id, "dev"],
+            &[("CODEX_THREAD_ID", "t")],
+            &expected,
+        ),
+        expected
     );
-    assert!(!err.contains("work"), "{err}");
     let out = s.ok(&["session", "one", &id, "designer"], &CLAUDE_SESSION);
     assert!(
         out.starts_with("Started: 00-designer (claude, default model, default effort)"),

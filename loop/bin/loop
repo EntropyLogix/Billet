@@ -6133,7 +6133,7 @@ role_checks() {
             key=closer
             call="close $ID"
             ;;
-        *) refuse "unknown role \"$role\"; use designer, architect, dev, audit, or close" ;;
+        *) refuse "unknown role \"$role\"; use designer, architect, dev, audit, or close" "Next: $(next_step)" ;;
     esac
     if [ "$key" = contract-audit ]; then
         setting=$(table_setting "$table" lead)
@@ -6142,7 +6142,7 @@ role_checks() {
     fi
     if [ -z "$setting" ]; then
         count=$(printf '%s\n' "$table" | grep -c '^audit-')
-        refuse "the run of $ID has no extra auditor $number: it has $count, numbered from 2."
+        refuse "the run of $ID has no extra auditor $number: it has $count, numbered from 2." "Next: $(next_step)"
     fi
     report=
     [ -n "$number" ] && report="$DOCS/review/round-$round/audit-$number.md"
@@ -6182,9 +6182,10 @@ session_start() {
     failed=
     [ -n "$last" ] && session_failed "$last" && failed=yes
     [ -n "$report" ] && [ -e "$ROOT/$report" ] && [ -z "$failed" ] &&
-        refuse "$report already exists; blt-loop does not start a second auditor $number."
+        refuse "$report already exists; blt-loop does not start a second auditor $number." "Next: $(next_step)"
     if [ -n "$last" ] && [ -z "$failed" ] && ! repeat_allowed "$round" "$key"; then
-        refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again."
+        refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again." \
+            "Next: $(next_step)"
     fi
     if [ "$key" = contract-audit ]; then
         ca_count=$(contract_audit_count)
@@ -6228,7 +6229,7 @@ session_one() {
         refuse "$ID has a running run; session one starts no second run." "$(wait_or_stop)"
     role_checks one "$role" "$extra" "$number" "$TABLE"
     if [ -n "$report" ] && [ -e "$ROOT/$report" ] && ! recorded_failure "$key" "$round"; then
-        refuse "$report already exists; blt-loop does not start a second auditor $number."
+        refuse "$report already exists; blt-loop does not start a second auditor $number." "Next: $(next_step)"
     fi
     prepare_dev
     new_run one 1

@@ -10947,6 +10947,23 @@ impl Supervised {
         loop_checked_refused(self.run(args, env), args, message)
     }
 
+    fn status_next(&self, id: &str) -> String {
+        let status = self.ok(&["status", id], &[]);
+        status
+            .lines()
+            .rev()
+            .find(|l| l.starts_with("Next: "))
+            .unwrap_or_else(|| panic!("status has no Next line: {status}"))
+            .to_string()
+    }
+
+    fn refused_next(&self, args: &[&str], id: &str, message: &str) -> String {
+        let next = self.status_next(id);
+        let err = self.refused(args, &[], message);
+        assert_eq!(err, format!("blt-loop: {message}\n{next}\n"), "{args:?}");
+        next
+    }
+
     fn calls(&self) -> Vec<(String, Vec<String>)> {
         let dir = self.root.join("calls");
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -11971,12 +11988,18 @@ fn loop_session_starts_a_failed_role_again() {
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
     assert!(out.starts_with("Started: 01-dev "), "{out}");
     assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
-    s.refused(
+    let next = s.refused_next(
         &["session", "start", &id, "dev"],
-        &[],
+        &id,
         &format!(
-            "a session of dev in round 01 of {id} already exists; blt-loop does not start it again.\n"
+            "a session of dev in round 01 of {id} already exists; blt-loop does not start it again."
         ),
+    );
+    assert_eq!(next, format!("Next: blt-loop dev {id}"));
+    s.refused_next(
+        &["session", "start", &id, "lead"],
+        &id,
+        "unknown role \"lead\"; use designer, architect, dev, audit, or close",
     );
     let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
     let dev: Vec<Value> = sessions
@@ -12007,10 +12030,14 @@ fn loop_session_starts_a_failed_role_again() {
         "work of the failed session\n"
     );
     assert_eq!(s.wait_for(&id, &[]), "01-audit-2: ended, exit code 0\n");
-    s.refused(
+    let next = s.refused_next(
         &["session", "start", &id, "audit", "--extra", "2"],
-        &[],
-        &format!("{docs}/review/round-01/audit-2.md already exists"),
+        &id,
+        &format!("{docs}/review/round-01/audit-2.md already exists; blt-loop does not start a second auditor 2."),
+    );
+    assert_eq!(
+        next,
+        format!("Next: blt-loop audit {id} (the lead; reports: 2)")
     );
 
     s.ok(&["session", "start", &id, "audit"], &[("FAKE_ACT", "fail")]);
@@ -12382,20 +12409,20 @@ fn loop_session_one_runs_one_role() {
         "work of the failed session\n"
     );
     let before = run_snapshot(&s, &key);
-    s.refused(
+    s.refused_next(
         &["session", "one", &id, "audit", "--extra", "2"],
-        &[],
-        &format!("blt-loop: {docs}/review/round-01/audit-2.md already exists; blt-loop does not start a second auditor 2.\n"),
+        &id,
+        &format!("{docs}/review/round-01/audit-2.md already exists; blt-loop does not start a second auditor 2."),
     );
-    s.refused(
+    s.refused_next(
         &["session", "one", &id, "audit", "--extra"],
-        &[],
-        &format!("blt-loop: the run of {id} has no extra auditor 3: it has 1, numbered from 2.\n"),
+        &id,
+        &format!("the run of {id} has no extra auditor 3: it has 1, numbered from 2."),
     );
-    s.refused(
+    s.refused_next(
         &["session", "one", &id, "audit", "--extra", "5"],
-        &[],
-        &format!("blt-loop: the run of {id} has no extra auditor 5: it has 1, numbered from 2.\n"),
+        &id,
+        &format!("the run of {id} has no extra auditor 5: it has 1, numbered from 2."),
     );
     assert_eq!(run_snapshot(&s, &key), before);
     assert!(
@@ -12510,15 +12537,15 @@ fn loop_session_one_reads_a_failure_only_in_its_round() {
     fs::create_dir_all(report.parent().unwrap()).unwrap();
     fs::write(&report, "report of round 02\n").unwrap();
     let before = run_snapshot(&s, &key);
-    s.refused(
+    s.refused_next(
         &["session", "one", &id, "audit", "--extra", "2"],
-        &[],
-        &format!("blt-loop: {docs}/review/round-02/audit-2.md already exists; blt-loop does not start a second auditor 2.\n"),
+        &id,
+        &format!("{docs}/review/round-02/audit-2.md already exists; blt-loop does not start a second auditor 2."),
     );
-    s.refused(
+    s.refused_next(
         &["session", "one", &id, "audit", "--extra"],
-        &[],
-        &format!("blt-loop: the run of {id} has no extra auditor 3: it has 1, numbered from 2.\n"),
+        &id,
+        &format!("the run of {id} has no extra auditor 3: it has 1, numbered from 2."),
     );
     assert_eq!(run_snapshot(&s, &key), before);
     assert_eq!(fs::read_to_string(&report).unwrap(), "report of round 02\n");
@@ -12574,13 +12601,14 @@ fn loop_session_does_not_start_a_gone_role_again() {
         s.wait_for(&id, &[]).lines().next(),
         Some("01-dev: ended, the process is gone without an exit code")
     );
-    s.refused(
+    let next = s.refused_next(
         &["session", "start", &id, "dev"],
-        &[],
+        &id,
         &format!(
-            "a session of dev in round 01 of {id} already exists; blt-loop does not start it again.\n"
+            "a session of dev in round 01 of {id} already exists; blt-loop does not start it again."
         ),
     );
+    assert_eq!(next, format!("Next: blt-loop dev {id}"));
 }
 
 #[cfg(unix)]
@@ -12825,15 +12853,18 @@ fn loop_session_starts_the_contract_auditor() {
         } else {
             role
         };
+        let next = s.status_next(&id);
         let out = s.run(&["session", "start", &id, role], &[]);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.code() == Some(2)
-                && err.contains(&format!(
-                    "a session of {key} in round 00 of {id} already exists; blt-loop does not start it again.\n"
-                )),
+                && err
+                    == format!(
+                        "blt-loop: a session of {key} in round 00 of {id} already exists; blt-loop does not start it again.\n{next}\n"
+                    ),
             "{why}: {err}"
         );
+        next
     };
     let out = s.ok(&["work", &id, "--profile", "other"], &[]);
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -12934,9 +12965,13 @@ fn loop_session_starts_the_contract_auditor() {
         "contract audit after the designer and the architect",
     );
     set_verdict("no findings");
-    exists(
-        "designer",
-        "designer after a contract audit with no findings",
+    claim_by("contract-auditor");
+    assert_eq!(
+        exists(
+            "designer",
+            "designer after a contract audit with no findings",
+        ),
+        format!("Next: blt-loop audit {id} (the contract auditor continues)")
     );
     exists(
         "architect",
@@ -23864,10 +23899,10 @@ fn loop_records_the_parts_the_run_and_the_supervisor() {
         2
     );
     assert_eq!(s.ok(&["status", &id], &[]), before);
-    s.refused(
+    s.refused_next(
         &["session", "start", &id, "architect"],
-        &[],
-        &format!("a session of architect in round 00 of {id} already exists; blt-loop does not start it again.\n"),
+        &id,
+        &format!("a session of architect in round 00 of {id} already exists; blt-loop does not start it again."),
     );
 }
 

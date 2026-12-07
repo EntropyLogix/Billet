@@ -68,7 +68,8 @@ issue in progress keeps the worktree its handoff records.
 1. Show both settings from the header and ask what to change.
 2. Mode: explain the two modes in short and ask which one. Do not choose
    for the person. Keep the other keys of `{{CONFIG}}`; the section is
-   `{"mode": "worktree"}` or `{"mode": "checkout"}`.
+   `{"mode": "worktree"}` or `{"mode": "checkout"}`, and keeps its
+   `navigator` key as it is.
 3. Invoke: explain the three values in short and ask which one. Do not
    choose for the person.
 4. Profile: make one only when the person wants one; a file with only
@@ -77,6 +78,7 @@ issue in progress keeps the worktree its handoff records.
    (no key means 3). Do not make up model names: you may propose one, and
    the person says yes to each. With two or more profiles, ask which
    profile each agent takes (`default` as an object, `*` for the rest).
+   Keep the `navigator` key of the loop file as it is.
 5. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.

@@ -12058,7 +12058,7 @@ fn loop_invoke_prints_the_value_and_its_rules() {
     rules(&out, "Invoke: off");
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        prose.contains("Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`) yourself."),
+        prose.contains("Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`, `navigator`) yourself."),
         "{out}"
     );
     assert!(prose.contains("`blt-loop config`"), "{out}");
@@ -12083,11 +12083,17 @@ fn loop_invoke_prints_the_value_and_its_rules() {
             "{out}"
         );
         rules(&out, heading);
+        if value != "off" {
+            let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(prose.contains("If the person asks for the navigator, run `blt-loop navigator` here in both `here` and `session` mode. Do not ask for an issue ID."), "{out}");
+        } else {
+            assert!(!out.contains("run `blt-loop navigator`"), "{out}");
+        }
     }
     let out = s.ok(&["invoke"], &[]);
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
-        "Start only a role that the person clearly asked for, and only for the issue that the person named.",
+        "Start only a role that the person clearly asked for. For an issue role, use only the issue that the person named.",
         "Never start the next step of the loop yourself; that is `blt-loop work ID`.",
         "Start `work` only when the person asks for the whole loop: the command `work` (`work B89`), or words such as \"run the whole loop\" or \"run the supervisor\".",
         "Words such as \"take over\", \"continue\" or \"do\" an issue are not clear, also with the word \"work\" (\"take over the work on B89\"): ask which role or `work`, and recommend the next step from `blt-loop status ID`.",
@@ -16096,6 +16102,13 @@ fn loop_shows_people_only_the_usage_forms() {
             "session answer ID QUESTION-FILE",
             "session stop ID",
             "session probe AGENT MODEL EFFORT",
+            "navigator make",
+            "navigator place DIR",
+            "navigator topic NAME",
+            "navigator decide TOPIC TEXT",
+            "navigator open TOPIC TEXT",
+            "navigator done THREAD",
+            "navigator show TOPIC",
         ]
     );
     fn expand(form: &str) -> Vec<String> {
@@ -16157,7 +16170,7 @@ fn loop_shows_people_only_the_usage_forms() {
     let off = fs::read_to_string(root.join("loop/roles/invoke-off.md")).unwrap();
     assert!(
         flat(&off).contains(
-            "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`) yourself."
+            "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`, `navigator`) yourself."
         ),
         "an agent never starts the closer or the configurator on its own choice: {off}"
     );
@@ -16165,7 +16178,7 @@ fn loop_shows_people_only_the_usage_forms() {
         .unwrap()
         .replace("{{LOOP}}", "blt-loop");
     for rule in [
-        "Start only a role that the person clearly asked for, and only for the issue that the person named.",
+        "Start only a role that the person clearly asked for. For an issue role, use only the issue that the person named.",
         "Never start the next step of the loop yourself; that is `blt-loop work ID`.",
         "Start `work` only when the person asks for the whole loop: the command `work` (`work B89`), or words such as \"run the whole loop\" or \"run the supervisor\".",
         "Words such as \"take over\", \"continue\" or \"do\" an issue are not clear, also with the word \"work\" (\"take over the work on B89\"): ask which role or `work`, and recommend the next step from `blt-loop status ID`.",
@@ -22908,7 +22921,7 @@ fn loop_report_states_and_refusals() {
     assert!(o.stdout.is_empty());
     assert!(!o.stderr.is_empty());
     assert!(
-        loop_ok(&r.main, &["--help"]).contains("findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop flow ")
+        loop_ok(&r.main, &["--help"]).contains("findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigator ")
     );
 }
 
@@ -26994,5 +27007,673 @@ fn loop_receive_invoke_and_install() {
             && rules.contains("Verdict: accepted")
             && rules.contains("Verdict: changes needed"),
         "{rules}"
+    );
+}
+
+#[cfg(unix)]
+struct Navigator {
+    main: PathBuf,
+    home: PathBuf,
+}
+
+#[cfg(unix)]
+impl Navigator {
+    fn new(name: &str) -> (Self, impl Fn(&Path, &[&str]) -> String) {
+        let (main, git) = mode_project(name);
+        let home = main.parent().unwrap().join("home");
+        fs::create_dir(&home).unwrap();
+        (Navigator { main, home }, git)
+    }
+
+    fn loop_file(&self) -> PathBuf {
+        self.home.join(".config/blt/loop.json")
+    }
+
+    fn run_in(&self, dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+        let mut full = vec!["navigator"];
+        full.extend_from_slice(args);
+        let o = loop_command(dir, &full, true)
+            .env("HOME", &self.home)
+            .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("XDG_STATE_HOME", self.home.join(".state"))
+            .output()
+            .unwrap();
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).unwrap(),
+            String::from_utf8(o.stderr).unwrap(),
+        )
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let (code, out, err) = self.run_in(&self.main, args);
+        assert_eq!(code, Some(0), "{args:?}: {err}");
+        out
+    }
+
+    fn refused(&self, args: &[&str]) -> String {
+        let (code, out, err) = self.run_in(&self.main, args);
+        assert_eq!(code, Some(2), "{args:?}: {out}");
+        assert!(out.is_empty(), "{out}");
+        err
+    }
+}
+
+#[cfg(unix)]
+fn dated(line: &str, start: &str) -> String {
+    let rest = line.strip_prefix(start).unwrap_or_else(|| panic!("{line}"));
+    let date = &rest[..10];
+    assert!(
+        date.len() == 10
+            && date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 {
+                c == '-'
+            } else {
+                c.is_ascii_digit()
+            }),
+        "{line}"
+    );
+    rest[10..].to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_keeps_topics_threads_and_an_index() {
+    let (n, git) = Navigator::new("navnotes");
+    let notes = n.main.join(".navigator");
+    let out = n.ok(&[]);
+    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Notes: {} (default) does not exist\n  make it there: blt-loop navigator make\n  or another place: blt-loop navigator place DIR\n",
+            notes.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("\n--- instructions ---\n\n# Role: navigator\n"),
+        "{out}"
+    );
+    assert!(!out.contains("--- index ---"), "{out}");
+    let err = n.refused(&["topic", "api"]);
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the notes directory {} does not exist.\nNext: blt-loop navigator make, or blt-loop navigator place DIR\n",
+            notes.display()
+        )
+    );
+    let out = n.ok(&["make"]);
+    assert_eq!(
+        out,
+        format!(
+            "Notes: made {}\nNot committed: index.md, open.md\n",
+            notes.display()
+        )
+    );
+    assert_eq!(
+        n.ok(&["topic", "api"]),
+        "Topic api added\nNot committed: index.md, open.md, topics/api.md\n"
+    );
+    assert_eq!(
+        n.ok(&["topic", "api"]),
+        "Topic api exists\nNot committed: index.md, open.md, topics/api.md\n"
+    );
+    assert!(
+        n.refused(&["topic", "Big Topic"])
+            .contains("\"Big Topic\" is not a topic name")
+    );
+    assert!(
+        n.refused(&["topic", "api\nother"])
+            .contains("NAME has a line break")
+    );
+    assert!(
+        n.ok(&["decide", "api", "Keep", "v1", "(B12)"])
+            .starts_with("Noted in api: Keep v1 (B12)\n")
+    );
+    assert!(
+        n.ok(&["open", "api", "Check", "v2"])
+            .starts_with("Opened T1 in api: Check v2\n")
+    );
+    assert!(
+        n.ok(&["open", "api", "Ask", "about", "v3"])
+            .starts_with("Opened T2 in api: Ask about v3\n")
+    );
+    assert_eq!(
+        n.refused(&["decide", "web", "x"]),
+        format!(
+            "blt-loop: there is no topic web in {}.\nNext: blt-loop navigator topic web\n",
+            notes.display()
+        )
+    );
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert_eq!(
+        index,
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 2\n\nOpen threads: 2 (open.md)\n"
+    );
+    let topic_path = notes.join("topics/api.md");
+    let topic = fs::read_to_string(&topic_path).unwrap();
+    let topic = format!("{topic}\n## References\n\n- 2026-01-01: reference only\n");
+    fs::write(&topic_path, &topic).unwrap();
+    let lines: Vec<&str> = topic.lines().collect();
+    assert_eq!(
+        lines[..5],
+        [
+            "<!-- blt-loop navigator v1 -->",
+            "# api",
+            "",
+            "## Decisions",
+            ""
+        ],
+        "{topic}"
+    );
+    assert_eq!(dated(lines[5], "- "), ": Keep v1 (B12)", "{topic}");
+    assert!(n.ok(&["done", "t1"]).starts_with("T1 is done\n"));
+    assert_eq!(
+        n.refused(&["done", "T1"]),
+        "blt-loop: T1 is already done.\n"
+    );
+    assert_eq!(
+        n.refused(&["done", "T9"]),
+        "blt-loop: there is no thread T9 in open.md.\n"
+    );
+    let open = fs::read_to_string(notes.join("open.md")).unwrap();
+    let lines: Vec<&str> = open.lines().collect();
+    assert_eq!(
+        lines[..3],
+        ["<!-- blt-loop navigator v1 -->", "# Open threads", ""],
+        "{open}"
+    );
+    let done = dated(lines[3], "- [x] T1 ");
+    assert!(done.starts_with(" api: Check v2 (done "), "{open}");
+    assert_eq!(dated(&done, " api: Check v2 (done "), ")");
+    assert_eq!(dated(lines[4], "- [ ] T2 "), " api: Ask about v3", "{open}");
+    assert_eq!(lines.len(), 5, "{open}");
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(
+        index.contains("- api: decisions 1, open threads 1\n\nOpen threads: 1 (open.md)\n"),
+        "{index}"
+    );
+    let out = n.ok(&["show", "api"]);
+    assert!(out.starts_with(&topic), "{out}");
+    assert!(out.contains("Open threads of api:\n- [ ] T2 "), "{out}");
+    assert!(!out.contains("T1"), "{out}");
+    let index = index.replace("decisions 1", "decisions 9");
+    fs::write(notes.join("index.md"), &index).unwrap();
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let out = n.ok(&[]);
+    assert!(
+        out.contains(&format!("Notes: {} (default)\n", notes.display())),
+        "{out}"
+    );
+    assert!(!out.contains("Not committed"), "{out}");
+    assert!(
+        out.contains(&format!("\n--- index ---\n\n{index}")),
+        "{out}"
+    );
+    let threads = out.split("\n--- open threads ---\n\n").nth(1).unwrap();
+    assert!(threads.starts_with("- [ ] T2 "), "{out}");
+    assert!(!threads.contains("T1 "), "{out}");
+    assert!(!out.contains("reference only"), "{out}");
+    assert_eq!(fs::read_to_string(notes.join("index.md")).unwrap(), index);
+    assert!(git(&n.main, &["status", "--porcelain", ".navigator"]).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_writes_new_items_on_their_own_line() {
+    let (n, _git) = Navigator::new("navappend");
+    n.ok(&["make"]);
+    n.ok(&["topic", "plan"]);
+    n.ok(&["open", "plan", "First thread"]);
+    n.ok(&["decide", "plan", "First decision"]);
+    let notes = n.main.join(".navigator");
+    for file in ["open.md", "topics/plan.md"] {
+        let path = notes.join(file);
+        let content = fs::read_to_string(&path).unwrap();
+        fs::write(&path, content.strip_suffix('\n').unwrap()).unwrap();
+    }
+    assert!(
+        n.ok(&["open", "plan", "Second thread"])
+            .starts_with("Opened T2 in plan: Second thread\n")
+    );
+    assert!(
+        n.ok(&["decide", "plan", "Second decision"])
+            .starts_with("Noted in plan: Second decision\n")
+    );
+    let open = fs::read_to_string(notes.join("open.md")).unwrap();
+    let lines: Vec<&str> = open.lines().collect();
+    assert_eq!(
+        dated(lines[3], "- [ ] T1 "),
+        " plan: First thread",
+        "{open}"
+    );
+    assert_eq!(
+        dated(lines[4], "- [ ] T2 "),
+        " plan: Second thread",
+        "{open}"
+    );
+    assert_eq!(lines.len(), 5, "{open}");
+    assert!(open.ends_with("plan: Second thread\n"), "{open}");
+    let topic = fs::read_to_string(notes.join("topics/plan.md")).unwrap();
+    let lines: Vec<&str> = topic.lines().collect();
+    assert_eq!(dated(lines[5], "- "), ": First decision", "{topic}");
+    assert_eq!(dated(lines[6], "- "), ": Second decision", "{topic}");
+    assert_eq!(lines.len(), 7, "{topic}");
+    assert!(topic.ends_with(": Second decision\n"), "{topic}");
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(
+        index.contains("- plan: decisions 2, open threads 2\n"),
+        "{index}"
+    );
+    assert!(n.ok(&["done", "T2"]).starts_with("T2 is done\n"));
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(
+        index.contains("- plan: decisions 2, open threads 1\n"),
+        "{index}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_finds_the_notes_directory() {
+    let (n, git) = Navigator::new("navdir");
+    let outside = n.main.parent().unwrap().join("notes");
+    set_loop(&n.main, "{\"navigator\": \"../notes\"}");
+    let out = n.ok(&[]);
+    assert!(
+        out.contains(&format!(
+            "Notes: {} (.blt/config.json) does not exist\n",
+            outside.display()
+        )),
+        "{out}"
+    );
+    let out = n.ok(&["make"]);
+    assert_eq!(out, format!("Notes: made {}\n", outside.display()));
+    assert!(outside.join("index.md").is_file());
+    assert_eq!(n.ok(&["topic", "api"]), "Topic api added\n");
+    git(&n.main, &["worktree", "add", "-q", "../wt", "-b", "wt"]);
+    set_loop(&n.main, r#"{"navigator": "nav-notes"}"#);
+    n.ok(&["make"]);
+    let inside = n.main.join("nav-notes");
+    let (code, out, err) = n.run_in(&n.main.parent().unwrap().join("wt"), &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains(&format!("Root:  {}\n", n.main.display())),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("Notes: {} (.blt/config.json)\n", inside.display())),
+        "{out}"
+    );
+    let out = String::from_utf8(
+        loop_command(&n.main, &["config", "--show"], true)
+            .env("XDG_CONFIG_HOME", n.home.join(".config"))
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert!(out.contains("Problems: none"), "{out}");
+    for (value, problem) in [
+        (
+            "\"/abs/notes\"",
+            "- \"navigator\" is not relative; give a path from the project root, for example \"../notes\"",
+        ),
+        (
+            "\"~/notes\"",
+            "- \"navigator\" is not relative; give a path from the project root, for example \"../notes\"",
+        ),
+        ("\"\"", "- \"navigator\" is not a path"),
+        ("3", "- \"navigator\" is not a path"),
+    ] {
+        set_loop(&n.main, &format!("{{\"navigator\": {value}}}"));
+        assert_eq!(
+            n.refused(&[]),
+            format!(
+                "blt-loop: .blt/config.json is not valid:\n{problem}\nNext: the person runs blt-loop config\n"
+            ),
+            "{value}"
+        );
+    }
+    set_loop(
+        &n.main,
+        "{\"mode\": \"worktree\", \"navigator\": \"../notes\"}",
+    );
+    assert_eq!(
+        n.refused(&["place", "~/.config/blt/loop.json"]),
+        "blt-loop: the notes cannot be in the loop file.\nNext: blt-loop navigator place DIR\n"
+    );
+    assert!(!n.loop_file().exists());
+    let out = n.ok(&["place", "~/my notes"]);
+    let mine = n.home.join("my notes");
+    assert_eq!(
+        out,
+        format!(
+            "Loop file: ~/.config/blt/loop.json: the notes of {} are in ~/my notes\nNotes: made ~/my notes\n",
+            n.main.display()
+        )
+    );
+    assert!(mine.join("open.md").is_file());
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(n.loop_file()).unwrap()).unwrap();
+    assert_eq!(
+        file,
+        serde_json::json!({"navigator": {n.main.display().to_string(): {"dir": "~/my notes"}}})
+    );
+    let out = n.ok(&[]);
+    assert!(
+        out.contains("Notes: ~/my notes (loop file ~/.config/blt/loop.json)\n"),
+        "{out}"
+    );
+    fs::write(n.home.join("not-a-dir"), "keep this\n").unwrap();
+    let loop_before = fs::read(n.loop_file()).unwrap();
+    assert_eq!(
+        n.refused(&["place", "~/not-a-dir"]),
+        "blt-loop: cannot make ~/not-a-dir.\nNext: blt-loop navigator place DIR\n"
+    );
+    assert_eq!(fs::read(n.loop_file()).unwrap(), loop_before);
+    let out = n.ok(&[]);
+    assert!(
+        out.contains("Notes: ~/my notes (loop file ~/.config/blt/loop.json)\n"),
+        "{out}"
+    );
+    n.ok(&["place", "../other"]);
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(n.loop_file()).unwrap()).unwrap();
+    assert_eq!(
+        file["navigator"][n.main.display().to_string()]["dir"],
+        n.main.parent().unwrap().join("other").display().to_string()
+    );
+    fs::write(n.loop_file(), "{\"navigator\": {\"x\": {\"dir\": 1}}}\n").unwrap();
+    let out = n.ok(&[]);
+    assert!(
+        out.contains("Loop file: ~/.config/blt/loop.json is not valid, so its navigator settings are not used:\n  - navigator.\"x\".dir: not a text\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Notes: {} (.blt/config.json)\n",
+            outside.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        n.refused(&["place", "~/not-made"])
+            .starts_with("blt-loop: the loop file ")
+    );
+    assert!(!n.home.join("not-made").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_has_no_notes_language_setting() {
+    let (n, _git) = Navigator::new("navlang");
+    let out = n.ok(&[]);
+    assert!(!out.contains("Language:"), "{out}");
+    assert!(!out.to_lowercase().contains("language"), "{out}");
+    let err = n.refused(&["language", "Polish"]);
+    assert!(
+        err.starts_with("blt-loop: unknown navigator command: language\n"),
+        "{err}"
+    );
+    assert!(
+        err.contains("blt-loop navigator make | place DIR | topic NAME"),
+        "{err}"
+    );
+    assert!(!err.contains("language TEXT"), "{err}");
+    assert!(!n.loop_file().exists());
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    fs::write(
+        n.loop_file(),
+        "{\"navigator\": {\"x\": {\"language\": \"Polish\"}}}\n",
+    )
+    .unwrap();
+    let out = n.ok(&[]);
+    assert!(
+        out.contains(
+            "Loop file: ~/.config/blt/loop.json is not valid, so its navigator settings are not used:\n  - navigator.\"x\": unknown key \"language\"\n"
+        ),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_can_set_up_an_empty_notes_directory() {
+    let (n, _git) = Navigator::new("navempty");
+    let notes = n.main.join("nav-notes");
+    set_loop(&n.main, r#"{"navigator": "nav-notes"}"#);
+    fs::create_dir(&notes).unwrap();
+    let out = n.ok(&[]);
+    assert!(
+        out.contains(&format!(
+            "Notes: {} (.blt/config.json) is not set up\n  set it up: blt-loop navigator make\n",
+            notes.display()
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("--- index ---"), "{out}");
+    assert!(fs::read_dir(&notes).unwrap().next().is_none());
+    assert!(
+        n.ok(&["make"])
+            .starts_with(&format!("Notes: {} exists\n", notes.display()))
+    );
+    assert!(n.ok(&["topic", "api"]).starts_with("Topic api added\n"));
+    assert!(notes.join("topics/api.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_setup_refuses_foreign_notes_files() {
+    let (n, _git) = Navigator::new("navforeign");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["open", "api", "Check v2"]);
+    let managed = n.main.join(".navigator");
+    let managed_index = fs::read(managed.join("index.md")).unwrap();
+    let managed_open = fs::read(managed.join("open.md")).unwrap();
+    let managed_api = fs::read(managed.join("topics/api.md")).unwrap();
+    n.ok(&["place", managed.to_str().unwrap()]);
+    fs::write(n.loop_file(), "{\"invoke\": \"here\"}\n").unwrap();
+    let personal = fs::read(n.loop_file()).unwrap();
+
+    let notes = n.main.join("other-notes");
+    fs::create_dir(&notes).unwrap();
+    set_loop(&n.main, r#"{"navigator": "other-notes"}"#);
+    let foreign = |dir: &Path, name: &str| {
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigator place DIR\n",
+            dir.join(name).display()
+        )
+    };
+    for (name, index, open) in [
+        (
+            "index.md",
+            b"# My index\n".as_slice(),
+            managed_open.as_slice(),
+        ),
+        (
+            "open.md",
+            managed_index.as_slice(),
+            b"# My threads\n".as_slice(),
+        ),
+    ] {
+        fs::write(notes.join("index.md"), index).unwrap();
+        fs::write(notes.join("open.md"), open).unwrap();
+        for args in [&["make"][..], &["place", notes.to_str().unwrap()]] {
+            assert_eq!(n.refused(args), foreign(&notes, name));
+            assert_eq!(fs::read(notes.join("index.md")).unwrap(), index);
+            assert_eq!(fs::read(notes.join("open.md")).unwrap(), open);
+            assert!(!notes.join("topics").exists());
+            assert_eq!(fs::read(n.loop_file()).unwrap(), personal);
+        }
+    }
+
+    fs::remove_file(notes.join("index.md")).unwrap();
+    let open_text = "# Open threads\n\nMy existing Markdown list.\n";
+    fs::write(notes.join("open.md"), open_text).unwrap();
+    for args in [&["make"][..], &["place", notes.to_str().unwrap()]] {
+        assert_eq!(n.refused(args), foreign(&notes, "open.md"));
+        assert!(!notes.join("index.md").exists());
+        assert!(!notes.join("topics").exists());
+        assert_eq!(
+            fs::read(notes.join("open.md")).unwrap(),
+            open_text.as_bytes()
+        );
+        assert_eq!(fs::read(n.loop_file()).unwrap(), personal);
+    }
+    let mimic_index = "# Existing index\n\nMade by blt-loop navigator. Do not edit.\n\nMy text.\n";
+    fs::write(notes.join("index.md"), mimic_index).unwrap();
+    for args in [&["make"][..], &["place", notes.to_str().unwrap()]] {
+        assert_eq!(n.refused(args), foreign(&notes, "index.md"));
+        assert_eq!(
+            fs::read(notes.join("index.md")).unwrap(),
+            mimic_index.as_bytes()
+        );
+        assert_eq!(
+            fs::read(notes.join("open.md")).unwrap(),
+            open_text.as_bytes()
+        );
+        assert!(!notes.join("topics").exists());
+        assert_eq!(fs::read(n.loop_file()).unwrap(), personal);
+    }
+
+    let own_index = "# Contents of my own notes\n";
+    let own_note = "# My other note\n";
+    fs::write(notes.join("index.md"), own_index).unwrap();
+    fs::write(notes.join("open.md"), own_note).unwrap();
+    fs::create_dir(notes.join("topics")).unwrap();
+    for args in [
+        &[][..],
+        &["topic", "plan"][..],
+        &["decide", "api", "x"][..],
+        &["open", "api", "x"][..],
+        &["done", "T1"][..],
+    ] {
+        assert_eq!(n.refused(args), foreign(&notes, "index.md"), "{args:?}");
+        assert_eq!(
+            fs::read(notes.join("index.md")).unwrap(),
+            own_index.as_bytes()
+        );
+        assert_eq!(
+            fs::read(notes.join("open.md")).unwrap(),
+            own_note.as_bytes()
+        );
+        assert!(!notes.join("topics/plan.md").exists());
+        assert_eq!(fs::read(n.loop_file()).unwrap(), personal);
+    }
+
+    set_loop(&n.main, r#"{"navigator": "missing/../other-notes"}"#);
+    for args in [&["make"][..], &["place", "missing/../other-notes"]] {
+        assert_eq!(n.refused(args), foreign(&notes, "index.md"));
+        assert!(!n.main.join("missing").exists());
+        assert_eq!(
+            fs::read(notes.join("index.md")).unwrap(),
+            own_index.as_bytes()
+        );
+        assert_eq!(
+            fs::read(notes.join("open.md")).unwrap(),
+            own_note.as_bytes()
+        );
+        assert_eq!(fs::read(n.loop_file()).unwrap(), personal);
+    }
+
+    let strict = n.main.join("strict-notes");
+    fs::create_dir_all(strict.join("topics")).unwrap();
+    fs::write(strict.join("index.md"), &managed_index).unwrap();
+    fs::write(strict.join("open.md"), &managed_open).unwrap();
+    fs::write(strict.join("topics/api.md"), &managed_api).unwrap();
+    let foreign_plan = "# plan\n\n## Decisions\n";
+    fs::write(strict.join("topics/plan.md"), foreign_plan).unwrap();
+    set_loop(&n.main, r#"{"navigator": "strict-notes"}"#);
+    for args in [
+        &[][..],
+        &["make"][..],
+        &["place", strict.to_str().unwrap()][..],
+        &["topic", "web"][..],
+        &["decide", "api", "x"][..],
+        &["open", "api", "x"][..],
+        &["done", "T1"][..],
+    ] {
+        assert_eq!(
+            n.refused(args),
+            foreign(&strict, "topics/plan.md"),
+            "{args:?}"
+        );
+        assert_eq!(
+            fs::read(strict.join("topics/plan.md")).unwrap(),
+            foreign_plan.as_bytes()
+        );
+    }
+
+    fs::remove_file(strict.join("topics/plan.md")).unwrap();
+    let foreign_api = "# api\n\n## Decisions\n";
+    fs::write(strict.join("topics/api.md"), foreign_api).unwrap();
+    for args in [
+        &[][..],
+        &["make"][..],
+        &["place", strict.to_str().unwrap()][..],
+        &["topic", "web"][..],
+        &["decide", "api", "x"][..],
+        &["open", "api", "x"][..],
+        &["done", "T1"][..],
+        &["show", "api"][..],
+    ] {
+        assert_eq!(
+            n.refused(args),
+            foreign(&strict, "topics/api.md"),
+            "{args:?}"
+        );
+        assert_eq!(
+            fs::read(strict.join("topics/api.md")).unwrap(),
+            foreign_api.as_bytes()
+        );
+    }
+
+    let out = n.ok(&["place", managed.to_str().unwrap()]);
+    assert!(out.contains("Notes: "), "{out}");
+    assert!(n.ok(&[]).contains("(loop file ~/.config/blt/loop.json)"));
+    assert_eq!(fs::read(managed.join("index.md")).unwrap(), managed_index);
+    assert_eq!(fs::read(managed.join("open.md")).unwrap(), managed_open);
+    assert_eq!(
+        fs::read(managed.join("topics/api.md")).unwrap(),
+        managed_api
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_warns_only_about_notes_and_warns_last() {
+    let (n, git) = Navigator::new("navgit");
+    set_loop(&n.main, r#"{"navigator": "nav-notes"}"#);
+    fs::write(n.main.join("source.txt"), "change\n").unwrap();
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    fs::write(n.main.join("nav-notes/topics/other.txt"), "not a note\n").unwrap();
+    let out = n.ok(&[]);
+    assert_eq!(
+        out.lines().last(),
+        Some("Not committed: index.md, open.md, topics/api.md"),
+        "{out}"
+    );
+    git(&n.main, &["add", "nav-notes"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    assert!(!n.ok(&[]).contains("Not committed:"));
+    fs::write(n.main.join(".git/info/exclude"), "/ignored-notes/\n").unwrap();
+    set_loop(&n.main, r#"{"navigator": "ignored-notes"}"#);
+    assert!(!n.ok(&["make"]).contains("Not committed:"));
+    assert!(!n.ok(&[]).contains("Not committed:"));
+    let incomplete = n.main.join("incomplete");
+    fs::create_dir_all(incomplete.join("index.md")).unwrap();
+    fs::write(incomplete.join("index.md/not-a-note.txt"), "not a note\n").unwrap();
+    fs::write(incomplete.join("open.md"), "# Open threads\n\n").unwrap();
+    set_loop(&n.main, r#"{"navigator": "incomplete"}"#);
+    assert_eq!(
+        n.refused(&[]),
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigator place DIR\n",
+            incomplete.join("index.md").display()
+        )
     );
 }

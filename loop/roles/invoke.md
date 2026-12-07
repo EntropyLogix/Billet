@@ -7,9 +7,12 @@ session.
 
 - The person's words come before the value: "here" or "in this session"
   means here; "in a new session" means a new session.
-- Start only a role that the person clearly asked for, and only for the
-  issue that the person named. If the role, the issue or the place is not
-  clear, ask.
+- Start only a role that the person clearly asked for. For an issue role,
+  use only the issue that the person named. If the role, the issue for an
+  issue role, or the place is not clear, ask.
+- If the person asks for the navigator, run `{{LOOP}} navigator` here in
+  both `here` and `session` mode. Do not ask for an issue ID. Run it here
+  even if the person asks for a new session.
 - Start `work` only when the person asks for the whole loop: the command
   `work` (`work B89`), or words such as "run the whole loop" or "run the
   supervisor". Words such as "take over", "continue" or "do" an issue are
@@ -28,6 +31,8 @@ session.
   treat a pull request number as an issue ID.
 
 ## Here
+
+For roles that take an issue ID:
 
 Run `{{LOOP}} ROLE ID` in the form the person asked for, and do what its
 output says, the same as when the person types the command.

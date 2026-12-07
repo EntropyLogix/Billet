@@ -67,6 +67,8 @@ Usage:
   blt-loop status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
   blt-loop report ID              run summary: sessions, time, tokens
+  blt-loop navigator              navigator: the long session with the person;
+                                  keeps decisions and open threads in notes
   blt-loop flow                   the review loop, step by step
   blt-loop fingerprint            code fingerprint for a handoff
 
@@ -80,6 +82,13 @@ Internal forms, for agents, not for people:
     blt-loop session answer ID QUESTION-FILE
     blt-loop session stop ID
     blt-loop session probe AGENT MODEL EFFORT
+    blt-loop navigator make
+    blt-loop navigator place DIR
+    blt-loop navigator topic NAME
+    blt-loop navigator decide TOPIC TEXT
+    blt-loop navigator open TOPIC TEXT
+    blt-loop navigator done THREAD
+    blt-loop navigator show TOPIC
 
 Run blt-loop inside the project that holds the Billet registry. In a linked
 git worktree it uses the main checkout's registry and records the worktree
@@ -819,12 +828,22 @@ MODE_FILTER='
     else .loop as $loop
         | if ($loop | type) != "object" then "problem: the section is not a JSON object"
           else
-            [($loop | keys_unsorted[] | select(. != "mode") | "problem: unknown key \(tojson)")]
-            + (if ($loop | has("mode") | not) then ["problem: no \"mode\" key"]
+            [($loop | keys_unsorted[] | select(IN("mode", "navigator") | not) | "problem: unknown key \(tojson)")]
+            + (if ($loop | has("mode") | not) then
+                   (if $loop | has("navigator") then [] else ["problem: no \"mode\" key"] end)
                elif ($loop.mode | type) != "string" or ($loop.mode | IN("worktree", "checkout") | not)
                then ["problem: unknown mode \($loop.mode | tojson); use \"worktree\" or \"checkout\""]
                else [] end)
-            | if length > 0 then .[] else "mode \($loop.mode)" end
+            + (if ($loop | has("navigator") | not) then []
+               elif ($loop.navigator | type) != "string" or $loop.navigator == ""
+                   or ($loop.navigator | test("[[:cntrl:]]"))
+               then ["problem: \"navigator\" is not a path"]
+               elif ($loop.navigator | test("^[/~]"))
+               then ["problem: \"navigator\" is not relative; give a path from the project root, for example \"../notes\""]
+               else [] end)
+            | if length > 0 then .[]
+              elif $loop | has("mode") then "mode \($loop.mode)"
+              else "unset" end
           end
     end'
 
@@ -3002,7 +3021,16 @@ def profile($p):
         + (if has("audit") then (.audit | audit("\($p).audit")) else [] end)
     end;
 if type != "object" then ["the file is not a JSON object"]
-else [keys_unsorted[] | select(IN("invoke", "supervisor") | not) | "unknown key \(tojson)"]
+else [keys_unsorted[] | select(IN("invoke", "supervisor", "navigator") | not) | "unknown key \(tojson)"]
+    + (if has("navigator") | not then []
+       elif (.navigator | type) != "object" then ["navigator: not a JSON object"]
+       else [.navigator | to_entries[] | .key as $k | .value
+           | if type != "object" then "navigator.\($k | tojson): not a JSON object"
+             else (keys_unsorted[] | select(. != "dir") | "navigator.\($k | tojson): unknown key \(tojson)"),
+                 (select(has("dir"))
+                     | select((.dir | type) != "string" or .dir == "" or (.dir | test("[[:cntrl:]]")))
+                     | "navigator.\($k | tojson).dir: not a text")
+             end] end)
     + (if has("invoke") and (.invoke | IN("off", "here", "session") | not)
        then ["invoke: unknown value \(.invoke | tojson); use \"off\", \"here\" or \"session\""]
        else [] end)
@@ -7631,6 +7659,450 @@ fork_contribute() {
     printf '\nNext: after the merge, %s sync\n' "$(loop_command_str)"
 }
 
+NAV_USAGE="usage: blt-loop navigator, or blt-loop navigator make | place DIR | topic NAME | decide TOPIC TEXT | open TOPIC TEXT | done THREAD | show TOPIC"
+NAV_MARK='<!-- blt-loop navigator v1 -->'
+
+nav_shown() {
+    case $1 in
+        "$HOME" | "$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+nav_path() {
+    case $1 in
+        "~") printf '%s' "$HOME" ;;
+        "~/"*) printf '%s/%s' "$HOME" "${1#"~/"}" ;;
+        /*) printf '%s' "$1" ;;
+        *) printf '%s/%s' "$ROOT" "$1" ;;
+    esac
+}
+
+nav_real() {
+    if [ -d "$1" ]; then
+        (cd -P "$1" && pwd -P)
+        return
+    fi
+    nav_parent=$(nav_real "$(dirname -- "$1")") || return 1
+    case $(basename -- "$1") in
+        .) printf '%s' "$nav_parent" ;;
+        ..) dirname -- "$nav_parent" ;;
+        *) printf '%s/%s' "${nav_parent%/}" "$(basename -- "$1")" ;;
+    esac
+}
+
+nav_settings() {
+    locate
+    read_mode
+    [ -z "$MODE_PROBLEMS" ] ||
+        refuse "$CONFIG_SHOWN is not valid:" "$MODE_PROBLEMS" "Next: the person runs $LOOP config"
+    read_loop_file
+    NAV_DIR=
+    entry=
+    if [ "$LOOP_FILE_STATE" = present ] && [ -z "$LOOP_PROBLEMS" ]; then
+        entry=$(jq -r --arg r "$ROOT" '.navigator[$r].dir // ""' "$LOOP_FILE")
+    fi
+    project=$(jq -r '.loop.navigator // ""' "$CONFIG_FILE" 2>/dev/null)
+    if [ -n "$entry" ]; then
+        NAV_DIR=$(nav_path "$entry")
+        NAV_FROM="loop file $(nav_shown "$LOOP_FILE")"
+    elif [ -n "$project" ]; then
+        NAV_DIR="$ROOT/$project"
+        NAV_FROM="$CONFIG_SHOWN"
+    else
+        NAV_DIR="$ROOT/.navigator"
+        NAV_FROM="default"
+    fi
+    NAV_DIR=$(nav_real "$NAV_DIR") ||
+        refuse "cannot read the notes path." "Next: $LOOP navigator place DIR"
+    NAV_SHOWN=$(nav_shown "$NAV_DIR")
+}
+
+nav_today() {
+    date -u +%Y-%m-%d
+}
+
+nav_text() {
+    [ -n "$1" ] || refuse "$2 is empty." "$NAV_USAGE"
+    [ "$(printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]')" = "$1" ] ||
+        refuse "$2 has a line break or another control character; give one line."
+}
+
+nav_name() {
+    nav_text "$1" NAME
+    printf '%s' "$1" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+        refuse "\"$1\" is not a topic name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+}
+
+nav_foreign() {
+    refuse "the file $(nav_shown "$1") was not made by blt-loop." \
+        "Next: $LOOP navigator place DIR"
+}
+
+nav_exists() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+nav_index_topics() {
+    awk -v mark="$NAV_MARK" '
+        NR == 1 { if ($0 != mark) exit 1; next }
+        NR == 2 { if ($0 != "# Notes index") exit 1; next }
+        NR == 3 || NR == 5 { if ($0 != "") exit 1; next }
+        NR == 4 { if ($0 != "Made by blt-loop navigator. Do not edit.") exit 1; next }
+        NR == 6 { if ($0 != "Topics:") exit 1; next }
+        !rows && $0 == "- none" { rows = 1; none = 1; next }
+        !none && !gap && /^- [a-z0-9][a-z0-9-]*: decisions [0-9]+, open threads [0-9]+$/ {
+            if (seen[$2]++) exit 1
+            print substr($2, 1, length($2) - 1)
+            rows = 1
+            next
+        }
+        rows && !gap && $0 == "" { gap = 1; next }
+        gap && !total && /^Open threads: [0-9]+ \(open\.md\)$/ { total = 1; next }
+        { exit 1 }
+        END { if (!total) exit 1 }
+    ' "$1"
+}
+
+nav_open_format() {
+    awk -v mark="$NAV_MARK" '
+        NR == 1 { if ($0 != mark) exit 1; next }
+        NR == 2 { if ($0 != "# Open threads") exit 1; next }
+        NR == 3 { if ($0 != "") exit 1; next }
+        /^$/ || /^- \[[ x]\] T[0-9]+ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [a-z0-9][a-z0-9-]*: .+$/ { next }
+        { exit 1 }
+        END { if (NR < 3) exit 1 }
+    ' "$1"
+}
+
+nav_layout() {
+    NAV_STATE=missing
+    if [ ! -d "$NAV_DIR" ]; then
+        nav_exists "$NAV_DIR" && refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigator place DIR"
+        return 0
+    fi
+    NAV_STATE=empty
+    for nav_entry in "$NAV_DIR/index.md" "$NAV_DIR/open.md" "$NAV_DIR/topics" \
+        "$NAV_DIR"/* "$NAV_DIR"/.[!.]* "$NAV_DIR"/..?*; do
+        nav_exists "$nav_entry" || continue
+        NAV_STATE=ready
+        break
+    done
+    [ "$NAV_STATE" = ready ] || return 0
+
+    nav_i="$NAV_DIR/index.md"
+    nav_o="$NAV_DIR/open.md"
+    nav_t="$NAV_DIR/topics"
+    if nav_exists "$nav_i"; then
+        [ -f "$nav_i" ] && [ ! -L "$nav_i" ] && nav_saved=$(nav_index_topics "$nav_i") || nav_foreign "$nav_i"
+    fi
+    if nav_exists "$nav_o"; then
+        [ -f "$nav_o" ] && [ ! -L "$nav_o" ] && nav_open_format "$nav_o" || nav_foreign "$nav_o"
+    fi
+    if nav_exists "$nav_t"; then
+        [ -d "$nav_t" ] && [ ! -L "$nav_t" ] || nav_foreign "$nav_t"
+    fi
+    [ -f "$nav_i" ] && [ -f "$nav_o" ] && [ -d "$nav_t" ] || nav_foreign "$nav_entry"
+    for nav_item in "$nav_t"/*.md; do
+        nav_exists "$nav_item" || continue
+        nav_name_part=${nav_item##*/}
+        [ -f "$nav_item" ] && [ ! -L "$nav_item" ] &&
+            printf '%s\n' "$nav_saved" | grep -Fqx -- "${nav_name_part%.md}" || nav_foreign "$nav_item"
+    done
+    while IFS= read -r nav_name_part; do
+        [ -z "$nav_name_part" ] || [ -f "$nav_t/$nav_name_part.md" ] || nav_foreign "$nav_t/$nav_name_part.md"
+    done <<EOF
+$nav_saved
+EOF
+    nav_check_topics
+}
+
+nav_check_topic() {
+    [ "$(sed -n '1,4p;4q' "$1")" = "$(printf '%s\n# %s\n\n## Decisions\n' "$NAV_MARK" "$2")" ] || nav_foreign "$1"
+}
+
+nav_check_topics() {
+    for nav_item in "$NAV_DIR"/topics/*.md; do
+        [ -f "$nav_item" ] || continue
+        nav_topic_name=${nav_item##*/}
+        nav_check_topic "$nav_item" "${nav_topic_name%.md}"
+    done
+}
+
+nav_need_dir() {
+    nav_layout
+    [ "$NAV_STATE" != missing ] ||
+        refuse "the notes directory $NAV_SHOWN does not exist." \
+            "Next: $LOOP navigator make, or $LOOP navigator place DIR"
+    [ "$NAV_STATE" = ready ] || refuse "the notes directory $NAV_SHOWN is not set up." \
+        "Next: $LOOP navigator make"
+}
+
+nav_need_topic() {
+    nav_name "$1"
+    [ -f "$NAV_DIR/topics/$1.md" ] ||
+        refuse "there is no topic $1 in $NAV_SHOWN." "Next: $LOOP navigator topic $1"
+}
+
+nav_write() {
+    [ ! -d "$1" ] || refuse "cannot write $(nav_shown "$1")"
+    tmp=$(mktemp "$1.tmp.XXXXXX") || refuse "cannot write $(nav_shown "$1")"
+    cat >"$tmp" && mv "$tmp" "$1" || {
+        rm -f "$tmp"
+        refuse "cannot write $(nav_shown "$1")"
+    }
+}
+
+nav_git() {
+    git -C "$NAV_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+    files=$(GIT_OPTIONAL_LOCKS=0 git -C "$NAV_DIR" -c color.status=false -c status.relativePaths=true \
+        status --short --untracked-files=all --no-renames -- index.md open.md ':(glob)topics/*.md' \
+        ':(exclude,glob)index.md/**' ':(exclude,glob)open.md/**' 2>/dev/null |
+        awk 'NR > 1 { printf ", " } { printf "%s", substr($0, 4) }')
+    [ -z "$files" ] || printf 'Not committed: %s\n' "$files"
+}
+
+nav_index() {
+    {
+        printf '%s\n' "$NAV_MARK"
+        printf '# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n'
+        found=no
+        for file in "$NAV_DIR"/topics/*.md; do
+            [ -f "$file" ] || continue
+            found=yes
+            name=$(basename "$file" .md)
+            decisions=$(awk '
+                $0 == "## Decisions" && !part { part = 1; next }
+                part && /^##? / { exit }
+                part && /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]: / { count++ }
+                END { print count + 0 }
+            ' "$file")
+            open=$(grep -c "^- \[ \] T[0-9]* [0-9-]* $name: " "$NAV_DIR/open.md" 2>/dev/null)
+            printf '%s %s: decisions %s, open threads %s\n' - "$name" "$decisions" "${open:-0}"
+        done
+        [ "$found" = yes ] || printf '%s\n' '- none'
+        total=$(grep -c '^- \[ \] T' "$NAV_DIR/open.md" 2>/dev/null)
+        printf '\nOpen threads: %s (open.md)\n' "${total:-0}"
+    } | nav_write "$NAV_DIR/index.md" || exit 2
+}
+
+nav_setup() {
+    nav_layout
+    if [ "$NAV_STATE" = ready ]; then
+        NAV_MAKE_LINE="Notes: $NAV_SHOWN exists"
+        return 0
+    fi
+    if [ "$NAV_STATE" = empty ]; then
+        NAV_MAKE_LINE="Notes: $NAV_SHOWN exists"
+    else
+        NAV_MAKE_LINE="Notes: made $NAV_SHOWN"
+    fi
+    mkdir -p "$NAV_DIR/topics" 2>/dev/null ||
+        refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigator place DIR"
+    printf '%s\n# Open threads\n\n' "$NAV_MARK" | nav_write "$NAV_DIR/open.md" || exit 2
+    nav_index
+}
+
+nav_make() {
+    nav_setup
+    printf '%s\n' "$NAV_MAKE_LINE"
+    nav_git
+}
+
+nav_need_loop_file() {
+    [ "$LOOP_FILE_STATE" = missing ] || [ -z "$LOOP_PROBLEMS" ] ||
+        refuse "the loop file $LOOP_FILE is not valid:" "$LOOP_PROBLEMS" "Next: the person runs $LOOP config"
+}
+
+nav_loop_set() {
+    mkdir -p "$(dirname "$LOOP_FILE")" || refuse "cannot make $(dirname "$LOOP_FILE")"
+    base='{}'
+    [ "$LOOP_FILE_STATE" = present ] && base=$(cat "$LOOP_FILE")
+    new=$(printf '%s' "$base" | jq --arg r "$ROOT" --arg k "$1" --arg v "$2" '.navigator[$r][$k] = $v') ||
+        refuse "cannot read the loop file $LOOP_FILE"
+    printf '%s\n' "$new" | nav_write "$LOOP_FILE" || exit 2
+}
+
+nav_place() {
+    nav_text "$1" DIR
+    nav_need_loop_file
+    case $1 in
+        "~" | "~/"* | /*) stored=$1 ;;
+        *) stored=$(nav_real "$ROOT/$1") ||
+            refuse "cannot read the notes path." "Next: $LOOP navigator place DIR" ;;
+    esac
+    NAV_DIR=$(nav_real "$(nav_path "$stored")") ||
+        refuse "cannot read the notes path." "Next: $LOOP navigator place DIR"
+    NAV_SHOWN=$(nav_shown "$NAV_DIR")
+    loop_path=$(nav_real "$LOOP_FILE") || refuse "cannot read the loop file path."
+    case ${NAV_DIR%/}/ in
+        "$loop_path/"*) refuse "the notes cannot be in the loop file." "Next: $LOOP navigator place DIR" ;;
+    esac
+    nav_setup
+    nav_loop_set dir "$stored"
+    printf 'Loop file: %s: the notes of %s are in %s\n' "$(nav_shown "$LOOP_FILE")" "$(nav_shown "$ROOT")" "$(nav_shown "$(nav_path "$stored")")"
+    printf '%s\n' "$NAV_MAKE_LINE"
+    nav_git
+}
+
+nav_topic() {
+    nav_name "$1"
+    nav_need_dir
+    file="$NAV_DIR/topics/$1.md"
+    if [ -f "$file" ]; then
+        printf 'Topic %s exists\n' "$1"
+    else
+        printf '%s\n# %s\n\n## Decisions\n' "$NAV_MARK" "$1" | nav_write "$file" || exit 2
+        printf 'Topic %s added\n' "$1"
+    fi
+    nav_index
+    nav_git
+}
+
+nav_decide() {
+    nav_need_dir
+    nav_need_topic "$1"
+    nav_text "$2" TEXT
+    file="$NAV_DIR/topics/$1.md"
+    out=$(NAV_LINE="- $(nav_today): $2" awk '
+        { line[NR] = $0 }
+        END {
+            entry = ENVIRON["NAV_LINE"]
+            start = 0
+            for (i = 1; i <= NR; i++) if (line[i] == "## Decisions") { start = i; break }
+            if (!start) {
+                for (i = 1; i <= NR; i++) print line[i]
+                if (NR && line[NR] != "") print ""
+                print "## Decisions"
+                print ""
+                print entry
+                exit
+            }
+            stop = NR
+            for (i = start + 1; i <= NR; i++) if (line[i] ~ /^##? /) { stop = i - 1; break }
+            last = stop
+            while (last > start && line[last] == "") last--
+            for (i = 1; i <= last; i++) print line[i]
+            if (last == start) print ""
+            print entry
+            for (i = last + 1; i <= NR; i++) print line[i]
+        }' "$file") || refuse "cannot read $(nav_shown "$file")"
+    printf '%s\n' "$out" | nav_write "$file" || exit 2
+    nav_index
+    printf 'Noted in %s: %s\n' "$1" "$2"
+    nav_git
+}
+
+nav_open() {
+    nav_need_dir
+    nav_need_topic "$1"
+    nav_text "$2" TEXT
+    file="$NAV_DIR/open.md"
+    last=$(sed -n 's/^- \[[ x]\] T\([0-9][0-9]*\) .*/\1/p' "$file" | sort -n | tail -n 1)
+    thread="T$((${last:-0} + 1))"
+    out=$(NAV_LINE="- [ ] $thread $(nav_today) $1: $2" awk '{ print } END { print ENVIRON["NAV_LINE"] }' "$file") ||
+        refuse "cannot read $(nav_shown "$file")"
+    printf '%s\n' "$out" | nav_write "$file" || exit 2
+    nav_index
+    printf 'Opened %s in %s: %s\n' "$thread" "$1" "$2"
+    nav_git
+}
+
+nav_done() {
+    nav_need_dir
+    thread=$(printf '%s' "$1" | tr t T)
+    printf '%s' "$thread" | grep -Eqx 'T[0-9]+' || refuse "\"$1\" is not a thread: give T and its number, for example T3." "$NAV_USAGE"
+    file="$NAV_DIR/open.md"
+    grep -q "^- \[x\] $thread " "$file" 2>/dev/null && refuse "$thread is already done."
+    grep -q "^- \[ \] $thread " "$file" 2>/dev/null || refuse "there is no thread $thread in open.md."
+    out=$(NAV_THREAD=$thread NAV_DAY=$(nav_today) awk '
+        index($0, "- [ ] " ENVIRON["NAV_THREAD"] " ") == 1 {
+            print "- [x]" substr($0, 6) " (done " ENVIRON["NAV_DAY"] ")"
+            next
+        }
+        { print }' "$file") || refuse "cannot read $(nav_shown "$file")"
+    printf '%s\n' "$out" | nav_write "$file" || exit 2
+    nav_index
+    printf '%s is done\n' "$thread"
+    nav_git
+}
+
+nav_show() {
+    nav_need_dir
+    nav_need_topic "$1"
+    cat "$NAV_DIR/topics/$1.md"
+    printf '\nOpen threads of %s:\n' "$1"
+    grep "^- \[ \] T[0-9]* [0-9-]* $1: " "$NAV_DIR/open.md" 2>/dev/null || printf '%s\n' '- none'
+}
+
+nav_start() {
+    nav_layout
+    printf 'Role:  navigator\n'
+    printf 'Root:  %s\n' "$ROOT"
+    if [ "$LOOP_FILE_STATE" = present ] && [ -n "$LOOP_PROBLEMS" ]; then
+        printf 'Loop file: %s is not valid, so its navigator settings are not used:\n' "$(nav_shown "$LOOP_FILE")"
+        printf '%s\n' "$LOOP_PROBLEMS" | sed 's/^/  /'
+    fi
+    if [ "$NAV_STATE" = missing ]; then
+        printf 'Notes: %s (%s) does not exist\n' "$NAV_SHOWN" "$NAV_FROM"
+        printf '  make it there: %s navigator make\n' "$LOOP"
+        printf '  or another place: %s navigator place DIR\n' "$LOOP"
+    elif [ "$NAV_STATE" != ready ]; then
+        printf 'Notes: %s (%s) is not set up\n' "$NAV_SHOWN" "$NAV_FROM"
+        printf '  set it up: %s navigator make\n' "$LOOP"
+    else
+        printf 'Notes: %s (%s)\n' "$NAV_SHOWN" "$NAV_FROM"
+    fi
+    if [ "$NAV_STATE" = ready ]; then
+        printf '\n--- index ---\n\n'
+        cat "$NAV_DIR/index.md" || exit 2
+        printf '\n--- open threads ---\n\n'
+        grep '^- \[ \] T' "$NAV_DIR/open.md" 2>/dev/null || printf '%s\n' '- none'
+    fi
+    instructions navigator.md
+    if [ -d "$NAV_DIR" ]; then
+        nav_git
+    fi
+}
+
+role_navigator() {
+    nav_settings
+    case ${1-} in
+        '')
+            [ $# -eq 0 ] || refuse "$NAV_USAGE"
+            nav_start
+            ;;
+        make)
+            [ $# -eq 1 ] || refuse "$NAV_USAGE"
+            nav_make
+            ;;
+        place)
+            [ $# -eq 2 ] || refuse "$NAV_USAGE"
+            nav_place "$2"
+            ;;
+        topic)
+            [ $# -eq 2 ] || refuse "$NAV_USAGE"
+            nav_topic "$2"
+            ;;
+        decide | open)
+            [ $# -ge 3 ] || refuse "$NAV_USAGE"
+            form=$1
+            topic=$2
+            shift 2
+            "nav_$form" "$topic" "$*"
+            ;;
+        done)
+            [ $# -eq 2 ] || refuse "$NAV_USAGE"
+            nav_done "$2"
+            ;;
+        show)
+            [ $# -eq 2 ] || refuse "$NAV_USAGE"
+            nav_show "$2"
+            ;;
+        *) refuse "unknown navigator command: $1" "$NAV_USAGE" ;;
+    esac
+}
+
 case ${1-}:${2-}:${BLT_LOOP_INTERNAL-} in
     session:_run:* | session:_commit:* | *:*:1) unset BLT_LOOP_INTERNAL ;;
     *) warn_skill_version ;;
@@ -7721,6 +8193,10 @@ case $command in
     report)
         need
         role_report "$@"
+        ;;
+    navigator)
+        need
+        role_navigator "$@"
         ;;
     config)
         need

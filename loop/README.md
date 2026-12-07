@@ -516,6 +516,54 @@ merge, receive fast-forwards local `main`. When a `ci` run cannot be
 proved to belong to this pull request and head, receive does not merge.
 Fresh reports stay untracked in the kept worktree that `Reports:` names.
 
+## Navigator
+
+`/blt-loop navigator` starts the navigator: one long session with the
+person over the whole project. Role sessions do one piece of work each; the
+navigator keeps the direction. It keeps what was decided and why, and the
+threads to come back to, in notes. It explains the questions of loop roles
+to the person and gives the exact answer text. It does no role work unless
+the person asks.
+
+The notes are plain Markdown files in one directory:
+
+- `index.md`: the topics, with the number of decisions and open threads of
+  each. blt-loop makes it again after each change; do not edit it.
+- `open.md`: the threads, `- [ ] T3 2026-12-06 TOPIC: TEXT`. A done thread
+  stays, marked `- [x] … (done DATE)`.
+- `topics/NAME.md`: one file for each topic. Its decisions are lines
+  `- DATE: TEXT` under `## Decisions`.
+
+At its start the navigator reads only the index and the open threads, and
+reads a topic when the talk comes to it. The navigator makes a topic when
+none fits. The person can ask for any topic. It records results without
+being asked, with tool commands that ask nothing (`blt-loop navigator`
+prints them in its rules: `make`, `place DIR`, `topic
+NAME`, `decide TOPIC TEXT`, `open TOPIC TEXT`, `done THREAD`, `show
+TOPIC`).
+
+Where the notes are, in this order:
+
+1. The person's loop file: `"navigator": {"ROOT": {"dir": "PATH"}}`, where
+   ROOT is the main checkout root. PATH may be absolute or start with `~`.
+2. The project's `.blt/config.json`: `"loop": {"navigator": "PATH"}`, a
+   path from the main checkout root, for example `"../Billet-navigator"`.
+   It may not be absolute.
+3. Else `.navigator` in the main checkout.
+
+When the directory does not exist, the start says so, and the navigator
+asks the person: make it there (`make`), or name another place
+(`place DIR`, which writes the loop file). If it exists but is not set
+up and is empty, the start offers `make`. The start does not write notes.
+Use an empty or new directory, or notes made by blt-loop. blt-loop will
+not take over other files. Keep the format mark at the top of each note.
+
+blt-loop does not commit the notes. When the notes directory is in Git,
+the start and each change end with a `Not committed:` line that names the
+notes files with changes; outside Git, and when Git ignores the notes, there
+is no such line. The navigator commits only when the person asks.
+The configurator keeps the `navigator` keys as they are.
+
 ## Install
 
 `install.sh` of Billet installs blt-loop with `blt` (add `--no-loop` to skip
@@ -578,7 +626,7 @@ to `here` or `session`, it starts the role the person asked for in words
   `session one`). `invoke-off.md` and `invoke.md` are the rules that
   `blt-loop invoke` prints for an agent that picked the skill on its own. `archivist.md` is the
   archivist of `archive`, and `archive-audit.md` is the archive auditor of
-  `audit` on closed issues.
+  `audit` on closed issues. `navigator.md` is the navigator.
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
   `contract-audit.md`, `decision.md`, `summary.md`.
 

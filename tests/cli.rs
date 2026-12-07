@@ -26343,9 +26343,15 @@ fn loop_receive_repairs_and_comments() {
     let tip = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
     fork_git(&f.fork, &["push", "-q", "origin", "work"]);
     fork_git(&f.fork, &["checkout", "-q", "main"]);
-    f.owner_issue("Owner d");
-    fork_git(&f.fork, &["fetch", "-q", "upstream"]);
+    let pr_base = f.base_sha();
     f.write_pr(7, "work", &tip, true);
+    f.owner_issue("Owner d");
+    let origin_base = f.base_sha();
+    assert_ne!(
+        pr_base, origin_base,
+        "origin/main moved after the pull request opened"
+    );
+    fork_git(&f.fork, &["fetch", "-q", "upstream"]);
     f.write_runs(&[f.tracked_run(7, "work", 555, "action_required", Value::Null)]);
     let o = f.receive(&["receive", "7"], None);
     let (out, err) = (
@@ -26391,6 +26397,11 @@ fn loop_receive_repairs_and_comments() {
     );
     let wts = f.receive_worktrees();
     assert_eq!(wts.len(), 1);
+    assert_eq!(
+        fork_git(&wts[0], &["merge-base", &origin_base, candidate]).trim(),
+        origin_base,
+        "the candidate is based on the new origin/main"
+    );
     let commits = fork_git(
         &wts[0],
         &["log", "--format=%s", &format!("{tip}..{candidate}")],

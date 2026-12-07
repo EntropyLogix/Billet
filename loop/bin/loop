@@ -3801,7 +3801,7 @@ receive_check_live() {
             "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     receive_check_pr "$1" || exit
     { [ "$RECEIVE_NOW_BASE_ID" = "$RECEIVE_BASE_ID" ] &&
-        [ "$RECEIVE_NOW_BASE_SHA" = "$RECEIVE_BASE" ]; } ||
+        [ "$RECEIVE_NOW_BASE_SHA" = "$RECEIVE_PR_BASE_SHA" ]; } ||
         receive_stop "the base of pull request $RECEIVE_NUMBER moved during the run." \
             "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     { [ "$RECEIVE_NOW_FORK_ID" = "$RECEIVE_FORK_ID" ] &&
@@ -5230,9 +5230,6 @@ role_receive() (
     RECEIVE_MERGE_SHA=
     receive_preflight || exit 2
     receive_read_pr || exit 2
-    [ "$RECEIVE_PR_BASE_SHA" = "$RECEIVE_BASE" ] ||
-        receive_stop "the base of the pull request ($RECEIVE_PR_BASE_SHA) is not the tip of $RECEIVE_BASE_NAME on origin ($RECEIVE_BASE)." \
-            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     printf 'Pull request: #%s (%s:%s -> %s:%s)\n' \
         "$RECEIVE_NUMBER" "$RECEIVE_FORK_NAME" "$RECEIVE_REF" \
         "$RECEIVE_REPO" "$RECEIVE_BASE_NAME"

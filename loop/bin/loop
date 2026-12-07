@@ -318,9 +318,20 @@ create() {
     fi
 }
 
-status_next() {
+next_line() {
     step=$(next_step)
-    [ "$step" = none ] || printf '\nNext: %s\n' "$step"
+    [ "$step" = none ] || printf 'Next: %s' "$step"
+}
+
+status_next() {
+    line=$(next_line)
+    [ -z "$line" ] || printf '\n%s\n' "$line"
+}
+
+refuse_next() {
+    line=$(next_line)
+    [ -n "$line" ] || refuse "$1"
+    refuse "$1" "$line"
 }
 
 flow() {
@@ -6086,7 +6097,7 @@ role_checks() {
         dev)
             case $STATUS in
                 open | claimed) ;;
-                *) refuse "$ID is $STATUS: the developer works on an open or claimed issue." "Next: $(next_step)" ;;
+                *) refuse_next "$ID is $STATUS: the developer works on an open or claimed issue." ;;
             esac
             if [ "$form" = start ]; then
                 limit=$(value "$RUN_FILE" limit)
@@ -6104,16 +6115,16 @@ role_checks() {
             round=$(printf '%02d' "$ROUNDS")
             if [ "$STATUS" != review ]; then
                 [ "$extra" = no ] ||
-                    refuse "$ID is $STATUS: an extra auditor works on an issue in review." "Next: $(next_step)"
+                    refuse_next "$ID is $STATUS: an extra auditor works on an issue in review."
                 case $STATUS:$ASSIGNEE in
                     proposed:* | open:* | claimed:designer | claimed:architect | claimed:contract-auditor)
                         contract_gate "contract auditor"
                         ;;
                     claimed:*)
-                        refuse "$ID is claimed: complete the developer handoff before audit." "Next: $(next_step)"
+                        refuse_next "$ID is claimed: complete the developer handoff before audit."
                         ;;
                     *)
-                        refuse "$ID is $STATUS: an issue is audited while it is in review." "Next: $(next_step)"
+                        refuse_next "$ID is $STATUS: an issue is audited while it is in review."
                         ;;
                 esac
                 key=contract-audit
@@ -6128,12 +6139,12 @@ role_checks() {
             fi
             ;;
         close)
-            [ "$STATUS" = review ] || refuse "$ID is $STATUS: the closer works on an issue in review." "Next: $(next_step)"
+            [ "$STATUS" = review ] || refuse_next "$ID is $STATUS: the closer works on an issue in review."
             round=$(printf '%02d' "$ROUNDS")
             key=closer
             call="close $ID"
             ;;
-        *) refuse "unknown role \"$role\"; use designer, architect, dev, audit, or close" "Next: $(next_step)" ;;
+        *) refuse_next "unknown role \"$role\"; use designer, architect, dev, audit, or close" ;;
     esac
     if [ "$key" = contract-audit ]; then
         setting=$(table_setting "$table" lead)
@@ -6142,7 +6153,7 @@ role_checks() {
     fi
     if [ -z "$setting" ]; then
         count=$(printf '%s\n' "$table" | grep -c '^audit-')
-        refuse "the run of $ID has no extra auditor $number: it has $count, numbered from 2." "Next: $(next_step)"
+        refuse_next "the run of $ID has no extra auditor $number: it has $count, numbered from 2."
     fi
     report=
     [ -n "$number" ] && report="$DOCS/review/round-$round/audit-$number.md"
@@ -6182,10 +6193,9 @@ session_start() {
     failed=
     [ -n "$last" ] && session_failed "$last" && failed=yes
     [ -n "$report" ] && [ -e "$ROOT/$report" ] && [ -z "$failed" ] &&
-        refuse "$report already exists; blt-loop does not start a second auditor $number." "Next: $(next_step)"
+        refuse_next "$report already exists; blt-loop does not start a second auditor $number."
     if [ -n "$last" ] && [ -z "$failed" ] && ! repeat_allowed "$round" "$key"; then
-        refuse "a session of $key in round $round of $ID already exists; $LOOP does not start it again." \
-            "Next: $(next_step)"
+        refuse_next "a session of $key in round $round of $ID already exists; $LOOP does not start it again."
     fi
     if [ "$key" = contract-audit ]; then
         ca_count=$(contract_audit_count)
@@ -6229,7 +6239,7 @@ session_one() {
         refuse "$ID has a running run; session one starts no second run." "$(wait_or_stop)"
     role_checks one "$role" "$extra" "$number" "$TABLE"
     if [ -n "$report" ] && [ -e "$ROOT/$report" ] && ! recorded_failure "$key" "$round"; then
-        refuse "$report already exists; blt-loop does not start a second auditor $number." "Next: $(next_step)"
+        refuse_next "$report already exists; blt-loop does not start a second auditor $number."
     fi
     prepare_dev
     new_run one 1

@@ -21,8 +21,11 @@ session.
 - `status` and `flow`: run them when asked.
 - Always here, also when the words say "in a new session": `work`,
   `config`, `archive`, `close ID...` and `audit ID...` with more than one
-  ID, and `audit ID` and `close ID` of a closed issue. Before a new session
-  for `audit` or `close`, run `{{LOOP}} status ID` to see the status.
+  ID, `audit ID` and `close ID` of a closed issue, and `receive N`. Before
+  a new session for `audit` or `close`, run `{{LOOP}} status ID` to see
+  the status.
+- For a request to take pull request N, run `{{LOOP}} receive N`. Do not
+  treat a pull request number as an issue ID.
 
 ## Here
 

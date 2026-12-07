@@ -28,8 +28,8 @@ Billet runs natively on macOS, Linux, and Windows.
 Billet is `blt` and [blt-loop](#blt-loop), its review loop for coding agents.
 
 With the shell installer, on macOS or Linux (also WSL): it installs `blt` and
-blt-loop. blt-loop needs `git` and `jq`. Add `--no-loop` after `sh -s --` to
-install only `blt`.
+blt-loop. blt-loop needs `git` and `jq`. The receive command also needs
+`gh`, logged in. Add `--no-loop` after `sh -s --` to install only `blt`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh
@@ -705,8 +705,10 @@ In a fork, `blt-loop contribute ID` sends one closed issue to the upstream
 repository as a pull request, and `blt-loop sync` takes new upstream work and
 gives new numbers to the issues that are only in the fork (see
 [`loop/README.md`](loop/README.md#work-in-a-fork)). The owner of the upstream
-repository should turn on "Require branches to be up to date before merging"
-for `main`, and merge pull requests with "Rebase and merge".
+repository reviews and takes the pull request with `blt-loop receive N` in
+the main checkout: it audits only the diff, merges with "Rebase and merge"
+after the GitHub `ci` run for the exact head is green, and fast-forwards
+`main`.
 
 Archiving closed issue documents is an optional local step after close, not
 part of a release: `blt-loop archive ID...` writes `summary.md` and removes

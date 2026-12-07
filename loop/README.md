@@ -491,9 +491,30 @@ main checkout, on the main branch of upstream.
   contribute runs, while a linked worktree or a branch with work not on
   `main` exists, and while `main` has changes that are not committed.
 
-The owner merges with "Rebase and merge" and should turn on "Require
-branches to be up to date before merging" for the main branch, so a number
-that changed upstream reaches the branch before the merge.
+The owner of the upstream repository reviews and takes the pull request
+with `blt-loop receive N`, run in the main checkout on the main branch. It
+needs `gh` (logged in) and an installed audit CLI that the loop file
+configures. It checks out the head of the pull request in a temporary
+worktree, finds the contract from the changed paths (the one issue file
+the request adds, closes or changes, else the pull request title and
+text), and audits only the diff with the owner's audit profile: the tool
+checks the request out, the audit roles read the diff and never run pull
+request code. Ordinary code outside `.blt/` does not stop the run. When
+the head is behind upstream it rebases.
+A new issue keeps its number only when it already has the largest number
+in the base plus one; a taken or otherwise different number is renumbered.
+The result is pushed to the fork with a lease when the owner may edit the
+request; else it asks the contributor to send the request again, and posts
+that comment only after the person says yes. A protected registry file or
+a change outside the one issue's registry files stops before audit. A
+workflow change stops after the diff audit when the contract is clear.
+After the lead accepts, it approves waiting `ci` runs of that head. It
+checks that the current base is an ancestor of the exact head, and uses
+`gh pr merge --rebase --match-head-commit` when GitHub `ci` for that head
+is green. GitHub CI is the only code gate. After GitHub confirms the
+merge, receive fast-forwards local `main`. When a `ci` run cannot be
+proved to belong to this pull request and head, receive does not merge.
+Fresh reports stay untracked in the kept worktree that `Reports:` names.
 
 ## Install
 

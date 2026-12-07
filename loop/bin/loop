@@ -51,6 +51,8 @@ Usage:
                                   look like secrets
   blt-loop sync                   take new upstream work into main; give
                                   new numbers to issues only in this fork
+  blt-loop receive N              owner: review and take a pull request
+                                  from a fork
   blt-loop work ID [--profile NAME] [--rounds N]
                                   supervisor: run the whole loop for one issue;
                                   --profile NAME: that profile; else the
@@ -3196,6 +3198,2088 @@ loop_file_refusal() {
         "Next: the person runs $LOOP config, or corrects the file by hand"
 }
 
+receive_profile() {
+    read_loop_file
+    [ -z "$LOOP_PROBLEMS" ] || loop_file_refusal
+    agent=$(own_agent)
+    if [ "$LOOP_SUPERVISOR" = no ]; then
+        [ -n "$agent" ] ||
+            refuse "there is no audit profile in the loop file $LOOP_FILE, and blt-loop cannot tell which agent runs this session." \
+                "Next: the person runs $LOOP config to choose the agent and model of each role"
+        printf 'audit-2\t%s\t\t\nlead\t%s\t\t\n' "$agent" "$agent"
+        return
+    fi
+    command -v jq >/dev/null 2>&1 || refuse "jq is required but not installed"
+    resolved=$(jq -r --arg agent "$agent" "$DEFAULT_FILTER" "$LOOP_FILE")
+    if [ -z "$resolved" ]; then
+        who="the agent $agent"
+        [ -n "$agent" ] || who="an agent that blt-loop cannot tell"
+        refuse "the loop file $LOOP_FILE has no default profile for $who: \"supervisor.default\" has no entry for it and no \"*\" entry." \
+            "Next: the person runs $LOOP config to map the agent to a profile"
+    fi
+    name=${resolved%%"$(printf '\t')"*}
+    jq -r --arg chosen "$name" "$ROLES_FILTER" "$LOOP_FILE" |
+        awk -F '\t' '$1 == "lead" || $1 ~ /^audit-[0-9]+$/ { print }'
+}
+
+receive_stop() {
+    refuse "$1" "Verdict: ${3:-not merged}" "Next: $2"
+}
+
+receive_usage() {
+    receive_stop "usage: blt-loop receive N" \
+        "run $RECEIVE_CMD receive N with a pull request number"
+}
+
+receive_ff_line() {
+    printf 'on %s in %s, run git pull --ff-only origin %s' \
+        "$(quote "$RECEIVE_BASE_NAME")" "$(quote "$RECEIVE_MAIN")" \
+        "$(quote "refs/heads/$RECEIVE_BASE_NAME")"
+}
+
+receive_ff_stop() {
+    receive_stop "the pull request is merged, but $1" "$(receive_ff_line)" merged
+}
+
+receive_valid_sha() {
+    [ "${#1}" -eq 40 ] || return 1
+    case $1 in *[!0-9a-f]*) return 1 ;; esac
+    return 0
+}
+
+receive_valid_key() {
+    case ${#1} in 6 | 10) ;; *) return 1 ;; esac
+    case $1 in [0-9]*[abcdef]*) ;; *) return 1 ;; esac
+    case $1 in *[!0-9a-f]*) return 1 ;; esac
+    return 0
+}
+
+receive_clean_name() {
+    case $1 in */*) ;; *) return 1 ;; esac
+    case $1 in
+        '' | */ | /* | */*/* | *[!A-Za-z0-9_./-]*) return 1 ;;
+    esac
+    cn_old=$IFS
+    IFS=/
+    set -f
+    set -- $1
+    set +f
+    IFS=$cn_old
+    for cn_part; do
+        case $cn_part in '' | . | ..) return 1 ;; esac
+    done
+    return 0
+}
+
+receive_parse_url() {
+    RECEIVE_HOST=
+    RECEIVE_REPO=
+    case $1 in
+        https://*/*)
+            pu_rest=${1#https://}
+            RECEIVE_HOST=${pu_rest%%/*}
+            pu_rest=${pu_rest#*/}
+            ;;
+        ssh://git@*/*)
+            pu_rest=${1#ssh://git@}
+            RECEIVE_HOST=${pu_rest%%/*}
+            pu_rest=${pu_rest#*/}
+            ;;
+        git@*:*)
+            pu_rest=${1#git@}
+            RECEIVE_HOST=${pu_rest%%:*}
+            pu_rest=${pu_rest#*:}
+            ;;
+        *) return 1 ;;
+    esac
+    case $RECEIVE_HOST in
+        '' | *[!A-Za-z0-9.:-]* | *::* | *: | :*) return 1 ;;
+    esac
+    case $RECEIVE_HOST in
+        *:*)
+            case ${RECEIVE_HOST#*:} in '' | *[!0-9]*) return 1 ;; esac
+            ;;
+    esac
+    RECEIVE_REPO=${pu_rest%.git}
+    receive_clean_name "$RECEIVE_REPO"
+}
+
+receive_git_conf() {
+    export "GIT_CONFIG_KEY_$RECEIVE_CONF_N=$1" "GIT_CONFIG_VALUE_$RECEIVE_CONF_N=$2"
+    RECEIVE_CONF_N=$((RECEIVE_CONF_N + 1))
+    GIT_CONFIG_COUNT=$RECEIVE_CONF_N
+    export GIT_CONFIG_COUNT
+}
+
+receive_timed() {
+    receive_timed_in "$@" </dev/null
+}
+
+receive_timed_in() (
+    rt_limit=$1
+    shift
+    if [ -n "${RECEIVE_DEADLINE:-}" ]; then
+        rt_left=$((RECEIVE_DEADLINE - $(date +%s)))
+        [ "$rt_left" -gt 0 ] || exit 124
+        [ "$rt_left" -ge "$rt_limit" ] || rt_limit=$rt_left
+    fi
+    if [ -n "${RECEIVE_TIMER:-}" ]; then
+        "$RECEIVE_TIMER" -k 2 "$rt_limit" "$@"
+        rt_rc=$?
+        if [ "$rt_rc" -eq 124 ] || [ "$rt_rc" -eq 137 ]; then
+            rt_rc=124
+        fi
+        exit "$rt_rc"
+    fi
+    rt_marker=$RECEIVE_TMP/timed.marker
+    rm -f "$rt_marker"
+    "$@" <&9 9<&- &
+    rt_pid=$!
+    (
+        rt_sleep=
+        trap 'if [ -n "$rt_sleep" ]; then kill "$rt_sleep" 2>/dev/null; fi; exit 0' TERM
+        sleep "$rt_limit" 9<&- &
+        rt_sleep=$!
+        wait "$rt_sleep" || exit
+        [ -n "$rt_pid" ] && kill -0 "$rt_pid" 2>/dev/null || exit 0
+        : >"$rt_marker"
+        kill -KILL "$rt_pid" 2>/dev/null
+    ) 9<&- &
+    rt_watch=$!
+    wait "$rt_pid"
+    rt_rc=$?
+    kill "$rt_watch" 2>/dev/null
+    wait "$rt_watch" 2>/dev/null
+    if [ -f "$rt_marker" ]; then
+        rm -f "$rt_marker"
+        exit 124
+    fi
+    exit "$rt_rc"
+) 9<&0
+
+receive_timed_out() {
+    if [ -n "${RECEIVE_DEADLINE:-}" ]; then
+        receive_stop "ci for the head of pull request $RECEIVE_NUMBER did not finish in time." \
+            "wait for ci, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    receive_stop "$1 did not answer in time." \
+        "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_safe_line() {
+    printf '%s' "$1" |
+        tr '\000-\037\177' ' ' | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//' | cut -c1-240
+}
+
+receive_err() {
+    receive_safe_line "$(cat "$RECEIVE_TMP/err" 2>/dev/null)"
+}
+
+receive_git() {
+    rg_dir=$1
+    shift
+    receive_timed 120 git -C "$rg_dir" "$@"
+}
+
+receive_git_in() {
+    rgi_dir=$1
+    shift
+    (cd "$rgi_dir" && receive_timed 120 git "$@")
+}
+
+receive_git_ok() {
+    receive_git "$@" >/dev/null 2>&1
+    rgk_rc=$?
+    [ "$rgk_rc" -eq 124 ] && receive_timed_out git
+    return "$rgk_rc"
+}
+
+receive_git_out() {
+    rgo_dir=$1
+    rgo_what=$2
+    shift 2
+    rgo_out=$(receive_git "$rgo_dir" "$@" 2>"$RECEIVE_TMP/err") || {
+        rgo_rc=$?
+        [ "$rgo_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "$rgo_what failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    }
+    printf '%s' "$rgo_out"
+}
+
+receive_gh() {
+    receive_timed 120 gh "$@"
+}
+
+receive_gh_in() {
+    rgh_dir=$1
+    shift
+    (cd "$rgh_dir" && receive_timed 120 gh "$@")
+}
+
+receive_gh_api_raw() {
+    gar_ep=$1
+    shift
+    receive_timed 120 gh api --hostname "$RECEIVE_HOST" "$@" "$gar_ep"
+}
+
+receive_gh_api() {
+    ga_ep=$1
+    shift
+    ga_out=$(receive_gh_api_raw "$ga_ep" "$@" 2>"$RECEIVE_TMP/err") || {
+        ga_rc=$?
+        [ "$ga_rc" -eq 124 ] && receive_timed_out gh
+        receive_stop "the GitHub API call for $ga_ep failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    }
+    printf '%s' "$ga_out" | jq -e . >/dev/null 2>&1 ||
+        receive_stop "GitHub returned data that is not JSON for $ga_ep." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$ga_out"
+}
+
+receive_gh_api_pages() {
+    gap_ep=$1
+    shift
+    gap_out=$(receive_timed 120 gh api --hostname "$RECEIVE_HOST" --paginate "$@" "$gap_ep" \
+        2>"$RECEIVE_TMP/err") || {
+        gap_rc=$?
+        [ "$gap_rc" -eq 124 ] && receive_timed_out gh
+        receive_stop "the GitHub API call for $gap_ep failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    }
+    gap_types=$(printf '%s' "$gap_out" | jq -c -s 'map(type)' 2>/dev/null) ||
+        receive_stop "GitHub returned data that is not JSON for $gap_ep." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$gap_types" | jq -e 'all(. == "array")' >/dev/null ||
+        receive_stop "GitHub returned unexpected data for $gap_ep." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$gap_out" | jq -c -s 'add // []'
+}
+
+receive_state_home() {
+    if [ -n "${XDG_STATE_HOME:-}" ]; then
+        printf '%s' "$XDG_STATE_HOME"
+        return 0
+    fi
+    [ -n "${HOME:-}" ] ||
+        receive_stop "HOME is not set." "set HOME, then run receive again"
+    printf '%s' "$HOME/.local/state"
+}
+
+receive_sessions_running() {
+    RECEIVE_SESSION_KEY=
+    rs_hash=$(printf '%s' "$RECEIVE_MAIN" | git hash-object --stdin | cut -c1-16)
+    rs_root=$(receive_state_home) || exit
+    rs_root=$rs_root/blt-loop/$rs_hash
+    [ -d "$rs_root" ] || return 1
+    for rs_kd in "$rs_root"/*/; do
+        [ -d "${rs_kd}sessions" ] || continue
+        for rs_sd in "${rs_kd}sessions"/*/; do
+            [ -f "${rs_sd}info" ] || continue
+            [ -e "${rs_sd}exit" ] && continue
+            rs_pid=$(sed -n '1p' "${rs_sd}pid" 2>/dev/null)
+            case $rs_pid in
+                '' | *[!0-9]*)
+                    RECEIVE_SESSION_KEY=${rs_kd%/}
+                    RECEIVE_SESSION_KEY=${RECEIVE_SESSION_KEY##*/}
+                    return 0
+                    ;;
+            esac
+            if kill -0 "$rs_pid" 2>/dev/null; then
+                RECEIVE_SESSION_KEY=${rs_kd%/}
+                RECEIVE_SESSION_KEY=${RECEIVE_SESSION_KEY##*/}
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+receive_fork_tool_pid() {
+    rf_pid=$(sed -n '1p' "$RECEIVE_COMMON/blt-loop-fork/.pid" 2>/dev/null)
+    case $rf_pid in '' | *[!0-9]*) return 1 ;; esac
+    kill -0 "$rf_pid" 2>/dev/null || return 1
+    printf '%s' "$rf_pid"
+}
+
+receive_disable_filters() {
+    if receive_git "$1" config --name-only --get-regexp \
+        '^filter\..+\.(clean|smudge|process|required)$' \
+        >"$RECEIVE_TMP/filters" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        rd_rc=$?
+        [ "$rd_rc" -eq 1 ] && return 0
+        [ "$rd_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git config failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    while IFS= read -r rd_key; do
+        [ -n "$rd_key" ] || continue
+        rd_name=${rd_key#filter.}
+        rd_name=${rd_name%.*}
+        grep -qxF -- "$rd_name" "$RECEIVE_TMP/filternames" 2>/dev/null && continue
+        printf '%s\n' "$rd_name" >>"$RECEIVE_TMP/filternames" || exit 2
+        receive_git_conf "filter.$rd_name.clean" ""
+        receive_git_conf "filter.$rd_name.smudge" ""
+        receive_git_conf "filter.$rd_name.process" ""
+        receive_git_conf "filter.$rd_name.required" "false"
+    done <"$RECEIVE_TMP/filters"
+    return 0
+}
+
+receive_origin_unchanged() {
+    ro_now=$(receive_git "$RECEIVE_MAIN" config --get remote.origin.url 2>/dev/null) &&
+        [ "$ro_now" = "$RECEIVE_ORIGIN_URL" ]
+}
+
+receive_check_origin() {
+    receive_origin_unchanged ||
+        receive_stop "the url of origin changed during the run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_remote_base() {
+    if rb_out=$(receive_git "$RECEIVE_MAIN" ls-remote origin \
+        "refs/heads/$RECEIVE_BASE_NAME" 2>"$RECEIVE_TMP/err"); then
+        :
+    else
+        rb_rc=$?
+        [ "$rb_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git ls-remote origin failed: $(receive_err)" \
+            "fix the cause (access to origin), then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    rb_sha=
+    printf '%s\n' "$rb_out" >"$RECEIVE_TMP/remote"
+    while IFS="$(printf '\t')" read -r rb_s rb_r; do
+        if [ "$rb_r" = "refs/heads/$RECEIVE_BASE_NAME" ] && receive_valid_sha "$rb_s"; then
+            rb_sha=$rb_s
+        fi
+    done <"$RECEIVE_TMP/remote"
+    [ -n "$rb_sha" ] ||
+        receive_stop "origin has no branch $RECEIVE_BASE_NAME." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$rb_sha"
+}
+
+receive_safe_ref() {
+    case $1 in '') return 1 ;; esac
+    [ -z "$(printf '%s' "$1" | LC_ALL=C tr -d '[:print:]')" ] || return 1
+    receive_git_ok "$RECEIVE_MAIN" check-ref-format "refs/heads/$1"
+}
+
+receive_preflight() {
+    for rp_tool in git blt gh jq; do
+        if command -v "$rp_tool" >/dev/null 2>&1; then
+            continue
+        fi
+        if [ "$rp_tool" = gh ]; then
+            receive_stop "gh is required but not installed" \
+                "install gh: https://cli.github.com/"
+        fi
+        receive_stop "$rp_tool is required but not installed" \
+            "install $rp_tool, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    done
+    rp_top=$(receive_git_out "$PWD" "git rev-parse --show-toplevel" rev-parse --show-toplevel) || exit
+    RECEIVE_MAIN=$(cd "$rp_top" && pwd -P) || exit 2
+    rp_gd=$(receive_git_out "$RECEIVE_MAIN" "git rev-parse --git-dir" rev-parse --git-dir) || exit
+    rp_gd=$(cd "$RECEIVE_MAIN" && absolute "$rp_gd") || exit 2
+    rp_common=$(receive_git_out "$RECEIVE_MAIN" "git rev-parse --git-common-dir" \
+        rev-parse --git-common-dir) || exit
+    RECEIVE_COMMON=$(cd "$RECEIVE_MAIN" && absolute "$rp_common") || exit 2
+    [ "$rp_gd" = "$RECEIVE_COMMON" ] ||
+        receive_stop "receive runs in the main checkout, not in a linked worktree." \
+            "cd to the main checkout, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    if rp_url=$(receive_git "$RECEIVE_MAIN" config --get remote.origin.url 2>/dev/null); then
+        RECEIVE_ORIGIN_URL=$rp_url
+    else
+        receive_stop "there is no remote origin." \
+            "point origin at the upstream repository, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    receive_parse_url "$RECEIVE_ORIGIN_URL" ||
+        receive_stop "origin is not a GitHub URL that receive can use." \
+            "use https://HOST/OWNER/REPO, git@HOST:OWNER/REPO or ssh://git@HOST/OWNER/REPO as the url of origin"
+    if receive_gh auth status --hostname "$RECEIVE_HOST" >/dev/null 2>&1; then
+        :
+    else
+        rp_rc=$?
+        [ "$rp_rc" -eq 124 ] && receive_timed_out gh
+        receive_stop "gh is not logged in on $RECEIVE_HOST." "gh auth login"
+    fi
+    receive_git_conf "credential.https://$RECEIVE_HOST.helper" "!gh auth git-credential"
+    if rp_heads=$(receive_git "$RECEIVE_MAIN" ls-remote --symref origin HEAD \
+        2>"$RECEIVE_TMP/err"); then
+        :
+    else
+        rp_rc=$?
+        [ "$rp_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git ls-remote origin failed: $(receive_err)" \
+            "fix the cause (access to origin), then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    rp_base_ref=
+    rp_tip=
+    printf '%s\n' "$rp_heads" >"$RECEIVE_TMP/heads"
+    while IFS="$(printf '\t')" read -r rp_f1 rp_f2; do
+        [ "$rp_f2" = HEAD ] || continue
+        case $rp_f1 in
+            'ref: refs/heads/'*) rp_base_ref=${rp_f1#'ref: refs/heads/'} ;;
+            *) rp_tip=$rp_f1 ;;
+        esac
+    done <"$RECEIVE_TMP/heads"
+    { receive_safe_ref "$rp_base_ref" && receive_valid_sha "$rp_tip"; } ||
+        receive_stop "cannot tell the default branch of origin." \
+            "check the remote origin, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    RECEIVE_BASE_NAME=$rp_base_ref
+    rp_branch=$(receive_git_out "$RECEIVE_MAIN" "git symbolic-ref HEAD" \
+        symbolic-ref -q --short HEAD) || exit
+    [ "$rp_branch" = "$RECEIVE_BASE_NAME" ] ||
+        receive_stop "receive runs on $RECEIVE_BASE_NAME, the default branch of origin; this checkout is on $rp_branch." \
+            "git switch $(quote "$RECEIVE_BASE_NAME"), then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    receive_disable_filters "$RECEIVE_MAIN" || exit
+    rp_status=$(receive_git_out "$RECEIVE_MAIN" "git status" \
+        status --porcelain=v1 --untracked-files=all) || exit
+    [ -z "$(printf '%s' "$rp_status" | tr -d '[:space:]')" ] ||
+        receive_stop "$RECEIVE_BASE_NAME has changes that are not committed." \
+            "commit or stash them, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    if receive_sessions_running; then
+        receive_stop "a blt-loop session runs for $RECEIVE_SESSION_KEY: the base must not move under it." \
+            "wait for it, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    if rp_fpid=$(receive_fork_tool_pid); then
+        receive_stop "a fork tool runs in this repository (process $rp_fpid); the base must not move under it." \
+            "wait for it, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    if mkdir "$RECEIVE_COMMON/blt-loop-receive.lock" 2>/dev/null; then
+        RECEIVE_LOCK=$RECEIVE_COMMON/blt-loop-receive.lock
+    elif [ -d "$RECEIVE_COMMON/blt-loop-receive.lock" ]; then
+        receive_stop "another blt-loop receive runs in this repository." \
+            "wait for it, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    else
+        receive_stop "cannot make the lock $RECEIVE_COMMON/blt-loop-receive.lock" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    if receive_git "$RECEIVE_MAIN" fetch --no-tags --no-recurse-submodules origin \
+        "refs/heads/$RECEIVE_BASE_NAME" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        rp_rc=$?
+        [ "$rp_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git fetch origin failed: $(receive_err)" \
+            "fix the cause (access to origin), then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    rp_fetched=$(receive_git_out "$RECEIVE_MAIN" "git rev-parse FETCH_HEAD" \
+        rev-parse FETCH_HEAD) || exit
+    [ "$rp_fetched" = "$rp_tip" ] ||
+        receive_stop "$RECEIVE_BASE_NAME on origin moved while receive looked at it." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    RECEIVE_BASE=$rp_fetched
+    RECEIVE_MAIN_TIP=$(receive_git_out "$RECEIVE_MAIN" "git rev-parse HEAD" rev-parse HEAD) || exit
+    receive_git_ok "$RECEIVE_MAIN" merge-base --is-ancestor "$RECEIVE_MAIN_TIP" "$RECEIVE_BASE" ||
+        receive_stop "$RECEIVE_BASE_NAME has commits that are not on origin, or it diverged from it." \
+            "bring the checkout in line with origin, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_check_pr() {
+    cp_file=$1
+    jq -e 'type == "object"' "$cp_file" >/dev/null 2>&1 ||
+        receive_stop "GitHub returned unexpected pull request data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    jq -e --argjson n "$RECEIVE_NUMBER" \
+        '.number == $n and .state == "open" and .merged == false' "$cp_file" >/dev/null ||
+        receive_stop "pull request $RECEIVE_NUMBER is not an open pull request." \
+            "run $RECEIVE_CMD receive N with an open pull request number"
+    jq -e --arg repo "$RECEIVE_REPO" '.base.repo.full_name == $repo' "$cp_file" >/dev/null ||
+        receive_stop "pull request $RECEIVE_NUMBER does not target $RECEIVE_REPO." \
+            "run $RECEIVE_CMD receive N with a pull request to this repository"
+    jq -e '.base.repo.id | type == "number" and . == floor
+        and . > 0 and . <= 9007199254740991' "$cp_file" >/dev/null ||
+        receive_stop "GitHub returned unexpected pull request data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    if ! jq -e --arg b "$RECEIVE_BASE_NAME" '.base.ref == $b' "$cp_file" >/dev/null; then
+        cp_ref=$(jq -r 'if (.base.ref | type) == "string" then .base.ref else (.base.ref | tostring) end' "$cp_file")
+        receive_stop "pull request $RECEIVE_NUMBER targets $cp_ref, not $RECEIVE_BASE_NAME." \
+            "run $RECEIVE_CMD receive N with a pull request to $RECEIVE_BASE_NAME"
+    fi
+    jq -e '.base.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")' "$cp_file" >/dev/null ||
+        receive_stop "GitHub returned unexpected pull request data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    jq -e '.head.repo.fork == true' "$cp_file" >/dev/null ||
+        receive_stop "pull request $RECEIVE_NUMBER is not from a fork." \
+            "run $RECEIVE_CMD receive N with a pull request from a fork"
+    jq -e --arg repo "$RECEIVE_REPO" '.head.repo.full_name | type == "string"
+        and test("\\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\\z")
+        and (test("(^|/)\\.\\.?(/|$)") | not)
+        and . != $repo' "$cp_file" >/dev/null ||
+        receive_stop "GitHub returned unexpected pull request data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    jq -e '.base.repo.id as $b | .head.repo.id | type == "number" and . == floor
+        and . > 0 and . <= 9007199254740991 and . != $b' \
+        "$cp_file" >/dev/null ||
+        receive_stop "GitHub returned unexpected pull request data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    jq -e '.head.ref | type == "string" and (test("[[:cntrl:]]") | not)' \
+        "$cp_file" >/dev/null ||
+        receive_stop "GitHub returned unexpected pull request data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    cp_ref=$(jq -r '.head.ref' "$cp_file")
+    receive_safe_ref "$cp_ref" ||
+        receive_stop "the head branch of pull request $RECEIVE_NUMBER has a name that receive cannot use." \
+            "a person reviews the pull request by hand"
+    jq -e '.head.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")' "$cp_file" >/dev/null ||
+        receive_stop "GitHub returned unexpected pull request data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    jq -e '.maintainer_can_modify | type == "boolean"' "$cp_file" >/dev/null &&
+        jq -e '.title | type == "string"' "$cp_file" >/dev/null &&
+        jq -e '.created_at | type == "string"' "$cp_file" >/dev/null &&
+        jq -e '.body == null or (.body | type == "string")' "$cp_file" >/dev/null &&
+        jq -e '.merge_commit_sha == null or
+            (.merge_commit_sha | type == "string" and test("\\A[0-9a-f]{40}\\z"))' \
+            "$cp_file" >/dev/null ||
+        receive_stop "GitHub returned unexpected pull request data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    RECEIVE_NOW_BASE_ID=$(jq -r '.base.repo.id' "$cp_file") || exit
+    RECEIVE_NOW_BASE_SHA=$(jq -r '.base.sha' "$cp_file") || exit
+    RECEIVE_NOW_FORK=$(jq -r '.head.repo.full_name' "$cp_file") || exit
+    RECEIVE_NOW_FORK_ID=$(jq -r '.head.repo.id' "$cp_file") || exit
+    RECEIVE_NOW_REF=$(jq -r '.head.ref' "$cp_file") || exit
+    RECEIVE_NOW_SHA=$(jq -r '.head.sha' "$cp_file") || exit
+    RECEIVE_NOW_CAN_EDIT=$(jq -r '.maintainer_can_modify' "$cp_file") || exit
+    jq -j '.title' "$cp_file" >"$RECEIVE_TMP/now.title" || exit
+    jq -j '.body // ""' "$cp_file" >"$RECEIVE_TMP/now.body" || exit
+    cp "$cp_file" "$RECEIVE_TMP/now.json" || exit 2
+}
+
+receive_read_pr() {
+    receive_gh_api "repos/$RECEIVE_REPO/pulls/$RECEIVE_NUMBER" \
+        >"$RECEIVE_TMP/pr.json" || exit
+    receive_check_pr "$RECEIVE_TMP/pr.json" || exit
+    RECEIVE_BASE_ID=$RECEIVE_NOW_BASE_ID
+    RECEIVE_PR_BASE_SHA=$RECEIVE_NOW_BASE_SHA
+    RECEIVE_FORK_NAME=$RECEIVE_NOW_FORK
+    RECEIVE_FORK_ID=$RECEIVE_NOW_FORK_ID
+    RECEIVE_REF=$RECEIVE_NOW_REF
+    RECEIVE_HEAD=$RECEIVE_NOW_SHA
+    RECEIVE_CAN_EDIT=$RECEIVE_NOW_CAN_EDIT
+    cp "$RECEIVE_TMP/now.title" "$RECEIVE_TMP/pr.title" || exit 2
+    cp "$RECEIVE_TMP/now.body" "$RECEIVE_TMP/pr.body" || exit 2
+}
+
+receive_check_live() {
+    receive_check_origin || exit
+    cl_remote=$(receive_remote_base) || exit
+    [ "$cl_remote" = "$RECEIVE_BASE" ] ||
+        receive_stop "$RECEIVE_BASE_NAME on origin moved during the run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    receive_check_pr "$1" || exit
+    { [ "$RECEIVE_NOW_BASE_ID" = "$RECEIVE_BASE_ID" ] &&
+        [ "$RECEIVE_NOW_BASE_SHA" = "$RECEIVE_BASE" ]; } ||
+        receive_stop "the base of pull request $RECEIVE_NUMBER moved during the run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    { [ "$RECEIVE_NOW_FORK_ID" = "$RECEIVE_FORK_ID" ] &&
+        [ "$RECEIVE_NOW_FORK" = "$RECEIVE_FORK_NAME" ] &&
+        [ "$RECEIVE_NOW_REF" = "$RECEIVE_REF" ]; } ||
+        receive_stop "the head of pull request $RECEIVE_NUMBER changed during the run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    if [ -z "$RECEIVE_CONTRACT_KEY" ]; then
+        { cmp -s "$RECEIVE_TMP/now.title" "$RECEIVE_TMP/contract.title" &&
+            cmp -s "$RECEIVE_TMP/now.body" "$RECEIVE_TMP/contract.body"; } ||
+            receive_stop "the title or text of pull request $RECEIVE_NUMBER changed during the run." \
+                "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+}
+
+receive_recheck() {
+    receive_gh_api "repos/$RECEIVE_REPO/pulls/$RECEIVE_NUMBER" \
+        >"$RECEIVE_TMP/pr.json" || exit
+    receive_check_live "$RECEIVE_TMP/pr.json" || exit
+    [ "$RECEIVE_NOW_SHA" = "$1" ] ||
+        receive_stop "the head of pull request $RECEIVE_NUMBER moved during the run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_workspace() {
+    rw_root=$(receive_state_home) || exit
+    rw_root=$rw_root/blt-loop/receive
+    if [ ! -d "$rw_root" ]; then
+        mkdir -p "$rw_root" 2>/dev/null && chmod 700 "$rw_root" 2>/dev/null
+    fi
+    [ -d "$rw_root" ] ||
+        receive_stop "cannot make the state directory $rw_root." \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    rw_real=$(absolute "$rw_root")
+    if [ "$rw_real" = "$RECEIVE_MAIN" ]; then
+        rw_inside=yes
+    else
+        case $rw_real/ in "$RECEIVE_MAIN"/*) rw_inside=yes ;; *) rw_inside= ;; esac
+    fi
+    [ -z "$rw_inside" ] ||
+        receive_stop "the state directory $rw_real is inside the checkout $RECEIVE_MAIN." \
+            "set XDG_STATE_HOME outside the checkout, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    RECEIVE_WORK=$(mktemp -d "$rw_root/blt-loop-pr-$RECEIVE_NUMBER-XXXXXX") ||
+        receive_stop "cannot make a workspace in $rw_root." \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    RECEIVE_WT=$RECEIVE_WORK/pr
+}
+
+receive_checkout_exact_head() {
+    receive_workspace || exit
+    if receive_git "$RECEIVE_MAIN" worktree add --detach --no-checkout \
+        "$RECEIVE_WT" "$RECEIVE_BASE" 2>"$RECEIVE_TMP/err"; then
+        RECEIVE_WT_MADE=yes
+    else
+        cw_rc=$?
+        [ "$cw_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "cannot make a worktree in $RECEIVE_WORK: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    receive_disable_filters "$RECEIVE_WT" || exit
+    if receive_gh_in "$RECEIVE_WT" pr checkout "$RECEIVE_NUMBER" \
+        --repo "$RECEIVE_HOST/$RECEIVE_REPO" --detach 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        cw_rc=$?
+        [ "$cw_rc" -eq 124 ] && receive_timed_out gh
+        receive_stop "gh pr checkout failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    cw_head=$(receive_git_out "$RECEIVE_WT" "git rev-parse HEAD" rev-parse HEAD) || exit
+    [ "$cw_head" = "$RECEIVE_HEAD" ] ||
+        receive_stop "the checkout shows $cw_head, not the pull request head $RECEIVE_HEAD." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    if receive_git "$RECEIVE_WT" symbolic-ref -q HEAD >/dev/null 2>&1; then
+        receive_stop "the pull request checkout is not detached." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    printf 'Worktree: %s\n' "$RECEIVE_WT"
+}
+
+receive_changed_paths() {
+    if receive_git "$RECEIVE_WT" diff --name-only --no-ext-diff --no-textconv \
+        --no-renames -z "$1" "$2" -- >"$RECEIVE_TMP/paths.z" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        ch_rc=$?
+        [ "$ch_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git diff failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    jq -c -Rs 'split("\u0000") | .[0:-1]' "$RECEIVE_TMP/paths.z" \
+        >"$RECEIVE_TMP/paths.json" 2>/dev/null ||
+        receive_stop "git diff returned paths that receive cannot read." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_blt_tree() {
+    if receive_git "$RECEIVE_WT" ls-tree -rz --full-tree -r "$1" -- .blt \
+        >"$RECEIVE_TMP/tree.z" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        bt_rc=$?
+        [ "$bt_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git ls-tree failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    jq -c -Rs 'split("\u0000") | .[0:-1]
+        | map(. as $r | ($r | index("\t")) as $i
+            | if $i == null then {bad: true}
+              else ($r[0:$i] | split(" ")) as $m
+              | if ($m | length) != 3 then {bad: true}
+                else {mode: $m[0], kind: $m[1], blob: $m[2], path: $r[$i + 1:]}
+                end end)
+        | .[]' "$RECEIVE_TMP/tree.z" >"$RECEIVE_TMP/tree.jsonl" 2>/dev/null ||
+        receive_stop "git ls-tree returned data that receive cannot read." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    jq -s -e 'all(.bad != true)' "$RECEIVE_TMP/tree.jsonl" >/dev/null ||
+        receive_stop "git ls-tree returned data that receive cannot read." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_inspect_blt_tree() {
+    receive_blt_tree "$1" || exit
+    ib_short=$(printf '%.7s' "$1")
+    : >"$RECEIVE_TMP/seen"
+    while IFS= read -r ib_rec; do
+        ib_mode=$(printf '%s' "$ib_rec" | jq -r '.mode') || exit
+        ib_kind=$(printf '%s' "$ib_rec" | jq -r '.kind') || exit
+        ib_path=$(printf '%s' "$ib_rec" | jq -jr '.path + "/"') || exit
+        ib_path=${ib_path%/}
+        ib_show=$(receive_safe_line "$ib_path")
+        if [ "$ib_kind" = commit ] || [ "$ib_mode" = 160000 ]; then
+            receive_stop "$ib_short has a gitlink under .blt: $ib_show" \
+                "a person reviews the pull request by hand"
+        fi
+        if [ "$ib_mode" = 120000 ] || [ "$ib_kind" != blob ]; then
+            receive_stop "$ib_short has a link or a tree under .blt: $ib_show" \
+                "a person reviews the pull request by hand"
+        fi
+        case $ib_path in
+            .blt | .blt/*) ;;
+            *) receive_stop "git ls-tree returned an unexpected path $ib_show." \
+                "run $RECEIVE_CMD receive $RECEIVE_NUMBER again" ;;
+        esac
+        case $ib_path in
+            .blt/*/*) ;;
+            .blt/.lock | .blt/.move)
+                receive_stop "$ib_short tracks blt lock or move state: $ib_show" \
+                    "a person reviews the pull request by hand"
+                ;;
+            .blt/.*.tmp-*)
+                receive_stop "$ib_short tracks a temporary registry file: $ib_show" \
+                    "a person reviews the pull request by hand"
+                ;;
+        esac
+        ib_fold=$(printf '%s' "$ib_rec" | jq -j '.path | ascii_downcase | @json') || exit
+        if grep -qxF -- "$ib_fold" "$RECEIVE_TMP/seen"; then
+            receive_stop "$ib_short has paths under .blt that differ only in case." \
+                "a person reviews the pull request by hand"
+        fi
+        printf '%s\n' "$ib_fold" >>"$RECEIVE_TMP/seen"
+    done <"$RECEIVE_TMP/tree.jsonl"
+    if receive_git "$RECEIVE_WT" ls-tree -z --name-only "$1" \
+        >"$RECEIVE_TMP/root.z" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        ib_rc=$?
+        [ "$ib_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git ls-tree failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    if ! ib_all=$(jq -Rs 'split("\u0000") | .[0:-1]
+        | all(. == ".blt" or (ascii_downcase != ".blt"))' "$RECEIVE_TMP/root.z" 2>/dev/null); then
+        receive_stop "git ls-tree returned data that receive cannot read." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    if [ "$ib_all" != true ]; then
+        ib_alias=$(jq -r -Rs 'split("\u0000") | .[0:-1]
+            | map(select(. != ".blt" and (ascii_downcase == ".blt"))) | .[0] // ""' \
+            "$RECEIVE_TMP/root.z")
+        receive_stop "$ib_short has a case alias of .blt: $ib_alias" \
+            "a person reviews the pull request by hand"
+    fi
+}
+
+receive_check_worktree_bytes() {
+    receive_blt_tree "$1" || exit
+    while IFS= read -r cb_rec; do
+        cb_kind=$(printf '%s' "$cb_rec" | jq -r '.kind') || exit
+        [ "$cb_kind" = blob ] || continue
+        cb_blob=$(printf '%s' "$cb_rec" | jq -r '.blob') || exit
+        cb_path=$(printf '%s' "$cb_rec" | jq -jr '.path + "/"') || exit
+        cb_path=${cb_path%/}
+        cb_show=$(receive_safe_line "$cb_path")
+        cb_parent=${cb_path%/*}
+        cb_target=$RECEIVE_WT
+        cb_old=$IFS
+        IFS=/
+        set -f
+        set -- $cb_parent
+        set +f
+        IFS=$cb_old
+        for cb_part; do
+            cb_target=$cb_target/$cb_part
+            if [ ! -e "$cb_target" ] && [ ! -L "$cb_target" ]; then
+                receive_stop "the checkout lacks $cb_show." \
+                    "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+            fi
+            if [ -L "$cb_target" ] || [ ! -d "$cb_target" ]; then
+                receive_stop "$cb_show in the checkout is not a plain directory." \
+                    "a person reviews the pull request by hand"
+            fi
+        done
+        cb_target=$RECEIVE_WT/$cb_path
+        if [ ! -e "$cb_target" ] && [ ! -L "$cb_target" ]; then
+            receive_stop "the checkout lacks $cb_show." \
+                "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+        fi
+        if [ ! -f "$cb_target" ] || [ -L "$cb_target" ]; then
+            receive_stop "$cb_show in the checkout is not a plain file." \
+                "a person reviews the pull request by hand"
+        fi
+        if ! cb_actual=$(receive_git_in "$RECEIVE_WT" hash-object --no-filters -- "$cb_path" \
+            2>/dev/null); then
+            receive_stop "cannot hash $cb_show in the checkout." \
+                "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+        fi
+        [ "$cb_actual" = "$cb_blob" ] ||
+            receive_stop "$cb_show in the checkout does not match its git blob." \
+                "a person reviews the pull request by hand"
+    done <"$RECEIVE_TMP/tree.jsonl"
+}
+
+receive_issue_at() {
+    RECEIVE_ISSUE_PATH=
+    receive_blt_tree "$1" || exit
+    jq -c --arg key "$2" \
+        'select(.path == ".blt/open/" + $key + ".md" or .path == ".blt/closed/" + $key + ".md")' \
+        "$RECEIVE_TMP/tree.jsonl" >"$RECEIVE_TMP/ia.jsonl" || exit
+    ia_count=$(wc -l <"$RECEIVE_TMP/ia.jsonl" | tr -d ' ')
+    case $ia_count in
+        0) return 0 ;;
+        1) ;;
+        *) receive_stop "$(printf '%.7s' "$1") has more than one issue file for $2." \
+            "a person reviews the pull request by hand" ;;
+    esac
+    ia_rec=$(cat "$RECEIVE_TMP/ia.jsonl")
+    ia_kind=$(printf '%s' "$ia_rec" | jq -r '.kind') || exit
+    ia_path=$(printf '%s' "$ia_rec" | jq -r '.path') || exit
+    [ "$ia_kind" = blob ] ||
+        receive_stop "$ia_path is not a regular file in $(printf '%.7s' "$1")." \
+            "a person reviews the pull request by hand"
+    RECEIVE_ISSUE_PATH=$ia_path
+}
+
+receive_issue_number() {
+    head -n 8 "$1" | sed -n 's/^number: \([0-9][0-9]*\)$/\1/p' | head -n 1 |
+        sed 's/^0*\([0-9]\)/\1/'
+}
+
+receive_check_issue_number() {
+    LC_ALL=C awk -v n="$1" \
+        'BEGIN { exit !(length(n) < 16 || (length(n) == 16 && ("x" n) <= "x9007199254740990")) }' ||
+        receive_stop "the issue number $1 is too large for receive." \
+            "a person looks at the registry by hand"
+}
+
+receive_blob_to() {
+    receive_git_out "$RECEIVE_WT" "git show" show "$1:$2" >"$3" || exit
+}
+
+receive_base_numbers() {
+    : >"$RECEIVE_TMP/basekeys"
+    RECEIVE_BASE_MAX=0
+    receive_blt_tree "$RECEIVE_BASE" || exit
+    jq -c 'select(.path | test("^\\.blt/(open|closed)/[0-9a-f]+\\.md$"))' \
+        "$RECEIVE_TMP/tree.jsonl" >"$RECEIVE_TMP/basefiles.jsonl" || exit
+    while IFS= read -r bn_rec; do
+        bn_path=$(printf '%s' "$bn_rec" | jq -r '.path') || exit
+        bn_key=${bn_path##*/}
+        bn_key=${bn_key%.md}
+        receive_valid_key "$bn_key" || continue
+        receive_blob_to "$RECEIVE_BASE" "$bn_path" "$RECEIVE_TMP/blob.txt" || exit
+        bn_num=$(receive_issue_number "$RECEIVE_TMP/blob.txt")
+        [ -n "$bn_num" ] ||
+            receive_stop "$bn_path in the base has no number header." \
+                "a person looks at the registry by hand"
+        receive_check_issue_number "$bn_num"
+        if awk -F '\t' -v k="$bn_key" '$1 == k { found = 1 } END { exit !found }' \
+            "$RECEIVE_TMP/basekeys"; then
+            receive_stop "the base registry has $bn_key twice." \
+                "a person looks at the registry by hand"
+        fi
+        if awk -F '\t' -v n="$bn_num" '("x" $2) == ("x" n) { found = 1 } END { exit !found }' \
+            "$RECEIVE_TMP/basekeys"; then
+            receive_stop "the base registry has the number $bn_num twice." \
+                "a person looks at the registry by hand"
+        fi
+        printf '%s\t%s\n' "$bn_key" "$bn_num" >>"$RECEIVE_TMP/basekeys"
+        [ "$bn_num" -gt "$RECEIVE_BASE_MAX" ] && RECEIVE_BASE_MAX=$bn_num
+    done <"$RECEIVE_TMP/basefiles.jsonl"
+    return 0
+}
+
+receive_contract_invalid() {
+    receive_stop "the pull request changes .blt in a way receive cannot review: $1" \
+        "a person reviews the pull request by hand"
+}
+
+receive_contract_store() {
+    RECEIVE_CONTRACT_KEY=$cs_key
+    RECEIVE_CONTRACT_SOURCE=$cs_source
+    RECEIVE_CONTRACT_ISSUE_PATH=$cs_ipath
+    RECEIVE_CONTRACT_ISSUE_ID=$cs_iid
+    { cat "$RECEIVE_TMP/contract.title"; printf '\n\n'; cat "$RECEIVE_TMP/contract.body"; } \
+        >"$RECEIVE_TMP/contract.txt"
+}
+
+receive_read_contract() {
+    receive_changed_paths "$1" "$2" || exit
+    if jq -e 'map(ascii_downcase) |
+        any(. == ".github/workflows" or startswith(".github/workflows/"))' \
+        "$RECEIVE_TMP/paths.json" >/dev/null; then
+        RECEIVE_WORKFLOW_CHANGED=yes
+    fi
+    jq -c 'def okkey:
+            (test("^[0-9][0-9a-f]{5}$") or test("^[0-9][0-9a-f]{9}$")) and test("[a-f]");
+        reduce .[] as $p ({protected: false, other: false, blt: false, keys: [], docs: []};
+            ($p | split("/")) as $parts
+            | ($parts[0] | ascii_downcase) as $p0
+            | if $p0 != ".blt" then .
+              else .blt = true
+              | if $parts[0] != ".blt" then .other = true
+                elif $p == ".blt/memory.md" or $p == ".blt/config.json" then .protected = true
+                elif ($parts | length) == 3
+                     and ($parts[1] == "open" or $parts[1] == "closed")
+                     and ($parts[2] | endswith(".md"))
+                     and (($parts[2] | .[0:-3]) | okkey)
+                     then .keys += [$parts[2][0:-3]]
+                elif ($parts | length) >= 3 and $parts[1] == "docs"
+                     and ($parts[2] | okkey)
+                     then .docs += [$parts[2]]
+                else .other = true
+                end end | .keys |= unique)' "$RECEIVE_TMP/paths.json" >"$RECEIVE_TMP/class.json" || exit
+    if [ "$(jq -r '.protected' "$RECEIVE_TMP/class.json")" = true ]; then
+        receive_contract_invalid ".blt/memory.md or .blt/config.json"
+    fi
+    if [ "$(jq -r '.other' "$RECEIVE_TMP/class.json")" = true ]; then
+        receive_contract_invalid "files outside the issue file and its document tree"
+    fi
+    if jq -e '(.docs - .keys) | length > 0' "$RECEIVE_TMP/class.json" >/dev/null; then
+        receive_contract_invalid "documents of another issue"
+    fi
+    jq -r '.keys[]' "$RECEIVE_TMP/class.json" >"$RECEIVE_TMP/keys" || exit
+    rc_keys=$(wc -l <"$RECEIVE_TMP/keys" | tr -d ' ')
+    if [ "$rc_keys" -gt 1 ]; then
+        receive_contract_invalid "more than one issue key"
+    fi
+    cs_key=
+    cs_source="Pull request title and text"
+    cs_ipath=
+    cs_iid=
+    if [ "$rc_keys" -eq 0 ]; then
+        if [ "$(jq -r '.blt' "$RECEIVE_TMP/class.json")" = true ]; then
+            receive_contract_invalid "only documents or no issue file"
+        fi
+        cp "$RECEIVE_TMP/pr.title" "$RECEIVE_TMP/contract.title" || exit 2
+        cp "$RECEIVE_TMP/pr.body" "$RECEIVE_TMP/contract.body" || exit 2
+        receive_contract_store
+        return 0
+    fi
+    cs_key=$(sed -n '1p' "$RECEIVE_TMP/keys")
+    receive_inspect_blt_tree "$2" || exit
+    receive_issue_at "$2" "$cs_key" || exit
+    if [ -z "$RECEIVE_ISSUE_PATH" ]; then
+        receive_contract_invalid "the issue file does not survive at the head"
+    fi
+    cs_ipath=$RECEIVE_ISSUE_PATH
+    receive_check_worktree_bytes "$2" || exit
+    if (cd "$RECEIVE_WT" && BLT_DIR="$RECEIVE_WT/.blt" \
+        receive_timed 120 blt show "$cs_key" --json) \
+        >"$RECEIVE_TMP/show.json" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        rc_rc=$?
+        [ "$rc_rc" -eq 124 ] && receive_timed_out blt
+        receive_stop "blt show $cs_key failed in the checkout: $(receive_err)" \
+            "a person reviews the pull request by hand"
+    fi
+    jq -e --arg k "$cs_key" '.key == $k and (.title | type == "string")
+        and (.body | type == "string") and (.id | type == "string")' \
+        "$RECEIVE_TMP/show.json" >/dev/null 2>&1 ||
+        receive_stop "blt show $cs_key returned unexpected data." \
+            "a person reviews the pull request by hand"
+    cs_source=$cs_ipath
+    cs_iid=$(jq -r '.id' "$RECEIVE_TMP/show.json") || exit
+    jq -j '.title' "$RECEIVE_TMP/show.json" >"$RECEIVE_TMP/contract.title" || exit
+    jq -j '.body' "$RECEIVE_TMP/show.json" >"$RECEIVE_TMP/contract.body" || exit
+    receive_contract_store
+}
+
+receive_same_contract() {
+    { [ "$RECEIVE_CONTRACT_ONE_KEY" = "$RECEIVE_CONTRACT_KEY" ] &&
+        cmp -s "$RECEIVE_TMP/contract1.title" "$RECEIVE_TMP/contract.title" &&
+        cmp -s "$RECEIVE_TMP/contract1.body" "$RECEIVE_TMP/contract.body"; } ||
+        receive_stop "the repair changed the contract." \
+            "a person reviews the pull request by hand"
+}
+
+receive_check_registry() {
+    receive_inspect_blt_tree "$1" || exit
+    receive_check_worktree_bytes "$1" || exit
+    if (cd "$RECEIVE_WT" && BLT_DIR="$RECEIVE_WT/.blt" receive_timed 120 blt check) \
+        >"$RECEIVE_TMP/bltout" 2>"$RECEIVE_TMP/err"; then
+        return 0
+    fi
+    cr_rc=$?
+    [ "$cr_rc" -eq 124 ] && receive_timed_out blt
+    cr_msg=$(receive_err)
+    [ -n "$cr_msg" ] || cr_msg=$(receive_safe_line "$(cat "$RECEIVE_TMP/bltout")")
+    receive_stop "blt check fails on the final candidate: $cr_msg" \
+        "a person reviews the pull request by hand"
+}
+
+receive_fork_remote_ok() {
+    if fr_out=$(receive_git "${RECEIVE_WT:-$RECEIVE_MAIN}" ls-remote \
+        "https://$RECEIVE_HOST/$RECEIVE_FORK_NAME.git" \
+        "refs/heads/$RECEIVE_REF" 2>"$RECEIVE_TMP/err"); then
+        :
+    else
+        fr_rc=$?
+        [ "$fr_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git ls-remote of the fork failed: $(receive_err)" \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    fr_actual=
+    printf '%s\n' "$fr_out" >"$RECEIVE_TMP/forkremote"
+    while IFS="$(printf '\t')" read -r fr_s fr_r; do
+        if [ "$fr_r" = "refs/heads/$RECEIVE_REF" ]; then
+            fr_actual=$fr_s
+        fi
+    done <"$RECEIVE_TMP/forkremote"
+    [ "$fr_actual" = "$1" ] ||
+        receive_stop "the fork branch moved to $fr_actual outside this run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_author_comment() {
+    if [ -n "$RECEIVE_CONTRACT_KEY" ]; then
+        ac_comment="Please run \`blt-loop contribute $RECEIVE_CONTRACT_ISSUE_ID\` in your fork and send the change again. Issue key: \`$RECEIVE_CONTRACT_KEY\`."
+    else
+        ac_comment="Please rebase this branch onto the base branch and push it again."
+    fi
+    printf 'Comment: %s\n' "$ac_comment"
+    printf '%s\n' 'Post this comment? Type yes.'
+    IFS= read -r ac_line || ac_line=
+    ac_line=$(printf '%s' "$ac_line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ "$ac_line" = yes ] ||
+        receive_stop "the comment was not posted (the answer was not yes)." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER in a terminal and answer yes to post the comment" \
+            "changes needed"
+    receive_recheck "$RECEIVE_HEAD" || exit
+    receive_fork_remote_ok "$RECEIVE_HEAD" || exit
+    if receive_gh pr comment "$RECEIVE_NUMBER" --repo "$RECEIVE_HOST/$RECEIVE_REPO" \
+        --body "$ac_comment" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        ac_rc=$?
+        [ "$ac_rc" -eq 124 ] && receive_timed_out gh
+        receive_stop "gh pr comment failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    printf 'Posted the comment on pull request %s.\n' "$RECEIVE_NUMBER"
+    receive_stop "the pull request needs a change from its author." \
+        "the author sends the change again, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again" \
+        "changes needed"
+}
+
+receive_no_edit() {
+    printf 'Cannot prepare the candidate: %s.\n' "$1"
+    receive_author_comment
+    exit 2
+}
+
+receive_prepare_candidate() {
+    pc_head=$(receive_git_out "$RECEIVE_WT" "git rev-parse HEAD" rev-parse HEAD) || exit
+    RECEIVE_MERGE_BASE=$(receive_git_out "$RECEIVE_WT" "git merge-base" \
+        merge-base "$RECEIVE_BASE" "$pc_head") || exit
+    if receive_git_ok "$RECEIVE_WT" merge-base --is-ancestor "$RECEIVE_BASE" "$pc_head"; then
+        pc_rebase=no
+    else
+        pc_rebase=yes
+    fi
+    pc_renumber=no
+    pc_target=
+    if [ -n "$RECEIVE_CONTRACT_KEY" ]; then
+        receive_base_numbers || exit
+        if pc_target=$(awk -F '\t' -v k="$RECEIVE_CONTRACT_KEY" \
+            '$1 == k { print $2; found = 1 } END { if (!found) exit 1 }' \
+            "$RECEIVE_TMP/basekeys"); then
+            :
+        else
+            pc_target=$((RECEIVE_BASE_MAX + 1))
+        fi
+        receive_blob_to "$pc_head" "$RECEIVE_CONTRACT_ISSUE_PATH" \
+            "$RECEIVE_TMP/blob.txt" || exit
+        pc_current=$(receive_issue_number "$RECEIVE_TMP/blob.txt")
+        [ -n "$pc_current" ] ||
+            receive_contract_invalid "the issue file has no number header"
+        receive_check_issue_number "$pc_current"
+        [ "$pc_current" != "$pc_target" ] && pc_renumber=yes
+    fi
+    if [ "$pc_rebase" = no ] && [ "$pc_renumber" = no ]; then
+        RECEIVE_CANDIDATE=$pc_head
+        return 0
+    fi
+    [ "$RECEIVE_CAN_EDIT" = true ] ||
+        receive_no_edit "the fork does not let maintainers edit the branch"
+    if [ "$pc_rebase" = yes ] && [ -n "$RECEIVE_CONTRACT_KEY" ] &&
+        awk -F '\t' -v k="$RECEIVE_CONTRACT_KEY" '$1 == k { found = 1 } END { exit !found }' \
+            "$RECEIVE_TMP/basekeys"; then
+        receive_issue_at "$RECEIVE_MERGE_BASE" "$RECEIVE_CONTRACT_KEY" || exit
+        [ -n "$RECEIVE_ISSUE_PATH" ] ||
+            receive_no_edit "the issue key first appeared on both sides"
+    fi
+    if [ "$pc_rebase" = yes ]; then
+        if receive_git "$RECEIVE_WT" config --name-only --get-regexp \
+            '^merge\..+\.driver$' >/dev/null 2>"$RECEIVE_TMP/err"; then
+            receive_stop "the git config has a custom merge driver; receive cannot rebase safely." \
+                "a person rebases the pull request by hand"
+        else
+            pc_rc=$?
+            if [ "$pc_rc" -eq 124 ]; then
+                receive_timed_out git
+            elif [ "$pc_rc" -ne 1 ]; then
+                receive_stop "git config failed: $(receive_err)" \
+                    "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+            fi
+        fi
+        pc_merges=$(receive_git_out "$RECEIVE_WT" "git rev-list" \
+            rev-list --merges --count "$RECEIVE_MERGE_BASE..$pc_head") || exit
+        [ "$pc_merges" = 0 ] ||
+            receive_no_edit "the branch has merge commits a plain rebase could lose"
+        if receive_git "$RECEIVE_WT" rebase --merge --no-fork-point --no-autosquash \
+            --no-autostash --no-update-refs --reapply-cherry-picks --empty=keep \
+            --onto "$RECEIVE_BASE" "$RECEIVE_MERGE_BASE" \
+            >"$RECEIVE_TMP/rebase.out" 2>"$RECEIVE_TMP/err"; then
+            :
+        else
+            pc_rc=$?
+            [ "$pc_rc" -eq 124 ] && receive_timed_out git
+            receive_git "$RECEIVE_WT" rebase --abort >/dev/null 2>&1
+            receive_no_edit "the rebase onto $RECEIVE_BASE_NAME stopped at a conflict"
+        fi
+        pc_head=$(receive_git_out "$RECEIVE_WT" "git rev-parse HEAD" rev-parse HEAD) || exit
+        receive_git_ok "$RECEIVE_WT" merge-base --is-ancestor "$RECEIVE_BASE" "$pc_head" ||
+            receive_stop "the rebase did not put the candidate on $RECEIVE_BASE_NAME." \
+                "a person reviews the pull request by hand"
+        receive_inspect_blt_tree "$pc_head" || exit
+    fi
+    if [ "$pc_renumber" = yes ]; then
+        receive_inspect_blt_tree "$pc_head" || exit
+        receive_check_worktree_bytes "$pc_head" || exit
+        receive_issue_at "$pc_head" "$RECEIVE_CONTRACT_KEY" || exit
+        [ -n "$RECEIVE_ISSUE_PATH" ] ||
+            receive_contract_invalid "the issue file does not survive the rebase"
+        if (cd "$RECEIVE_WT" && BLT_DIR="$RECEIVE_WT/.blt" \
+            receive_timed 120 blt update "$RECEIVE_CONTRACT_KEY" --number "$pc_target") \
+            >/dev/null 2>"$RECEIVE_TMP/err"; then
+            :
+        else
+            pc_rc=$?
+            [ "$pc_rc" -eq 124 ] && receive_timed_out blt
+            receive_stop "blt update $RECEIVE_CONTRACT_KEY --number $pc_target failed: $(receive_err)" \
+                "a person reviews the pull request by hand"
+        fi
+        receive_git_ok "$RECEIVE_WT" add -- "$RECEIVE_ISSUE_PATH" ||
+            receive_stop "git add failed." \
+                "a person reviews the pull request by hand"
+        if receive_git "$RECEIVE_WT" commit --only -m \
+            "Renumber $(cat "$RECEIVE_TMP/contract.title")" -- "$RECEIVE_ISSUE_PATH" \
+            >/dev/null 2>"$RECEIVE_TMP/err"; then
+            :
+        else
+            pc_rc=$?
+            [ "$pc_rc" -eq 124 ] && receive_timed_out git
+            receive_stop "the renumber commit failed: $(receive_err)" \
+                "a person reviews the pull request by hand"
+        fi
+        pc_new=$(receive_git_out "$RECEIVE_WT" "git rev-parse HEAD" rev-parse HEAD) || exit
+        receive_changed_paths "$pc_head" "$pc_new" || exit
+        jq -e --arg p "$RECEIVE_ISSUE_PATH" '. == [$p]' "$RECEIVE_TMP/paths.json" \
+            >/dev/null ||
+            receive_stop "the renumber commit changed more than $RECEIVE_ISSUE_PATH." \
+                "a person reviews the pull request by hand"
+        receive_blob_to "$pc_new" "$RECEIVE_ISSUE_PATH" "$RECEIVE_TMP/blob.txt" || exit
+        [ "$(receive_issue_number "$RECEIVE_TMP/blob.txt")" = "$pc_target" ] ||
+            receive_stop "the renumber commit has a wrong number header." \
+                "a person reviews the pull request by hand"
+        pc_head=$pc_new
+    fi
+    RECEIVE_CANDIDATE=$pc_head
+}
+
+receive_audit_profile() {
+    if ap_out=$(cd "$RECEIVE_MAIN" && BLT_LOOP_INTERNAL=1 receive_profile \
+        2>"$RECEIVE_TMP/perr"); then
+        :
+    else
+        ap_msg=$(sed -n '1s/^blt-loop: //p' "$RECEIVE_TMP/perr")
+        ap_msg=${ap_msg:-the audit profile failed}
+        receive_stop "$ap_msg" \
+            "fix the loop file, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    printf '%s\n' "$ap_out" >"$RECEIVE_TMP/profile.tsv"
+    awk -F '\t' 'NF >= 4 && $1 != ""' "$RECEIVE_TMP/profile.tsv" \
+        >"$RECEIVE_TMP/roles.all" || exit 2
+    if [ "$(awk -F '\t' '$1 == "lead"' "$RECEIVE_TMP/roles.all" | wc -l | tr -d ' ')" != 1 ]; then
+        receive_stop "the audit profile has no lead row." \
+            "the person runs $RECEIVE_CMD config"
+    fi
+    awk -F '\t' '$1 ~ /^audit-[0-9]+$/ {
+            n = $1; sub(/^audit-/, "", n); printf "%s\t%s\n", n + 0, $0
+        }' "$RECEIVE_TMP/roles.all" |
+        LC_ALL=C sort -n -t "$(printf '\t')" -k1,1 | cut -f2- \
+        >"$RECEIVE_TMP/roles.tsv" || exit 2
+    awk -F '\t' '$1 == "lead"' "$RECEIVE_TMP/roles.all" >>"$RECEIVE_TMP/roles.tsv"
+    awk -F '\t' '$2 == "" { bad = 1 } END { exit bad }' "$RECEIVE_TMP/roles.tsv" ||
+        receive_stop "the audit profile has a role without an agent." \
+            "the person runs $RECEIVE_CMD config"
+}
+
+receive_run_agent() {
+    ra_role=$1
+    ra_agent=$2
+    ra_model=$3
+    ra_effort=$4
+    ra_prompt=$5
+    ra_scratch=$(mktemp -d "$RECEIVE_WORK/audit-$ra_role.XXXXXX") ||
+        receive_stop "cannot make the audit workspace in $RECEIVE_WORK." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    set --
+    for ra_name in $RECEIVE_AGENT_ENV_NAMES; do
+        if ra_val=$(printenv "$ra_name" 2>/dev/null); then
+            set -- "$@" "$ra_name=$ra_val"
+        fi
+    done
+    case $ra_agent in
+        claude)
+            set -- "$@" claude -p --safe-mode --tools '' --strict-mcp-config \
+                --setting-sources '' --disable-slash-commands \
+                --no-session-persistence --output-format text
+            [ -n "$ra_model" ] && set -- "$@" --model "$ra_model"
+            [ -n "$ra_effort" ] && set -- "$@" --effort "$ra_effort"
+            ra_kind=stdout
+            ;;
+        codex)
+            set -- "$@" codex -a never exec --sandbox read-only \
+                --skip-git-repo-check --ephemeral --ignore-user-config \
+                --ignore-rules --disable shell_tool --disable unified_exec \
+                --disable apps --disable hooks -c 'web_search="disabled"' \
+                -c 'mcp_servers={}'
+            [ -n "$ra_model" ] && set -- "$@" -m "$ra_model"
+            [ -n "$ra_effort" ] && set -- "$@" -c "model_reasoning_effort=$ra_effort"
+            set -- "$@" --output-last-message "$ra_scratch/last-message.txt" -
+            ra_kind=file
+            ;;
+        agy)
+            ra_settings=$RECEIVE_WORK/agy-settings.json
+            if [ ! -e "$ra_settings" ]; then
+                (set -C; printf '%s' "$RECEIVE_AGY_SETTINGS" >"$ra_settings") ||
+                    receive_stop "cannot write $ra_settings." \
+                        "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+            fi
+            if [ "$(wc -m <"$ra_prompt" | tr -d ' ')" -gt 100000 ]; then
+                receive_stop "the audit prompt is too large to pass to agy." \
+                    "a person reviews the pull request by hand"
+            fi
+            set -- "$@" agy --mode plan --disable-slash-commands \
+                --settings "$ra_settings" --output-format text
+            [ -n "$ra_model" ] && set -- "$@" --model "$ra_model"
+            [ -n "$ra_effort" ] && set -- "$@" --effort "$ra_effort"
+            set -- "$@" --print "$(cat "$ra_prompt")"
+            ra_kind=stdout
+            ;;
+        *)
+            receive_stop "the audit profile uses an agent receive does not know: $ra_agent." \
+                "the person runs $RECEIVE_CMD config"
+            ;;
+    esac
+    : >"$RECEIVE_TMP/agent.out"
+    if [ "$ra_kind" = file ]; then
+        if (cd "$ra_scratch" && receive_timed_in 300 env -i "$@") \
+            <"$ra_prompt" >/dev/null 2>"$RECEIVE_TMP/err"; then
+            cat "$ra_scratch/last-message.txt" >"$RECEIVE_TMP/agent.out" 2>/dev/null ||
+                : >"$RECEIVE_TMP/agent.out"
+            ra_rc=0
+        else
+            ra_rc=$?
+        fi
+    else
+        if [ "$ra_agent" = agy ]; then
+            (cd "$ra_scratch" && receive_timed 300 env -i "$@") \
+                >"$RECEIVE_TMP/agent.out" 2>"$RECEIVE_TMP/err"
+        else
+            (cd "$ra_scratch" && receive_timed_in 300 env -i "$@") \
+                <"$ra_prompt" >"$RECEIVE_TMP/agent.out" 2>"$RECEIVE_TMP/err"
+        fi
+        ra_rc=$?
+    fi
+    if [ "$ra_rc" -eq 124 ]; then
+        receive_stop "the audit session of $ra_role did not answer in time." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    if [ "$ra_rc" -ne 0 ]; then
+        receive_stop "the audit session of $ra_role failed: $(receive_err)" \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again, or a person reviews by hand"
+    fi
+}
+
+receive_report_round() {
+    if [ -n "$RECEIVE_CONTRACT_KEY" ]; then
+        rr_rel=".blt/docs/$RECEIVE_CONTRACT_KEY/receive/pr-$RECEIVE_NUMBER"
+    else
+        rr_rel=".blt/docs/pr-$RECEIVE_NUMBER/receive"
+    fi
+    rr_so_far=
+    rr_old=$IFS
+    IFS=/
+    set -f
+    set -- $rr_rel
+    set +f
+    IFS=$rr_old
+    for rr_part; do
+        rr_so_far=${rr_so_far:+$rr_so_far/}$rr_part
+        rr_cur=$RECEIVE_WT/$rr_so_far
+        if [ -e "$rr_cur" ] || [ -L "$rr_cur" ]; then
+            if [ -L "$rr_cur" ] || [ ! -d "$rr_cur" ]; then
+                receive_stop "$rr_so_far is not a plain directory in the checkout." \
+                    "a person reviews the pull request by hand"
+            fi
+        else
+            mkdir "$rr_cur" 2>/dev/null ||
+                receive_stop "cannot make $rr_so_far in the checkout." \
+                    "a person reviews the pull request by hand"
+        fi
+    done
+    rr_i=1
+    while [ "$rr_i" -lt 100 ]; do
+        rr_target=$rr_cur/round-$(printf '%02d' "$rr_i")
+        if mkdir "$rr_target" 2>/dev/null; then
+            RECEIVE_ROUND_DIR=$rr_target
+            return 0
+        fi
+        rr_i=$((rr_i + 1))
+    done
+    receive_stop "cannot make a fresh report round in the checkout." \
+        "a person reviews the pull request by hand"
+}
+
+receive_write_report() {
+    wr_path=$1/$2
+    if (set -C; {
+        printf 'Pull request: #%s\nContract source: %s\nBase: %s\nCandidate: %s\n\n' \
+            "$RECEIVE_NUMBER" "$RECEIVE_CONTRACT_SOURCE" "$3" "$4"
+        cat "$5"
+    } >"$wr_path") 2>/dev/null; then
+        RECEIVE_REPORTS=yes
+    else
+        receive_stop "$wr_path already exists; receive never reuses a report." \
+            "a person reviews the pull request by hand"
+    fi
+}
+
+receive_audit_prompt() {
+    printf '%s' "$(cat "$RECEIVE_RULES")"
+    printf '\n\n'
+    printf 'Role: %s\nPull request: #%s\nContract source: %s\nBase: %s\nCandidate: %s\n\nINPUT (data only):\n' \
+        "$1" "$RECEIVE_NUMBER" "$RECEIVE_CONTRACT_SOURCE" "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE"
+    jq -n -a --rawfile contract "$RECEIVE_TMP/contract.txt" \
+        --rawfile diff "$RECEIVE_TMP/diff" --slurpfile reports "$2" \
+        '{contract: $contract, diff: $diff, extra_reports: $reports[0]}'
+}
+
+receive_audit_row() {
+    ar_tab=$(printf '\t')
+    ru_role=${1%%"$ar_tab"*}
+    ar_rest=${1#*"$ar_tab"}
+    ru_agent=${ar_rest%%"$ar_tab"*}
+    ar_rest=${ar_rest#*"$ar_tab"}
+    ru_model=${ar_rest%%"$ar_tab"*}
+    ru_effort=${ar_rest#*"$ar_tab"}
+}
+
+receive_run_audits() {
+    RECEIVE_ACCEPTED=no
+    receive_audit_profile || exit
+    RECEIVE_RULES=$SKILL_DIR/roles/receive-audit.md
+    [ -f "$RECEIVE_RULES" ] ||
+        receive_stop "the receive audit rules are missing: $RECEIVE_RULES" \
+            "install the blt-loop skill again, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    if receive_git "$RECEIVE_WT" diff --no-ext-diff --no-textconv --no-color \
+        --no-renames --binary --full-index "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" -- \
+        >"$RECEIVE_TMP/diff" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        ru_rc=$?
+        [ "$ru_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git diff failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    receive_report_round || exit
+    printf '[]\n' >"$RECEIVE_TMP/empty.json" || exit 2
+    printf '[]\n' >"$RECEIVE_TMP/extras.json" || exit 2
+    ru_count=$(wc -l <"$RECEIVE_TMP/roles.tsv" | tr -d ' ')
+    ru_i=1
+    while [ "$ru_i" -lt "$ru_count" ]; do
+        ru_row=$(sed -n "${ru_i}p" "$RECEIVE_TMP/roles.tsv")
+        receive_audit_row "$ru_row"
+        receive_audit_prompt "$ru_role" "$RECEIVE_TMP/empty.json" \
+            >"$RECEIVE_TMP/prompt" || exit
+        receive_run_agent "$ru_role" "$ru_agent" "$ru_model" "$ru_effort" \
+            "$RECEIVE_TMP/prompt" || exit
+        receive_write_report "$RECEIVE_ROUND_DIR" "$ru_role.md" \
+            "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" "$RECEIVE_TMP/agent.out" || exit
+        jq --arg role "$ru_role" --rawfile rep "$RECEIVE_TMP/agent.out" \
+            '. + [{role: $role, report: $rep}]' "$RECEIVE_TMP/extras.json" \
+            >"$RECEIVE_TMP/extras.new" &&
+            mv "$RECEIVE_TMP/extras.new" "$RECEIVE_TMP/extras.json" || exit 2
+        ru_i=$((ru_i + 1))
+    done
+    ru_row=$(sed -n "${ru_count}p" "$RECEIVE_TMP/roles.tsv")
+    receive_audit_row "$ru_row"
+    receive_audit_prompt lead "$RECEIVE_TMP/extras.json" >"$RECEIVE_TMP/prompt" || exit
+    receive_run_agent lead "$ru_agent" "$ru_model" "$ru_effort" \
+        "$RECEIVE_TMP/prompt" || exit
+    ru_verdicts=$(grep -c '^Verdict:' "$RECEIVE_TMP/agent.out")
+    ru_last=$(grep . "$RECEIVE_TMP/agent.out" | tail -n 1)
+    case $ru_last in
+        'Verdict: accepted' | 'Verdict: changes needed') ;;
+        *) ru_last= ;;
+    esac
+    if [ "$ru_verdicts" != 1 ] || [ -z "$ru_last" ]; then
+        receive_stop "the lead audit session gave no clean verdict." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again, or a person reviews by hand"
+    fi
+    ru_verdict=${ru_last#'Verdict: '}
+    receive_write_report "$RECEIVE_ROUND_DIR" audit-lead.md \
+        "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" "$RECEIVE_TMP/agent.out" || exit
+    printf 'Verdict: %s\n' "$ru_verdict" >"$RECEIVE_TMP/decision"
+    receive_write_report "$RECEIVE_ROUND_DIR" decision.md \
+        "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" "$RECEIVE_TMP/decision" || exit
+    printf 'Reports: %s\n' "$RECEIVE_ROUND_DIR"
+    [ "$ru_verdict" = accepted ] && RECEIVE_ACCEPTED=yes
+    return 0
+}
+
+RECEIVE_MERGE_QUERY='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){rebaseMergeAllowed viewerPermission pullRequest(number:$number){headRefOid isDraft isMergeQueueEnabled isInMergeQueue autoMergeRequest{enabledAt}}}}'
+
+receive_merge_settings() {
+    if ms_out=$(receive_timed 120 gh api --hostname "$RECEIVE_HOST" \
+        -f "query=$RECEIVE_MERGE_QUERY" \
+        -f "owner=${RECEIVE_REPO%/*}" -f "repo=${RECEIVE_REPO#*/}" \
+        -F "number=$RECEIVE_NUMBER" graphql 2>"$RECEIVE_TMP/err"); then
+        :
+    else
+        ms_rc=$?
+        [ "$ms_rc" -eq 124 ] && receive_timed_out gh
+        receive_stop "the GitHub API call for merge settings failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    printf '%s' "$ms_out" | jq -e '
+        (.data.repository | type) == "object"
+        and (.data.repository.pullRequest | type) == "object"
+        and (.data.repository | has("rebaseMergeAllowed") and has("viewerPermission"))
+        and (.data.repository.pullRequest | has("headRefOid") and has("isDraft")
+            and has("isMergeQueueEnabled") and has("isInMergeQueue")
+            and has("autoMergeRequest"))' >/dev/null 2>&1 ||
+        receive_stop "GitHub returned unexpected merge settings data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$ms_out" | jq -e '.data.repository.rebaseMergeAllowed == true' \
+        >/dev/null ||
+        receive_stop "the repository $RECEIVE_REPO does not allow rebase merges." \
+            "turn on rebase merges on GitHub, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$ms_out" | jq -e '.data.repository.viewerPermission == "WRITE"
+        or .data.repository.viewerPermission == "MAINTAIN"
+        or .data.repository.viewerPermission == "ADMIN"' >/dev/null ||
+        receive_stop "you cannot merge pull requests on $RECEIVE_REPO." \
+            "get write access to $RECEIVE_REPO, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$ms_out" | jq -e --arg sha "$1" \
+        '.data.repository.pullRequest.headRefOid == $sha' >/dev/null ||
+        receive_stop "the head of pull request $RECEIVE_NUMBER moved during the run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$ms_out" | jq -e '.data.repository.pullRequest.isDraft == false' \
+        >/dev/null ||
+        receive_stop "pull request $RECEIVE_NUMBER is a draft." \
+            "mark it ready for review, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$ms_out" | jq -e \
+        '.data.repository.pullRequest.isMergeQueueEnabled == false' >/dev/null ||
+        receive_stop "pull request $RECEIVE_NUMBER uses a merge queue; receive never merges into it." \
+            "a person merges the pull request by hand"
+    printf '%s' "$ms_out" | jq -e \
+        '.data.repository.pullRequest.isInMergeQueue == false' >/dev/null ||
+        receive_stop "pull request $RECEIVE_NUMBER is in the merge queue; receive never merges it." \
+            "a person merges the pull request by hand"
+    printf '%s' "$ms_out" | jq -e \
+        '.data.repository.pullRequest.autoMergeRequest == null' >/dev/null ||
+        receive_stop "auto-merge is set on pull request $RECEIVE_NUMBER; receive never merges it." \
+            "turn off auto-merge, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_workflow_id() {
+    wi_out=$(receive_gh_api "repos/$RECEIVE_REPO/actions/workflows/ci.yml") || exit
+    printf '%s' "$wi_out" | jq -e 'type == "object"
+        and .path == ".github/workflows/ci.yml"
+        and .state == "active"
+        and (.id | type == "number" and . == floor
+            and . > 0 and . <= 9007199254740991)' >/dev/null ||
+        receive_stop "the ci.yml workflow of $RECEIVE_REPO is not what receive expects." \
+            "a person checks the ci setup of the repository"
+    wi_id=$(printf '%s' "$wi_out" | jq -r '.id') || exit
+    [ -z "${RECEIVE_WORKFLOW_ID:-}" ] || [ "$RECEIVE_WORKFLOW_ID" = "$wi_id" ] ||
+        receive_stop "the ci.yml workflow changed during the run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    RECEIVE_WORKFLOW_ID=$wi_id
+}
+
+receive_list_runs() {
+    receive_recheck "$RECEIVE_CANDIDATE" || exit
+    lr_out=$(receive_gh_api "repos/$RECEIVE_REPO/actions/workflows/ci.yml/runs" \
+        --method GET -f event=pull_request -f "head_sha=$RECEIVE_CANDIDATE" \
+        -f per_page=100) || exit
+    printf '%s' "$lr_out" | jq -e 'type == "object"
+        and (.workflow_runs | type == "array")' >/dev/null ||
+        receive_stop "GitHub returned unexpected ci data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$lr_out" | jq -e \
+        '.total_count == (.workflow_runs | length)' >/dev/null ||
+        receive_stop "the list of ci runs is not complete; receive cannot prove it." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$lr_out" | jq -c '.workflow_runs' >"$RECEIVE_TMP/runs.json" || exit
+}
+
+receive_run_identity() {
+    jq -e '.pull_requests == null or (.pull_requests | type == "array")' \
+        "$1" >/dev/null 2>&1 || return 2
+    if [ "$(jq -r 'if (.pull_requests | type) == "array"
+        and (.pull_requests | length) > 0 then "yes" else "no" end' "$1")" = yes ]; then
+        ri_v=$(jq -r --argjson n "$RECEIVE_NUMBER" \
+            --arg cand "$RECEIVE_CANDIDATE" --arg ref "$RECEIVE_REF" \
+            --argjson fid "$RECEIVE_FORK_ID" --arg bn "$RECEIVE_BASE_NAME" \
+            --arg bs "$RECEIVE_BASE" --argjson bid "$RECEIVE_BASE_ID" '
+            .pull_requests as $p
+            | if ($p | length) != 1 then "unclear"
+              else $p[0] as $l
+              | if ($l | type) != "object" or ($l.number | type) != "number"
+                  then "unclear"
+                elif $l.number != $n then "false"
+                elif ($l.head | type) != "object" or ($l.base | type) != "object"
+                     or ($l.head.repo | type) != "object"
+                     or ($l.base.repo | type) != "object" then "unclear"
+                elif $l.head.sha == $cand and $l.head.ref == $ref
+                     and $l.head.repo.id == $fid and $l.base.ref == $bn
+                     and $l.base.sha == $bs and $l.base.repo.id == $bid
+                then "true" else "false" end end' "$1" 2>/dev/null) || ri_v=
+        case $ri_v in
+            true) return 0 ;;
+            false) return 1 ;;
+            *) return 2 ;;
+        esac
+    fi
+    ri_merge_sha=$(jq -r '.merge_commit_sha // ""' "$RECEIVE_TMP/now.json")
+    if receive_valid_sha "$ri_merge_sha" &&
+        jq -e '.check_suite_id | type == "number" and . == floor
+            and . > 0 and . <= 9007199254740991' \
+            "$1" >/dev/null 2>&1; then
+        ri_suite=$(jq -r '.check_suite_id' "$1")
+        ri_match=no
+        if ri_commit=$(receive_gh_api_raw \
+            "repos/$RECEIVE_REPO/git/commits/$ri_merge_sha" 2>/dev/null) &&
+            printf '%s' "$ri_commit" | jq -e --arg b "$RECEIVE_BASE" \
+                --arg c "$RECEIVE_CANDIDATE" \
+                '[.["parents"][]? | select(type == "object") | .sha] == [$b, $c]' \
+                >/dev/null 2>&1; then
+            if ri_suites=$(receive_gh_api_raw \
+                "repos/$RECEIVE_REPO/commits/$ri_merge_sha/check-suites" \
+                --method GET -f per_page=100 2>/dev/null) &&
+                printf '%s' "$ri_suites" | jq -e --argjson sid "$ri_suite" '
+                    type == "object" and (.check_suites | type == "array")
+                    and .total_count == (.check_suites | length)
+                    and (.check_suites | any(
+                        .id == $sid and (.app // {}).slug == "github-actions"))' \
+                    >/dev/null 2>&1; then
+                ri_match=yes
+            fi
+        fi
+        [ "$ri_match" = yes ] && return 0
+    fi
+    ri_owner=${RECEIVE_FORK_NAME%%/*}
+    ri_pulls=$(receive_gh_api_pages "repos/$RECEIVE_REPO/pulls" \
+        --method GET -f state=all -f "head=$ri_owner:$RECEIVE_REF" -f per_page=100) || exit
+    ri_created=$(jq -r '.created_at // ""' "$RECEIVE_TMP/now.json")
+    printf '%s' "$ri_pulls" | jq -e --argjson n "$RECEIVE_NUMBER" \
+        --arg cand "$RECEIVE_CANDIDATE" --arg ref "$RECEIVE_REF" \
+        --argjson fid "$RECEIVE_FORK_ID" --arg bn "$RECEIVE_BASE_NAME" \
+        --arg bs "$RECEIVE_BASE" --argjson bid "$RECEIVE_BASE_ID" \
+        --arg created "$ri_created" --slurpfile run "$1" '
+        def utcok: type == "string"
+            and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")
+            and ((fromdateiso8601 | todateiso8601) == .);
+        $run[0] as $run
+        | length == 1
+        and (.[0] | type) == "object"
+        and (.[0].head | type) == "object"
+        and (.[0].head.repo | type) == "object"
+        and .[0].head.repo.id == $fid
+        and .[0].head.ref == $ref and .[0].head.sha == $cand
+        and .[0].number == $n and .[0].state == "open"
+        and (.[0].base | type) == "object"
+        and (.[0].base.repo | type) == "object"
+        and .[0].base.ref == $bn and .[0].base.sha == $bs
+        and .[0].base.repo.id == $bid
+        and ($run.created_at | utcok) and ($created | utcok)
+        and (($run.created_at | fromdateiso8601) >= ($created | fromdateiso8601))' \
+        >/dev/null 2>&1 && return 0
+    return 2
+}
+
+receive_proven() {
+    : >"$RECEIVE_TMP/proven.jsonl"
+    RECEIVE_CI_UNCLEAR=
+    jq -c --argjson wid "$RECEIVE_WORKFLOW_ID" \
+        --arg p2 ".github/workflows/ci.yml@refs/pull/$RECEIVE_NUMBER/merge" \
+        --arg cand "$RECEIVE_CANDIDATE" --arg ref "$RECEIVE_REF" \
+        --argjson fid "$RECEIVE_FORK_ID" --argjson bid "$RECEIVE_BASE_ID" '
+        .[] | select(type == "object")
+        | select(.workflow_id == $wid)
+        | select(.path == null or .path == ".github/workflows/ci.yml" or .path == $p2)
+        | select(.event == "pull_request")
+        | select(.head_sha == $cand)
+        | select((.head_repository // {}).id == $fid)
+        | select(.head_branch == $ref)
+        | select((.repository // {}).id == $bid)
+        | select(.id | type == "number" and . == floor
+            and . > 0 and . <= 9007199254740991)' \
+        "$RECEIVE_TMP/runs.json" >"$RECEIVE_TMP/cands.jsonl" || exit
+    while IFS= read -r pv_run; do
+        printf '%s\n' "$pv_run" >"$RECEIVE_TMP/run.json"
+        if receive_run_identity "$RECEIVE_TMP/run.json"; then
+            printf '%s\n' "$pv_run" >>"$RECEIVE_TMP/proven.jsonl"
+        else
+            pv_rc=$?
+            [ "$pv_rc" -eq 2 ] && RECEIVE_CI_UNCLEAR=yes
+        fi
+    done <"$RECEIVE_TMP/cands.jsonl"
+    return 0
+}
+
+receive_ci_check() {
+    cq_proven=$(wc -l <"$RECEIVE_TMP/proven.jsonl" | tr -d ' ')
+    jq -s -e 'map(.id) | length == (unique | length)' \
+        "$RECEIVE_TMP/proven.jsonl" >/dev/null ||
+        receive_stop "the ci runs of pull request $RECEIVE_NUMBER are not clear." \
+            "a person looks at the ci runs"
+    if [ -n "$RECEIVE_CI_UNCLEAR" ] && [ "$cq_proven" -gt 0 ]; then
+        receive_stop "ci for this head is not clear." \
+            "a person looks at the ci runs"
+    fi
+    if [ "$cq_proven" -eq 0 ]; then
+        receive_stop "there is no ci run for the head of pull request $RECEIVE_NUMBER." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again when ci has run"
+    fi
+    cq_failed=$(jq -r 'select(.status == "completed" and .conclusion != "action_required"
+        and .conclusion != "success") | "\(.id)\t\(.conclusion)"' \
+        "$RECEIVE_TMP/proven.jsonl" | sed -n '1p')
+    if [ -n "$cq_failed" ]; then
+        cq_id=${cq_failed%%"$(printf '\t')"*}
+        cq_why=${cq_failed#*"$(printf '\t')"}
+        receive_stop "ci run $cq_id ended with $cq_why." \
+            "a person looks at the ci run, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+}
+
+receive_ci_inspect() {
+    receive_list_runs || exit
+    receive_proven || exit
+    receive_ci_check || exit
+    if jq -s -e 'all(.status == "completed" and .conclusion == "success")' \
+        "$RECEIVE_TMP/proven.jsonl" >/dev/null; then
+        receive_pr_checks || exit
+    fi
+}
+
+receive_wait_ci() {
+    while :; do
+        receive_list_runs || exit
+        receive_proven || exit
+        wc_proven=$(wc -l <"$RECEIVE_TMP/proven.jsonl" | tr -d ' ')
+        jq -s -e 'map(.id) | length == (unique | length)' \
+            "$RECEIVE_TMP/proven.jsonl" >/dev/null ||
+            receive_stop "the ci runs of pull request $RECEIVE_NUMBER are not clear." \
+                "a person looks at the ci runs"
+        if [ -n "$RECEIVE_CI_UNCLEAR" ] && [ "$wc_proven" -gt 0 ]; then
+            receive_stop "ci for this head is not clear." \
+                "a person looks at the ci runs"
+        fi
+        if [ "$wc_proven" -eq 0 ] && [ "$1" != yes ]; then
+            receive_stop "there is no ci run for the head of pull request $RECEIVE_NUMBER." \
+                "run $RECEIVE_CMD receive $RECEIVE_NUMBER again when ci has run"
+        fi
+        wc_failed=$(jq -r 'select(.status == "completed" and .conclusion != "action_required"
+            and .conclusion != "success") | "\(.id)\t\(.conclusion)"' \
+            "$RECEIVE_TMP/proven.jsonl" | sed -n '1p')
+        if [ -n "$wc_failed" ]; then
+            wc_id=${wc_failed%%"$(printf '\t')"*}
+            wc_why=${wc_failed#*"$(printf '\t')"}
+            receive_stop "ci run $wc_id ended with $wc_why." \
+                "a person looks at the ci run, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+        fi
+        jq -r 'select(.status == "action_required" or
+            (.status == "completed" and .conclusion == "action_required")) | .id' \
+            "$RECEIVE_TMP/proven.jsonl" >"$RECEIVE_TMP/waiting" || exit
+        while IFS= read -r wc_id; do
+            [ -n "$wc_id" ] || continue
+            case $RECEIVE_APPROVED in
+                *" $wc_id "*) continue ;;
+            esac
+            receive_merge_settings "$RECEIVE_CANDIDATE" || exit
+            receive_workflow_id || exit
+            receive_recheck "$RECEIVE_CANDIDATE" || exit
+            receive_fork_remote_ok "$RECEIVE_CANDIDATE" || exit
+            if receive_gh api --hostname "$RECEIVE_HOST" --method POST \
+                "repos/$RECEIVE_REPO/actions/runs/$wc_id/approve" \
+                >/dev/null 2>"$RECEIVE_TMP/err"; then
+                :
+            else
+                wc_rc=$?
+                [ "$wc_rc" -eq 124 ] &&
+                    receive_stop "the approval of ci run $wc_id did not answer in time; the approval may already be on GitHub." \
+                        "check pull request $RECEIVE_NUMBER on GitHub"
+                receive_stop "the approval of ci run $wc_id failed: $(receive_err)" \
+                    "approve it on GitHub, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+            fi
+            RECEIVE_APPROVED="$RECEIVE_APPROVED$wc_id "
+            printf 'Approved CI: %s\n' "$wc_id"
+        done <"$RECEIVE_TMP/waiting"
+        wc_done=$(jq -c 'select(.status == "completed" and .conclusion != "action_required")' \
+            "$RECEIVE_TMP/proven.jsonl" | wc -l | tr -d ' ')
+        if [ -n "${RECEIVE_DEADLINE:-}" ] && [ "$(date +%s)" -ge "$RECEIVE_DEADLINE" ]; then
+            receive_timed_out ci
+        fi
+        if [ "$wc_proven" -gt 0 ] && [ "$wc_done" = "$wc_proven" ]; then
+            return 0
+        fi
+        sleep 1
+    done
+}
+
+receive_ci_verify() {
+    receive_list_runs || exit
+    receive_proven || exit
+    receive_ci_check || exit
+    cv_done=$(jq -c 'select(.status == "completed" and .conclusion != "action_required")' \
+        "$RECEIVE_TMP/proven.jsonl" | wc -l | tr -d ' ')
+    cv_proven=$(wc -l <"$RECEIVE_TMP/proven.jsonl" | tr -d ' ')
+    [ "$cv_done" = "$cv_proven" ] ||
+        receive_stop "pull request $RECEIVE_NUMBER has checks that still run." \
+            "wait for them, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_pr_checks() {
+    if pk_out=$(receive_gh pr checks "$RECEIVE_NUMBER" \
+        --repo "$RECEIVE_HOST/$RECEIVE_REPO" --json bucket,state \
+        2>"$RECEIVE_TMP/err"); then
+        :
+    else
+        pk_rc=$?
+        [ "$pk_rc" -eq 124 ] && receive_timed_out gh
+        if [ "$pk_rc" -eq 8 ]; then
+            receive_stop "pull request $RECEIVE_NUMBER has checks that still run." \
+                "wait for them, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+        fi
+        receive_stop "gh pr checks failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    printf '%s' "$pk_out" | jq -e . >/dev/null 2>&1 ||
+        receive_stop "gh pr checks returned data that is not JSON." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$pk_out" | jq -e 'type == "array"' >/dev/null ||
+        receive_stop "gh pr checks returned unexpected data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf '%s' "$pk_out" | jq -e 'all(type == "object"
+        and (.bucket == "pass" or .bucket == "skipping"))' >/dev/null ||
+        receive_stop "pull request $RECEIVE_NUMBER has a check that is not green." \
+            "a person looks at the checks, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_lease_push() {
+    if (cd "$RECEIVE_WT" && receive_timed 120 git push --porcelain \
+        "--force-with-lease=refs/heads/$RECEIVE_REF:$RECEIVE_HEAD" \
+        "https://$RECEIVE_HOST/$RECEIVE_FORK_NAME.git" \
+        "$RECEIVE_CANDIDATE:refs/heads/$RECEIVE_REF") \
+        >"$RECEIVE_TMP/push.out" 2>"$RECEIVE_TMP/err"; then
+        printf 'Pushed: %s/%s %s %s -> %s\n' \
+            "$RECEIVE_HOST" "$RECEIVE_FORK_NAME" "$RECEIVE_REF" "$RECEIVE_HEAD" "$RECEIVE_CANDIDATE"
+    else
+        lp_rc=$?
+        [ "$lp_rc" -eq 124 ] &&
+            receive_stop "the push to the fork did not answer in time; the push may already be on GitHub." \
+                "check pull request $RECEIVE_NUMBER on GitHub"
+        receive_stop "the push to the fork failed; receive did not merge. $(receive_err)" \
+            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+}
+
+receive_wait_own_pushed_head() {
+    while :; do
+        receive_gh_api "repos/$RECEIVE_REPO/pulls/$RECEIVE_NUMBER" \
+            >"$RECEIVE_TMP/pr.json" || exit
+        receive_check_live "$RECEIVE_TMP/pr.json" || exit
+        [ "$RECEIVE_NOW_SHA" = "$RECEIVE_CANDIDATE" ] && break
+        [ "$RECEIVE_NOW_SHA" = "$RECEIVE_HEAD" ] ||
+            receive_stop "the head of pull request $RECEIVE_NUMBER moved outside this run." \
+                "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+        if [ -n "${RECEIVE_DEADLINE:-}" ] && [ "$(date +%s)" -ge "$RECEIVE_DEADLINE" ]; then
+            receive_stop "GitHub did not show the pushed head in time." \
+                "check the pull request, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+        fi
+        sleep 1
+    done
+    receive_fork_remote_ok "$RECEIVE_CANDIDATE" || exit
+}
+
+receive_fetch_base() {
+    if receive_git "$RECEIVE_MAIN" fetch --no-tags --no-recurse-submodules origin \
+        "refs/heads/$RECEIVE_BASE_NAME" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        fb_rc=$?
+        [ "$fb_rc" -eq 124 ] && receive_timed_out git
+        receive_stop "git fetch origin failed: $(receive_err)" \
+            "fix the cause (access to origin), then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    fi
+    fb_fetched=$(receive_git_out "$RECEIVE_MAIN" "git rev-parse FETCH_HEAD" \
+        rev-parse FETCH_HEAD) || exit
+    [ "$fb_fetched" = "$RECEIVE_BASE" ] ||
+        receive_stop "$RECEIVE_BASE_NAME on origin moved during the run." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    receive_git_ok "$RECEIVE_MAIN" merge-base --is-ancestor "$fb_fetched" "$RECEIVE_CANDIDATE" ||
+        receive_stop "$RECEIVE_BASE_NAME on origin is not an ancestor of the pull request head." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
+receive_merge_and_confirm() {
+    mc_out=$(receive_timed 120 gh pr merge "$RECEIVE_NUMBER" \
+        --repo "$RECEIVE_HOST/$RECEIVE_REPO" --rebase \
+        --match-head-commit "$RECEIVE_CANDIDATE" 2>"$RECEIVE_TMP/err")
+    mc_rc=$?
+    RECEIVE_DEADLINE=
+    mc_merged=
+    if receive_gh_api_raw "repos/$RECEIVE_REPO/pulls/$RECEIVE_NUMBER" \
+        >"$RECEIVE_TMP/prm.json" 2>/dev/null; then
+        mc_merged=$(jq -r --argjson n "$RECEIVE_NUMBER" \
+            --arg cand "$RECEIVE_CANDIDATE" --arg ref "$RECEIVE_REF" \
+            --arg fork "$RECEIVE_FORK_NAME" --argjson fid "$RECEIVE_FORK_ID" \
+            --arg bn "$RECEIVE_BASE_NAME" --arg repo "$RECEIVE_REPO" \
+            --argjson bid "$RECEIVE_BASE_ID" '
+            if type == "object" and .number == $n and .merged == true
+               and .head.sha == $cand and .head.ref == $ref
+               and .head.repo.full_name == $fork and .head.repo.id == $fid
+               and .base.ref == $bn and .base.repo.full_name == $repo
+               and .base.repo.id == $bid
+               and (.merge_commit_sha | type == "string" and test("\\A[0-9a-f]{40}\\z"))
+            then .merge_commit_sha else "" end' "$RECEIVE_TMP/prm.json" 2>/dev/null)
+    fi
+    if [ -z "$mc_merged" ]; then
+        if [ "$mc_rc" -eq 124 ]; then
+            receive_stop "gh pr merge did not answer in time; the pull request may already be merged." \
+                "check pull request $RECEIVE_NUMBER on GitHub"
+        fi
+        if [ "$mc_rc" -ne 0 ]; then
+            receive_stop "gh pr merge failed: $(receive_err); the pull request may already be merged." \
+                "check pull request $RECEIVE_NUMBER on GitHub"
+        fi
+        receive_stop "receive cannot confirm the merge; the pull request may already be merged." \
+            "check pull request $RECEIVE_NUMBER on GitHub"
+    fi
+    RECEIVE_MERGED=yes
+    RECEIVE_MERGE_SHA=$mc_merged
+    printf 'Merged: #%s\n' "$RECEIVE_NUMBER"
+}
+
+receive_check_main_ff() {
+    cf_branch=$(receive_git "$RECEIVE_MAIN" symbolic-ref -q --short HEAD 2>/dev/null) ||
+        cf_branch=
+    [ "$cf_branch" = "$RECEIVE_BASE_NAME" ] ||
+        receive_ff_stop "the checkout left $RECEIVE_BASE_NAME."
+    if ! cf_status=$(receive_git "$RECEIVE_MAIN" status --porcelain=v1 \
+        --untracked-files=all 2>/dev/null); then
+        receive_ff_stop "git status failed."
+    fi
+    [ -z "$(printf '%s' "$cf_status" | tr -d '[:space:]')" ] ||
+        receive_ff_stop "$RECEIVE_BASE_NAME has changes that are not committed."
+    cf_tip=$(receive_git "$RECEIVE_MAIN" rev-parse HEAD 2>/dev/null) || cf_tip=
+    [ "$cf_tip" = "$RECEIVE_MAIN_TIP" ] ||
+        receive_ff_stop "$RECEIVE_BASE_NAME moved while receive ran."
+    receive_sessions_running &&
+        receive_ff_stop "a blt-loop session runs."
+    receive_origin_unchanged ||
+        receive_ff_stop "the url of origin changed during the run."
+}
+
+receive_fast_forward_main() {
+    receive_check_main_ff || exit
+    if receive_git "$RECEIVE_MAIN" fetch --no-tags --no-recurse-submodules origin \
+        "refs/heads/$RECEIVE_BASE_NAME" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        receive_ff_stop "the fetch failed: $(receive_err)"
+    fi
+    ff_fetched=$(receive_git "$RECEIVE_MAIN" rev-parse FETCH_HEAD 2>/dev/null) || ff_fetched=
+    receive_valid_sha "$ff_fetched" ||
+        receive_ff_stop "the fetch returned no commit."
+    for ff_anc in "$RECEIVE_MERGE_SHA" "$RECEIVE_BASE" "$RECEIVE_MAIN_TIP"; do
+        receive_git "$RECEIVE_MAIN" merge-base --is-ancestor "$ff_anc" "$ff_fetched" \
+            >/dev/null 2>&1 ||
+            receive_ff_stop "origin does not offer a fast-forward."
+    done
+    receive_check_main_ff || exit
+    receive_git "$RECEIVE_MAIN" merge --ff-only "$ff_fetched" \
+        >/dev/null 2>"$RECEIVE_TMP/err" ||
+        receive_ff_stop "the fast-forward failed: $(receive_err)"
+}
+
+receive_cleanup() {
+    if [ "${RECEIVE_WT_MADE:-}" = yes ] && [ -z "${RECEIVE_REPORTS:-}" ]; then
+        if git -C "${RECEIVE_MAIN:-/}" worktree remove --force "$RECEIVE_WT" \
+            >/dev/null 2>&1; then
+            RECEIVE_WT_MADE=
+        fi
+    fi
+    if [ -n "${RECEIVE_WORK:-}" ] && [ -z "${RECEIVE_REPORTS:-}" ] &&
+        [ "${RECEIVE_WT_MADE:-}" != yes ]; then
+        rm -rf "$RECEIVE_WORK"
+    fi
+    [ -n "${RECEIVE_TMP:-}" ] && rm -rf "$RECEIVE_TMP"
+    if [ -n "${RECEIVE_LOCK:-}" ]; then
+        rmdir "$RECEIVE_LOCK" 2>/dev/null
+    fi
+}
+
+RECEIVE_AGY_SETTINGS='{"toolPermission":"strict","permissions":{"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","unsandboxed(*)","mcp(*)"]}}'
+
+RECEIVE_AGENT_ENV_NAMES='PATH HOME USERPROFILE HOMEDRIVE HOMEPATH LANG LC_ALL LC_CTYPE LC_MESSAGES LC_COLLATE TZ TMPDIR TEMP TMP SYSTEMROOT SYSTEMDRIVE COMSPEC PATHEXT OS WINDIR APPDATA LOCALAPPDATA PROGRAMDATA PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 CODEX_HOME CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY GEMINI_API_KEY GOOGLE_API_KEY'
+
+role_receive() (
+    RECEIVE_CMD=$(loop_command_str)
+    [ "$#" -eq 1 ] || receive_usage
+    case $1 in '' | *[!0-9]*) receive_usage ;; esac
+    [ "${#1}" -le 10 ] || receive_usage
+    RECEIVE_NUMBER=${1#"${1%%[!0]*}"}
+    [ -n "$RECEIVE_NUMBER" ] && [ "$RECEIVE_NUMBER" -le 2147483647 ] || receive_usage
+    RECEIVE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/blt-loop-receive-XXXXXX") || exit 2
+    trap receive_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    for rn_var in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p' | sort -u); do
+        unset "$rn_var"
+    done
+    unset BLT_DIR
+    rn_path=
+    rn_old=$IFS
+    IFS=:
+    for rn_d in $PATH; do
+        case $rn_d in
+            /*) rn_path=$rn_path${rn_path:+:}$rn_d ;;
+        esac
+    done
+    IFS=$rn_old
+    PATH=$rn_path
+    export PATH
+    export GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0
+    RECEIVE_CONF_N=0
+    GIT_CONFIG_COUNT=0
+    export GIT_CONFIG_COUNT
+    receive_git_conf core.hooksPath /dev/null
+    receive_git_conf core.fsmonitor false
+    receive_git_conf submodule.recurse false
+    receive_git_conf fetch.recurseSubmodules false
+    receive_git_conf push.recurseSubmodules no
+    receive_git_conf push.followTags false
+    receive_git_conf rebase.autoStash false
+    receive_git_conf rebase.autoSquash false
+    receive_git_conf rebase.updateRefs false
+    receive_git_conf rerere.enabled false
+    receive_git_conf commit.gpgsign false
+    receive_git_conf merge.verifySignatures false
+    receive_git_conf protocol.ext.allow never
+    receive_git_conf core.attributesFile /dev/null
+    RECEIVE_TIMER=
+    for rn_t in timeout gtimeout; do
+        if command -v "$rn_t" >/dev/null 2>&1; then
+            RECEIVE_TIMER=$rn_t
+            break
+        fi
+    done
+    RECEIVE_MAIN=
+    RECEIVE_COMMON=
+    RECEIVE_LOCK=
+    RECEIVE_WORK=
+    RECEIVE_WT=
+    RECEIVE_WT_MADE=
+    RECEIVE_REPORTS=
+    RECEIVE_MERGED=
+    RECEIVE_DEADLINE=
+    RECEIVE_WORKFLOW_CHANGED=
+    RECEIVE_WORKFLOW_ID=
+    RECEIVE_AUDIT_BASE=
+    : >"$RECEIVE_TMP/filternames" || exit 2
+    RECEIVE_APPROVED=' '
+    RECEIVE_CONTRACT_KEY=
+    RECEIVE_CONTRACT_SOURCE=
+    RECEIVE_CONTRACT_ISSUE_PATH=
+    RECEIVE_CONTRACT_ISSUE_ID=
+    RECEIVE_MERGE_SHA=
+    receive_preflight || exit 2
+    receive_read_pr || exit 2
+    [ "$RECEIVE_PR_BASE_SHA" = "$RECEIVE_BASE" ] ||
+        receive_stop "the base of the pull request ($RECEIVE_PR_BASE_SHA) is not the tip of $RECEIVE_BASE_NAME on origin ($RECEIVE_BASE)." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    printf 'Pull request: #%s (%s:%s -> %s:%s)\n' \
+        "$RECEIVE_NUMBER" "$RECEIVE_FORK_NAME" "$RECEIVE_REF" \
+        "$RECEIVE_REPO" "$RECEIVE_BASE_NAME"
+    receive_checkout_exact_head || exit 2
+    rn_merge_base=$(receive_git_out "$RECEIVE_WT" "git merge-base" \
+        merge-base "$RECEIVE_BASE" "$RECEIVE_HEAD") || exit
+    receive_read_contract "$rn_merge_base" "$RECEIVE_HEAD" || exit 2
+    RECEIVE_CONTRACT_ONE_KEY=$RECEIVE_CONTRACT_KEY
+    cp "$RECEIVE_TMP/contract.title" "$RECEIVE_TMP/contract1.title" || exit 2
+    cp "$RECEIVE_TMP/contract.body" "$RECEIVE_TMP/contract1.body" || exit 2
+    printf 'Contract: %s\n' "$RECEIVE_CONTRACT_SOURCE"
+    RECEIVE_AUDIT_BASE=$RECEIVE_BASE
+    if [ "$RECEIVE_WORKFLOW_CHANGED" = yes ]; then
+        RECEIVE_AUDIT_BASE=$rn_merge_base
+        RECEIVE_CANDIDATE=$RECEIVE_HEAD
+    else
+        receive_prepare_candidate || exit 2
+        [ "$RECEIVE_CANDIDATE" = "$RECEIVE_HEAD" ] ||
+            printf 'Candidate: %s\n' "$RECEIVE_CANDIDATE"
+    fi
+    receive_read_contract "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" || exit 2
+    receive_same_contract || exit 2
+    receive_check_registry "$RECEIVE_CANDIDATE" || exit 2
+    if [ "$RECEIVE_WORKFLOW_CHANGED" != yes ]; then
+        receive_merge_settings "$RECEIVE_HEAD" || exit 2
+        receive_workflow_id || exit 2
+        receive_recheck "$RECEIVE_HEAD" || exit 2
+        receive_fork_remote_ok "$RECEIVE_HEAD" || exit 2
+        if [ "$RECEIVE_CANDIDATE" = "$RECEIVE_HEAD" ]; then
+            receive_ci_inspect || exit 2
+        fi
+    fi
+    receive_run_audits || exit 2
+    if [ "$RECEIVE_WORKFLOW_CHANGED" = yes ]; then
+        receive_stop "the pull request changes .github/workflows/; receive never pushes, approves or merges it." \
+            "a person reviews pull request $RECEIVE_NUMBER by hand"
+    fi
+    if [ "$RECEIVE_ACCEPTED" != yes ]; then
+        receive_stop "the lead auditor asks for changes." \
+            "the author fixes the findings, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again" \
+            "changes needed"
+    fi
+    printf 'Lead: accepted\n'
+    receive_merge_settings "$RECEIVE_HEAD" || exit 2
+    receive_workflow_id || exit 2
+    receive_recheck "$RECEIVE_HEAD" || exit 2
+    receive_fork_remote_ok "$RECEIVE_HEAD" || exit 2
+    rn_pushed=no
+    RECEIVE_DEADLINE=$(( $(date +%s) + 600 ))
+    export RECEIVE_DEADLINE
+    if [ "$RECEIVE_CANDIDATE" != "$RECEIVE_HEAD" ]; then
+        [ "$RECEIVE_NOW_CAN_EDIT" = true ] ||
+            receive_stop "the fork no longer lets maintainers edit the branch." \
+                "a person reviews pull request $RECEIVE_NUMBER by hand"
+        receive_lease_push || exit 2
+        rn_pushed=yes
+    fi
+    if [ "$rn_pushed" = yes ]; then
+        receive_wait_own_pushed_head || exit 2
+    fi
+    receive_wait_ci "$rn_pushed" || exit 2
+    receive_pr_checks || exit 2
+    receive_workflow_id || exit 2
+    receive_ci_verify || exit 2
+    receive_fork_remote_ok "$RECEIVE_CANDIDATE" || exit 2
+    receive_merge_settings "$RECEIVE_CANDIDATE" || exit 2
+    receive_fetch_base || exit 2
+    receive_recheck "$RECEIVE_CANDIDATE" || exit 2
+    receive_merge_and_confirm || exit 2
+    RECEIVE_DEADLINE=
+    receive_fast_forward_main || exit 2
+    printf '%s\n' 'Verdict: merged' 'Next: none'
+    exit 0
+)
+
 new_run() {
     audits=$2
     [ "$1" = work ] || audits=$(run_limit)
@@ -5626,6 +7710,9 @@ case $command in
         need
         [ $# -eq 0 ] || refuse "usage: blt-loop sync"
         fork_sync
+        ;;
+    receive)
+        role_receive "$@"
         ;;
     status)
         need

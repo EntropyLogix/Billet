@@ -6766,8 +6766,8 @@ report_table() {
         }
         function plural(n, one, many) { return n " " (n == 1 ? one : many) }
         function add(r, j, t) {
-            if (t == "n/a" || t == "") unk[r, j]++
-            else { sum[r, j] += t; kn[r, j]++ }
+            if (t == "n/a" || t == "") { unk[r, j]++; tunk[j]++ }
+            else { sum[r, j] += t; kn[r, j]++; tsum[j] += t; tkn[j]++ }
         }
         function shown(s, k, u) { return k == 0 ? "n/a" : num(s) (u > 0 ? "+" : "") }
         function pad(s, w, right) {
@@ -6818,10 +6818,8 @@ report_table() {
                 out[lines, 1] = cell[r, 1]; out[lines, 2] = cell[r, 2]; out[lines, 3] = count[r]
                 out[lines, 4] = cell[r, 4]; out[lines, 5] = cell[r, 5]; out[lines, 6] = cell[r, 6]
                 out[lines, 7] = sup[r] ? "-" : clock(secs[r])
-                for (j = 1; j <= 4; j++) {
+                for (j = 1; j <= 4; j++)
                     out[lines, 7 + j] = shown(sum[r, j], kn[r, j], unk[r, j])
-                    tsum[j] += sum[r, j]; tkn[j] += kn[r, j]; tunk[j] += unk[r, j]
-                }
                 totalcount += count[r]
                 if (!sup[r]) totaltime += secs[r]
             }

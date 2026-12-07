@@ -8,8 +8,9 @@
   main checkout (`../Billet-bN`), created from the current `main`, and
   integrated with `git rebase main` and `git merge --ff-only`. Create new
   issues with `blt add` in the `main` checkout, so numbers are not duplicated.
-- Put temporary files in the project's `tmp/`, not in `/tmp`. Send nothing from
-  the repository off this machine without an explicit request.
+- Put temporary files in the project's `tmp/`, not in `/tmp`. Run tests and
+  gates with the default `TMPDIR`. Send nothing from the repository off this
+  machine without an explicit request.
 - Wait for a long process to finish instead of polling it; then check its exit
   code once.
 - Before handing work over, pass the gates from the README: `cargo fmt`,

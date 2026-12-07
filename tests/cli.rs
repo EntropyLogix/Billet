@@ -26996,6 +26996,9 @@ fn loop_receive_stops_for_contract_problems() {
                 add(dir, "Send work");
                 fs::create_dir_all(dir.join(".BLT/open")).unwrap();
                 fs::write(dir.join(".BLT/open/0abcde.md"), "x\n").unwrap();
+                let blob = fork_git(dir, &["hash-object", "-w", ".BLT/open/0abcde.md"]);
+                let info = format!("100644,{},.BLT/open/0abcde.md", blob.trim());
+                fork_git(dir, &["update-index", "--add", "--cacheinfo", &info]);
             }),
             "files outside",
         ),

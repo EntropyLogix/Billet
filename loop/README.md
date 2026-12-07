@@ -501,6 +501,8 @@ text), and audits only the diff with the owner's audit profile: the tool
 checks the request out, the audit roles read the diff and never run pull
 request code. Ordinary code outside `.blt/` does not stop the run. When
 the head is behind upstream it rebases.
+If the issue is new or proposed in the base, receive shows its title and
+text and waits for `yes` before the audit. Without `yes` it stops.
 A new issue keeps its number only when it already has the largest number
 in the base plus one; a taken or otherwise different number is renumbered.
 The result is pushed to the fork with a lease when the owner may edit the

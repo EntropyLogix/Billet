@@ -11519,10 +11519,15 @@ fn loop_sessions_run_the_agents() {
     );
     into_review(&s.main, &id);
     let before = s.calls().len();
-    s.refused(
-        &["session", "start", &id, "audit", "--extra", "4"],
-        &[],
-        "the run of",
+    assert_eq!(
+        s.refused_next(
+            &["session", "start", &id, "audit", "--extra", "4"],
+            &id,
+            &format!("the run of {id} has no extra auditor 4: it has 2, numbered from 2."),
+        ),
+        format!(
+            "Next: blt-loop audit {id} (the lead; extra auditors in parallel: blt-loop audit {id} --extra)"
+        )
     );
     let out = s.ok(
         &["session", "start", &id, "audit", "--extra", "3"],
@@ -12038,6 +12043,11 @@ fn loop_session_starts_a_failed_role_again() {
     assert_eq!(
         next,
         format!("Next: blt-loop audit {id} (the lead; reports: 2)")
+    );
+    s.refused_next(
+        &["session", "start", &id, "audit", "--extra", "3"],
+        &id,
+        &format!("the run of {id} has no extra auditor 3: it has 1, numbered from 2."),
     );
 
     s.ok(&["session", "start", &id, "audit"], &[("FAKE_ACT", "fail")]);
@@ -12965,11 +12975,28 @@ fn loop_session_starts_the_contract_auditor() {
         "contract audit after the designer and the architect",
     );
     set_verdict("no findings");
+    assert_eq!(
+        exists(
+            "designer",
+            "designer after a contract audit with no findings, claimed by the architect",
+        ),
+        format!("Next: blt-loop architect {id} (the architect continues)")
+    );
+    ok(&s.main, &["unclaim", &id]);
+    assert_eq!(
+        exists(
+            "designer",
+            "designer after a contract audit with no findings, not claimed",
+        ),
+        format!(
+            "Next: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}"
+        )
+    );
     claim_by("contract-auditor");
     assert_eq!(
         exists(
             "designer",
-            "designer after a contract audit with no findings",
+            "designer after a contract audit with no findings, claimed by the contract auditor",
         ),
         format!("Next: blt-loop audit {id} (the contract auditor continues)")
     );

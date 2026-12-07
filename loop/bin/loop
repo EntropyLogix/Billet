@@ -4377,9 +4377,9 @@ receive_issue_at() {
             "a person reviews the pull request by hand" ;;
     esac
     ia_rec=$(cat "$RECEIVE_TMP/ia.jsonl")
-    ia_kind=$(printf '%s' "$ia_rec" | jq -r '.kind') || exit
     ia_path=$(printf '%s' "$ia_rec" | jq -r '.path') || exit
-    [ "$ia_kind" = blob ] ||
+    jq -e '.kind == "blob" and (.mode == "100644" or .mode == "100755")' \
+        "$RECEIVE_TMP/ia.jsonl" >/dev/null ||
         receive_stop "$ia_path is not a regular file in $(printf '%.7s' "$1")." \
             "a person reviews the pull request by hand"
     RECEIVE_ISSUE_PATH=$ia_path
@@ -4537,6 +4537,45 @@ receive_same_contract() {
         cmp -s "$RECEIVE_TMP/contract1.body" "$RECEIVE_TMP/contract.body"; } ||
         receive_stop "the repair changed the contract." \
             "a person reviews the pull request by hand"
+}
+
+receive_confirm_contract() {
+    [ -n "$RECEIVE_CONTRACT_KEY" ] || return 0
+    receive_issue_at "$RECEIVE_BASE" "$RECEIVE_CONTRACT_KEY" || exit
+    if [ -n "$RECEIVE_ISSUE_PATH" ]; then
+        cc_registry=$RECEIVE_TMP/base/.blt
+        mkdir -p "$cc_registry/open" "$cc_registry/closed" || exit 2
+        : >"$cc_registry/memory.md" || exit 2
+        printf '%s\n' '{"prefix":"B"}' >"$cc_registry/config.json" || exit 2
+        receive_blob_to "$RECEIVE_BASE" "$RECEIVE_ISSUE_PATH" \
+            "$RECEIVE_TMP/base/$RECEIVE_ISSUE_PATH" || exit
+        if (cd "$RECEIVE_TMP/base" && BLT_DIR=.blt \
+            receive_timed 120 blt show "$RECEIVE_CONTRACT_KEY" --json) \
+            >"$RECEIVE_TMP/base-issue.json" 2>"$RECEIVE_TMP/err"; then
+            :
+        else
+            cc_rc=$?
+            [ "$cc_rc" -eq 124 ] && receive_timed_out blt
+            receive_stop "blt show $RECEIVE_CONTRACT_KEY failed in the base: $(receive_err)" \
+                "a person reviews the pull request by hand"
+        fi
+        cc_status=$(jq -er --arg k "$RECEIVE_CONTRACT_KEY" \
+            'select(.key == $k) | .status | select(type == "string" and length > 0)' \
+            "$RECEIVE_TMP/base-issue.json" 2>/dev/null) ||
+            receive_stop "blt show $RECEIVE_CONTRACT_KEY returned unexpected base data." \
+                "a person reviews the pull request by hand"
+        [ "$cc_status" != proposed ] && return 0
+    fi
+    printf '%s\n' 'Issue title and description:'
+    jq -Rrs 'gsub("[\u0000-\u0008\u000b-\u001f\u007f-\u009f]"; "?") |
+        split("\n") | map("  " + .) | join("\n")' "$RECEIVE_TMP/contract.txt" || exit 2
+    printf '%s\n' 'Take this issue as the contract? Type yes.'
+    for cc_expected in y e s '\n'; do
+        cc_byte=$(dd bs=1 count=1 2>/dev/null | LC_ALL=C od -An -tc | tr -d '[:space:]')
+        [ "$cc_byte" = "$cc_expected" ] ||
+            receive_stop "the issue was not taken as the contract (the answer was not yes)." \
+                "run $RECEIVE_CMD receive $RECEIVE_NUMBER in a terminal and answer yes to take the issue as the contract"
+    done
 }
 
 receive_check_registry() {
@@ -5581,6 +5620,7 @@ role_receive() (
     receive_read_contract "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" || exit 2
     receive_same_contract || exit 2
     receive_check_registry "$RECEIVE_CANDIDATE" || exit 2
+    receive_confirm_contract || exit 2
     if [ "$RECEIVE_WORKFLOW_CHANGED" != yes ]; then
         receive_merge_settings "$RECEIVE_HEAD" || exit 2
         receive_workflow_id || exit 2

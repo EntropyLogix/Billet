@@ -26590,7 +26590,17 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
     )
     .unwrap();
     set_mode(&f.owner.join(".git/hooks/post-checkout"), 0o755);
-    let id = add(&f.fork, "Send a feature");
+    let id = ok(
+        &f.fork,
+        &[
+            "add",
+            "Send a feature",
+            "--body",
+            "Add a feature.\nKeep the old path.",
+        ],
+    )
+    .trim()
+    .to_string();
     let key = key_of(&f.fork, &id);
     let sha = f.pr_branch("work", |dir| {
         let issue = dir.join(format!(".blt/open/{key}.md"));
@@ -26618,7 +26628,7 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
     let base = f.base_sha();
     f.write_pr(7, "work", &sha, true);
     f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
-    let o = f.receive(&["receive", "7"], None);
+    let o = f.receive(&["receive", "7"], Some("yes\n"));
     let (out, err) = (
         String::from_utf8_lossy(&o.stdout).to_string(),
         String::from_utf8_lossy(&o.stderr).to_string(),
@@ -26626,6 +26636,11 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
     assert_eq!(o.status.code(), Some(0), "{out} {err}");
     assert!(
         out.contains(&format!("Contract: .blt/open/{key}.md\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains("Issue title and description:\n  Send a feature\n  \n  Add a feature.\n  Keep the old path.")
+            && out.contains("\nTake this issue as the contract? Type yes.\n"),
         "{out}"
     );
     assert!(
@@ -26818,8 +26833,17 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
 fn loop_receive_open_to_closed_and_title_contract() {
     let f = Fork::new("receive-contracts");
     f.receive_setup();
-    let id = f.owner_issue("Upstream issue");
+    let id = add(&f.owner, "Upstream issue");
     let key = key_of(&f.owner, &id);
+    let path = f.owner.join(format!(".blt/open/{key}.md"));
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("status: open", "status\u{a0}: open");
+    fs::write(path, text).unwrap();
+    assert_eq!(show_value(&f.owner, &id)["status"], "open");
+    ok(&f.owner, &["check"]);
+    f.commit_all(&f.owner, "Add upstream issue");
+    f.owner_push();
     fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
     let sha = f.pr_branch("work", |dir| {
         fs::create_dir_all(dir.join(".blt/closed")).unwrap();
@@ -26831,7 +26855,7 @@ fn loop_receive_open_to_closed_and_title_contract() {
         let path = dir.join(format!(".blt/closed/{key}.md"));
         let text = fs::read_to_string(&path)
             .unwrap()
-            .replace("status: open", "status: closed")
+            .replace("status\u{a0}: open", "status: closed")
             .replace("closed_at: null", "closed_at: \"2025-01-02T00:00:00Z\"");
         fs::write(path, text).unwrap();
         fs::write(dir.join("feature.txt"), "feature\n").unwrap();
@@ -26846,6 +26870,7 @@ fn loop_receive_open_to_closed_and_title_contract() {
         out.contains(&format!("Contract: .blt/closed/{key}.md\n")),
         "{out}"
     );
+    assert!(!out.contains("Take this issue as the contract?"), "{out}");
     assert!(out.contains("Merged: #7\n"), "{out}");
     let sha = f.pr_branch("docs", |dir| {
         fs::write(dir.join("docs.txt"), "docs\n").unwrap();
@@ -26866,6 +26891,7 @@ fn loop_receive_open_to_closed_and_title_contract() {
         out.contains("Contract: Pull request title and text\n"),
         "{out}"
     );
+    assert!(!out.contains("Take this issue as the contract?"), "{out}");
     assert!(out.contains("Merged: #8\n"), "{out}");
     let wts = f.receive_worktrees();
     assert_eq!(wts.len(), 2, "{wts:?}");
@@ -26894,6 +26920,33 @@ fn loop_receive_open_to_closed_and_title_contract() {
     );
     assert!(err.contains("Verdict: not merged"), "{err}");
     assert!(!f.d.join("merge-called").exists(), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_asks_for_an_issue_proposed_in_the_base() {
+    let f = Fork::new("receive-proposed");
+    f.receive_setup();
+    let id = ok(&f.owner, &["add", "Proposed work", "--proposed"])
+        .trim()
+        .to_string();
+    f.commit_all(&f.owner, "Add proposal");
+    f.owner_push();
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let sha = f.pr_branch("work", |dir| {
+        ok(dir, &["approve", &id]);
+    });
+    f.write_pr(7, "work", &sha, true);
+    let (out, err) = f.receive_fail_stdin(&["receive", "7"], "no\n");
+    assert!(
+        out.contains("\nTake this issue as the contract? Type yes.\n"),
+        "{out}"
+    );
+    assert!(
+        err.contains("the issue was not taken as the contract"),
+        "{err}"
+    );
+    assert!(f.agent_calls().is_empty(), "no audit without consent");
 }
 
 #[cfg(unix)]
@@ -27014,7 +27067,11 @@ fn loop_receive_stops_for_contract_problems() {
     for (n, (branch, build, message)) in (10..).zip(cases) {
         let sha = f.pr_branch(&branch, build);
         f.write_pr(n, &branch, &sha, true);
-        let (out, err) = f.receive_fail(&["receive", &n.to_string()]);
+        let (out, err) = if branch == "workflow" || branch == "workflow-move" {
+            f.receive_fail_stdin(&["receive", &n.to_string()], "yes\n")
+        } else {
+            f.receive_fail(&["receive", &n.to_string()])
+        };
         assert!(err.contains(message), "{branch}: {err}");
         assert!(
             err.contains("a person reviews") || err.contains("a person checks"),
@@ -27089,7 +27146,7 @@ fn loop_receive_stops_for_contract_problems() {
     fork_git(&f.owner, &["commit", "-q", "-m", "unrelated"]);
     fork_git(&f.owner, &["push", "-q", "origin", "main"]);
     f.write_pr(22, "workflow-stale", &wsha, false);
-    let (out, err) = f.receive_fail(&["receive", "22"]);
+    let (out, err) = f.receive_fail_stdin(&["receive", "22"], "yes\n");
     assert!(err.contains("changes .github/workflows/"), "{err}");
     let stale: Vec<_> = f
         .agent_calls()
@@ -27192,7 +27249,36 @@ fn receive_repair(update_pr_base: bool) -> Fork {
     if update_pr_base {
         fs::write(f.d.join("update-pr-base-on-push"), "").unwrap();
     }
-    let o = f.receive(&["receive", "7"], None);
+    if !update_pr_base {
+        for answer in [None, Some("y\0es\n"), Some("yes \n"), Some("yes")] {
+            let (out, err) = match answer {
+                Some(answer) => f.receive_fail_stdin(&["receive", "7"], answer),
+                None => f.receive_fail(&["receive", "7"]),
+            };
+            assert!(
+                out.contains("\nTake this issue as the contract? Type yes.\n"),
+                "{out}"
+            );
+            assert!(
+                err.contains("the issue was not taken as the contract"),
+                "{err}"
+            );
+            assert!(err.contains("\nNext: "), "{err}");
+            assert!(f.agent_calls().is_empty(), "no audit without consent");
+            assert!(
+                f.receive_worktrees().is_empty(),
+                "no audit reports without consent"
+            );
+            assert!(!f.d.join("merge-called").exists());
+            assert!(!f.d.join("approved-555").exists());
+            assert_eq!(
+                fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
+                tip,
+                "the stale branch is not pushed without consent"
+            );
+        }
+    }
+    let o = f.receive(&["receive", "7"], Some("yes\n"));
     let (out, err) = (
         String::from_utf8_lossy(&o.stdout).to_string(),
         String::from_utf8_lossy(&o.stderr).to_string(),

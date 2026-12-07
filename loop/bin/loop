@@ -4063,9 +4063,6 @@ receive_check_pr() {
         receive_stop "pull request $RECEIVE_NUMBER targets $cp_ref, not $RECEIVE_BASE_NAME." \
             "run $RECEIVE_CMD receive N with a pull request to $RECEIVE_BASE_NAME"
     fi
-    jq -e '.base.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")' "$cp_file" >/dev/null ||
-        receive_stop "GitHub returned unexpected pull request data." \
-            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     jq -e '.head.repo.fork == true' "$cp_file" >/dev/null ||
         receive_stop "pull request $RECEIVE_NUMBER is not from a fork." \
             "run $RECEIVE_CMD receive N with a pull request from a fork"
@@ -4101,7 +4098,6 @@ receive_check_pr() {
         receive_stop "GitHub returned unexpected pull request data." \
             "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     RECEIVE_NOW_BASE_ID=$(jq -r '.base.repo.id' "$cp_file") || exit
-    RECEIVE_NOW_BASE_SHA=$(jq -r '.base.sha' "$cp_file") || exit
     RECEIVE_NOW_FORK=$(jq -r '.head.repo.full_name' "$cp_file") || exit
     RECEIVE_NOW_FORK_ID=$(jq -r '.head.repo.id' "$cp_file") || exit
     RECEIVE_NOW_REF=$(jq -r '.head.ref' "$cp_file") || exit
@@ -4117,7 +4113,6 @@ receive_read_pr() {
         >"$RECEIVE_TMP/pr.json" || exit
     receive_check_pr "$RECEIVE_TMP/pr.json" || exit
     RECEIVE_BASE_ID=$RECEIVE_NOW_BASE_ID
-    RECEIVE_PR_BASE_SHA=$RECEIVE_NOW_BASE_SHA
     RECEIVE_FORK_NAME=$RECEIVE_NOW_FORK
     RECEIVE_FORK_ID=$RECEIVE_NOW_FORK_ID
     RECEIVE_REF=$RECEIVE_NOW_REF
@@ -4134,8 +4129,7 @@ receive_check_live() {
         receive_stop "$RECEIVE_BASE_NAME on origin moved during the run." \
             "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     receive_check_pr "$1" || exit
-    { [ "$RECEIVE_NOW_BASE_ID" = "$RECEIVE_BASE_ID" ] &&
-        [ "$RECEIVE_NOW_BASE_SHA" = "$RECEIVE_PR_BASE_SHA" ]; } ||
+    [ "$RECEIVE_NOW_BASE_ID" = "$RECEIVE_BASE_ID" ] ||
         receive_stop "the base of pull request $RECEIVE_NUMBER moved during the run." \
             "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     { [ "$RECEIVE_NOW_FORK_ID" = "$RECEIVE_FORK_ID" ] &&
@@ -5087,7 +5081,7 @@ receive_run_identity() {
         ri_v=$(jq -r --argjson n "$RECEIVE_NUMBER" \
             --arg cand "$RECEIVE_CANDIDATE" --arg ref "$RECEIVE_REF" \
             --argjson fid "$RECEIVE_FORK_ID" --arg bn "$RECEIVE_BASE_NAME" \
-            --arg bs "$RECEIVE_BASE" --argjson bid "$RECEIVE_BASE_ID" '
+            --argjson bid "$RECEIVE_BASE_ID" '
             .pull_requests as $p
             | if ($p | length) != 1 then "unclear"
               else $p[0] as $l
@@ -5099,7 +5093,7 @@ receive_run_identity() {
                      or ($l.base.repo | type) != "object" then "unclear"
                 elif $l.head.sha == $cand and $l.head.ref == $ref
                      and $l.head.repo.id == $fid and $l.base.ref == $bn
-                     and $l.base.sha == $bs and $l.base.repo.id == $bid
+                     and $l.base.repo.id == $bid
                 then "true" else "false" end end' "$1" 2>/dev/null) || ri_v=
         case $ri_v in
             true) return 0 ;;
@@ -5141,7 +5135,7 @@ receive_run_identity() {
     printf '%s' "$ri_pulls" | jq -e --argjson n "$RECEIVE_NUMBER" \
         --arg cand "$RECEIVE_CANDIDATE" --arg ref "$RECEIVE_REF" \
         --argjson fid "$RECEIVE_FORK_ID" --arg bn "$RECEIVE_BASE_NAME" \
-        --arg bs "$RECEIVE_BASE" --argjson bid "$RECEIVE_BASE_ID" \
+        --argjson bid "$RECEIVE_BASE_ID" \
         --arg created "$ri_created" --slurpfile run "$1" '
         def utcok: type == "string"
             and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")
@@ -5156,7 +5150,7 @@ receive_run_identity() {
         and .[0].number == $n and .[0].state == "open"
         and (.[0].base | type) == "object"
         and (.[0].base.repo | type) == "object"
-        and .[0].base.ref == $bn and .[0].base.sha == $bs
+        and .[0].base.ref == $bn
         and .[0].base.repo.id == $bid
         and ($run.created_at | utcok) and ($created | utcok)
         and (($run.created_at | fromdateiso8601) >= ($created | fromdateiso8601))' \

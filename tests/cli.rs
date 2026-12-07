@@ -26191,7 +26191,14 @@ for f in "$GH_DIR"/pr-*.json; do
     [ -f "$f" ] || continue
     ref=$(jq -r '.head.ref' "$f") || continue
     sha=$(git -C "$(cat "$GH_DIR/fork-path")" rev-parse "refs/heads/$ref" 2>/dev/null) || continue
-    jq --arg s "$sha" '.head.sha=$s' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+    if [ -f "$GH_DIR/update-pr-base-on-push" ] &&
+        jq -e --arg s "$sha" '.head.sha != $s' "$f" >/dev/null; then
+        base=$(git -C "$(cat "$GH_DIR/up-path")" rev-parse refs/heads/main) || exit 1
+        jq --arg s "$sha" --arg b "$base" '.head.sha=$s | .base.sha=$b' "$f" >"$f.tmp" || exit 1
+    else
+        jq --arg s "$sha" '.head.sha=$s' "$f" >"$f.tmp" || exit 1
+    fi
+    mv "$f.tmp" "$f" || exit 1
     latest="$ref $sha"
 done
 if [ -n "$latest" ] && [ -f "$GH_DIR/runs.json" ]; then
@@ -27151,8 +27158,7 @@ fn loop_receive_stops_for_contract_problems() {
 }
 
 #[cfg(unix)]
-#[test]
-fn loop_receive_repairs_and_comments() {
+fn receive_repair(update_pr_base: bool) -> Fork {
     let f = Fork::new("receive-repair");
     f.receive_setup();
     for title in ["Owner a", "Owner b", "Owner c"] {
@@ -27177,13 +27183,25 @@ fn loop_receive_repairs_and_comments() {
         "origin/main moved after the pull request opened"
     );
     fork_git(&f.fork, &["fetch", "-q", "upstream"]);
-    f.write_runs(&[f.tracked_run(7, "work", 555, "action_required", Value::Null)]);
+    let mut run = f.tracked_run(7, "work", 555, "action_required", Value::Null);
+    run["pull_requests"][0]["base"]["sha"] = json!(pr_base);
+    f.write_runs(&[run]);
+    if update_pr_base {
+        fs::write(f.d.join("update-pr-base-on-push"), "").unwrap();
+    }
     let o = f.receive(&["receive", "7"], None);
     let (out, err) = (
         String::from_utf8_lossy(&o.stdout).to_string(),
         String::from_utf8_lossy(&o.stderr).to_string(),
     );
     assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    let pr: Value = serde_json::from_slice(&fs::read(f.d.join("pr-7.json")).unwrap()).unwrap();
+    let expected_pr_base = if update_pr_base {
+        &origin_base
+    } else {
+        &pr_base
+    };
+    assert_eq!(pr["base"]["sha"], expected_pr_base.as_str());
     let pushed = out
         .lines()
         .find(|l| l.starts_with("Pushed: "))
@@ -27193,6 +27211,8 @@ fn loop_receive_repairs_and_comments() {
         "{pushed}"
     );
     let candidate = pushed.rsplit(' ').next().unwrap();
+    assert_ne!(candidate, tip);
+    assert_eq!(pr["head"]["sha"], candidate);
     for (a, b) in [
         ("Lead: accepted", "Pushed: "),
         ("Pushed: ", "Approved CI: 555"),
@@ -27254,6 +27274,24 @@ fn loop_receive_repairs_and_comments() {
         fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
         candidate
     );
+    assert_eq!(
+        f.base_sha(),
+        candidate,
+        "origin/main advances to the merged candidate"
+    );
+    f
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_repairs_with_stale_pr_base() {
+    receive_repair(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_repairs_and_comments() {
+    let f = receive_repair(true);
     let id = add(&f.fork, "Send work again");
     let key = key_of(&f.fork, &id);
     fork_git(&f.fork, &["checkout", "-qb", "noedit"]);
@@ -27592,14 +27630,17 @@ fn loop_receive_ci_and_merge_gates() {
     fs::remove_file(f.d.join("checks-code")).unwrap();
     fs::remove_file(f.d.join("approved-556")).unwrap();
     assert!(!f.d.join("merge-called").exists());
+    let stale_base = f.base_sha();
     fs::write(f.d.join("shift-base"), "").unwrap();
     f.write_runs(&[f.tracked_run(8, "queued", 556, "action_required", Value::Null)]);
     let (_, err) = f.receive_fail(&["receive", "8"]);
-    assert!(err.contains("moved during the run"), "{err}");
+    assert!(err.contains("main on origin moved during the run"), "{err}");
+    assert_ne!(f.base_sha(), stale_base);
     assert!(
         !f.d.join("approved-556").exists(),
         "a base move between polls stops any approval"
     );
+    assert!(!f.d.join("merge-called").exists());
     let owner_tip = fork_git(&f.owner, &["rev-parse", "HEAD"])
         .trim()
         .to_string();
@@ -27610,7 +27651,7 @@ fn loop_receive_ci_and_merge_gates() {
     f.write_pr(8, "queued", &tip, true);
     f.write_runs(&[f.tracked_run(8, "queued", 556, "completed", json!("success"))]);
     let (out, err) = f.receive_fail(&["receive", "8"]);
-    assert!(err.contains("moved during the run"), "{err}");
+    assert!(err.contains("main on origin moved during the run"), "{err}");
     assert!(
         out.contains("Pushed:"),
         "the base moves at the final gate, after push and ci: {out}"
@@ -27645,7 +27686,7 @@ fn loop_receive_ci_and_merge_gates() {
             "receive_track": true,
             "head": {"ref": "queued", "sha": "TRACK",
                      "repo": {"id": 77, "full_name": "CONTRIB/REPO"}},
-            "base": {"ref": "main", "sha": f.base_sha(),
+            "base": {"ref": "main", "sha": stale_base,
                      "repo": {"id": 66, "full_name": "OWNER/REPO"}},
             "created_at": "2025-01-01T00:00:00Z",
         }]))
@@ -27660,7 +27701,7 @@ fn loop_receive_ci_and_merge_gates() {
     assert_eq!(o.status.code(), Some(0), "{out} {err}");
     assert!(
         out.contains("Merged: #8\n"),
-        "a run proven by the unique head record merges: {out}"
+        "a run proven by the unique head record merges with a stale pull request base SHA: {out}"
     );
     fs::remove_file(f.d.join("merge-called")).unwrap();
     fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);

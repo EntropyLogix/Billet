@@ -759,7 +759,9 @@ from its diff.
 `blt-loop close ID` starts the closer. blt-loop refuses it unless the issue
 is in review, the last round's decision is accepted, the handoff records
 the code's worktree and branch, the code fingerprint is the one in the
-last handoff, and the recorded checkout is still on the recorded branch;
+last handoff, and the recorded checkout is still on the recorded branch
+(in the main checkout, a HEAD that only moved forward also counts when
+the diff and untracked fingerprints are the same);
 for a linked worktree, the main checkout must be on a branch. blt-loop also
 refuses, before any step, when the registry's directory is not in the
 main checkout's repository or not in git: the message gives the registry's
@@ -774,16 +776,39 @@ for that issue only, to do these steps without asking, in this order:
   `git merge --ff-only`, and run `blt-loop close ID --finish --summary TEXT`
   (which removes the worktree, deletes the branch, runs `blt close`, and
   commits the issue's `.blt` files on the main checkout's branch, so the
-  issue is closed there). Before the merge, the closer runs the
-  repository's gates again only when the main checkout's branch changed
-  files outside `.blt` since the base on which the gates last passed (first
-  the audited base). When the merge fails because that branch moved during
-  the gates, this is not a stop: the closer rebases again, uses the same
-  rule for the gates, and merges again; after 3 failed merges it stops;
+  issue is closed there). Before the merge, the closer runs
+  `blt-loop close ID --check-base`: it compares the base on which the
+  gates last passed (first the audited base) with the new base and says
+  `Gates: run again` when files outside `.blt` changed between them, else
+  `Gates: still valid`; when the base moved it lists the new commits of
+  the main checkout's branch. A submodule (a gitlink) in any of these
+  trees or in the worktree always gives `Gates: run again`. After the gates pass,
+  run the `Save the pass` command from that check. It saves the checked
+  base for the next check and refuses if a new check took its place or
+  the branch tip changed. When the merge fails because that branch moved
+  during the gates, this is not a stop: the closer rebases again, checks the
+  base again, and merges again; after 3 failed merges it stops;
 - code in the main checkout (2 steps): commit the code on its branch, and
   run `blt-loop close ID --finish --summary TEXT` (which runs `blt close`
   and commits the issue's `.blt` files); there is nothing to rebase, merge,
-  or remove.
+  or remove. When commits came to the main checkout's branch after the
+  handoff but the code itself did not change, the code still counts as
+  the handoff code: the header lists the new commits and says
+  `Gates: run again` if files outside `.blt` differ between the old and
+  new HEADs or in any new commit's diff from its first parent (an empty
+  tree for a root commit). Otherwise it says `Gates: still valid`. With a
+  submodule (a gitlink) in the old or new HEAD or in the worktree, a moved
+  HEAD is not accepted: the closer refuses as it did before.
+  On `run again` the closer runs the repository's gates in the main
+  checkout before the steps and stops when one fails. After they pass,
+  run the `Save the pass` command from that check.
+  It saves the checked files outside `.blt` and refuses if a new check
+  took its place. It reads the bytes on disk, even when Git would change
+  them when adding a file. Finish stops if those files no longer match or a
+  later commit changed code. On a stop it lists any commits since the
+  last pass, or since the handoff if there was no new pass. The accepted
+  code commit and commits that change only `.blt` do not, by themselves,
+  make the gates due. Start `blt-loop close ID` again to run the gates.
 
 In a linked worktree the fingerprint check makes every change outside
 `.blt` the accepted work, so the code commit takes all of them. In the

@@ -1,7 +1,11 @@
 # Steps: code in the main checkout
 
-The code is already on {{MAIN_BRANCH}} in {{MAIN}}. It is the code of the
-audit, so do not run the gates again. Do the steps below in this order.
+The code is already on {{MAIN_BRANCH}} in {{MAIN}}. When the header says
+`Gates: run again`, run the repository's gates (AGENTS.md and the guides
+it names) in {{MAIN}} before the first step shown. If a gate fails,
+stop. If they pass, run the `Save the pass` command from this check. If
+the header says `Gates: still valid`, do not run them again. If finish asks for a
+new gate run, start again with `{{CLOSE_COMMAND}}`.
 
 1. **Commit the code.** Commit the files of the accepted change, and only
    them, as one commit on {{MAIN_BRANCH}}:

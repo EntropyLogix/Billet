@@ -9,7 +9,9 @@ only the files of the accepted change are the accepted work; other
 sessions may change other files there.
 
 The person who started this role for {{ID}} allows, for this issue only,
-the steps below: the code commit they name, the rebase, the merge, and
+the steps below: the code commit they name, the rebase, the merge,
+`{{LOOP}} close {{ID}} --check-base`, the `Save the pass` command from
+this check, and
 `{{LOOP}} close {{ID}} --finish`. For these steps only, this permission
 comes before the rules above and in AGENTS.md on commits and closing. Do
 not ask the person before these steps. Never push, unless the person

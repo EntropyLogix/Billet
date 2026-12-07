@@ -10012,7 +10012,7 @@ impl Closer {
                     .split('`')
                     .skip(1)
                     .step_by(2)
-                    .filter(|code| code.starts_with("cd "))
+                    .filter(|code| code.starts_with("cd ") && !code.ends_with(" --check-base"))
                     .collect();
                 assert_eq!(commands.len(), 1, "step {n}: {block}");
                 assert_eq!(commands[0], self.expected(n), "step {n}: {out}");
@@ -10069,18 +10069,15 @@ impl Closer {
             .unwrap()
     }
 
-    fn gate_files(&self, out: &str, gated: &str) -> String {
-        let diff = out
+    fn gate_command(&self, out: &str, flag: &str) -> Output {
+        let with_arg = format!(" {flag} ");
+        let command = out
             .split('`')
-            .find(|code| code.starts_with("git diff --name-only GATED NEW "))
+            .find(|code| {
+                code.starts_with("cd ") && (code.ends_with(flag) || code.contains(&with_arg))
+            })
             .unwrap_or_else(|| panic!("{out}"));
-        let new = closer_git(&self.code, &["merge-base", "HEAD", "main"]);
-        let command = diff
-            .replace("GATED", gated.trim())
-            .replace("NEW", new.trim());
-        let o = self.shell(&self.code, &command);
-        assert!(o.status.success(), "{command}: {o:?}");
-        String::from_utf8(o.stdout).unwrap()
+        self.shell(&self.code, command)
     }
 
     fn assert_closed(&self) {
@@ -14301,7 +14298,6 @@ fn loop_closer() {
     fs::write(&handoff, &text).unwrap();
 
     let out = c.close();
-    let base = closer_git(&c.main, &["rev-parse", "main~1"]);
     assert!(
         out.starts_with(&format!(
             "Role:  closer\nIssue: {id} (review)\nRound: 01\nRoot:  {m} (paths below are relative to it)\nWorktree: {w} (branch b1)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is on its own branch: rebase, merge, and removal\nStart: step 1 of 4\nDecision: accepted ({round}/decision.md)\nRead:  cd {m} && blt show {id} (the contract)\n       {round}/handoff.md\nWrite: no loop documents\n\n--- instructions ---\n",
@@ -14338,13 +14334,14 @@ fn loop_closer() {
         "(a conflict, a failed gate, a git or Billet error, or anything you do not expect), stop at once, unless the step says that this failure is not a stop.",
         "On a conflict, run `git rebase --abort` so the branch is as before, and stop.",
         &format!(
-            "GATED is the base on which the gates last passed: first {}, the base of the audited code.",
-            base.trim()
+            "Run `cd {} && blt-loop close {} --check-base`. If the check says `Gates: run again`, run the repository's gates (AGENTS.md and the guides it names) in",
+            c.root.display(),
+            c.id
         ),
-        "If it prints nothing, main changed no files outside `.blt`, and the gate result stays valid. If it prints files, run the repository's gates",
-        "If a gate fails, stop. If they pass, set GATED to NEW.",
+        "If a gate fails, stop. If they pass, run the `Save the pass` command from this check.",
+        "If the check says `Gates: still valid`, do not run the gates again.",
         "If the merge fails and `git merge-base --is-ancestor main HEAD` in",
-        "also fails, main moved after the rebase: this is not a stop. Do step 2 and this step again; keep GATED. After 3 failed merges, stop.",
+        "also fails, main moved after the rebase: this is not a stop. Do step 2 and this step again. After 3 failed merges, stop.",
         "If `git status --porcelain` still shows changes after the commit, stop.",
         "When the command has `--summary TEXT`, put one line about what the work changed, from the handoff, in place of TEXT.",
         "Never use `--force` or `-D`.",
@@ -14386,11 +14383,20 @@ fn loop_closer() {
     );
     let left = c.steps(&out);
     c.run_step(2, &left[0].1);
-    assert_eq!(
-        c.gate_files(&out, &base),
-        "other.txt\n",
-        "main changed code since the audited base, so the gates run again"
+    let other = closer_git(&c.main, &["log", "-1", "--format=%h %s", "main"]);
+    let check = c.gate_command(&out, "--check-base");
+    assert!(check.status.success(), "{check:?}");
+    let stdout = String::from_utf8(check.stdout).unwrap();
+    assert!(
+        stdout.starts_with(&format!(
+            "Gates: run again\nCommits since the gate base:\n{}\n",
+            other.trim()
+        )),
+        "main changed code since the audited base, so the gates run again: {stdout}"
     );
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&stdout, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
     c.run_step(3, &left[1].1);
     fs::write(c.code.join("code.txt"), "z\n").unwrap();
     c.refused(&format!(
@@ -14420,7 +14426,7 @@ fn loop_closer() {
     let out = c.close();
     assert!(
         out.contains(&format!(
-            "\nWorktree: {m} (branch main)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is in the main checkout: no rebase, merge, or removal\nStart: step 1 of 2\n",
+            "\nWorktree: {m} (branch main)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is in the main checkout: no rebase, merge, or removal\nGates: still valid\nStart: step 1 of 2\n",
             m = c.main.display(),
             f = c.fingerprint
         )) && out.contains("# Steps: code in the main checkout")
@@ -14432,7 +14438,9 @@ fn loop_closer() {
     );
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
-        "It is the code of the audit, so do not run the gates again.",
+        "When the header says `Gates: run again`, run the repository's gates (AGENTS.md and the guides it names) in",
+        "If a gate fails, stop. If they pass, run",
+        "If the header says `Gates: still valid`, do not run them again.",
         "Put the commit message in place of MESSAGE, before `--`. The commit takes only these files.",
         "Changes in other files are not the accepted work: they stay as they are, out of the commit, also when they are staged.",
         "When the command has `--summary TEXT`, put one line about what the work changed, from the handoff, in place of TEXT.",
@@ -14524,14 +14532,41 @@ fn loop_closer_merges_again_when_main_moves_with_a_registry_in_a_subdirectory() 
 #[cfg(unix)]
 fn closer_merges_again_when_main_moves(name: &str, registry: &str) {
     let c = Closer::new(name, registry, false, true, false);
-    let base = closer_git(&c.main, &["rev-parse", "main~1"]);
     let out = c.close();
     let steps = c.steps(&out);
     let (rebase, merge) = (&steps[1].1, &steps[2].1);
     c.run_step(1, &steps[0].1);
     c.run_step(2, rebase);
-    assert_eq!(c.gate_files(&out, &base), "other.txt\n");
-    let gated = closer_git(&c.code, &["merge-base", "HEAD", "main"]);
+
+    let other = closer_git(&c.main, &["log", "-1", "--format=%h %s", "main"]);
+    let check = c.gate_command(&out, "--check-base");
+    assert!(check.status.success(), "{check:?}");
+    let stdout = String::from_utf8(check.stdout).unwrap();
+    assert!(
+        stdout.starts_with(&format!(
+            "Gates: run again\nCommits since the gate base:\n{}\n",
+            other.trim()
+        )),
+        "main changed code since the audited base, so the gates run again: {stdout}"
+    );
+    let again = c.gate_command(&out, "--check-base");
+    let stdout = String::from_utf8(again.stdout).unwrap();
+    assert!(
+        stdout.starts_with(&format!(
+            "Gates: run again\nCommits since the gate base:\n{}\n",
+            other.trim()
+        )),
+        "a check without saved gates still says to run: {stdout}"
+    );
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&stdout, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    let valid = c.gate_command(&out, "--check-base");
+    assert_eq!(
+        String::from_utf8(valid.stdout).unwrap(),
+        "Gates: still valid\n"
+    );
+
     let moved = |file: &str| {
         closer_git(&c.main, &["add", file]);
         closer_git(&c.main, &["commit", "-qm", file]);
@@ -14540,21 +14575,53 @@ fn closer_merges_again_when_main_moves(name: &str, registry: &str) {
         let o = c.shell(&c.code, "git merge-base --is-ancestor main HEAD");
         assert!(!o.status.success(), "{o:?}");
         c.run_step(2, rebase);
+        closer_git(&c.main, &["log", "-1", "--format=%h %s", "main"])
     };
 
-    moved(&c.other_file);
+    let blt_commit = moved(&c.other_file);
+    let check = c.gate_command(&out, "--check-base");
     assert_eq!(
-        c.gate_files(&out, &gated),
-        "",
+        String::from_utf8(check.stdout).unwrap(),
+        format!(
+            "Gates: still valid\nCommits since the gate base:\n{}\n",
+            blt_commit.trim()
+        ),
         "main changed only .blt files, so the gates do not run again"
     );
 
     fs::write(c.main.join("code2.txt"), "c\n").unwrap();
-    moved("code2.txt");
+    let code_commit = moved("code2.txt");
+    let check = c.gate_command(&out, "--check-base");
+    let stdout = String::from_utf8(check.stdout).unwrap();
+    assert!(
+        stdout.starts_with(&format!(
+            "Gates: run again\nCommits since the gate base:\n{}\n{}\n",
+            blt_commit.trim(),
+            code_commit.trim()
+        )),
+        "main changed code, so the gates run again: {stdout}"
+    );
+    assert!(
+        !c.shell(&c.code, "false").status.success(),
+        "a failed gate saves nothing"
+    );
+    let check = c.gate_command(&out, "--check-base");
+    let stdout = String::from_utf8(check.stdout).unwrap();
+    assert!(
+        stdout.starts_with(&format!(
+            "Gates: run again\nCommits since the gate base:\n{}\n{}\n",
+            blt_commit.trim(),
+            code_commit.trim()
+        )),
+        "a failed gate keeps the checked base pending: {stdout}"
+    );
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&stdout, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    let check = c.gate_command(&out, "--check-base");
     assert_eq!(
-        c.gate_files(&out, &gated),
-        "code2.txt\n",
-        "main changed code, so the gates run again"
+        String::from_utf8(check.stdout).unwrap(),
+        "Gates: still valid\n"
     );
 
     c.run_step(3, merge);
@@ -14569,6 +14636,731 @@ fn closer_merges_again_when_main_moves(name: &str, registry: &str) {
             "Close Closer issue\nAdd code\ncode2.txt\n{}\nother\ninit\n",
             c.other_file
         )
+    );
+}
+
+#[cfg(unix)]
+fn closer_add_submodule(c: &Closer, module: &str) {
+    let source = c.d.join("lib-source");
+    fs::create_dir(&source).unwrap();
+    closer_git(&source, &["init", "-q", "-b", "main"]);
+    fs::write(source.join("lib.txt"), "lib\n").unwrap();
+    closer_git(&source, &["add", "lib.txt"]);
+    closer_git(&source, &["commit", "-qm", "Add lib"]);
+    closer_git(
+        &c.main,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            module,
+        ],
+    );
+    closer_git(&c.main, &["commit", "-qm", "Add submodule"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_refuses_a_forward_move_with_a_submodule() {
+    let mut c = Closer::new("closer-main-submodule", "main", false, false, false);
+    closer_add_submodule(&c, "deps/lib");
+    c.record_fingerprint();
+    closer_git(&c.main, &["add", &c.other_file]);
+    closer_git(&c.main, &["commit", "-qm", "registry only"]);
+    let handoff = fs::read(c.round().join("handoff.md")).unwrap();
+    c.refused("the code of");
+    assert_eq!(fs::read(c.round().join("handoff.md")).unwrap(), handoff);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_branch_runs_the_gates_again_with_a_submodule() {
+    let c = Closer::new("closer-branch-submodule", "main", false, true, false);
+    closer_add_submodule(&c, "deps/lib");
+    let out = c.close();
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    c.run_step(2, &steps[1].1);
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_gate_commands_need_a_pending_check() {
+    let c = Closer::new("closer-gates-pending", "main", false, true, false);
+    let out = c.close();
+    let steps = c.steps(&out);
+
+    let o = c.blt_loop(&["close", &c.id, "--check-base"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("the code must be committed, clean, and not merged"),
+        "{o:?}"
+    );
+
+    c.run_step(1, &steps[0].1);
+    c.run_step(2, &steps[1].1);
+
+    let o = c.blt_loop(&["close", &c.id, "--gates-passed"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("usage: blt-loop close ID (--check-base | --gates-passed CHECK)"),
+        "{o:?}"
+    );
+    let o = c.blt_loop(&["close", &c.id, "--gates-passed", "notchecked"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("were not checked for this code"),
+        "{o:?}"
+    );
+
+    fs::write(c.main.join("before-gates.txt"), "b\n").unwrap();
+    closer_git(&c.main, &["add", "before-gates.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "before-gates"]);
+    let o = c.blt_loop(&["close", &c.id, "--check-base"]);
+    assert!(o.status.success(), "{o:?}");
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(stdout.starts_with("Gates: run again\n"), "{stdout}");
+    assert!(stdout.contains(" other\n"), "{stdout}");
+    assert!(!stdout.contains("before-gates"), "{stdout}");
+
+    fs::write(c.main.join("code3.txt"), "c\n").unwrap();
+    closer_git(&c.main, &["add", "code3.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "code3"]);
+    let saved = c.gate_command(&stdout, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+
+    c.run_step(2, &steps[1].1);
+    let o = c.blt_loop(&["close", &c.id, "--check-base"]);
+    assert!(o.status.success(), "{o:?}");
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(stdout.starts_with("Gates: run again\n"), "{stdout}");
+    assert!(stdout.contains("code3"), "{stdout}");
+
+    let base = closer_git(&c.code, &["merge-base", "HEAD", "main"]);
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    closer_git(
+        &c.code,
+        &["commit", "-q", "--amend", "-m", "same code, new message"],
+    );
+    assert_eq!(closer_git(&c.code, &["merge-base", "HEAD", "main"]), base);
+    assert_ne!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    let o = c.gate_command(&stdout, "--gates-passed");
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("were not checked for this code"),
+        "{o:?}"
+    );
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    let gate = "test ! -e code4.txt || grep -qx good code4.txt";
+    assert!(c.shell(&c.code, gate).status.success());
+
+    fs::write(c.main.join("code4.txt"), "bad\n").unwrap();
+    closer_git(&c.main, &["add", "code4.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "code4"]);
+    c.run_step(2, &steps[1].1);
+    assert!(!c.shell(&c.code, gate).status.success());
+    let o = c.gate_command(&check, "--gates-passed");
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("were not checked for this code"),
+        "{o:?}"
+    );
+
+    let later = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(later.starts_with("Gates: run again\n"), "{later}");
+    loop_checked_refused(
+        c.gate_command(&check, "--gates-passed"),
+        &["close", "--gates-passed"],
+        "were not checked for this code",
+    );
+    let still_due = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(still_due.starts_with("Gates: run again\n"), "{still_due}");
+
+    fs::write(c.main.join("code4.txt"), "good\n").unwrap();
+    closer_git(&c.main, &["add", "code4.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Fix gate input"]);
+    c.run_step(2, &steps[1].1);
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    assert!(c.shell(&c.code, gate).status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    assert_eq!(
+        c.loop_ok(&["close", &c.id, "--check-base"]),
+        "Gates: still valid\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_accepts_a_blt_only_forward_move() {
+    let c = Closer::new("closer-main-blt", "main", false, false, false);
+    closer_git(&c.main, &["add", &c.other_file]);
+    closer_git(&c.main, &["commit", "-qm", "registry only"]);
+    let commit = closer_git(&c.main, &["log", "-1", "--format=%h %s", "main"]);
+    let out = c.close();
+    assert!(
+        out.contains("the diff and untracked files match the handoff")
+            && out.contains(&format!("Commits since the handoff:\n{}\n", commit.trim()))
+            && out.contains("Gates: still valid\n"),
+        "{out}"
+    );
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["log", "--format=%s", "main"]),
+        "Close Closer issue\nAdd code\nregistry only\ninit\n"
+    );
+}
+
+#[cfg(unix)]
+fn closer_main_registry_side(name: &str) -> Closer {
+    let mut c = Closer::new(name, "main", false, false, false);
+    let side = c.d.join("registry");
+    closer_git(
+        &c.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "registry",
+            side.to_str().unwrap(),
+        ],
+    );
+    fs::write(c.main.join("audited.txt"), "audited\n").unwrap();
+    closer_git(&c.main, &["add", "audited.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "audited code"]);
+    c.record_fingerprint();
+
+    fs::write(side.join(".blt/merge-test.txt"), "registry\n").unwrap();
+    closer_git(&side, &["add", ".blt/merge-test.txt"]);
+    closer_git(&side, &["commit", "-qm", "registry only"]);
+    c
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_accepts_a_registry_only_merge() {
+    let c = closer_main_registry_side("closer-main-registry-merge");
+    let side = closer_git(&c.main, &["log", "-1", "--format=%h %s", "registry"]);
+    closer_git(
+        &c.main,
+        &["merge", "-q", "--no-ff", "-m", "merge registry", "registry"],
+    );
+    let merge = closer_git(&c.main, &["log", "-1", "--format=%h %s", "main"]);
+    let out = c.close();
+    assert!(
+        out.contains("the diff and untracked files match the handoff")
+            && out.contains(&format!("Commits since the handoff:\n{side}{merge}"))
+            && out.contains("Gates: still valid\n"),
+        "{out}"
+    );
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_requires_gates_when_a_merge_drops_code() {
+    let c = closer_main_registry_side("closer-main-drop-code-merge");
+    let side = c.d.join("registry");
+    let audited = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    closer_git(
+        &side,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-s",
+            "ours",
+            "-m",
+            "keep registry tree",
+            "main",
+        ],
+    );
+    closer_git(&c.main, &["merge", "-q", "--ff-only", "registry"]);
+    assert!(!c.main.join("audited.txt").exists());
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD^2"]), audited);
+    assert_eq!(
+        closer_git(&c.main, &["diff", "--name-only", "HEAD^1", "HEAD"]),
+        ""
+    );
+    let out = c.close();
+    assert!(
+        out.contains("the diff and untracked files match the handoff")
+            && out.contains("Gates: run again\n"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_runs_the_gates_again_after_a_code_move() {
+    let c = Closer::new("closer-main-gates", "main", false, false, false);
+    fs::write(c.main.join("code3.txt"), "c\n").unwrap();
+    closer_git(&c.main, &["add", "code3.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "new code"]);
+    let commit = closer_git(&c.main, &["log", "-1", "--format=%h %s", "main"]);
+    let out = c.close();
+    assert!(
+        out.contains("the diff and untracked files match the handoff")
+            && out.contains(&format!("Commits since the handoff:\n{}\n", commit.trim()))
+            && out.contains("Gates: run again\n"),
+        "{out}"
+    );
+    let before = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    assert!(!c.shell(&c.main, "false").status.success(), "a failed gate");
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), before);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    assert!(c.shell(&c.main, "true").status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_finish_requires_gates_for_late_code() {
+    let c =
+        Closer::new_with_committed_code("closer-main-late-code", "main", false, false, false, true);
+    let out = c.close();
+    assert!(out.contains("Gates: still valid\n"), "{out}");
+    let steps = c.steps(&out);
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].0, 2);
+    let finish = steps[0].1.replace("--summary TEXT", "--summary done");
+
+    fs::write(c.main.join("later.txt"), "later\n").unwrap();
+    closer_git(&c.main, &["add", "later.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "late code"]);
+    let commit = closer_git(&c.main, &["log", "-1", "--format=%h %s", "main"]);
+    let fingerprint = c.loop_ok(&["fingerprint"]);
+    assert_eq!(
+        fingerprint.trim().split_once(" diff ").unwrap().1,
+        c.fingerprint.split_once(" diff ").unwrap().1
+    );
+    let before = c.state();
+    let refuse_finish = || {
+        let err = loop_checked_refused(
+            c.shell(&c.d, &finish),
+            &["close", "--finish"],
+            "must run again",
+        );
+        assert!(
+            err.contains(&format!("Commits since the gate base:\n{commit}")),
+            "{err}"
+        );
+        assert_eq!(c.state(), before);
+        assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    };
+    refuse_finish();
+
+    let out = c.close();
+    assert!(out.contains("Gates: run again\n"), "{out}");
+    assert!(!c.shell(&c.main, "test ! -e later.txt").status.success());
+    refuse_finish();
+
+    fs::write(c.main.join("newer.txt"), "newer\n").unwrap();
+    closer_git(&c.main, &["add", "newer.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "newer code"]);
+    loop_checked_refused(
+        c.gate_command(&out, "--gates-passed"),
+        &["close", "--gates-passed"],
+        "were not checked for this code",
+    );
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+
+    let out = c.close();
+    assert!(
+        out.contains("Gates: run again\n") && out.contains("newer code"),
+        "{out}"
+    );
+    assert!(
+        c.shell(&c.main, "test -f later.txt && test -f newer.txt")
+            .status
+            .success()
+    );
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    let out = c.close();
+    assert!(out.contains("Gates: still valid\n"), "{out}");
+    c.run_step(2, &finish);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_finish_requires_gates_for_late_worktree_changes() {
+    let c = Closer::new_with_committed_code(
+        "closer-main-late-worktree",
+        "main",
+        false,
+        false,
+        false,
+        true,
+    );
+    let initial = c.close();
+    assert!(initial.contains("Gates: still valid\n"), "{initial}");
+    let steps = c.steps(&initial);
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].0, 2);
+    let finish = steps[0].1.replace("--summary TEXT", "--summary done");
+    let input = c.main.join("gate-input.txt");
+    let gate = "test \"$(cut -d' ' -f1 gate-input.txt)\" = good";
+    fs::write(&input, "bad\n").unwrap();
+    closer_git(&c.main, &["add", "gate-input.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Add gate input"]);
+    fs::write(&input, "good first\n").unwrap();
+    closer_git(&c.main, &["add", "gate-input.txt"]);
+
+    let out = c.close();
+    assert!(out.contains("Gates: run again\n"), "{out}");
+    assert!(c.shell(&c.main, gate).status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+
+    let head = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    fs::write(&input, "bad\n").unwrap();
+    assert!(!c.shell(&c.main, gate).status.success());
+    let before = c.state();
+    loop_checked_refused(
+        c.shell(&c.d, &finish),
+        &["close", "--finish"],
+        "must run again",
+    );
+    assert_eq!(c.state(), before);
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), head);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+
+    fs::write(&input, "good second\n").unwrap();
+    let out = c.close();
+    assert!(out.contains("Gates: run again\n"), "{out}");
+    assert!(c.shell(&c.main, gate).status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    c.run_step(2, &finish);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["show", "HEAD:gate-input.txt"]),
+        "bad\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["show", ":gate-input.txt"]),
+        "good first\n"
+    );
+    assert_eq!(fs::read_to_string(input).unwrap(), "good second\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_rechecks_bytes_hidden_by_git_clean_rules() {
+    let c = Closer::new_with_committed_code(
+        "closer-main-clean-rule",
+        "main",
+        false,
+        false,
+        false,
+        true,
+    );
+    fs::write(
+        c.main.join(".gitattributes"),
+        "gate-input.txt text eol=lf\n",
+    )
+    .unwrap();
+    fs::write(c.main.join("gate-input.txt"), "good\n").unwrap();
+    closer_git(&c.main, &["add", ".gitattributes", "gate-input.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Add gate input"]);
+    let repo = c.main.clone();
+    let input = repo.join("gate-input.txt");
+    let gate_path = input.strip_prefix(&c.main).unwrap().to_str().unwrap();
+    let gate = format!(
+        "printf 'good\\n' | cmp -s - \"{gate_path}\" || printf 'better\\n' | cmp -s - \"{gate_path}\""
+    );
+    let out = c.close();
+    assert!(out.contains("Gates: run again\n"), "{out}");
+    let steps = c.steps(&out);
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].0, 2);
+    let finish = steps[0].1.replace("--summary TEXT", "--summary done");
+    let head = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    let repo_head = closer_git(&repo, &["rev-parse", "HEAD"]);
+    let fingerprint = c.loop_ok(&["fingerprint"]);
+    let write_crlf = || {
+        fs::write(&input, "good\r\n").unwrap();
+        assert!(!c.shell(&c.main, &gate).status.success());
+        assert_eq!(
+            closer_git(&repo, &["diff", "HEAD", "--", "gate-input.txt"]),
+            ""
+        );
+        assert_eq!(
+            closer_git(
+                &repo,
+                &["hash-object", "--path=gate-input.txt", "gate-input.txt"]
+            ),
+            closer_git(&repo, &["rev-parse", "HEAD:gate-input.txt"])
+        );
+        assert_eq!(closer_git(&repo, &["rev-parse", "HEAD"]), repo_head);
+        assert_eq!(c.loop_ok(&["fingerprint"]), fingerprint);
+    };
+    let indexes = [&c.main, &repo].map(|path| {
+        PathBuf::from(closer_git(path, &["rev-parse", "--absolute-git-dir"]).trim()).join("index")
+    });
+    let index_bytes = || indexes.each_ref().map(|path| fs::read(path).unwrap());
+    let assert_in_review = || {
+        assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), head);
+        assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    };
+    assert!(c.shell(&c.main, &gate).status.success());
+    write_crlf();
+    let before = index_bytes();
+    loop_checked_refused(
+        c.gate_command(&out, "--gates-passed"),
+        &["close", "--gates-passed"],
+        "were not checked for this code",
+    );
+    assert_eq!(index_bytes(), before);
+    assert_in_review();
+    fs::write(&input, "good\n").unwrap();
+    let out = c.close();
+    assert!(out.contains("Gates: run again\n"), "{out}");
+    assert!(c.shell(&c.main, &gate).status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    write_crlf();
+    let before = index_bytes();
+    loop_checked_refused(
+        c.shell(&c.d, &finish),
+        &["close", "--finish"],
+        "must run again",
+    );
+    assert_eq!(index_bytes(), before);
+    assert_in_review();
+
+    fs::write(&input, "better\n").unwrap();
+    let out = c.close();
+    assert!(out.contains("Gates: run again\n"), "{out}");
+    assert!(c.shell(&c.main, &gate).status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    c.run_step(2, &finish);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_finish_keeps_valid_gates_after_the_patch_and_a_registry_move() {
+    for (name, saved, late_code) in [
+        ("closer-main-patch-registry-audit", false, false),
+        ("closer-main-patch-registry-saved", true, false),
+        ("closer-main-patch-registry-code", true, true),
+    ] {
+        let c = Closer::new(name, "main", false, false, false);
+        if saved {
+            fs::write(c.main.join("before.txt"), "before\n").unwrap();
+            closer_git(&c.main, &["add", "before.txt"]);
+            closer_git(&c.main, &["commit", "-qm", "Code before gates"]);
+        }
+        let out = c.close();
+        let gates = if saved { "run again" } else { "still valid" };
+        assert!(out.contains(&format!("Gates: {gates}\n")), "{out}");
+        if saved {
+            assert!(c.shell(&c.main, "test -f before.txt").status.success());
+            let pass = c.gate_command(&out, "--gates-passed");
+            assert!(pass.status.success(), "{pass:?}");
+            assert_eq!(String::from_utf8(pass.stdout).unwrap(), "Gates: saved\n");
+        }
+        let steps = c.steps(&out);
+        c.run_step(1, &steps[0].1);
+        closer_git(&c.main, &["add", &c.other_file]);
+        closer_git(&c.main, &["commit", "-qm", "Registry after the patch"]);
+        if late_code {
+            fs::write(c.main.join("later.txt"), "later\n").unwrap();
+            closer_git(&c.main, &["add", "later.txt"]);
+            closer_git(&c.main, &["commit", "-qm", "Code after the patch"]);
+            let before = c.state();
+            let finish = steps[1].1.replace("--summary TEXT", "--summary done");
+            let err = loop_checked_refused(
+                c.shell(&c.d, &finish),
+                &["close", "--finish"],
+                "must run again",
+            );
+            assert!(
+                err.contains("Commits since the gate base:\n")
+                    && err.contains("Registry after the patch")
+                    && err.contains("Code after the patch"),
+                "{err}"
+            );
+            assert_eq!(c.state(), before);
+            assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+        } else {
+            c.run_step(2, &steps[1].1);
+            assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_finish_accepts_a_late_registry_move() {
+    let c = Closer::new_with_committed_code(
+        "closer-main-late-registry",
+        "main",
+        false,
+        false,
+        false,
+        true,
+    );
+    let out = c.close();
+    assert!(out.contains("Gates: still valid\n"), "{out}");
+    let steps = c.steps(&out);
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].0, 2);
+    closer_git(&c.main, &["add", &c.other_file]);
+    closer_git(&c.main, &["commit", "-qm", "late registry only"]);
+    c.run_step(2, &steps[0].1);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_requires_gates_for_changed_and_reverted_history() {
+    let c = Closer::new("closer-main-revert", "main", false, false, false);
+    let head0 = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    fs::write(c.main.join("code3.txt"), "c\n").unwrap();
+    closer_git(&c.main, &["add", "code3.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "new code"]);
+    closer_git(&c.main, &["revert", "--no-edit", "HEAD"]);
+    let commits = closer_git(
+        &c.main,
+        &[
+            "log",
+            "--reverse",
+            "--format=%h %s",
+            &format!("{}..main", head0.trim()),
+        ],
+    );
+    let out = c.close();
+    assert!(
+        out.contains("the diff and untracked files match the handoff")
+            && out.contains(&format!("Commits since the handoff:\n{commits}"))
+            && out.contains("Gates: run again\n"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_accepts_the_same_patch_after_its_commit_was_reverted() {
+    let c = Closer::new("closer-main-reverted-patch", "main", false, false, false);
+    closer_git(&c.main, &["add", "code.txt", "new.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "same patch"]);
+    closer_git(&c.main, &["revert", "--no-edit", "HEAD"]);
+    fs::write(c.main.join("code.txt"), "b\n").unwrap();
+    fs::write(c.main.join("new.txt"), "n\n").unwrap();
+    let commits = closer_git(
+        &c.main,
+        &["log", "-2", "--reverse", "--format=%h %s", "main"],
+    );
+    let out = c.close();
+    assert!(
+        out.contains("the diff and untracked files match the handoff")
+            && out.contains(&format!("Commits since the handoff:\n{commits}"))
+            && out.contains("Gates: run again\n")
+            && out.contains("\nStart: step 1 of 2\n"),
+        "{out}"
+    );
+    assert!(
+        commits.contains("same patch") && commits.contains("Revert"),
+        "{commits}"
+    );
+    assert!(c.shell(&c.main, "true").status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["log", "--format=%s", "main"]),
+        "Close Closer issue\nAdd code\nRevert \"same patch\"\nsame patch\ninit\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_rejects_changed_code_despite_a_forward_move() {
+    let not_handoff = |id: &str| format!("the code of {id} is not the code of the last handoff.");
+    let no_change = |c: &Closer| {
+        assert!(
+            !fs::read_to_string(c.round().join("handoff.md"))
+                .unwrap()
+                .lines()
+                .any(|line| line.starts_with("Change: ")),
+            "a refused close writes no Change: line"
+        );
+    };
+
+    let c = Closer::new("closer-main-diff", "main", false, false, false);
+    closer_git(&c.main, &["add", &c.other_file]);
+    closer_git(&c.main, &["commit", "-qm", "registry only"]);
+    fs::write(c.main.join("code.txt"), "bb\n").unwrap();
+    c.refused(&not_handoff(&c.id));
+    no_change(&c);
+
+    let c = Closer::new("closer-main-untracked", "main", false, false, false);
+    closer_git(&c.main, &["add", &c.other_file]);
+    closer_git(&c.main, &["commit", "-qm", "registry only"]);
+    fs::write(c.main.join("new.txt"), "nn\n").unwrap();
+    c.refused(&not_handoff(&c.id));
+    no_change(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_rejects_a_diverged_head_with_the_same_code() {
+    let c = Closer::new("closer-main-diverged", "main", false, false, false);
+    closer_git(&c.main, &["commit", "-q", "--amend", "-m", "init amended"]);
+    c.refused(&format!(
+        "the code of {} is not the code of the last handoff.",
+        c.id
+    ));
+    assert!(
+        !fs::read_to_string(c.round().join("handoff.md"))
+            .unwrap()
+            .lines()
+            .any(|line| line.starts_with("Change: ")),
+        "a refused close writes no Change: line"
     );
 }
 
@@ -14719,9 +15511,14 @@ fn loop_closer_resumes_main_code_after_main_moved() {
     closer_git(&c.main, &["commit", "-qm", "later"]);
     let out = c.close();
     assert!(
-        out.contains("\nStart: step 2 of 2 (the steps before it are done)\n"),
+        out.contains("\nStart: step 2 of 2 (the steps before it are done)\n")
+            && out.contains("Gates: run again\n"),
         "{out}"
     );
+    assert!(c.shell(&c.main, "true").status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
     let left = c.steps(&out);
     assert_eq!(
         left.iter().map(|step| step.0).collect::<Vec<_>>(),
@@ -14783,9 +15580,14 @@ fn loop_closer_closes_committed_main_code_after_main_moved() {
     closer_git(&c.main, &["commit", "-qm", "later"]);
     let out = c.close();
     assert!(
-        out.contains("\nStart: step 2 of 2 (the steps before it are done)\n"),
+        out.contains("\nStart: step 2 of 2 (the steps before it are done)\n")
+            && out.contains("Gates: run again\n"),
         "{out}"
     );
+    assert!(c.shell(&c.main, "true").status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
     let left = c.steps(&out);
     assert_eq!(
         left.iter().map(|step| step.0).collect::<Vec<_>>(),
@@ -14860,7 +15662,14 @@ fn loop_closer_commits_only_accepted_files_after_main_moved() {
     closer_git(&c.main, &["commit", "-qm", "later"]);
     fs::write(c.main.join("draft.txt"), "d\n").unwrap();
     let out = c.close();
-    assert!(out.contains("\nStart: step 1 of 2\n"), "{out}");
+    assert!(
+        out.contains("\nStart: step 1 of 2\n") && out.contains("Gates: run again\n"),
+        "{out}"
+    );
+    assert!(c.shell(&c.main, "true").status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert!(saved.status.success(), "{saved:?}");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
     let steps = c.steps(&out);
     assert_eq!(
         steps.iter().map(|step| step.0).collect::<Vec<_>>(),
@@ -16103,6 +16912,8 @@ fn loop_shows_people_only_the_usage_forms() {
         [
             "archive --finish ID...",
             "close ID --finish [--summary TEXT]",
+            "close ID --check-base",
+            "close ID --gates-passed CHECK",
             "invoke",
             "session start ID ROLE [--extra N]",
             "session one ID ROLE [--extra [N]]",

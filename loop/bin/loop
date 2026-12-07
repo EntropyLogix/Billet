@@ -75,6 +75,8 @@ Usage:
 Internal forms, for agents, not for people:
     blt-loop archive --finish ID...
     blt-loop close ID --finish [--summary TEXT]
+    blt-loop close ID --check-base
+    blt-loop close ID --gates-passed CHECK
     blt-loop invoke
     blt-loop session start ID ROLE [--extra N]
     blt-loop session one ID ROLE [--extra [N]]
@@ -298,9 +300,9 @@ render() {
         -e "s|{{MAIN_BRANCH}}|$(escape "$(quote "$MAIN_BRANCH")")|g" \
         -e "s|{{KEY}}|$(escape "$KEY")|g" \
         -e "s|{{ROOT}}|$(escape "$(quote "$ROOT")")|g" \
-        -e "s|{{BASE}}|$(escape "$BASE")|g" \
         -e "s|{{FILES}}|$(escape "${FILES:-}")|g" \
         -e "s|{{FINISH}}|$(escape "${FINISH_CMD:-}")|g" \
+        -e "s|{{CLOSE_COMMAND}}|$(escape "${CLOSE_CMD:-}")|g" \
         -e "s|{{CONFIG}}|$(escape "$CONFIG_SHOWN")|g" \
         -e "s|{{LOOP_FILE}}|$(escape "${LOOP_SHOWN:-}")|g" \
         "$1"
@@ -1411,8 +1413,22 @@ dirty() {
     [ -n "$(cd "$1" && git status --porcelain -- . "$CODE_EXCLUDE")" ]
 }
 
+has_gitlink() {
+    hg_repo=$1
+    shift
+    hg_staged=$(git -C "$hg_repo" ls-files --stage) || return 0
+    case $hg_staged in "160000 "* | *"
+160000 "*) return 0 ;; esac
+    for hg_tree do
+        hg_list=$(git -C "$hg_repo" ls-tree -r "$hg_tree") || return 0
+        case $hg_list in "160000 "* | *"
+160000 "*) return 0 ;; esac
+    done
+    return 1
+}
+
 worktree_tree() {
-    index=$(git rev-parse --git-path loop-close-index) || exit 2
+    index=$(git rev-parse --git-path "loop-close-index.$$") || exit 2
     index=$(absolute "$(dirname "$index")")/$(basename "$index")
     rm -f "$index"
     tree=$(GIT_INDEX_FILE=$index git read-tree "$1" &&
@@ -1516,13 +1532,145 @@ closed_before_integration() {
         "Next: a person runs blt reopen $ID, or integrates the code and keeps the issue closed"
 }
 
+main_gate_diff() {
+    git -C "$MAIN" diff-tree --quiet --root -r --no-renames --ignore-submodules=none "$@" -- . "$CODE_EXCLUDE"
+    case $? in
+        0) return 0 ;;
+        1) MAIN_GATES='run again' ;;
+        *) exit 2 ;;
+    esac
+}
+
+main_gate_commits() {
+    git -C "$MAIN" log --no-show-signature --reverse --format='%h %s' "$1..$2"
+}
+
+main_gate_range() {
+    [ "$1" != "$2" ] || return 0
+    git -C "$MAIN" merge-base --is-ancestor "$1" "$2"
+    case $? in
+        0) ;;
+        1) MAIN_GATES='run again'; return 0 ;;
+        *) exit 2 ;;
+    esac
+    main_gate_diff "$1" "$2"
+    [ "$MAIN_GATES" = 'still valid' ] || return 0
+    main_history=$(git -C "$MAIN" log --no-show-signature --format='%H %P' "$1..$2") || exit 2
+    while read -r gate_commit gate_parent gate_rest; do
+        [ -n "$gate_commit" ] || continue
+        if [ -n "$gate_parent" ]; then
+            main_gate_diff "$gate_parent" "$gate_commit"
+        else
+            main_gate_diff "$gate_commit"
+        fi
+        [ "$MAIN_GATES" = 'still valid' ] || break
+    done <<EOF
+$main_history
+EOF
+}
+
+main_gate_history() {
+    if [ -n "$FOUND_TIP" ]; then
+        mg_candidates=$(git -C "$MAIN" rev-list --first-parent --no-merges "$FOUND_BASE..$FOUND_TIP") || exit 2
+        for mg_commit in $mg_candidates; do
+            mg_parent=$(git -C "$MAIN" rev-parse "$mg_commit^") || exit 2
+            if git -C "$MAIN" merge-base --is-ancestor "$1" "$mg_parent" &&
+                [ "$(cd "$MAIN" && change_of "$mg_parent" "$mg_commit")" = "$accepted" ]; then
+                main_gate_range "$1" "$mg_parent"
+                [ "$MAIN_GATES" = 'still valid' ] || return 0
+                main_gate_range "$mg_commit" "$2"
+                return
+            fi
+        done
+    fi
+    main_gate_range "$1" "$2"
+}
+
+main_gate_snapshot() {
+    [ -z "$MAIN_GATE_STATE" ] || return 0
+    [ -n "$MAIN_TREE" ] || MAIN_TREE=$(cd "$MAIN" && worktree_tree "$main_head") || exit 2
+    MAIN_GATE_STATE=$(main_gate_tree_state "$MAIN_TREE") || exit 2
+}
+
+main_gate_tree_state() (
+    cd "$MAIN" || exit 2
+    mg_empty=$(git hash-object -t tree /dev/null) || exit 2
+    mg_git_dir=$(git rev-parse --absolute-git-dir) || exit 2
+    mg_tmp=$(mktemp -d "$mg_git_dir/loop-close-files.XXXXXXXX") || exit 2
+    trap 'rm -f "$mg_tmp/paths" "$mg_tmp/link" "$mg_tmp/state"; rmdir "$mg_tmp"' 0
+    git -c core.quotePath=true diff-tree --raw -r --no-abbrev --no-renames \
+        --ignore-submodules=none "$mg_empty" "$1" -- . "$CODE_EXCLUDE" >"$mg_tmp/state" || exit 2
+    git ls-tree -r -z "$1" >"$mg_tmp/paths" || exit 2
+    mg_walk='
+        tab=$(printf "\t")
+        for entry do
+            mode=${entry%% *}
+            path=${entry#*"$tab"}
+            case /$path in */.blt | */.blt/*) continue ;; esac
+            [ "$mode" != 160000 ] || continue
+            if [ -L "$path" ]; then
+                readlink "./$path" >"$mg_tmp/link" || exit 255
+                hash=$(git hash-object --no-filters -- "$mg_tmp/link") || exit 255
+                kind=link
+            elif [ -f "$path" ]; then
+                hash=$(git hash-object --no-filters -- "$path") || exit 255
+                kind=file
+            else
+                continue
+            fi
+            printf "%s %s %s\000" "$kind" "$hash" "$path" || exit 255
+        done
+    '
+    export mg_tmp
+    xargs -0 sh -c "$mg_walk" sh <"$mg_tmp/paths" >>"$mg_tmp/state" || exit 2
+    git hash-object --no-filters -- "$mg_tmp/state"
+)
+
+main_gate_status() {
+    mg_dir=$(git -C "$MAIN" rev-parse --absolute-git-dir) || exit 2
+    MAIN_GATE_FILE=$mg_dir/loop-close-main-gates-$KEY-$ROUND
+    MAIN_GATED=$HEAD0
+    MAIN_GATED_STATE=
+    if [ -f "$MAIN_GATE_FILE" ]; then
+        MAIN_GATED_STATE=$(sed -n '3p' "$MAIN_GATE_FILE") || exit 2
+        if [ -n "$MAIN_GATED_STATE" ]; then
+            MAIN_GATED=$(sed -n '1p' "$MAIN_GATE_FILE") || exit 2
+        fi
+    fi
+    if [ "$main_head" != "$HEAD0" ]; then
+        MAIN_PAST=$(main_gate_commits "$HEAD0" "$main_head") || exit 2
+    fi
+    main_gate_history "$MAIN_GATED" "$main_head"
+    if [ "$MAIN_GATES" = 'still valid' ] && [ -n "$MAIN_GATED_STATE" ]; then
+        main_gate_snapshot
+        [ "$MAIN_GATED_STATE" = "$MAIN_GATE_STATE" ] || MAIN_GATES='run again'
+    fi
+}
+
 main_code() {
-    current=$(cd "$MAIN" && fingerprint)
-    if [ "$current" = "$RECORDED" ]; then
+    current=$(cd "$MAIN" && fingerprint) || exit 2
+    main_head=${current#HEAD }
+    main_head=${main_head%% *}
+    MAIN_TREE=
+    MAIN_GATE_STATE=
+    main_forward=no
+    if [ "$main_head" != "$HEAD0" ] &&
+        git -C "$MAIN" merge-base --is-ancestor "$HEAD0" "$main_head" 2>/dev/null; then
+        main_forward=yes
+        if has_gitlink "$MAIN" "$HEAD0" "$main_head" "$(cd "$MAIN" && worktree_tree "$main_head")"; then
+            main_forward=no
+        fi
+    fi
+    main_matches=no
+    if [ "$current" = "$RECORDED" ] ||
+        { [ "$main_forward" = yes ] &&
+            [ "${current#HEAD "$main_head" }" = "${RECORDED#HEAD "$HEAD0" }" ]; }; then
+        main_matches=yes
         STATE="matches the handoff ($current)"
-        tree=$(cd "$MAIN" && worktree_tree "$HEAD0") || exit 2
-        files=$(cd "$MAIN" && git diff-tree -r --name-only -z --no-renames "$HEAD0" "$tree" -- . "$CODE_EXCLUDE" | tr '\0' '\n')
-        store_change "$(cd "$MAIN" && change_of "$HEAD0" "$tree")" "$files"
+        [ "$current" = "$RECORDED" ] || STATE="the diff and untracked files match the handoff ($current)"
+        MAIN_TREE=$(cd "$MAIN" && worktree_tree "$main_head") || exit 2
+        files=$(cd "$MAIN" && git diff-tree -r --name-only -z --no-renames "$main_head" "$MAIN_TREE" -- . "$CODE_EXCLUDE" | tr '\0' '\n')
+        store_change "$(cd "$MAIN" && change_of "$main_head" "$MAIN_TREE")" "$files"
     fi
     accepted=$(closer_lines Change | tail -n 1)
     not_handoff="Next: restore the code of round $ROUND, or a person returns it with blt rework $ID --reason TEXT"
@@ -1536,9 +1684,13 @@ main_code() {
     fi
     start=2
     if [ "$accepted" = "$(printf '' | git hash-object --stdin)" ]; then
-        [ "$current" = "$RECORDED" ] ||
+        [ "$main_matches" = yes ] ||
             STATE="the accepted change of round $ROUND is empty, and the audited commit ($audited) is on $MAIN_BRANCH"
         return
+    fi
+    if [ "$STATUS" = review ] && [ "$main_matches" = yes ]; then
+        start=1
+        return 0
     fi
     [ -n "$(accepted_list)" ] ||
         refuse "the code of $ID is not the code of the last handoff." "$(code_state)" "$not_handoff"
@@ -1554,10 +1706,10 @@ main_code() {
     changed=$(cd "$MAIN" && files_git -c core.quotePath=false diff --name-only "$HEAD0" "$MAIN_BRANCH" -- | joined)
     [ -z "$changed" ] ||
         refuse "files of the accepted change of $ID were changed by commits on $MAIN_BRANCH after the handoff: $changed." "$later"
-    tree=$(cd "$MAIN" && worktree_tree "$MAIN_BRANCH") || exit 2
-    [ "$(cd "$MAIN" && files_git diff-tree -p -U0 --no-renames --binary --full-index "$MAIN_BRANCH" "$tree" -- | normalized)" = "$accepted" ] ||
+    MAIN_TREE=$(cd "$MAIN" && worktree_tree "$main_head") || exit 2
+    [ "$(cd "$MAIN" && files_git diff-tree -p -U0 --no-renames --binary --full-index "$MAIN_BRANCH" "$MAIN_TREE" -- | normalized)" = "$accepted" ] ||
         refuse "the uncommitted changes in the files of the accepted change of $ID ($(accepted_list | joined)) are not the accepted change of round $ROUND: they changed after the handoff." "$later"
-    [ "$current" = "$RECORDED" ] ||
+    [ "$main_matches" = yes ] ||
         STATE="the accepted change of round $ROUND, not yet committed; the audited commit ($audited) is on $MAIN_BRANCH"
     start=1
 }
@@ -1666,10 +1818,16 @@ check_registry() {
 
 role_close() {
     for arg do
-        if [ "$arg" = --finish ]; then
-            close_finish "$@"
-            return
-        fi
+        case $arg in
+            --finish)
+                close_finish "$@"
+                return
+                ;;
+            --check-base | --gates-passed)
+                close_gate_command "$@"
+                return
+                ;;
+        esac
     done
     [ $# -ge 1 ] || refuse "usage: blt-loop close ID..."
     for arg do
@@ -1714,14 +1872,25 @@ role_close() {
     else
         [ "$start" -gt 4 ] && shown_start=4
     fi
-    FINISH_CMD="cd $(quote "$ROOT") && $(loop_command_str) close $ID --finish"
+    CLOSE_CMD="cd $(quote "$ROOT") && $(loop_command_str) close $ID"
+    FINISH_CMD="$CLOSE_CMD --finish"
     [ "$STATUS" = review ] && FINISH_CMD="$FINISH_CMD --summary TEXT"
+    gate_check=
+    if [ "$steps" = closer-main.md ] && [ "$MAIN_GATES" = 'run again' ]; then
+        main_gate_snapshot
+        { gate_check=$(new_gate_check "$MAIN_GATE_FILE") &&
+            save_gate_state "$MAIN_GATE_FILE" "$MAIN_GATED" "$gate_check $main_head $MAIN_GATE_STATE" "$MAIN_GATED_STATE"; } ||
+            refuse "the gate state of $ID could not be saved: $MAIN_GATE_FILE" "Next: run this command again"
+    fi
     header "closer"
     printf 'Worktree: %s (branch %s%s)\n' "$WORKTREE" "$BRANCH" "$removed"
     printf 'Code:  %s\n' "$STATE"
     printf 'Main:  %s (branch %s)\n' "$MAIN" "$MAIN_BRANCH"
     if [ "$steps" = closer-main.md ]; then
         printf 'Mode:  the code is in the main checkout: no rebase, merge, or removal\n'
+        [ -z "$MAIN_PAST" ] || printf 'Commits since the handoff:\n%s\n' "$MAIN_PAST"
+        printf 'Gates: %s\n' "$MAIN_GATES"
+        [ -z "$gate_check" ] || gate_save_command "$CLOSE_CMD" "$gate_check"
     else
         printf 'Mode:  the code is on its own branch: rebase, merge, and removal\n'
     fi
@@ -1759,6 +1928,161 @@ close_recorded() {
 close_usage() {
     refuse "usage: blt-loop close ID --finish [--summary TEXT]"
 }
+
+close_gate_usage() {
+    refuse "usage: blt-loop close ID (--check-base | --gates-passed CHECK)"
+}
+
+save_gate_state() (
+    gs_tmp=$1.$$
+    trap 'rm -f "$gs_tmp"' 0
+    printf '%s\n' "$2" "${3:-}" "${4:-}" >"$gs_tmp" && mv "$gs_tmp" "$1"
+)
+
+new_gate_check() (
+    gc_file=$(mktemp "$1.check.XXXXXXXXXXXX") || exit 2
+    rm -f "$gc_file" || exit 2
+    printf '%s\n' "${gc_file##*.}"
+)
+
+gate_save_command() {
+    printf 'Save the pass: `%s --gates-passed %s`\n' "$1" "$2"
+}
+
+main_gates_passed() {
+    mg_pending=
+    if [ -f "$MAIN_GATE_FILE" ]; then
+        mg_pending=$(sed -n '2p' "$MAIN_GATE_FILE") || exit 2
+    fi
+    mg_check=${mg_pending%% *}
+    mg_pending=${mg_pending#* }
+    mg_pending_head=${mg_pending%% *}
+    mg_pending_state=${mg_pending#* }
+    if [ "$gate_check" = "$mg_check" ] &&
+        [ -n "$mg_pending_head" ] && [ "$mg_pending_head" != HEAD ] && [ -n "$mg_pending_state" ]; then
+        main_gate_snapshot
+        if [ "$mg_pending_state" = "$MAIN_GATE_STATE" ]; then
+            MAIN_GATES='still valid'
+            main_gate_history "$mg_pending_head" "$main_head"
+            if [ "$MAIN_GATES" = 'still valid' ]; then
+                save_gate_state "$MAIN_GATE_FILE" "$main_head" '' "$MAIN_GATE_STATE" ||
+                    refuse "the gate state of $ID could not be saved: $MAIN_GATE_FILE" "Next: run this command again"
+                printf 'Gates: saved\n'
+                return 0
+            fi
+        fi
+    fi
+    refuse "the gates of $ID were not checked for this code." \
+        "Next: run $(loop_command_str) close $ID and do the steps it prints"
+}
+
+close_gate_command() (
+    gate_flag=
+    gate_check=
+    gate_id=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --check-base)
+                [ -z "$gate_flag" ] || close_gate_usage
+                gate_flag=$1
+                ;;
+            --gates-passed)
+                [ -z "$gate_flag" ] && [ $# -ge 2 ] || close_gate_usage
+                case $2 in
+                    '' | *[!a-zA-Z0-9]*) close_gate_usage ;;
+                esac
+                gate_flag=$1
+                gate_check=$2
+                shift
+                ;;
+            -*)
+                close_gate_usage
+                ;;
+            *)
+                [ -z "$gate_id" ] || close_gate_usage
+                gate_id=$1
+                ;;
+        esac
+        shift
+    done
+    [ -n "$gate_id" ] && [ -n "$gate_flag" ] || close_gate_usage
+    case $gate_id in
+        *[[:space:]]*) refuse "invalid issue ID" ;;
+    esac
+    load "$gate_id"
+    close_checks
+    [ "$STATUS" = review ] ||
+        refuse "$ID is $STATUS: the gate commands work on an issue in review." \
+            "Next: $(next_step)"
+    if [ "$steps" = closer-main.md ]; then
+        [ "$gate_flag" = --gates-passed ] ||
+            refuse "the code of $ID is in the main checkout: the base check is for a linked worktree." \
+                "Next: run $(loop_command_str) close $ID and do the steps it prints"
+        main_gates_passed
+        return
+    fi
+    [ -d "$WORKTREE" ] ||
+        refuse "the worktree of $ID is missing: $WORKTREE." \
+            "Next: run $LOOP close $ID and do the steps it prints"
+    case $start in
+        2 | 3) ;;
+        *)
+            refuse "$ID is not ready for the gate check: the code must be committed, clean, and not merged." \
+                "Next: run $(loop_command_str) close $ID and do the steps it prints"
+            ;;
+    esac
+    gs_dir=$(git -C "$WORKTREE" rev-parse --absolute-git-dir) || exit 2
+    gs_file=$gs_dir/loop-close-gates-$KEY-$ROUND
+    gs_gated=$BASE
+    if [ -f "$gs_file" ]; then
+        gs_gated=$(sed -n '1p' "$gs_file") || exit 2
+    fi
+    gs_new=$(git -C "$WORKTREE" merge-base "$BRANCH_TIP" "$MAIN_BRANCH") || exit 2
+    save_failed="the gate state of $ID could not be saved: $gs_file"
+    if [ "$gate_flag" = --check-base ]; then
+        if has_gitlink "$WORKTREE" "$HEAD0" "$gs_gated" "$gs_new" "$BRANCH_TIP"; then
+            gs_diff=1
+        else
+            gs_diff=0
+            git -C "$WORKTREE" diff --quiet --ignore-submodules=none "$gs_gated" "$gs_new" -- . "$CODE_EXCLUDE" || gs_diff=$?
+        fi
+        case $gs_diff in
+            0)
+                if [ -f "$gs_file" ]; then
+                    save_gate_state "$gs_file" "$gs_gated" ||
+                        refuse "$save_failed" "Next: run this command again"
+                fi
+                printf 'Gates: still valid\n'
+                ;;
+            1)
+                { gate_check=$(new_gate_check "$gs_file") &&
+                    save_gate_state "$gs_file" "$gs_gated" "$gate_check $gs_new $BRANCH_TIP"; } ||
+                    refuse "$save_failed" "Next: run this command again"
+                printf 'Gates: run again\n'
+                ;;
+            *)
+                refuse "git diff --quiet failed in $WORKTREE." \
+                    "Next: fix the git error, then run this command again"
+                ;;
+        esac
+        if [ "$gs_gated" != "$gs_new" ]; then
+            past=$(git -C "$WORKTREE" log --reverse --format='%h %s' "$gs_gated..$gs_new") || exit 2
+            [ -z "$past" ] || printf 'Commits since the gate base:\n%s\n' "$past"
+        fi
+        [ -z "$gate_check" ] || gate_save_command "cd $(quote "$ROOT") && $(loop_command_str) close $ID" "$gate_check"
+        return
+    fi
+    gs_pending=
+    if [ -f "$gs_file" ]; then
+        gs_pending=$(sed -n '2p' "$gs_file") || exit 2
+    fi
+    [ "$gs_pending" = "$gate_check $gs_new $BRANCH_TIP" ] ||
+        refuse "the gates of $ID were not checked for this code." \
+            "Next: run $(loop_command_str) close $ID --check-base after the last rebase, then run the gates and use the new save command"
+    save_gate_state "$gs_file" "$gs_new" ||
+        refuse "$save_failed" "Next: run this command again"
+    printf 'Gates: saved\n'
+)
 
 close_finish() {
     finish_id=
@@ -1847,6 +2171,12 @@ finish_run() {
         [ "$start" -ge "$merged_start" ] ||
             refuse "$ID: the code is not merged into $MAIN_BRANCH yet." "Next: $(loop_command_str) close $ID"
         [ "$STATUS" = closed ] || [ -n "$finish_summary" ] || close_usage
+        if [ "$steps" = closer-main.md ] && [ "$MAIN_GATES" = 'run again' ]; then
+            past=$(main_gate_commits "$MAIN_GATED" "$main_head") || exit 2
+            [ -z "$past" ] || printf 'Commits since the gate base:\n%s\n' "$past" >&2
+            refuse "the gates of $ID must run again for the code on $MAIN_BRANCH." \
+                "Next: run $(loop_command_str) close $ID and do the steps it prints"
+        fi
         if [ "$steps" = closer-branch.md ]; then
             worktree_listed && remove_worktree=yes
             (cd "$MAIN" && git rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null) && delete_branch=yes
@@ -1981,6 +2311,8 @@ close_checks() {
         refuse "the main checkout $MAIN is not on a branch." \
             "Next: check out the target branch in $(quote "$MAIN"), then run $LOOP close $ID again"
     BASE=$(cd "$MAIN" && git merge-base "$HEAD0" "$MAIN_BRANCH" 2>/dev/null) || BASE=$HEAD0
+    MAIN_PAST=
+    MAIN_GATES='still valid'
     last=7
     removed=
     if [ "$steps" = closer-main.md ]; then
@@ -1989,6 +2321,8 @@ close_checks() {
         if [ "$STATUS" = closed ]; then
             start=3
             STATE="committed on $MAIN_BRANCH; $ID is closed"
+        else
+            main_gate_status
         fi
         FILES=$(accepted_list | while IFS= read -r file; do printf '%s ' "$(quote "$file")"; done)
         FILES=${FILES% }

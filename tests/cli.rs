@@ -16888,6 +16888,14 @@ fn loop_config_show_prints_the_settings() {
     }
 }
 
+#[test]
+fn loop_skill_has_no_retry_with_shell_or() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let skill = fs::read_to_string(root.join("loop/SKILL.md")).unwrap();
+    let commands = skill.replace("Never use `||` to run it again.", "");
+    assert!(!commands.contains("||"), "SKILL.md shows an OR fallback");
+}
+
 #[cfg(unix)]
 #[test]
 fn loop_shows_people_only_the_usage_forms() {
@@ -21103,7 +21111,13 @@ fn loop_install_and_uninstall() {
         )),
         "{skill}"
     );
-    assert!(skill.contains(&format!("`{loop_path}`")), "{skill}");
+    assert!(
+        skill.contains(&format!(
+            "- Claude Code: `{}/skills/blt-loop`",
+            custom.display()
+        )),
+        "{skill}"
+    );
     assert!(!skill.contains("~/.claude/skills"), "{skill}");
     assert_eq!(
         fs::read_link(&link).unwrap(),

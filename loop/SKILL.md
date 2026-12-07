@@ -5,11 +5,22 @@ argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID... | designe
 allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*)
 ---
 
-The command is `blt-loop`. If it is not on PATH, run the same arguments with:
-- Claude Code: `~/.claude/skills/blt-loop/bin/loop`
-- Codex and Devin: `~/.agents/skills/blt-loop/bin/loop`
-- Antigravity CLI: `~/.gemini/antigravity-cli/skills/blt-loop/bin/loop`
-- Antigravity 2.0: `~/.gemini/config/skills/blt-loop/bin/loop`
+For each command in this file, use this form:
+
+```sh
+if command -v blt-loop >/dev/null 2>&1; then blt-loop ARGS; else "PATH-OF-SKILL/bin/loop" ARGS; fi
+```
+
+Replace `ARGS` with the command arguments, or leave it out if there are none.
+Replace `PATH-OF-SKILL` with the path for your agent. Keep the quotes.
+In the path, put `\` before each `\`, `"`, `$` or backtick.
+Then change a leading `~/` to `$HOME/`.
+- Claude Code: `~/.claude/skills/blt-loop`
+- Codex and Devin: `~/.agents/skills/blt-loop`
+- Antigravity CLI: `~/.gemini/antigravity-cli/skills/blt-loop`
+- Antigravity 2.0: `~/.gemini/config/skills/blt-loop`
+
+Never use `||` to run it again.
 
 The person's arguments: $ARGUMENTS
 If the line above shows a placeholder, use the text after the skill's

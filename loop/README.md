@@ -392,10 +392,11 @@ blt-loop is started. The project chooses which, in a `loop` section of
 {"prefix": "B", "loop": {"mode": "worktree"}}
 ```
 
-- `"mode": "worktree"`: on the first round, when no handoff of the issue
-  records a worktree, `blt-loop dev ID` makes a linked worktree and a
-  branch for the issue from the branch checked out in the main checkout,
-  and prints that directory. The path is next to the main checkout,
+- `"mode": "worktree"`: on the first round, or the first round after a
+  reopen, `blt-loop dev ID` makes a linked worktree and a branch from the
+  branch now checked out in the main checkout, and prints that directory.
+  Handoffs from before the reopen do not set the worktree for the new
+  round. The path is next to the main checkout,
   `../<checkout dir>-<id>`, and the branch is `<id>-<slug of the title>`,
   with the ID and the slug in lower case: for `B21` "Loop worktrees" in
   `Billet`, `../Billet-b21` on branch `b21-loop-worktrees`. When that path
@@ -423,12 +424,13 @@ changes.
   `cd ROOT && blt ...`, because `blt` run in the worktree would read the
   branch's copy.
 - `blt-loop dev ID` records in the round's handoff the worktree and the
-  branch of the code (`Worktree:` and `Branch:` lines). In every round it
-  keeps the place that a handoff of the issue already records, in both
-  modes, wherever it is started; when it is started in another directory,
-  it says so and names the recorded worktree. Only a person moves the code
-  to another place, by editing these two lines of the handoff. Run
-  `blt-loop fingerprint` in the recorded worktree before handing over.
+  branch of the code (`Worktree:` and `Branch:` lines). In both modes,
+  `dev` keeps the place recorded in a handoff from the current run of the
+  issue, wherever it is started. A reopen starts a new run, so older
+  handoffs do not set its place. If `dev` starts in another directory,
+  it names the recorded worktree. Within one run, only a person moves
+  the code to another place, by editing these two lines of the handoff.
+  Run `blt-loop fingerprint` in the recorded worktree before handing over.
 - `blt-loop status ID` and the auditors show the recorded worktree in the
   header and compute the fingerprint there, so the `Code:` line matches
   while the code is unchanged, whatever else changes in the main checkout.
@@ -476,20 +478,31 @@ main checkout, on the main branch of upstream.
 - `blt-loop contribute ID [--force]` runs after the closer, and needs `gh`
   (logged in). It runs sync, then makes the branch `contribute/KEY` from
   `upstream/main` in a temporary worktree: the code commits that the closer
-  recorded in the issue (`code commits:` note), one commit `Close TITLE` with
-  the issue files, and `Renumber TITLE` when the number is not the one
-  after the largest upstream number. It prints the list of files, runs the
-  gates (the commands in `.github/pull_request_template.md`), pushes only
-  that branch to `origin`, and opens the pull request to upstream with
-  `gh`. It stops for files that look like secrets, unless `--force`. Run
+  recorded in the issue (all `code commits:` notes, in order), one commit
+  `Close TITLE` with the issue files, and `Renumber TITLE` when the number
+  is not the one after the largest upstream number. It prints the list of
+  files, runs the gates (the commands in
+  `.github/pull_request_template.md`), pushes only that branch to `origin`,
+  and opens the pull request to upstream with `gh`. It stops for files that
+  look like secrets, unless `--force`. Run
   again, it rebuilds the branch on the new upstream, gives a new number if
   needed, and updates the same pull request. It replaces the pushed branch
-  only with a lease on the local `contribute/KEY`, the tip this fork pushed
-  the last time: when `origin` has another commit on that branch, it stops
-  before the gates and pushes nothing.
+  only with a lease on the tip it checked: the last tip this fork pushed, or
+  the same commits rebased by `receive` on upstream, with or without a
+  number change. If the tip does not match, or the search limit is
+  reached, it stops before the gates and pushes nothing.
 - Both commands stop while a blt-loop session runs, while another sync or
   contribute runs, while a linked worktree or a branch with work not on
   `main` exists, and while `main` has changes that are not committed.
+
+If `blt-loop receive N` asks for changes, work in the fork's main checkout:
+
+1. Run `blt-loop sync`. If the issue got a new number, use that number.
+2. Run `blt reopen ID --reason "Pull request needs changes"`.
+3. Add each finding with `blt note ID "FINDING"`.
+4. Start a new round with `blt-loop dev ID` (or `blt-loop work ID`).
+   Fix the findings, pass the gates, and have the issue reviewed and closed.
+5. Run `blt-loop contribute ID` to update the same pull request.
 
 The owner of the upstream repository reviews and takes the pull request
 with `blt-loop receive N`, run in the main checkout on the main branch. It
@@ -835,8 +848,8 @@ integration, and a person reopens it (`blt reopen ID`) or integrates the
 code by hand. The closer never integrates the code of a closed issue. On its
 first run blt-loop writes a `Change:` line under `Fingerprint:` in the
 handoff: a hash of the accepted change relative to the base of the
-audited code. blt-loop reads and replaces only the `Change:` and `File:`
-lines after the last `Fingerprint:` line; such lines in the body of the
+audited code. blt-loop reads and replaces only the `Change:`, `Change base:`
+and `File:` lines after the last `Fingerprint:` line; such lines in the body of the
 handoff are the developer's text. After the closer committed, rebased, or merged the code,
 blt-loop accepts the branch only if its commits on top of a commit of the
 main checkout's branch give this same change, and the worktree has no
@@ -844,7 +857,9 @@ other changes; it refuses any other change. After the worktree and the
 branch are removed, blt-loop counts the merge as done only when it can prove
 that the accepted code is on the main branch. Without that proof it
 refuses before any step and says that the accepted code of the round is
-not seen on the main branch.
+not seen on the main branch. For a worktree, `Change base:` keeps the
+base of the accepted change, even after main is fast-forwarded to the
+audited commit.
 
 For code in the main checkout, the base of the audited code is the HEAD
 recorded in the handoff, so the `Change:` line holds only the code that

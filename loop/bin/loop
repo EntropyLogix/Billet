@@ -272,6 +272,11 @@ load() {
     NOTES=$(printf '%s' "$info" | jq -r '.notes')
     history=$(printf '%s' "$info" | jq -r '.history')
     ROUNDS=$(printf '%s\n' "$history" | grep -c '^- [^ ]* [^ ]* UTC submitted for review' || true)
+    REOPEN_ROUNDS=$(printf '%s\n' "$history" | awk '
+        /^- [^ ]+ [^ ]+ UTC submitted for review/ { rounds++ }
+        /^- [^ ]+ [^ ]+ UTC reopened:/ { before = rounds }
+        END { print before + 0 }
+    ')
     LAST_EVENT=$(printf '%s\n' "$history" |
         grep -E '^- [^ ]* [^ ]* UTC (submitted for review|rework requested|reopened)' |
         tail -n 1 |
@@ -901,7 +906,7 @@ kept_place() {
     KEPT_BRANCH=
     KEPT_IN=
     n=$((ROUNDS + 1))
-    while [ "$n" -ge 1 ]; do
+    while [ "$n" -gt "$REOPEN_ROUNDS" ]; do
         file="$DOCS/review/$(round_name "$n")/handoff.md"
         if [ -f "$ROOT/$file" ]; then
             KEPT_WORKTREE=$(recorded Worktree "$ROOT/$file")
@@ -1458,12 +1463,13 @@ worktree_change() {
 
 store_change() {
     handoff_file=$ROOT/$HANDOFF
-    CHANGE_LINE="Change: $1" FILE_LINES="${2:-}" awk '
+    CHANGE_LINE="Change: $1" FILE_LINES="${2:-}" BASE_LINE="${3:-}" awk '
         NR == FNR { if (/^Fingerprint:/) last = FNR; next }
-        FNR > last && (/^Change: / || /^File: /) { next }
+        FNR > last && (/^Change: / || /^Change base: / || /^File: /) { next }
         { print }
         FNR == last {
             print ENVIRON["CHANGE_LINE"]
+            if (ENVIRON["BASE_LINE"] != "") print "Change base: " ENVIRON["BASE_LINE"]
             n = split(ENVIRON["FILE_LINES"], file, "\n")
             for (i = 1; i <= n; i++) if (file[i] != "") print "File: " file[i]
         }
@@ -1480,8 +1486,12 @@ handoff_code() {
     [ -d "$WORKTREE" ] && current=$(cd "$WORKTREE" && fingerprint)
     if [ "$current" = "$RECORDED" ]; then
         STATE="matches the handoff ($current)"
+        if [ "$BASE" = "$HEAD0" ] && ! dirty "$WORKTREE" &&
+            [ -n "$(closer_lines Change | tail -n 1)" ]; then
+            return 0
+        fi
         change=$(cd "$WORKTREE" && worktree_change) || exit 2
-        store_change "$change"
+        store_change "$change" "" "$BASE"
         return 0
     fi
     accepted=$(closer_lines Change | tail -n 1)
@@ -1515,11 +1525,12 @@ check_code() {
 
 accepted_on_main() {
     floor=${1:-}
+    proof_base=${2:-$BASE}
     accepted=$(closer_lines Change | tail -n 1)
     [ -n "$accepted" ] || return 1
-    limit=$(($(cd "$MAIN" && git rev-list --count "$BASE..$HEAD0") + 1))
+    limit=$(($(cd "$MAIN" && git rev-list --count "$proof_base..$HEAD0") + 1))
     [ "$limit" -lt 2 ] && limit=2
-    for candidate in $(cd "$MAIN" && git rev-list "$BASE..$MAIN_BRANCH"); do
+    for candidate in $(cd "$MAIN" && git rev-list "$proof_base..$MAIN_BRANCH"); do
         j=1
         while [ "$j" -le "$limit" ]; do
             base=$(cd "$MAIN" && git rev-parse -q --verify "$candidate~$j") || break
@@ -1536,6 +1547,19 @@ accepted_on_main() {
         done
     done
     return 1
+}
+
+accepted_worktree_on_main() {
+    saved_base=$(closer_lines 'Change base' | tail -n 1)
+    if [ -n "$saved_base" ]; then
+        git -C "$MAIN" merge-base --is-ancestor "$saved_base" "$HEAD0" 2>/dev/null &&
+            git -C "$MAIN" merge-base --is-ancestor "$saved_base" "$MAIN_BRANCH" 2>/dev/null || return 1
+    fi
+    if [ "$(closer_lines Change | tail -n 1)" = "$(printf '' | git hash-object --stdin)" ] &&
+        git -C "$MAIN" merge-base --is-ancestor "$HEAD0" "$MAIN_BRANCH" 2>/dev/null; then
+        return 0
+    fi
+    accepted_on_main "$saved_base" "${saved_base:-$BASE}"
 }
 
 closed_before_integration() {
@@ -2151,6 +2175,31 @@ code_commits() {
     printf 'code commits: %s' "${listed:-none}"
 }
 
+code_commit_notes() {
+    sed -nE 's/^- [^ ]+ [^ ]+ UTC closer: (code commits: .*)$/\1/p'
+}
+
+same_code_note_count() {
+    code_commit_notes | awk -v note="$1" '$0 == note { n++ } END { print n + 0 }'
+}
+
+close_code_note_recorded() (
+    issue_prefix || exit 1
+    cc_path=${issue_pre}.blt/closed/$KEY.md
+    cc_prior=$(git -C "$issue_top" log -1 --diff-filter=AM --format=%H HEAD -- "$cc_path") || exit 1
+    cc_before=0
+    if [ -n "$cc_prior" ]; then
+        cc_blob=$(git -C "$issue_top" show "$cc_prior:$cc_path") || exit 1
+        cc_before=$(printf '%s\n' "$cc_blob" | awk '
+            /^## Notes$/ { notes = ""; on = 1; next }
+            on { notes = notes $0 "\n" }
+            END { printf "%s", notes }
+        ' | same_code_note_count "$1")
+    fi
+    cc_now=$(printf '%s\n' "$NOTES" | same_code_note_count "$1")
+    [ "$cc_now" -gt "$cc_before" ]
+)
+
 finish_line() {
     FINISH_LINES="$FINISH_LINES$1
 "
@@ -2213,8 +2262,9 @@ finish_run() {
         finish_line "Branch: deleted $BRANCH"
     fi
     if [ "$STATUS" != closed ]; then
-        printf '%s\n' "$NOTES" | grep -q ' UTC closer: code commits: ' ||
-            (cd "$ROOT" && blt note "$ID" --by closer "$(code_commits)") >/dev/null ||
+        finish_code_note=$(code_commits)
+        close_code_note_recorded "$finish_code_note" ||
+            (cd "$ROOT" && blt note "$ID" --by closer "$finish_code_note") >/dev/null ||
             finish_failed "blt note $ID"
         (cd "$ROOT" && blt close "$ID" --reason "accepted in round $ROUND" --summary "$finish_summary") >/dev/null ||
             finish_failed "blt close $ID"
@@ -2362,7 +2412,7 @@ close_checks() {
                 start=2
             fi
         else
-            accepted_on_main || {
+            accepted_worktree_on_main || {
                 [ "$STATUS" = closed ] && closed_before_integration
                 refuse "the accepted code of round $ROUND is not seen on $MAIN_BRANCH." \
                     "Next: a person integrates the accepted code, or runs blt rework $ID --reason TEXT"
@@ -7401,6 +7451,7 @@ fork_setup() {
     [ -n "$FORK_PREFIX" ] || FORK_PREFIX=B
     FORK_COMMON=$(cd "$MAIN" && absolute "$(git rev-parse --git-common-dir)")
     FORK_TMP=$FORK_COMMON/blt-loop-fork
+    FORK_REPLAY_MAP=$FORK_COMMON/blt-loop-fork-replay
     FORK_WT=$FORK_TMP/work
     fork_lock
 }
@@ -7679,14 +7730,33 @@ fork_replay() {
     done | fork_patterns >"$FORK_TMP/closed.pat"
     FORK_A4=yes
     FORK_KEPT=0
+    : > "$FORK_TMP/replay-map" || exit 2
     for fr_commit in $(git -C "$MAIN" rev-list --reverse --no-merges --cherry-pick --right-only "$UPREF...refs/heads/$MB"); do
         if ! fork_pick "$fr_commit" "$FORK_TMP/closed.pat"; then
             refuse "the rebase of $MB on $UPNAME stopped at a conflict in: $FORK_CONFLICTS. Main is unchanged." \
                 "Next: rebase by hand (git rebase $UPNAME), fix the conflict, then run $(loop_command_str) sync again"
         fi
-        [ "$FORK_PICKED" = yes ] && FORK_KEPT=$((FORK_KEPT + 1))
+        if [ "$FORK_PICKED" = yes ]; then
+            fr_new=$(fork_wt rev-parse HEAD) || exit 2
+            if [ "$fr_commit" != "$fr_new" ]; then
+                printf '%s %s\n' "$fr_commit" "$fr_new" >>"$FORK_TMP/replay-map" || exit 2
+            fi
+            FORK_KEPT=$((FORK_KEPT + 1))
+        fi
     done
     FORK_NEW=$(fork_wt rev-parse HEAD)
+}
+
+fork_save_replay_map() {
+    [ -s "$FORK_TMP/replay-map" ] || return 0
+    (
+        if [ -e "$FORK_REPLAY_MAP" ]; then
+            cat "$FORK_REPLAY_MAP" || exit 1
+        fi
+        cat "$FORK_TMP/replay-map"
+    ) >"$FORK_TMP/replay-map.new" &&
+        mv "$FORK_TMP/replay-map.new" "$FORK_REPLAY_MAP" ||
+        fork_stop "cannot save the replayed commits of $MB." "fix access to $FORK_REPLAY_MAP, then run $(fork_again) again"
 }
 
 fork_local_issues() {
@@ -7777,6 +7847,7 @@ fork_sync_run() {
         printf 'Upstream: %s at %s (%s)\n' "$UPNAME" "$(fork_short "$UPREF")" "$(fork_plural "$fs_new" "new commit")"
         fork_tmp_begin
         fork_replay
+        fork_save_replay_map
         git -C "$MAIN" reset -q --hard "$FORK_NEW" >/dev/null 2>&1 ||
             fork_stop "git reset to the replayed $MB failed." "fix the cause, then run $(fork_again) again"
         if [ "$FORK_KEPT" -eq 0 ]; then
@@ -7809,18 +7880,58 @@ fork_by_hand() {
     fork_stop "$1" "a person sends $ID by hand (see CONTRIBUTING.md, Send a change)"
 }
 
+fork_replay_commit() {
+    [ -s "$FORK_REPLAY_MAP" ] || return 1
+    printf '%s\n' "$2" | awk -v start="$1" '
+        BEGIN { reachable[start] = 1 }
+        NR == FNR { on_main[$1] = 1; next }
+        NF == 2 && ($1 in reachable) {
+            reachable[$2] = 1
+            if ($2 in on_main) matched[$2] = 1
+        }
+        END {
+            for (commit in matched) { found = commit; count++ }
+            if (count != 1) exit 1
+            print found
+        }
+    ' - "$FORK_REPLAY_MAP"
+}
+
+fork_code_covered() (
+    fc_commit=$(fork_wt rev-parse -q --verify "$1^{commit}") || exit 1
+    [ "$fc_commit" = "$1" ] || exit 1
+    fc_parent=$(fork_wt rev-parse -q --verify "$fc_commit^") || exit 1
+    [ "$(cd "$MAIN" && change_of "$fc_parent" "$fc_commit")" = "$2" ] || exit 1
+    fc_source=$(fork_filtered "$fc_commit" "$FORK_TMP/blt.pat") || exit 1
+    fc_tree=$(fork_wt rev-parse "$fc_source^{tree}") || exit 1
+    fc_base_tree=$(fork_wt rev-parse "$fc_parent^{tree}") || exit 1
+    [ "$fc_tree" != "$fc_base_tree" ] || exit 1
+    fork_builtin_merge || exit 1
+    export GIT_ATTR_NOSYSTEM=1
+    fork_wt -c core.attributesFile=/dev/null -c core.fsmonitor=false \
+        -c submodule.recurse=false -c rerere.enabled=false \
+        cherry-pick -n "$fc_source" >/dev/null 2>&1 || exit 1
+    fc_picked_tree=$(fork_wt write-tree) || exit 1
+    fc_up_tree=$(fork_wt rev-parse "$UPREF^{tree}") || exit 1
+    [ "$fc_picked_tree" = "$fc_up_tree" ] || exit 1
+    fork_wt reset -q --hard "$UPREF" >/dev/null 2>&1
+)
+
 fork_code_commits() {
-    fc_note=$(printf '%s\n' "$NOTES" | grep ' UTC closer: code commits: ' | tail -n 1 | sed 's/^.* UTC closer: code commits: //')
-    [ -n "$fc_note" ] ||
+    fc_notes=$(printf '%s\n' "$NOTES" | code_commit_notes | sed 's/^code commits: //')
+    [ -n "$fc_notes" ] ||
         fork_by_hand "$ID has no recorded code commit (it was closed before blt-loop recorded it)."
     FORK_CODE=
-    [ "$fc_note" = none ] && return 0
     fc_range=$(git -C "$MAIN" rev-list --reverse --no-merges "$UPREF..refs/heads/$MB")
-    fc_pairs=$(printf '%s\n' "$fc_note" | tr ',' '\n' | sed 's/^ *//')
+    fc_pairs=$(printf '%s\n' "$fc_notes" | sed '/^none$/d' | tr ',' '\n' | sed 's/^ *//')
     while read -r fc_hash fc_change; do
         [ -n "$fc_hash" ] || continue
         if printf '%s\n' "$fc_range" | grep -Fxq -- "$fc_hash"; then
             FORK_CODE="$FORK_CODE $fc_hash"
+            continue
+        fi
+        if fc_mapped=$(fork_replay_commit "$fc_hash" "$fc_range"); then
+            FORK_CODE="$FORK_CODE $fc_mapped"
             continue
         fi
         fc_found=
@@ -7831,6 +7942,9 @@ fork_code_commits() {
                 fc_n=$((fc_n + 1))
             fi
         done
+        if [ "$fc_n" -eq 0 ] && fork_code_covered "$fc_hash" "$fc_change"; then
+            continue
+        fi
         [ "$fc_n" -eq 1 ] ||
             fork_by_hand "the code commit $fc_hash of $ID is not on $MB: no single commit in $UPNAME..$MB has its change."
         FORK_CODE="$FORK_CODE $fc_found"
@@ -7913,26 +8027,267 @@ fork_body() {
     fi
 }
 
+fork_builtin_merge() {
+    if fork_wt config --name-only --get-regexp '^merge\..+\.driver$' >/dev/null 2>&1; then
+        return 1
+    else
+        [ "$?" -eq 1 ]
+    fi
+}
+
+fork_receive_git() {
+    fork_wt -c core.attributesFile=/dev/null -c core.fsmonitor=false \
+        -c submodule.recurse=false -c commit.gpgsign=false -c rerere.enabled=false \
+        -c merge.verifySignatures=false "$@"
+}
+
+fork_receive_step() (
+    fork_receive_git checkout -q -f --detach "$3" >/dev/null 2>&1 || exit 2
+    fs_current=$(fork_number_of "$FORK_WT/$BLTREL/closed/$KEY.md") || exit 1
+    [ -n "$fs_current" ] || exit 1
+    fs_target=$(fork_receive_target "$2") || exit 1
+    if [ "$1" != "$2" ]; then
+        if ! fork_receive_git rebase --merge --no-fork-point --no-autosquash \
+            --no-autostash --no-update-refs --reapply-cherry-picks --empty=keep \
+            --onto "$2" "$1" >/dev/null 2>&1; then
+            fork_receive_git rebase --abort >/dev/null 2>&1 || exit 2
+            exit 1
+        fi
+    elif [ "$fs_current" = "$fs_target" ]; then
+        exit 1
+    fi
+    [ "$fs_current" != "$fs_target" ] || exit 0
+    [ -n "${4:-}" ] && fork_receive_number "$fs_target" "$4" || exit 1
+    if ! fork_receive_git cherry-pick "$4" >/dev/null 2>&1; then
+        fork_receive_git cherry-pick --abort >/dev/null 2>&1 || exit 2
+        exit 1
+    fi
+    fork_wt diff --quiet "$4" HEAD -- "$BLTREL/closed/$KEY.md" || exit 1
+    printf '%s\n' renumber
+)
+
+fork_receive_log() {
+    fork_wt log --reverse --no-notes --no-show-signature -z \
+        --format='%T%x00%an%x00%ae%x00%aI%x00%B' "$fr_base..$1"
+}
+
+fork_receive_path_bases() (
+    fb_paths=$FORK_TMP/receive-paths
+    fork_wt log --no-notes --no-show-signature --format= --name-only -z --no-renames \
+        "$fr_old_base..$fr_local" >"$fb_paths" || exit 1
+    fork_wt log --no-notes --no-show-signature --format= --name-only -z --no-renames \
+        "$fr_base..$FORK_REMOTE_OLD" >>"$fb_paths" || exit 1
+    [ -s "$fb_paths" ] || exit 0
+    xargs -0 git -C "$FORK_WT" --literal-pathspecs log --no-notes --no-show-signature \
+        --full-history --find-renames --format='base %H' --name-status \
+        "$fr_old_base..$fr_base" -- <"$fb_paths"
+)
+
+fork_receive_chain() (
+    fr_from=$1
+    fr_head=$2
+    shift 2
+    for fr_next in $fr_steps; do
+        if [ "$fr_from" = "$fr_next" ]; then
+            [ "$fr_head" = "$fr_local" ] || continue
+        else
+            fork_wt merge-base --is-ancestor "$fr_from" "$fr_next" || continue
+        fi
+        read -r fr_left <"$FORK_TMP/receive-attempts" || exit 2
+        [ "$fr_left" -gt 0 ] || exit 3
+        printf '%s\n' "$((fr_left - 1))" >"$FORK_TMP/receive-attempts" || exit 2
+        fr_change=$(fork_receive_step "$fr_from" "$fr_next" "$fr_head" "${1:-}") || {
+            [ "$?" -eq 1 ] && continue
+            exit 2
+        }
+        fr_rest=$*
+        if [ "$fr_change" = renumber ]; then
+            fr_rest=${fr_rest#"$1"}
+            fr_rest=${fr_rest# }
+        fi
+        if [ "$fr_next" = "$fr_base" ] && [ -z "$fr_rest" ]; then
+            fork_receive_log HEAD >"$FORK_TMP/receive-replayed" || exit 2
+            cmp -s "$FORK_TMP/receive-remote" "$FORK_TMP/receive-replayed" && exit 0
+        fi
+        fr_tip=$(fork_wt rev-parse HEAD) || exit 2
+        if [ "$fr_next" != "$fr_base" ]; then
+            fork_receive_chain "$fr_next" "$fr_tip" $fr_rest && exit 0
+            fr_rc=$?
+            [ "$fr_rc" -eq 1 ] || exit "$fr_rc"
+        fi
+    done
+    exit 1
+)
+
+fork_receive_tip() (
+    fr_local=$1
+    [ -n "$fr_local" ] || exit 1
+    fork_wt fetch -q --no-tags --no-recurse-submodules --refmap= origin "refs/heads/$BR" >/dev/null 2>&1 || exit 1
+    [ "$(fork_wt rev-parse -q --verify FETCH_HEAD)" = "$FORK_REMOTE_OLD" ] || exit 1
+    fr_old_base=$(fork_wt merge-base --all "$UPREF" "$fr_local") || exit 1
+    fr_base=$(fork_wt merge-base --all "$UPREF" "$FORK_REMOTE_OLD") || exit 1
+    fork_wt merge-base --is-ancestor "$fr_old_base" "$fr_base" 2>/dev/null || exit 1
+    [ "$(fork_wt rev-list --count --merges "$fr_old_base..$fr_local")" = 0 ] || exit 1
+    [ "$(fork_wt rev-list --count --merges "$fr_base..$FORK_REMOTE_OLD")" = 0 ] || exit 1
+    fork_builtin_merge || exit 1
+    export GIT_ATTR_NOSYSTEM=1
+    fr_count=$(fork_wt rev-list --count "$fr_old_base..$fr_local") || exit 1
+    [ "$fr_count" -gt 0 ] || exit 1
+    fr_remote=$(fork_wt rev-list --reverse "$fr_base..$FORK_REMOTE_OLD") || exit 1
+    [ -n "$fr_remote" ] && [ "$(printf '%s\n' "$fr_remote" | wc -l)" -ge "$fr_count" ] || exit 1
+    fr_extra=$(printf '%s\n' "$fr_remote" | sed "1,${fr_count}d") || exit 1
+    fork_receive_log "$FORK_REMOTE_OLD" >"$FORK_TMP/receive-remote" || exit 1
+    fr_start=$(fork_wt log -1 --no-notes --no-show-signature --format='%H %T' "$fr_old_base") || exit 1
+    fr_between=$(fork_wt log --no-notes --no-show-signature --format='%H %T %P' \
+        --reverse --topo-order --ancestry-path "$fr_old_base..$fr_base") || exit 1
+    fr_seen=$(fork_wt reflog show --format=%H "$UPREF") || fr_seen=
+    printf '%s\n' "$fr_start" "$fr_between" >"$FORK_TMP/receive-bases" || exit 1
+    fork_receive_path_bases >"$FORK_TMP/receive-path-bases" || : >"$FORK_TMP/receive-path-bases"
+    fr_steps=$(printf '%s\n' "$fr_seen" |
+        awk -v final="$fr_base" '
+            BEGIN { print final; seen[final] = 1 }
+            FILENAME == ARGV[1] {
+                if (!NF) next
+                tree[$1] = $2
+                if (NF == 3 && ($3 in tree) && $2 == tree[$3]) base[$1] = base[$3]
+                else { base[$1] = $1; order[++n] = $1 }
+                next
+            }
+            FILENAME == ARGV[2] {
+                if ($1 == "base") {
+                    path_base = ($2 in base ? base[$2] : "")
+                    if (path_base != "") touched[path_base] = 1
+                } else if (path_base != "") {
+                    if ($1 ~ /^R[0-9]+$/) renamed[path_base] = 1
+                    else if ($1 == "A" || $1 == "D") boundary[path_base] = 1
+                }
+                next
+            }
+            ($1 in base) { hints[++h] = base[$1] }
+            END {
+                for (i = 1; i <= h; i++)
+                    if ((hints[i] in renamed) && !seen[hints[i]]++) print hints[i]
+                for (i = n; i > 0; i--)
+                    if ((order[i] in renamed) && !seen[order[i]]++) print order[i]
+                for (i = 1; i <= h; i++)
+                    if ((hints[i] in boundary) && !seen[hints[i]]++) print hints[i]
+                for (i = n; i > 0; i--)
+                    if ((order[i] in boundary) && !seen[order[i]]++) print order[i]
+                for (i = 1; i <= h; i++)
+                    if ((hints[i] in touched) && !seen[hints[i]]++) print hints[i]
+                for (i = n; i > 0; i--)
+                    if ((order[i] in touched) && !seen[order[i]]++) print order[i]
+                for (i = 1; i <= h; i++) if (!seen[hints[i]]++) print hints[i]
+                for (i = n; i > 0; i--) if (!seen[order[i]]++) print order[i]
+            }
+        ' "$FORK_TMP/receive-bases" "$FORK_TMP/receive-path-bases" -) || exit 1
+    printf '%s\n' 256 >"$FORK_TMP/receive-attempts" || exit 1
+    fork_receive_chain "$fr_old_base" "$fr_local" $fr_extra
+)
+
+fork_receive_target() (
+    fn_dirs=$(fork_wt ls-tree -d --full-tree "$1" -- "$BLTREL/open" "$BLTREL/closed") || exit 1
+    fn_dirs_id=$(printf '%s\n' "$fn_dirs" | fork_wt hash-object --stdin) || exit 1
+    fn_cache=$FORK_TMP/receive-target-$fn_dirs_id
+    if [ -f "$fn_cache" ]; then
+        cat "$fn_cache"
+        exit $?
+    fi
+    fn_entries=$(fork_wt ls-tree -r --full-tree "$1" -- "$BLTREL/open" "$BLTREL/closed") || exit 1
+    fn_max=0
+    fn_for_key=
+    : >"$FORK_TMP/receive-seen" || exit 1
+    while IFS="$(printf '\t')" read -r fn_entry fn_file; do
+        fn_key=${fn_file##*/}
+        fn_key=${fn_key%.md}
+        case $fn_file in "$BLTREL/open/$fn_key.md" | "$BLTREL/closed/$fn_key.md") ;; *) continue ;; esac
+        receive_valid_key "$fn_key" || continue
+        case $fn_entry in '100644 blob '* | '100755 blob '*) ;; *) exit 1 ;; esac
+        fork_wt cat-file blob "${fn_entry##* }" >"$FORK_TMP/receive-base-issue" || exit 1
+        fn_number=$(receive_issue_number "$FORK_TMP/receive-base-issue") || exit 1
+        [ -n "$fn_number" ] && [ "$fn_number" -le 9007199254740990 ] 2>/dev/null || exit 1
+        printf '%s %s\n' "$fn_key" "$fn_number" >>"$FORK_TMP/receive-seen" || exit 1
+        [ "$fn_number" -gt "$fn_max" ] && fn_max=$fn_number
+        [ "$fn_key" = "$KEY" ] && fn_for_key=$fn_number
+    done <<EOF
+$fn_entries
+EOF
+    awk 'seen_key[$1]++ || seen_number[$2]++ { exit 1 }' "$FORK_TMP/receive-seen" || exit 1
+    printf '%s\n' "${fn_for_key:-$((fn_max + 1))}" >"$fn_cache" || exit 1
+    cat "$fn_cache"
+)
+
+fork_number_bytes() {
+    awk '
+        NR == 1 && $0 == "---" { header = 1 }
+        NR > 1 && $0 == "---" { header = 0 }
+        header && /^updated_at: "[0-9TZ:-]+"$/ { $0 = "updated_at:" }
+        /^## History$/ { history = 1; last = 0 }
+        /^## Notes$/ { history = 0 }
+        history && /^- [0-9-]+ [0-9:]+ UTC number: / { last = NR }
+        { line[NR] = $0 }
+        END {
+            if (last) sub(/^- [0-9-]+ [0-9:]+ UTC /, "- UTC ", line[last])
+            for (i = 1; i <= NR; i++) print line[i]
+        }
+    ' "$1"
+}
+
+fork_receive_number() (
+    fn_number=$1
+    fn_tip=$2
+    fn_path=$BLTREL/closed/$KEY.md
+    fn_changed=$(fork_wt diff-tree --no-renames --name-only --no-commit-id -r "$fn_tip^" "$fn_tip") || exit 1
+    [ "$fn_changed" = "$fn_path" ] || exit 1
+    fn_before=$(fork_wt ls-tree "$fn_tip^" -- "$fn_path") || exit 1
+    fn_after=$(fork_wt ls-tree "$fn_tip" -- "$fn_path") || exit 1
+    case ${fn_before%% *}:${fn_after%% *} in 100644:100644 | 100755:100755) ;; *) exit 1 ;; esac
+    fn_issue=$(cd "$FORK_WT" && BLT_DIR=$FORK_WT/$BLTREL blt show "$KEY" --json) || exit 1
+    fn_title=$(printf '%s\n' "$fn_issue" | jq -r '.title') || exit 1
+    [ "$(fork_wt show -s --format=%B "$fn_tip")" = "Renumber $fn_title" ] || exit 1
+    [ "$(fork_number_of "$FORK_WT/$fn_path")" != "$fn_number" ] || exit 1
+    fn_scratch=$FORK_TMP/receive-scratch
+    rm -rf "$fn_scratch" || exit 1
+    for fn_extra in "$FORK_WT/$BLTREL"/*; do
+        if [ -d "$fn_extra" ]; then
+            mkdir -p "$fn_scratch/$BLTREL/$(basename "$fn_extra")" || exit 1
+        elif [ -f "$fn_extra" ]; then
+            cp "$fn_extra" "$fn_scratch/$BLTREL/" || exit 1
+        fi
+    done
+    cp "$FORK_WT/$fn_path" "$fn_scratch/$fn_path" || exit 1
+    (cd "$fn_scratch" && BLT_DIR=$fn_scratch/$BLTREL blt update "$KEY" --number "$fn_number") >/dev/null 2>&1 || exit 1
+    fork_wt show "$fn_tip:$fn_path" >"$FORK_TMP/receive-number" || exit 1
+    [ "$(tail -c 1 "$FORK_TMP/receive-number" | od -An -tu1 | tr -d ' ')" = 10 ] || exit 1
+    fork_number_bytes "$fn_scratch/$fn_path" >"$FORK_TMP/receive-expected" || exit 1
+    fork_number_bytes "$FORK_TMP/receive-number" >"$FORK_TMP/receive-actual" || exit 1
+    cmp -s "$FORK_TMP/receive-expected" "$FORK_TMP/receive-actual"
+)
+
 fork_branch() {
     BR=contribute/$KEY
-    fork_tmp_begin
-    git -C "$MAIN" worktree add -q --detach "$FORK_WT" "$UPREF" >/dev/null 2>&1 ||
-        refuse "cannot make a temporary worktree in $FORK_TMP."
-    fork_extract_upstream
     fb_remote=$(git -C "$MAIN" ls-remote origin "refs/heads/$BR" 2>&1) ||
         refuse "git ls-remote origin failed:" "$fb_remote" "Next: fix the cause (access to origin), then run $(fork_again) again"
     FORK_REMOTE_OLD=$(printf '%s\n' "$fb_remote" | cut -f1 | head -n 1)
     fb_local=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BR") || fb_local=
     if [ -n "$FORK_REMOTE_OLD" ] && [ "$FORK_REMOTE_OLD" != "$fb_local" ]; then
-        fork_stop "origin has a commit on $BR that blt-loop did not push: $(printf '%s' "$FORK_REMOTE_OLD" | cut -c1-7)." \
-            "take it into main, or delete the branch on origin, then run $(fork_again) again"
+        fork_receive_tip "$fb_local" || {
+            fb_rc=$?
+            if [ "$fb_rc" -eq 3 ]; then
+                fork_stop "the search limit was reached while checking the tip of $BR. Nothing was pushed." \
+                    "check the tip by hand before sending $ID again"
+            fi
+            fork_stop "origin has a commit on $BR that blt-loop did not push: $(printf '%s' "$FORK_REMOTE_OLD" | cut -c1-7)." \
+                "take it into main, or delete the branch on origin, then run $(fork_again) again"
+        }
+        fork_wt reset -q --hard "$UPREF" >/dev/null 2>&1 ||
+            refuse "cannot restore the temporary worktree in $FORK_TMP."
     fi
     fb_verb=from
     if [ -n "$FORK_REMOTE_OLD" ] || [ -n "$fb_local" ]; then
         fb_verb="rebuilt from"
     fi
     printf 'Branch: %s %s %s %s\n' "$BR" "$fb_verb" "$UPNAME" "$(fork_short "$UPREF")"
-    printf '(^|/)\\.blt/\n' >"$FORK_TMP/blt.pat"
     FORK_A4=no
     for fb_commit in $FORK_CODE; do
         fb_subject=$(git -C "$MAIN" log -1 --format=%s "$fb_commit")
@@ -8035,11 +8390,8 @@ fork_push() {
     fp_old=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BR") || fp_old=
     git -C "$MAIN" branch -f "$BR" "$fp_tip" >/dev/null 2>&1 ||
         refuse "cannot make the branch $BR." "Next: fix the cause, then run $(fork_again) again"
-    if [ -n "$FORK_REMOTE_OLD" ]; then
-        fp_out=$(git -C "$MAIN" push -q --force-with-lease="refs/heads/$BR:$fp_old" origin "refs/heads/$BR:refs/heads/$BR" 2>&1)
-    else
-        fp_out=$(git -C "$MAIN" push -q origin "refs/heads/$BR:refs/heads/$BR" 2>&1)
-    fi || {
+    fp_out=$(git -C "$MAIN" push -q --force-with-lease="refs/heads/$BR:$FORK_REMOTE_OLD" \
+        origin "refs/heads/$BR:refs/heads/$BR" 2>&1) || {
         if [ -n "$fp_old" ]; then
             git -C "$MAIN" branch -f "$BR" "$fp_old" >/dev/null 2>&1
         else
@@ -8100,6 +8452,11 @@ fork_contribute() {
     fi
     [ "$STATUS" = closed ] ||
         fork_stop "$ID is $STATUS: only a closed issue goes upstream." "$(next_step)"
+    fork_tmp_begin
+    git -C "$MAIN" worktree add -q --detach "$FORK_WT" "$UPREF" >/dev/null 2>&1 ||
+        refuse "cannot make a temporary worktree in $FORK_TMP."
+    fork_extract_upstream
+    printf '(^|/)\\.blt/\n' >"$FORK_TMP/blt.pat"
     fork_code_commits
     fork_dependencies
     fork_branch

@@ -41,6 +41,15 @@ the files that Git names. Then run
 `blt-loop sync` again. Without blt-loop, make the pull request by hand with
 the steps above.
 
+If `blt-loop receive N` asks for changes, work in the fork's main checkout:
+
+1. Run `blt-loop sync`. If the issue got a new number, use that number.
+2. Run `blt reopen ID --reason "Pull request needs changes"`.
+3. Add each finding with `blt note ID "FINDING"`.
+4. Start a new round with `blt-loop dev ID` (or `blt-loop work ID`).
+   Fix the findings, pass the gates, and have the issue reviewed and closed.
+5. Run `blt-loop contribute ID` to update the same pull request.
+
 ### Commits
 
 The commit subject is a short English imperative, capitalized, with no

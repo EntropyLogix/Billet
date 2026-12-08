@@ -9912,7 +9912,11 @@ impl Closer {
         let handoff = fs::read_to_string(self.round().join("handoff.md"))
             .unwrap()
             .lines()
-            .filter(|line| !line.starts_with("Change: ") && !line.starts_with("File: "))
+            .filter(|line| {
+                !line.starts_with("Change: ")
+                    && !line.starts_with("Change base: ")
+                    && !line.starts_with("File: ")
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let mut state = vec![
@@ -25698,6 +25702,743 @@ fn loop_contribute_again_stops_for_a_commit_on_origin_that_it_did_not_push() {
         fork_git(&f.origin, &["rev-parse", &branch]),
         fork_git(&f.fork, &["rev-parse", &branch])
     );
+}
+
+#[cfg(unix)]
+fn accept_fork_worktree_round(f: &Fork, id: &str, round: u32, work: &Path) {
+    let handoff = round_handoff(&f.fork, id, round);
+    let fingerprint = loop_ok(work, &["fingerprint"]);
+    let text = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("Fingerprint:") {
+                format!("Fingerprint: {}", fingerprint.trim())
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&handoff, text).unwrap();
+    ok(&f.fork, &["review", id, "--summary", "Done"]);
+    f.ok(&["audit", id]);
+    set_verdict(&handoff.with_file_name("decision.md"), "accepted");
+    f.ok(&["close", id]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_sends_both_closes_after_reopen() {
+    contribute_sends_both_closes_after_reopen(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_sends_new_close_when_old_code_is_upstream() {
+    contribute_sends_both_closes_after_reopen(true);
+}
+
+#[cfg(unix)]
+fn contribute_sends_both_closes_after_reopen(old_code_upstream: bool) {
+    let f = Fork::new("contribute-reopen");
+    f.receive_setup();
+    set_loop(&f.fork, r#"{"mode":"worktree"}"#);
+    f.commit_all(&f.fork, "Set worktree mode");
+    let id = add(&f.fork, "Mine");
+    let key = key_of(&f.fork, &id);
+    let branch = format!("contribute/{key}");
+    let work = f.d.join("fork-b2");
+    let mut commits = Vec::new();
+    let mut equivalent = String::new();
+    for (round, file) in [(1u32, "code.txt"), (2u32, "fix.txt")] {
+        if round == 2 {
+            f.ok(&["sync"]);
+            let kept = if old_code_upstream {
+                "code.txt"
+            } else {
+                "moved.txt"
+            };
+            assert_eq!(
+                fs::read_to_string(f.fork.join(kept)).unwrap(),
+                "a\nfirst change\n"
+            );
+            if old_code_upstream {
+                let subjects = fork_git(&f.fork, &["log", "--format=%s", "upstream/main..main"]);
+                assert!(
+                    !subjects.lines().any(|s| s == "Add code.txt"),
+                    "sync drops the first close's commit: {subjects}"
+                );
+            }
+            ok(
+                &f.fork,
+                &["reopen", &id, "--reason", "Pull request needs changes"],
+            );
+            f.commit_all(&f.fork, "Reopen the issue");
+        }
+        let base = fork_git(&f.fork, &["rev-parse", "HEAD"]);
+        let out = f.ok(&["dev", &id]);
+        assert!(out.contains(&format!("Round: {:02}", round)), "{out}");
+        assert!(out.contains("made by blt-loop from main"), "{out}");
+        assert_eq!(fork_git(&work, &["rev-parse", "HEAD"]), base);
+        assert!(!f.ok(&["dev", &id]).contains("made by blt-loop"));
+        if round == 1 {
+            fs::write(work.join(file), "a\nfirst change\n").unwrap();
+        } else {
+            fs::write(work.join(file), "fix.txt\n").unwrap();
+            f.commit_all(&work, &format!("Add {file}"));
+        }
+        accept_fork_worktree_round(&f, &id, round, &work);
+        if round == 1 {
+            fork_git(
+                &work,
+                &["add", "-A", "--", ".", ":(glob,exclude)**/.blt/**"],
+            );
+            fork_git(&work, &["commit", "-qm", &format!("Add {file}")]);
+        }
+        fork_git(&work, &["rebase", "-q", "main"]);
+        let code = fork_git(&work, &["rev-parse", "HEAD"]).trim().to_string();
+        commits.push(format!(
+            "closer: code commits: {code} {}",
+            change_id_in(&work, &code)
+        ));
+        fork_git(&f.fork, &["merge", "-q", "--ff-only", "b2-mine"]);
+        f.ok(&["close", &id, "--finish", "--summary", "Done"]);
+        assert!(!work.exists());
+        assert_eq!(fork_git(&f.fork, &["branch", "--list", "b2-mine"]), "");
+        assert_eq!(
+            note_texts(&f.fork, &id)
+                .into_iter()
+                .filter(|n| n.starts_with("closer: code commits: "))
+                .collect::<Vec<_>>(),
+            commits
+        );
+        if round == 1 {
+            f.ok(&["contribute", &id]);
+            let tip = fork_git(&f.origin, &["rev-parse", &branch]);
+            f.write_pr(7, &branch, tip.trim(), true);
+            if old_code_upstream {
+                fs::write(f.owner.join("code.txt"), "a\nfirst change\n").unwrap();
+                f.commit_all(&f.owner, "Add first change upstream");
+                equivalent = fork_git(&f.owner, &["rev-parse", "HEAD"])
+                    .trim()
+                    .to_string();
+            } else {
+                fork_git(&f.owner, &["mv", "code.txt", "moved.txt"]);
+                f.commit_all(&f.owner, "Rename code file");
+            }
+            f.owner_push();
+            fs::write(f.d.join("update-pr-base-on-push"), "").unwrap();
+            f.write_runs(&[f.tracked_run(7, &branch, 555, "completed", json!("failure"))]);
+            let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+            assert!(out.contains("Pushed: "), "{out}");
+            assert!(err.contains("ended with failure"), "{err}");
+            assert_ne!(fork_git(&f.origin, &["rev-parse", &branch]), tip);
+        }
+    }
+    fs::write(f.owner.join("owner2.txt"), "2\n").unwrap();
+    f.commit_all(&f.owner, "Owner again");
+    f.owner_push();
+    let upstream_tip = fork_git(&f.upstream, &["rev-parse", "main"])
+        .trim()
+        .to_string();
+    fs::write(
+        f.d.join("gh-open-url"),
+        "https://github.com/OWNER/REPO/pull/7\n",
+    )
+    .unwrap();
+    let out = f.ok(&["contribute", &id]);
+    assert!(
+        out.contains("Pull request: https://github.com/OWNER/REPO/pull/7 (updated)"),
+        "{out}"
+    );
+    assert_eq!(
+        fork_git(&f.upstream, &["rev-parse", "main"]).trim(),
+        upstream_tip
+    );
+    if old_code_upstream {
+        assert_eq!(
+            fork_git(
+                &f.origin,
+                &["log", "-2", "--reverse", "--format=%s", &branch]
+            ),
+            "Add fix.txt\nClose Mine\n"
+        );
+        assert_eq!(
+            fork_git(
+                &f.origin,
+                &[
+                    "diff",
+                    "--name-only",
+                    &upstream_tip,
+                    &branch,
+                    "--",
+                    "code.txt",
+                    "fix.txt"
+                ]
+            ),
+            "fix.txt\n"
+        );
+        let closed = format!(".blt/closed/{key}.md");
+        let docs = format!(".blt/docs/{key}/");
+        let names = fork_git(&f.origin, &["diff", "--name-only", &upstream_tip, &branch]);
+        let mut saw_fix = false;
+        for name in names.lines() {
+            if name == "fix.txt" {
+                saw_fix = true;
+            } else {
+                assert!(
+                    name == closed || name.starts_with(&docs),
+                    "unexpected branch path: {name}"
+                );
+            }
+        }
+        assert!(saw_fix, "branch lacks fix.txt: {names}");
+        for (file, content) in [("code.txt", "a\nfirst change\n"), ("fix.txt", "fix.txt\n")] {
+            assert_eq!(
+                fork_git(&f.origin, &["show", &format!("{branch}:{file}")]),
+                content
+            );
+        }
+        fork_git(&f.owner, &["revert", "--no-edit", &equivalent]);
+        f.owner_push();
+        let origin_tip = fork_git(&f.origin, &["rev-parse", &branch])
+            .trim()
+            .to_string();
+        let upstream_tip = fork_git(&f.upstream, &["rev-parse", "main"])
+            .trim()
+            .to_string();
+        let missing = commits[0]
+            .strip_prefix("closer: code commits: ")
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap();
+        let message = format!(
+            "the code commit {missing} of {id} is not on main: no single commit in upstream/main..main has its change.\n"
+        );
+        let next = format!("a person sends {id} by hand (see CONTRIBUTING.md, Send a change)");
+        f.stopped(&["contribute", &id], &message, &next);
+        assert_eq!(
+            fork_git(&f.origin, &["rev-parse", &branch]).trim(),
+            origin_tip,
+            "a refused contribute never moves the remote tip"
+        );
+        assert_eq!(
+            fork_git(&f.upstream, &["rev-parse", "main"]).trim(),
+            upstream_tip,
+            "a refused contribute never moves upstream"
+        );
+    } else {
+        assert_eq!(
+            fork_git(
+                &f.origin,
+                &["log", "-3", "--reverse", "--format=%s", &branch]
+            ),
+            "Add code.txt\nAdd fix.txt\nClose Mine\n"
+        );
+        for (file, content) in [("moved.txt", "a\nfirst change\n"), ("fix.txt", "fix.txt\n")] {
+            assert_eq!(
+                fork_git(&f.origin, &["show", &format!("{branch}:{file}")]),
+                content
+            );
+        }
+        assert_eq!(
+            fork_git(
+                &f.origin,
+                &["ls-tree", "--name-only", &branch, "--", "code.txt"]
+            ),
+            ""
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_retries_the_worktree_finish_after_reopen() {
+    for (first_empty, second_empty) in [(false, false), (false, true), (true, true)] {
+        let f = Fork::new("closer-reopen-retry");
+        set_loop(&f.fork, r#"{"mode":"worktree"}"#);
+        f.commit_all(&f.fork, "Set worktree mode");
+        let id = add(&f.fork, "Mine");
+        let work = f.d.join("fork-b2");
+        let fail = f.d.join("fail-close");
+        let shim = f.d.join("bin/blt");
+        fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = close ] && [ -f \"{}\" ]; then exit 1; fi\nexec \"{}\" \"$@\"\n",
+                fail.display(),
+                env!("CARGO_BIN_EXE_blt")
+            ),
+        )
+        .unwrap();
+        set_mode(&shim, 0o755);
+        let mut commits = Vec::new();
+        for round in [1, 2] {
+            if round == 2 {
+                ok(
+                    &f.fork,
+                    &["reopen", &id, "--reason", "Pull request needs changes"],
+                );
+            }
+            f.ok(&["dev", &id]);
+            if (round == 1 && first_empty) || (round == 2 && second_empty) {
+                commits.push("closer: code commits: none".to_string());
+            } else {
+                let file = format!("round-{round}.txt");
+                fs::write(work.join(&file), "change\n").unwrap();
+                f.commit_all(&work, &format!("Add {file}"));
+                let code = fork_git(&work, &["rev-parse", "HEAD"]);
+                let code = code.trim();
+                commits.push(format!(
+                    "closer: code commits: {code} {}",
+                    change_id_in(&work, code)
+                ));
+            }
+            let head = fork_git(&work, &["rev-parse", "HEAD"]);
+            accept_fork_worktree_round(&f, &id, round, &work);
+            fork_git(&f.fork, &["merge", "-q", "--ff-only", "b2-mine"]);
+            assert_eq!(fork_git(&f.fork, &["rev-parse", "HEAD"]), head);
+            let finish = ["close", &id, "--finish", "--summary", "Done"];
+            if round == 2 {
+                fs::write(&fail, "").unwrap();
+                let out = f.run(&finish);
+                let err = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(out.status.code(), Some(2), "{err}");
+                assert!(err.contains(&format!("blt close {id} failed")), "{err}");
+                assert_eq!(show_value(&f.fork, &id)["status"], "review");
+                assert!(!work.exists());
+                assert_eq!(fork_git(&f.fork, &["branch", "--list", "b2-mine"]), "");
+                assert_eq!(
+                    note_texts(&f.fork, &id)
+                        .into_iter()
+                        .filter(|n| n.starts_with("closer: code commits: "))
+                        .collect::<Vec<_>>(),
+                    commits
+                );
+                fs::remove_file(&fail).unwrap();
+            }
+            assert!(f.ok(&finish).contains("Closed: "));
+            assert_eq!(show_value(&f.fork, &id)["status"], "closed");
+            assert!(!work.exists());
+            assert_eq!(fork_git(&f.fork, &["branch", "--list", "b2-mine"]), "");
+            assert_eq!(
+                note_texts(&f.fork, &id)
+                    .into_iter()
+                    .filter(|n| n.starts_with("closer: code commits: "))
+                    .collect::<Vec<_>>(),
+                commits
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_accepts_a_candidate_pushed_by_receive() {
+    for renumbers in 0..=2usize {
+        let renumber = renumbers != 0;
+        let f = Fork::new(&format!("contribute-receive-{renumbers}"));
+        f.receive_setup();
+        let made = f.make("Mine", "mine.txt", "1\n");
+        f.ok(&["contribute", &made.id]);
+        let branch = format!("contribute/{}", made.key);
+        let tip = fork_git(&f.origin, &["rev-parse", &branch])
+            .trim()
+            .to_string();
+        f.write_pr(7, &branch, &tip, true);
+        if !renumber {
+            fs::write(f.owner.join("owner.txt"), "o\n").unwrap();
+            f.commit_all(&f.owner, "Owner only");
+            f.owner_push();
+        }
+        let receives = if renumbers == 2 { 2 } else { 1 };
+        let mut candidate = tip;
+        for r in 0..receives {
+            if renumber {
+                f.owner_issue(&format!("Owner change {}", r + 1));
+            }
+            fs::write(f.d.join("update-pr-base-on-push"), "").unwrap();
+            f.write_runs(&[f.tracked_run(
+                7,
+                &branch,
+                555 + r as i64,
+                "completed",
+                json!("failure"),
+            )]);
+            let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+            assert!(out.contains("Pushed: "), "{renumbers}: {out}");
+            assert!(err.contains("ended with failure"), "{renumbers}: {err}");
+            let pushed = fork_git(&f.origin, &["rev-parse", &branch])
+                .trim()
+                .to_string();
+            assert_ne!(pushed, candidate, "{renumbers}");
+            candidate = pushed;
+            let range = format!("{}..{candidate}", f.base_sha());
+            let seen = fork_git(&f.origin, &["log", "--format=%s", &range])
+                .lines()
+                .filter(|s| s.starts_with("Renumber "))
+                .count();
+            assert_eq!(seen, if renumber { r + 1 } else { 0 }, "{renumbers}");
+        }
+        let last = fork_git(&f.origin, &["log", "-1", "--format=%s", &branch]);
+        if renumber {
+            assert_eq!(last, "Renumber Mine\n", "{last}");
+            let worktrees = f.receive_worktrees();
+            let pr_worktree = worktrees
+                .iter()
+                .find(|w| fork_git(w, &["rev-parse", "HEAD"]).trim() == candidate)
+                .unwrap_or_else(|| {
+                    panic!("no kept worktree at the pushed candidate {candidate}: {worktrees:?}")
+                });
+            let issue_rel = format!(".blt/closed/{}.md", made.key);
+            let issue_file = pr_worktree.join(&issue_rel);
+            for &extra_path in if renumbers == 2 {
+                &[false, true][..]
+            } else {
+                &[false][..]
+            } {
+                fork_git(pr_worktree, &["checkout", "-q", "--detach", &candidate]);
+                if extra_path {
+                    let first_issue =
+                        fork_git(pr_worktree, &["show", &format!("{candidate}^:{issue_rel}")]);
+                    fork_git(pr_worktree, &["checkout", "-q", "--detach", "HEAD^"]);
+                    fs::write(pr_worktree.join("extra.txt"), "not a number change\n").unwrap();
+                    fork_git(pr_worktree, &["add", "extra.txt"]);
+                    fork_git(pr_worktree, &["commit", "-q", "--amend", "--no-edit"]);
+                    assert_eq!(fs::read_to_string(&issue_file).unwrap(), first_issue);
+                    fork_git(pr_worktree, &["cherry-pick", &candidate]);
+                } else if renumbers == 2 {
+                    let saved = fs::read_to_string(&issue_file).unwrap();
+                    fork_git(pr_worktree, &["checkout", "-q", "--detach", "HEAD^"]);
+                    let text = fs::read_to_string(&issue_file).unwrap();
+                    fs::write(&issue_file, format!("{text}- a fake note\n")).unwrap();
+                    fork_git(pr_worktree, &["add", &issue_rel]);
+                    fork_git(pr_worktree, &["commit", "-q", "--amend", "--no-edit"]);
+                    fs::write(&issue_file, format!("{saved}- a fake note\n")).unwrap();
+                    fork_git(pr_worktree, &["add", &issue_rel]);
+                    fork_git(pr_worktree, &["commit", "-q", "-C", &candidate]);
+                } else {
+                    let text = fs::read_to_string(&issue_file).unwrap();
+                    fs::write(&issue_file, format!("{text}- a fake note\n")).unwrap();
+                    fork_git(pr_worktree, &["add", &issue_rel]);
+                    fork_git(pr_worktree, &["commit", "-q", "--amend", "--no-edit"]);
+                }
+                let fake = fork_git(pr_worktree, &["rev-parse", "HEAD"])
+                    .trim()
+                    .to_string();
+                fork_git(
+                    pr_worktree,
+                    &[
+                        "push",
+                        "-q",
+                        "--force",
+                        f.origin.to_str().unwrap(),
+                        &format!("HEAD:refs/heads/{branch}"),
+                    ],
+                );
+                f.ok(&["sync"]);
+                let id_now = show_value(&f.fork, &made.key)["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                let message = format!(
+                    "origin has a commit on {branch} that blt-loop did not push: {}.\n",
+                    &fake[..7]
+                );
+                let next = format!(
+                    "take it into main, or delete the branch on origin, then run blt-loop contribute {id_now} again"
+                );
+                let before = f.state();
+                f.stopped(&["contribute", &made.key], &message, &next);
+                assert_eq!(f.state(), before);
+                assert_eq!(
+                    fork_git(&f.origin, &["rev-parse", &branch]).trim(),
+                    fake,
+                    "a faked renumber never moves the remote tip"
+                );
+                assert!(
+                    !fork_gh_log(&f).contains("pr edit"),
+                    "no pull request edit for a faked tip: {}",
+                    fork_gh_log(&f)
+                );
+                fork_git(
+                    &f.origin,
+                    &["update-ref", &format!("refs/heads/{branch}"), &candidate],
+                );
+            }
+        } else {
+            assert_ne!(last, "Renumber Mine\n", "{last}");
+            let worktree = f
+                .receive_worktrees()
+                .into_iter()
+                .find(|w| fork_git(w, &["rev-parse", "HEAD"]).trim() == candidate)
+                .unwrap();
+            fork_git(
+                &worktree,
+                &["commit", "-q", "--amend", "-m", "Change the close message"],
+            );
+            let fake = fork_git(&worktree, &["rev-parse", "HEAD"])
+                .trim()
+                .to_string();
+            assert_ne!(fake, candidate);
+            for suffix in ["^{tree}", "^"] {
+                assert_eq!(
+                    fork_git(&worktree, &["rev-parse", &format!("{fake}{suffix}")]),
+                    fork_git(&worktree, &["rev-parse", &format!("{candidate}{suffix}")])
+                );
+            }
+            fork_git(
+                &worktree,
+                &[
+                    "push",
+                    "-q",
+                    "--force",
+                    f.origin.to_str().unwrap(),
+                    &format!("HEAD:refs/heads/{branch}"),
+                ],
+            );
+            f.ok(&["sync"]);
+            let before = f.state();
+            let message = format!(
+                "origin has a commit on {branch} that blt-loop did not push: {}.\n",
+                &fake[..7]
+            );
+            let next = format!(
+                "take it into main, or delete the branch on origin, then run blt-loop contribute {} again",
+                made.id
+            );
+            f.stopped(&["contribute", &made.key], &message, &next);
+            assert_eq!(f.state(), before);
+            assert!(!fork_gh_log(&f).contains("pr edit"));
+            fork_git(
+                &f.origin,
+                &["update-ref", &format!("refs/heads/{branch}"), &candidate],
+            );
+        }
+        fs::write(f.owner.join("owner2.txt"), "2\n").unwrap();
+        f.commit_all(&f.owner, "Owner again");
+        f.owner_push();
+        let upstream_tip = fork_git(&f.upstream, &["rev-parse", "main"])
+            .trim()
+            .to_string();
+        fs::write(
+            f.d.join("gh-open-url"),
+            "https://github.com/OWNER/REPO/pull/7\n",
+        )
+        .unwrap();
+        let out = f.ok(&["contribute", &made.key]);
+        assert!(
+            out.contains(&format!("Pushed: {branch} to origin (replaced)\n")),
+            "{renumber}: {out}"
+        );
+        assert_eq!(
+            fork_git(&f.origin, &["rev-parse", &branch]),
+            fork_git(&f.fork, &["rev-parse", &branch]),
+            "{renumber}"
+        );
+        assert!(
+            out.contains("Pull request: https://github.com/OWNER/REPO/pull/7 (updated)\n"),
+            "{renumber}: {out}"
+        );
+        assert_eq!(
+            fork_git(&f.upstream, &["rev-parse", "main"]).trim(),
+            upstream_tip,
+            "{renumber}: contribute never moves upstream"
+        );
+        assert_eq!(
+            fork_git(&f.origin, &["show", &format!("{branch}:mine.txt")]),
+            "1\n",
+            "{renumber}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_replays_two_receives_in_order() {
+    contribute_replays_two_receives_in_order(ReceiveChainTail::Empty);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_replays_two_receives_past_unrelated_changes() {
+    contribute_replays_two_receives_in_order(ReceiveChainTail::OtherPath);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_replays_two_receives_past_changes_to_the_renamed_file() {
+    contribute_replays_two_receives_in_order(ReceiveChainTail::SamePath);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_again_replays_two_receives_past_adds_and_deletes_of_the_renamed_file() {
+    contribute_replays_two_receives_in_order(ReceiveChainTail::AddedAndDeleted);
+}
+
+#[cfg(unix)]
+enum ReceiveChainTail {
+    Empty,
+    OtherPath,
+    SamePath,
+    AddedAndDeleted,
+}
+
+#[cfg(unix)]
+fn contribute_replays_two_receives_in_order(tail: ReceiveChainTail) {
+    let f = Fork::new(match tail {
+        ReceiveChainTail::Empty => "contribute-receive-chain",
+        ReceiveChainTail::OtherPath => "contribute-receive-chain-with-owner-changes",
+        ReceiveChainTail::SamePath => "contribute-receive-chain-with-renamed-file-changes",
+        ReceiveChainTail::AddedAndDeleted => {
+            "contribute-receive-chain-with-renamed-file-adds-and-deletes"
+        }
+    });
+    f.receive_setup();
+    let original: String = (1..=100)
+        .map(|n| format!("original line {n:03}\n"))
+        .collect();
+    fs::write(f.owner.join("code.txt"), &original).unwrap();
+    f.commit_all(&f.owner, "Fill the code file");
+    f.owner_push();
+    f.ok(&["sync"]);
+    let edit = original.replacen("original line 002", "contributor line 002", 1);
+    let made = f.make("Mine", "code.txt", &edit);
+    f.ok(&["contribute", &made.id]);
+    let branch = format!("contribute/{}", made.key);
+    let sent = fork_git(&f.origin, &["rev-parse", &branch]);
+    f.write_pr(7, &branch, sent.trim(), true);
+    fs::write(f.d.join("update-pr-base-on-push"), "").unwrap();
+    let rewritten: String = (11..=100)
+        .map(|n| format!("owner replacement content {n:03}\n"))
+        .collect();
+    let mut head = sent.clone();
+    for round in 0..2 {
+        if round == 0 {
+            fork_git(&f.owner, &["mv", "code.txt", "moved.txt"]);
+            f.commit_all(&f.owner, "Rename the code file");
+        } else {
+            let kept: String = original
+                .lines()
+                .take(10)
+                .map(|line| format!("{line}\n"))
+                .collect();
+            let owner_code = kept + &rewritten;
+            fs::write(f.owner.join("moved.txt"), &owner_code).unwrap();
+            f.commit_all(&f.owner, "Rewrite most of the code file");
+            for i in 0..257 {
+                match tail {
+                    ReceiveChainTail::Empty => {
+                        fork_git(
+                            &f.owner,
+                            &["commit", "-q", "--allow-empty", "-m", "Empty commit"],
+                        );
+                    }
+                    ReceiveChainTail::OtherPath => {
+                        fs::write(f.owner.join("owner-marker.txt"), format!("{i}\n")).unwrap();
+                        f.commit_all(&f.owner, "Update owner marker");
+                    }
+                    ReceiveChainTail::SamePath => {
+                        let version = if i == 256 {
+                            owner_code.clone()
+                        } else {
+                            format!("{owner_code}owner history marker {i}\n")
+                        };
+                        fs::write(f.owner.join("moved.txt"), version).unwrap();
+                        f.commit_all(&f.owner, "Update the renamed file");
+                    }
+                    ReceiveChainTail::AddedAndDeleted => {
+                        let moved = f.owner.join("moved.txt");
+                        if i == 256 {
+                            fs::write(moved, &owner_code).unwrap();
+                            f.commit_all(&f.owner, "Restore the rewritten file");
+                        } else if i % 2 == 0 {
+                            fs::remove_file(moved).unwrap();
+                            f.commit_all(&f.owner, "Delete the renamed file");
+                        } else {
+                            fs::write(moved, format!("{owner_code}owner history marker {i}\n"))
+                                .unwrap();
+                            f.commit_all(&f.owner, "Add the renamed file");
+                        }
+                    }
+                }
+            }
+        }
+        f.owner_push();
+        f.write_runs(&[f.tracked_run(7, &branch, 555 + round, "completed", json!("failure"))]);
+        let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+        assert!(out.contains("Pushed: "), "{out}");
+        assert!(err.contains("ended with failure"), "{err}");
+        let pushed = fork_git(&f.origin, &["rev-parse", &branch]);
+        assert_ne!(pushed, head);
+        head = pushed;
+        f.ok(&["sync"]);
+        if round == 0 {
+            fork_git(
+                &f.fork,
+                &[
+                    "reflog",
+                    "expire",
+                    "--expire=all",
+                    "refs/remotes/upstream/main",
+                ],
+            );
+            assert!(
+                fork_git(&f.fork, &["reflog", "show", "refs/remotes/upstream/main"]).is_empty()
+            );
+        }
+        assert_eq!(fork_git(&f.fork, &["rev-parse", &branch]), sent);
+    }
+    let expected = edit
+        .lines()
+        .take(10)
+        .map(|line| format!("{line}\n"))
+        .collect::<String>()
+        + &rewritten;
+    assert_eq!(
+        fork_git(&f.origin, &["show", &format!("{branch}:moved.txt")]),
+        expected
+    );
+    assert_eq!(
+        fs::read_to_string(f.fork.join("moved.txt")).unwrap(),
+        expected
+    );
+    let upstream = f.base_sha();
+    fs::write(
+        f.d.join("gh-open-url"),
+        "https://github.com/OWNER/REPO/pull/7\n",
+    )
+    .unwrap();
+    let out = f.ok(&["contribute", &made.key]);
+    assert!(
+        out.contains(&format!("Pushed: {branch} to origin (replaced)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains("Pull request: https://github.com/OWNER/REPO/pull/7 (updated)\n"),
+        "{out}"
+    );
+    assert_eq!(f.base_sha(), upstream);
+    assert_eq!(
+        fork_git(&f.origin, &["show", &format!("{branch}:moved.txt")]),
+        expected
+    );
+    assert_eq!(
+        fork_git(
+            &f.origin,
+            &["ls-tree", "--name-only", &branch, "--", "code.txt"]
+        ),
+        ""
+    );
+    if matches!(tail, ReceiveChainTail::OtherPath) {
+        assert_eq!(
+            fork_git(&f.origin, &["show", &format!("{branch}:owner-marker.txt")]),
+            "256\n"
+        );
+    }
 }
 
 #[cfg(unix)]

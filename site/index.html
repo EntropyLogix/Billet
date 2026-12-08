@@ -10,6 +10,9 @@
   <meta property="og:url" content="https://billet.entropylogix.com/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://billet.entropylogix.com/">
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="icon" href="favicon.png" type="image/png">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <title>Billet — issue tracker and review loop for coding agents</title>
 </head>
@@ -189,6 +192,93 @@
           </svg>
         </svg>
       </figure>
+      <figure class="fork-figure">
+        <p class="eyebrow">Fork flow</p>
+        <svg class="fork-diagram fork-wide" role="img" aria-labelledby="fork-diagram-wide-title" aria-describedby="fork-diagram-wide-desc" viewBox="0 0 1124 640" width="100%" height="100%">
+          <title id="fork-diagram-wide-title">Fork and upstream review flow</title>
+          <desc id="fork-diagram-wide-desc">Contributor work ends at Closer. Contributor runs blt-loop contribute ID to open a pull request. The Owner runs blt-loop receive N to review it, then merges it on GitHub. Contributor runs blt-loop sync to take the merge; upstream numbers stay in order and local issue numbers change, with each change printed by blt-loop.</desc>
+          <defs>
+            <marker id="fork-arrow-wide" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
+            </marker>
+          </defs>
+          <g class="loop-label">
+            <text x="40" y="42">Contributor</text>
+            <text x="40" y="256">Owner</text>
+            <text x="40" y="468">Contributor</text>
+          </g>
+          <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#fork-arrow-wide)">
+            <path d="M240 136H300"></path>
+            <path d="M550 136H620"></path>
+            <path d="M720 172V224H465V300"></path>
+            <path d="M590 336H660"></path>
+            <path d="M770 372V424H450V500"></path>
+            <path d="M560 536H660"></path>
+          </g>
+          <g class="loop-node" text-anchor="middle">
+            <rect x="40" y="100" width="200" height="72" rx="8"></rect>
+            <text x="140" y="144">Closer</text>
+            <rect x="300" y="100" width="250" height="72" rx="8"></rect>
+            <text x="425" y="131">blt-loop contribute</text>
+            <text x="425" y="157">ID</text>
+            <rect x="620" y="100" width="200" height="72" rx="8"></rect>
+            <text x="720" y="144">Pull request</text>
+            <rect x="340" y="300" width="250" height="72" rx="8"></rect>
+            <text x="465" y="331">blt-loop receive</text>
+            <text x="465" y="357">N</text>
+            <rect x="660" y="300" width="220" height="72" rx="8"></rect>
+            <text x="770" y="344">Merge on GitHub</text>
+            <rect x="340" y="500" width="220" height="72" rx="8"></rect>
+            <text x="450" y="544">blt-loop sync</text>
+            <rect x="660" y="500" width="260" height="72" rx="8"></rect>
+            <text x="790" y="531">local issue numbers</text>
+            <text x="790" y="557">change</text>
+          </g>
+        </svg>
+        <svg class="fork-diagram fork-tall" role="img" aria-labelledby="fork-diagram-tall-title" aria-describedby="fork-diagram-tall-desc" viewBox="0 0 400 840" width="100%" height="100%">
+          <title id="fork-diagram-tall-title">Fork and upstream review flow</title>
+          <desc id="fork-diagram-tall-desc">Contributor work ends at Closer. Contributor runs blt-loop contribute ID to open a pull request. The Owner runs blt-loop receive N to review it, then merges it on GitHub. Contributor runs blt-loop sync to take the merge; upstream numbers stay in order and local issue numbers change, with each change printed by blt-loop.</desc>
+          <defs>
+            <marker id="fork-arrow-tall" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
+            </marker>
+          </defs>
+          <g class="loop-label">
+            <text x="50" y="34">Contributor</text>
+            <text x="50" y="350">Owner</text>
+            <text x="50" y="612">Contributor</text>
+          </g>
+          <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#fork-arrow-tall)">
+            <path d="M200 122V150"></path>
+            <path d="M200 226V260"></path>
+            <path d="M200 324V368H245V392"></path>
+            <path d="M245 468V500"></path>
+            <path d="M245 576V600H200V642"></path>
+            <path d="M200 718V750"></path>
+          </g>
+          <g class="loop-node" text-anchor="middle">
+            <rect x="100" y="58" width="200" height="64" rx="8"></rect>
+            <text x="200" y="96">Closer</text>
+            <rect x="80" y="150" width="240" height="76" rx="8"></rect>
+            <text x="200" y="181">blt-loop contribute</text>
+            <text x="200" y="207">ID</text>
+            <rect x="100" y="260" width="200" height="64" rx="8"></rect>
+            <text x="200" y="298">Pull request</text>
+            <rect x="125" y="392" width="240" height="76" rx="8"></rect>
+            <text x="245" y="423">blt-loop receive</text>
+            <text x="245" y="449">N</text>
+            <rect x="145" y="500" width="200" height="76" rx="8"></rect>
+            <text x="245" y="544">Merge on GitHub</text>
+            <rect x="80" y="642" width="240" height="76" rx="8"></rect>
+            <text x="200" y="686">blt-loop sync</text>
+            <rect x="60" y="750" width="280" height="76" rx="8"></rect>
+            <text x="200" y="781">local issue numbers</text>
+            <text x="200" y="807">change</text>
+          </g>
+        </svg>
+      </figure>
+      <p class="fork-summary">Numbers upstream stay in order; local numbers change at sync, and blt-loop prints each change.</p>
+      <a class="text-link fork-readme-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md#issue-numbers-in-a-fork">Read Issue numbers in a fork <span aria-hidden="true">↗</span></a>
       <div class="loop-details">
         <p class="loop-command-label">Run the whole loop with</p>
         <p class="loop-command"><code>/blt-loop work ID</code></p>
@@ -205,7 +295,7 @@
       </div>
       <div class="loop-install">
         <p class="eyebrow">Install blt-loop</p>
-        <p>blt-loop is part of Billet. The shell installer installs it with blt; it needs git and jq. Add --no-loop to skip it. With Homebrew or PowerShell, run the Next: command that the installer prints (on Windows, in Git Bash; WSL uses the shell installer).</p>
+        <p>blt-loop is part of Billet. The shell installer installs it with blt; it needs git and jq. Add <code>--no-loop</code> to skip it. With Homebrew or PowerShell, run the Next: command that the installer prints (on Windows, in Git Bash; WSL uses the shell installer).</p>
         <div class="code-block"><code>curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh</code></div>
       </div>
     </section>

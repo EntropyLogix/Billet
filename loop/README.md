@@ -531,6 +531,21 @@ merge, receive fast-forwards local `main`. When a `ci` run cannot be
 proved to belong to this pull request and head, receive does not merge.
 Fresh reports stay untracked in the kept worktree that `Reports:` names.
 
+## Issue numbers in a fork
+
+Numbers upstream stay in order; local numbers change at sync, and blt-loop
+prints each change.
+
+| Case | `contribute` | `sync` | `receive` |
+| --- | --- | --- | --- |
+| An issue only in the fork | Sends it in a pull request with a temporary local number; the branch can renumber it before push. | Gives it a number after the largest upstream number when upstream work arrives. | Reviews the pull request and renumbers the candidate when its number is taken or out of order, if the owner can edit the branch. |
+| An issue open upstream | Sends the local close with the upstream number. If the issue is still open in the fork, it cannot be sent. | Keeps the upstream number and merges allowed notes. | Reviews the open pull request using that issue's upstream number. |
+| A taken number | Rebuilds the branch with the next free upstream number. | Renumbers local issues after the largest upstream number, in local order. | Renumbers a new candidate when allowed; otherwise stops and asks the contributor to run contribute again. |
+| An issue closed upstream | Reports the issue is already upstream and sends nothing. | Keeps the upstream issue files and drops only commits that become empty. | Checks the pull request state. Stops if the pull request is no longer open. |
+| A second `receive` run after a merge | Has no effect on the contributor branch. | Has no effect on local numbers. | Stops because the pull request is no longer open; it does not audit, push or merge again. |
+
+Example: PR #2: B118 became B122, then B130; PR #3: B102 kept its number.
+
 ## Navigator
 
 `/blt-loop navigator` starts the navigator: one long session with the

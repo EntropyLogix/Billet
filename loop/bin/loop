@@ -7585,13 +7585,17 @@ fork_patterns() {
     done
 }
 
+fork_filtered_paths() {
+    fork_wt diff-tree -r --no-renames --name-only -z "$1" "$2" | tr '\0' '\n' | grep -E -f "$3"
+}
+
 fork_filtered() {
     ft_commit=$1
     ft_parent=$(fork_wt rev-parse -q --verify "$ft_commit^") || {
         printf '%s' "$ft_commit"
         return 0
     }
-    ft_paths=$(fork_wt diff-tree -r --no-renames --name-only -z "$ft_parent" "$ft_commit" | tr '\0' '\n' | grep -E -f "$2")
+    ft_paths=$(fork_filtered_paths "$ft_parent" "$ft_commit" "$2")
     if [ -z "$ft_paths" ]; then
         printf '%s' "$ft_commit"
         return 0
@@ -7720,6 +7724,32 @@ fork_pick() {
     FORK_PICKED=yes
 }
 
+fork_dropped_keys() {
+    fd_parent=$(fork_wt rev-parse -q --verify "$1^") || return 0
+    fork_filtered_paths "$fd_parent" "$1" "$FORK_TMP/closed.pat" | while IFS= read -r fd_path; do
+        case $fd_path in
+            "$BLTREL"/docs/*)
+                fd_key=${fd_path#"$BLTREL"/docs/}
+                printf '%s\n' "${fd_key%%/*}"
+                ;;
+            *) printf '%s\n' "$(fork_issue_key "$fd_path")" ;;
+        esac
+    done | sort -u
+}
+
+fork_dropped_lines() {
+    sort "$FORK_TMP/dropped" | uniq -c | while read -r fd_count fd_key; do
+        fd_file=$MAIN/$BLTREL/open/$fd_key.md
+        [ -f "$fd_file" ] || fd_file=$MAIN/$BLTREL/closed/$fd_key.md
+        [ -f "$fd_file" ] || continue
+        fd_local=$(fork_number_of "$fd_file")
+        fd_upstream=$(fork_number_of "$UPDIR/closed/$fd_key.md")
+        [ -n "$fd_local" ] && [ -n "$fd_upstream" ] || continue
+        printf 'Dropped: %s of %s%s (%s): closed upstream as %s%s\n' \
+            "$(fork_plural "$fd_count" commit)" "$FORK_PREFIX" "$fd_local" "$fd_key" "$FORK_PREFIX" "$fd_upstream"
+    done
+}
+
 fork_replay() {
     git -C "$MAIN" worktree add -q --detach "$FORK_WT" "$UPREF" >/dev/null 2>&1 ||
         refuse "cannot make a temporary worktree in $FORK_TMP."
@@ -7731,6 +7761,7 @@ fork_replay() {
     FORK_A4=yes
     FORK_KEPT=0
     : > "$FORK_TMP/replay-map" || exit 2
+    : > "$FORK_TMP/dropped" || exit 2
     for fr_commit in $(git -C "$MAIN" rev-list --reverse --no-merges --cherry-pick --right-only "$UPREF...refs/heads/$MB"); do
         if ! fork_pick "$fr_commit" "$FORK_TMP/closed.pat"; then
             refuse "the rebase of $MB on $UPNAME stopped at a conflict in: $FORK_CONFLICTS. Main is unchanged." \
@@ -7742,6 +7773,8 @@ fork_replay() {
                 printf '%s %s\n' "$fr_commit" "$fr_new" >>"$FORK_TMP/replay-map" || exit 2
             fi
             FORK_KEPT=$((FORK_KEPT + 1))
+        elif [ -s "$FORK_TMP/closed.pat" ]; then
+            fork_dropped_keys "$fr_commit" >>"$FORK_TMP/dropped" || exit 2
         fi
     done
     FORK_NEW=$(fork_wt rev-parse HEAD)
@@ -7848,12 +7881,16 @@ fork_sync_run() {
         fork_tmp_begin
         fork_replay
         fork_save_replay_map
+        fs_dropped=$(fork_dropped_lines)
         git -C "$MAIN" reset -q --hard "$FORK_NEW" >/dev/null 2>&1 ||
             fork_stop "git reset to the replayed $MB failed." "fix the cause, then run $(fork_again) again"
         if [ "$FORK_KEPT" -eq 0 ]; then
             printf 'Main: rebased on %s (no local commits on top)\n' "$UPNAME"
         else
             printf 'Main: rebased on %s (%s on top)\n' "$UPNAME" "$(fork_plural "$FORK_KEPT" "local commit")"
+        fi
+        if [ -n "$fs_dropped" ]; then
+            printf '%s\n' "$fs_dropped"
         fi
     fi
     fork_renumber

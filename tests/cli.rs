@@ -24591,15 +24591,34 @@ fn loop_sync_after_a_merged_contribution_ends_with_one_copy() {
         "{out}"
     );
     f.merge_branch(&one.key);
+    ok(&f.owner, &["update", &one.key, "--number", "4"]);
+    f.commit_all(&f.owner, "Renumber the merged issue");
+    f.owner_push();
+    assert_eq!(show_value(&f.fork, "B3")["key"], one.key.as_str());
+    let docs = f.fork.join(format!(".blt/docs/{}", one.key));
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("one.md"), "One\n").unwrap();
+    fs::write(docs.join("two.md"), "Two\n").unwrap();
+    f.commit_all(&f.fork, "Add local issue docs");
     let out = f.ok(&["sync"]);
     assert!(
         out.contains("Main: rebased on upstream/main (no local commits on top)\n"),
         "{out}"
     );
+    assert_eq!(
+        out.lines()
+            .filter(|line| line.starts_with("Dropped: "))
+            .collect::<Vec<_>>(),
+        [format!(
+            "Dropped: 3 commits of B3 ({}): closed upstream as B4",
+            one.key
+        )],
+        "{out}"
+    );
     assert!(out.ends_with("numbers: no change\n\nNext: none\n"), "{out}");
     let upstream = fork_git(&f.owner, &["rev-parse", "HEAD"]);
     assert_eq!(fork_git(&f.fork, &["rev-parse", "HEAD"]), upstream);
-    assert_eq!(show_value(&f.fork, "B3")["key"], one.key.as_str());
+    assert_eq!(show_value(&f.fork, "B4")["key"], one.key.as_str());
     let copies = fs::read_dir(f.fork.join(".blt/closed"))
         .unwrap()
         .filter(|e| {
@@ -24612,9 +24631,9 @@ fn loop_sync_after_a_merged_contribution_ends_with_one_copy() {
         .count();
     assert_eq!(copies, 1);
     assert!(!f.fork.join(format!(".blt/open/{}.md", one.key)).exists());
-    let again = f.ok(&["contribute", "B3"]);
+    let again = f.ok(&["contribute", "B4"]);
     assert!(
-        again.ends_with("B3 is already upstream as B3.\n\nNext: none\n"),
+        again.ends_with("B4 is already upstream as B4.\n\nNext: none\n"),
         "{again}"
     );
 }
@@ -24635,6 +24654,7 @@ fn loop_sync_keeps_the_files_of_the_other_issue_in_a_shared_commit() {
     f.ok(&["contribute", &mine.id]);
     f.merge_branch(&mine.key);
     let out = f.ok(&["sync"]);
+    assert!(!out.contains("\nDropped: "), "{out}");
     assert!(
         out.contains(&format!("B2 ({other_key}) -> B3\n")),
         "the other issue is renumbered after the merged one: {out}"

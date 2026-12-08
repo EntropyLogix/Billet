@@ -109,10 +109,10 @@ hand stays as it is.
 
 The agent, model and effort of each role come from the person's loop file:
 `$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
-Windows `%APPDATA%\blt\loop.json`. `work`, `config`, `invoke` and
-`session one` read it. Its two top-level keys, `"invoke"` (see
-[Roles from words](#roles-from-words)) and `"supervisor"`, are both
-optional; `{}` is a valid file.
+Windows `%APPDATA%\blt\loop.json`. `work`, `config`, `invoke`, `receive`,
+`navigator` and `session one` read it. Its top-level keys `"invoke"` (see
+[Roles from words](#roles-from-words)), `"supervisor"`, `"navigator"` and
+`"receive"` are all optional; `{}` is a valid file.
 
 ```json
 {
@@ -172,6 +172,10 @@ optional; `{}` is a valid file.
   with that agent's default model and effort, and one extra auditor. When
   blt-loop cannot tell the agent, `work` refuses and names `blt-loop config`.
   `--profile NAME` needs `"supervisor"`.
+- `"receive"` holds `blt-loop receive N` settings:
+  `{"receive": {"ci_wait_seconds": 900}}` sets the most seconds receive
+  waits for GitHub `ci`, a whole number from 1 to 2147483647; without it,
+  1800.
 
 `blt-loop config` sets the loop mode of the project and the profiles of
 the loop file, writes each file only after the person says yes to it, and
@@ -518,16 +522,35 @@ If the issue is new or proposed in the base, receive shows its title and
 text and waits for `yes` before the audit. Without `yes` it stops.
 A new issue keeps its number only when it already has the largest number
 in the base plus one; a taken or otherwise different number is renumbered.
+A later run replaces a receive-made renumber commit instead of adding a
+second one.
 The result is pushed to the fork with a lease when the owner may edit the
 request; else it asks the contributor to send the request again, and posts
 that comment only after the person says yes. A protected registry file or
 a change outside the one issue's registry files stops before audit. A
 workflow change stops after the diff audit when the contract is clear.
+`blt-loop receive N` with `--audit-only` checks the candidate and runs
+the audit without waiting for `ci`; it prints `Findings:` and the
+verdict, and takes nothing: no push, no approve, no merge, no comment.
+If a workflow change stops it after the audit, it prints the lead's
+verdict as `Audit verdict:` and keeps the workflow stop.
+With `--no-audit` it takes the request without the audit; the other
+checks and stops stay. An accepted audit is kept on this machine. A later
+run uses it again for the same contract and candidate, or for the same
+patch after a clean rebase. With the same base, incoming head and contract,
+it keeps the accepted renumber candidate. A push by receive does not
+count as a new author head, even with `--no-audit`. A new author head,
+contract or patch needs a new audit.
 After the lead accepts, it approves waiting `ci` runs of that head. It
 checks that the current base is an ancestor of the exact head, and uses
 `gh pr merge --rebase --match-head-commit` when GitHub `ci` for that head
 is green. GitHub CI is the only code gate. After GitHub confirms the
-merge, receive fast-forwards local `main`. When a `ci` run cannot be
+merge, receive writes `merge.md` with the exact `Audit:` line
+(`accepted`, `skipped by the person` or the earlier date) in its local
+record and prints `Merge record: PATH`, then fast-forwards local `main`
+and prints
+`Main: fast-forwarded to SHA` or `Main: not fast-forwarded: the reason`.
+When a `ci` run cannot be
 proved to belong to this pull request and head, receive does not merge.
 Fresh reports stay untracked in the kept worktree that `Reports:` names.
 

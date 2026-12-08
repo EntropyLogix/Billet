@@ -27041,6 +27041,16 @@ for d in $PATH; do
 done
 IFS=$oldifs
 [ -n "$real" ] || { echo 'receive fixture: no real git' >&2; exit 127; }
+if [ "$1" = -C ] && [ "$3" = commit ] && [ "$4" = --only ] && [ "$5" = -m ] &&
+    [ -f "$GH_DIR/renumber-date" ]; then
+    case $6 in
+        'Renumber '*)
+            GIT_AUTHOR_DATE=$(cat "$GH_DIR/renumber-date") || exit 1
+            GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
+            export GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+            ;;
+    esac
+fi
 if [ "$1" = push ] && [ -f "$GH_DIR/shift-fork" ]; then
     rm -f "$GH_DIR/shift-fork"
     ref=
@@ -27548,6 +27558,20 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
     );
     assert!(out.contains("Merged: #7\n"), "{out}");
     assert!(out.ends_with("Verdict: merged\nNext: none\n"), "{out}");
+    assert!(
+        out.contains(&format!("Main: fast-forwarded to {sha}\n")),
+        "{out}"
+    );
+    let record = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Merge record: "))
+        .unwrap_or_else(|| panic!("{out}"));
+    let text = fs::read_to_string(record).unwrap();
+    assert_eq!(
+        text,
+        format!("Pull request: #7\nCandidate: {sha}\nMerged: {sha}\nAudit: accepted\n"),
+        "{text}"
+    );
     let wts = f.receive_worktrees();
     assert_eq!(wts.len(), 1, "the report worktree is kept: {wts:?}");
     let round = wts[0].join(format!(".blt/docs/{key}/receive/pr-7/round-02"));
@@ -28394,6 +28418,65 @@ fn loop_receive_stops_for_safety() {
         fs::write(dir.join("feature.txt"), "feature\n").unwrap();
     });
     f.write_pr(7, "work", &sha, true);
+    let expect_retry = |number, problem, next| {
+        for audit_only in [false, true] {
+            let mut args = vec!["receive", number];
+            let flag = if audit_only {
+                args.push("--audit-only");
+                " --audit-only"
+            } else {
+                ""
+            };
+            let (_, err) = f.receive_fail(&args);
+            assert!(err.contains(problem), "{args:?}: {err}");
+            let next = format!(" receive N{flag} {next}");
+            assert!(
+                err.lines()
+                    .last()
+                    .is_some_and(|line| line.starts_with("Next: run ") && line.ends_with(&next)),
+                "{args:?}: {err}"
+            );
+        }
+    };
+    expect_retry(
+        "0",
+        "usage: blt-loop receive N",
+        "with a pull request number",
+    );
+    let path = f.d.join("pr-7.json");
+    let pr: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (field, value, problem, next) in [
+        (
+            "/state",
+            json!("closed"),
+            "is not an open pull request",
+            "with an open pull request number",
+        ),
+        (
+            "/base/repo/full_name",
+            json!("OTHER/REPO"),
+            "does not target OWNER/REPO",
+            "with a pull request to this repository",
+        ),
+        (
+            "/base/ref",
+            json!("other"),
+            "targets other, not main",
+            "with a pull request to main",
+        ),
+        (
+            "/head/repo/fork",
+            json!(false),
+            "is not from a fork",
+            "with a pull request from a fork",
+        ),
+    ] {
+        let mut bad = pr.clone();
+        *bad.pointer_mut(field).unwrap() = value;
+        fs::write(&path, bad.to_string()).unwrap();
+        expect_retry("7", problem, next);
+    }
+    f.write_pr(7, "work", &sha, true);
     f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
     fs::write(f.d.join("response-lead"), "Problems in the diff.\n").unwrap();
     let (_, err) = f.receive_fail(&["receive", "7"]);
@@ -28903,6 +28986,10 @@ fn loop_receive_ci_and_merge_gates() {
     );
     assert_eq!(o.status.code(), Some(2), "{out} {err}");
     assert!(out.contains("Merged: #9\n"), "{out}");
+    assert!(
+        out.contains("Main: not fast-forwarded: main has changes that are not committed.\n"),
+        "{out}"
+    );
     assert!(err.contains("Verdict: merged"), "{err}");
     assert!(
         err.contains("has changes that are not committed")
@@ -28913,12 +29000,1008 @@ fn loop_receive_ci_and_merge_gates() {
 
 #[cfg(unix)]
 #[test]
+fn loop_receive_audit_only_reuses_accepted_decision() {
+    let f = Fork::new("receive-audit-only");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    let (out, err) = f.receive_fail(&["receive", "7"]);
+    assert!(
+        err.contains("there is no ci run for the head of pull request 7"),
+        "{err}"
+    );
+    assert!(
+        !out.contains("Audit: accepted in an earlier run ("),
+        "{out}"
+    );
+    assert!(f.agent_calls().is_empty(), "{out}");
+    let lead = f.d.join("response-lead");
+    fs::write(&lead, "One finding.\n\nVerdict: changes needed\n").unwrap();
+    let (out, err) = f.receive_fail(&["receive", "7", "--audit-only"]);
+    assert!(out.contains("Findings:\n  One finding.\n"), "{out}");
+    assert!(err.contains("the lead auditor asks for changes"), "{err}");
+    assert!(
+        err.lines().any(
+            |line| line.starts_with("Next: the author fixes the findings,")
+                && line.ends_with(" receive 7 --audit-only again")
+        ),
+        "{err}"
+    );
+    let calls = f.agent_calls().len();
+    assert!(calls > 0, "the refused audit ran the roles");
+    fs::write(&lead, "One finding.\n\nVerdict: accepted\n").unwrap();
+    f.write_runs(&[f.ci_run(7, &sha, 555, "action_required", Value::Null)]);
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.contains("Findings:\n  One finding.\n"), "{out}");
+    assert!(out.contains("Lead: accepted\n"), "{out}");
+    assert!(out.contains("Verdict: accepted\n"), "{out}");
+    assert!(
+        out.lines().any(|line| line.starts_with("Next: run ")
+            && line.ends_with(" receive 7 to take the pull request")),
+        "{out}"
+    );
+    assert!(!out.contains("Pushed:"), "{out}");
+    assert!(
+        !f.d.join("merge-called").exists(),
+        "audit-only never merges"
+    );
+    assert!(
+        !f.d.join("approved-555").exists(),
+        "audit-only never approves"
+    );
+    assert!(
+        !f.d.join("comments.log").exists(),
+        "audit-only never comments"
+    );
+    assert_eq!(
+        fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
+        sha,
+        "audit-only never pushes"
+    );
+    let accepted_calls = f.agent_calls().len();
+    assert!(accepted_calls > calls, "the accepted audit ran the roles");
+    let calls = accepted_calls;
+    for (runs, stop) in [
+        (vec![], "there is no ci run for the head of pull request 7"),
+        (
+            vec![f.ci_run(7, &sha, 555, "completed", json!("failure"))],
+            "ci run 555 ended with failure",
+        ),
+    ] {
+        f.write_runs(&runs);
+        let (out, err) = f.receive_fail(&["receive", "7"]);
+        assert!(err.contains(stop), "{err}");
+        assert_eq!(
+            out.matches("Audit: accepted in an earlier run (").count(),
+            1,
+            "{out}"
+        );
+        assert_eq!(f.agent_calls().len(), calls, "{out}");
+        assert!(!f.d.join("merge-called").exists(), "{out}");
+    }
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    let o = f.receive(&["receive", "7"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert_eq!(
+        out.matches("Audit: accepted in an earlier run (").count(),
+        1,
+        "{out}"
+    );
+    assert!(!out.contains("Lead: accepted"), "{out}");
+    assert_eq!(
+        f.agent_calls().len(),
+        calls,
+        "the stored decision is reused: {out}"
+    );
+    assert!(out.contains("Merged: #7\n"), "{out}");
+    let sha = f.pr_branch("noedit", |dir| {
+        fs::write(dir.join("more.txt"), "more\n").unwrap();
+    });
+    f.write_pr(8, "noedit", &sha, false);
+    f.owner_issue("Owner later");
+    let calls = f.agent_calls().len();
+    let (out, err) = f.receive_fail_stdin(&["receive", "8", "--audit-only"], "yes\n");
+    assert!(out.contains("Cannot prepare the candidate:"), "{out}");
+    assert!(err.contains("needs a change from its author"), "{err}");
+    assert!(
+        err.lines().any(
+            |line| line.starts_with("Next: the author sends the change again,")
+                && line.ends_with(" receive 8 --audit-only again")
+        ),
+        "{err}"
+    );
+    assert_eq!(f.agent_calls().len(), calls, "{out}");
+    assert!(!out.contains("Comment:"), "{out}");
+    assert!(
+        !f.d.join("comments.log").exists(),
+        "audit-only never posts a comment"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_audit_only_shows_workflow_verdict() {
+    let f = Fork::new("receive-audit-only-workflow");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(dir.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "action_required", Value::Null)]);
+    for (verdict, recall) in [
+        ("changes needed", false),
+        ("accepted", false),
+        ("accepted", true),
+    ] {
+        let (response, stub_verdict) = if recall {
+            ("Should not run.", "changes needed")
+        } else {
+            ("One finding.", verdict)
+        };
+        fs::write(
+            f.d.join("response-lead"),
+            format!("{response}\n\nVerdict: {stub_verdict}\n"),
+        )
+        .unwrap();
+        let calls = f.agent_calls().len();
+        let (out, err) = f.receive_fail(&["receive", "7", "--audit-only"]);
+        assert!(out.contains("Findings:\n  One finding.\n"), "{out}");
+        assert_eq!(
+            out.contains("Audit: accepted in an earlier run ("),
+            recall,
+            "{out}"
+        );
+        assert_eq!(f.agent_calls().len() == calls, recall, "{out}");
+        assert!(
+            out.contains(&format!("Audit verdict: {verdict}\n")),
+            "{out}"
+        );
+        assert!(err.contains("changes .github/workflows/"), "{err}");
+        assert!(
+            err.contains("Next: a person reviews pull request 7 by hand"),
+            "{err}"
+        );
+        assert!(!out.contains("Pushed:"), "{out}");
+        assert!(
+            !f.d.join("merge-called").exists(),
+            "audit-only never merges"
+        );
+        assert!(
+            !f.d.join("approved-555").exists(),
+            "audit-only never approves"
+        );
+        assert!(
+            !f.d.join("comments.log").exists(),
+            "audit-only never comments"
+        );
+        assert_eq!(
+            fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
+            sha,
+            "audit-only never pushes"
+        );
+    }
+    fs::remove_file(f.d.join("response-lead")).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_reaudits_after_author_or_contract_change() {
+    let f = Fork::new("receive-reaudit");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    let calls = f.agent_calls().len();
+    assert!(calls > 0);
+    fork_git(&f.fork, &["checkout", "-qB", "work", &sha]);
+    fork_git(
+        &f.fork,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "author adds a commit",
+        ],
+    );
+    let sha2 = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    fork_git(&f.fork, &["push", "-qf", "origin", "work"]);
+    f.write_pr(7, "work", &sha2, true);
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert_eq!(
+        f.agent_calls().len(),
+        calls * 2,
+        "a new author head audits again: {out}"
+    );
+    f.write_pr_full(7, "work", &sha2, true, ("New title", "a body", None));
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert_eq!(
+        f.agent_calls().len(),
+        calls * 3,
+        "a changed contract audits again at the same head: {out}"
+    );
+    f.write_pr_full(
+        7,
+        "work",
+        &sha2,
+        true,
+        ("New title", "different body", None),
+    );
+    fs::write(
+        f.d.join("response-lead"),
+        "Different.\n\nVerdict: changes needed\n",
+    )
+    .unwrap();
+    let (out, err) = f.receive_fail(&["receive", "7", "--audit-only"]);
+    assert!(out.contains("Findings:\n  Different.\n"), "{out}");
+    assert!(err.contains("changes needed"), "{err}");
+    assert!(!f.d.join("merge-called").exists());
+    fs::remove_file(f.d.join("response-lead")).unwrap();
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert_eq!(
+        f.agent_calls().len(),
+        calls * 5,
+        "a rejected decision is never reused: {out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_reuses_audit_after_clean_rebase() {
+    receive_reuses_audit_after_clean_rebase(&["receive", "7"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_reuses_audit_after_no_audit_push() {
+    receive_reuses_audit_after_clean_rebase(&["receive", "7", "--no-audit"]);
+}
+
+#[cfg(unix)]
+fn receive_reuses_audit_after_clean_rebase(push: &[&str]) {
+    let f = Fork::new("receive-reuse-rebase");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.contains("Lead: accepted\n"), "{out}");
+    let calls = f.agent_calls().len();
+    f.owner_issue("Owner later");
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.contains("Candidate: "), "{out}");
+    assert!(
+        out.contains("Audit: accepted in an earlier run ("),
+        "the same patch rebases cleanly: {out}"
+    );
+    assert_eq!(f.agent_calls().len(), calls, "{out}");
+    f.write_runs(&[f.tracked_run(7, "work", 555, "completed", json!("failure"))]);
+    let (out, err) = f.receive_fail(push);
+    assert_eq!(
+        out.contains("Audit: skipped by the person\n"),
+        push.contains(&"--no-audit"),
+        "{out}"
+    );
+    assert!(out.contains("Pushed: "), "{out}");
+    assert!(err.contains("ended with failure"), "{err}");
+    assert_eq!(
+        f.agent_calls().len(),
+        calls,
+        "the reused decision survives the push: {out}"
+    );
+    f.write_runs(&[f.tracked_run(7, "work", 555, "completed", json!("success"))]);
+    let o = f.receive(&["receive", "7"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(
+        out.contains("Audit: accepted in an earlier run ("),
+        "the pushed head is a trusted incoming head: {out}"
+    );
+    assert_eq!(f.agent_calls().len(), calls, "{out}");
+    assert!(out.contains("Merged: #7\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_reuses_accepted_renumber_candidate() {
+    receive_reuses_accepted_renumber_candidate(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_reuses_rebased_renumber_candidate() {
+    receive_reuses_accepted_renumber_candidate(true);
+}
+
+#[cfg(unix)]
+fn receive_reuses_accepted_renumber_candidate(rebase: bool) {
+    let f = Fork::new("receive-reuse-renumber");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let head = f.pr_branch("work", |dir| {
+        add(dir, "Send a feature");
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.owner_issue("Take the number on main");
+    f.write_pr(7, "work", &head, true);
+    let date = f.d.join("renumber-date");
+    let accepted_date = "2000-01-01T00:00:00+00:00";
+    fs::write(&date, accepted_date).unwrap();
+    let o = f.receive(&["receive", "7", "--audit-only"], Some("yes\n"));
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.contains("Lead: accepted\n"), "{out}");
+    let candidate = out
+        .lines()
+        .find_map(|line| line.strip_prefix("Candidate: "))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert_ne!(candidate, head);
+    let author_date = |sha: &str| fork_git(&f.owner, &["show", "-s", "--format=%aI", sha]);
+    assert_eq!(author_date(candidate).trim(), accepted_date);
+    assert_eq!(
+        fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
+        head
+    );
+    let calls = f.agent_calls().len();
+    assert!(calls > 0);
+    fs::write(&date, "2000-01-02T00:00:00+00:00").unwrap();
+    if rebase {
+        let old_base = f.base_sha();
+        fs::write(f.owner.join("unrelated.txt"), "unrelated\n").unwrap();
+        f.commit_all(&f.owner, "Move main outside the candidate patch");
+        f.owner_push();
+        let base = f.base_sha();
+        let o = f.receive(&["receive", "7", "--audit-only"], Some("yes\n"));
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(0), "{out} {err}");
+        assert!(out.contains("Audit: accepted in an earlier run ("), "{out}");
+        assert_eq!(f.agent_calls().len(), calls, "{out}");
+        let rebased = out
+            .lines()
+            .find_map(|line| line.strip_prefix("Candidate: "))
+            .unwrap();
+        assert_ne!(rebased, candidate);
+        assert_eq!(author_date(rebased).trim(), accepted_date);
+        assert_eq!(
+            fork_git(&f.owner, &["merge-base", &base, rebased]).trim(),
+            base
+        );
+        let patch = |base: &str, head: &str| {
+            let o = Command::new("sh")
+                .args(["-c", "git diff --no-ext-diff --no-textconv --no-color --no-renames --binary --full-index --src-prefix=a/ --dst-prefix=b/ \"$1\" \"$2\" -- | git patch-id --verbatim", "patch-id", base, head])
+                .current_dir(&f.owner).output().unwrap();
+            assert!(o.status.success(), "{o:?}");
+            let text = String::from_utf8(o.stdout).unwrap();
+            text.split_whitespace().next().unwrap().to_string()
+        };
+        assert_eq!(patch(&old_base, candidate), patch(&base, rebased));
+        assert_eq!(
+            fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
+            head
+        );
+        return;
+    }
+    f.write_runs(&[
+        f.ci_run(7, &head, 554, "completed", json!("success")),
+        f.tracked_run(7, "work", 555, "completed", json!("failure")),
+    ]);
+    let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+    assert!(out.contains(&format!("Candidate: {candidate}\n")), "{out}");
+    assert!(out.contains("Audit: accepted in an earlier run ("), "{out}");
+    assert!(out.contains(&format!(" {head} -> {candidate}\n")), "{out}");
+    assert_eq!(f.agent_calls().len(), calls, "{out}");
+    assert!(err.contains("ci run 555 ended with failure"), "{err}");
+    assert!(!f.d.join("merge-called").exists());
+    f.write_runs(&[f.ci_run(7, candidate, 555, "completed", json!("success"))]);
+    let o = f.receive(&["receive", "7"], Some("yes\n"));
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.contains("Audit: accepted in an earlier run ("), "{out}");
+    assert!(out.contains("Merged: #7\n"), "{out}");
+    assert_eq!(f.agent_calls().len(), calls, "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_no_audit_push_does_not_replace_an_audit() {
+    for change in ["no acceptance", "author head", "contract", "patch"] {
+        let f = Fork::new("receive-noaudit-proof");
+        f.receive_setup();
+        f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+        let head = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+            fs::write(dir.join("shared.txt"), "shared\n").unwrap();
+        });
+        f.write_pr(7, "work", &head, true);
+        if change != "no acceptance" {
+            let o = f.receive(&["receive", "7", "--audit-only"], None);
+            let out = String::from_utf8_lossy(&o.stdout);
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(0), "{change}: {out} {err}");
+            assert!(out.contains("Lead: accepted\n"), "{change}: {out}");
+        }
+        let calls = f.agent_calls().len();
+        if change == "patch" {
+            fs::write(f.owner.join("shared.txt"), "shared\n").unwrap();
+            f.commit_all(&f.owner, "Take the shared file on main");
+            f.owner_push();
+        } else {
+            f.owner_issue("Owner later");
+        }
+        f.write_runs(&[f.tracked_run(7, "work", 555, "completed", json!("failure"))]);
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(out.contains("Pushed: "), "{change}: {out}");
+        assert!(err.contains("ended with failure"), "{change}: {err}");
+        assert_eq!(f.agent_calls().len(), calls, "{change}: {out}");
+        let mut pushed = fork_git(&f.origin, &["rev-parse", "refs/heads/work"])
+            .trim()
+            .to_string();
+        if change == "author head" {
+            fork_git(&f.fork, &["fetch", "-q", "origin", "work"]);
+            fork_git(&f.fork, &["checkout", "-qB", "work", "FETCH_HEAD"]);
+            fork_git(
+                &f.fork,
+                &[
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "Author adds a commit",
+                ],
+            );
+            fork_git(&f.fork, &["push", "-q", "origin", "work"]);
+            pushed = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+            f.write_pr(7, "work", &pushed, true);
+        } else if change == "contract" {
+            f.write_pr_full(7, "work", &pushed, true, ("New title", "a body", None));
+        }
+        f.write_runs(&[f.ci_run(7, &pushed, 555, "completed", json!("success"))]);
+        let o = f.receive(&["receive", "7"], None);
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(0), "{change}: {out} {err}");
+        assert!(out.contains("Lead: accepted\n"), "{change}: {out}");
+        assert!(
+            !out.contains("Audit: accepted in an earlier run ("),
+            "{change}: {out}"
+        );
+        assert!(f.agent_calls().len() > calls, "{change}: {out}");
+        assert!(out.contains("Merged: #7\n"), "{change}: {out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_replaces_its_renumber() {
+    receive_renumber_after_author_edit(false, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_replaces_replayed_renumber() {
+    receive_renumber_after_author_edit(true, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_replaces_old_renumber() {
+    receive_renumber_after_author_edit(false, true);
+    receive_renumber_after_author_edit(true, true);
+}
+
+#[cfg(unix)]
+fn receive_renumber_after_author_edit(replay: bool, old: bool) {
+    let f = Fork::new("receive-renumber");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    for title in ["Owner a", "Owner b", "Owner c"] {
+        f.owner_issue(title);
+    }
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let id = add(&f.fork, "Send a feature");
+    let key = key_of(&f.fork, &id);
+    fork_git(&f.fork, &["checkout", "-qb", "work"]);
+    fs::write(f.fork.join("feature.txt"), "feature\n").unwrap();
+    fork_git(&f.fork, &["add", "-A"]);
+    fork_git(&f.fork, &["commit", "-qm", "pull request work"]);
+    let tip = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    fork_git(&f.fork, &["push", "-q", "origin", "work"]);
+    fork_git(&f.fork, &["checkout", "-q", "main"]);
+    f.write_pr(7, "work", &tip, true);
+    let o = f.receive(&["receive", "7", "--audit-only"], Some("yes\n"));
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    let calls = f.agent_calls().len();
+    assert!(calls > 0, "the first audit ran the roles");
+    f.owner_issue("Owner d");
+    f.write_runs(&[f.tracked_run(7, "work", 555, "completed", json!("failure"))]);
+    let o = f.receive(&["receive", "7"], Some("yes\n"));
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(2), "{out} {err}");
+    assert!(
+        f.agent_calls().len() > calls,
+        "a changed patch at the same head audits again: {out}"
+    );
+    let pushed = out
+        .lines()
+        .find(|l| l.starts_with("Pushed: "))
+        .unwrap_or_else(|| panic!("{out}"));
+    let cand1 = pushed.rsplit(' ').next().unwrap().to_string();
+    assert_ne!(cand1, tip);
+    assert!(err.contains("ended with failure"), "{err}");
+    assert!(!f.d.join("merge-called").exists());
+    if old {
+        fs::remove_dir_all(f.owner.join(".git/blt-loop-receive")).unwrap();
+        assert!(!f.owner.join(".git/blt-loop-receive").exists());
+        let worktrees = f.receive_worktrees();
+        assert!(worktrees.iter().any(|wt| {
+            fork_git(wt, &["reflog", "show", "--format=%H %gs", "HEAD"])
+                .contains(&format!("{cand1} commit: Renumber Send a feature"))
+        }));
+    }
+    fork_git(&f.fork, &["fetch", "-q", "origin", "work"]);
+    fork_git(&f.fork, &["checkout", "-qB", "work", "FETCH_HEAD"]);
+    ok(
+        &f.fork,
+        &["update", &key, "--title", "Send a better feature"],
+    );
+    let issue_rel = format!(".blt/open/{key}.md");
+    fork_git(
+        &f.fork,
+        &[
+            "commit",
+            "-qm",
+            "Name the feature",
+            "--author=Contributor <contributor@example.invalid>",
+            "--",
+            &issue_rel,
+        ],
+    );
+    fs::write(f.fork.join("author.txt"), "author\n").unwrap();
+    fork_git(&f.fork, &["add", "author.txt"]);
+    fork_git(&f.fork, &["commit", "-qm", "Renumber author commit"]);
+    if replay {
+        fs::write(f.owner.join("unrelated.txt"), "unrelated\n").unwrap();
+        f.commit_all(&f.owner, "Update main outside the issue");
+        f.owner_push();
+        let before_replay = fork_git(&f.fork, &["rev-parse", "HEAD~2"])
+            .trim()
+            .to_string();
+        fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+        let replayed = fork_git(
+            &f.fork,
+            &["log", "--format=%H", "--grep=^Renumber Send a feature$"],
+        );
+        let replayed = replayed.lines().next().unwrap().to_string();
+        assert_ne!(
+            before_replay, replayed,
+            "the author rebase rewrote the receive renumber"
+        );
+        let patch_id = |sha: &str| {
+            let o = Command::new("sh")
+                .arg("-c")
+                .arg(format!("git show {sha} | git patch-id --verbatim"))
+                .current_dir(&f.fork)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{o:?}");
+            String::from_utf8(o.stdout)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            patch_id(&before_replay),
+            patch_id(&replayed),
+            "the author rebase kept the renumber patch"
+        );
+    }
+    let tip2 = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    fork_git(
+        &f.fork,
+        &["push", "-q", "--force-with-lease", "origin", "work"],
+    );
+    fork_git(&f.fork, &["checkout", "-q", "main"]);
+    f.write_pr(7, "work", &tip2, true);
+    f.owner_issue("Owner e");
+    let origin_base = f.base_sha();
+    f.write_runs(&[f.tracked_run(7, "work", 555, "completed", json!("success"))]);
+    let calls = f.agent_calls().len();
+    let o = f.receive(&["receive", "7"], Some("yes\n"));
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(
+        f.agent_calls().len() > calls,
+        "a rewritten branch audits again: {out}"
+    );
+    assert!(out.contains("Merged: #7\n"), "{out}");
+    let pushed = out
+        .lines()
+        .find(|l| l.starts_with("Pushed: "))
+        .unwrap_or_else(|| panic!("{out}"));
+    let cand2 = pushed.rsplit(' ').next().unwrap();
+    let wts = f.receive_worktrees();
+    let wt = wts
+        .iter()
+        .find(|wt| fork_git(wt, &["rev-parse", "HEAD"]).trim() == cand2)
+        .unwrap_or_else(|| panic!("no kept worktree at {cand2}: {wts:?}"));
+    let commits = fork_git(
+        wt,
+        &["log", "--format=%s", &format!("{origin_base}..{cand2}")],
+    );
+    assert_eq!(
+        commits
+            .lines()
+            .filter(|l| *l == "Renumber Send a feature")
+            .count(),
+        0,
+        "the replayed receive renumber is gone: {commits}"
+    );
+    assert_eq!(
+        commits
+            .lines()
+            .filter(|l| *l == "Renumber Send a better feature")
+            .count(),
+        1,
+        "a single receive renumber replaces the first one: {commits}"
+    );
+    assert!(
+        commits.lines().any(|l| l == "Name the feature"),
+        "the author issue commit survives the replay: {commits}"
+    );
+    assert!(
+        commits.lines().any(|l| l == "Renumber author commit"),
+        "an author commit with a Renumber name is not dropped: {commits}"
+    );
+    let shown = show_value(wt, "B7");
+    assert_eq!(
+        shown["key"],
+        key.as_str(),
+        "the issue takes the next free number"
+    );
+    assert_eq!(
+        shown["title"], "Send a better feature",
+        "the author title survives the replay"
+    );
+    let history = shown["history"].as_str().unwrap();
+    assert!(
+        !history.contains("B5 -> B6"),
+        "the replaced renumber is not carried into history: {history}"
+    );
+    assert!(
+        wt.join("author.txt").exists() && wt.join("feature.txt").exists(),
+        "author files survive the replay"
+    );
+    let title_author = fork_git(
+        wt,
+        &[
+            "log",
+            "-1",
+            "--format=%an <%ae>",
+            "--grep=^Name the feature$",
+            cand2,
+        ],
+    );
+    assert_eq!(
+        title_author.trim(),
+        "Contributor <contributor@example.invalid>",
+        "the rebuilt commit keeps the author identity"
+    );
+    let bltlog = fs::read_to_string(f.d.join("blt.log")).unwrap_or_default();
+    assert!(
+        bltlog.contains(&format!("update {key} --number 7")),
+        "the real blt renumbers again: {bltlog}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_no_audit_keeps_merge_gates() {
+    let f = Fork::new("receive-noaudit");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.owner_issue("Advance main before the no-audit take");
+    f.write_runs(&[
+        f.ci_run(7, &sha, 554, "completed", json!("success")),
+        f.tracked_run(7, "work", 555, "action_required", Value::Null),
+    ]);
+    let o = f.receive(&["receive", "7", "--no-audit"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.contains("Audit: skipped by the person\n"), "{out}");
+    assert!(
+        !out.contains("Lead:") && !out.contains("Reports:") && !out.contains("Findings:"),
+        "{out}"
+    );
+    assert!(f.agent_calls().is_empty(), "no audit sessions run");
+    assert!(out.contains("Merged: #7\n"), "{out}");
+    assert!(out.contains("Main: fast-forwarded to "), "{out}");
+    let record = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Merge record: "))
+        .unwrap_or_else(|| panic!("{out}"));
+    let text = fs::read_to_string(record).unwrap();
+    assert!(text.contains("Audit: skipped by the person\n"), "{text}");
+    assert!(out.contains("Pushed: "), "{out}");
+    assert!(out.contains("Approved CI: 555\n"), "{out}");
+    assert!(f.d.join("approved-555").exists());
+    fs::remove_file(f.d.join("merge-called")).unwrap();
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let sha = f.pr_branch("fail", |dir| {
+        fs::write(dir.join("f.txt"), "f\n").unwrap();
+    });
+    f.write_pr(8, "fail", &sha, true);
+    f.write_runs(&[f.tracked_run(8, "fail", 556, "completed", json!("failure"))]);
+    let (out, err) = f.receive_fail(&["receive", "8", "--no-audit"]);
+    assert!(err.contains("ended with failure"), "{err}");
+    assert!(
+        !out.contains("Audit:"),
+        "a pre-audit gate failure prints no audit line: {out}"
+    );
+    assert!(f.agent_calls().is_empty());
+    assert!(!f.d.join("merge-called").exists());
+    let sha = f.pr_branch("bltfile", |dir| {
+        fs::write(dir.join(".blt/config.json"), "{\"prefix\":\"B\"}\n").unwrap();
+    });
+    f.write_pr(9, "bltfile", &sha, true);
+    let (out, err) = f.receive_fail(&["receive", "9", "--no-audit"]);
+    assert!(err.contains(".blt in a way receive cannot review"), "{err}");
+    assert!(!out.contains("Audit:"), "{out}");
+    assert!(f.agent_calls().is_empty());
+    let sha = f.pr_branch("wf", |dir| {
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(dir.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    });
+    f.write_pr(10, "wf", &sha, true);
+    let (out, err) = f.receive_fail(&["receive", "10", "--no-audit"]);
+    assert!(err.contains("changes .github/workflows/"), "{err}");
+    assert!(out.contains("Audit: skipped by the person\n"), "{out}");
+    assert!(f.agent_calls().is_empty());
+    let sha = f.pr_branch("bad-registry", |dir| {
+        let id = add(dir, "Missing blocker");
+        let key = key_of(dir, &id);
+        let path = dir.join(format!(".blt/open/{key}.md"));
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            text.replace("depends_on: []", "depends_on: [\"1dead0\"]"),
+        )
+        .unwrap();
+    });
+    f.write_pr(11, "bad-registry", &sha, true);
+    f.write_runs(&[f.ci_run(11, &sha, 557, "completed", json!("success"))]);
+    let (out, err) = f.receive_fail_stdin(&["receive", "11", "--no-audit"], "yes\n");
+    assert!(
+        err.contains("blt check fails on the final candidate"),
+        "{err}"
+    );
+    assert!(err.contains("missing issue 1dead0"), "{err}");
+    assert!(!out.contains("Audit:"), "{out}");
+    assert!(!out.contains("Pushed:"), "{out}");
+    assert!(!f.d.join("approved-557").exists());
+    assert!(!f.d.join("merge-called").exists());
+    assert!(f.agent_calls().is_empty());
+    assert_eq!(
+        fork_git(&f.origin, &["rev-parse", "refs/heads/bad-registry"]).trim(),
+        sha,
+        "a failed registry check never pushes"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_ci_wait_uses_loop_file() {
+    let f = Fork::new("receive-wait");
+    f.receive_setup();
+    fs::write(
+        f.d.join("rbin/date"),
+        "#!/bin/sh\ncase \"$*\" in\n*%s*)\n    if [ -n \"${RECEIVE_DEADLINE:-}\" ]; then\n        printf '%s\\n' \"$RECEIVE_DEADLINE\" >>\"$GH_DIR/date-deadlines\"\n        [ -f \"$GH_DIR/date-late\" ] && { printf '%s\\n' $((RECEIVE_DEADLINE + 10)); exit 0; }\n    fi\n    printf '1700000000\\n'\n    ;;\n*) printf '2025-01-02T00:00:00Z\\n' ;;\nesac\n",
+    )
+    .unwrap();
+    set_mode(&f.d.join("rbin/date"), 0o755);
+    std::os::unix::fs::symlink(loop_script(), f.d.join("rbin/blt-loop")).unwrap();
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    for (text, problem) in [
+        ("", "the file must have one JSON object"),
+        (" \n\t", "the file must have one JSON object"),
+        ("{}\n{}\n", "the file must have one JSON object"),
+        (
+            r#"{"receive":{"ci_wait_seconds":0}}"#,
+            "receive.ci_wait_seconds: not a whole number from 1 to 2147483647",
+        ),
+    ] {
+        f.receive_loop_file(text);
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        let file = f.d.join("oxcfg/blt/loop.json");
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: the loop file {} is not valid:\n- {problem}\nVerdict: not merged\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+                file.display()
+            ),
+            "{text:?}: {out}"
+        );
+        assert!(!f.d.join("date-deadlines").exists(), "{text:?}: {out}");
+        assert!(!f.d.join("merge-called").exists(), "{text:?}: {out}");
+    }
+    f.write_runs(&[f.ci_run(7, &sha, 555, "in_progress", Value::Null)]);
+    for text in [
+        r#"{"receive":{"ci_wait_seconds":"900"}}"#,
+        r#"{"receive":{"ci_wait_seconds":0}}"#,
+        r#"{"receive":{"ci_wait_seconds":-1}}"#,
+        r#"{"receive":{"ci_wait_seconds":1.5}}"#,
+        r#"{"receive":{"ci_wait_seconds":2147483648}}"#,
+        r#"{"receive":{"ci_wait_seconds":true}}"#,
+    ] {
+        f.receive_loop_file(text);
+        let o = f.receive(&["receive", "7"], None);
+        let (out, err) = (
+            String::from_utf8_lossy(&o.stdout).to_string(),
+            String::from_utf8_lossy(&o.stderr).to_string(),
+        );
+        assert_eq!(o.status.code(), Some(2), "{text}: {out} {err}");
+        assert!(
+            err.contains("receive.ci_wait_seconds: not a whole number from 1 to 2147483647"),
+            "{text}: {err}"
+        );
+    }
+    f.receive_loop_file(r#"{"receive":{"other":1}}"#);
+    let o = f.receive(&["receive", "7"], None);
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(err.contains("receive: unknown key"), "{err}");
+    f.receive_loop_file(r#"{"receive":5}"#);
+    let o = f.receive(&["receive", "7"], None);
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(err.contains("receive: not a JSON object"), "{err}");
+    let mixed = mixed_loop_file(&profile_json("", "claude"));
+    let wait900 = format!(
+        "{{\"receive\":{{\"ci_wait_seconds\":900}},{rest}",
+        rest = &mixed[1..]
+    );
+    fs::write(f.d.join("date-late"), "").unwrap();
+    for value in ["900", "900.0", "9e2"] {
+        let config = format!(
+            "{{\"receive\":{{\"ci_wait_seconds\":{value}}},{rest}",
+            rest = &mixed[1..]
+        );
+        f.receive_loop_file(&config);
+        let (out, err) = f.receive_fail(&["receive", "7"]);
+        assert!(
+            err.contains("did not finish in time"),
+            "{value}: {out} {err}"
+        );
+        assert!(
+            !f.agent_calls().is_empty(),
+            "the audit runs before the ci wait: {value}: {out}"
+        );
+        let deadlines = fs::read_to_string(f.d.join("date-deadlines")).unwrap();
+        assert!(
+            deadlines.lines().all(|l| l == "1700000900") && !deadlines.is_empty(),
+            "the configured wait is used: {value}: {deadlines}"
+        );
+        fs::remove_file(f.d.join("date-deadlines")).unwrap();
+    }
+    fs::remove_file(f.d.join("oxcfg/blt/loop.json")).unwrap();
+    for text in [None, Some("{}"), Some(mixed.as_str())] {
+        if let Some(text) = text {
+            f.receive_loop_file(text);
+        }
+        let (_, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(err.contains("did not finish in time"), "{text:?}: {err}");
+        let deadlines = fs::read_to_string(f.d.join("date-deadlines")).unwrap();
+        assert!(
+            deadlines.lines().all(|l| l == "1700001800") && !deadlines.is_empty(),
+            "the default wait is 1800: {text:?}: {deadlines}"
+        );
+        fs::remove_file(f.d.join("date-deadlines")).unwrap();
+    }
+    fs::remove_file(f.d.join("date-late")).unwrap();
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    f.receive_loop_file(&wait900);
+    let o = f.receive(&["receive", "7"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.contains("Merged: #7\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_receive_invoke_and_install() {
     let f = Fork::new("receive-words");
     f.receive_setup();
     for args in [
         vec!["receive"],
         vec!["receive", "7", "8"],
+        vec!["receive", "7", "--bogus"],
+        vec!["receive", "7", "--no-audit", "--audit-only"],
+        vec!["receive", "7", "--audit-only", "--no-audit"],
+        vec!["receive", "7", "--audit-only", "extra"],
+        vec!["receive", "--audit-only"],
+        vec!["receive", "--no-audit", "7"],
         vec!["receive", "0"],
         vec!["receive", "123456789012"],
         vec!["receive", "2147483648"],
@@ -28930,7 +30013,7 @@ fn loop_receive_invoke_and_install() {
     let o = f.receive_command(&[]).output().unwrap();
     let usage = String::from_utf8_lossy(&o.stdout).to_string();
     assert!(
-        usage.contains("blt-loop receive N              owner: review and take a pull request\n"),
+        usage.contains("blt-loop receive N [--no-audit|--audit-only]\n"),
         "{usage}"
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -28938,7 +30021,9 @@ fn loop_receive_invoke_and_install() {
     let flat: String = skill.split_whitespace().collect::<Vec<_>>().join(" ");
     for text in [
         "**Receive.** When the person asks to take pull request N, run `blt-loop receive N`.",
-        "| sync | receive N |",
+        "run `blt-loop receive N` with `--audit-only`",
+        "Add `--no-audit` only when the person says so in this session.",
+        "| sync | receive N [--no-audit|--audit-only] |",
     ] {
         assert!(flat.contains(text), "{text}: {skill}");
     }

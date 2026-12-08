@@ -1,7 +1,7 @@
 ---
 name: blt-loop
-description: "Review loop for Billet issues: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use it when the person talks about the review, audit, handoff, rework or next step of a Billet issue. A role starts only when the person calls blt-loop by name, or asks in words when the person's loop file lets the agent do it. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | contribute ID [--force] | sync | receive N | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigator | flow"
-argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | contribute ID [--force] | sync | receive N | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigator | flow"
+description: "Review loop for Billet issues: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use it when the person talks about the review, audit, handoff, rework or next step of a Billet issue. A role starts only when the person calls blt-loop by name, or asks in words when the person's loop file lets the agent do it. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigator | flow"
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigator | flow"
 allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*)
 ---
 
@@ -53,7 +53,10 @@ request URL and the `Next:` line. Use `--force` only when the person says
 so.
 
 **Receive.** When the person asks to take pull request N, run
-`blt-loop receive N`. Show its output, including `Verdict:` and `Next:`.
+`blt-loop receive N`. When the person asks to only audit it, run
+`blt-loop receive N` with `--audit-only`: it prints the findings and
+the verdict and takes nothing. Add `--no-audit` only when the person
+says so in this session. Show its output, including `Verdict:` and `Next:`.
 Do not post a comment without the person's yes.
 
 **Refusal.** When blt-loop prints a `blt-loop:` refusal, give the person

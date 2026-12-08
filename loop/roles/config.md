@@ -60,6 +60,9 @@ issue in progress keeps the worktree its handoff records.
   `codex`, `agy` and `*`. `work` takes the profile of the agent of its own
   session, else the `*` profile; with neither, it refuses. `--profile NAME`
   chooses another for one run.
+- `receive` is optional. `{"receive": {"ci_wait_seconds": 900}}` sets the
+  most seconds `{{LOOP}} receive` waits for GitHub `ci`, a whole number
+  from 1 to 2147483647; with no key, 1800.
 - The supervisor is not in the file; the person chooses its model in their
   own session.
 
@@ -78,7 +81,7 @@ issue in progress keeps the worktree its handoff records.
    (no key means 3). Do not make up model names: you may propose one, and
    the person says yes to each. With two or more profiles, ask which
    profile each agent takes (`default` as an object, `*` for the rest).
-   Keep the `navigator` key of the loop file as it is.
+   Keep the `navigator` and `receive` keys of the loop file as they are.
 5. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.

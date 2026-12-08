@@ -26100,7 +26100,7 @@ fn loop_contribute_again_accepts_a_candidate_pushed_by_receive() {
                 .lines()
                 .filter(|s| s.starts_with("Renumber "))
                 .count();
-            assert_eq!(seen, if renumber { r + 1 } else { 0 }, "{renumbers}");
+            assert_eq!(seen, if renumber { 1 } else { 0 }, "{renumbers}");
         }
         let last = fork_git(&f.origin, &["log", "-1", "--format=%s", &branch]);
         if renumber {

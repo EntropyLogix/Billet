@@ -17654,11 +17654,14 @@ fn loop_shows_people_only_the_usage_forms() {
             "session probe AGENT MODEL EFFORT",
             "navigator make",
             "navigator place DIR",
-            "navigator topic NAME",
-            "navigator decide TOPIC TEXT",
-            "navigator open TOPIC TEXT",
-            "navigator done THREAD",
-            "navigator show TOPIC",
+            "navigator chapter NAME TEXT",
+            "navigator use CHAPTER",
+            "navigator topic [CHAPTER.]NAME",
+            "navigator decide [CHAPTER.]TOPIC TEXT",
+            "navigator open [CHAPTER.]TOPIC TEXT",
+            "navigator done [CHAPTER.]THREAD",
+            "navigator show [CHAPTER.]TOPIC",
+            "navigator move FROM.TOPIC TO",
         ]
     );
     fn expand(form: &str) -> Vec<String> {
@@ -17680,13 +17683,25 @@ fn loop_shows_people_only_the_usage_forms() {
                 _ => {}
             }
         }
+        let space_before = form[..open].ends_with(char::is_whitespace);
         let head = form[..open].trim_end();
         let inner = expand(&form[open + 1..close]);
         expand(&form[close + 1..])
             .into_iter()
             .flat_map(|rest| {
-                std::iter::once(format!("{head}{rest}"))
-                    .chain(inner.iter().map(move |part| format!("{head} {part}{rest}")))
+                let skipped =
+                    if space_before && !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                        format!("{head} {rest}")
+                    } else {
+                        format!("{head}{rest}")
+                    };
+                let sep = if space_before { " " } else { "" };
+                std::iter::once(skipped)
+                    .chain(
+                        inner
+                            .iter()
+                            .map(move |part| format!("{head}{sep}{part}{rest}")),
+                    )
                     .collect::<Vec<_>>()
             })
             .collect()
@@ -17702,6 +17717,16 @@ fn loop_shows_people_only_the_usage_forms() {
         "session one ID ROLE --extra N",
         "work ID --profile NAME --rounds N",
         "work ID --rounds N",
+        "navigator topic NAME",
+        "navigator topic CHAPTER.NAME",
+        "navigator decide TOPIC TEXT",
+        "navigator decide CHAPTER.TOPIC TEXT",
+        "navigator open TOPIC TEXT",
+        "navigator open CHAPTER.TOPIC TEXT",
+        "navigator done THREAD",
+        "navigator done CHAPTER.THREAD",
+        "navigator show TOPIC",
+        "navigator show CHAPTER.TOPIC",
     ] {
         assert!(
             spellings.iter().any(|s| s == spelling),
@@ -30916,15 +30941,46 @@ impl Navigator {
         self.home.join(".config/blt/loop.json")
     }
 
-    fn run_in(&self, dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    fn command(&self, dir: &Path, args: &[&str]) -> Command {
         let mut full = vec!["navigator"];
         full.extend_from_slice(args);
-        let o = loop_command(dir, &full, true)
+        let mut command = loop_command(dir, &full, true);
+        command
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
-            .env("XDG_STATE_HOME", self.home.join(".state"))
-            .output()
-            .unwrap();
+            .env("XDG_STATE_HOME", self.home.join(".state"));
+        command
+    }
+
+    fn run_in(&self, dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+        self.output(self.command(dir, args))
+    }
+
+    fn run_with_mv(&self, shim: &Path, fail: &str, args: &[&str]) -> (Option<i32>, String, String) {
+        self.run_with_shim(shim, &[("NAV_FAIL_MV", fail)], args)
+    }
+
+    fn run_with_shim(
+        &self,
+        shim: &Path,
+        envs: &[(&str, &str)],
+        args: &[&str],
+    ) -> (Option<i32>, String, String) {
+        let mut command = self.command(&self.main, args);
+        let path = command
+            .get_envs()
+            .find(|(key, _)| *key == "PATH")
+            .and_then(|(_, value)| value)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        command.env("PATH", format!("{}:{path}", shim.display()));
+        command.envs(envs.iter().copied());
+        self.output(command)
+    }
+
+    fn output(&self, mut command: Command) -> (Option<i32>, String, String) {
+        let o = command.output().unwrap();
         (
             o.status.code(),
             String::from_utf8(o.stdout).unwrap(),
@@ -31305,7 +31361,9 @@ fn loop_navigator_has_no_notes_language_setting() {
         "{err}"
     );
     assert!(
-        err.contains("blt-loop navigator make | place DIR | topic NAME"),
+        err.contains(
+            "blt-loop navigator make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO"
+        ),
         "{err}"
     );
     assert!(!err.contains("language TEXT"), "{err}");
@@ -31563,4 +31621,1302 @@ fn loop_navigator_warns_only_about_notes_and_warns_last() {
             incomplete.join("index.md").display()
         )
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_chapters_start_chapter_and_use() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (n, _git) = Navigator::new("navchapters");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+
+    assert!(
+        n.ok(&["topic", "general.api"])
+            .starts_with("Topic api added\n")
+    );
+    assert!(
+        n.ok(&["decide", "general.api", "Root decision"])
+            .starts_with("Noted in api: Root decision\n")
+    );
+    assert!(
+        n.ok(&["open", "general.api", "Root thread"])
+            .starts_with("Opened T1 in api: Root thread\n")
+    );
+    assert!(
+        n.ok(&["show", "general.api"])
+            .contains("Open threads of api:\n- [ ] T1 ")
+    );
+
+    fs::create_dir(notes.join("chapters")).unwrap();
+    let out = n.ok(&["chapter", "general", "Core project decisions"]);
+    assert!(
+        out.starts_with("Chapter general updated: Core project decisions\n"),
+        "{out}"
+    );
+    assert!(!notes.join("chapters/general").exists());
+    assert!(!notes.join("current.md").exists());
+
+    let out = n.ok(&[]);
+    assert!(!out.contains("Chapter:"), "{out}");
+    assert!(!out.contains("--- chapters ---"), "{out}");
+    assert!(out.contains("--- index ---"), "{out}");
+    assert!(out.contains("--- open threads ---"), "{out}");
+
+    let out = n.ok(&["use", "general"]);
+    assert!(
+        out.starts_with("Chapter: general\n\n--- index ---\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n--- open threads ---\n\n- [ ] T1 "), "{out}");
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\ngeneral\n"
+    );
+
+    assert!(n.refused(&["chapter", "Bad_Name", "desc"]).contains(
+        "\"Bad_Name\" is not a chapter name: use lowercase letters, digits and -, at most 40."
+    ));
+    assert!(
+        n.refused(&["chapter", "auth", "line1\nline2"])
+            .contains("TEXT has a line break")
+    );
+    assert!(
+        n.refused(&["use", "missing"])
+            .starts_with(&format!(
+                "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigator chapter missing TEXT\n",
+                notes.display()
+            ))
+    );
+
+    let out = n.ok(&["chapter", "billing", "Payment flow"]);
+    assert!(
+        out.starts_with("Chapter billing added: Payment flow\n"),
+        "{out}"
+    );
+    let out = n.ok(&["chapter", "auth", "Authentication and login"]);
+    assert!(
+        out.starts_with("Chapter auth added: Authentication and login\n"),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\ngeneral\n"
+    );
+    assert_eq!(
+        fs::read_to_string(notes.join("chapters/auth/about.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\nAuthentication and login\n"
+    );
+    assert!(notes.join("chapters/auth/topics").is_dir());
+
+    n.ok(&["topic", "auth.tokens"]);
+    n.ok(&["decide", "auth.tokens", "Secret auth choice"]);
+    n.ok(&["open", "auth.tokens", "Rotate keys"]);
+    n.ok(&["open", "auth.tokens", "Audit scopes"]);
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\ngeneral\n"
+    );
+
+    let out = n.ok(&["chapter", "billing", "Invoices and tax"]);
+    assert!(
+        out.starts_with("Chapter billing updated: Invoices and tax\n"),
+        "{out}"
+    );
+
+    fs::remove_file(notes.join("about.md")).unwrap();
+    let out = n.ok(&[]);
+    assert!(
+        out.contains("\nChapter: general (project-wide notes)\n"),
+        "{out}"
+    );
+    let chapters_block = out
+        .split("\n--- chapters ---\n\n")
+        .nth(1)
+        .unwrap()
+        .split("\n--- index (general) ---\n")
+        .next()
+        .unwrap();
+    assert_eq!(
+        chapters_block,
+        "- general (current): project-wide notes (open threads: 1)\n- auth: Authentication and login (open threads: 2)\n- billing: Invoices and tax (open threads: 0)\n"
+    );
+    assert!(
+        out.contains("\n--- open threads (general) ---\n\n- [ ] general.T1 "),
+        "{out}"
+    );
+    assert!(!out.contains("Secret auth choice"), "{out}");
+    assert!(!out.contains("Rotate keys"), "{out}");
+
+    let auth_open = notes.join("chapters/auth/open.md");
+    let auth_topic = notes.join("chapters/auth/topics/tokens.md");
+    fs::set_permissions(&auth_open, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::set_permissions(&auth_topic, fs::Permissions::from_mode(0o000)).unwrap();
+    let start_without_reading_other = n.run_in(&n.main, &[]);
+    fs::set_permissions(&auth_open, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(&auth_topic, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        start_without_reading_other.0,
+        Some(0),
+        "{}",
+        start_without_reading_other.2
+    );
+    assert!(
+        start_without_reading_other
+            .1
+            .contains("- auth: Authentication and login (open threads: 2)\n")
+    );
+
+    let out = n.ok(&["use", "auth"]);
+    assert!(
+        out.starts_with("Chapter: auth (Authentication and login)\n\n--- index (auth) ---\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("- tokens: decisions 1, open threads 2\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\n--- open threads (auth) ---\n\n- [ ] auth.T1 ")
+            && out.contains("\n- [ ] auth.T2 "),
+        "{out}"
+    );
+    assert!(!out.contains("Root thread"), "{out}");
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\nauth\n"
+    );
+
+    let out = n.ok(&[]);
+    assert!(
+        out.contains("\nChapter: auth (Authentication and login)\n\n--- chapters ---\n\n- general: project-wide notes (open threads: 1)\n- auth (current): Authentication and login (open threads: 2)\n- billing: Invoices and tax (open threads: 0)\n\n--- index (auth) ---\n"),
+        "{out}"
+    );
+    assert!(!out.contains("Root decision"), "{out}");
+    assert!(!out.contains("Root thread"), "{out}");
+
+    assert!(
+        n.ok(&["topic", "billing.tax"])
+            .starts_with("Topic billing.tax added\n")
+    );
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\nauth\n"
+    );
+    assert!(notes.join("chapters/billing/topics/tax.md").is_file());
+    assert!(!notes.join("chapters/auth/topics/tax.md").exists());
+
+    fs::write(
+        notes.join("current.md"),
+        "<!-- blt-loop navigator v1 -->\ngone\n",
+    )
+    .unwrap();
+    assert_eq!(
+        n.refused(&[]),
+        format!(
+            "blt-loop: current chapter gone does not exist in {}.\nNext: blt-loop navigator use general\n",
+            notes.display()
+        )
+    );
+    let out = n.ok(&["use", "general"]);
+    assert!(
+        out.starts_with("Chapter: general (project-wide notes)\n"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_chapters_require_prefix_and_qualify_output() {
+    let (n, _git) = Navigator::new("navprefix");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["chapter", "auth", "Authentication and login"]);
+    n.ok(&["use", "auth"]);
+
+    assert_eq!(
+        n.refused(&["topic", "tokens"]),
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigator topic CHAPTER.tokens\n"
+    );
+    assert_eq!(
+        n.refused(&["decide", "tokens", "Keep v1"]),
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigator decide CHAPTER.tokens TEXT\n"
+    );
+    assert_eq!(
+        n.refused(&["open", "tokens", "Check v2"]),
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigator open CHAPTER.tokens TEXT\n"
+    );
+    assert_eq!(
+        n.refused(&["show", "tokens"]),
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigator show CHAPTER.tokens\n"
+    );
+    assert_eq!(
+        n.refused(&["done", "T1"]),
+        "blt-loop: these notes have chapters; give the full thread ID, not T1.\nNext: blt-loop navigator done CHAPTER.T1\n"
+    );
+    assert_eq!(
+        n.refused(&["done", "t1"]),
+        "blt-loop: these notes have chapters; give the full thread ID, not T1.\nNext: blt-loop navigator done CHAPTER.T1\n"
+    );
+    assert!(
+        n.refused(&["done", "AUTH.t1"])
+            .starts_with("blt-loop: \"AUTH\" is not a chapter name: use lowercase letters, digits and -, at most 40.\n")
+    );
+    assert!(
+        n.refused(&["done", "auth.bad"])
+            .starts_with("blt-loop: \"auth.bad\" is not a thread: give CHAPTER.T3.\n")
+    );
+    assert_eq!(
+        n.refused(&["topic", "missing.tokens"]),
+        format!(
+            "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigator chapter missing TEXT\n",
+            notes.display()
+        )
+    );
+    assert_eq!(
+        n.refused(&["decide", "general.api", "x"]),
+        format!(
+            "blt-loop: there is no topic api in chapter general of {}.\nNext: blt-loop navigator topic general.api\n",
+            notes.display()
+        )
+    );
+    assert_eq!(
+        n.refused(&["done", "general.T9"]),
+        "blt-loop: there is no thread general.T9 in chapter general.\n"
+    );
+
+    let out = n.ok(&["topic", "general.core"]);
+    assert!(out.starts_with("Topic general.core added\n"), "{out}");
+    let out = n.ok(&["topic", "general.core"]);
+    assert!(out.starts_with("Topic general.core exists\n"), "{out}");
+    let out = n.ok(&["decide", "general.core", "Keep root clean"]);
+    assert!(
+        out.starts_with("Noted in general.core: Keep root clean\n"),
+        "{out}"
+    );
+    let out = n.ok(&["open", "general.core", "Review layout"]);
+    assert!(
+        out.starts_with("Opened general.T1 in general.core: Review layout\n"),
+        "{out}"
+    );
+    let show = n.ok(&["show", "general.core"]);
+    assert!(
+        show.starts_with("Chapter: general\n\n<!-- blt-loop navigator v1 -->\n# core\n"),
+        "{show}"
+    );
+    assert!(
+        show.contains("\nOpen threads of general.core:\n- [ ] general.T1 "),
+        "{show}"
+    );
+    assert!(!show.contains("- [ ] T1 "), "{show}");
+
+    let out = n.ok(&["done", "general.t1"]);
+    assert!(out.starts_with("general.T1 is done\n"), "{out}");
+    assert_eq!(
+        n.refused(&["done", "general.T1"]),
+        "blt-loop: general.T1 is already done.\n"
+    );
+    let show = n.ok(&["show", "general.core"]);
+    assert!(
+        show.contains("\nOpen threads of general.core:\n- none\n"),
+        "{show}"
+    );
+
+    assert!(
+        n.ok(&["topic", "auth.tokens"])
+            .starts_with("Topic auth.tokens added\n")
+    );
+    assert!(
+        n.ok(&["open", "auth.tokens", "Rotate keys"])
+            .starts_with("Opened auth.T1 in auth.tokens: Rotate keys\n")
+    );
+    assert!(n.ok(&["done", "auth.t1"]).starts_with("auth.T1 is done\n"));
+    assert_eq!(
+        fs::read_to_string(notes.join("open.md"))
+            .unwrap()
+            .matches("- [x] T1 ")
+            .count(),
+        1
+    );
+    assert_eq!(
+        fs::read_to_string(notes.join("chapters/auth/open.md"))
+            .unwrap()
+            .matches("- [x] T1 ")
+            .count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_move_transfers_topic_and_open_threads() {
+    let (n, _git) = Navigator::new("navmove");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["topic", "misc"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["open", "api", "Old done thread"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["open", "misc", "Keep in general"]);
+    n.ok(&["open", "api", "Ask v3"]);
+    n.ok(&["done", "T1"]);
+
+    let api_path = notes.join("topics/api.md");
+    let api_content = format!(
+        "{}\n## References\n\n- 2026-01-01: keep verbatim\n",
+        fs::read_to_string(&api_path).unwrap()
+    );
+    fs::write(&api_path, &api_content).unwrap();
+
+    let old_open = fs::read_to_string(notes.join("open.md")).unwrap();
+    let patched_open = old_open
+        .lines()
+        .map(|line| {
+            if line.starts_with("- [ ] T2 ") {
+                let tail = line.split_once(" api: ").unwrap().1;
+                format!("- [ ] T2 2025-11-01 api: {tail}")
+            } else if line.starts_with("- [ ] T4 ") {
+                let tail = line.split_once(" api: ").unwrap().1;
+                format!("- [ ] T4 2025-11-02 api: {tail}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(notes.join("open.md"), &patched_open).unwrap();
+
+    n.ok(&["chapter", "backend", "Backend services"]);
+    n.ok(&["topic", "backend.db"]);
+    n.ok(&["open", "backend.db", "Existing backend thread"]);
+
+    assert_eq!(
+        n.refused(&["move", "api", "backend"]),
+        "blt-loop: name the source chapter and topic as FROM.TOPIC.\nNext: blt-loop navigator move FROM.TOPIC TO\n"
+    );
+    assert_eq!(
+        n.refused(&["move", "general.api", "general"]),
+        "blt-loop: topic api is already in chapter general.\n"
+    );
+    assert_eq!(
+        n.refused(&["move", "general.none", "backend"]),
+        format!(
+            "blt-loop: there is no topic none in chapter general of {}.\nNext: blt-loop navigator topic general.none\n",
+            notes.display()
+        )
+    );
+    assert_eq!(
+        n.refused(&["move", "general.misc", "missing"]),
+        format!(
+            "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigator chapter missing TEXT\n",
+            notes.display()
+        )
+    );
+    n.ok(&["topic", "backend.dup"]);
+    n.ok(&["topic", "general.dup"]);
+    assert_eq!(
+        n.refused(&["move", "general.dup", "backend"]),
+        "blt-loop: topic dup already exists in chapter backend.\n"
+    );
+
+    let out = n.ok(&["move", "general.api", "backend"]);
+    assert!(
+        out.starts_with(
+            "Moved topic general.api to backend.api\nMoved thread general.T2 to backend.T2\nMoved thread general.T4 to backend.T3\n"
+        ),
+        "{out}"
+    );
+    assert!(!api_path.exists());
+    assert_eq!(
+        fs::read_to_string(notes.join("chapters/backend/topics/api.md")).unwrap(),
+        api_content
+    );
+
+    let from_open = fs::read_to_string(notes.join("open.md")).unwrap();
+    let from_lines: Vec<&str> = from_open.lines().collect();
+    assert!(
+        from_lines[3].starts_with("- [x] T1 ")
+            && from_lines[3].contains(" api: Old done thread (done ")
+    );
+    assert_eq!(
+        dated(
+            from_lines[4],
+            "- [x] T2 2025-11-01 api: Check v2 (moved to backend.T2 "
+        ),
+        ")",
+        "{from_open}"
+    );
+    assert!(
+        from_lines[5].starts_with("- [ ] T3 ") && from_lines[5].ends_with(" misc: Keep in general")
+    );
+    assert_eq!(
+        dated(
+            from_lines[6],
+            "- [x] T4 2025-11-02 api: Ask v3 (moved to backend.T3 "
+        ),
+        ")",
+        "{from_open}"
+    );
+
+    let to_open = fs::read_to_string(notes.join("chapters/backend/open.md")).unwrap();
+    let to_lines: Vec<&str> = to_open.lines().collect();
+    assert!(
+        to_lines[3].starts_with("- [ ] T1 ")
+            && to_lines[3].ends_with(" db: Existing backend thread")
+    );
+    assert_eq!(
+        to_lines[4], "- [ ] T2 2025-11-01 api: Check v2",
+        "{to_open}"
+    );
+    assert_eq!(to_lines[5], "- [ ] T3 2025-11-02 api: Ask v3", "{to_open}");
+
+    let from_index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(!from_index.contains("- api:"), "{from_index}");
+    assert!(
+        from_index.contains("- misc: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n"),
+        "{from_index}"
+    );
+    let to_index = fs::read_to_string(notes.join("chapters/backend/index.md")).unwrap();
+    assert!(
+        to_index.contains("- api: decisions 1, open threads 2\n"),
+        "{to_index}"
+    );
+    assert!(
+        to_index.contains("- db: decisions 0, open threads 1\n"),
+        "{to_index}"
+    );
+    assert!(
+        to_index.contains("\nOpen threads: 3 (open.md)\n"),
+        "{to_index}"
+    );
+
+    assert_eq!(
+        n.refused(&["done", "general.T2"]),
+        "blt-loop: general.T2 was moved to backend.T2.\nNext: blt-loop navigator done backend.T2\n"
+    );
+    assert!(
+        n.ok(&["done", "backend.T2"])
+            .starts_with("backend.T2 is done\n")
+    );
+
+    n.ok(&["topic", "backend.quiet"]);
+    let out = n.ok(&["move", "backend.quiet", "general"]);
+    assert!(
+        out.starts_with("Moved topic backend.quiet to general.quiet\nNot committed:"),
+        "{out}"
+    );
+    assert!(!out.contains("Moved thread "), "{out}");
+    assert!(notes.join("topics/quiet.md").is_file());
+    assert!(!notes.join("chapters/backend/topics/quiet.md").exists());
+}
+
+#[cfg(unix)]
+fn nav_files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(next) = dirs.pop() {
+        for entry in fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.insert(path.clone(), Vec::new());
+                dirs.push(path);
+            } else {
+                files.insert(path.clone(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_move_keeps_the_notes_when_a_write_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (n, _git) = Navigator::new("navmovefail");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["open", "zed.db", "Pick a store"]);
+
+    let shim = n.main.parent().unwrap().join("mvshim");
+    fs::create_dir(&shim).unwrap();
+    let mv = shim.join("mv");
+    fs::write(
+        &mv,
+        "#!/bin/sh\nfor last; do :; done\ncase $last in *\"$NAV_FAIL_MV\") exit 1 ;; esac\nPATH=${PATH#*:} exec mv \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&mv, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let before = nav_files(&notes);
+    for fail in [
+        "/.navigator/chapters/zed/open.md",
+        "/.navigator/chapters/zed/topics/api.md",
+        "/.navigator/open.md",
+        "/.navigator/index.md",
+        "/.navigator/chapters/zed/index.md",
+    ] {
+        let (code, out, err) = n.run_with_mv(&shim, fail, &["move", "general.api", "zed"]);
+        assert_eq!(code, Some(2), "{fail}: {out}{err}");
+        assert!(out.is_empty(), "{fail}: {out}");
+        assert_eq!(
+            err, "blt-loop: cannot move topic general.api; the notes did not change.\n",
+            "{fail}"
+        );
+        assert!(nav_files(&notes) == before, "{fail}");
+        let start = n.ok(&[]);
+        assert!(
+            start.contains("\n- general (current): project-wide notes (open threads: 1)\n- zed: Later work (open threads: 1)\n"),
+            "{fail}: {start}"
+        );
+        let show = n.ok(&["show", "general.api"]);
+        assert!(
+            show.contains("\nOpen threads of general.api:\n- [ ] general.T1 "),
+            "{fail}: {show}"
+        );
+        assert!(
+            n.ok(&["show", "zed.db"])
+                .contains("\nOpen threads of zed.db:\n- [ ] zed.T1 ")
+        );
+    }
+
+    let (code, out, err) = n.run_with_mv(&shim, "/none", &["move", "general.api", "zed"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.starts_with("Moved topic general.api to zed.api\nMoved thread general.T1 to zed.T2\n"),
+        "{out}"
+    );
+    assert!(notes.join("chapters/zed/topics/api.md").is_file());
+    let leftovers: Vec<_> = nav_files(&notes)
+        .into_keys()
+        .filter(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.contains(".tmp.")
+                || name.contains(".bak.")
+                || name.contains(".append.")
+                || name.starts_with("move.log.")
+        })
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[cfg(unix)]
+fn nav_shim(dir: &Path, tool: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::create_dir_all(dir).unwrap();
+    let file = dir.join(tool);
+    fs::write(
+        &file,
+        format!("#!/bin/sh\nfor last; do :; done\n{body}\nPATH=${{PATH#*:}} exec {tool} \"$@\"\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_move_refuses_when_an_index_cannot_be_made() {
+    let (n, _git) = Navigator::new("navmoveread");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["open", "zed.db", "Pick a store"]);
+
+    let shim = n.main.parent().unwrap().join("awkshim");
+    nav_shim(
+        &shim,
+        "awk",
+        "case $last in *\"$NAV_FAIL_AWK\") exit 2 ;; esac",
+    );
+    let before = nav_files(&notes);
+    for fail in [
+        "/.navigator/chapters/zed/topics/api.md",
+        "/.navigator/chapters/zed/topics/db.md",
+    ] {
+        let (code, out, err) = n.run_with_shim(
+            &shim,
+            &[("NAV_FAIL_AWK", fail)],
+            &["move", "general.api", "zed"],
+        );
+        assert_eq!(code, Some(2), "{fail}: {out}{err}");
+        assert!(out.is_empty(), "{fail}: {out}");
+        let expected = if fail.ends_with("api.md") {
+            "blt-loop: cannot move topic general.api; the notes did not change.\n".to_string()
+        } else {
+            format!(
+                "blt-loop: cannot read {}/chapters/zed/topics/db.md; the notes did not change.\n",
+                notes.display()
+            )
+        };
+        assert_eq!(err, expected, "{fail}");
+        assert!(nav_files(&notes) == before, "{fail}");
+        let start = n.ok(&[]);
+        assert!(
+            start.contains("\n- general (current): project-wide notes (open threads: 1)\n- zed: Later work (open threads: 1)\n"),
+            "{fail}: {start}"
+        );
+        assert!(
+            n.ok(&["show", "general.api"])
+                .contains("\nOpen threads of general.api:\n- [ ] general.T1 ")
+        );
+        assert!(
+            n.ok(&["show", "zed.db"])
+                .contains("\nOpen threads of zed.db:\n- [ ] zed.T1 ")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_move_keeps_the_backups_when_the_undo_fails() {
+    let (n, _git) = Navigator::new("navmoveundo");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["open", "zed.db", "Pick a store"]);
+    let zed = notes.join("chapters/zed");
+    let old_open = fs::read(zed.join("open.md")).unwrap();
+
+    let shim = n.main.parent().unwrap().join("mvundoshim");
+    nav_shim(
+        &shim,
+        "mv",
+        "case $last in *\"$NAV_FAIL_MV\") exit 1 ;; esac\ncase $1:$last in *.bak.*:*\"$NAV_FAIL_UNDO\") exit 1 ;; esac",
+    );
+    let (code, out, err) = n.run_with_shim(
+        &shim,
+        &[
+            ("NAV_FAIL_MV", "/.navigator/chapters/zed/index.md"),
+            ("NAV_FAIL_UNDO", "/.navigator/chapters/zed/open.md"),
+        ],
+        &["move", "general.api", "zed"],
+    );
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    let backups: Vec<_> = nav_files(&notes)
+        .into_keys()
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains(".bak.")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    let backup = &backups[0];
+    assert_eq!(backup.parent().unwrap(), zed.as_path());
+    assert!(
+        backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("open.md.bak.")
+    );
+    assert_eq!(fs::read(backup).unwrap(), old_open);
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: cannot move topic general.api, and cannot undo the change in {} and {}.\nKept backups: {}\n",
+            notes.display(),
+            zed.display(),
+            backup.display()
+        )
+    );
+    assert!(notes.join("topics/api.md").is_file());
+    assert!(!zed.join("topics/api.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_index_refuses_when_a_file_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (n, _git) = Navigator::new("navindexread");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["topic", "db"]);
+    n.ok(&["decide", "db", "Use files"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    let index = notes.join("index.md");
+    let old_index = fs::read(&index).unwrap();
+    let commands: [&[&str]; 5] = [
+        &["decide", "general.api", "Keep v2"],
+        &["open", "general.api", "Check v3"],
+        &["done", "general.T1"],
+        &["topic", "general.new"],
+        &["move", "general.api", "zed"],
+    ];
+
+    let db = notes.join("topics/db.md");
+    let before = nav_files(&notes);
+    for args in commands {
+        fs::set_permissions(&db, fs::Permissions::from_mode(0o000)).unwrap();
+        let (code, out, err) = n.run_in(&n.main, args);
+        fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(code, Some(2), "{args:?}: {out}{err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert_eq!(fs::read(&index).unwrap(), old_index, "{args:?}");
+        assert!(nav_files(&notes) == before, "{args:?}");
+    }
+
+    let awk = n.main.parent().unwrap().join("awkshim");
+    nav_shim(
+        &awk,
+        "awk",
+        "case $last in *\"$NAV_FAIL_AWK\") exit 2 ;; esac",
+    );
+    let grep = n.main.parent().unwrap().join("grepshim");
+    nav_shim(
+        &grep,
+        "grep",
+        "[ \"$1\" != -c ] || case $last in *\"$NAV_FAIL_GREP\") exit 2 ;; esac",
+    );
+    for (shim, key, fail, file) in [
+        (&awk, "NAV_FAIL_AWK", "/.navigator/topics/db.md", db.clone()),
+        (
+            &grep,
+            "NAV_FAIL_GREP",
+            "/.navigator/open.md",
+            notes.join("open.md"),
+        ),
+    ] {
+        for args in commands {
+            let (code, out, err) = n.run_with_shim(shim, &[(key, fail)], args);
+            assert_eq!(code, Some(2), "{fail} {args:?}: {out}{err}");
+            assert!(out.is_empty(), "{fail} {args:?}: {out}");
+            assert_eq!(
+                err,
+                format!(
+                    "blt-loop: cannot read {}; the notes did not change.\n",
+                    file.display()
+                ),
+                "{fail} {args:?}"
+            );
+            assert_eq!(fs::read(&index).unwrap(), old_index, "{fail} {args:?}");
+            assert!(nav_files(&notes) == before, "{fail} {args:?}");
+        }
+    }
+
+    n.ok(&["decide", "general.api", "Keep v2"]);
+    assert!(
+        fs::read_to_string(&index)
+            .unwrap()
+            .contains("\n- api: decisions 2, open threads 1\n- db: decisions 1, open threads 0\n")
+    );
+}
+
+#[cfg(unix)]
+fn nav_thread_ids_unique(open: &Path) {
+    let text = fs::read_to_string(open).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let Some(rest) = line
+            .strip_prefix("- [ ] ")
+            .or_else(|| line.strip_prefix("- [x] "))
+        else {
+            continue;
+        };
+        let id = rest.split(' ').next().unwrap();
+        assert!(seen.insert(id.to_string()), "{id} twice in {text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_refuses_when_the_thread_numbers_cannot_be_read() {
+    let (n, _git) = Navigator::new("navthreadread");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["open", "zed.db", "Pick a store"]);
+    let zed = notes.join("chapters/zed");
+
+    let shim = n.main.parent().unwrap().join("sedshim");
+    nav_shim(
+        &shim,
+        "sed",
+        "case $last in *\"$NAV_FAIL_SED\") exit 2 ;; esac",
+    );
+    let before = nav_files(&notes);
+    let cases: [(&str, PathBuf, &[&str]); 2] = [
+        (
+            "/.navigator/chapters/zed/open.md",
+            zed.join("open.md"),
+            &["move", "general.api", "zed"],
+        ),
+        (
+            "/.navigator/open.md",
+            notes.join("open.md"),
+            &["open", "general.api", "Check v3"],
+        ),
+    ];
+    for (fail, file, args) in cases {
+        let (code, out, err) = n.run_with_shim(&shim, &[("NAV_FAIL_SED", fail)], args);
+        assert_eq!(code, Some(2), "{args:?}: {out}{err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: cannot read {}; the notes did not change.\n",
+                file.display()
+            ),
+            "{args:?}"
+        );
+        assert!(nav_files(&notes) == before, "{args:?}");
+        nav_thread_ids_unique(&notes.join("open.md"));
+        nav_thread_ids_unique(&zed.join("open.md"));
+    }
+
+    assert!(
+        n.ok(&["open", "general.api", "Check v3"])
+            .starts_with("Opened general.T2 ")
+    );
+    assert!(
+        n.ok(&["move", "general.api", "zed"])
+            .contains("\nMoved thread general.T1 to zed.T2\nMoved thread general.T2 to zed.T3\n")
+    );
+    nav_thread_ids_unique(&zed.join("open.md"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_topic_removes_the_new_file_when_the_index_cannot_be_made() {
+    let (n, _git) = Navigator::new("navtopicread");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    let index = notes.join("index.md");
+    let old_index = fs::read(&index).unwrap();
+    let before = nav_files(&notes);
+
+    let shim = n.main.parent().unwrap().join("awkshim");
+    nav_shim(
+        &shim,
+        "awk",
+        "case $last in *\"$NAV_FAIL_AWK\") exit 2 ;; esac",
+    );
+    let (code, out, err) = n.run_with_shim(
+        &shim,
+        &[("NAV_FAIL_AWK", "/.navigator/topics/new.md")],
+        &["topic", "general.new"],
+    );
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: cannot read {}; the notes did not change.\n",
+            notes.join("topics/new.md").display()
+        )
+    );
+    assert!(!notes.join("topics/new.md").exists());
+    assert_eq!(fs::read(&index).unwrap(), old_index);
+    assert!(nav_files(&notes) == before);
+
+    assert!(n.ok(&[]).contains("\n- api: decisions 1, open threads 0\n"));
+    assert!(n.ok(&["show", "general.api"]).contains("Keep v1"));
+    assert!(
+        n.ok(&["topic", "general.new"])
+            .starts_with("Topic general.new added\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_index_checks_each_read() {
+    let (n, _git) = Navigator::new("navindexeach");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["open", "api", "Check v3"]);
+    n.ok(&["topic", "db"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    let zed = notes.join("chapters/zed");
+
+    let grep = n.main.parent().unwrap().join("grepshim");
+    nav_shim(
+        &grep,
+        "grep",
+        "[ \"$1\" = -c ] && case $2 in \"$NAV_FAIL_PATTERN\") case $last in *\"$NAV_FAIL_GREP\") exit 2 ;; esac ;; esac",
+    );
+    let topic_pattern = "^- \\[ \\] T[0-9]* [0-9-]* api: ";
+    let total_pattern = "^- \\[ \\] T";
+    let cases: [(&str, &str, PathBuf, &[&str]); 3] = [
+        (
+            topic_pattern,
+            "/.navigator/open.md",
+            notes.clone(),
+            &["decide", "general.api", "Keep v1"],
+        ),
+        (
+            total_pattern,
+            "/.navigator/open.md",
+            notes.clone(),
+            &["decide", "general.api", "Keep v1"],
+        ),
+        (
+            total_pattern,
+            "/.navigator/chapters/zed/open.md",
+            zed.clone(),
+            &["topic", "zed.new"],
+        ),
+    ];
+    for (pattern, fail, dir, args) in cases {
+        let index = dir.join("index.md");
+        let old_index = fs::read(&index).unwrap();
+        let before = nav_files(&notes);
+        let (code, out, err) = n.run_with_shim(
+            &grep,
+            &[("NAV_FAIL_PATTERN", pattern), ("NAV_FAIL_GREP", fail)],
+            args,
+        );
+        assert_eq!(code, Some(2), "{pattern} {args:?}: {out}{err}");
+        assert!(out.is_empty(), "{pattern} {args:?}: {out}");
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: cannot read {}; the notes did not change.\n",
+                dir.join("open.md").display()
+            ),
+            "{pattern} {args:?}"
+        );
+        assert_eq!(fs::read(&index).unwrap(), old_index, "{pattern} {args:?}");
+        assert!(nav_files(&notes) == before, "{pattern} {args:?}");
+    }
+
+    let awk = n.main.parent().unwrap().join("awkcountshim");
+    nav_shim(
+        &awk,
+        "awk",
+        "case $last in *\"$NAV_FAIL_AWK\") c=$(($(cat \"$NAV_COUNT\") + 1)); echo \"$c\" >\"$NAV_COUNT\"; [ \"$c\" -lt 2 ] || exit 2 ;; esac",
+    );
+    let count = n.main.parent().unwrap().join("awkcount");
+    let index = notes.join("index.md");
+    let db = notes.join("topics/db.md");
+    let commands: [&[&str]; 3] = [
+        &["decide", "general.api", "Keep v1"],
+        &["open", "general.api", "Check v4"],
+        &["done", "general.T1"],
+    ];
+    for args in commands {
+        fs::write(&count, "0\n").unwrap();
+        let old_index = fs::read(&index).unwrap();
+        let (code, out, err) = n.run_with_shim(
+            &awk,
+            &[
+                ("NAV_FAIL_AWK", "/.navigator/topics/db.md"),
+                ("NAV_COUNT", count.to_str().unwrap()),
+            ],
+            args,
+        );
+        assert_eq!(code, Some(2), "{args:?}: {out}{err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: cannot read {}; {} did not change.\n",
+                db.display(),
+                index.display()
+            ),
+            "{args:?}"
+        );
+        assert_eq!(fs::read_to_string(&count).unwrap(), "2\n", "{args:?}");
+        assert_eq!(fs::read(&index).unwrap(), old_index, "{args:?}");
+    }
+
+    n.ok(&["decide", "general.api", "Keep v2"]);
+    assert!(
+        fs::read_to_string(&index)
+            .unwrap()
+            .contains("\n- api: decisions 2, open threads 2\n- db: decisions 0, open threads 0\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_reads_only_the_named_chapter() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (n, _git) = Navigator::new("navonly");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "general.api"]);
+    n.ok(&["open", "general.api", "Root thread"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.api"]);
+    n.ok(&["decide", "zed.api", "Zed choice"]);
+    n.ok(&["use", "zed"]);
+
+    let root_open = notes.join("open.md");
+    fs::set_permissions(&root_open, fs::Permissions::from_mode(0o000)).unwrap();
+    let start = n.run_in(&n.main, &[]);
+    let show = n.run_in(&n.main, &["show", "zed.api"]);
+    let decide = n.run_in(&n.main, &["decide", "zed.api", "Second"]);
+    fs::set_permissions(&root_open, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(start.0, Some(0), "{}", start.2);
+    assert!(
+        start.1.contains("\nChapter: zed (Later work)\n\n--- chapters ---\n\n- general: project-wide notes (open threads: 1)\n- zed (current): Later work (open threads: 0)\n"),
+        "{}",
+        start.1
+    );
+    assert_eq!(show.0, Some(0), "{}", show.2);
+    assert!(show.1.contains("Zed choice"), "{}", show.1);
+    assert_eq!(decide.0, Some(0), "{}", decide.2);
+
+    let current = notes.join("current.md");
+    fs::set_permissions(&current, fs::Permissions::from_mode(0o000)).unwrap();
+    let show = n.run_in(&n.main, &["show", "zed.api"]);
+    let use_general = n.run_in(&n.main, &["use", "general"]);
+    fs::set_permissions(&current, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(show.0, Some(0), "{}", show.2);
+    assert!(show.1.contains("Second"), "{}", show.1);
+    assert_eq!(use_general.0, Some(0), "{}", use_general.2);
+    assert!(
+        use_general
+            .1
+            .starts_with("Chapter: general (project-wide notes)\n\n--- index (general) ---\n"),
+        "{}",
+        use_general.1
+    );
+    assert_eq!(
+        fs::read_to_string(&current).unwrap(),
+        "<!-- blt-loop navigator v1 -->\ngeneral\n"
+    );
+
+    fs::write(&current, "<!-- blt-loop navigator v1 -->\nZed\n").unwrap();
+    assert!(n.ok(&["show", "zed.api"]).contains("Zed choice"));
+    n.ok(&["decide", "zed.api", "Third"]);
+    assert_eq!(
+        n.refused(&[]),
+        format!(
+            "blt-loop: current chapter Zed does not exist in {}.\nNext: blt-loop navigator use general\n",
+            notes.display()
+        )
+    );
+    assert!(
+        n.ok(&["use", "general"])
+            .starts_with("Chapter: general (project-wide notes)\n")
+    );
+    let start = n.ok(&[]);
+    assert!(
+        start.contains("\nChapter: general (project-wide notes)\n"),
+        "{start}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_topic_name_error_comes_before_the_notes_check() {
+    let (n, _git) = Navigator::new("navbadname");
+    let notes = n.main.join(".navigator");
+    assert!(n.refused(&["topic", "BAD"]).starts_with(
+        "blt-loop: \"BAD\" is not a topic name: use lowercase letters, digits and -, at most 40.\n"
+    ));
+    assert!(
+        n.refused(&["topic", "Zed.api"])
+            .starts_with("blt-loop: \"Zed\" is not a chapter name: use lowercase letters, digits and -, at most 40.\n")
+    );
+    assert!(n.refused(&["topic", "zed.BAD"]).starts_with(
+        "blt-loop: \"BAD\" is not a topic name: use lowercase letters, digits and -, at most 40.\n"
+    ));
+    assert_eq!(
+        n.refused(&["topic", "api"]),
+        format!(
+            "blt-loop: the notes directory {} does not exist.\nNext: blt-loop navigator make, or blt-loop navigator place DIR\n",
+            notes.display()
+        )
+    );
+    assert!(!notes.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_chapters_git_and_foreign_files() {
+    let (n, git) = Navigator::new("navchapgit");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "init notes"]);
+
+    let out = n.ok(&["chapter", "general", "Project notes"]);
+    assert_eq!(out.lines().last(), Some("Not committed: about.md"), "{out}");
+    let out = n.ok(&["chapter", "auth", "Auth area"]);
+    assert_eq!(
+        out.lines().last(),
+        Some(
+            "Not committed: about.md, chapters/auth/about.md, chapters/auth/index.md, chapters/auth/open.md"
+        ),
+        "{out}"
+    );
+    let out = n.ok(&["topic", "auth.tokens"]);
+    assert_eq!(
+        out.lines().last(),
+        Some(
+            "Not committed: about.md, chapters/auth/about.md, chapters/auth/index.md, chapters/auth/open.md, chapters/auth/topics/tokens.md"
+        ),
+        "{out}"
+    );
+    let out = n.ok(&["use", "auth"]);
+    assert_eq!(
+        out.lines().last(),
+        Some(
+            "Not committed: about.md, chapters/auth/about.md, chapters/auth/index.md, chapters/auth/open.md, chapters/auth/topics/tokens.md, current.md"
+        ),
+        "{out}"
+    );
+    fs::write(notes.join("chapters/auth/topics/stray.txt"), "ignore\n").unwrap();
+    let out = n.ok(&[]);
+    assert_eq!(
+        out.lines().last(),
+        Some(
+            "Not committed: about.md, chapters/auth/about.md, chapters/auth/index.md, chapters/auth/open.md, chapters/auth/topics/tokens.md, current.md"
+        ),
+        "{out}"
+    );
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "chapters"]);
+    assert!(!n.ok(&[]).contains("Not committed:"));
+
+    let foreign = |rel: &str| {
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigator place DIR\n",
+            notes.join(rel).display()
+        )
+    };
+
+    let good_about = fs::read(notes.join("about.md")).unwrap();
+    fs::write(notes.join("about.md"), "no mark\n").unwrap();
+    assert_eq!(n.refused(&[]), foreign("about.md"));
+    fs::write(notes.join("about.md"), &good_about).unwrap();
+
+    let good_current = fs::read(notes.join("current.md")).unwrap();
+    fs::write(
+        notes.join("current.md"),
+        "<!-- blt-loop navigator v1 -->\nBAD NAME\n",
+    )
+    .unwrap();
+    assert_eq!(
+        n.refused(&[]),
+        format!(
+            "blt-loop: current chapter BAD NAME does not exist in {}.\nNext: blt-loop navigator use general\n",
+            notes.display()
+        )
+    );
+    fs::write(notes.join("current.md"), "no mark\nauth\n").unwrap();
+    assert_eq!(n.refused(&[]), foreign("current.md"));
+    fs::write(notes.join("current.md"), &good_current).unwrap();
+
+    fs::create_dir(notes.join("chapters/general")).unwrap();
+    assert_eq!(n.refused(&[]), foreign("chapters/general"));
+    fs::remove_dir(notes.join("chapters/general")).unwrap();
+
+    fs::create_dir(notes.join("chapters/BAD")).unwrap();
+    assert_eq!(n.refused(&[]), foreign("chapters/BAD"));
+    fs::remove_dir(notes.join("chapters/BAD")).unwrap();
+
+    let good_auth_about = fs::read(notes.join("chapters/auth/about.md")).unwrap();
+    fs::write(notes.join("chapters/auth/about.md"), "bad about\n").unwrap();
+    assert_eq!(n.refused(&[]), foreign("chapters/auth/about.md"));
+    fs::write(notes.join("chapters/auth/about.md"), &good_auth_about).unwrap();
+
+    let good_auth_topic = fs::read(notes.join("chapters/auth/topics/tokens.md")).unwrap();
+    fs::write(notes.join("chapters/auth/topics/tokens.md"), "# tokens\n").unwrap();
+    assert_eq!(n.refused(&[]), foreign("chapters/auth/topics/tokens.md"));
+    fs::write(
+        notes.join("chapters/auth/topics/tokens.md"),
+        &good_auth_topic,
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_role_text_and_docs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let role = fs::read_to_string(root.join("loop/roles/navigator.md")).unwrap();
+    let flat_role = role.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(role.contains("## Chapters\n"), "{role}");
+    assert!(
+        flat_role.contains("4. Give the person, in a few lines, the current chapter when the notes have chapters, the open threads and what is next."),
+        "{role}"
+    );
+    assert!(
+        flat_role.contains("If the person starts a loop role in this navigator session, warn first: role work fills the navigator's context; propose another session; go on only if the person says so."),
+        "{role}"
+    );
+    assert!(!role.to_lowercase().contains("language"), "{role}");
+    for banned in [
+        "auth", "billing", "backend", "frontend", "mobile", "web", "infra", "api",
+    ] {
+        assert!(
+            !role
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .any(|w| w == banned),
+            "unexpected example name `{banned}` in loop/roles/navigator.md"
+        );
+    }
+
+    let readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
+    let nav_doc = readme
+        .split("## Navigator\n")
+        .nth(1)
+        .unwrap()
+        .split("\n## Install\n")
+        .next()
+        .unwrap();
+    let flat_doc = nav_doc.split_whitespace().collect::<Vec<_>>().join(" ");
+    for needle in [
+        "chapters/NAME/",
+        "`about.md`",
+        "`current.md`",
+        "`chapter NAME TEXT`",
+        "`use CHAPTER`",
+        "`move FROM.TOPIC TO`",
+        "`topic [CHAPTER.]NAME`",
+        "`decide [CHAPTER.]TOPIC TEXT`",
+        "`open [CHAPTER.]TOPIC TEXT`",
+        "`done [CHAPTER.]THREAD`",
+        "`show [CHAPTER.]TOPIC`",
+        "CHAPTER.TOPIC",
+        "CHAPTER.T3",
+        "warns first that role work fills the navigator's context",
+        "Only the start reads `current.md`",
+        "`use general` also fixes a bad `current.md`",
+        "No other command reads `current.md`",
+        "If a write fails, or an index cannot be made, `move` puts the notes back as they were and refuses.",
+        "it keeps the backup of that file and names it",
+        "`topic`, `decide`, `open`, `done` and `show` need the chapter prefix (`CHAPTER.TOPIC` or `CHAPTER.T3`, even for `general`), and `move` takes `FROM.TOPIC` and a chapter name `TO`.",
+        "The start, `use`, `chapter`, `make` and `place` take no prefix.",
+        "If it cannot read one, it refuses and changes nothing.",
+    ] {
+        assert!(
+            flat_doc.contains(needle),
+            "missing `{needle}` in loop/README.md:\n{nav_doc}"
+        );
+    }
 }

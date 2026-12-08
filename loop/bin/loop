@@ -89,11 +89,14 @@ Internal forms, for agents, not for people:
     blt-loop session probe AGENT MODEL EFFORT
     blt-loop navigator make
     blt-loop navigator place DIR
-    blt-loop navigator topic NAME
-    blt-loop navigator decide TOPIC TEXT
-    blt-loop navigator open TOPIC TEXT
-    blt-loop navigator done THREAD
-    blt-loop navigator show TOPIC
+    blt-loop navigator chapter NAME TEXT
+    blt-loop navigator use CHAPTER
+    blt-loop navigator topic [CHAPTER.]NAME
+    blt-loop navigator decide [CHAPTER.]TOPIC TEXT
+    blt-loop navigator open [CHAPTER.]TOPIC TEXT
+    blt-loop navigator done [CHAPTER.]THREAD
+    blt-loop navigator show [CHAPTER.]TOPIC
+    blt-loop navigator move FROM.TOPIC TO
 
 Run blt-loop inside the project that holds the Billet registry. In a linked
 git worktree it uses the main checkout's registry and records the worktree
@@ -9186,7 +9189,7 @@ fork_contribute() {
     printf '\nNext: after the merge, %s sync\n' "$(loop_command_str)"
 }
 
-NAV_USAGE="usage: blt-loop navigator, or blt-loop navigator make | place DIR | topic NAME | decide TOPIC TEXT | open TOPIC TEXT | done THREAD | show TOPIC"
+NAV_USAGE="usage: blt-loop navigator, or blt-loop navigator make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO"
 NAV_MARK='<!-- blt-loop navigator v1 -->'
 
 nav_shown() {
@@ -9261,6 +9264,60 @@ nav_name() {
         refuse "\"$1\" is not a topic name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
 }
 
+nav_chapter_name() {
+    nav_text "$1" NAME
+    printf '%s' "$1" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+        refuse "\"$1\" is not a chapter name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+}
+
+nav_about_format() {
+    LC_ALL=C awk -v mark="$NAV_MARK" '
+        NR == 1 { if ($0 != mark) exit 1; next }
+        NR == 2 { if ($0 == "" || $0 ~ /[[:cntrl:]]/) exit 1; next }
+        { exit 1 }
+        END { if (NR != 2) exit 1 }
+    ' "$1"
+}
+
+nav_current_name() {
+    LC_ALL=C awk -v mark="$NAV_MARK" '
+        NR == 1 { if ($0 != mark) { bad = 1; exit } next }
+        NR == 2 { if ($0 == "" || $0 ~ /[[:cntrl:]]/) { bad = 1; exit } name = $0; next }
+        { bad = 1; exit }
+        END { if (bad || NR != 2) exit 1; print name }
+    ' "$1"
+}
+
+nav_chapter_dir() {
+    if [ "$1" = general ]; then
+        printf '%s' "$NAV_DIR"
+    else
+        printf '%s/chapters/%s' "$NAV_DIR" "$1"
+    fi
+}
+
+nav_chapter_exists() {
+    [ "$1" = general ] || { [ -d "$NAV_DIR/chapters/$1" ] && [ ! -L "$NAV_DIR/chapters/$1" ]; }
+}
+
+nav_need_chapter() {
+    nav_chapter_exists "$1" ||
+        refuse "there is no chapter $1 in $NAV_SHOWN." "Next: $LOOP navigator chapter $1 TEXT"
+}
+
+nav_chapter_about() {
+    about_file="$(nav_chapter_dir "$1")/about.md"
+    if [ -f "$about_file" ]; then
+        sed -n '2p' "$about_file"
+    else
+        printf '%s' 'project-wide notes'
+    fi
+}
+
+nav_index_open_count() {
+    awk '/^Open threads: [0-9]+ \(open\.md\)$/ { print $3; found = 1; exit } END { if (!found) exit 1 }' "$1"
+}
+
 nav_foreign() {
     refuse "the file $(nav_shown "$1") was not made by blt-loop." \
         "Next: $LOOP navigator place DIR"
@@ -9302,24 +9359,16 @@ nav_open_format() {
     ' "$1"
 }
 
-nav_layout() {
-    NAV_STATE=missing
-    if [ ! -d "$NAV_DIR" ]; then
-        nav_exists "$NAV_DIR" && refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigator place DIR"
-        return 0
+nav_check_chapter() {
+    nav_cdir=$1
+    nav_cname=$2
+    nav_a="$nav_cdir/about.md"
+    nav_i="$nav_cdir/index.md"
+    nav_o="$nav_cdir/open.md"
+    nav_t="$nav_cdir/topics"
+    if [ "$nav_cname" != general ] || nav_exists "$nav_a"; then
+        [ -f "$nav_a" ] && [ ! -L "$nav_a" ] && nav_about_format "$nav_a" || nav_foreign "$nav_a"
     fi
-    NAV_STATE=empty
-    for nav_entry in "$NAV_DIR/index.md" "$NAV_DIR/open.md" "$NAV_DIR/topics" \
-        "$NAV_DIR"/* "$NAV_DIR"/.[!.]* "$NAV_DIR"/..?*; do
-        nav_exists "$nav_entry" || continue
-        NAV_STATE=ready
-        break
-    done
-    [ "$NAV_STATE" = ready ] || return 0
-
-    nav_i="$NAV_DIR/index.md"
-    nav_o="$NAV_DIR/open.md"
-    nav_t="$NAV_DIR/topics"
     if nav_exists "$nav_i"; then
         [ -f "$nav_i" ] && [ ! -L "$nav_i" ] && nav_saved=$(nav_index_topics "$nav_i") || nav_foreign "$nav_i"
     fi
@@ -9329,7 +9378,9 @@ nav_layout() {
     if nav_exists "$nav_t"; then
         [ -d "$nav_t" ] && [ ! -L "$nav_t" ] || nav_foreign "$nav_t"
     fi
-    [ -f "$nav_i" ] && [ -f "$nav_o" ] && [ -d "$nav_t" ] || nav_foreign "$nav_entry"
+    [ -f "$nav_i" ] || nav_foreign "$nav_i"
+    [ -f "$nav_o" ] || nav_foreign "$nav_o"
+    [ -d "$nav_t" ] || nav_foreign "$nav_t"
     for nav_item in "$nav_t"/*.md; do
         nav_exists "$nav_item" || continue
         nav_name_part=${nav_item##*/}
@@ -9341,7 +9392,92 @@ nav_layout() {
     done <<EOF
 $nav_saved
 EOF
-    nav_check_topics
+    nav_check_topics "$nav_cdir"
+}
+
+nav_check_chapter_summary() {
+    nav_cdir=$1
+    nav_cname=$2
+    nav_a="$nav_cdir/about.md"
+    nav_i="$nav_cdir/index.md"
+    nav_o="$nav_cdir/open.md"
+    nav_t="$nav_cdir/topics"
+    if [ "$nav_cname" != general ] || nav_exists "$nav_a"; then
+        [ -f "$nav_a" ] && [ ! -L "$nav_a" ] && nav_about_format "$nav_a" || nav_foreign "$nav_a"
+    fi
+    [ -f "$nav_i" ] && [ ! -L "$nav_i" ] && nav_index_topics "$nav_i" >/dev/null || nav_foreign "$nav_i"
+    [ -f "$nav_o" ] && [ ! -L "$nav_o" ] || nav_foreign "$nav_o"
+    [ -d "$nav_t" ] && [ ! -L "$nav_t" ] || nav_foreign "$nav_t"
+}
+
+nav_layout() {
+    NAV_STATE=missing
+    NAV_HAS_CHAPTERS=no
+    NAV_CHAPTERS=
+    if [ ! -d "$NAV_DIR" ]; then
+        nav_exists "$NAV_DIR" && refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigator place DIR"
+        return 0
+    fi
+    NAV_STATE=empty
+    for nav_entry in "$NAV_DIR/index.md" "$NAV_DIR/open.md" "$NAV_DIR/topics" \
+        "$NAV_DIR/about.md" "$NAV_DIR/current.md" "$NAV_DIR/chapters" \
+        "$NAV_DIR"/* "$NAV_DIR"/.[!.]* "$NAV_DIR"/..?*; do
+        nav_exists "$nav_entry" || continue
+        NAV_STATE=ready
+        break
+    done
+    [ "$NAV_STATE" = ready ] || return 0
+
+    nav_i="$NAV_DIR/index.md"
+    nav_o="$NAV_DIR/open.md"
+    nav_t="$NAV_DIR/topics"
+    nav_a="$NAV_DIR/about.md"
+    nav_c="$NAV_DIR/current.md"
+    nav_ch="$NAV_DIR/chapters"
+    if nav_exists "$nav_ch"; then
+        [ -d "$nav_ch" ] && [ ! -L "$nav_ch" ] || nav_foreign "$nav_ch"
+        nav_ch_list=
+        for nav_item in "$nav_ch"/* "$nav_ch"/.[!.]* "$nav_ch"/..?*; do
+            nav_exists "$nav_item" || continue
+            nav_ch_name=${nav_item##*/}
+            [ -d "$nav_item" ] && [ ! -L "$nav_item" ] && [ "$nav_ch_name" != general ] &&
+                [ "$(printf '%s' "$nav_ch_name" | LC_ALL=C tr -d '[:cntrl:]')" = "$nav_ch_name" ] &&
+                printf '%s' "$nav_ch_name" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' || nav_foreign "$nav_item"
+            nav_ch_list="${nav_ch_list}${nav_ch_name}
+"
+        done
+        if [ -n "$nav_ch_list" ]; then
+            NAV_HAS_CHAPTERS=yes
+            NAV_CHAPTERS=$(printf '%s' "$nav_ch_list" | LC_ALL=C sort)
+        fi
+    fi
+    if nav_exists "$nav_i"; then
+        [ -f "$nav_i" ] && [ ! -L "$nav_i" ] || nav_foreign "$nav_i"
+        [ "$NAV_HAS_CHAPTERS" = yes ] || nav_index_topics "$nav_i" >/dev/null || nav_foreign "$nav_i"
+    fi
+    if nav_exists "$nav_o"; then
+        [ -f "$nav_o" ] && [ ! -L "$nav_o" ] || nav_foreign "$nav_o"
+        [ "$NAV_HAS_CHAPTERS" = yes ] || nav_open_format "$nav_o" || nav_foreign "$nav_o"
+    fi
+    if nav_exists "$nav_t"; then
+        [ -d "$nav_t" ] && [ ! -L "$nav_t" ] || nav_foreign "$nav_t"
+    fi
+    for nav_item in "$nav_a" "$nav_c"; do
+        if nav_exists "$nav_item"; then
+            [ -f "$nav_item" ] && [ ! -L "$nav_item" ] || nav_foreign "$nav_item"
+        fi
+    done
+    [ -f "$nav_i" ] && [ -f "$nav_o" ] && [ -d "$nav_t" ] || nav_foreign "$nav_entry"
+    if [ "$NAV_HAS_CHAPTERS" = no ] || [ "${1-}" = full ]; then
+        nav_check_chapter "$NAV_DIR" general
+    fi
+    if [ "${1-}" = full ]; then
+        while IFS= read -r nav_ch_name; do
+            [ -z "$nav_ch_name" ] || nav_check_chapter "$NAV_DIR/chapters/$nav_ch_name" "$nav_ch_name"
+        done <<EOF
+$NAV_CHAPTERS
+EOF
+    fi
 }
 
 nav_check_topic() {
@@ -9349,7 +9485,7 @@ nav_check_topic() {
 }
 
 nav_check_topics() {
-    for nav_item in "$NAV_DIR"/topics/*.md; do
+    for nav_item in "$1"/topics/*.md; do
         [ -f "$nav_item" ] || continue
         nav_topic_name=${nav_item##*/}
         nav_check_topic "$nav_item" "${nav_topic_name%.md}"
@@ -9366,9 +9502,65 @@ nav_need_dir() {
 }
 
 nav_need_topic() {
-    nav_name "$1"
-    [ -f "$NAV_DIR/topics/$1.md" ] ||
-        refuse "there is no topic $1 in $NAV_SHOWN." "Next: $LOOP navigator topic $1"
+    [ -f "$1/topics/$3.md" ] || {
+        if [ "$NAV_HAS_CHAPTERS" = yes ] || [ "${4-}" = yes ]; then
+            refuse "there is no topic $3 in chapter $2 of $NAV_SHOWN." "Next: $LOOP navigator topic $2.$3"
+        else
+            refuse "there is no topic $3 in $NAV_SHOWN." "Next: $LOOP navigator topic $3"
+        fi
+    }
+}
+
+nav_parse_topic() {
+    nav_cmd=$1
+    nav_raw=$2
+    nav_text "$nav_raw" NAME
+    case $nav_raw in
+        *.*)
+            NAV_CH=${nav_raw%%.*}
+            NAV_TOPIC=${nav_raw#*.}
+            printf '%s' "$NAV_CH" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+                refuse "\"$NAV_CH\" is not a chapter name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+            printf '%s' "$NAV_TOPIC" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+                refuse "\"$NAV_TOPIC\" is not a topic name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+            nav_need_chapter "$NAV_CH"
+            ;;
+        *)
+            printf '%s' "$nav_raw" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+                refuse "\"$nav_raw\" is not a topic name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+            if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+                case $nav_cmd in
+                    decide | open)
+                        refuse "these notes have chapters; name the chapter for topic $nav_raw." \
+                            "Next: $LOOP navigator $nav_cmd CHAPTER.$nav_raw TEXT"
+                        ;;
+                    *)
+                        refuse "these notes have chapters; name the chapter for topic $nav_raw." \
+                            "Next: $LOOP navigator $nav_cmd CHAPTER.$nav_raw"
+                        ;;
+                esac
+            fi
+            NAV_CH=general
+            NAV_TOPIC=$nav_raw
+            ;;
+    esac
+}
+
+nav_print_open_threads() {
+    if [ -n "${3-}" ]; then
+        nav_threads=$(grep "^- \[ \] T[0-9]* [0-9-]* $3: " "$1/open.md" 2>/dev/null || true)
+    else
+        nav_threads=$(grep '^- \[ \] T' "$1/open.md" 2>/dev/null || true)
+    fi
+    if [ -z "$nav_threads" ]; then
+        printf '%s\n' '- none'
+        return 0
+    fi
+    if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+        printf '%s\n' "$nav_threads" | NAV_PREFIX="$2." awk '{ print "- [ ] " ENVIRON["NAV_PREFIX"] substr($0, 7) }'
+    else
+        printf '%s\n' "$nav_threads"
+    fi
 }
 
 nav_write() {
@@ -9383,38 +9575,73 @@ nav_write() {
 nav_git() {
     git -C "$NAV_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
     files=$(GIT_OPTIONAL_LOCKS=0 git -C "$NAV_DIR" -c color.status=false -c status.relativePaths=true \
-        status --short --untracked-files=all --no-renames -- index.md open.md ':(glob)topics/*.md' \
-        ':(exclude,glob)index.md/**' ':(exclude,glob)open.md/**' 2>/dev/null |
+        status --short --untracked-files=all --no-renames -- \
+        about.md current.md index.md open.md ':(glob)topics/*.md' \
+        ':(glob)chapters/*/about.md' ':(glob)chapters/*/index.md' ':(glob)chapters/*/open.md' \
+        ':(glob)chapters/*/topics/*.md' \
+        ':(exclude,glob)about.md/**' ':(exclude,glob)current.md/**' \
+        ':(exclude,glob)index.md/**' ':(exclude,glob)open.md/**' \
+        ':(exclude,glob)chapters/*/about.md/**' ':(exclude,glob)chapters/*/index.md/**' \
+        ':(exclude,glob)chapters/*/open.md/**' 2>/dev/null |
         awk 'NR > 1 { printf ", " } { printf "%s", substr($0, 4) }')
     [ -z "$files" ] || printf 'Not committed: %s\n' "$files"
 }
 
 nav_index() {
-    {
-        printf '%s\n' "$NAV_MARK"
-        printf '# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n'
-        found=no
-        for file in "$NAV_DIR"/topics/*.md; do
-            [ -f "$file" ] || continue
-            found=yes
-            name=$(basename "$file" .md)
-            decisions=$(awk '
-                $0 == "## Decisions" && !part { part = 1; next }
-                part && /^##? / { exit }
-                part && /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]: / { count++ }
-                END { print count + 0 }
-            ' "$file")
-            open=$(grep -c "^- \[ \] T[0-9]* [0-9-]* $name: " "$NAV_DIR/open.md" 2>/dev/null)
-            printf '%s %s: decisions %s, open threads %s\n' - "$name" "$decisions" "${open:-0}"
-        done
-        [ "$found" = yes ] || printf '%s\n' '- none'
-        total=$(grep -c '^- \[ \] T' "$NAV_DIR/open.md" 2>/dev/null)
-        printf '\nOpen threads: %s (open.md)\n' "${total:-0}"
-    } | nav_write "$NAV_DIR/index.md" || exit 2
+    nav_index_make "$1" ||
+        refuse "cannot read $(nav_shown "$NAV_BAD"); $(nav_shown "$1/index.md") did not change."
+    printf '%s' "$NAV_INDEX" | nav_write "$1/index.md" || exit 2
+}
+
+nav_index_check() {
+    nav_index_make "$1" || refuse "cannot read $(nav_shown "$NAV_BAD"); the notes did not change."
+}
+
+nav_index_make() {
+    NAV_BAD=
+    NAV_INDEX="$NAV_MARK
+# Notes index
+
+Made by blt-loop navigator. Do not edit.
+
+Topics:
+"
+    nav_found=no
+    for nav_ifile in "$1"/topics/*.md; do
+        [ -f "$nav_ifile" ] || continue
+        nav_found=yes
+        nav_iname=$(basename "$nav_ifile" .md)
+        nav_idecisions=$(awk '
+            $0 == "## Decisions" && !part { part = 1; next }
+            part && /^##? / { exit }
+            part && /^- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]: / { count++ }
+            END { print count + 0 }
+        ' "$nav_ifile") || {
+            NAV_BAD=$nav_ifile
+            return 1
+        }
+        nav_iopen=$(grep -c "^- \[ \] T[0-9]* [0-9-]* $nav_iname: " "$1/open.md" 2>/dev/null)
+        [ $? -le 1 ] || {
+            NAV_BAD="$1/open.md"
+            return 1
+        }
+        NAV_INDEX="$NAV_INDEX- $nav_iname: decisions $nav_idecisions, open threads $nav_iopen
+"
+    done
+    [ "$nav_found" = yes ] || NAV_INDEX="$NAV_INDEX- none
+"
+    nav_itotal=$(grep -c '^- \[ \] T' "$1/open.md" 2>/dev/null)
+    [ $? -le 1 ] || {
+        NAV_BAD="$1/open.md"
+        return 1
+    }
+    NAV_INDEX="$NAV_INDEX
+Open threads: $nav_itotal (open.md)
+"
 }
 
 nav_setup() {
-    nav_layout
+    nav_layout full
     if [ "$NAV_STATE" = ready ]; then
         NAV_MAKE_LINE="Notes: $NAV_SHOWN exists"
         return 0
@@ -9427,7 +9654,7 @@ nav_setup() {
     mkdir -p "$NAV_DIR/topics" 2>/dev/null ||
         refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigator place DIR"
     printf '%s\n# Open threads\n\n' "$NAV_MARK" | nav_write "$NAV_DIR/open.md" || exit 2
-    nav_index
+    nav_index "$NAV_DIR"
 }
 
 nav_make() {
@@ -9472,25 +9699,114 @@ nav_place() {
     nav_git
 }
 
-nav_topic() {
-    nav_name "$1"
+nav_chapter() {
     nav_need_dir
-    file="$NAV_DIR/topics/$1.md"
-    if [ -f "$file" ]; then
-        printf 'Topic %s exists\n' "$1"
+    nav_chapter_name "$1"
+    nav_text "$2" TEXT
+    if nav_chapter_exists "$1"; then
+        ch_dir=$(nav_chapter_dir "$1")
+        nav_check_chapter "$ch_dir" "$1"
+        printf '%s\n%s\n' "$NAV_MARK" "$2" | nav_write "$ch_dir/about.md" || exit 2
+        printf 'Chapter %s updated: %s\n' "$1" "$2"
     else
-        printf '%s\n# %s\n\n## Decisions\n' "$NAV_MARK" "$1" | nav_write "$file" || exit 2
-        printf 'Topic %s added\n' "$1"
+        nav_check_chapter_summary "$NAV_DIR" general
+        ch_dir="$NAV_DIR/chapters/$1"
+        mkdir -p "$ch_dir/topics" 2>/dev/null ||
+            refuse "cannot make $(nav_shown "$ch_dir")."
+        printf '%s\n%s\n' "$NAV_MARK" "$2" | nav_write "$ch_dir/about.md" || exit 2
+        printf '%s\n# Open threads\n\n' "$NAV_MARK" | nav_write "$ch_dir/open.md" || exit 2
+        nav_index "$ch_dir"
+        printf 'Chapter %s added: %s\n' "$1" "$2"
     fi
-    nav_index
     nav_git
+}
+
+nav_use() {
+    nav_need_dir
+    nav_chapter_name "$1"
+    nav_need_chapter "$1"
+    ch_dir=$(nav_chapter_dir "$1")
+    nav_check_chapter "$ch_dir" "$1"
+    printf '%s\n%s\n' "$NAV_MARK" "$1" | nav_write "$NAV_DIR/current.md" || exit 2
+    if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+        printf 'Chapter: %s (%s)\n' "$1" "$(nav_chapter_about "$1")"
+        printf '\n--- index (%s) ---\n\n' "$1"
+        cat "$ch_dir/index.md" || exit 2
+        printf '\n--- open threads (%s) ---\n\n' "$1"
+        nav_print_open_threads "$ch_dir" "$1"
+    else
+        printf 'Chapter: general\n'
+        printf '\n--- index ---\n\n'
+        cat "$ch_dir/index.md" || exit 2
+        printf '\n--- open threads ---\n\n'
+        nav_print_open_threads "$ch_dir" general
+    fi
+    nav_git
+}
+
+nav_topic_syntax() {
+    nav_text "$1" NAME
+    case $1 in
+        *.*)
+            printf '%s' "${1%%.*}" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+                refuse "\"${1%%.*}\" is not a chapter name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+            nav_name "${1#*.}"
+            ;;
+        *) nav_name "$1" ;;
+    esac
+}
+
+nav_topic() {
+    nav_topic_syntax "$1"
+    nav_need_dir
+    nav_parse_topic topic "$1"
+    ch_dir=$(nav_chapter_dir "$NAV_CH")
+    nav_check_chapter "$ch_dir" "$NAV_CH"
+    nav_index_check "$ch_dir"
+    label=$NAV_TOPIC
+    [ "$NAV_HAS_CHAPTERS" = yes ] && label="$NAV_CH.$NAV_TOPIC"
+    file="$ch_dir/topics/$NAV_TOPIC.md"
+    if [ -f "$file" ]; then
+        nav_index "$ch_dir"
+        printf 'Topic %s exists\n' "$label"
+    else
+        printf '%s\n# %s\n\n## Decisions\n' "$NAV_MARK" "$NAV_TOPIC" | nav_write "$file" || exit 2
+        nav_index_make "$ch_dir" || {
+            nav_topic_drop "$file"
+            refuse "cannot read $(nav_shown "$NAV_BAD"); the notes did not change."
+        }
+        printf '%s' "$NAV_INDEX" | nav_write "$ch_dir/index.md" || {
+            nav_topic_drop "$file"
+            exit 2
+        }
+        printf 'Topic %s added\n' "$label"
+    fi
+    nav_git
+}
+
+nav_topic_drop() {
+    rm -f "$1" 2>/dev/null
+    [ ! -e "$1" ] || refuse "cannot remove $(nav_shown "$1")."
+}
+
+nav_next_thread() {
+    nav_nums=$(sed -n 's/^- \[[ x]\] T\([0-9][0-9]*\) .*/\1/p' "$1") ||
+        refuse "cannot read $(nav_shown "$1"); the notes did not change."
+    nav_last=$(printf '%s\n' "$nav_nums" | sort -n | tail -n 1)
+    NAV_THREAD_NEXT=$((${nav_last:-0} + 1))
 }
 
 nav_decide() {
     nav_need_dir
-    nav_need_topic "$1"
+    nav_parse_topic decide "$1"
+    ch_dir=$(nav_chapter_dir "$NAV_CH")
+    nav_check_chapter "$ch_dir" "$NAV_CH"
+    nav_need_topic "$ch_dir" "$NAV_CH" "$NAV_TOPIC"
     nav_text "$2" TEXT
-    file="$NAV_DIR/topics/$1.md"
+    nav_index_check "$ch_dir"
+    label=$NAV_TOPIC
+    [ "$NAV_HAS_CHAPTERS" = yes ] && label="$NAV_CH.$NAV_TOPIC"
+    file="$ch_dir/topics/$NAV_TOPIC.md"
     out=$(NAV_LINE="- $(nav_today): $2" awk '
         { line[NR] = $0 }
         END {
@@ -9515,33 +9831,102 @@ nav_decide() {
             for (i = last + 1; i <= NR; i++) print line[i]
         }' "$file") || refuse "cannot read $(nav_shown "$file")"
     printf '%s\n' "$out" | nav_write "$file" || exit 2
-    nav_index
-    printf 'Noted in %s: %s\n' "$1" "$2"
+    nav_index "$ch_dir"
+    printf 'Noted in %s: %s\n' "$label" "$2"
     nav_git
 }
 
 nav_open() {
     nav_need_dir
-    nav_need_topic "$1"
+    nav_parse_topic open "$1"
+    ch_dir=$(nav_chapter_dir "$NAV_CH")
+    nav_check_chapter "$ch_dir" "$NAV_CH"
+    nav_need_topic "$ch_dir" "$NAV_CH" "$NAV_TOPIC"
     nav_text "$2" TEXT
-    file="$NAV_DIR/open.md"
-    last=$(sed -n 's/^- \[[ x]\] T\([0-9][0-9]*\) .*/\1/p' "$file" | sort -n | tail -n 1)
-    thread="T$((${last:-0} + 1))"
-    out=$(NAV_LINE="- [ ] $thread $(nav_today) $1: $2" awk '{ print } END { print ENVIRON["NAV_LINE"] }' "$file") ||
+    nav_index_check "$ch_dir"
+    label=$NAV_TOPIC
+    [ "$NAV_HAS_CHAPTERS" = yes ] && label="$NAV_CH.$NAV_TOPIC"
+    file="$ch_dir/open.md"
+    nav_next_thread "$file"
+    thread="T$NAV_THREAD_NEXT"
+    out=$(NAV_LINE="- [ ] $thread $(nav_today) $NAV_TOPIC: $2" awk '{ print } END { print ENVIRON["NAV_LINE"] }' "$file") ||
         refuse "cannot read $(nav_shown "$file")"
     printf '%s\n' "$out" | nav_write "$file" || exit 2
-    nav_index
-    printf 'Opened %s in %s: %s\n' "$thread" "$1" "$2"
+    nav_index "$ch_dir"
+    if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+        printf 'Opened %s.%s in %s: %s\n' "$NAV_CH" "$thread" "$label" "$2"
+    else
+        printf 'Opened %s in %s: %s\n' "$thread" "$label" "$2"
+    fi
     nav_git
 }
 
 nav_done() {
     nav_need_dir
-    thread=$(printf '%s' "$1" | tr t T)
-    printf '%s' "$thread" | grep -Eqx 'T[0-9]+' || refuse "\"$1\" is not a thread: give T and its number, for example T3." "$NAV_USAGE"
-    file="$NAV_DIR/open.md"
-    grep -q "^- \[x\] $thread " "$file" 2>/dev/null && refuse "$thread is already done."
-    grep -q "^- \[ \] $thread " "$file" 2>/dev/null || refuse "there is no thread $thread in open.md."
+    if [ "$(printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]')" != "$1" ]; then
+        if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+            refuse "\"$1\" is not a thread: give CHAPTER.T3." "$NAV_USAGE"
+        else
+            refuse "\"$1\" is not a thread: give T and its number, for example T3." "$NAV_USAGE"
+        fi
+    fi
+    case $1 in
+        *.*)
+            NAV_CH=${1%%.*}
+            raw_t=${1#*.}
+            printf '%s' "$NAV_CH" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+                refuse "\"$NAV_CH\" is not a chapter name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+            thread=$(printf '%s' "$raw_t" | tr t T)
+            printf '%s' "$thread" | grep -Eqx 'T[0-9]+' || {
+                if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+                    refuse "\"$1\" is not a thread: give CHAPTER.T3." "$NAV_USAGE"
+                else
+                    refuse "\"$1\" is not a thread: give T and its number, for example T3." "$NAV_USAGE"
+                fi
+            }
+            nav_need_chapter "$NAV_CH"
+            ;;
+        *)
+            thread=$(printf '%s' "$1" | tr t T)
+            if printf '%s' "$thread" | grep -Eqx 'T[0-9]+'; then
+                if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+                    refuse "these notes have chapters; give the full thread ID, not $thread." \
+                        "Next: $LOOP navigator done CHAPTER.$thread"
+                fi
+                NAV_CH=general
+            else
+                if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+                    refuse "\"$1\" is not a thread: give CHAPTER.T3." "$NAV_USAGE"
+                else
+                    refuse "\"$1\" is not a thread: give T and its number, for example T3." "$NAV_USAGE"
+                fi
+            fi
+            ;;
+    esac
+    ch_dir=$(nav_chapter_dir "$NAV_CH")
+    nav_check_chapter "$ch_dir" "$NAV_CH"
+    file="$ch_dir/open.md"
+    moved_dest=$(NAV_THREAD=$thread awk '
+        index($0, "- [x] " ENVIRON["NAV_THREAD"] " ") == 1 &&
+        $0 ~ / \(moved to [a-z0-9][a-z0-9-]*\.T[0-9]+ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)$/ {
+            n = split($0, parts, " ")
+            print parts[n - 1]
+            exit
+        }' "$file")
+    if [ -n "$moved_dest" ]; then
+        refuse "$NAV_CH.$thread was moved to $moved_dest." "Next: $LOOP navigator done $moved_dest"
+    fi
+    tid=$thread
+    [ "$NAV_HAS_CHAPTERS" = yes ] && tid="$NAV_CH.$thread"
+    grep -q "^- \[x\] $thread " "$file" 2>/dev/null && refuse "$tid is already done."
+    if ! grep -q "^- \[ \] $thread " "$file" 2>/dev/null; then
+        if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+            refuse "there is no thread $NAV_CH.$thread in chapter $NAV_CH."
+        else
+            refuse "there is no thread $thread in open.md."
+        fi
+    fi
+    nav_index_check "$ch_dir"
     out=$(NAV_THREAD=$thread NAV_DAY=$(nav_today) awk '
         index($0, "- [ ] " ENVIRON["NAV_THREAD"] " ") == 1 {
             print "- [x]" substr($0, 6) " (done " ENVIRON["NAV_DAY"] ")"
@@ -9549,21 +9934,179 @@ nav_done() {
         }
         { print }' "$file") || refuse "cannot read $(nav_shown "$file")"
     printf '%s\n' "$out" | nav_write "$file" || exit 2
-    nav_index
-    printf '%s is done\n' "$thread"
+    nav_index "$ch_dir"
+    printf '%s is done\n' "$tid"
     nav_git
 }
 
 nav_show() {
     nav_need_dir
-    nav_need_topic "$1"
-    cat "$NAV_DIR/topics/$1.md"
-    printf '\nOpen threads of %s:\n' "$1"
-    grep "^- \[ \] T[0-9]* [0-9-]* $1: " "$NAV_DIR/open.md" 2>/dev/null || printf '%s\n' '- none'
+    nav_parse_topic show "$1"
+    ch_dir=$(nav_chapter_dir "$NAV_CH")
+    nav_check_chapter "$ch_dir" "$NAV_CH"
+    nav_need_topic "$ch_dir" "$NAV_CH" "$NAV_TOPIC"
+    label=$NAV_TOPIC
+    if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+        label="$NAV_CH.$NAV_TOPIC"
+        printf 'Chapter: %s\n\n' "$NAV_CH"
+    fi
+    cat "$ch_dir/topics/$NAV_TOPIC.md" || exit 2
+    printf '\nOpen threads of %s:\n' "$label"
+    nav_print_open_threads "$ch_dir" "$NAV_CH" "$NAV_TOPIC"
+}
+
+nav_move() {
+    nav_need_dir
+    nav_text "$1" NAME
+    case $1 in
+        *.*) ;;
+        *)
+            refuse "name the source chapter and topic as FROM.TOPIC." \
+                "Next: $LOOP navigator move FROM.TOPIC TO"
+            ;;
+    esac
+    from_ch=${1%%.*}
+    topic=${1#*.}
+    printf '%s' "$from_ch" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+        refuse "\"$from_ch\" is not a chapter name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+    printf '%s' "$topic" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' ||
+        refuse "\"$topic\" is not a topic name: use lowercase letters, digits and -, at most 40." "$NAV_USAGE"
+    nav_chapter_name "$2"
+    to_ch=$2
+    nav_need_chapter "$from_ch"
+    nav_need_chapter "$to_ch"
+    [ "$from_ch" != "$to_ch" ] || refuse "topic $topic is already in chapter $from_ch."
+    from_dir=$(nav_chapter_dir "$from_ch")
+    to_dir=$(nav_chapter_dir "$to_ch")
+    nav_check_chapter "$from_dir" "$from_ch"
+    nav_check_chapter "$to_dir" "$to_ch"
+    nav_need_topic "$from_dir" "$from_ch" "$topic" yes
+    ! nav_exists "$to_dir/topics/$topic.md" || refuse "topic $topic already exists in chapter $to_ch."
+    nav_index_check "$from_dir"
+    nav_index_check "$to_dir"
+
+    nav_next_thread "$to_dir/open.md"
+    next_num=$NAV_THREAD_NEXT
+    mv_from_open= mv_to_open= mv_from_index= mv_to_index= mv_append= mv_log=
+    bk_from_open= bk_to_open= bk_from_index=
+    mv_done_to_open=no mv_done_topic=no mv_done_from_open=no mv_done_from_index=no
+    mv_from_open=$(mktemp "$from_dir/open.md.tmp.XXXXXX") || nav_move_undo
+    mv_append=$(mktemp "$to_dir/open.md.append.XXXXXX") || nav_move_undo
+    mv_log=$(mktemp "$from_dir/move.log.XXXXXX") || nav_move_undo
+    NAV_TOPIC=$topic NAV_FROM=$from_ch NAV_TO=$to_ch NAV_DAY=$(nav_today) NAV_NEXT=$next_num \
+        NAV_APPEND=$mv_append NAV_LOG=$mv_log awk '
+        BEGIN {
+            next_num = ENVIRON["NAV_NEXT"] + 0
+            topic_prefix = ENVIRON["NAV_TOPIC"] ": "
+        }
+        /^- \[ \] T[0-9]+ [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] / {
+            rest = substr($0, 7)
+            s1 = index(rest, " ")
+            old_tid = substr(rest, 1, s1 - 1)
+            r1 = substr(rest, s1 + 1)
+            s2 = index(r1, " ")
+            orig_date = substr(r1, 1, s2 - 1)
+            after_date = substr(r1, s2 + 1)
+            if (index(after_date, topic_prefix) == 1) {
+                new_tid = "T" next_num
+                next_num++
+                print "- [x] " rest " (moved to " ENVIRON["NAV_TO"] "." new_tid " " ENVIRON["NAV_DAY"] ")"
+                print "- [ ] " new_tid " " orig_date " " after_date >> ENVIRON["NAV_APPEND"]
+                print "Moved thread " ENVIRON["NAV_FROM"] "." old_tid " to " ENVIRON["NAV_TO"] "." new_tid >> ENVIRON["NAV_LOG"]
+                next
+            }
+        }
+        { print }
+    ' "$from_dir/open.md" >"$mv_from_open" || nav_move_undo
+    bk_from_open=$(mktemp "$from_dir/open.md.bak.XXXXXX") && cp "$from_dir/open.md" "$bk_from_open" ||
+        nav_move_undo
+    bk_from_index=$(mktemp "$from_dir/index.md.bak.XXXXXX") && cp "$from_dir/index.md" "$bk_from_index" ||
+        nav_move_undo
+    if [ -s "$mv_append" ]; then
+        mv_to_open=$(mktemp "$to_dir/open.md.tmp.XXXXXX") &&
+            { awk '{ print }' "$to_dir/open.md" && cat "$mv_append"; } >"$mv_to_open" || nav_move_undo
+        bk_to_open=$(mktemp "$to_dir/open.md.bak.XXXXXX") && cp "$to_dir/open.md" "$bk_to_open" ||
+            nav_move_undo
+        mv "$mv_to_open" "$to_dir/open.md" || nav_move_undo
+        mv_done_to_open=yes
+    fi
+    mv "$from_dir/topics/$topic.md" "$to_dir/topics/$topic.md" || nav_move_undo
+    mv_done_topic=yes
+    mv "$mv_from_open" "$from_dir/open.md" || nav_move_undo
+    mv_done_from_open=yes
+    mv_from_index=$(mktemp "$from_dir/index.md.tmp.XXXXXX") && nav_index_make "$from_dir" &&
+        printf '%s' "$NAV_INDEX" >"$mv_from_index" || nav_move_undo
+    mv_to_index=$(mktemp "$to_dir/index.md.tmp.XXXXXX") && nav_index_make "$to_dir" &&
+        printf '%s' "$NAV_INDEX" >"$mv_to_index" || nav_move_undo
+    mv "$mv_from_index" "$from_dir/index.md" || nav_move_undo
+    mv_done_from_index=yes
+    mv "$mv_to_index" "$to_dir/index.md" || nav_move_undo
+    printf 'Moved topic %s.%s to %s.%s\n' "$from_ch" "$topic" "$to_ch" "$topic"
+    cat "$mv_log"
+    nav_move_clean
+    nav_git
+}
+
+nav_move_clean() {
+    for nav_item in "$mv_from_open" "$mv_to_open" "$mv_from_index" "$mv_to_index" "$mv_append" \
+        "$mv_log" "$bk_from_open" "$bk_to_open" "$bk_from_index"; do
+        [ -z "$nav_item" ] || rm -f "$nav_item"
+    done
+}
+
+nav_move_undo() {
+    nav_undo=ok
+    nav_kept=
+    if [ "$mv_done_from_index" = yes ]; then
+        mv "$bk_from_index" "$from_dir/index.md" || nav_move_keep "$bk_from_index"
+        bk_from_index=
+    fi
+    if [ "$mv_done_from_open" = yes ]; then
+        mv "$bk_from_open" "$from_dir/open.md" || nav_move_keep "$bk_from_open"
+        bk_from_open=
+    fi
+    if [ "$mv_done_topic" = yes ]; then
+        mv "$to_dir/topics/$topic.md" "$from_dir/topics/$topic.md" || nav_undo=bad
+    fi
+    if [ "$mv_done_to_open" = yes ]; then
+        mv "$bk_to_open" "$to_dir/open.md" || nav_move_keep "$bk_to_open"
+        bk_to_open=
+    fi
+    nav_move_clean
+    [ "$nav_undo" = ok ] || [ -z "$nav_kept" ] ||
+        refuse "cannot move topic $from_ch.$topic, and cannot undo the change in $(nav_shown "$from_dir") and $(nav_shown "$to_dir")." \
+            "Kept backups: $nav_kept"
+    [ "$nav_undo" = ok ] ||
+        refuse "cannot move topic $from_ch.$topic, and cannot undo the change in $(nav_shown "$from_dir") and $(nav_shown "$to_dir")."
+    refuse "cannot move topic $from_ch.$topic; the notes did not change."
+}
+
+nav_move_keep() {
+    nav_undo=bad
+    nav_kept="$nav_kept${nav_kept:+, }$(nav_shown "$1")"
 }
 
 nav_start() {
     nav_layout
+    cur=general
+    if [ "$NAV_STATE" = ready ]; then
+        if [ -f "$NAV_DIR/current.md" ]; then
+            cur=$(nav_current_name "$NAV_DIR/current.md") || nav_foreign "$NAV_DIR/current.md"
+        fi
+        printf '%s' "$cur" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' && nav_chapter_exists "$cur" ||
+            refuse "current chapter $cur does not exist in $NAV_SHOWN." "Next: $LOOP navigator use general"
+        cur_dir=$(nav_chapter_dir "$cur")
+        nav_check_chapter "$cur_dir" "$cur"
+        if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+            [ "$cur" = general ] || nav_check_chapter_summary "$NAV_DIR" general
+            while IFS= read -r nav_ch_name; do
+                [ -z "$nav_ch_name" ] || [ "$nav_ch_name" = "$cur" ] ||
+                    nav_check_chapter_summary "$NAV_DIR/chapters/$nav_ch_name" "$nav_ch_name"
+            done <<EOF
+$NAV_CHAPTERS
+EOF
+        fi
+    fi
     printf 'Role:  navigator\n'
     printf 'Root:  %s\n' "$ROOT"
     if [ "$LOOP_FILE_STATE" = present ] && [ -n "$LOOP_PROBLEMS" ]; then
@@ -9581,10 +10124,29 @@ nav_start() {
         printf 'Notes: %s (%s)\n' "$NAV_SHOWN" "$NAV_FROM"
     fi
     if [ "$NAV_STATE" = ready ]; then
-        printf '\n--- index ---\n\n'
-        cat "$NAV_DIR/index.md" || exit 2
-        printf '\n--- open threads ---\n\n'
-        grep '^- \[ \] T' "$NAV_DIR/open.md" 2>/dev/null || printf '%s\n' '- none'
+        if [ "$NAV_HAS_CHAPTERS" = yes ]; then
+            printf 'Chapter: %s (%s)\n' "$cur" "$(nav_chapter_about "$cur")"
+            printf '\n--- chapters ---\n\n'
+            for nav_ch_name in general $NAV_CHAPTERS; do
+                nav_cdir=$(nav_chapter_dir "$nav_ch_name")
+                nav_cnt=$(nav_index_open_count "$nav_cdir/index.md") || nav_foreign "$nav_cdir/index.md"
+                nav_about=$(nav_chapter_about "$nav_ch_name")
+                if [ "$nav_ch_name" = "$cur" ]; then
+                    printf -- '- %s (current): %s (open threads: %s)\n' "$nav_ch_name" "$nav_about" "$nav_cnt"
+                else
+                    printf -- '- %s: %s (open threads: %s)\n' "$nav_ch_name" "$nav_about" "$nav_cnt"
+                fi
+            done
+            printf '\n--- index (%s) ---\n\n' "$cur"
+            cat "$cur_dir/index.md" || exit 2
+            printf '\n--- open threads (%s) ---\n\n' "$cur"
+            nav_print_open_threads "$cur_dir" "$cur"
+        else
+            printf '\n--- index ---\n\n'
+            cat "$NAV_DIR/index.md" || exit 2
+            printf '\n--- open threads ---\n\n'
+            nav_print_open_threads "$NAV_DIR" general
+        fi
     fi
     instructions navigator.md
     if [ -d "$NAV_DIR" ]; then
@@ -9607,6 +10169,16 @@ role_navigator() {
             [ $# -eq 2 ] || refuse "$NAV_USAGE"
             nav_place "$2"
             ;;
+        chapter)
+            [ $# -ge 3 ] || refuse "$NAV_USAGE"
+            ch=$2
+            shift 2
+            nav_chapter "$ch" "$*"
+            ;;
+        use)
+            [ $# -eq 2 ] || refuse "$NAV_USAGE"
+            nav_use "$2"
+            ;;
         topic)
             [ $# -eq 2 ] || refuse "$NAV_USAGE"
             nav_topic "$2"
@@ -9625,6 +10197,10 @@ role_navigator() {
         show)
             [ $# -eq 2 ] || refuse "$NAV_USAGE"
             nav_show "$2"
+            ;;
+        move)
+            [ $# -eq 3 ] || refuse "$NAV_USAGE"
+            nav_move "$2" "$3"
             ;;
         *) refuse "unknown navigator command: $1" "$NAV_USAGE" ;;
     esac

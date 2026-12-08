@@ -576,24 +576,61 @@ person over the whole project. Role sessions do one piece of work each; the
 navigator keeps the direction. It keeps what was decided and why, and the
 threads to come back to, in notes. It explains the questions of loop roles
 to the person and gives the exact answer text. It does no role work unless
-the person asks.
+the person asks. If a person starts a loop role in the navigator session,
+the navigator warns first that role work fills the navigator's context,
+proposes another session, and goes on only if the person says so.
 
-The notes are plain Markdown files in one directory:
+The notes are plain Markdown files in one directory. Notes can stay in one
+set (`general` in the root directory) or split into chapters under
+`chapters/NAME/`. Each chapter has the same files:
 
+- `about.md`: one line about the chapter (`general` uses `project-wide
+  notes` when its `about.md` is not there).
 - `index.md`: the topics, with the number of decisions and open threads of
   each. blt-loop makes it again after each change; do not edit it.
 - `open.md`: the threads, `- [ ] T3 2026-12-06 TOPIC: TEXT`. A done thread
-  stays, marked `- [x] … (done DATE)`.
+  stays, marked `- [x] … (done DATE)`, or `- [x] … (moved to CHAPTER.TN
+  DATE)` when moved.
 - `topics/NAME.md`: one file for each topic. Its decisions are lines
   `- DATE: TEXT` under `## Decisions`.
 
-At its start the navigator reads only the index and the open threads, and
-reads a topic when the talk comes to it. The navigator makes a topic when
-none fits. The person can ask for any topic. It records results without
-being asked, with tool commands that ask nothing (`blt-loop navigator`
-prints them in its rules: `make`, `place DIR`, `topic
-NAME`, `decide TOPIC TEXT`, `open TOPIC TEXT`, `done THREAD`, `show
-TOPIC`).
+When chapters exist, `current.md` in the notes root keeps the current
+chapter. Only the start reads `current.md` (it uses `general` when the
+file is not there). Only `use CHAPTER` writes it: `use` puts in the new
+name without reading the old one, so `use general` also fixes a bad
+`current.md`. At start, the navigator reads the chapter list (`general`
+first, then chapters sorted in C locale order, with descriptions and open
+thread counts from each `index.md`) and only the index and open threads of
+the current chapter; it does not read topics or threads of other chapters.
+No other command reads `current.md`. Once chapters exist, `topic`,
+`decide`, `open`, `done` and `show` need the chapter prefix
+(`CHAPTER.TOPIC` or `CHAPTER.T3`, even for `general`), and `move` takes
+`FROM.TOPIC` and a chapter name `TO`. The start, `use`, `chapter`, `make`
+and `place` take no prefix. Every output line names the chapter, and every
+printed thread ID uses `CHAPTER.TN`.
+
+The navigator makes a topic when none fits. The person can ask for any
+topic. It records results without being asked, with tool commands that ask
+nothing (`blt-loop navigator` prints them in its rules: `make`, `place
+DIR`, `chapter NAME TEXT`, `use CHAPTER`, `topic [CHAPTER.]NAME`, `decide
+[CHAPTER.]TOPIC TEXT`, `open [CHAPTER.]TOPIC TEXT`, `done
+[CHAPTER.]THREAD`, `show [CHAPTER.]TOPIC`, `move FROM.TOPIC TO`).
+
+`move FROM.TOPIC TO` moves `topics/TOPIC.md` whole between any two
+chapters (`general` included), marks each open thread of `TOPIC` in `FROM`
+as `(moved to CHAPTER.TN DATE)` (keeping already-done threads unchanged),
+opens those threads in `TO` with their original open dates and the next
+free numbers, and makes both `index.md` files again. If a write fails, or
+an index cannot be made, `move` puts the notes back as they were and
+refuses. If it cannot put a file back, it keeps the backup of that file
+and names it.
+
+A command that makes `index.md` again (`topic`, `decide`, `open`, `done`,
+`move`) first reads every topic file and `open.md` of the chapter. If it
+cannot read one, it refuses and changes nothing. If a read fails only after
+its write, it refuses and keeps the old `index.md`: `topic` removes the new
+topic file, `move` puts the notes back, and `decide`, `open` and `done` keep
+their write. The next command that writes makes the index again.
 
 Where the notes are, in this order:
 
@@ -613,9 +650,11 @@ not take over other files. Keep the format mark at the top of each note.
 
 blt-loop does not commit the notes. When the notes directory is in Git,
 the start and each change end with a `Not committed:` line that names the
-notes files with changes; outside Git, and when Git ignores the notes, there
-is no such line. The navigator commits only when the person asks.
-The configurator keeps the `navigator` keys as they are.
+notes files with changes (covering root `about.md`, `current.md`,
+`index.md`, `open.md`, `topics/*.md`, and chapter files under
+`chapters/*/`); outside Git, and when Git ignores the notes, there is no
+such line. The navigator commits only when the person asks. The
+configurator keeps the `navigator` keys as they are.
 
 ## Install
 

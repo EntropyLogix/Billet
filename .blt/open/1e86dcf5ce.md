@@ -4,11 +4,11 @@ number: 139
 title: "Check local issue numbers before receive"
 status: proposed
 priority: 2
-depends_on: []
+depends_on: ["50887669ec"]
 assignee: null
 defer_until: null
 created_at: "2026-12-08T17:07:41Z"
-updated_at: "2026-12-08T17:07:41Z"
+updated_at: "2026-12-08T20:01:03Z"
 closed_at: null
 release: null
 claim_id: null

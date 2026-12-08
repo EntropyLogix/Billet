@@ -7159,6 +7159,72 @@ print_roles() {
     role_rows <"$ROLES_FILE"
 }
 
+contract_audit_is_next() {
+    [ "$ROUNDS" -eq 0 ] || return 1
+    case $STATUS in
+        open | claimed) ;;
+        *) return 1 ;;
+    esac
+    holder=$(contract_holder)
+    [ -n "$DEFERRED" ] && { [ "$STATUS" = open ] || [ -n "$holder" ]; } && return 1
+    [ -n "$(pending_first)" ] && return 1
+    [ "$(contract_audit_decision)" = 'go to dev' ] && return 1
+    if [ "$holder" = contract-auditor ]; then
+        [ "$(contract_verdict)" != 'changes needed' ]
+        return
+    fi
+    [ -z "$holder" ] && [ "$STATUS" = open ] || return 1
+    prep=$(preparation_note)
+    prep_audit=
+    if [ -n "$prep" ]; then
+        prep_audit=$(prepared_audit "$prep")
+        [ "$(prepared_for designer "$prep")" = 'needed, not reviewed' ] && [ -z "$(role_note designer "$NOTES")" ] && return 1
+        [ "$(prepared_for architect "$prep")" = 'needed, not reviewed' ] && [ -z "$(role_note architect "$NOTES")" ] && return 1
+    fi
+    [ "$prep_audit" = 'not needed' ] && return 1
+    v=$(contract_verdict)
+    case $v in
+        'changes needed')
+            if [ "$(contract_authors)" = 'designer architect' ] && [ "$(finding_owners)" != designer ]; then
+                case $(contract_audit_state) in
+                    *'later note: designer') return 1 ;;
+                esac
+            fi
+            return 0
+            ;;
+        'no findings' | 'accepted with notes')
+            [ "$prep_audit" = needed ] || return 1
+            case $(contract_audit_state) in
+                *'later note'*) return 0 ;;
+                *) return 1 ;;
+            esac
+            ;;
+        *)
+            [ "$prep_audit" = needed ]
+            ;;
+    esac
+}
+
+work_limit_stop() {
+    run_lim=$(value "$RUN_FILE" limit)
+    if [ -n "$run_lim" ] && [ "$(run_rounds)" -ge "$run_lim" ]; then
+        case $(next_step) in
+            "$LOOP dev $ID" | "$LOOP dev $ID "* | "$LOOP dev $ID",*)
+                if ! contract_audit_is_next; then
+                    stopped_reason="limit of $run_lim review rounds"
+                    return 0
+                fi
+                ;;
+        esac
+    fi
+    ca_lim=$(contract_audit_limit)
+    if [ "$(contract_audit_count)" -ge "$ca_lim" ] && contract_audit_is_next; then
+        stopped_reason="limit of $ca_lim contract audits"
+        return 0
+    fi
+    return 1
+}
+
 role_work() {
     usage="usage: blt-loop work ID [--profile NAME] [--rounds N]"
     [ $# -ge 1 ] || refuse "$usage"
@@ -7190,15 +7256,29 @@ role_work() {
     valid_mode
     state_dir
     attached=no
+    stopped_run=
+    stopped_reason=
     if [ "$(run_state)" = running ] && [ "$(run_kind)" = one ]; then
         refuse "$ID has a running run of one role; work does not take it over." "$(wait_or_stop)"
     fi
     if [ "$(run_state)" = running ] && [ -f "$ROLES_FILE" ]; then
-        attached=yes
-    else
+        active=
+        for dir in $(session_dirs); do
+            if session_running "$dir" || question_pending "$dir"; then
+                active="$active $(session_name "$dir")"
+            fi
+        done
+        if [ -z "$active" ] && work_limit_stop; then
+            stopped_run=$(value "$RUN_FILE" started)
+        else
+            attached=yes
+        fi
+    fi
+    if [ "$attached" = no ]; then
         read_loop_file "$profile"
         choose_roles "$profile" "Next: install what is missing, then run $LOOP work $ID again"
         [ -n "$limit" ] || limit=${PROFILE_ROUNDS:-3}
+        [ -n "$stopped_run" ] && set_value "$RUN_FILE" state stopped
         new_run work "$limit"
     fi
     record_supervisor
@@ -7212,6 +7292,8 @@ role_work() {
             printf '       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n'
     else
         printf 'Run:   new; %s\n' "$counts"
+        [ -n "$stopped_run" ] &&
+            printf '       run started %s stopped at its %s\n' "$stopped_run" "$stopped_reason"
     fi
     chosen=$(value "$RUN_FILE" profile)
     if [ -n "$chosen" ]; then

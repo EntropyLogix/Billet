@@ -12718,15 +12718,15 @@ fn loop_work_keeps_its_run_and_round_limit() {
     s.ok(&["session", "start", &id, "dev"], &[]);
     s.wait_for(&id, &[]);
     into_review(&s.main, &id);
-    s.ok(&["session", "start", &id, "audit"], &[]);
-    s.wait_for(&id, &[]);
-    ok(&s.main, &["rework", &id, "--reason", "again"]);
     let out = s.ok(&["work", &id, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 0 of 1, review rounds: 1 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
         "after a supervisor crash, work attaches to the same run and its counter: {out}"
     );
+    s.ok(&["session", "start", &id, "audit"], &[]);
+    s.wait_for(&id, &[]);
+    ok(&s.main, &["rework", &id, "--reason", "again"]);
     s.refused(
         &["session", "start", &id, "dev"],
         &[],
@@ -12734,7 +12734,8 @@ fn loop_work_keeps_its_run_and_round_limit() {
     );
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
-        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\n"),
+        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\n")
+            && !out.contains("stopped at its"),
         "{out}"
     );
     s.ok(&["session", "start", &id, "dev"], &[]);
@@ -12752,6 +12753,463 @@ fn loop_work_keeps_its_run_and_round_limit() {
             "usage: blt-loop work ID [--profile NAME] [--rounds N]",
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_starts_a_new_run_at_its_limit() {
+    let s = Supervised::new("swlimit", &["claude", "codex"]);
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let write_decision = |main: &Path, issue: &str, key: &str, round: u32, verdict: &str| {
+        let path = main.join(format!(
+            ".blt/docs/{key}/review/round-{round:02}/decision.md"
+        ));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!("# Decision: {issue}, round {round:02}\n\n## Verdict\n\n{verdict}\n"),
+        )
+        .unwrap();
+    };
+    let write_ca = |main: &Path, issue: &str, key: &str, verdict: &str, findings: &str| {
+        let path = main.join(format!(".blt/docs/{key}/contract-audit.md"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!(
+                "# Contract audit: {issue}\n\n## Verdict\n\n{verdict}\n\n## Findings\n\n{findings}"
+            ),
+        )
+        .unwrap();
+    };
+
+    let still = add(&s.main, "Still has rounds");
+    let still_key = key_of(&s.main, &still);
+    s.ok(&["work", &still, "--rounds", "2"], &CLAUDE_SESSION);
+    s.ok(&["session", "start", &still, "dev"], &[]);
+    s.wait_for(&still, &[]);
+    into_review(&s.main, &still);
+    write_decision(&s.main, &still, &still_key, 1, "changes needed");
+    s.ok(&["session", "start", &still, "audit"], &[]);
+    s.wait_for(&still, &[]);
+    ok(&s.main, &["rework", &still, "--reason", "again"]);
+    let out = s.ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 0 of 2, review rounds: 1 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+
+    s.ok(&["session", "start", &still, "dev"], &[]);
+    s.wait_for(&still, &[]);
+    into_review(&s.main, &still);
+    let out = s.ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 0 of 2, review rounds: 2 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+    write_decision(&s.main, &still, &still_key, 2, "changes needed");
+    s.ok(&["session", "start", &still, "audit"], &[]);
+    s.wait_for(&still, &[]);
+    ok(&s.main, &["rework", &still, "--reason", "again"]);
+    ok(
+        &s.main,
+        &["note", &still, "--by", "lead", "designer first: fix text"],
+    );
+    let out = s.ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 0 of 2, review rounds: 2 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+
+    let id = add(&s.main, "At review limit");
+    let key = key_of(&s.main, &id);
+    s.ok(&["work", &id, "--rounds", "1"], &CLAUDE_SESSION);
+    let old_started = run_value(&s, &key, "started");
+    s.ok(&["session", "start", &id, "dev"], &[]);
+    s.wait_for(&id, &[]);
+    into_review(&s.main, &id);
+    write_decision(&s.main, &id, &key, 1, "changes needed");
+    s.ok(&["session", "start", &id, "audit"], &[]);
+    s.wait_for(&id, &[]);
+    ok(&s.main, &["rework", &id, "--reason", "again"]);
+    s.refused(
+        &["work", &id, "--profile", "bogus"],
+        &CLAUDE_SESSION,
+        "no profile named \"bogus\"",
+    );
+    assert_eq!(run_value(&s, &key, "state"), "running");
+    let out = s.ok(
+        &["work", &id, "--profile", "other", "--rounds", "4"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.contains("\nRun:   new; contract audits: 0 of 4, review rounds: 0 of 4\n")
+            && out.contains(&format!(
+                "\n       run started {old_started} stopped at its limit of 1 review rounds\n"
+            ))
+            && out.contains("\nProfile: other ("),
+        "{out}"
+    );
+    let dev = s.ok(&["session", "start", &id, "dev"], &[]);
+    assert!(dev.starts_with("Started: 02-dev "), "{dev}");
+    s.wait_for(&id, &[]);
+
+    let ca = add(&s.main, "Contract audit limit");
+    let ca_key = key_of(&s.main, &ca);
+    s.ok(&["work", &ca, "--rounds", "2"], &CLAUDE_SESSION);
+    s.ok(&["session", "start", &ca, "audit"], &[]);
+    s.wait_for(&ca, &[]);
+    write_ca(
+        &s.main,
+        &ca,
+        &ca_key,
+        "changes needed",
+        "### CA1 (P2) Gap 1\n",
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &ca,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    s.ok(&["session", "start", &ca, "architect"], &[]);
+    s.wait_for(&ca, &[]);
+    ok(
+        &s.main,
+        &["note", &ca, "--by", "architect", "contract ready: fixed 1"],
+    );
+    let out = s.ok(&["work", &ca, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 1 of 2, review rounds: 0 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+
+    s.ok(&["session", "start", &ca, "audit"], &[]);
+    s.wait_for(&ca, &[]);
+    write_ca(
+        &s.main,
+        &ca,
+        &ca_key,
+        "changes needed",
+        "### CA2 (P2) Gap 2\n",
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &ca,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    ok(
+        &s.main,
+        &["claim", &ca, "--by", "contract-auditor", "--force"],
+    );
+    let out = s.ok(&["work", &ca, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 2 of 2, review rounds: 0 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+
+    s.ok(&["session", "start", &ca, "architect"], &[]);
+    s.wait_for(&ca, &[]);
+    ok(
+        &s.main,
+        &["note", &ca, "--by", "architect", "contract ready: fixed 2"],
+    );
+    ok(&s.main, &["unclaim", &ca]);
+    let old_ca_started = run_value(&s, &ca_key, "started");
+    let out = s.ok(
+        &["work", &ca, "--profile", "other", "--rounds", "5"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.contains("\nRun:   new; contract audits: 2 of 5, review rounds: 0 of 5\n")
+            && out.contains(&format!(
+                "\n       run started {old_ca_started} stopped at its limit of 2 contract audits\n"
+            ))
+            && out.contains("\nProfile: other ("),
+        "{out}"
+    );
+    let third = s.ok(&["session", "start", &ca, "audit"], &[]);
+    assert!(third.starts_with("Started: 00-contract-audit "), "{third}");
+    s.wait_for(&ca, &[]);
+
+    let ok_ca = add(&s.main, "No findings at limit");
+    let ok_ca_key = key_of(&s.main, &ok_ca);
+    s.ok(&["work", &ok_ca, "--rounds", "1"], &CLAUDE_SESSION);
+    s.ok(&["session", "start", &ok_ca, "audit"], &[]);
+    s.wait_for(&ok_ca, &[]);
+    write_ca(&s.main, &ok_ca, &ok_ca_key, "no findings", "");
+    ok(
+        &s.main,
+        &[
+            "note",
+            &ok_ca,
+            "--by",
+            "contract-auditor",
+            "contract audit: no findings",
+        ],
+    );
+    let out = s.ok(&["work", &ok_ca, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+
+    let to_dev = add(&s.main, "Go to dev at limit");
+    let to_dev_key = key_of(&s.main, &to_dev);
+    s.ok(&["work", &to_dev, "--rounds", "1"], &CLAUDE_SESSION);
+    s.ok(&["session", "start", &to_dev, "audit"], &[]);
+    s.wait_for(&to_dev, &[]);
+    write_ca(
+        &s.main,
+        &to_dev,
+        &to_dev_key,
+        "changes needed",
+        "### CA1 (P2) Gap\n",
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &to_dev,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &to_dev,
+            "--by",
+            "supervisor",
+            "contract audit: go to dev",
+        ],
+    );
+    let out = s.ok(&["work", &to_dev, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_starts_a_new_run_at_its_limit_guards() {
+    let s = Supervised::new("swlimitg", &["claude", "codex"]);
+    s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let write_decision = |main: &Path, issue: &str, key: &str, round: u32, verdict: &str| {
+        let path = main.join(format!(
+            ".blt/docs/{key}/review/round-{round:02}/decision.md"
+        ));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!("# Decision: {issue}, round {round:02}\n\n## Verdict\n\n{verdict}\n"),
+        )
+        .unwrap();
+    };
+    let write_ca = |main: &Path, issue: &str, key: &str, verdict: &str, findings: &str| {
+        let path = main.join(format!(".blt/docs/{key}/contract-audit.md"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!(
+                "# Contract audit: {issue}\n\n## Verdict\n\n{verdict}\n\n## Findings\n\n{findings}"
+            ),
+        )
+        .unwrap();
+    };
+
+    let q_ca = add(&s.main, "Question at contract audit limit");
+    let q_key = key_of(&s.main, &q_ca);
+    s.ok(&["work", &q_ca, "--rounds", "1"], &CLAUDE_SESSION);
+    s.ok(
+        &["session", "start", &q_ca, "audit"],
+        &[("FAKE_ACT", "question")],
+    );
+    let question = format!(".blt/docs/{q_key}/questions/01-contract-audit.md");
+    assert_eq!(
+        s.wait_for(&q_ca, &[]),
+        format!("00-contract-audit: question for the person in {question}\n")
+    );
+    s.ok(&["audit", &q_ca], &[]);
+    let out = s.ok(&["work", &q_ca, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+    let resumed = s.answer(&q_ca, &question, "Yes");
+    assert!(
+        resumed.starts_with("Resumed: 00-contract-audit "),
+        "{resumed}"
+    );
+    assert_eq!(
+        s.wait_for(&q_ca, &[]),
+        "00-contract-audit: ended, exit code 0\n"
+    );
+
+    let prep_ca = add(&s.main, "Unfinished preparation at limit");
+    let prep_key = key_of(&s.main, &prep_ca);
+    s.ok(&["work", &prep_ca, "--rounds", "1"], &CLAUDE_SESSION);
+    ok(
+        &s.main,
+        &[
+            "note",
+            &prep_ca,
+            "--by",
+            "supervisor",
+            "preparation: designer needed, architect needed, contract audit needed: big change",
+        ],
+    );
+    s.ok(&["session", "start", &prep_ca, "audit"], &[]);
+    s.wait_for(&prep_ca, &[]);
+    write_ca(&s.main, &prep_ca, &prep_key, "no findings", "");
+    ok(
+        &s.main,
+        &[
+            "note",
+            &prep_ca,
+            "--by",
+            "contract-auditor",
+            "contract audit: no findings",
+        ],
+    );
+    ok(
+        &s.main,
+        &["note", &prep_ca, "--by", "designer", "design ready: done"],
+    );
+    let out = s.ok(&["work", &prep_ca, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &prep_ca,
+            "--by",
+            "architect",
+            "contract ready: done",
+        ],
+    );
+    let old_prep_started = run_value(&s, &prep_key, "started");
+    let out = s.ok(
+        &["work", &prep_ca, "--profile", "other", "--rounds", "5"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.contains("\nRun:   new; contract audits: 1 of 5, review rounds: 0 of 5\n")
+            && out.contains(&format!(
+                "\n       run started {old_prep_started} stopped at its limit of 1 contract audits\n"
+            ))
+            && out.contains("\nProfile: other ("),
+        "{out}"
+    );
+
+    let busy = add(&s.main, "Running session at limit");
+    let busy_key = key_of(&s.main, &busy);
+    s.ok(&["work", &busy, "--rounds", "1"], &CLAUDE_SESSION);
+    s.ok(&["session", "start", &busy, "dev"], &[]);
+    s.wait_for(&busy, &[]);
+    into_review(&s.main, &busy);
+    write_decision(&s.main, &busy, &busy_key, 1, "changes needed");
+    s.ok(
+        &["session", "start", &busy, "audit"],
+        &[("FAKE_ACT", "sleep")],
+    );
+    ok(&s.main, &["rework", &busy, "--reason", "again"]);
+    let out = s.ok(&["work", &busy, "--rounds", "5"], &CLAUDE_SESSION);
+    s.ok(&["session", "stop", &busy], &[]);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 0 of 1, review rounds: 1 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n")
+            && out.contains("\nRunning sessions: 01-lead (attached: wait for them, do not start them again)\n"),
+        "{out}"
+    );
+
+    let pf = add(&s.main, "Partial fix at limit");
+    let pf_key = key_of(&s.main, &pf);
+    s.ok(&["work", &pf, "--rounds", "1"], &CLAUDE_SESSION);
+    ok(
+        &s.main,
+        &["note", &pf, "--by", "designer", "design ready: initial"],
+    );
+    ok(
+        &s.main,
+        &["note", &pf, "--by", "architect", "contract ready: initial"],
+    );
+    s.ok(&["session", "start", &pf, "audit"], &[]);
+    s.wait_for(&pf, &[]);
+    write_ca(
+        &s.main,
+        &pf,
+        &pf_key,
+        "changes needed",
+        "### CA1 (P2) Design gap\n\n- Owner: designer\n\n### CA2 (P2) Arch gap\n\n- Owner: architect\n",
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &pf,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    ok(
+        &s.main,
+        &["note", &pf, "--by", "designer", "design ready: fixed CA1"],
+    );
+    let out = s.ok(&["work", &pf, "--rounds", "5"], &CLAUDE_SESSION);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+        "{out}"
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &pf,
+            "--by",
+            "architect",
+            "contract ready: fixed CA2",
+        ],
+    );
+    let old_pf_started = run_value(&s, &pf_key, "started");
+    let out = s.ok(
+        &["work", &pf, "--profile", "other", "--rounds", "5"],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.contains("\nRun:   new; contract audits: 1 of 5, review rounds: 0 of 5\n")
+            && out.contains(&format!(
+                "\n       run started {old_pf_started} stopped at its limit of 1 contract audits\n"
+            ))
+            && out.contains("\nProfile: other ("),
+        "{out}"
+    );
 }
 
 #[cfg(unix)]

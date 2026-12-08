@@ -362,6 +362,8 @@ next_step() {
             reports=$(extra_reports "$round_dir")
             if [ -n "$reports" ]; then
                 printf '%s audit %s (the lead; reports: %s)' "$LOOP" "$ID" "$reports"
+            elif active_supervisor_run && [ -f "$ROLES_FILE" ] && [ "$(grep -c '^audit-' "$ROLES_FILE" || true)" -eq 0 ]; then
+                printf '%s audit %s (the lead)' "$LOOP" "$ID"
             else
                 printf '%s audit %s (the lead; extra auditors in parallel: %s audit %s --extra)' \
                     "$LOOP" "$ID" "$LOOP" "$ID"
@@ -407,9 +409,8 @@ open_next() {
         printf '%s dev %s' "$LOOP" "$ID"
     else
         case $(last_step) in
-            designer) printf '%s dev %s, optionally after %s architect %s and %s audit %s' \
-                "$LOOP" "$ID" "$LOOP" "$ID" "$LOOP" "$ID" ;;
-            architect) printf '%s dev %s, optionally after %s audit %s' "$LOOP" "$ID" "$LOOP" "$ID" ;;
+            designer) open_optional_next architect audit ;;
+            architect) open_optional_next audit ;;
             contract-auditor)
                 case $(contract_verdict) in
                     'no findings') printf '%s dev %s' "$LOOP" "$ID" ;;
@@ -418,16 +419,74 @@ open_next() {
                         if [ "$(contract_audit_decision)" = 'go to dev' ]; then
                             printf '%s dev %s (open contract findings as notes)' "$LOOP" "$ID"
                         else
-                            printf '%s dev %s, optionally after %s audit %s' "$LOOP" "$ID" "$LOOP" "$ID"
+                            open_optional_next audit
                         fi
                         ;;
-                    *) printf '%s dev %s, optionally after %s audit %s' "$LOOP" "$ID" "$LOOP" "$ID" ;;
+                    *) open_optional_next audit ;;
                 esac
                 ;;
-            *) printf '%s dev %s, optionally after %s designer %s, %s architect %s and %s audit %s' \
-                "$LOOP" "$ID" "$LOOP" "$ID" "$LOOP" "$ID" "$LOOP" "$ID" ;;
+            *) open_optional_next designer architect audit ;;
         esac
     fi
+}
+
+active_supervisor_run() {
+    state_dir
+    [ "$(run_state)" = running ] && [ "$(run_kind)" != one ]
+}
+
+session_open_role_allowed() {
+    open_round=$(printf '%02d' "$ROUNDS")
+    open_key=$1
+    [ "$open_key" = audit ] && open_key=contract-audit
+    for open_dir in $(session_dirs); do
+        if [ "$(session_name "$open_dir")" = "$open_round-$open_key" ] && session_running "$open_dir"; then
+            return 1
+        fi
+    done
+    open_last=$(last_session "$open_round-$open_key")
+    if [ -n "$open_last" ] && ! session_failed "$open_last" && ! repeat_allowed "$open_round" "$open_key"; then
+        return 1
+    fi
+    if [ "$open_key" = contract-audit ]; then
+        open_ca_count=$(contract_audit_count)
+        open_ca_limit=$(contract_audit_limit)
+        if [ "$open_ca_count" -ge "$open_ca_limit" ] || { [ "$open_ca_count" -ge "$(run_limit)" ] && [ "$(contract_audit_decision)" = 'go to dev' ]; }; then
+            return 1
+        fi
+    fi
+    return 0
+}
+
+open_optional_next() {
+    open_kept=
+    open_count=0
+    open_sup=no
+    active_supervisor_run && open_sup=yes
+    for open_role in "$@"; do
+        if [ "$open_sup" = yes ] && ! session_open_role_allowed "$open_role"; then
+            continue
+        fi
+        open_kept="${open_kept:+$open_kept }$open_role"
+        open_count=$((open_count + 1))
+    done
+    if [ "$open_count" -eq 0 ]; then
+        printf '%s dev %s' "$LOOP" "$ID"
+        return
+    fi
+    printf '%s dev %s, optionally after ' "$LOOP" "$ID"
+    open_i=0
+    for open_role in $open_kept; do
+        open_i=$((open_i + 1))
+        if [ "$open_i" -eq 1 ]; then
+            :
+        elif [ "$open_i" -eq "$open_count" ]; then
+            printf ' and '
+        else
+            printf ', '
+        fi
+        printf '%s %s %s' "$LOOP" "$open_role" "$ID"
+    done
 }
 
 contract_changes_next() {

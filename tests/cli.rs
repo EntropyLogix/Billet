@@ -13366,9 +13366,14 @@ fn loop_session_starts_the_contract_auditor() {
         calls.last().unwrap().1.last().unwrap(),
         &format!("/blt-loop audit {id}")
     );
-    exists(
-        "audit",
-        "contract audit again on an open issue with no verdict",
+    assert_eq!(
+        exists(
+            "audit",
+            "contract audit again on an open issue with no verdict",
+        ),
+        format!(
+            "Next: blt-loop dev {id}, optionally after blt-loop designer {id} and blt-loop architect {id}"
+        )
     );
     s.ok(&["audit", &id], &[]);
     assert_eq!(show_value(&s.main, &id)["assignee"], "contract-auditor");
@@ -13450,9 +13455,7 @@ fn loop_session_starts_the_contract_auditor() {
             "designer",
             "designer after a contract audit with no findings, not claimed",
         ),
-        format!(
-            "Next: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}"
-        )
+        format!("Next: blt-loop dev {id}")
     );
     claim_by("contract-auditor");
     assert_eq!(
@@ -13462,13 +13465,26 @@ fn loop_session_starts_the_contract_auditor() {
         ),
         format!("Next: blt-loop audit {id} (the contract auditor continues)")
     );
-    exists(
-        "architect",
-        "architect after a contract audit with no findings",
+    claim_by("architect");
+    assert_eq!(
+        exists(
+            "architect",
+            "architect after a contract audit with no findings",
+        ),
+        format!("Next: blt-loop architect {id} (the architect continues)")
     );
     ok(&s.main, &["unclaim", &id]);
-    exists("audit", "contract audit after no findings on an open issue");
+    assert_eq!(
+        exists("audit", "contract audit after no findings on an open issue"),
+        format!("Next: blt-loop dev {id}")
+    );
     set_verdict("changes needed");
+    assert_eq!(
+        s.status_next(&id),
+        format!(
+            "Next: blt-loop dev {id}, optionally after blt-loop designer {id} and blt-loop architect {id}"
+        )
+    );
     s.refused(
         &["session", "start", &id, "audit"],
         &[],
@@ -13485,6 +13501,12 @@ fn loop_session_starts_the_contract_auditor() {
             "supervisor",
             "contract audit: one more audit",
         ],
+    );
+    assert_eq!(
+        s.status_next(&id),
+        format!(
+            "Next: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}"
+        )
     );
     starts(
         "audit",
@@ -13525,6 +13547,14 @@ fn loop_session_starts_the_contract_auditor() {
         &format!("{id} is claimed: complete the developer handoff before audit.\n"),
     );
     into_review(&s.main, &id);
+    assert_eq!(
+        s.refused_next(
+            &["session", "start", &id, "audit", "--extra", "2"],
+            &id,
+            &format!("the run of {id} has no extra auditor 2: it has 0, numbered from 2."),
+        ),
+        format!("Next: blt-loop audit {id} (the lead)")
+    );
     let out = s.ok(&["session", "start", &id, "audit"], &[]);
     assert!(
         out.starts_with("Started: 01-lead (claude, fable, xhigh)"),
@@ -13540,6 +13570,175 @@ fn loop_session_starts_the_contract_auditor() {
         &["session", "start", &proposal, "audit"],
         &[],
         &format!("{proposal} is proposed: the contract auditor works on open issues.\n"),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_next_step_omits_refused_optional_roles() {
+    let s = Supervised::new("snextopt", &["claude"]);
+    let lone = profile_json("", "claude");
+    s.write_loop_file(&mixed_loop_file(&lone));
+
+    let id = add(&s.main, "Optional next");
+    let key = key_of(&s.main, &id);
+    let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
+    s.ok(&["work", &id, "--profile", "lone", "--rounds", "1"], &[]);
+
+    s.ok(
+        &["session", "start", &id, "architect"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert!(
+        s.wait_for(&id, &[])
+            .starts_with("00-architect: ended, exit code 1\n")
+    );
+    assert_eq!(
+        s.status_next(&id),
+        format!(
+            "Next: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}"
+        )
+    );
+
+    s.ok(&["session", "start", &id, "architect"], &[]);
+    assert_eq!(s.wait_for(&id, &[]), "00-architect: ended, exit code 0\n");
+    ok(
+        &s.main,
+        &["note", &id, "--by", "designer", "design ready: done"],
+    );
+    assert_eq!(
+        s.status_next(&id),
+        format!("Next: blt-loop dev {id}, optionally after blt-loop audit {id}")
+    );
+
+    s.ok(&["session", "start", &id, "audit"], &[]);
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        "00-contract-audit: ended, exit code 0\n"
+    );
+    ok(
+        &s.main,
+        &["note", &id, "--by", "architect", "contract ready: done"],
+    );
+    assert_eq!(s.status_next(&id), format!("Next: blt-loop dev {id}"));
+
+    fs::create_dir_all(report.parent().unwrap()).unwrap();
+    fs::write(
+        &report,
+        format!("# Contract audit: {id}\n\n## Verdict\n\nin progress\n"),
+    )
+    .unwrap();
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "supervisor",
+            "contract audit: one more audit",
+        ],
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id,
+            "--by",
+            "contract-auditor",
+            "contract audit: in progress",
+        ],
+    );
+    assert_eq!(s.status_next(&id), format!("Next: blt-loop dev {id}"));
+
+    fs::write(
+        &report,
+        format!("# Contract audit: {id}\n\n## Verdict\n\nchanges needed\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        s.status_next(&id),
+        format!("Next: blt-loop dev {id}, optionally after blt-loop audit {id}")
+    );
+    s.ok(
+        &["session", "start", &id, "audit"],
+        &[("FAKE_ACT", "sleep")],
+    );
+    assert_eq!(s.status_next(&id), format!("Next: blt-loop dev {id}"));
+    s.ok(&["session", "stop", &id], &[]);
+
+    let id2 = add(&s.main, "Audit limit and go to dev");
+    let key2 = key_of(&s.main, &id2);
+    let report2 = s.main.join(format!(".blt/docs/{key2}/contract-audit.md"));
+    s.ok(&["work", &id2, "--profile", "lone", "--rounds", "1"], &[]);
+    s.ok(&["session", "start", &id2, "audit"], &[]);
+    assert_eq!(
+        s.wait_for(&id2, &[]),
+        "00-contract-audit: ended, exit code 0\n"
+    );
+    fs::create_dir_all(report2.parent().unwrap()).unwrap();
+    fs::write(
+        &report2,
+        format!("# Contract audit: {id2}\n\n## Verdict\n\nchanges needed\n"),
+    )
+    .unwrap();
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id2,
+            "--by",
+            "contract-auditor",
+            "contract audit: changes needed",
+        ],
+    );
+    assert_eq!(s.status_next(&id2), format!("Next: blt-loop dev {id2}"));
+
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id2,
+            "--by",
+            "supervisor",
+            "contract audit: one more audit",
+        ],
+    );
+    ok(
+        &s.main,
+        &[
+            "note",
+            &id2,
+            "--by",
+            "supervisor",
+            "contract audit: go to dev",
+        ],
+    );
+    ok(
+        &s.main,
+        &["note", &id2, "--by", "architect", "contract ready: done"],
+    );
+    assert_eq!(s.status_next(&id2), format!("Next: blt-loop dev {id2}"));
+    s.refused(
+        &["session", "start", &id2, "audit"],
+        &[],
+        &format!(
+            "{id2} reached the limit of 2 contract audits; a new audit needs the person's answer.\n"
+        ),
+    );
+
+    let id3 = add(&s.main, "Stopped review run");
+    into_review(&s.main, &id3);
+    s.ok(&["work", &id3, "--profile", "lone"], &[]);
+    assert_eq!(
+        s.status_next(&id3),
+        format!("Next: blt-loop audit {id3} (the lead)")
+    );
+    s.ok(&["session", "stop", &id3], &[]);
+    assert_eq!(
+        s.status_next(&id3),
+        format!(
+            "Next: blt-loop audit {id3} (the lead; extra auditors in parallel: blt-loop audit {id3} --extra)"
+        )
     );
 }
 
@@ -24388,10 +24587,17 @@ fn loop_records_the_parts_the_run_and_the_supervisor() {
         2
     );
     assert_eq!(s.ok(&["status", &id], &[]), before);
-    s.refused_next(
-        &["session", "start", &id, "architect"],
-        &id,
-        &format!("a session of architect in round 00 of {id} already exists; blt-loop does not start it again."),
+    assert_eq!(
+        s.refused_next(
+            &["session", "start", &id, "architect"],
+            &id,
+            &format!(
+                "a session of architect in round 00 of {id} already exists; blt-loop does not start it again."
+            ),
+        ),
+        format!(
+            "Next: blt-loop dev {id}, optionally after blt-loop designer {id} and blt-loop audit {id}"
+        )
     );
 }
 

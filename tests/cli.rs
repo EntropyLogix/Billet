@@ -30032,6 +30032,86 @@ fn loop_receive_reuses_rebased_renumber_candidate() {
 }
 
 #[cfg(unix)]
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(unix)]
+fn iso_unix_seconds(text: &str) -> i64 {
+    let bytes = text.as_bytes();
+    assert!(
+        text.is_ascii()
+            && bytes.len() >= 20
+            && bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && bytes[10] == b'T'
+            && bytes[13] == b':'
+            && bytes[16] == b':',
+        "invalid ISO-8601 timestamp: {text}"
+    );
+    let digits = |slice: &str| -> i64 {
+        assert!(
+            !slice.is_empty() && slice.bytes().all(|b| b.is_ascii_digit()),
+            "invalid ISO-8601 timestamp: {text}"
+        );
+        slice
+            .parse()
+            .unwrap_or_else(|_| panic!("invalid ISO-8601 timestamp: {text}"))
+    };
+    let year = digits(&text[0..4]);
+    let month = digits(&text[5..7]);
+    let day = digits(&text[8..10]);
+    let hour = digits(&text[11..13]);
+    let minute = digits(&text[14..16]);
+    let second = digits(&text[17..19]);
+    assert!(
+        (1..=12).contains(&month)
+            && (1..=31).contains(&day)
+            && (0..24).contains(&hour)
+            && (0..60).contains(&minute)
+            && (0..60).contains(&second),
+        "invalid ISO-8601 timestamp: {text}"
+    );
+    let offset = match &text[19..] {
+        "Z" => 0,
+        tz => {
+            let tb = tz.as_bytes();
+            assert!(
+                tb.len() == 6 && (tb[0] == b'+' || tb[0] == b'-') && tb[3] == b':',
+                "invalid ISO-8601 timestamp: {text}"
+            );
+            let oh = digits(&tz[1..3]);
+            let om = digits(&tz[4..6]);
+            assert!(
+                (0..24).contains(&oh) && (0..60).contains(&om),
+                "invalid ISO-8601 timestamp: {text}"
+            );
+            let sign = if tb[0] == b'+' { 1 } else { -1 };
+            sign * (oh * 3600 + om * 60)
+        }
+    };
+    days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset
+}
+
+#[cfg(unix)]
+#[test]
+fn iso_unix_seconds_compares_utc_formats_as_times() {
+    let target = 946_684_800;
+    assert_eq!(iso_unix_seconds("2000-01-01T00:00:00Z"), target);
+    assert_eq!(iso_unix_seconds("2000-01-01T00:00:00+00:00"), target);
+    assert_eq!(iso_unix_seconds("2000-01-01T00:00:00-00:00"), target);
+    assert_eq!(iso_unix_seconds("2000-01-01T02:00:00+02:00"), target);
+    assert_eq!(iso_unix_seconds("1999-12-31T19:00:00-05:00"), target);
+    assert_ne!(iso_unix_seconds("2000-01-02T00:00:00Z"), target);
+}
+
+#[cfg(unix)]
 fn receive_reuses_accepted_renumber_candidate(rebase: bool) {
     let f = Fork::new("receive-reuse-renumber");
     f.receive_setup();
@@ -30044,6 +30124,7 @@ fn receive_reuses_accepted_renumber_candidate(rebase: bool) {
     f.write_pr(7, "work", &head, true);
     let date = f.d.join("renumber-date");
     let accepted_date = "2000-01-01T00:00:00+00:00";
+    let accepted_time = iso_unix_seconds(accepted_date);
     fs::write(&date, accepted_date).unwrap();
     let o = f.receive(&["receive", "7", "--audit-only"], Some("yes\n"));
     let out = String::from_utf8_lossy(&o.stdout);
@@ -30055,8 +30136,10 @@ fn receive_reuses_accepted_renumber_candidate(rebase: bool) {
         .find_map(|line| line.strip_prefix("Candidate: "))
         .unwrap_or_else(|| panic!("{out}"));
     assert_ne!(candidate, head);
-    let author_date = |sha: &str| fork_git(&f.owner, &["show", "-s", "--format=%aI", sha]);
-    assert_eq!(author_date(candidate).trim(), accepted_date);
+    let author_time = |sha: &str| {
+        iso_unix_seconds(fork_git(&f.owner, &["show", "-s", "--format=%aI", sha]).trim())
+    };
+    assert_eq!(author_time(candidate), accepted_time);
     assert_eq!(
         fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
         head
@@ -30081,7 +30164,7 @@ fn receive_reuses_accepted_renumber_candidate(rebase: bool) {
             .find_map(|line| line.strip_prefix("Candidate: "))
             .unwrap();
         assert_ne!(rebased, candidate);
-        assert_eq!(author_date(rebased).trim(), accepted_date);
+        assert_eq!(author_time(rebased), accepted_time);
         assert_eq!(
             fork_git(&f.owner, &["merge-base", &base, rebased]).trim(),
             base
@@ -30522,6 +30605,93 @@ fn loop_receive_no_audit_keeps_merge_gates() {
     assert!(f.agent_calls().is_empty());
     assert_eq!(
         fork_git(&f.origin, &["rev-parse", "refs/heads/bad-registry"]).trim(),
+        sha,
+        "a failed registry check never pushes"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_blt_check_prints_full_findings_under_long_temp_path() {
+    let f = Fork::new("receive-check-long-tmp");
+    f.receive_setup();
+    fs::write(
+        f.owner.join(".blt/memory.md"),
+        format!("# Project Memory\n\n## fact\n> {}\n", "x".repeat(2050)),
+    )
+    .unwrap();
+    f.commit_all(&f.owner, "Add large project memory");
+    f.owner_push();
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let deep =
+        f.d.join("a".repeat(40))
+            .join("b".repeat(40))
+            .join("c".repeat(40));
+    let long_tmp = deep.join("tmp");
+    let long_state = deep.join("state");
+    fs::create_dir_all(&long_tmp).unwrap();
+    fs::create_dir_all(&long_state).unwrap();
+    assert!(long_tmp.as_os_str().len() > 100);
+    assert!(long_state.as_os_str().len() > 100);
+    let issue = std::cell::OnceCell::new();
+    let sha = f.pr_branch("long-bad-registry", |dir| {
+        let id = add(dir, "Missing blockers");
+        let key = key_of(dir, &id);
+        let path = format!(".blt/open/{key}.md");
+        let text = fs::read_to_string(dir.join(&path)).unwrap();
+        fs::write(
+            dir.join(&path),
+            text.replace(
+                "depends_on: []",
+                "depends_on: [\"1dead0\", \"2dead0\", \"3dead0\"]",
+            ),
+        )
+        .unwrap();
+        issue.set((id, path)).unwrap();
+    });
+    f.write_pr(12, "long-bad-registry", &sha, true);
+    f.write_runs(&[f.ci_run(12, &sha, 558, "completed", json!("success"))]);
+    let mut cmd = f.receive_command(&["receive", "12", "--no-audit"]);
+    cmd.env("TMPDIR", &long_tmp)
+        .env("XDG_STATE_HOME", &long_state)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let _ = child.stdin.take().unwrap().write_all(b"yes\n");
+    let o = child.wait_with_output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(2), "{out} {err}");
+    assert!(
+        err.contains("blt check fails on the final candidate"),
+        "{err}"
+    );
+    assert!(err.contains("Verdict: not merged\n"), "{err}");
+    assert!(
+        err.contains("Next: a person reviews the pull request by hand\n"),
+        "{err}"
+    );
+    let (id, path) = issue.into_inner().unwrap();
+    for blocker in ["1dead0", "2dead0", "3dead0"] {
+        let problem = format!("  {path}: blocker {blocker}: missing issue {blocker}");
+        let hint = format!(
+            "    hint: a person restores the issue file for {blocker} or runs `blt dep rm {id} {blocker}`"
+        );
+        assert!(err.lines().any(|line| line == problem), "{err}");
+        assert!(err.lines().any(|line| line == hint), "{err}");
+    }
+    assert!(err.lines().any(|line| line
+        == "  blt: warning: memory.md is larger than 2048 bytes; keep project facts short and current"), "{err}");
+    assert!(
+        !err.lines()
+            .any(|line| line.trim_start().starts_with("Registry: ")),
+        "{err}"
+    );
+    assert!(!out.contains("Pushed:"), "{out}");
+    assert!(!f.d.join("merge-called").exists());
+    assert_eq!(
+        fork_git(&f.origin, &["rev-parse", "refs/heads/long-bad-registry"]).trim(),
         sha,
         "a failed registry check never pushes"
     );

@@ -4824,9 +4824,22 @@ receive_check_registry() {
     fi
     cr_rc=$?
     [ "$cr_rc" -eq 124 ] && receive_timed_out blt
-    cr_msg=$(receive_err)
-    [ -n "$cr_msg" ] || cr_msg=$(receive_safe_line "$(cat "$RECEIVE_TMP/bltout")")
-    receive_stop "blt check fails on the final candidate: $cr_msg" \
+    cr_output=$(jq -nr --rawfile findings "$RECEIVE_TMP/bltout" --rawfile warnings "$RECEIVE_TMP/err" '
+        def rstrip:
+            if length == 0 or .[-1] != "" then . else .[0:-1] | rstrip end;
+        def clean_lines:
+            gsub("[\u0000-\u0008\u000b-\u001f\u007f-\u009f]"; "?") | split("\n") | rstrip;
+        ($findings | clean_lines | if ((.[0] // "") | startswith("Registry: ")) then .[1:] else . end)
+        + ($warnings | clean_lines)
+        | map("  " + .)
+        | join("\n")') || exit 2
+    if [ -n "$cr_output" ]; then
+        refuse "blt check fails on the final candidate:" \
+            "$cr_output" \
+            "Verdict: not merged" \
+            "Next: a person reviews the pull request by hand"
+    fi
+    receive_stop "blt check fails on the final candidate." \
         "a person reviews the pull request by hand"
 }
 

@@ -24126,6 +24126,22 @@ fn loop_closer_names_contribute_only_with_an_upstream_remote() {
 
 #[cfg(unix)]
 const GH_SHIM: &str = r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    printf 'gh version 2.45.0\nhttps://cli.github.com/\n'
+    exit 0
+fi
+for last; do :; done
+if [ "$last" = --help ]; then
+    case " $* " in
+        " pr list "*" --json url "*) [ ! -f "$GH_DIR/gh-no-json" ] || exit 1 ;;
+    esac
+    case "$1 $2" in
+        'auth status' | 'pr list' | 'pr edit' | 'pr create')
+            printf 'USAGE\n  gh %s [flags]\n' "$1 $2" ;;
+        *) exit 1 ;;
+    esac
+    exit 0
+fi
 echo "$*" >> "$GH_DIR/gh.log"
 case "$1 $2" in
     "auth status")
@@ -25163,6 +25179,18 @@ fn loop_contribute_checks_gh_before_it_syncs() {
         "blt-loop: gh is required but not installed\nNext: install gh and run gh auth login, then run blt-loop contribute B2 again\n"
     );
     f.assert_clean_stop(&before);
+    fs::write(f.d.join("gh-no-json"), "").unwrap();
+    f.stopped(
+        &["contribute", &made.id],
+        "gh version 2.45.0 does not support the gh pr list options that contribute needs.\n",
+        "update gh, then run blt-loop contribute B2 again",
+    );
+    f.assert_clean_stop(&before);
+    assert!(
+        !f.d.join("gh.log").exists(),
+        "the feature probes are not runtime calls"
+    );
+    fs::remove_file(f.d.join("gh-no-json")).unwrap();
     fs::write(f.d.join("gh-no-auth"), "").unwrap();
     let err = f.stopped(
         &["contribute", &made.id],
@@ -26036,8 +26064,25 @@ fn loop_sync_and_contribute_do_not_remove_the_worktree_of_a_run_that_goes_on() {
 
 #[cfg(unix)]
 const RECEIVE_GH: &str = r#"#!/bin/sh
-echo "$*" >> "$GH_DIR/gh.log"
+if [ "$1" = --version ]; then
+    printf 'gh version 2.45.0\nhttps://cli.github.com/\n'
+    exit 0
+fi
 for last; do :; done
+if [ "$last" = --help ]; then
+    case " $* " in
+        " pr merge "*" --match-head-commit sha "*) [ ! -f "$GH_DIR/gh-no-match-head" ] || exit 1 ;;
+    esac
+    case "$1 $2" in
+        'auth status' | 'auth git-credential' | 'pr comment' | 'pr merge')
+            printf 'USAGE\n  gh %s [flags]\n' "$1 $2" ;;
+        'pr checkout') printf 'USAGE\n  gh pr checkout {<number> | <url> | <branch>} [flags]\n' ;;
+        "api "*) printf 'USAGE\n  gh api <endpoint> [flags]\n' ;;
+        *) exit 1 ;;
+    esac
+    exit 0
+fi
+echo "$*" >> "$GH_DIR/gh.log"
 case "$1 $2" in
     "auth status")
         [ -f "$GH_DIR/gh-no-auth" ] && exit 1
@@ -26054,13 +26099,8 @@ case "$1 $2" in
         exit 0
         ;;
     "pr checks")
-        if [ -f "$GH_DIR/shift-base-after-ci" ]; then
-            rm -f "$GH_DIR/shift-base-after-ci"
-            touch "$GH_DIR/shift-base"
-            [ -x "$GH_DIR/mutate" ] && "$GH_DIR/mutate"
-        fi
-        cat "$GH_DIR/checks.json" 2>/dev/null || printf '[]\n'
-        exit "$(cat "$GH_DIR/checks-code" 2>/dev/null || echo 0)"
+        echo 'unknown flag: --json' >&2
+        exit 1
         ;;
     "pr merge")
         touch "$GH_DIR/merge-called"
@@ -26097,6 +26137,30 @@ case "$1 $2" in
                 s=${last%/check-suites}
                 s=${s##*/}
                 cat "$GH_DIR/suites-$s.json" || exit 1
+                ;;
+            repos/*/commits/*/check-runs)
+                if [ -f "$GH_DIR/shift-base-after-ci" ]; then
+                    rm -f "$GH_DIR/shift-base-after-ci"
+                    touch "$GH_DIR/shift-base"
+                    [ -x "$GH_DIR/mutate" ] && "$GH_DIR/mutate"
+                fi
+                s=${last%/check-runs}
+                s=${s##*/}
+                if [ -f "$GH_DIR/checks.json" ]; then
+                    sed "s/TRACK/$s/g" "$GH_DIR/checks.json"
+                    case " $* " in
+                        *" --paginate "*)
+                            if [ -f "$GH_DIR/checks-page-2.json" ]; then
+                                sed "s/TRACK/$s/g" "$GH_DIR/checks-page-2.json"
+                            fi
+                            ;;
+                    esac
+                else
+                    printf '{"total_count":1,"check_runs":[{"head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$s"
+                fi
+                ;;
+            repos/*/commits/*/statuses)
+                cat "$GH_DIR/statuses.json" 2>/dev/null || printf '[]\n'
                 ;;
             repos/*/branches/*/protection | repos/*/rules/branches/*)
                 exit 1
@@ -26690,6 +26754,18 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
     let base = f.base_sha();
     f.write_pr(7, "work", &sha, true);
     f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    fs::write(
+        f.d.join("checks.json"),
+        serde_json::to_string(&json!({
+            "total_count": 2,
+            "check_runs": [
+                {"head_sha": sha, "status": "completed", "conclusion": "success"},
+                {"head_sha": sha, "status": "completed", "conclusion": "skipped"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let o = f.receive(&["receive", "7"], Some("yes\n"));
     let (out, err) = (
         String::from_utf8_lossy(&o.stdout).to_string(),
@@ -26817,6 +26893,15 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
         }
     }
     let gh_log = f.gh_log();
+    assert!(
+        gh_log.contains(&format!("commits/{sha}/check-runs")),
+        "{gh_log}"
+    );
+    assert!(
+        gh_log.contains(&format!("commits/{sha}/statuses")),
+        "{gh_log}"
+    );
+    assert!(!gh_log.contains("pr checks"), "{gh_log}");
     assert!(
         gh_log.contains(&format!(
             "pr merge 7 --repo example.test/OWNER/REPO --rebase --match-head-commit {sha}"
@@ -27378,6 +27463,10 @@ fn receive_repair(update_pr_base: bool) -> Fork {
         log.contains(&format!("-f head_sha={candidate}")),
         "the ci run query pins the pushed head: {log}"
     );
+    assert!(
+        log.contains(&format!("commits/{candidate}/check-runs")),
+        "the check runs read pins the pushed head: {log}"
+    );
     let approve_at = log.find("actions/runs/555/approve").expect(&log);
     let merge_at = log.find("pr merge 7").expect(&log);
     assert!(approve_at < merge_at, "{log}");
@@ -27571,6 +27660,26 @@ fn loop_receive_stops_for_safety() {
         "the login check comes before any pull request work: {log}"
     );
     fs::remove_file(f.d.join("gh-no-auth")).unwrap();
+    let _ = fs::remove_file(f.d.join("gh.log"));
+    fs::write(f.d.join("gh-no-match-head"), "").unwrap();
+    let (_, err) = f.receive_fail(&["receive", "7"]);
+    assert!(
+        err.contains(
+            "gh version 2.45.0 does not support the gh pr merge options that receive needs."
+        ),
+        "{err}"
+    );
+    assert!(
+        err.contains("Next: update gh, then run ")
+            && err.trim_end().ends_with("loop receive 7 again"),
+        "{err}"
+    );
+    assert!(
+        !f.d.join("gh.log").exists(),
+        "the feature probes are not runtime calls"
+    );
+    assert!(!f.d.join("merge-called").exists());
+    fs::remove_file(f.d.join("gh-no-match-head")).unwrap();
     fs::write(f.owner.join("dirty.txt"), "x\n").unwrap();
     let (_, err) = f.receive_fail(&["receive", "7"]);
     assert!(err.contains("changes that are not committed"), "{err}");
@@ -27775,10 +27884,14 @@ fn loop_receive_ci_and_merge_gates() {
         r#"{"id":42,"path":".github/workflows/ci.yml","state":"active"}"#,
     )
     .unwrap();
-    fs::write(f.d.join("checks-code"), "8").unwrap();
+    fs::write(
+        f.d.join("checks.json"),
+        r#"{"total_count":1,"check_runs":[{"head_sha":"TRACK","status":"in_progress","conclusion":null}]}"#,
+    )
+    .unwrap();
     let (_, err) = f.receive_fail(&["receive", "8"]);
     assert!(err.contains("checks that still run"), "{err}");
-    fs::remove_file(f.d.join("checks-code")).unwrap();
+    fs::remove_file(f.d.join("checks.json")).unwrap();
     fs::remove_file(f.d.join("approved-556")).unwrap();
     assert!(!f.d.join("merge-called").exists());
     let stale_base = f.base_sha();
@@ -27818,12 +27931,68 @@ fn loop_receive_ci_and_merge_gates() {
         .to_string();
     f.write_pr(8, "queued", &tip, true);
     f.write_runs(&[f.tracked_run(8, "queued", 556, "completed", json!("success"))]);
-    fs::write(f.d.join("checks.json"), r#"[{"bucket":"cancel"}]"#).unwrap();
-    let (_, err) = f.receive_fail(&["receive", "8"]);
-    assert!(err.contains("a check that is not green"), "{err}");
     fs::write(
         f.d.join("checks.json"),
-        r#"[{"bucket":"skipping"},{"bucket":"pass","state":"SUCCESS"}]"#,
+        r#"{"total_count":0,"check_runs":[]}"#,
+    )
+    .unwrap();
+    let (_, err) = f.receive_fail(&["receive", "8"]);
+    assert!(
+        err.contains("no check results for the head of pull request 8"),
+        "{err}"
+    );
+    assert!(err.contains("Next: wait for checks, then run "), "{err}");
+    assert!(!f.d.join("merge-called").exists());
+    fs::write(
+        f.d.join("checks.json"),
+        r#"{"total_count":2,"check_runs":[{"head_sha":"TRACK","status":"completed","conclusion":"success"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        f.d.join("checks-page-2.json"),
+        r#"{"total_count":2,"check_runs":[{"head_sha":"TRACK","status":"completed","conclusion":"cancelled"}]}"#,
+    )
+    .unwrap();
+    let (_, err) = f.receive_fail(&["receive", "8"]);
+    assert!(err.contains("a check that is not green"), "{err}");
+    assert!(!f.d.join("merge-called").exists());
+    fs::remove_file(f.d.join("checks-page-2.json")).unwrap();
+    let (_, err) = f.receive_fail(&["receive", "8"]);
+    assert!(err.contains("unexpected check run data"), "{err}");
+    assert!(!f.d.join("merge-called").exists());
+    fs::write(
+        f.d.join("checks.json"),
+        r#"{"total_count":2,"check_runs":[{"head_sha":"TRACK","status":"completed","conclusion":"skipped"},{"head_sha":"TRACK","status":"completed","conclusion":"success"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        f.d.join("statuses.json"),
+        r#"[{"context":"CI","state":"failure"},{"context":"ci","state":"success"}]"#,
+    )
+    .unwrap();
+    let (_, err) = f.receive_fail(&["receive", "8"]);
+    assert!(err.contains("a check that is not green"), "{err}");
+    assert!(!f.d.join("merge-called").exists());
+    fs::write(
+        f.d.join("checks.json"),
+        r#"{"total_count":0,"check_runs":[]}"#,
+    )
+    .unwrap();
+    fs::write(
+        f.d.join("statuses.json"),
+        r#"[{"context":"r\u00e9vision","state":"failure"},{"context":"R\u00c9VISION","state":"success"}]"#,
+    )
+    .unwrap();
+    let (_, err) = f.receive_fail(&["receive", "8"]);
+    assert!(err.contains("a check that is not green"), "{err}");
+    assert!(!f.d.join("merge-called").exists());
+    fs::write(
+        f.d.join("statuses.json"),
+        r#"[
+            {"context":"ci","state":"success"},{"context":"CI","state":"failure"},
+            {"context":"r\u00e9vision","state":"success"},{"context":"R\u00c9VISION","state":"failure"},
+            {"context":"review[1]","state":"success"},{"context":"REVIEW[1]","state":"failure"}
+        ]"#,
     )
     .unwrap();
     let mut run = f.tracked_run(8, "queued", 556, "completed", json!("success"));
@@ -27855,6 +28024,8 @@ fn loop_receive_ci_and_merge_gates() {
         "a run proven by the unique head record merges with a stale pull request base SHA: {out}"
     );
     fs::remove_file(f.d.join("merge-called")).unwrap();
+    fs::remove_file(f.d.join("statuses.json")).unwrap();
+    fs::remove_file(f.d.join("checks.json")).unwrap();
     fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
     let sha = f.pr_branch("amb", |dir| {
         fs::write(dir.join("a.txt"), "a\n").unwrap();

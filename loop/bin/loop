@@ -3811,20 +3811,25 @@ receive_gh_api() {
     printf '%s' "$ga_out"
 }
 
-receive_gh_api_pages() {
+receive_gh_api_paginate() {
     gap_ep=$1
     shift
-    gap_out=$(receive_timed 120 gh api --hostname "$RECEIVE_HOST" --paginate "$@" "$gap_ep" \
-        2>"$RECEIVE_TMP/err") || {
+    gap_out=$(receive_gh_api_raw "$gap_ep" --paginate "$@" 2>"$RECEIVE_TMP/err") || {
         gap_rc=$?
         [ "$gap_rc" -eq 124 ] && receive_timed_out gh
         receive_stop "the GitHub API call for $gap_ep failed: $(receive_err)" \
             "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     }
+    printf '%s' "$gap_out"
+}
+
+receive_gh_api_pages() {
+    gap_ep=$1
+    gap_out=$(receive_gh_api_paginate "$@") || exit
     gap_types=$(printf '%s' "$gap_out" | jq -c -s 'map(type)' 2>/dev/null) ||
         receive_stop "GitHub returned data that is not JSON for $gap_ep." \
             "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
-    printf '%s' "$gap_types" | jq -e 'all(. == "array")' >/dev/null ||
+    printf '%s' "$gap_types" | jq -e 'length > 0 and all(. == "array")' >/dev/null ||
         receive_stop "GitHub returned unexpected data for $gap_ep." \
             "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
     printf '%s' "$gap_out" | jq -c -s 'add // []'
@@ -3942,6 +3947,32 @@ receive_safe_ref() {
     receive_git_ok "$RECEIVE_MAIN" check-ref-format "refs/heads/$1"
 }
 
+gh_supports() (
+    gs_command=$1
+    shift
+    gs_help=$(GH_PAGER=cat GH_FORCE_TTY= NO_COLOR=1 LC_ALL=C "$@" --help </dev/null 2>&1) ||
+        return 1
+    printf '%s\n' "$gs_help" | awk -v usage="  gh $gs_command " '
+        index($0, usage) == 1 {
+            arg = substr($0, length(usage) + 1, 1)
+            if (arg == "<" || arg == "[" || arg == "{") found = 1
+        }
+        END { exit !found }'
+)
+
+gh_reported_version() {
+    gv_line=$(LC_ALL=C "$@" --version </dev/null 2>/dev/null | sed -n '1p')
+    printf '%s' "${gv_line:-gh (version not found)}"
+}
+
+receive_require_gh() {
+    rq_feature=$1
+    shift
+    gh_supports "$rq_feature" receive_gh "$@" ||
+        receive_stop "$(gh_reported_version receive_gh) does not support the gh $rq_feature options that receive needs." \
+            "update gh, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+}
+
 receive_preflight() {
     for rp_tool in git blt gh jq; do
         if command -v "$rp_tool" >/dev/null 2>&1; then
@@ -3973,6 +4004,12 @@ receive_preflight() {
     receive_parse_url "$RECEIVE_ORIGIN_URL" ||
         receive_stop "origin is not a GitHub URL that receive can use." \
             "use https://HOST/OWNER/REPO, git@HOST:OWNER/REPO or ssh://git@HOST/OWNER/REPO as the url of origin"
+    receive_require_gh 'auth status' auth status --hostname github.com
+    receive_require_gh 'auth git-credential' auth git-credential
+    receive_require_gh api api --hostname github.com --paginate --method GET -f key=value -F number=1
+    receive_require_gh 'pr checkout' pr checkout --repo owner/repo --detach
+    receive_require_gh 'pr comment' pr comment --repo owner/repo --body text
+    receive_require_gh 'pr merge' pr merge --repo owner/repo --rebase --match-head-commit sha
     if receive_gh auth status --hostname "$RECEIVE_HOST" >/dev/null 2>&1; then
         :
     else
@@ -5351,30 +5388,58 @@ receive_ci_verify() {
 }
 
 receive_pr_checks() {
-    if pk_out=$(receive_gh pr checks "$RECEIVE_NUMBER" \
-        --repo "$RECEIVE_HOST/$RECEIVE_REPO" --json bucket,state \
-        2>"$RECEIVE_TMP/err"); then
-        :
-    else
-        pk_rc=$?
-        [ "$pk_rc" -eq 124 ] && receive_timed_out gh
-        if [ "$pk_rc" -eq 8 ]; then
+    pk_commit=repos/$RECEIVE_REPO/commits/$RECEIVE_CANDIDATE
+    pk_raw=$(receive_gh_api_paginate "$pk_commit/check-runs" \
+        --method GET -f filter=latest -f per_page=100) || exit
+    pk_runs=$(printf '%s' "$pk_raw" | jq -c -s --arg sha "$RECEIVE_CANDIDATE" '
+        if length > 0 and all(type == "object" and (.check_runs | type == "array")) then
+            .[0].total_count as $count | [.[].check_runs[]] as $runs |
+            if all(.total_count == $count) and $count == ($runs | length)
+               and ($runs | all(type == "object" and .head_sha == $sha
+                   and (.status | type == "string")))
+            then $runs else error("check runs") end
+        else error("check runs") end' 2>/dev/null) ||
+        receive_stop "GitHub returned unexpected check run data." \
+            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+    pk_statuses=$(receive_gh_api_pages "$pk_commit/statuses" \
+        --method GET -f per_page=100) || exit
+    pk_result=$(printf '%s\n%s\n' "$pk_runs" "$pk_statuses" | jq -r -s '
+        def context_pattern:
+            "\\A" + gsub("(?<meta>[][\\\\.^$*+?(){}|])"; "\\" + .meta) + "\\z";
+        .[0] as $runs | .[1] as $statuses |
+        if ($statuses | all(type == "object" and (.context | type == "string" and length > 0)
+            and (.state | type == "string"))) then
+            (reduce $statuses[] as $status ([];
+                if any(.[]; .pattern as $pattern | $status.context | test($pattern; "i")) then .
+                else . + [{pattern: ($status.context | context_pattern), state: $status.state}] end)) as $latest |
+            if ($runs | length) == 0 and ($statuses | length) == 0 then
+                "no checks"
+            elif ($runs | any(.status != "completed")) or ($latest | any(.state == "pending")) then
+                "pending"
+            elif ($runs | all(.conclusion == "success" or .conclusion == "neutral" or .conclusion == "skipped"))
+                and ($latest | all(.state == "success")) then
+                "green"
+            else "not green" end
+        else "bad data" end') || exit
+    case $pk_result in
+        green) return 0 ;;
+        'no checks')
+            receive_stop "GitHub has no check results for the head of pull request $RECEIVE_NUMBER." \
+                "wait for checks, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+            ;;
+        pending)
             receive_stop "pull request $RECEIVE_NUMBER has checks that still run." \
                 "wait for them, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
-        fi
-        receive_stop "gh pr checks failed: $(receive_err)" \
-            "fix the cause, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
-    fi
-    printf '%s' "$pk_out" | jq -e . >/dev/null 2>&1 ||
-        receive_stop "gh pr checks returned data that is not JSON." \
-            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
-    printf '%s' "$pk_out" | jq -e 'type == "array"' >/dev/null ||
-        receive_stop "gh pr checks returned unexpected data." \
-            "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
-    printf '%s' "$pk_out" | jq -e 'all(type == "object"
-        and (.bucket == "pass" or .bucket == "skipping"))' >/dev/null ||
-        receive_stop "pull request $RECEIVE_NUMBER has a check that is not green." \
-            "a person looks at the checks, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+            ;;
+        'not green')
+            receive_stop "pull request $RECEIVE_NUMBER has a check that is not green." \
+                "a person looks at the checks, then run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+            ;;
+        *)
+            receive_stop "GitHub returned unexpected commit status data." \
+                "run $RECEIVE_CMD receive $RECEIVE_NUMBER again"
+            ;;
+    esac
 }
 
 receive_lease_push() {
@@ -7344,6 +7409,14 @@ fork_tmp_begin() {
     fork_clear
 }
 
+fork_require_gh() {
+    fr_feature=$1
+    shift
+    gh_supports "$fr_feature" gh "$@" ||
+        fork_stop "$(gh_reported_version gh) does not support the gh $fr_feature options that contribute needs." \
+            "update gh, then run $(fork_again) again"
+}
+
 fork_checks() {
     git -C "$MAIN" remote get-url upstream >/dev/null 2>&1 ||
         fork_stop "there is no remote upstream." "git remote add upstream URL (the repository you forked), then run $(fork_again) again"
@@ -7355,6 +7428,10 @@ fork_checks() {
             fork_stop "origin is the upstream repository, not your fork." "point origin to your fork (git remote set-url origin URL), then run $(fork_again) again"
         command -v gh >/dev/null 2>&1 ||
             fork_stop "gh is required but not installed" "install gh and run gh auth login, then run $(fork_again) again"
+        fork_require_gh 'auth status' auth status
+        fork_require_gh 'pr list' pr list --repo owner/repo --head branch --state open --json url --jq .
+        fork_require_gh 'pr edit' pr edit --title title --body-file file
+        fork_require_gh 'pr create' pr create --repo owner/repo --base main --head branch --title title --body-file file
         gh auth status >/dev/null 2>&1 ||
             fork_stop "gh is not logged in (gh auth status failed)." "gh auth login, then run $(fork_again) again"
     fi

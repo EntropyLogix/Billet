@@ -518,6 +518,10 @@ text), and audits only the diff with the owner's audit profile: the tool
 checks the request out, the audit roles read the diff and never run pull
 request code. Ordinary code outside `.blt/` does not stop the run. When
 the head is behind upstream it rebases.
+Local changes in `main` can stay if they are in the files of other issues
+and do not overlap the files to take. A loop in a linked worktree for
+another issue can keep running. Receive checks again before it updates
+local `main`.
 If the issue is new or proposed in the base, receive shows its title and
 text and waits for `yes` before the audit. Without `yes` it stops.
 A new issue keeps its number only when it already has the largest number

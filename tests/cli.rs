@@ -27589,6 +27589,10 @@ case "$1 $2" in
                 cat "$GH_DIR/suites-$s.json" || exit 1
                 ;;
             repos/*/commits/*/check-runs)
+                if [ -f "$GH_DIR/headless-operation-during-ci" ]; then
+                    rm -f "$GH_DIR/headless-operation-during-ci"
+                    sh "$GH_DIR/start-headless-operation" >"$GH_DIR/headless-operation-ci.log" 2>&1 || exit 1
+                fi
                 if [ -f "$GH_DIR/shift-base-after-ci" ]; then
                     rm -f "$GH_DIR/shift-base-after-ci"
                     touch "$GH_DIR/shift-base"
@@ -27692,8 +27696,42 @@ case "$1 $2" in
         git -C "$tmp" checkout -q main || exit 1
         git -C "$tmp" merge -q --ff-only work || exit 1
         git -C "$tmp" push -q origin main || exit 1
-        [ -f "$GH_DIR/dirty-on-merge" ] &&
-            touch "$(cat "$GH_DIR/owner-path")/dirty.txt"
+        if [ -f "$GH_DIR/dirty-on-merge" ]; then
+            dirty_path=$(cat "$GH_DIR/dirty-on-merge")
+            printf 'local edit\n' >>"$(cat "$GH_DIR/owner-path")/${dirty_path:-dirty.txt}" || exit 1
+        fi
+        if [ -f "$GH_DIR/local-operation-on-merge" ]; then
+            owner=$(cat "$GH_DIR/owner-path")
+            operation=$(sed -n '1p' "$GH_DIR/local-operation-on-merge")
+            picked_file=$(sed -n '2p' "$GH_DIR/local-operation-on-merge")
+            case $operation in
+                cherry-pick) operation_head=CHERRY_PICK_HEAD ;;
+                revert) operation_head=REVERT_HEAD ;;
+                *) exit 1 ;;
+            esac
+            if git -C "$owner" "$operation" local-work >/dev/null 2>&1; then
+                exit 1
+            fi
+            git -C "$owner" rev-parse --verify "$operation_head" >/dev/null 2>&1 || exit 1
+            git -C "$owner" checkout --theirs -- "$picked_file" >/dev/null 2>&1 || exit 1
+            git -C "$owner" add -- "$picked_file" || exit 1
+        fi
+        if [ -f "$GH_DIR/headless-operation-on-merge" ]; then
+            sh "$GH_DIR/start-headless-operation" || exit 1
+        fi
+        if [ -f "$GH_DIR/nested-checkout-on-merge" ]; then
+            sh "$GH_DIR/start-nested-checkout" "$(cat "$GH_DIR/owner-path")" || exit 1
+        fi
+        if [ -f "$GH_DIR/tracked-deletions-on-merge" ]; then
+            sh "$GH_DIR/stage-tracked-deletions" "$(cat "$GH_DIR/owner-path")" || exit 1
+        fi
+        if [ -f "$GH_DIR/staged-issue-on-merge" ]; then
+            owner=$(cat "$GH_DIR/owner-path")
+            issue_path=$(cat "$GH_DIR/staged-issue-on-merge")
+            printf 'not an issue\n' >"$owner/$issue_path" || exit 1
+            git -C "$owner" add -- "$issue_path" || exit 1
+            cat "$GH_DIR/valid-issue-on-merge" >"$owner/$issue_path" || exit 1
+        fi
         new=$(git -C "$tmp" rev-parse HEAD)
         jq --arg n "$new" \
             '.merged=true | .state="closed" | .merge_commit_sha=$n' \
@@ -29300,6 +29338,1096 @@ fn loop_receive_stops_for_safety() {
     assert_eq!(o.status.code(), Some(2), "{err}");
     assert!(err.contains("gh is required but not installed"), "{err}");
     assert!(err.contains("Next: install gh"), "{err}");
+}
+
+#[cfg(unix)]
+fn receive_pr_editing(f: &Fork, key: &str) -> String {
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let sha = f.pr_branch("work", |dir| {
+        let path = dir.join(format!(".blt/open/{key}.md"));
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("{text}\nPR note\n")).unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    sha
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_allows_dirty_files_of_another_issue() {
+    let f = Fork::new("receive-dirty-other");
+    f.receive_setup();
+    fork_git(&f.owner, &["config", "merge.autoStash", "true"]);
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    let other_id = f.owner_issue("Other local issue");
+    let other_key = key_of(&f.owner, &other_id);
+    let sha = receive_pr_editing(&f, &pr_key);
+    let other_file = format!(".blt/open/{other_key}.md");
+    ok(&f.owner, &["claim", &other_id, "--by", "dev"]);
+    fork_git(&f.owner, &["add", &other_file]);
+    let staged = fork_git(&f.owner, &["show", &format!(":{other_file}")]);
+    let path = f.owner.join(&other_file);
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{text}local note\n")).unwrap();
+    let doc = f
+        .owner
+        .join(format!(".blt/docs/{other_key}/review/round-01/handoff.md"));
+    fs::create_dir_all(doc.parent().unwrap()).unwrap();
+    fs::write(&doc, "handoff\n").unwrap();
+    let linked = f.d.join("linked");
+    fork_git(
+        &f.owner,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let hash = Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "printf %s '{}' | git hash-object --stdin",
+            fs::canonicalize(&f.owner).unwrap().display()
+        ))
+        .output()
+        .unwrap();
+    let hash = String::from_utf8(hash.stdout).unwrap();
+    let session =
+        f.d.join("oxstate/blt-loop")
+            .join(&hash.trim()[..16])
+            .join(format!("{other_key}/sessions/01"));
+    fs::create_dir_all(&session).unwrap();
+    fs::write(
+        session.join("info"),
+        format!("role=dev\nworktree={}\n", linked.display()),
+    )
+    .unwrap();
+    fs::write(session.join("pid"), format!("{}", std::process::id())).unwrap();
+    let status = |dir: &Path| fork_git(dir, &["status", "--porcelain", "--untracked-files=all"]);
+    let status_before = status(&f.owner);
+    let o = f.receive(&["receive", "7", "--no-audit"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.contains("Merged: #7\n"), "{out}");
+    assert!(
+        out.contains(&format!("Main: fast-forwarded to {sha}\n")),
+        "{out}"
+    );
+    assert_eq!(
+        fork_git(&f.owner, &["rev-parse", "HEAD"]).trim(),
+        sha,
+        "local main is the merged head"
+    );
+    assert_eq!(
+        status(&f.owner),
+        status_before,
+        "the other issue's local changes stay dirty as before"
+    );
+    assert_eq!(
+        fork_git(&f.owner, &["show", &format!(":{other_file}")]),
+        staged,
+        "the staged claim of the other issue is kept"
+    );
+    assert!(
+        fs::read_to_string(&path).unwrap().ends_with("local note\n"),
+        "the unstaged line stays"
+    );
+    assert_eq!(fs::read_to_string(&doc).unwrap(), "handoff\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_checks_upstream_paths_but_only_pr_issue_keys() {
+    for when in ["disjoint", "before-merge", "during-merge"] {
+        let f = Fork::new(&format!("receive-upstream-doc-{when}"));
+        f.receive_setup();
+        let pr_id = f.owner_issue("Incoming issue");
+        let pr_key = key_of(&f.owner, &pr_id);
+        let other_id = f.owner_issue("Other local issue");
+        let other_key = key_of(&f.owner, &other_id);
+        let local_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+        let doc = format!(".blt/docs/{other_key}/upstream.md");
+        let upstream_file = f.fork.join(&doc);
+        fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+        fs::create_dir_all(upstream_file.parent().unwrap()).unwrap();
+        fs::write(&upstream_file, "upstream document\n").unwrap();
+        f.commit_all(&f.fork, "Add an upstream document");
+        fork_git(&f.fork, &["push", "-q", "upstream", "HEAD:main"]);
+        let remote_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+        let sha = receive_pr_editing(&f, &pr_key);
+        assert_eq!(
+            fork_git(
+                &f.fork,
+                &[
+                    "diff",
+                    "--name-only",
+                    local_before.trim(),
+                    remote_before.trim()
+                ]
+            ),
+            format!("{doc}\n")
+        );
+        assert_eq!(
+            fork_git(
+                &f.fork,
+                &["diff", "--name-only", remote_before.trim(), &sha]
+            ),
+            format!(".blt/open/{pr_key}.md\n")
+        );
+        let local_doc = f.owner.join(&doc);
+        let other_file = f.owner.join(format!(".blt/open/{other_key}.md"));
+        let local_path = if when == "disjoint" {
+            ok(&f.owner, &["note", &other_id, "local note"]);
+            &other_file
+        } else {
+            fs::create_dir_all(local_doc.parent().unwrap()).unwrap();
+            if when == "before-merge" {
+                fs::write(&local_doc, "local edit\n").unwrap();
+            } else {
+                fs::write(f.d.join("dirty-on-merge"), &doc).unwrap();
+            }
+            &local_doc
+        };
+        let bytes = if when == "during-merge" {
+            b"local edit\n".to_vec()
+        } else {
+            fs::read(local_path).unwrap()
+        };
+        let o = f.receive(&["receive", "7", "--no-audit"], None);
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(fs::read(local_path).unwrap(), bytes, "{when}");
+        let local_after = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+        let remote_after = fork_git(&f.upstream, &["rev-parse", "main"]);
+        assert_eq!(f.d.join("merge-called").exists(), when != "before-merge");
+        assert_eq!(
+            out.contains("Merged: #7\n"),
+            when != "before-merge",
+            "{out}"
+        );
+        if when == "disjoint" {
+            assert_eq!(o.status.code(), Some(0), "{out}{err}");
+            assert_eq!(local_after.trim(), sha);
+            assert_eq!(remote_after.trim(), sha);
+            assert_eq!(
+                fs::read_to_string(&local_doc).unwrap(),
+                "upstream document\n"
+            );
+        } else {
+            assert_eq!(o.status.code(), Some(2), "{when}: {out}{err}");
+            assert!(
+                err.contains("main has changes that are not committed."),
+                "{err}"
+            );
+            assert_eq!(local_after, local_before);
+            if when == "before-merge" {
+                assert_eq!(remote_after, remote_before);
+                assert!(err.contains("Verdict: not merged\n"), "{err}");
+                assert!(
+                    err.contains("Next: commit or stash them, then run "),
+                    "{err}"
+                );
+            } else {
+                assert_eq!(remote_after.trim(), sha);
+                assert!(err.contains("Verdict: merged\n"), "{err}");
+                assert!(
+                    err.lines().any(|line| line.starts_with("Next: ")
+                        && line.ends_with("git pull --ff-only origin refs/heads/main")),
+                    "{err}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn receive_nested_checkout_conflict(late: bool) {
+    let f = Fork::new(&format!("receive-nested-checkout-{late}"));
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    let other_id = f.owner_issue("Other local issue");
+    let other_key = key_of(&f.owner, &other_id);
+    let nested = format!(".blt/docs/{other_key}/nested");
+    let doc = format!("{nested}/deep/local.md");
+    let local_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let upstream_doc = f.fork.join(&doc);
+    fs::create_dir_all(upstream_doc.parent().unwrap()).unwrap();
+    fs::write(&upstream_doc, "upstream draft\n").unwrap();
+    f.commit_all(&f.fork, "Add upstream document");
+    fork_git(&f.fork, &["push", "-q", "upstream", "HEAD:main"]);
+    let remote_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+    let sha = receive_pr_editing(&f, &pr_key);
+    assert_ne!(remote_before.trim(), sha);
+
+    let setup = f.d.join("start-nested-checkout");
+    fs::write(
+        &setup,
+        format!(
+            r#"set -eu
+owner=$1
+nested='{nested}'
+mkdir -p "$owner/$nested/deep"
+git -C "$owner/$nested" init -q
+printf 'nested base\n' >"$owner/$nested/deep/local.md"
+git -C "$owner/$nested" add -- deep/local.md
+git -C "$owner/$nested" -c user.name=Test -c user.email=t@t -c commit.gpgsign=false commit -qm 'Add local document'
+printf 'local draft\n' >"$owner/$nested/deep/local.md"
+printf '\n/%s/deep/local.md\n' "$nested" >>"$owner/.git/info/exclude"
+test "$(git -C "$owner" status --porcelain=v1 --untracked-files=all)" = "?? $nested/"
+git -C "$owner" check-ignore -q -- "$nested/deep/local.md"
+"#,
+        ),
+    )
+    .unwrap();
+    if late {
+        fs::write(f.d.join("nested-checkout-on-merge"), "").unwrap();
+    } else {
+        let o = Command::new("sh")
+            .arg(&setup)
+            .arg(&f.owner)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+    }
+    let o = f.receive(&["receive", "7", "--no-audit"], None);
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(fs::read(f.owner.join(&doc)).unwrap(), b"local draft\n");
+    assert_eq!(o.status.code(), Some(2), "{out}{err}");
+    assert!(
+        err.contains("main has changes that are not committed."),
+        "{err}"
+    );
+    assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), local_before);
+    assert_eq!(f.d.join("merge-called").exists(), late);
+    assert_eq!(out.contains("Merged: #7\n"), late, "{out}");
+    let remote_after = fork_git(&f.upstream, &["rev-parse", "main"]);
+    if late {
+        assert_eq!(remote_after.trim(), sha);
+        assert!(err.contains("Verdict: merged\n"), "{err}");
+        assert!(
+            err.lines().any(|line| line.starts_with("Next: ")
+                && line.ends_with("git pull --ff-only origin refs/heads/main")),
+            "{err}"
+        );
+    } else {
+        assert_eq!(remote_after, remote_before);
+        assert!(err.contains("Verdict: not merged\n"), "{err}");
+        assert!(
+            err.contains("Next: commit or stash them, then run "),
+            "{err}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_checks_nested_checkout_before_merge() {
+    receive_nested_checkout_conflict(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_checks_nested_checkout_before_fast_forward() {
+    receive_nested_checkout_conflict(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_stops_for_dirty_files_of_the_pull_request() {
+    let f = Fork::new("receive-dirty-pr");
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    f.owner_issue("Other local issue");
+    receive_pr_editing(&f, &pr_key);
+    let pr_file = format!(".blt/open/{pr_key}.md");
+    let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    let dirty = |file: &str| {
+        fs::write(
+            f.owner.join(file),
+            format!(
+                "{}local edit\n",
+                fs::read_to_string(f.owner.join(file)).unwrap()
+            ),
+        )
+        .unwrap();
+    };
+    for restore in [true, false] {
+        if restore {
+            dirty(&pr_file);
+        } else {
+            fork_git(&f.owner, &["restore", "--", &pr_file]);
+            let doc = f
+                .owner
+                .join(format!(".blt/docs/{pr_key}/review/round-01/handoff.md"));
+            fs::create_dir_all(doc.parent().unwrap()).unwrap();
+            fs::write(&doc, "local doc\n").unwrap();
+        }
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(
+            err.contains("main has changes that are not committed."),
+            "{restore}: {err}"
+        );
+        assert!(
+            err.contains("Next: commit or stash them, then run ")
+                && err.trim_end().ends_with(" receive 7 again"),
+            "{restore}: {err}"
+        );
+        assert!(!out.contains("Merged:"), "{restore}: {out}");
+        assert!(!f.d.join("merge-called").exists(), "{restore}");
+        assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), head_before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_rechecks_dirty_files_before_fast_forward() {
+    let f = Fork::new("receive-dirty-ff");
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    f.owner_issue("Other local issue");
+    let sha = receive_pr_editing(&f, &pr_key);
+    let pr_file = format!(".blt/open/{pr_key}.md");
+    fs::write(f.d.join("dirty-on-merge"), format!("{pr_file}\n")).unwrap();
+    let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    let o = f.receive(&["receive", "7", "--no-audit"], None);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    );
+    assert_eq!(o.status.code(), Some(2), "{out} {err}");
+    assert!(out.contains("Merged: #7\n"), "{out}");
+    assert!(
+        out.contains("Main: not fast-forwarded: main has changes that are not committed.\n"),
+        "{out}"
+    );
+    assert!(err.contains("Verdict: merged"), "{err}");
+    assert!(
+        err.contains("has changes that are not committed")
+            && err.contains("git pull --ff-only origin refs/heads/main"),
+        "{err}"
+    );
+    assert_eq!(
+        fork_git(&f.owner, &["rev-parse", "HEAD"]),
+        head_before,
+        "local main does not move"
+    );
+    assert_eq!(
+        fork_git(&f.upstream, &["rev-parse", "main"]).trim(),
+        sha,
+        "upstream took the pull request head"
+    );
+    assert!(
+        fs::read_to_string(f.owner.join(&pr_file))
+            .unwrap()
+            .ends_with("local edit\n"),
+        "the local edit stays in place"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_stops_during_local_merge() {
+    let f = Fork::new("receive-local-merge");
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    let other_id = f.owner_issue("Other local issue");
+    let other_key = key_of(&f.owner, &other_id);
+    receive_pr_editing(&f, &pr_key);
+    let other_file = format!(".blt/open/{other_key}.md");
+    fork_git(&f.owner, &["checkout", "-qb", "local-work"]);
+    ok(&f.owner, &["note", &other_id, "local note"]);
+    f.commit_all(&f.owner, "Add local note");
+    fork_git(&f.owner, &["checkout", "-q", "main"]);
+    fork_git(&f.owner, &["merge", "--no-ff", "--no-commit", "local-work"]);
+    let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    let merge_before = fork_git(&f.owner, &["rev-parse", "MERGE_HEAD"]);
+    let upstream_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+    let staged = |dir: &Path| fork_git(dir, &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged(&f.owner).trim(), other_file);
+    let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+    assert!(err.contains("a local merge is in progress."), "{err}");
+    assert!(
+        err.contains("Next: finish or stop the local merge, then run ")
+            && err.trim_end().ends_with(" receive 7 again"),
+        "{err}"
+    );
+    assert!(!out.contains("Merged:"), "{out}");
+    assert!(!f.d.join("merge-called").exists());
+    assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        fork_git(&f.owner, &["rev-parse", "MERGE_HEAD"]),
+        merge_before
+    );
+    assert_eq!(staged(&f.owner).trim(), other_file);
+    assert_eq!(
+        fork_git(&f.upstream, &["rev-parse", "main"]),
+        upstream_before
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_stops_during_local_cherry_pick_or_revert() {
+    for (operation, operation_head, staged_ref, late) in [
+        ("cherry-pick", "CHERRY_PICK_HEAD", "local-work", false),
+        ("cherry-pick", "CHERRY_PICK_HEAD", "local-work", true),
+        ("revert", "REVERT_HEAD", "local-work^", false),
+        ("revert", "REVERT_HEAD", "local-work^", true),
+    ] {
+        let f = Fork::new(&format!("receive-local-{operation}-{late}"));
+        f.receive_setup();
+        let pr_id = f.owner_issue("Incoming issue");
+        let pr_key = key_of(&f.owner, &pr_id);
+        let other_id = f.owner_issue("Other local issue");
+        let other_key = key_of(&f.owner, &other_id);
+        fork_git(&f.owner, &["checkout", "-qb", "local-work"]);
+        ok(&f.owner, &["update", &other_id, "--title", "Picked title"]);
+        f.commit_all(&f.owner, "Set the picked title");
+        fork_git(&f.owner, &["checkout", "-q", "main"]);
+        ok(&f.owner, &["update", &other_id, "--title", "Main title"]);
+        f.commit_all(&f.owner, "Set the main title");
+        f.owner_push();
+        let sha = receive_pr_editing(&f, &pr_key);
+        let other_file = format!(".blt/open/{other_key}.md");
+        let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+        let upstream_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+        let picked = fork_git(&f.owner, &["rev-parse", "local-work"]);
+        if late {
+            fs::write(
+                f.d.join("local-operation-on-merge"),
+                format!("{operation}\n{other_file}\n"),
+            )
+            .unwrap();
+        } else {
+            let o = Command::new("git")
+                .current_dir(&f.owner)
+                .args([operation, "local-work"])
+                .output()
+                .unwrap();
+            assert!(!o.status.success(), "{o:?}");
+            assert_eq!(fork_git(&f.owner, &["rev-parse", operation_head]), picked);
+            fork_git(&f.owner, &["checkout", "--theirs", "--", &other_file]);
+            fork_git(&f.owner, &["add", "--", &other_file]);
+        }
+        let (out, err) = if late {
+            let o = f.receive(&["receive", "7", "--no-audit"], None);
+            assert_eq!(o.status.code(), Some(2), "{o:?}");
+            (
+                String::from_utf8_lossy(&o.stdout).to_string(),
+                String::from_utf8_lossy(&o.stderr).to_string(),
+            )
+        } else {
+            f.receive_fail(&["receive", "7", "--no-audit"])
+        };
+        assert!(
+            err.contains(&format!("a local {operation} is in progress.")),
+            "{late}: {err}"
+        );
+        assert_eq!(
+            fork_git(&f.owner, &["diff", "--cached", "--name-only"]).trim(),
+            other_file,
+            "{late}: the staged paths"
+        );
+        assert_eq!(
+            fork_git(&f.owner, &["show", &format!(":{other_file}")]),
+            fork_git(&f.owner, &["show", &format!("{staged_ref}:{other_file}")]),
+            "{late}: the staged blob"
+        );
+        assert_eq!(
+            fork_git(&f.owner, &["rev-parse", operation_head]),
+            picked,
+            "{late}: {operation_head} stays"
+        );
+        assert_eq!(
+            fork_git(&f.owner, &["rev-parse", "HEAD"]),
+            head_before,
+            "{late}: local main does not move"
+        );
+        if late {
+            assert!(f.d.join("merge-called").exists(), "{late}");
+            assert!(out.contains("Merged: #7\n"), "{late}: {out}");
+            assert!(err.contains("Verdict: merged"), "{late}: {err}");
+            assert!(
+                err.contains(&format!(
+                    "Next: finish or stop the local {operation}, then on main in "
+                )) && err.contains("git pull --ff-only origin refs/heads/main"),
+                "{late}: {err}"
+            );
+            assert_eq!(
+                fork_git(&f.upstream, &["rev-parse", "main"]).trim(),
+                sha,
+                "{late}: upstream took the pull request head"
+            );
+            assert_ne!(
+                fork_git(&f.upstream, &["rev-parse", "main"]),
+                upstream_before,
+                "{late}: upstream moved"
+            );
+        } else {
+            assert!(!f.d.join("merge-called").exists(), "{late}");
+            assert!(!out.contains("Merged:"), "{late}: {out}");
+            assert!(err.contains("Verdict: not merged"), "{late}: {err}");
+            assert!(
+                err.contains(&format!(
+                    "Next: finish or stop the local {operation}, then run "
+                )) && err.trim_end().ends_with(" receive 7 again"),
+                "{late}: {err}"
+            );
+            assert_eq!(
+                fork_git(&f.upstream, &["rev-parse", "main"]),
+                upstream_before,
+                "{late}: upstream does not move"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_stops_during_headless_local_operations() {
+    let unmerged = "test -n \"$(git -C \"$owner\" ls-files -u -- \"$other_file\")\"";
+    for (name, operation, state, marker, command, conflict, after_stage) in [
+        (
+            "first-pick",
+            "cherry-pick",
+            "sequencer/todo",
+            "sequencer/todo",
+            r#"git -C "$owner" cherry-pick --no-commit local-work^ local-work"#,
+            unmerged,
+            ":",
+        ),
+        (
+            "last-pick",
+            "cherry-pick",
+            "sequencer/todo",
+            "sequencer/todo",
+            r#"git -C "$owner" cherry-pick --no-commit local-work local-work^"#,
+            unmerged,
+            r#"test "$(wc -l <"$owner/.git/sequencer/todo")" -eq 1"#,
+        ),
+        (
+            "revert",
+            "revert",
+            "sequencer/todo",
+            "sequencer/todo",
+            r#"git -C "$owner" revert --no-commit local-work^ local-work"#,
+            unmerged,
+            r#"git -C "$owner" reset --soft HEAD
+            grep -q '^revert ' "$owner/.git/sequencer/todo""#,
+        ),
+        (
+            "am",
+            "git am",
+            "rebase-apply/next",
+            "rebase-apply/applying",
+            r#"git -C "$owner" am "$fixture/local-work.patch""#,
+            r#"grep -qF -- "$other_file" "$owner/.git/rebase-apply/patch""#,
+            ":",
+        ),
+    ] {
+        for when in ["before-receive", "during-ci", "during-merge"] {
+            if when == "during-ci" && name != "last-pick" {
+                continue;
+            }
+            let late = when == "during-merge";
+            let f = Fork::new(&format!("receive-headless-{name}-{when}"));
+            f.receive_setup();
+            let pr_id = f.owner_issue("Incoming issue");
+            let pr_key = key_of(&f.owner, &pr_id);
+            let other_id = f.owner_issue("Other local issue");
+            let other_key = key_of(&f.owner, &other_id);
+            fork_git(&f.owner, &["checkout", "-qb", "local-work"]);
+            ok(&f.owner, &["update", &other_id, "--title", "Picked title"]);
+            f.commit_all(&f.owner, "Set the picked title");
+            ok(&f.owner, &["note", &other_id, "second local change"]);
+            f.commit_all(&f.owner, "Add a local note");
+            fork_git(&f.owner, &["checkout", "-q", "main"]);
+            ok(&f.owner, &["update", &other_id, "--title", "Main title"]);
+            f.commit_all(&f.owner, "Set the main title");
+            f.owner_push();
+            let sha = receive_pr_editing(&f, &pr_key);
+            let other_file = format!(".blt/open/{other_key}.md");
+            let local_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+            let remote_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+            assert_ne!(remote_before.trim(), sha);
+            let wanted_blob = fork_git(
+                &f.owner,
+                &["rev-parse", &format!("local-work^:{other_file}")],
+            );
+            let script = f.d.join("start-headless-operation");
+            fs::write(
+                &script,
+                format!(
+                    r#"set -eu
+fixture=$(dirname "$0")
+owner=$(cat "$fixture/owner-path")
+other_file='{other_file}'
+git -C "$owner" format-patch -1 --stdout local-work^ >"$fixture/local-work.patch"
+if {command}; then
+    exit 1
+fi
+test -f "$owner/.git/{marker}"
+{conflict}
+git -C "$owner" show "local-work^:$other_file" >"$owner/$other_file"
+git -C "$owner" add -- "$other_file"
+test -z "$(git -C "$owner" ls-files -u)"
+{after_stage}
+for ref in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+    if git -C "$owner" rev-parse --verify "$ref" >/dev/null 2>&1; then
+        exit 1
+    fi
+done
+cp "$owner/.git/{state}" "$fixture/operation-state-before"
+"#
+                ),
+            )
+            .unwrap();
+            if late {
+                fs::write(f.d.join("headless-operation-on-merge"), "").unwrap();
+            } else if when == "during-ci" {
+                fs::write(f.d.join("headless-operation-during-ci"), "").unwrap();
+            } else {
+                let o = Command::new("sh").arg(&script).output().unwrap();
+                assert!(o.status.success(), "{name} {when}: {o:?}");
+            }
+            let o = f.receive(&["receive", "7", "--no-audit"], None);
+            let out = String::from_utf8_lossy(&o.stdout);
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(2), "{name} {when}: {out} {err}");
+            assert!(
+                err.contains(&format!("a local {operation} is in progress.")),
+                "{name} {when}: {err}"
+            );
+            assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), local_before);
+            let remote_after = fork_git(&f.upstream, &["rev-parse", "main"]);
+            assert_eq!(f.d.join("merge-called").exists(), late, "{name} {when}");
+            assert_eq!(out.contains("Merged: #7\n"), late, "{name} {when}: {out}");
+            assert_eq!(
+                fork_git(&f.owner, &["diff", "--cached", "--name-only"]).trim(),
+                other_file
+            );
+            assert_eq!(
+                fork_git(&f.owner, &["rev-parse", &format!(":{other_file}")]),
+                wanted_blob
+            );
+            assert_eq!(
+                fs::read(f.owner.join(".git").join(state)).unwrap(),
+                fs::read(f.d.join("operation-state-before")).unwrap()
+            );
+            assert!(f.owner.join(".git").join(marker).is_file());
+            if late {
+                assert_eq!(remote_after.trim(), sha);
+                assert!(err.contains("Verdict: merged\n"), "{err}");
+                assert!(
+                    err.contains(&format!(
+                        "Next: finish or stop the local {operation}, then on main in "
+                    )) && err.contains("git pull --ff-only origin refs/heads/main"),
+                    "{err}"
+                );
+            } else {
+                assert_eq!(remote_after, remote_before);
+                assert!(err.contains("Verdict: not merged\n"), "{err}");
+                assert!(
+                    err.contains(&format!(
+                        "Next: finish or stop the local {operation}, then run "
+                    )) && err.trim_end().ends_with(" receive 7 again"),
+                    "{err}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_stops_for_orphan_document() {
+    let f = Fork::new("receive-orphan-doc");
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    receive_pr_editing(&f, &pr_key);
+    let doc = f.owner.join(".blt/docs/1abcab/handoff.md");
+    fs::create_dir_all(doc.parent().unwrap()).unwrap();
+    fs::write(&doc, "orphan\n").unwrap();
+    let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    let upstream_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+    let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+    assert!(
+        err.contains("main has changes that are not committed."),
+        "{err}"
+    );
+    assert!(
+        err.contains("Next: commit or stash them, then run "),
+        "{err}"
+    );
+    assert!(!out.contains("Merged:"), "{out}");
+    assert!(!f.d.join("merge-called").exists());
+    assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        fork_git(&f.upstream, &["rev-parse", "main"]),
+        upstream_before
+    );
+    assert_eq!(fs::read_to_string(doc).unwrap(), "orphan\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_stops_for_malformed_new_issue() {
+    for late in [false, true] {
+        let f = Fork::new(if late {
+            "receive-bad-issue-late"
+        } else {
+            "receive-bad-issue"
+        });
+        f.receive_setup();
+        let pr_id = f.owner_issue("Incoming issue");
+        let pr_key = key_of(&f.owner, &pr_id);
+        let sha = receive_pr_editing(&f, &pr_key);
+        let bad = ".blt/open/1abcab.md";
+        let path = f.owner.join(bad);
+        let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+        let upstream_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+        if late {
+            fs::write(f.d.join("dirty-on-merge"), format!("{bad}\n")).unwrap();
+        } else {
+            fs::write(&path, "not an issue\n").unwrap();
+            assert_eq!(
+                fork_git(
+                    &f.owner,
+                    &["status", "--porcelain", "--untracked-files=all"]
+                )
+                .trim(),
+                format!("?? {bad}")
+            );
+        }
+        let (out, err) = if late {
+            let o = f.receive(&["receive", "7", "--no-audit"], None);
+            assert_eq!(o.status.code(), Some(2), "{o:?}");
+            (
+                String::from_utf8_lossy(&o.stdout).to_string(),
+                String::from_utf8_lossy(&o.stderr).to_string(),
+            )
+        } else {
+            f.receive_fail(&["receive", "7", "--no-audit"])
+        };
+        assert!(
+            err.contains("main has changes that are not committed."),
+            "{late}: {err}"
+        );
+        assert_eq!(
+            fork_git(&f.owner, &["rev-parse", "HEAD"]),
+            head_before,
+            "{late}: local main does not move"
+        );
+        if late {
+            assert!(out.contains("Merged: #7\n"), "{late}: {out}");
+            assert!(
+                out.contains(
+                    "Main: not fast-forwarded: main has changes that are not committed.\n"
+                ),
+                "{late}: {out}"
+            );
+            assert!(err.contains("Verdict: merged"), "{late}: {err}");
+            assert!(
+                err.contains("git pull --ff-only origin refs/heads/main"),
+                "{late}: {err}"
+            );
+            assert_eq!(
+                fork_git(&f.upstream, &["rev-parse", "main"]).trim(),
+                sha,
+                "{late}: upstream took the pull request head"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "local edit\n");
+        } else {
+            assert!(!out.contains("Merged:"), "{late}: {out}");
+            assert!(!f.d.join("merge-called").exists(), "{late}");
+            assert!(
+                err.contains("Next: commit or stash them, then run ")
+                    && err.trim_end().ends_with(" receive 7 again"),
+                "{late}: {err}"
+            );
+            assert_eq!(
+                fork_git(&f.upstream, &["rev-parse", "main"]),
+                upstream_before,
+                "{late}: upstream does not move"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "not an issue\n");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_stops_for_bad_new_issue_in_index() {
+    for (intent, late) in [(true, false), (false, false), (false, true)] {
+        let f = Fork::new(&format!("receive-new-issue-index-{intent}-{late}"));
+        f.receive_setup();
+        let pr_id = f.owner_issue("Incoming issue");
+        let pr_key = key_of(&f.owner, &pr_id);
+        let sha = receive_pr_editing(&f, &pr_key);
+        let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+        let upstream_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+        let bad = "not an issue\n";
+        let (path, bytes) = if intent {
+            let path = ".blt/closed/1abcab.md".to_string();
+            let file = f.owner.join(&path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, bad).unwrap();
+            fork_git(&f.owner, &["add", "-N", "--", &path]);
+            (path, bad.as_bytes().to_vec())
+        } else {
+            let other_id = add(&f.owner, "New local issue");
+            let key = key_of(&f.owner, &other_id);
+            let path = format!(".blt/open/{key}.md");
+            let file = f.owner.join(&path);
+            let valid = fs::read(&file).unwrap();
+            if late {
+                fs::remove_file(&file).unwrap();
+                fs::write(f.d.join("staged-issue-on-merge"), &path).unwrap();
+                fs::write(f.d.join("valid-issue-on-merge"), &valid).unwrap();
+            } else {
+                fs::write(&file, bad).unwrap();
+                fork_git(&f.owner, &["add", "--", &path]);
+                fs::write(&file, &valid).unwrap();
+            }
+            (path, valid)
+        };
+        let status = || {
+            fork_git(
+                &f.owner,
+                &["status", "--porcelain", "--untracked-files=all"],
+            )
+        };
+        let expected = if intent { " A" } else { "AM" };
+        if !late {
+            assert_eq!(status(), format!("{expected} {path}\n"));
+        }
+        let entry = || fork_git(&f.owner, &["ls-files", "--stage", "--", &path]);
+        let index_before = if late { None } else { Some(entry()) };
+        let o = f.receive(&["receive", "7", "--no-audit"], None);
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(2), "{intent} {late}: {out} {err}");
+        assert!(
+            err.contains("main has changes that are not committed."),
+            "{err}"
+        );
+        assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), head_before);
+        assert_eq!(status(), format!("{expected} {path}\n"));
+        assert_eq!(fs::read(f.owner.join(&path)).unwrap(), bytes);
+        if let Some(index_before) = index_before {
+            assert_eq!(entry(), index_before);
+        }
+        if !intent {
+            assert_eq!(fork_git(&f.owner, &["show", &format!(":{path}")]), bad);
+        }
+        assert_eq!(f.d.join("merge-called").exists(), late);
+        if late {
+            assert!(out.contains("Merged: #7\n"), "{out}");
+            assert!(err.contains("Verdict: merged"), "{err}");
+            assert!(
+                err.contains("git pull --ff-only origin refs/heads/main"),
+                "{err}"
+            );
+            assert_eq!(fork_git(&f.upstream, &["rev-parse", "main"]).trim(), sha);
+        } else {
+            assert!(err.contains("Verdict: not merged"), "{err}");
+            assert!(err.contains("Next: commit or stash them"), "{err}");
+            assert_eq!(
+                fork_git(&f.upstream, &["rev-parse", "main"]),
+                upstream_before
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+fn receive_other_issue_deletions(when: &str) {
+    let f = Fork::new(&format!("receive-other-deletions-{when}"));
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    let other_id = f.owner_issue("Other local issue");
+    let other_key = key_of(&f.owner, &other_id);
+    let issue = format!(".blt/open/{other_key}.md");
+    let doc = format!(".blt/docs/{other_key}/handoff.md");
+    let path = f.owner.join(&doc);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "tracked handoff\n").unwrap();
+    f.commit_all(&f.owner, "Add tracked handoff");
+    f.owner_push();
+    let sha = receive_pr_editing(&f, &pr_key);
+    let local_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    let remote_before = fork_git(&f.upstream, &["rev-parse", "main"]);
+    let status = || {
+        fork_git(
+            &f.owner,
+            &["status", "--porcelain", "--untracked-files=all"],
+        )
+    };
+    let expected = format!("D  {doc}\nD  {issue}\n");
+    let fresh = format!(".blt/docs/{other_key}/new.md");
+    let orphan = when == "orphan";
+    if when == "during-merge" {
+        fs::write(f.d.join("tracked-deletions-on-merge"), "").unwrap();
+        fs::write(
+            f.d.join("stage-tracked-deletions"),
+            format!("git -C \"$1\" rm -- '{doc}' '{issue}'\n"),
+        )
+        .unwrap();
+    } else {
+        fork_git(&f.owner, &["rm", "--", &doc, &issue]);
+        assert_eq!(status(), expected);
+        if orphan {
+            let fresh_path = f.owner.join(&fresh);
+            fs::create_dir_all(fresh_path.parent().unwrap()).unwrap();
+            fs::write(fresh_path, "orphan\n").unwrap();
+        }
+    }
+    let o = f.receive(&["receive", "7", "--no-audit"], None);
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err = String::from_utf8_lossy(&o.stderr);
+    let local_after = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    let remote_after = fork_git(&f.upstream, &["rev-parse", "main"]);
+    assert_eq!(f.d.join("merge-called").exists(), !orphan, "{out}{err}");
+    assert!(!path.exists());
+    assert!(!f.owner.join(&issue).exists());
+    if orphan {
+        assert_eq!(o.status.code(), Some(2), "{out}{err}");
+        assert!(
+            err.contains("main has changes that are not committed."),
+            "{err}"
+        );
+        assert!(err.contains("Verdict: not merged\n"), "{err}");
+        assert_eq!(local_after, local_before);
+        assert_eq!(remote_after, remote_before);
+        assert_eq!(status(), format!("{expected}?? {fresh}\n"));
+        assert_eq!(fs::read_to_string(f.owner.join(fresh)).unwrap(), "orphan\n");
+    } else {
+        assert_eq!(o.status.code(), Some(0), "{out}{err}");
+        assert!(
+            out.contains(&format!("Main: fast-forwarded to {sha}\n")),
+            "{out}"
+        );
+        assert_eq!(local_after.trim(), sha);
+        assert_eq!(remote_after.trim(), sha);
+        assert_eq!(status(), expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_allows_other_issue_deletions_before_merge() {
+    receive_other_issue_deletions("before-receive");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_allows_other_issue_deletions_during_merge() {
+    receive_other_issue_deletions("during-merge");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_stops_for_new_document_of_deleted_issue() {
+    receive_other_issue_deletions("orphan");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_allows_late_document_of_another_issue() {
+    let f = Fork::new("receive-late-doc");
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    let other_id = f.owner_issue("Other local issue");
+    let other_key = key_of(&f.owner, &other_id);
+    let sha = receive_pr_editing(&f, &pr_key);
+    let doc = format!(".blt/docs/{other_key}/handoff.md");
+    let path = f.owner.join(&doc);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    assert!(!path.exists());
+    fs::write(f.d.join("dirty-on-merge"), format!("{doc}\n")).unwrap();
+    let o = f.receive(&["receive", "7", "--no-audit"], None);
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(
+        out.contains(&format!("Main: fast-forwarded to {sha}\n")),
+        "{out}"
+    );
+    assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]).trim(), sha);
+    assert_eq!(fs::read_to_string(path).unwrap(), "local edit\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_allows_new_issue_of_another_key() {
+    for (mode, index_status) in [("untracked", "??"), ("intent", " A"), ("staged", "A ")] {
+        let f = Fork::new(&format!("receive-new-issue-{mode}"));
+        f.receive_setup();
+        let pr_id = f.owner_issue("Incoming issue");
+        let pr_key = key_of(&f.owner, &pr_id);
+        let sha = receive_pr_editing(&f, &pr_key);
+        let other_id = add(&f.owner, "New local issue");
+        let other_key = key_of(&f.owner, &other_id);
+        let place = if mode == "staged" {
+            ok(&f.owner, &["close", &other_id, "--reason", "done"]);
+            "closed"
+        } else {
+            "open"
+        };
+        let other_file = format!(".blt/{place}/{other_key}.md");
+        match mode {
+            "intent" => {
+                fork_git(&f.owner, &["add", "-N", "--", &other_file]);
+            }
+            "staged" => {
+                fork_git(&f.owner, &["add", "--", &other_file]);
+            }
+            _ => {}
+        }
+        let status = || {
+            fork_git(
+                &f.owner,
+                &["status", "--porcelain", "--untracked-files=all"],
+            )
+        };
+        let expected_status = format!("{index_status} {other_file}\n");
+        assert_eq!(status(), expected_status);
+        let entry = || fork_git(&f.owner, &["ls-files", "--stage", "--", &other_file]);
+        let index_before = entry();
+        let bytes = fs::read(f.owner.join(&other_file)).unwrap();
+        let o = f.receive(&["receive", "7", "--no-audit"], None);
+        let (out, err) = (
+            String::from_utf8_lossy(&o.stdout).to_string(),
+            String::from_utf8_lossy(&o.stderr).to_string(),
+        );
+        assert_eq!(o.status.code(), Some(0), "{out} {err}");
+        assert!(out.contains("Merged: #7\n"), "{out}");
+        assert!(
+            out.contains(&format!("Main: fast-forwarded to {sha}\n")),
+            "{out}"
+        );
+        assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]).trim(), sha);
+        assert_eq!(fs::read(f.owner.join(&other_file)).unwrap(), bytes);
+        assert_eq!(status(), expected_status);
+        assert_eq!(entry(), index_before);
+    }
 }
 
 #[cfg(unix)]

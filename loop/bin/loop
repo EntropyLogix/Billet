@@ -3760,7 +3760,7 @@ receive_ff_line() {
 
 receive_ff_stop() {
     printf 'Main: not fast-forwarded: %s\n' "$1"
-    receive_stop "the pull request is merged, but $1" "$(receive_ff_line)" merged
+    receive_stop "the pull request is merged, but $1" "${2:-$(receive_ff_line)}" merged
 }
 
 receive_valid_sha() {
@@ -4007,17 +4007,23 @@ receive_sessions_running() {
             [ -e "${rs_sd}exit" ] && continue
             rs_pid=$(sed -n '1p' "${rs_sd}pid" 2>/dev/null)
             case $rs_pid in
-                '' | *[!0-9]*)
-                    RECEIVE_SESSION_KEY=${rs_kd%/}
-                    RECEIVE_SESSION_KEY=${RECEIVE_SESSION_KEY##*/}
-                    return 0
+                '' | *[!0-9]*) ;;
+                *) kill -0 "$rs_pid" 2>/dev/null || continue ;;
+            esac
+            rs_key=${rs_kd%/}
+            rs_key=${rs_key##*/}
+            rs_worktree=$(value "${rs_sd}info" worktree)
+            case $rs_worktree in
+                /*)
+                    if receive_valid_key "$rs_key" && [ "$rs_key" != "$RECEIVE_CONTRACT_KEY" ] &&
+                        rs_checkout=$(cd "$rs_worktree" 2>/dev/null && pwd -P) &&
+                        [ "$rs_checkout" != "$RECEIVE_MAIN" ] && [ -f "$rs_checkout/.git" ]; then
+                        continue
+                    fi
                     ;;
             esac
-            if kill -0 "$rs_pid" 2>/dev/null; then
-                RECEIVE_SESSION_KEY=${rs_kd%/}
-                RECEIVE_SESSION_KEY=${RECEIVE_SESSION_KEY##*/}
-                return 0
-            fi
+            RECEIVE_SESSION_KEY=$rs_key
+            return 0
         done
     done
     return 1
@@ -4122,6 +4128,138 @@ receive_require_gh() {
             "update gh, then run $RECEIVE_RETRY again"
 }
 
+receive_main_changes_stop() {
+    receive_stop "$1" "commit or stash them, then run $RECEIVE_RETRY again"
+}
+
+receive_check_main_operation() {
+    if [ -e "$RECEIVE_COMMON/MERGE_HEAD" ]; then
+        mo_operation=merge
+    elif [ -e "$RECEIVE_COMMON/CHERRY_PICK_HEAD" ]; then
+        mo_operation=cherry-pick
+    elif [ -e "$RECEIVE_COMMON/REVERT_HEAD" ]; then
+        mo_operation=revert
+    elif [ -e "$RECEIVE_COMMON/sequencer/todo" ]; then
+        case $(sed -n '1s/ .*//p' "$RECEIVE_COMMON/sequencer/todo" 2>/dev/null) in
+            pick) mo_operation=cherry-pick ;;
+            revert) mo_operation=revert ;;
+            *) mo_operation='cherry-pick or revert' ;;
+        esac
+    elif [ -e "$RECEIVE_COMMON/rebase-apply/applying" ]; then
+        mo_operation='git am'
+    else
+        return 0
+    fi
+    if [ "$RECEIVE_MERGED" = yes ]; then
+        receive_ff_stop "a local $mo_operation is in progress." \
+            "finish or stop the local $mo_operation, then $(receive_ff_line)"
+    fi
+    receive_stop "a local $mo_operation is in progress." \
+        "finish or stop the local $mo_operation, then run $RECEIVE_RETRY again"
+}
+
+receive_show_local_issue() (
+    sli_issue=$(cd "$1" && BLT_DIR="$PWD/.blt" \
+        receive_timed 120 blt show "$2" --json 2>/dev/null) &&
+        printf '%s\n' "$sli_issue" | jq -e --arg key "$2" '.key == $key' >/dev/null 2>&1
+)
+
+receive_check_issue_blob() (
+    ib_path=$1
+    ib_dir=$(mktemp -d "$RECEIVE_TMP/issue.XXXXXX") || exit 1
+    mkdir -p "$ib_dir/${ib_path%/*}" && : >"$ib_dir/.blt/memory.md" &&
+        printf '%s\n' '{"prefix":"B"}' >"$ib_dir/.blt/config.json" &&
+        receive_git "$RECEIVE_MAIN" cat-file blob "$2" >"$ib_dir/$ib_path" 2>/dev/null || exit 1
+    ib_key=${ib_path##*/}
+    receive_show_local_issue "$ib_dir" "${ib_key%.md}"
+)
+
+receive_check_staged_issue() (
+    si_path=$1
+    si_entry=$(receive_git "$RECEIVE_MAIN" ls-files --stage -- "$si_path" 2>/dev/null) || exit 1
+    case $si_entry in '100644 '* | '100755 '*) ;; *) exit 1 ;; esac
+    si_blob=${si_entry#* }
+    receive_check_issue_blob "$si_path" "${si_blob%% *}"
+)
+
+receive_check_deleted_issue() (
+    di_path=$1
+    di_entry=$(receive_git "$RECEIVE_MAIN" ls-tree HEAD -- "$di_path" 2>/dev/null) || exit 1
+    case $di_entry in '100644 blob '* | '100755 blob '*) ;; *) exit 1 ;; esac
+    di_blob=${di_entry#* blob }
+    receive_check_issue_blob "$di_path" "${di_blob%%[[:space:]]*}"
+)
+
+receive_check_main_changes() (
+    ck_stop=$1
+    shift
+    if ! receive_git "$RECEIVE_MAIN" status --porcelain=v1 -z --untracked-files=all \
+        --no-renames --ignore-submodules=none >"$RECEIVE_TMP/main-status.z" 2>"$RECEIVE_TMP/err"; then
+        "$ck_stop" "git status failed."
+    fi
+    [ -s "$RECEIVE_TMP/main-status.z" ] || exit 0
+    for ck_paths in pr-paths.z main-paths.z; do
+        if [ "$#" -eq 0 ]; then
+            : >"$RECEIVE_TMP/$ck_paths" || "$ck_stop" "cannot save the paths."
+            continue
+        fi
+        if ! receive_git "$RECEIVE_MAIN" diff --name-only --no-ext-diff --no-textconv \
+            --no-renames -z "$1" "$2" -- >"$RECEIVE_TMP/$ck_paths" 2>"$RECEIVE_TMP/err"; then
+            "$ck_stop" "git diff failed."
+        fi
+        shift 2
+    done
+    ck_checks=$(jq -ern --rawfile status "$RECEIVE_TMP/main-status.z" \
+        --rawfile pr "$RECEIVE_TMP/pr-paths.z" --rawfile main "$RECEIVE_TMP/main-paths.z" '
+        def paths: split("\u0000") | .[0:-1];
+        def issue:
+            def key: "(?<key>[0-9][0-9a-f]{5}(?:[0-9a-f]{4})?)";
+            [((capture("\\A\\.blt/(?:open|closed)/" + key + "\\.md\\z"),
+               capture("\\A\\.blt/docs/" + key + "/")).key
+              | select(test("[a-f]")))][0];
+        def tracked_delete: .[0:2] | IN("D ", " D", "MD", "TD");
+        def overlap($status_path):
+            ($status_path | rtrimstr("/")) as $other
+            | . as $path
+            | $path == $other or ($path | startswith($other + "/"))
+                or ($other | startswith($path + "/"));
+        ($pr | paths) as $pr_paths
+        | ($pr_paths | map(issue) | unique) as $keys
+        | ($pr_paths + ($main | paths)) as $paths
+        | ($status | paths) as $local
+        | if all($local[];
+                 (.[0:2] | IN("DD", "AU", "UD", "UA", "DU", "AA", "UU") | not)
+                 and (.[3:] as $path | ($path | issue) as $key
+                      | $key != null and ($keys | index($key) | not)
+                        and all($paths[]; overlap($path) | not)))
+          then ($local | map(select(tracked_delete) | .[3:]
+                              | select(startswith(".blt/open/") or startswith(".blt/closed/"))
+                              | {key: issue, value: .}) | from_entries) as $deleted_issues
+               | ([$local[] | select(startswith("A") or startswith(" A") or startswith("??")
+                                     or (.[3:] | startswith(".blt/docs/")))
+                            | . as $entry | .[3:] | issue as $key
+                            | if ($entry | tracked_delete) and $deleted_issues[$key] != null
+                              then "HEAD:" + $deleted_issues[$key] else $key end]
+                  + [$local[] | select(startswith("A") and (.[3:] | startswith(".blt/docs/") | not))
+                               | .[3:]]) | unique | join("\n")
+          else false end' 2>/dev/null) ||
+        "$ck_stop" "$RECEIVE_BASE_NAME has changes that are not committed."
+    for ck_item in $ck_checks; do
+        case $ck_item in
+            HEAD:*) receive_check_deleted_issue "${ck_item#HEAD:}" ;;
+            .blt/*) receive_check_staged_issue "$ck_item" ;;
+            *) receive_show_local_issue "$RECEIVE_MAIN" "$ck_item" ;;
+        esac || "$ck_stop" "$RECEIVE_BASE_NAME has changes that are not committed."
+    done
+)
+
+receive_check_main_sessions() {
+    if receive_sessions_running; then
+        receive_stop "a blt-loop session runs for $RECEIVE_SESSION_KEY: the base must not move under it." \
+            "wait for it, then run $RECEIVE_RETRY again"
+    fi
+}
+
 receive_preflight() {
     for rp_tool in git blt gh jq; do
         if command -v "$rp_tool" >/dev/null 2>&1; then
@@ -4196,15 +4334,9 @@ receive_preflight() {
         receive_stop "receive runs on $RECEIVE_BASE_NAME, the default branch of origin; this checkout is on $rp_branch." \
             "git switch $(quote "$RECEIVE_BASE_NAME"), then run $RECEIVE_RETRY again"
     receive_disable_filters "$RECEIVE_MAIN" || exit
-    rp_status=$(receive_git_out "$RECEIVE_MAIN" "git status" \
-        status --porcelain=v1 --untracked-files=all) || exit
-    [ -z "$(printf '%s' "$rp_status" | tr -d '[:space:]')" ] ||
-        receive_stop "$RECEIVE_BASE_NAME has changes that are not committed." \
-            "commit or stash them, then run $RECEIVE_RETRY again"
-    if receive_sessions_running; then
-        receive_stop "a blt-loop session runs for $RECEIVE_SESSION_KEY: the base must not move under it." \
-            "wait for it, then run $RECEIVE_RETRY again"
-    fi
+    receive_check_main_operation
+    receive_check_main_changes receive_main_changes_stop || exit
+    receive_check_main_sessions
     if rp_fpid=$(receive_fork_tool_pid); then
         receive_stop "a fork tool runs in this repository (process $rp_fpid); the base must not move under it." \
             "wait for it, then run $RECEIVE_RETRY again"
@@ -6069,6 +6201,7 @@ receive_fetch_base() {
 }
 
 receive_merge_and_confirm() {
+    receive_check_main_operation
     mc_out=$(receive_timed 120 gh pr merge "$RECEIVE_NUMBER" \
         --repo "$RECEIVE_HOST/$RECEIVE_REPO" --rebase \
         --match-head-commit "$RECEIVE_CANDIDATE" 2>"$RECEIVE_TMP/err")
@@ -6112,12 +6245,8 @@ receive_check_main_ff() {
         cf_branch=
     [ "$cf_branch" = "$RECEIVE_BASE_NAME" ] ||
         receive_ff_stop "the checkout left $RECEIVE_BASE_NAME."
-    if ! cf_status=$(receive_git "$RECEIVE_MAIN" status --porcelain=v1 \
-        --untracked-files=all 2>/dev/null); then
-        receive_ff_stop "git status failed."
-    fi
-    [ -z "$(printf '%s' "$cf_status" | tr -d '[:space:]')" ] ||
-        receive_ff_stop "$RECEIVE_BASE_NAME has changes that are not committed."
+    receive_check_main_operation
+    receive_check_main_changes receive_ff_stop "$@" || exit
     cf_tip=$(receive_git "$RECEIVE_MAIN" rev-parse HEAD 2>/dev/null) || cf_tip=
     [ "$cf_tip" = "$RECEIVE_MAIN_TIP" ] ||
         receive_ff_stop "$RECEIVE_BASE_NAME moved while receive ran."
@@ -6143,7 +6272,8 @@ receive_fast_forward_main() {
             >/dev/null 2>&1 ||
             receive_ff_stop "origin does not offer a fast-forward."
     done
-    receive_check_main_ff || exit
+    receive_check_main_ff "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" \
+        "$RECEIVE_MAIN_TIP" "$ff_fetched" || exit
     receive_git "$RECEIVE_MAIN" merge --ff-only "$ff_fetched" \
         >/dev/null 2>"$RECEIVE_TMP/err" ||
         receive_ff_stop "the fast-forward failed: $(receive_err)"
@@ -6220,6 +6350,7 @@ role_receive() (
     receive_git_conf push.recurseSubmodules no
     receive_git_conf push.followTags false
     receive_git_conf rebase.autoStash false
+    receive_git_conf merge.autoStash false
     receive_git_conf rebase.autoSquash false
     receive_git_conf rebase.updateRefs false
     receive_git_conf rerere.enabled false
@@ -6273,6 +6404,8 @@ role_receive() (
     rn_merge_base=$(receive_git_out "$RECEIVE_WT" "git merge-base" \
         merge-base "$RECEIVE_BASE" "$RECEIVE_HEAD") || exit
     receive_read_contract "$rn_merge_base" "$RECEIVE_HEAD" || exit 2
+    receive_check_main_changes receive_main_changes_stop "$rn_merge_base" "$RECEIVE_HEAD" || exit
+    receive_check_main_sessions
     RECEIVE_CONTRACT_HASH=$(jq -c -n --arg k "$RECEIVE_CONTRACT_KEY" \
         --rawfile t "$RECEIVE_TMP/contract.title" \
         --rawfile b "$RECEIVE_TMP/contract.body" '[$k, $t, $b]' |
@@ -6294,6 +6427,8 @@ role_receive() (
     fi
     receive_read_contract "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" || exit 2
     receive_same_contract || exit 2
+    receive_check_main_changes receive_main_changes_stop \
+        "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" "$RECEIVE_MAIN_TIP" "$RECEIVE_CANDIDATE" || exit
     receive_check_registry "$RECEIVE_CANDIDATE" || exit 2
     receive_confirm_contract || exit 2
     if [ "$RECEIVE_WORKFLOW_CHANGED" != yes ]; then

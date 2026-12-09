@@ -39,4 +39,4 @@ None.
 
 Worktree: /config/workspace/Billet-b127
 Branch: b127-ask-the-owner-before-taking-a-new-issue-from-a-fork-as-the-contract
-Fingerprint: HEAD 19277ac7926e899834a2946ebbf1f39a27ae9e11 diff 6dc6a50c2a69 untracked e69de29bb2d1
+Fingerprint: HEAD fe34819a43681cf31cc05ce08e43a6f9dbe69348 diff 6dc6a50c2a69 untracked e69de29bb2d1

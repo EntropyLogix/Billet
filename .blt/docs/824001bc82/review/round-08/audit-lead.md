@@ -7,7 +7,7 @@ accepted
 ## Code state
 
 The worktree matches the handoff:
-`HEAD af03984758576b0a87bb9485471e83d6d47db9d2 diff 364c67830238 untracked e69de29bb2d1`.
+`HEAD 07f5641b98ba59c76b30c2e5dbdfbfd50edbc146 diff 364c67830238 untracked e69de29bb2d1`.
 `git status --short` after the probes showed only the three files from the handoff.
 
 ## Findings

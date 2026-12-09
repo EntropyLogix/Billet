@@ -40,5 +40,5 @@ None.
 
 Worktree: /config/workspace/Billet-b133
 Branch: b133-name-the-issues-that-sync-dropped-as-closed-upstream
-Fingerprint: HEAD f3ae6f58eca9597a093c6fb6e659316cb9334bcd diff 89c9c1fed665 untracked e69de29bb2d1
+Fingerprint: HEAD 5d9dfa9a05ac57afddf41edb0a45254ebb4db4b1 diff 89c9c1fed665 untracked e69de29bb2d1
 Change: 7867bdc71bad083d6e7aeb026ce44d2dc324e63f

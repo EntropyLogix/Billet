@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-`Code:` from `blt-loop audit B151`: matches the handoff (HEAD 84bf41a3cc560e06e712c6d56abc9ad9de918064 diff 06213ff0dc67 untracked e69de29bb2d1). After the audit, `git status --short` in the worktree shows only the three files of the handoff, and `loop/bin/loop` is equal (`cmp`) to the copy I took before the mutants.
+`Code:` from `blt-loop audit B151`: matches the handoff (HEAD 007678106522ab08af505a9d81697e20ad2ea626 diff 06213ff0dc67 untracked e69de29bb2d1). After the audit, `git status --short` in the worktree shows only the three files of the handoff, and `loop/bin/loop` is equal (`cmp`) to the copy I took before the mutants.
 
 ## Findings
 

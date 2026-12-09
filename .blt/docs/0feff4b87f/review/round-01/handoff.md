@@ -37,7 +37,7 @@ None.
 
 Worktree: /config/workspace/Billet-b153
 Branch: b153-keep-the-macos-ci-green-for-a-script-path-that-ends-in-a-line-break
-Fingerprint: HEAD e30aa95b0babebdabf187b4b2de1c4498b7b472f diff 2d329b3a93b4 untracked e69de29bb2d1
+Fingerprint: HEAD f2e5ef4a1e48fbe2636f4aad4d94cdd3d2b2eddb diff 2d329b3a93b4 untracked e69de29bb2d1
 Change: 0bbefba67db98673c337d3ed417843d50b3fc21f
-Change base: e30aa95b0babebdabf187b4b2de1c4498b7b472f
+Change base: f2e5ef4a1e48fbe2636f4aad4d94cdd3d2b2eddb
 Change tree: d5292b9d873d4f0c283050c938e34ad0e7a3da49

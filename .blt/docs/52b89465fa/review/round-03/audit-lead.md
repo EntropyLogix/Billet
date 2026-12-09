@@ -6,7 +6,7 @@ accepted
 
 ## Code state
 
-The code matches the handoff: HEAD `1fa99b62da7b7dbde1a8cfbeed50eec8a7f90d75`, diff `67548519211a`. The diff from `main` contains only `loop/bin/loop` and `tests/cli.rs`. `git status --short` showed the same two files after the probes.
+The code matches the handoff: HEAD `20c7dbd54f1362074fca069cccec6b905f2fdd5b`, diff `67548519211a`. The diff from `main` contains only `loop/bin/loop` and `tests/cli.rs`. `git status --short` showed the same two files after the probes.
 
 ## Findings
 

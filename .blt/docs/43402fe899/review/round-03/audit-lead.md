@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-Matches the handoff (`HEAD 10beaa0c7cc2ccc02d249145d860144674104808 diff ce5595b72f30 untracked e69de29bb2d1`) in `/config/workspace/Billet-b115`. Probes and mutants ran in copies under `/config/workspace/Billet/tmp/lead115r3/` with a temporary `HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
+Matches the handoff (`HEAD 2eaa02010578a80749787e84dedfa29e2c166ace diff ce5595b72f30 untracked e69de29bb2d1`) in `/config/workspace/Billet-b115`. Probes and mutants ran in copies under `/config/workspace/Billet/tmp/lead115r3/` with a temporary `HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
 
 ## Findings
 

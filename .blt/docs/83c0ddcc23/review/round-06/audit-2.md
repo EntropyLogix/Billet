@@ -6,10 +6,10 @@ no findings
 
 ## Code state
 
-`Code:` line: matches the handoff (HEAD 32f1b01ffd64, diff c7487dadb281,
+`Code:` line: matches the handoff (HEAD 922ffa18fe48, diff c7487dadb281,
 untracked e69de29bb2d1). At the end of the audit, `blt-loop fingerprint` in
 the worktree gives the same value. Git status: the same ten B143 paths.
-I read the work as `git diff` against HEAD 32f1b01 (all changes are not
+I read the work as `git diff` against HEAD 922ffa1 (all changes are not
 committed).
 
 ## Findings

@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-`Code:` matches the handoff (HEAD 71e6310, diff c52771bf8f21, untracked e69de29bb2d1). The work is not committed; I read it as `git diff` against `main` (71e6310) in `/config/workspace/Billet-b135`.
+`Code:` matches the handoff (HEAD 934482a, diff c52771bf8f21, untracked e69de29bb2d1). The work is not committed; I read it as `git diff` against `main` (934482a) in `/config/workspace/Billet-b135`.
 
 ## Findings
 

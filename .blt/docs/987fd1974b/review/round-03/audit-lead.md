@@ -6,7 +6,7 @@ accepted
 
 ## Code state
 
-`Code:` from `blt-loop audit B148`: matches the handoff (HEAD 29e3199578639b7de65a04e92b2670480d718da4 diff bbb2f33431f2 untracked e69de29bb2d1). Read as `git diff HEAD` in `/config/workspace/Billet-b148` (HEAD is the base; the work is not committed). `blt-loop status B148` after the audit: the same fingerprint.
+`Code:` from `blt-loop audit B148`: matches the handoff (HEAD 7eafcc14c668667db552becaac0533f6d9c4fea1 diff bbb2f33431f2 untracked e69de29bb2d1). Read as `git diff HEAD` in `/config/workspace/Billet-b148` (HEAD is the base; the work is not committed). `blt-loop status B148` after the audit: the same fingerprint.
 
 ## Findings
 

@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-The worktree matched the handoff: HEAD `af03984758576b0a87bb9485471e83d6d47db9d2`,
+The worktree matched the handoff: HEAD `07f5641b98ba59c76b30c2e5dbdfbfd50edbc146`,
 diff `e6b57b95ee7b`, untracked `e69de29bb2d1`. The diff from the common
 base changes `loop/bin/loop`, `tests/cli.rs`, and `loop/README.md`.
 After the probes and mutants, `git status --short` still listed only

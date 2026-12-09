@@ -50,5 +50,5 @@ None.
 
 Worktree: /config/workspace/Billet-b107
 Branch: b107-show-the-pull-request-flow-on-the-site
-Fingerprint: HEAD 737c947012bf4ca65037064010bdabe434bd6231 diff 997a0da78c18 untracked b6ae1e697531
+Fingerprint: HEAD 64968eb482fe673c811e1dbe49c1fd7ef1c38482 diff 997a0da78c18 untracked b6ae1e697531
 Change: ba753ea4e64b1f5ea8c1f241177aab5e4b8f5c00

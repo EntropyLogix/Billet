@@ -45,5 +45,5 @@ None.
 
 Worktree: /config/workspace/Billet-b146
 Branch: b146-make-the-first-audit-round-find-the-known-kinds-of-problems
-Fingerprint: HEAD f1379b09bcb67b1a8bacaa39120b07ae6ecc8162 diff 359306dc4e57 untracked e69de29bb2d1
+Fingerprint: HEAD 3e5797888015b2db5132ed2ce9eafeaa51acd0f3 diff 359306dc4e57 untracked e69de29bb2d1
 Change: 1c9e7dd1c982869bc501164feef9ef625a4e2b4a

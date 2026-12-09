@@ -49,5 +49,5 @@ Many review rounds after the first found problems of the same few kinds (B112, B
 
 ## Notes
 
-- 2026-12-09 06:35:40 UTC closer: code commits: 7c9408f5fc9254bdc1e8dca374bdbf7e910b2c52 1c9e7dd1c982869bc501164feef9ef625a4e2b4a
+- 2026-12-09 06:35:40 UTC closer: code commits: 6f4a583cc08ea3cf279b9f6415748de301346df6 1c9e7dd1c982869bc501164feef9ef625a4e2b4a
 

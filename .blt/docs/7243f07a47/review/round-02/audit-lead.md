@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-`Code:` matches the handoff (HEAD 09bcbbb8a19d74e8070fb816ed1cfda84491176a diff a8c5f03ef49d untracked e69de29bb2d1). Worktree `/config/workspace/Billet-b150`: `git diff HEAD` shows `loop/bin/loop` (6 regexes, same as round 01) and `tests/cli.rs` (guard scanner, guard test, two new closer tests and their helper).
+`Code:` matches the handoff (HEAD b2703a0ff0872cf118971b4266d730d5cffb7cb2 diff a8c5f03ef49d untracked e69de29bb2d1). Worktree `/config/workspace/Billet-b150`: `git diff HEAD` shows `loop/bin/loop` (6 regexes, same as round 01) and `tests/cli.rs` (guard scanner, guard test, two new closer tests and their helper).
 
 ## Findings
 

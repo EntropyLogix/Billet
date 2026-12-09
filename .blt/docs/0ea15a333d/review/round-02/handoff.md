@@ -43,5 +43,5 @@ B145: `receive_check_registry` loses exit 124 after a failed `if` with no `else`
 
 Worktree: /config/workspace/Billet-b144
 Branch: b144-make-the-receive-tests-pass-on-every-ci-runner
-Fingerprint: HEAD 4038f26e19cf3afe730f6f8468eb0d761a14effe diff ad83e82b38a7 untracked e69de29bb2d1
+Fingerprint: HEAD 3d9e85d5af1eb6436c5a64d9445b62fc40edd886 diff ad83e82b38a7 untracked e69de29bb2d1
 Change: ceaa9b1abf3d5a2c033574861ab84f362b85c656

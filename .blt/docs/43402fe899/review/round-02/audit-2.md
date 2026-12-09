@@ -7,7 +7,7 @@ changes needed
 ## Code state
 
 `blt-loop audit B115 --extra` reported a match with the handoff: HEAD
-`10beaa0c7cc2ccc02d249145d860144674104808`, diff `10997e71ba79`,
+`2eaa02010578a80749787e84dedfa29e2c166ace`, diff `10997e71ba79`,
 untracked `e69de29bb2d1`. I read the diff from the merge base with `main`,
 including worktree changes. `git status --short --untracked-files=all`
 showed the same four changed files after the probes.

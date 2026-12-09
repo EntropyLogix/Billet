@@ -6,7 +6,7 @@ changes needed: one P3 finding (lead-1). D1 of round 01 is done; behavior, tests
 
 ## Code state
 
-`Code:` from `blt-loop audit B148`: matches the handoff (HEAD 29e3199578639b7de65a04e92b2670480d718da4 diff 1d06b0a7585a untracked e69de29bb2d1). Read as `git diff` against base 29e3199 (the merge base with `main`) in `/config/workspace/Billet-b148`: `loop/README.md`, `loop/bin/loop`, `loop/roles/auditing.md`, `tests/cli.rs`. The contract has no `Contract notes:` IDs; the handoff says `none`.
+`Code:` from `blt-loop audit B148`: matches the handoff (HEAD 7eafcc14c668667db552becaac0533f6d9c4fea1 diff 1d06b0a7585a untracked e69de29bb2d1). Read as `git diff` against base 7eafcc1 (the merge base with `main`) in `/config/workspace/Billet-b148`: `loop/README.md`, `loop/bin/loop`, `loop/roles/auditing.md`, `tests/cli.rs`. The contract has no `Contract notes:` IDs; the handoff says `none`.
 
 Round 02 is not a first round (no `blt reopen` in the history), so this is a later-round audit.
 

@@ -6,8 +6,8 @@ no findings
 
 ## Code state
 
-`Code:` line: matches the handoff (HEAD 32f1b01ffd64, diff c7487dadb281,
-untracked e69de29bb2d1). The merge base with `main` is HEAD 32f1b01; all
+`Code:` line: matches the handoff (HEAD 922ffa18fe48, diff c7487dadb281,
+untracked e69de29bb2d1). The merge base with `main` is HEAD 922ffa1; all
 changes are not committed. Git status in the worktree: the same ten B143
 paths before and after the audit.
 

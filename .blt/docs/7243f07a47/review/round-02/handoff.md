@@ -42,5 +42,5 @@ None.
 
 Worktree: /config/workspace/Billet-b150
 Branch: b150-make-the-closer-conflict-check-work-with-the-awk-of-macos
-Fingerprint: HEAD 09bcbbb8a19d74e8070fb816ed1cfda84491176a diff a8c5f03ef49d untracked e69de29bb2d1
+Fingerprint: HEAD b2703a0ff0872cf118971b4266d730d5cffb7cb2 diff a8c5f03ef49d untracked e69de29bb2d1
 Change: 26354599f36c74640caf77d0c056b97fe4ba02a5

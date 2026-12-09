@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-`Code:` line of `blt-loop audit B115`: matches the handoff (HEAD `10beaa0c7cc2ccc02d249145d860144674104808`, diff `0fc7f0ff1e41`, untracked `e69de29bb2d1`). `git status --short` in `/config/workspace/Billet-b115` showed the same four changed files before and after my probes and gates.
+`Code:` line of `blt-loop audit B115`: matches the handoff (HEAD `2eaa02010578a80749787e84dedfa29e2c166ace`, diff `0fc7f0ff1e41`, untracked `e69de29bb2d1`). `git status --short` in `/config/workspace/Billet-b115` showed the same four changed files before and after my probes and gates.
 
 ## Findings
 

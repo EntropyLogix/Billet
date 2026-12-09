@@ -6,7 +6,7 @@ accepted
 
 ## Code state
 
-`blt-loop status B133` matched the handoff: HEAD `f3ae6f58eca9597a093c6fb6e659316cb9334bcd`, diff `89c9c1fed665`, untracked `e69de29bb2d1`. I read the diff from the base and checked that Git status was the same after the probes.
+`blt-loop status B133` matched the handoff: HEAD `5d9dfa9a05ac57afddf41edb0a45254ebb4db4b1`, diff `89c9c1fed665`, untracked `e69de29bb2d1`. I read the diff from the base and checked that Git status was the same after the probes.
 
 ## Findings
 

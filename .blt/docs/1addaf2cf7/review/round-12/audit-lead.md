@@ -6,7 +6,7 @@ accepted
 
 ## Code state
 
-Matches the handoff: `HEAD e801d386934dd53973c670ea1e064a3b7e2cc282
+Matches the handoff: `HEAD 41f8118deda4df3b96e73f3a26732f8e8504c777
 diff 6e46f4284f28 untracked e69de29bb2d1`. I read the diff from
 `git merge-base main HEAD` in `/config/workspace/Billet-b116`.
 The probes and mutants ran in a new copy under `tmp/`. After

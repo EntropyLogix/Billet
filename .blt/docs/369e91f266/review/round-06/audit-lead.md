@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-Matches the handoff: HEAD `1fa99b62da7b7dbde1a8cfbeed50eec8a7f90d75`,
+Matches the handoff: HEAD `20c7dbd54f1362074fca069cccec6b905f2fdd5b`,
 diff `e281a05f6154`, untracked `e69de29bb2d1`. The worktree was unchanged
 after the probes.
 

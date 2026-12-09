@@ -7,7 +7,7 @@ It still checks that contribute accepts the replaced candidate.
 
 ## Changes
 
-- After rebase on `90f21c6495ffe0cc8c1f7f747986a32c69bf892b`,
+- After rebase on `bccdcd363b406a9878f31f1783b641a50d4a56c1`,
   change one assertion in `tests/cli.rs`. No product code changed
   in this round. The contract stays the same.
 
@@ -46,5 +46,5 @@ None.
 
 Worktree: /config/workspace/Billet-b131
 Branch: b131-make-a-second-receive-run-cheap-and-clear
-Fingerprint: HEAD c5f5563253a14694dbba5b43b39bc445346317fc diff bbd28c370b9f untracked e69de29bb2d1
+Fingerprint: HEAD c1c08ebb65d3eaeb5a41634206dcd20128452254 diff bbd28c370b9f untracked e69de29bb2d1
 Change: d5fd2f64729e5e44195edb97a6f169167fc4d8fe

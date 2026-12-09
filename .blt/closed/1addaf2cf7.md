@@ -77,5 +77,5 @@ When the closer meets a conflict in `git rebase`, it stops. If a person then let
 ## Notes
 
 - 2026-12-08 20:19:08 UTC navigator: Person's decision: when the conflict or the change touches a gitlink (submodule), close --finish refuses and gives it to the person; submodules are out of scope and go to B121. The lead accepts when the rest works; more cases of this kind go to B121 or B129.
-- 2026-12-09 05:10:08 UTC closer: code commits: b6c0a5de5012b5dd7803615a5ece3355a5fef8a5 6abe97b0b244a3b8cd6bb6024b5b7472b6abd2ca
+- 2026-12-09 05:10:08 UTC closer: code commits: 38bb46d018df227081a5da67d429e390f06b608d 6abe97b0b244a3b8cd6bb6024b5b7472b6abd2ca
 

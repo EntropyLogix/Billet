@@ -6,7 +6,7 @@ changes needed: one P3 finding (lead-1). The behavior, the tests and the gates a
 
 ## Code state
 
-`Code:` from `blt-loop audit B148`: matches the handoff (HEAD 29e3199578639b7de65a04e92b2670480d718da4 diff f0da23dba4f8 untracked e69de29bb2d1). Read as `git diff` against base 29e3199 (the merge base with `main`) in `/config/workspace/Billet-b148`. The contract has no `Contract notes:` IDs, and the handoff lists none.
+`Code:` from `blt-loop audit B148`: matches the handoff (HEAD 7eafcc14c668667db552becaac0533f6d9c4fea1 diff f0da23dba4f8 untracked e69de29bb2d1). Read as `git diff` against base 7eafcc1 (the merge base with `main`) in `/config/workspace/Billet-b148`. The contract has no `Contract notes:` IDs, and the handoff lists none.
 
 This is round 01, so this audit is a first-round audit (B146): six kinds and a mutant for every behavior point.
 

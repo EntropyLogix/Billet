@@ -18,7 +18,7 @@ claim_id: null
 
 > On macOS, the test loop_renamed_command_next_quotes_script_and_args skips the case with a line break at the end of the script name; other systems run both cases.
 
-CI on main fails on macOS at 286cdeb: `loop_renamed_command_next_quotes_script_and_args` (B143), for the case where the directory is `O'Brien` plus a line break and the script is `loop` plus a line break. The `Next:` line of the refused old name runs `.../O'Brien` + line break + `/loop`, so the final line break of the script name is lost: "No such file or directory". Linux and Windows pass. This is the same kind of path as B147, which the Rust port (B129) covers.
+CI on main fails on macOS at 100b4e6: `loop_renamed_command_next_quotes_script_and_args` (B143), for the case where the directory is `O'Brien` plus a line break and the script is `loop` plus a line break. The `Next:` line of the refused old name runs `.../O'Brien` + line break + `/loop`, so the final line break of the script name is lost: "No such file or directory". Linux and Windows pass. This is the same kind of path as B147, which the Rust port (B129) covers.
 
 ## Change
 
@@ -41,5 +41,5 @@ CI on main fails on macOS at 286cdeb: `loop_renamed_command_next_quotes_script_a
 ## Notes
 
 - 2026-12-09 14:05:19 UTC supervisor: preparation: designer not needed, architect not needed, contract audit not needed: small test-only fix, clear contract
-- 2026-12-09 14:12:02 UTC closer: code commits: 64618073b0e79ac4f89e1fb9b3019a9b1a392f24 0bbefba67db98673c337d3ed417843d50b3fc21f
+- 2026-12-09 14:12:02 UTC closer: code commits: fb31094abafaef2966e81724e7d83762409882f8 0bbefba67db98673c337d3ed417843d50b3fc21f
 

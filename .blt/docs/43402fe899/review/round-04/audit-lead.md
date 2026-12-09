@@ -6,7 +6,7 @@ accepted
 
 ## Code state
 
-`Code:` matches the handoff (`HEAD 10beaa0c7cc2ccc02d249145d860144674104808 diff f6072556e29d untracked e69de29bb2d1`) in `/config/workspace/Billet-b115`. No other auditor reports this round (the person chose no extra auditor).
+`Code:` matches the handoff (`HEAD 2eaa02010578a80749787e84dedfa29e2c166ace diff f6072556e29d untracked e69de29bb2d1`) in `/config/workspace/Billet-b115`. No other auditor reports this round (the person chose no extra auditor).
 
 ## Findings
 

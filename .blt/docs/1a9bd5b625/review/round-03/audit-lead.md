@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-Matches the handoff: HEAD `737c947012bf4ca65037064010bdabe434bd6231`,
+Matches the handoff: HEAD `64968eb482fe673c811e1dbe49c1fd7ef1c38482`,
 diff `f5605a0d9c25`, untracked `e69de29bb2d1`. The worktree still has
 only the five handoff file changes.
 
@@ -19,7 +19,7 @@ only the five handoff file changes.
   renumber pushed by the old receive has no such marker. The new run
   leaves that commit in place and adds another.
 - Reproduce: In a copy of `receive_renumber_after_author_edit(false)`,
-  run the first push with `loop/bin/loop` from `737c947` and red CI.
+  run the first push with `loop/bin/loop` from `64968eb` and red CI.
   Check that it pushes and leaves no `.git/blt-loop-receive` directory.
   Let the author change the title, then move main so another number
   is needed. With green CI, the B131 run merges with both

@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-The worktree matches the handoff: `HEAD e801d386934dd53973c670ea1e064a3b7e2cc282 diff e7d35f8355f8 untracked e69de29bb2d1`. `git status --short` showed the same five changed files after the probes. There are no contract notes to check.
+The worktree matches the handoff: `HEAD 41f8118deda4df3b96e73f3a26732f8e8504c777 diff e7d35f8355f8 untracked e69de29bb2d1`. `git status --short` showed the same five changed files after the probes. There are no contract notes to check.
 
 ## Findings
 

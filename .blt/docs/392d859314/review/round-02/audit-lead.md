@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-Matches the handoff: HEAD `19277ac7926e899834a2946ebbf1f39a27ae9e11`, diff `4f3093492bc1`, untracked `e69de29bb2d1`. The probes and mutants ran in a copy. `git status --short` did not change in either live checkout.
+Matches the handoff: HEAD `fe34819a43681cf31cc05ce08e43a6f9dbe69348`, diff `4f3093492bc1`, untracked `e69de29bb2d1`. The probes and mutants ran in a copy. `git status --short` did not change in either live checkout.
 
 ## Findings
 

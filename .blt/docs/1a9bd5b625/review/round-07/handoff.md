@@ -49,5 +49,5 @@ None.
 
 Worktree: /config/workspace/Billet-b131
 Branch: b131-make-a-second-receive-run-cheap-and-clear
-Fingerprint: HEAD 737c947012bf4ca65037064010bdabe434bd6231 diff acb2028af372 untracked e69de29bb2d1
+Fingerprint: HEAD 64968eb482fe673c811e1dbe49c1fd7ef1c38482 diff acb2028af372 untracked e69de29bb2d1
 Change: dcd3b61f7f1382b5db01d39fa8517b1cf85f2338

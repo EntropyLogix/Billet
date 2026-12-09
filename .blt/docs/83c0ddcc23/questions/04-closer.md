@@ -3,7 +3,7 @@
 ## Steps
 
 1. Commit the code: done. Commit `447265c` on the B143 branch, subject "Name the designer, architect and navigator commands design, arch and navigate". Later rebased to `01d1951`.
-2. Rebase onto main: done. `git rebase main` succeeded. Main is now `09bcbbb` ("Plan the macOS awk fix for the closer"), which was not on main when the closer started.
+2. Rebase onto main: done. `git rebase main` succeeded. Main is now `b2703a0` ("Plan the macOS awk fix for the closer"), which was not on main when the closer started.
 3. Merge: NOT done. `blt-loop close B143 --check-base` failed (exit 2):
 
 ```
@@ -15,7 +15,7 @@ Next: a person makes b143-name-the-designer-architect-and-navigator-commands-des
 
 ## What I found (read-only)
 
-- `blt-loop status B143` shows: "Code: WARNING: CHANGED since the handoff." The handoff recorded HEAD `32f1b01`, diff `c7487dadb281`. Now HEAD is `01d1951`, and the diff fingerprint is `e69de29bb2d1` (the hash of an empty string). That is the expected result after a commit: the uncommitted change is now in a commit.
+- `blt-loop status B143` shows: "Code: WARNING: CHANGED since the handoff." The handoff recorded HEAD `922ffa1`, diff `c7487dadb281`. Now HEAD is `01d1951`, and the diff fingerprint is `e69de29bb2d1` (the hash of an empty string). That is the expected result after a commit: the uncommitted change is now in a commit.
 - My reading: the change is the accepted work, committed as-is and then rebased onto a newer main. The check compares the commit with the accepted round 06 change by a fingerprint that a commit cannot match. I did not change any file to get past the check.
 - The worktree is clean (`git status --porcelain` is empty). Nothing is pushed.
 

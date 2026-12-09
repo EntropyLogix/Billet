@@ -7,9 +7,9 @@ accepted
 ## Code state
 
 The worktree matches the handoff: HEAD
-`c5f5563253a14694dbba5b43b39bc445346317fc`, diff `bbd28c370b9f`,
+`c1c08ebb65d3eaeb5a41634206dcd20128452254`, diff `bbd28c370b9f`,
 untracked `e69de29bb2d1`. Its base is current `main`
-(`90f21c6495ffe0cc8c1f7f747986a32c69bf892b`). The round changes one
+(`bccdcd363b406a9878f31f1783b641a50d4a56c1`). The round changes one
 test assertion at `tests/cli.rs:26103` and no product code.
 
 ## Findings
@@ -59,7 +59,7 @@ None. The handoff has no missing contract notes.
   mutant above covers it. The other checks use unchanged tests or
   check text. The audit-only repeat also has a separate probe.
 - `cargo fmt --all -- --check`, `sh -n loop/bin/loop`, `git diff
-  --check 90f21c6495ffe0cc8c1f7f747986a32c69bf892b`, and `cargo clippy
+  --check bccdcd363b406a9878f31f1783b641a50d4a56c1`, and `cargo clippy
   --quiet --locked --all-targets -- -D warnings` passed. `cargo test
   --quiet --locked` passed all 357 tests (13 lib and 344 CLI),
   including the B136 candidate test and the CI wait test. Cargo ran

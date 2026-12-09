@@ -6,8 +6,8 @@ changes needed
 
 ## Code state
 
-`Code:` matches the handoff (HEAD 286cdeb, diff 1dafe2c75c00, untracked
-e69de29bb2d1). `main` is still at 286cdeb. I read the work as
+`Code:` matches the handoff (HEAD 100b4e6, diff 1dafe2c75c00, untracked
+e69de29bb2d1). `main` is still at 100b4e6. I read the work as
 `git diff` in /config/workspace/Billet-b142 (all changes are not committed).
 
 ## Findings
@@ -161,7 +161,7 @@ e69de29bb2d1). `main` is still at 286cdeb. I read the work as
     made, read or removed by new code.
   - a tool failing in the middle of a change: not used here, because no
     code changed.
-  - parallel work: checked: `main` is still at 286cdeb, the handoff base.
+  - parallel work: checked: `main` is still at 100b4e6, the handoff base.
   - the repository: not used here, because no code changed.
   - the system: not used here, because no code changed.
   - a run started again or stopped: not used here, because no code changed.

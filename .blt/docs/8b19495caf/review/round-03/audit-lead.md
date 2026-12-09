@@ -6,7 +6,7 @@ accepted
 
 ## Code state
 
-`blt-loop audit B151` printed: "Code: matches the handoff (HEAD 84bf41a3cc560e06e712c6d56abc9ad9de918064 diff 85e8a7445bd1 untracked e69de29bb2d1)". The round-02 handoff had `diff 06213ff0dc67` on the same HEAD; the handoff says only `loop/README.md` changed.
+`blt-loop audit B151` printed: "Code: matches the handoff (HEAD 007678106522ab08af505a9d81697e20ad2ea626 diff 85e8a7445bd1 untracked e69de29bb2d1)". The round-02 handoff had `diff 06213ff0dc67` on the same HEAD; the handoff says only `loop/README.md` changed.
 
 ## Findings
 

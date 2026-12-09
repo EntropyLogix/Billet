@@ -6,7 +6,7 @@ accepted
 
 ## Code state
 
-Matches the handoff: HEAD `19277ac7926e899834a2946ebbf1f39a27ae9e11`, diff `a162f118975a`, untracked `e69de29bb2d1`. Probes and mutants ran in temporary copies. `git status --short` was unchanged in both checkouts after the checks.
+Matches the handoff: HEAD `fe34819a43681cf31cc05ce08e43a6f9dbe69348`, diff `a162f118975a`, untracked `e69de29bb2d1`. Probes and mutants ran in temporary copies. `git status --short` was unchanged in both checkouts after the checks.
 
 ## Findings
 
@@ -21,7 +21,7 @@ None.
 - Base proposal: `loop_receive_asks_for_an_issue_proposed_in_the_base` checks that approval in the fork does not skip the question and that `no` stops before audit (`tests/cli.rs:26927-26949`). A mutant that skipped the question for a base proposal failed at the prompt check.
 - A pipe probe of `loop/bin/loop:4542-4579` checked the prompt, 11 refused answers, and that `yes\nnext\n` leaves `next\n` for the next read. With the writer still open, `no\n` stopped with exit 2 and `Next:`. No extra mutant for these pipe checks.
 - `loop/README.md:504-505` states when receive asks. `blt show B127` has no contract notes to check against the handoff. No mutants for text.
-- `sh -n loop/bin/loop`, `git diff --check 19277ac7926e899834a2946ebbf1f39a27ae9e11`, `cargo fmt --all -- --check`, and `cargo clippy --locked --all-targets --quiet -- -D warnings` passed. `cargo test --locked --quiet --test cli loop_receive_` passed 9 tests. `cargo test --locked --quiet` and `cargo +1.89 test --locked --quiet` each passed 13 library and 323 CLI tests.
+- `sh -n loop/bin/loop`, `git diff --check fe34819a43681cf31cc05ce08e43a6f9dbe69348`, `cargo fmt --all -- --check`, and `cargo clippy --locked --all-targets --quiet -- -D warnings` passed. `cargo test --locked --quiet --test cli loop_receive_` passed 9 tests. `cargo test --locked --quiet` and `cargo +1.89 test --locked --quiet` each passed 13 library and 323 CLI tests.
 
 ## Not verified
 

@@ -42,4 +42,4 @@ None.
 
 Worktree: /config/workspace/Billet-b132
 Branch: b132-read-ci-state-in-receive-without-gh-pr-checks
-Fingerprint: HEAD 1fa99b62da7b7dbde1a8cfbeed50eec8a7f90d75 diff 3b19d3129773 untracked e69de29bb2d1
+Fingerprint: HEAD 20c7dbd54f1362074fca069cccec6b905f2fdd5b diff 3b19d3129773 untracked e69de29bb2d1

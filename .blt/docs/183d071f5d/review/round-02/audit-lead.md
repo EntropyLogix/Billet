@@ -6,10 +6,10 @@ accepted
 
 ## Code state
 
-`Code:` matches the handoff (HEAD 286cdeb, diff 336339f7e95f, untracked
+`Code:` matches the handoff (HEAD 100b4e6, diff 336339f7e95f, untracked
 e69de29bb2d1). I read the work as `git diff` against HEAD in
 /config/workspace/Billet-b142 (all changes are not committed). `main` moved
-to ebf0a3b after the handoff: `git diff --stat 286cdeb main` shows only
+to cbfe749 after the handoff: `git diff --stat 100b4e6 main` shows only
 `.blt/open/*.md` (issue files); no file of this work, and no agent text.
 
 ## Findings

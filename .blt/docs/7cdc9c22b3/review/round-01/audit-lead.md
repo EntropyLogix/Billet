@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-Matches the handoff (`HEAD 36c05fd5dd1314e39c24898a25ba86417ebdaa7a diff eab2d9a5c74d untracked e69de29bb2d1`) in `/config/workspace/Billet-b138` (`M loop/bin/loop`, `M tests/cli.rs`).
+Matches the handoff (`HEAD d27c64a1c5fd4359a3c2c13c7c5834844fc067e5 diff eab2d9a5c74d untracked e69de29bb2d1`) in `/config/workspace/Billet-b138` (`M loop/bin/loop`, `M tests/cli.rs`).
 
 ## Findings
 

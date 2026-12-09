@@ -6,7 +6,7 @@ accepted: no findings.
 
 ## Code state
 
-`Code:` line of `blt-loop audit B153`: matches the handoff (HEAD e30aa95b0bab, diff 2d329b3a93b4, untracked e69de29bb2d1). Branch base is e30aa95 (`git merge-base HEAD main`). The only change is `tests/cli.rs` (5 lines in, 1 out; `git diff --stat`).
+`Code:` line of `blt-loop audit B153`: matches the handoff (HEAD f2e5ef4a1e48, diff 2d329b3a93b4, untracked e69de29bb2d1). Branch base is f2e5ef4 (`git merge-base HEAD main`). The only change is `tests/cli.rs` (5 lines in, 1 out; `git diff --stat`).
 
 ## Findings
 
@@ -32,5 +32,5 @@ None.
 
 ## Not verified
 
-- CI green on all three systems (`Done when`): needs a CI run on main after merge. `gh run list --workflow ci` shows no ci run for 286cdeb, so I could not read the macOS failure log. To confirm: after merge, `gh run list --workflow ci --branch main` shows success for macOS, Linux and Windows.
+- CI green on all three systems (`Done when`): needs a CI run on main after merge. `gh run list --workflow ci` shows no ci run for 100b4e6, so I could not read the macOS failure log. To confirm: after merge, `gh run list --workflow ci --branch main` shows success for macOS, Linux and Windows.
 - Cause on macOS: no macOS here. The other test with `loop\n` but no link is said to pass on macOS, so the loss may come from the link step (`readlink`). The B129 notes say only "a script name that ends in a line break". To confirm: the macOS log of the failing run, or a run on macOS.

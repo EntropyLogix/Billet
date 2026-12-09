@@ -6,7 +6,7 @@ changes needed
 
 ## Code state
 
-`Code:` matches the handoff (HEAD 09bcbbb8a19d74e8070fb816ed1cfda84491176a diff e7b7d850f54c untracked e69de29bb2d1). Worktree `/config/workspace/Billet-b150`: changed `loop/bin/loop` (6 lines) and `tests/cli.rs` (new `awk_slash_in_bracket` and one test).
+`Code:` matches the handoff (HEAD b2703a0ff0872cf118971b4266d730d5cffb7cb2 diff e7b7d850f54c untracked e69de29bb2d1). Worktree `/config/workspace/Billet-b150`: changed `loop/bin/loop` (6 lines) and `tests/cli.rs` (new `awk_slash_in_bracket` and one test).
 
 ## Findings
 

@@ -34,4 +34,4 @@ None.
 
 Worktree: /config/workspace/Billet-b151
 Branch: b151-stop-the-closer-refusing-a-clean-rebase-of-the-accepted-change
-Fingerprint: HEAD 84bf41a3cc560e06e712c6d56abc9ad9de918064 diff a150ed316799 untracked e69de29bb2d1
+Fingerprint: HEAD 007678106522ab08af505a9d81697e20ad2ea626 diff a150ed316799 untracked e69de29bb2d1

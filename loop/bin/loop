@@ -4594,8 +4594,10 @@ receive_disable_filters() {
 }
 
 receive_origin_unchanged() {
-    ro_now=$(receive_git "$RECEIVE_MAIN" config --get remote.origin.url 2>/dev/null) &&
-        [ "$ro_now" = "$RECEIVE_ORIGIN_URL" ]
+    ro_now=$(receive_git "$RECEIVE_MAIN" config --get remote.origin.url 2>/dev/null)
+    ro_rc=$?
+    [ "$ro_rc" -eq 124 ] && receive_timed_out git
+    [ "$ro_rc" -eq 0 ] && [ "$ro_now" = "$RECEIVE_ORIGIN_URL" ]
 }
 
 receive_check_origin() {
@@ -5018,12 +5020,20 @@ receive_head_origin() {
     fi
 }
 
-receive_check_live() {
+receive_check_remote() {
     receive_check_origin || exit
     cl_remote=$(receive_remote_base) || exit
     [ "$cl_remote" = "$RECEIVE_BASE" ] ||
         receive_stop "$RECEIVE_BASE_NAME on origin moved during the run." \
             "run $RECEIVE_RETRY again"
+}
+
+receive_check_live() {
+    receive_check_remote || exit
+    receive_check_live_pr "$1" || exit
+}
+
+receive_check_live_pr() {
     receive_check_pr "$1" || exit
     [ "$RECEIVE_NOW_BASE_ID" = "$RECEIVE_BASE_ID" ] ||
         receive_stop "the base of pull request $RECEIVE_NUMBER moved during the run." \
@@ -5042,9 +5052,10 @@ receive_check_live() {
 }
 
 receive_recheck() {
+    receive_check_remote || exit
     receive_gh_api "repos/$RECEIVE_REPO/pulls/$RECEIVE_NUMBER" \
         >"$RECEIVE_TMP/pr.json" || exit
-    receive_check_live "$RECEIVE_TMP/pr.json" || exit
+    receive_check_live_pr "$RECEIVE_TMP/pr.json" || exit
     [ "$RECEIVE_NOW_SHA" = "$1" ] ||
         receive_stop "the head of pull request $RECEIVE_NUMBER moved during the run." \
             "run $RECEIVE_RETRY again"
@@ -6082,6 +6093,7 @@ receive_run_agent() {
         fi
         ra_rc=$?
     fi
+    rm -rf "$ra_scratch"
     if [ "$ra_rc" -eq 124 ]; then
         receive_stop "the audit session of $ra_role did not answer in time." \
             "run $RECEIVE_RETRY again"
@@ -6090,6 +6102,10 @@ receive_run_agent() {
         receive_stop "the audit session of $ra_role failed: $(receive_err)" \
             "run $RECEIVE_RETRY again, or a person reviews by hand"
     fi
+}
+
+receive_report_owner() {
+    printf '%s/%s#%s\n' "$RECEIVE_HOST" "$RECEIVE_REPO" "$RECEIVE_NUMBER"
 }
 
 receive_report_round() {
@@ -6123,6 +6139,12 @@ receive_report_round() {
     while [ "$rr_i" -lt 100 ]; do
         rr_target=$rr_cur/round-$(printf '%02d' "$rr_i")
         if mkdir "$rr_target" 2>/dev/null; then
+            (set -C; { receive_report_owner; printf '%s\n' "$RECEIVE_CANDIDATE"; } >"$RECEIVE_WORK/report-owner") 2>/dev/null ||
+                receive_stop "cannot mark the report workspace $RECEIVE_WORK." \
+                    "fix the cause, then run $RECEIVE_RETRY again"
+            receive_git "$RECEIVE_WT" reflog show --format=%H HEAD >"$RECEIVE_WORK/report-commits" 2>/dev/null ||
+                receive_stop "cannot mark the report workspace $RECEIVE_WORK." \
+                    "fix the cause, then run $RECEIVE_RETRY again"
             RECEIVE_ROUND_DIR=$rr_target
             return 0
         fi
@@ -6139,7 +6161,18 @@ receive_write_report() {
             "$RECEIVE_NUMBER" "$RECEIVE_CONTRACT_SOURCE" "$3" "$4"
         cat "$5"
     } >"$wr_path") 2>/dev/null; then
+        if [ -z "$RECEIVE_REPORTS" ]; then
+            printf 'Reports: %s\n' "$1"
+        fi
         RECEIVE_REPORTS=yes
+        wr_rel=${wr_path#"$RECEIVE_WT"/}
+        if wr_oid=$(receive_git "$RECEIVE_WT" hash-object --no-filters -- "$wr_path" 2>/dev/null) &&
+            printf '%s %s\n' "$wr_oid" "$wr_rel" >>"$RECEIVE_WORK/report-owner"; then
+            :
+        else
+            receive_stop "cannot mark the report $wr_path." \
+                "a person reviews the pull request by hand"
+        fi
     else
         receive_stop "$wr_path already exists; receive never reuses a report." \
             "a person reviews the pull request by hand"
@@ -6245,6 +6278,85 @@ receive_audit_store() {
     receive_local_write accepted.json <"$RECEIVE_TMP/accepted.json"
 }
 
+receive_prune_report_files() (
+    pp_wt=$1
+    pp_root=$(cd "$pp_wt" && pwd -P) || exit 1
+    sed '1,2d' "$2" | while IFS=' ' read -r pp_oid pp_rel; do
+        receive_valid_sha "$pp_oid" || continue
+        printf '%s\n' "$pp_rel" | LC_ALL=C grep -Eq \
+            "^\\.blt/docs/(([0-9][0-9a-f]{5}|[0-9][0-9a-f]{9})/receive/pr-$RECEIVE_NUMBER|pr-$RECEIVE_NUMBER/receive)/round-[0-9]{2}/(audit-(lead|[0-9]+)|decision)\\.md$" || continue
+        pp_file=$pp_wt/$pp_rel
+        [ -f "$pp_file" ] && [ ! -L "$pp_file" ] || continue
+        [ "$(cd "${pp_file%/*}" && pwd -P)" = "$pp_root/${pp_rel%/*}" ] || continue
+        pp_index=$(receive_git "$pp_wt" ls-files -- "$pp_rel" 2>/dev/null) || continue
+        [ -z "$pp_index" ] || continue
+        [ "$(receive_git "$pp_wt" hash-object --no-filters -- "$pp_file" 2>/dev/null)" = "$pp_oid" ] || continue
+        if rm -f "$pp_file"; then
+            rmdir "${pp_file%/*}" 2>/dev/null || :
+        fi
+    done
+)
+
+receive_prune_reflog_clear() {
+    pl_wt=$1
+    pl_head=$2
+    pl_own=$3
+    receive_git "$pl_wt" reflog show --format=%H HEAD >"$RECEIVE_TMP/prune-reflog" 2>/dev/null ||
+        return 1
+    while IFS= read -r pl_oid; do
+        receive_valid_sha "$pl_oid" || return 1
+        if [ -f "$pl_own" ] && [ ! -L "$pl_own" ] && grep -Fxq "$pl_oid" "$pl_own"; then
+            continue
+        fi
+        receive_git "$pl_wt" merge-base --is-ancestor "$pl_oid" "$pl_head" >/dev/null 2>&1 &&
+            continue
+        receive_git "$pl_wt" for-each-ref --contains "$pl_oid" --format='%(refname)' \
+            >"$RECEIVE_TMP/prune-refs" 2>/dev/null || return 1
+        LC_ALL=C grep -Evq '^refs/(worktree|bisect|rewritten)/' "$RECEIVE_TMP/prune-refs" ||
+            return 1
+    done <"$RECEIVE_TMP/prune-reflog"
+    return 0
+}
+
+receive_prune_old_reports() {
+    pr_root=$(receive_state_home 2>/dev/null) || return 0
+    pr_root=$pr_root/blt-loop/receive
+    [ -d "$pr_root" ] || return 0
+    for pr_wt in "$pr_root/blt-loop-pr-$RECEIVE_NUMBER-"*/pr; do
+        [ "$pr_wt" != "$RECEIVE_WT" ] && [ -d "$pr_wt" ] && [ ! -L "$pr_wt" ] &&
+            [ ! -L "${pr_wt%/*}" ] && [ -f "$pr_wt/.git" ] && [ ! -L "$pr_wt/.git" ] || continue
+        pr_dir=${pr_wt%/pr}
+        pr_marker=$pr_dir/report-owner
+        [ -f "$pr_marker" ] && [ ! -L "$pr_marker" ] || continue
+        [ "$(sed -n '1p' "$pr_marker" 2>/dev/null)" = "$(receive_report_owner)" ] || continue
+        pr_common=$(receive_git "$pr_wt" rev-parse --git-common-dir 2>/dev/null) || continue
+        [ "$(cd "$pr_wt" && absolute "$pr_common")" = "$RECEIVE_COMMON" ] || continue
+        pr_head=$(sed -n '2p' "$pr_marker" 2>/dev/null) || continue
+        receive_valid_sha "$pr_head" || continue
+        receive_prune_report_files "$pr_wt" "$pr_marker" || continue
+        if receive_git "$pr_wt" symbolic-ref -q HEAD >/dev/null 2>&1; then
+            continue
+        fi
+        [ "$(receive_git "$pr_wt" rev-parse HEAD 2>/dev/null)" = "$pr_head" ] || continue
+        pr_status=$(receive_git "$pr_wt" status --porcelain=v1 --ignore-submodules=none \
+            --untracked-files=all --ignored 2>/dev/null) || continue
+        [ -z "$pr_status" ] || continue
+        receive_git "$pr_wt" ls-files -v >"$RECEIVE_TMP/prune-index" 2>/dev/null || continue
+        if LC_ALL=C grep -q '^[a-zS] ' "$RECEIVE_TMP/prune-index"; then
+            continue
+        fi
+        pr_gitdir=$(receive_git "$pr_wt" rev-parse --absolute-git-dir 2>/dev/null) || continue
+        for pr_state in rebase-merge rebase-apply sequencer MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_START; do
+            [ ! -e "$pr_gitdir/$pr_state" ] && [ ! -L "$pr_gitdir/$pr_state" ] || continue 2
+        done
+        receive_prune_reflog_clear "$pr_wt" "$pr_head" "$pr_dir/report-commits" || continue
+        if git -C "$RECEIVE_MAIN" worktree remove "$pr_wt" >/dev/null 2>&1; then
+            rm -f "$pr_marker" "$pr_dir/report-commits" && rmdir "$pr_dir" 2>/dev/null
+        fi
+    done
+    return 0
+}
+
 receive_audit_findings() {
     printf 'Findings:\n'
     jq -Rrs 'def rstrip:
@@ -6252,6 +6364,138 @@ receive_audit_findings() {
         gsub("[\u0000-\u0008\u000b-\u001f\u007f-\u009f]"; "?")
         | split("\n") | map(select(startswith("Verdict:") | not))
         | rstrip | map("  " + .) | join("\n")' "$RECEIVE_TMP/lead.out" || exit 2
+}
+
+receive_extract_findings() {
+    jq -Rrs '
+        def strip_fences:
+            reduce .[] as $raw ({ch: null, len: 0, out: []};
+                .ch as $ch | .len as $len |
+                if $ch != null then
+                    if ($raw | test("^[ \\t]*" + $ch + "{" + ($len | tostring) + ",}[ \\t]*$"))
+                    then (. + {ch: null, len: 0})
+                    else . end
+                elif ($raw | test("^[ \\t]*(`{3,}|~{3,})")) then
+                    ($raw | capture("^[ \\t]*(?<f>`{3,}|~{3,})").f) as $f |
+                    if ($f[0:1] == "`") and ($raw | sub("^[ \\t]*`+"; "") | contains("`")) then
+                        .out += [$raw]
+                    else
+                        (. + {ch: $f[0:1], len: ($f | length)})
+                    end
+                else
+                    .out += [$raw]
+                end) | .out;
+        def clean:
+            gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ")
+            | sub("^ +"; "")
+            | sub(" +$"; "");
+        def shorten($limit):
+            if length > $limit then (.[0:($limit - 3)] | sub(" +$"; "")) + "..." else . end;
+        def shorten_ends($limit):
+            if length > $limit then
+                ((($limit - 3) / 2) | floor) as $start
+                | .[0:$start] + "..." + .[-($limit - 3 - $start):]
+            else . end;
+        def note($place; $problem; $expected):
+            $place + ": " + $problem + "; " + $expected;
+        def note_text:
+            . as [$place, $problem, $expected]
+            | note($place; $problem; $expected) as $full
+            | if ($full | length) <= 500 then $full
+              else
+                ($place | if length > 200 then "..." + .[-197:] else . end) as $place
+                | (496 - ($place | length)) as $budget
+                | ($expected | shorten_ends($budget - ([($problem | length), 100] | min))) as $expected
+                | ($problem | shorten($budget - ($expected | length))) as $problem
+                | note($place; $problem; $expected)
+              end;
+        split("\n") | map(sub("\r$"; "")) | strip_fences
+        | map(sub("^[ \\t]*"; "") | select(startswith("Finding:"))
+            | . as $line
+            | (sub("^Finding:[ \\t]*"; "") | try fromjson catch null) as $parts
+            | if ($parts | type == "array" and length == 3 and all(.[]; type == "string"))
+                    and ($parts | map(clean) | all(.[]; length > 0))
+              then $parts | map(clean) | note_text
+              else {bad: ($line | clean | shorten(100))} end)
+        ' "$RECEIVE_TMP/lead.out" >"$RECEIVE_TMP/findings.json" || exit 2
+}
+
+receive_build_changes_comment() {
+    jq -r --arg sq "'" --arg num "$RECEIVE_NUMBER" \
+        --arg key "$RECEIVE_CONTRACT_KEY" '
+        def shquote:
+            $sq + gsub($sq; $sq + "\\" + $sq + $sq) + $sq;
+        def note_cmd($issue):
+            "blt note " + $issue + " --by owner " + (if startswith("-") then "-- " else "" end) + shquote;
+        def fence_for($lines):
+            (([($lines | join("\n") | scan("`+") | length)] | max) // 0) as $m
+            | [range(if $m < 3 then 3 else $m + 1 end) | "`"] | join("");
+        if $key != "" then
+            (["blt-loop sync",
+              ("( issue_json=$(blt show " + $key + " --json) && "
+               + "issue_status=$(printf " + $sq + "%s\\n" + $sq
+               + " \"$issue_json\" | jq -er " + $sq + ".status" + $sq + ") && "
+               + "{ [ \"$issue_status\" != closed ] || blt reopen " + $key
+               + " --reason " + ("Pull request #" + $num + " needs changes" | shquote) + "; } )")]
+             + map(note_cmd($key))
+             + ["/blt-loop work " + $key, "/blt-loop contribute " + $key]) as $cmds
+            | fence_for($cmds) as $fence
+            | (["Changes needed on pull request #" + $num + " (issue key `" + $key + "`):", "", ($fence + "sh")]
+               + $cmds + [$fence])
+            | join("\n")
+        else
+            (["Changes needed on pull request #" + $num + ":", ""] + map("- " + .))
+            | join("\n")
+        end' "$RECEIVE_TMP/findings.json" >"$RECEIVE_TMP/comment.txt" || exit 2
+}
+
+receive_changes_needed() {
+    if [ "$RECEIVE_MODE" = audit-only ]; then
+        receive_stop "the lead auditor asks for changes." \
+            "the author fixes the findings, then run $RECEIVE_RETRY again" \
+            "changes needed"
+    fi
+    printf '%s\n' 'Verdict: changes needed'
+    receive_audit_findings || exit 2
+    receive_extract_findings || exit 2
+    if jq -e 'any(.[]; type == "object")' "$RECEIVE_TMP/findings.json" >/dev/null; then
+        cn_bad=$(jq -r 'map(select(type == "object") | .bad) | first' "$RECEIVE_TMP/findings.json") || exit 2
+        receive_stop "a finding of the lead auditor is not three nonempty strings: $cn_bad" \
+            "a person reviews the reports in $RECEIVE_ROUND_DIR" \
+            "changes needed"
+    fi
+    jq -e 'length > 0' "$RECEIVE_TMP/findings.json" >/dev/null ||
+        receive_stop "the lead auditor asks for changes, but gave no findings." \
+            "a person reviews the reports in $RECEIVE_ROUND_DIR" \
+            "changes needed"
+    receive_build_changes_comment || exit 2
+    printf 'Comment:\n'
+    jq -Rrs 'def rstrip:
+            if length == 0 or .[-1] != "" then . else .[0:-1] | rstrip end;
+        split("\n") | rstrip | map("  " + .) | join("\n")' "$RECEIVE_TMP/comment.txt" || exit 2
+    printf '%s\n' 'Post this comment? Type yes.'
+    IFS= read -r cn_line || cn_line=
+    cn_line=$(printf '%s' "$cn_line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ "$cn_line" = yes ] ||
+        receive_stop "the lead auditor asks for changes; the comment was not posted (the answer was not yes)." \
+            "the author fixes the findings, or run $RECEIVE_RETRY in a terminal and answer yes to post the comment" \
+            "changes needed"
+    receive_fork_remote_ok "$RECEIVE_HEAD" || exit 2
+    cn_body=$(cat "$RECEIVE_TMP/comment.txt") || exit 2
+    receive_recheck "$RECEIVE_HEAD" || exit 2
+    if receive_gh pr comment "$RECEIVE_NUMBER" --repo "$RECEIVE_HOST/$RECEIVE_REPO" \
+        --body "$cn_body" 2>"$RECEIVE_TMP/err"; then
+        :
+    else
+        cn_rc=$?
+        [ "$cn_rc" -eq 124 ] && receive_timed_out gh
+        receive_stop "gh pr comment failed: $(receive_err)" \
+            "fix the cause, then run $RECEIVE_RETRY again"
+    fi
+    printf 'Posted the comment on pull request %s.\n' "$RECEIVE_NUMBER"
+    receive_stop "the lead auditor asks for changes." \
+        "the author fixes the findings, then run $RECEIVE_RETRY again" \
+        "changes needed"
 }
 
 receive_run_audits() {
@@ -6302,7 +6546,6 @@ receive_run_audits() {
     printf 'Verdict: %s\n' "$ru_verdict" >"$RECEIVE_TMP/decision"
     receive_write_report "$RECEIVE_ROUND_DIR" decision.md \
         "$RECEIVE_AUDIT_BASE" "$RECEIVE_CANDIDATE" "$RECEIVE_TMP/decision" || exit
-    printf 'Reports: %s\n' "$RECEIVE_ROUND_DIR"
     [ "$ru_verdict" = accepted ] && RECEIVE_ACCEPTED=yes
     return 0
 }
@@ -6812,6 +7055,9 @@ receive_fast_forward_main() {
 }
 
 receive_cleanup() {
+    if [ -n "${RECEIVE_LOCK:-}" ]; then
+        RECEIVE_DEADLINE= receive_prune_old_reports
+    fi
     if [ "${RECEIVE_WT_MADE:-}" = yes ] && [ -z "${RECEIVE_REPORTS:-}" ]; then
         if git -C "${RECEIVE_MAIN:-/}" worktree remove --force "$RECEIVE_WT" \
             >/dev/null 2>&1; then
@@ -7003,6 +7249,10 @@ role_receive() (
         fi
     fi
     if [ "$RECEIVE_WORKFLOW_CHANGED" = yes ]; then
+        if [ "$RECEIVE_MODE" = take ] && [ "$RECEIVE_ACCEPTED" != yes ]; then
+            receive_warn "the pull request changes .github/workflows/; receive never pushes, approves or merges it."
+            receive_changes_needed
+        fi
         if [ "$RECEIVE_MODE" = audit-only ]; then
             wf_verdict='changes needed'
             [ "$RECEIVE_ACCEPTED" != yes ] || wf_verdict=accepted
@@ -7012,9 +7262,7 @@ role_receive() (
             "a person reviews pull request $RECEIVE_NUMBER by hand"
     fi
     if [ "$RECEIVE_ACCEPTED" != yes ]; then
-        receive_stop "the lead auditor asks for changes." \
-            "the author fixes the findings, then run $RECEIVE_RETRY again" \
-            "changes needed"
+        receive_changes_needed
     fi
     if [ "$RECEIVE_AUDIT_FRESH" = yes ]; then
         printf 'Lead: accepted\n'

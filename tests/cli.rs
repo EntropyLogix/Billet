@@ -29095,7 +29095,16 @@ case "$1 $2" in
         exit $?
         ;;
     "pr comment")
+        i=0
+        [ -f "$GH_DIR/comment-count" ] && i=$(cat "$GH_DIR/comment-count")
+        i=$((i + 1))
+        printf '%s\n' "$i" > "$GH_DIR/comment-count"
         printf '%s\n' "$*" >> "$GH_DIR/comments.log"
+        prev=
+        for a in "$@"; do
+            [ "$prev" = --body ] && printf '%s' "$a" > "$GH_DIR/comment-$i.body"
+            prev=$a
+        done
         exit 0
         ;;
     "pr checks")
@@ -29318,6 +29327,38 @@ for d in $PATH; do
 done
 IFS=$oldifs
 [ -n "$real" ] || { echo 'receive fixture: no real git' >&2; exit 127; }
+if [ "$1" = -C ] && [ "$3" = ls-remote ] && [ -f "$GH_DIR/move-after-base-read" ]; then
+    kind=other
+    [ "$4" = origin ] && kind=origin
+    [ "$4" = "$(cat "$GH_DIR/fork-url")" ] && kind=fork
+    if [ "$kind" = fork ]; then
+        printf 'x\n' >>"$GH_DIR/fork-reads"
+        [ "$(wc -l <"$GH_DIR/fork-reads")" -ge 2 ] && touch "$GH_DIR/base-read-armed"
+    fi
+    if [ "$kind" = origin ] && [ -f "$GH_DIR/base-read-armed" ]; then
+        "$real" "$@" || exit $?
+        pr=$(cat "$GH_DIR/move-after-base-read") || exit 1
+        path=$GH_DIR/pr-$pr.json
+        jq '.head.sha="1111111111111111111111111111111111111111"' "$path" >"$path.tmp" &&
+            mv "$path.tmp" "$path" &&
+            rm -f "$GH_DIR/move-after-base-read" "$GH_DIR/base-read-armed"
+        exit $?
+    fi
+fi
+if [ "$1" = -C ] && [ "$3" = ls-remote ] && [ -f "$GH_DIR/move-after-fork-read" ] &&
+    [ "$4" = "$(cat "$GH_DIR/fork-url")" ]; then
+    "$real" "$@" || exit $?
+    if [ ! -f "$GH_DIR/fork-read-seen" ]; then
+        touch "$GH_DIR/fork-read-seen"
+        exit $?
+    fi
+    pr=$(cat "$GH_DIR/move-after-fork-read") || exit 1
+    path=$GH_DIR/pr-$pr.json
+    jq '.head.sha="1111111111111111111111111111111111111111"' "$path" > "$path.tmp" &&
+        mv "$path.tmp" "$path" &&
+        rm -f "$GH_DIR/move-after-fork-read" "$GH_DIR/fork-read-seen"
+    exit $?
+fi
 if [ "$1" = -C ] && [ "$3" = commit ] && [ "$4" = --only ] && [ "$5" = -m ] &&
     [ -f "$GH_DIR/renumber-date" ]; then
     case $6 in
@@ -30755,20 +30796,48 @@ fn loop_receive_stops_for_safety() {
     }
     f.write_pr(7, "work", &sha, true);
     f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
     fs::write(f.d.join("response-lead"), "Problems in the diff.\n").unwrap();
-    let (_, err) = f.receive_fail(&["receive", "7"]);
+    let (out, err) = f.receive_fail(&["receive", "7"]);
     assert!(
         err.contains("the lead audit session gave no clean verdict"),
         "{err}"
     );
-    fs::write(
-        f.d.join("response-lead"),
-        "The fix list.\n\nVerdict: changes needed\n",
-    )
-    .unwrap();
-    let (_, err) = f.receive_fail(&["receive", "7"]);
-    assert!(err.contains("the lead auditor asks for changes"), "{err}");
-    assert!(err.contains("Verdict: changes needed"), "{err}");
+    let mut paths = out
+        .lines()
+        .filter_map(|line| line.strip_prefix("Reports: "));
+    let partial = PathBuf::from(paths.next().unwrap_or_else(|| panic!("{out}\n{err}")));
+    assert!(paths.next().is_none(), "{out}");
+    assert!(partial.join("audit-2.md").is_file(), "{partial:?}");
+    assert!(!partial.join("audit-lead.md").exists(), "{partial:?}");
+    for (lead, refusal) in [
+        ("Finding: ", "not three nonempty strings"),
+        ("No findings.", "but gave no findings"),
+        (
+            r#"Finding: ["place", 1, "result"]"#,
+            "not three nonempty strings",
+        ),
+    ] {
+        fs::write(
+            f.d.join("response-lead"),
+            format!("{lead}\n\nVerdict: changes needed\n"),
+        )
+        .unwrap();
+        let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+        assert!(err.contains(refusal), "{out}\n{err}");
+        assert!(err.contains("Verdict: changes needed"), "{err}");
+        assert!(
+            !out.contains("Comment:") && !out.contains("Post this comment?"),
+            "{out}"
+        );
+        assert!(!f.d.join("comments.log").exists(), "{out}");
+        let reports = out
+            .lines()
+            .find_map(|l| l.strip_prefix("Reports: "))
+            .unwrap();
+        assert!(Path::new(reports).join("audit-lead.md").is_file(), "{out}");
+    }
+    assert!(!partial.exists(), "{partial:?}");
     fs::remove_file(f.d.join("response-lead")).unwrap();
     fs::write(f.d.join("gh-no-auth"), "").unwrap();
     let _ = fs::remove_file(f.d.join("gh.log"));
@@ -33598,6 +33667,963 @@ fn loop_receive_invoke_and_install() {
             && rules.contains("Verdict: changes needed"),
         "{rules}"
     );
+}
+
+#[cfg(unix)]
+fn receive_finding(place: &str, problem: &str, expected: &str) -> String {
+    format!("Finding: {}", json!([place, problem, expected]))
+}
+
+#[cfg(unix)]
+fn run_receive_comment_blt(fork: &Path, cmds: &str) {
+    let blt_bin_dir = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path_env = format!(
+        "{}:{}",
+        blt_bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run_out = Command::new("sh")
+        .args(["-eu", "-c", cmds])
+        .current_dir(fork)
+        .env_remove("BLT_DIR")
+        .env("XDG_STATE_HOME", fork.join("xdg"))
+        .env("PATH", path_env)
+        .output()
+        .unwrap();
+    assert!(
+        run_out.status.success(),
+        "comment commands failed: {}\n{}\n{cmds}",
+        String::from_utf8_lossy(&run_out.stdout),
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_changes_comment_uses_the_issue_key_after_sync() {
+    let f = Fork::new("receive-changes-renumber");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let made = f.make("Local fix", "feature.txt", "feature\n");
+    assert_eq!(made.id, "B2");
+    f.ok(&["contribute", &made.id]);
+    let branch = format!("contribute/{}", made.key);
+    let sha = fork_git(&f.origin, &["rev-parse", &branch])
+        .trim()
+        .to_string();
+    f.write_pr(7, &branch, &sha, true);
+    f.write_runs(&[f.tracked_run(7, &branch, 555, "completed", json!("success"))]);
+    fs::write(
+        f.d.join("response-lead"),
+        format!(
+            "{}\n{}\n\nVerdict: changes needed\n",
+            receive_finding("feature.txt:1", "wrong text", "fix it."),
+            receive_finding("feature.txt:1", "no test", "add a test.")
+        ),
+    )
+    .unwrap();
+    let (out, _) = f.receive_fail_stdin(&["receive", "7"], "yes\nyes\n");
+    assert!(
+        out.contains("Posted the comment on pull request 7.\n"),
+        "{out}"
+    );
+    let body = fs::read_to_string(f.d.join("comment-1.body")).unwrap();
+    assert_eq!(f.owner_issue("Upstream fix"), "B2");
+    let upstream = show_value(&f.owner, "B2");
+    let mut lines = body.lines().skip_while(|line| *line != "blt-loop sync");
+    assert_eq!(lines.next(), Some("blt-loop sync"));
+    let sync = f.ok(&["sync"]);
+    assert!(sync.contains(&format!("B2 ({}) -> B3", made.key)), "{sync}");
+    let cmds = lines.by_ref().take(3).collect::<Vec<_>>().join("\n");
+    run_receive_comment_blt(&f.fork, &cmds);
+    assert_eq!(show_value(&f.fork, "B2"), upstream);
+    let reopened = show_value(&f.fork, "B3");
+    assert_eq!(reopened["key"], made.key.as_str());
+    assert_eq!(reopened["status"], "open");
+    let notes = issue_notes(&f.fork, "B3");
+    for finding in [
+        "owner: feature.txt:1: wrong text; fix it.",
+        "owner: feature.txt:1: no test; add a test.",
+    ] {
+        assert!(
+            notes.iter().any(|line| line.ends_with(finding)),
+            "{notes:?} lacks {finding:?}"
+        );
+    }
+    let work = lines.next().unwrap();
+    let contribute = lines.next().unwrap();
+    assert_eq!(work, format!("/blt-loop work {}", made.key));
+    assert_eq!(contribute, format!("/blt-loop contribute {}", made.key));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_changes_comment_works_for_an_open_issue() {
+    let f = Fork::new("receive-changes-open-issue");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let id = f.owner_issue("Fix receive findings");
+    let key = key_of(&f.owner, &id);
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let sha = f.pr_branch("work", |dir| {
+        ok(dir, &["note", &id, "Sent work"]);
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    fork_git(&f.fork, &["merge", "--ff-only", "work"]);
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    let findings = [
+        "feature.txt:1: wrong text; fix it.",
+        "feature.txt:1: no test; add a test.",
+    ];
+    fs::write(
+        f.d.join("response-lead"),
+        format!(
+            "{}\n{}\n\nVerdict: changes needed\n",
+            receive_finding("feature.txt:1", "wrong text", "fix it."),
+            receive_finding("feature.txt:1", "no test", "add a test.")
+        ),
+    )
+    .unwrap();
+    let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+    assert!(
+        out.contains("Posted the comment on pull request 7."),
+        "{out}\n{err}"
+    );
+    let body = fs::read_to_string(f.d.join("comment-1.body")).unwrap();
+    let mut lines = body.lines().skip_while(|line| *line != "blt-loop sync");
+    assert_eq!(lines.next(), Some("blt-loop sync"));
+    f.ok(&["sync"]);
+    assert_eq!(show_value(&f.fork, &key)["status"], "open");
+    let blt_cmds = lines
+        .take_while(|line| !line.starts_with("/blt-loop "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    run_receive_comment_blt(&f.fork, &blt_cmds);
+    assert_eq!(show_value(&f.fork, &key)["status"], "open");
+    let notes = issue_notes(&f.fork, &key);
+    for finding in findings {
+        assert_eq!(
+            notes
+                .iter()
+                .filter(|line| line.ends_with(&format!("owner: {finding}")))
+                .count(),
+            1,
+            "{notes:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_workflow_changes_needed_comment() {
+    let f = Fork::new("receive-workflow-changes-needed");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(dir.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "action_required", Value::Null)]);
+    let finding = ".github/workflows/ci.yml:1: wrong trigger; use pull_request.";
+    let lead_finding = receive_finding(
+        ".github/workflows/ci.yml:1",
+        "wrong trigger",
+        "use pull_request.",
+    );
+    fs::write(
+        f.d.join("response-lead"),
+        format!("{lead_finding}\n\nVerdict: changes needed\n"),
+    )
+    .unwrap();
+    for (i, (args, input, expected_count)) in [
+        (&["receive", "7"][..], None, 0),
+        (&["receive", "7"][..], Some("yes\n"), 1),
+        (&["receive", "7", "--audit-only"][..], Some("yes\n"), 1),
+        (&["receive", "7"][..], Some("yes\n"), 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == 3 {
+            fs::write(
+                f.d.join("mutate"),
+                "#!/bin/sh\njq '.head.sha=\"1111111111111111111111111111111111111111\"' \"$GH_DIR/pr-7.json\" > \"$GH_DIR/m.tmp\" && mv \"$GH_DIR/m.tmp\" \"$GH_DIR/pr-7.json\"\nrm -f \"$GH_DIR/mutate\"\n",
+            )
+            .unwrap();
+            set_mode(&f.d.join("mutate"), 0o755);
+        }
+        let (out, err) = match input {
+            Some(text) => f.receive_fail_stdin(args, text),
+            None => f.receive_fail(args),
+        };
+        if args.contains(&"--audit-only") {
+            assert!(out.contains("Audit verdict: changes needed\n"), "{out}");
+            assert!(
+                out.contains(&format!("Findings:\n  {lead_finding}\n")),
+                "{out}"
+            );
+            assert!(err.contains("changes .github/workflows/"), "{err}");
+            assert!(!out.contains("Comment:"), "{out}");
+            assert!(!out.contains("Post this comment?"), "{out}");
+        } else {
+            assert!(out.contains("Verdict: changes needed\n"), "{out}");
+            assert!(
+                out.contains(&format!("Findings:\n  {lead_finding}\n")),
+                "{out}"
+            );
+            assert!(out.contains("Comment:\n"), "{out}");
+            assert!(out.contains(&format!("- {finding}")), "{out}");
+            assert!(out.contains("Post this comment? Type yes.\n"), "{out}");
+            if i == 3 {
+                assert!(err.contains("moved during the run"), "{err}");
+                assert!(!out.contains("Posted the comment"), "{out}");
+            } else if input.is_some() {
+                assert!(
+                    out.contains("Posted the comment on pull request 7.\n"),
+                    "{out}"
+                );
+            } else {
+                assert!(err.contains("the comment was not posted"), "{err}");
+            }
+        }
+        match expected_count {
+            0 => assert!(!f.d.join("comment-count").exists(), "{out}"),
+            n => assert_eq!(
+                fs::read_to_string(f.d.join("comment-count"))
+                    .unwrap()
+                    .trim(),
+                n.to_string(),
+                "{out}"
+            ),
+        }
+        if expected_count == 1 {
+            let body = fs::read_to_string(f.d.join("comment-1.body")).unwrap();
+            assert!(body.contains(&format!("- {finding}")), "{body}");
+        }
+        assert!(!out.contains("Pushed:"), "{out}");
+        assert_eq!(
+            fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
+            sha,
+            "receive never pushes"
+        );
+        assert!(!f.d.join("merge-called").exists(), "receive never merges");
+        assert!(!f.d.join("approved-555").exists(), "receive never approves");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_changes_needed_comment_and_reports() {
+    let f = Fork::new("receive-changes-needed");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let id = f.owner_issue("Fix receive findings");
+    let key = key_of(&f.owner, &id);
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let sha = f.pr_branch("work", |dir| {
+        ok(dir, &["claim", &id, "--by", "dev"]);
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        ok(
+            dir,
+            &[
+                "close",
+                &id,
+                "--reason",
+                "done",
+                "--summary",
+                "added feature",
+            ],
+        );
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    let ignored = receive_finding("ignored.rs:1", "inside fence", "ignore it.");
+    let ignored2 = receive_finding("ignored2.rs:2", "inside tilde fence", "ignore it.");
+    let a_finding = receive_finding("src/a.rs:10", "skips check", "add check.");
+    let flag_finding = receive_finding("--flag", "don't skip ``` check", "quote it.");
+    let long_finding = receive_finding(
+        "src/b.rs:20",
+        &format!("keeps bad data. {}", "ą".repeat(520)),
+        "Reject the bad data.",
+    );
+    let semicolon_finding = receive_finding(
+        "src/check.rs:10",
+        &format!(
+            "skips the limit; {}",
+            "Extra detail. ".repeat(41).trim_end()
+        ),
+        "Reject the bad data.",
+    );
+    let result_finding = receive_finding(
+        "src/check.rs:11",
+        &format!(
+            "skips the limit. {}",
+            "Extra detail. ".repeat(41).trim_end()
+        ),
+        "Reject the bad data; keep the last good value.",
+    );
+    let long_result = receive_finding(
+        "src/queue.rs:40",
+        &format!(
+            "accepts a stale token.{}",
+            " The client sees success.".repeat(12)
+        ),
+        &format!(
+            "Return HTTP 409 for a stale token.{}; keep the audit log.",
+            " The audit log keeps a record.".repeat(12)
+        ),
+    );
+    let lead_text = format!(
+        "Summary before findings.\n```\n{ignored}\n```\n~~~sh\n{ignored2}\n~~~\n{a_finding}\n{flag_finding}\n{long_finding}\n{semicolon_finding}\n{result_finding}\n{long_result}\n\nVerdict: changes needed\n"
+    );
+    fs::write(f.d.join("response-lead"), &lead_text).unwrap();
+
+    for answer in [None, Some("no\n")] {
+        let (out, err) = match answer {
+            None => f.receive_fail(&["receive", "7"]),
+            Some(input) => f.receive_fail_stdin(&["receive", "7"], input),
+        };
+        assert!(!f.d.join("comments.log").exists(), "{answer:?}: {out}");
+        assert!(!f.d.join("comment-count").exists(), "{answer:?}: {out}");
+        let reports_idx = out.find("Reports: ").unwrap_or_else(|| panic!("{out}"));
+        let verdict_idx = out
+            .find("Verdict: changes needed\n")
+            .unwrap_or_else(|| panic!("{out}"));
+        let findings_idx = out.find("Findings:\n").unwrap_or_else(|| panic!("{out}"));
+        let comment_idx = out.find("Comment:\n").unwrap_or_else(|| panic!("{out}"));
+        let prompt_idx = out
+            .find("Post this comment? Type yes.\n")
+            .unwrap_or_else(|| panic!("{out}"));
+        assert!(
+            reports_idx < verdict_idx
+                && verdict_idx < findings_idx
+                && findings_idx < comment_idx
+                && comment_idx < prompt_idx,
+            "{out}"
+        );
+        let comment_out = &out[comment_idx..];
+        assert!(comment_out.contains("blt-loop sync"), "{out}");
+        assert!(
+            comment_out.contains(&format!("blt reopen {key} --reason")),
+            "{out}"
+        );
+        assert_eq!(
+            comment_out
+                .matches(&format!("blt note {key} --by owner"))
+                .count(),
+            6,
+            "{out}"
+        );
+        assert!(!comment_out.contains("ignored.rs"), "{out}");
+        assert!(!comment_out.contains("ignored2.rs"), "{out}");
+        assert!(
+            comment_out.contains(&format!("/blt-loop work {key}")),
+            "{out}"
+        );
+        assert!(
+            comment_out.contains(&format!("/blt-loop contribute {key}")),
+            "{out}"
+        );
+        assert!(err.contains("the comment was not posted"), "{err}");
+        assert!(err.contains("Verdict: changes needed\n"), "{err}");
+    }
+
+    let reports1 = PathBuf::from(
+        f.receive_fail(&["receive", "7"])
+            .0
+            .lines()
+            .find_map(|l| l.strip_prefix("Reports: "))
+            .unwrap(),
+    );
+    assert!(reports1.join("audit-lead.md").is_file(), "{reports1:?}");
+    assert!(reports1.join("decision.md").is_file(), "{reports1:?}");
+
+    let sha_other = f.pr_branch("other-pr", |dir| {
+        fs::write(dir.join("other.txt"), "other\n").unwrap();
+    });
+    f.write_pr(8, "other-pr", &sha_other, true);
+    let mut run8 = f.ci_run(8, &sha_other, 556, "completed", json!("success"));
+    run8["head_branch"] = json!("other-pr");
+    run8["pull_requests"][0]["head"]["ref"] = json!("other-pr");
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success")), run8]);
+    let (out_other, _) = f.receive_fail(&["receive", "8"]);
+    let reports_other = PathBuf::from(
+        out_other
+            .lines()
+            .find_map(|l| l.strip_prefix("Reports: "))
+            .unwrap(),
+    );
+    assert!(reports_other.is_dir(), "{reports_other:?}");
+    assert!(
+        reports1.is_dir(),
+        "another PR does not remove PR 7 reports: {reports1:?}"
+    );
+
+    let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+    assert!(
+        out.contains("Posted the comment on pull request 7.\n"),
+        "{out}"
+    );
+    assert!(err.contains("Verdict: changes needed\n"), "{err}");
+    assert_eq!(
+        fs::read_to_string(f.d.join("comment-count"))
+            .unwrap()
+            .trim(),
+        "1"
+    );
+    let body = fs::read_to_string(f.d.join("comment-1.body")).unwrap();
+    assert!(
+        body.contains(&format!("issue key `{key}`")) && body.contains("````sh\n"),
+        "{body}"
+    );
+    let sync_i = body.find("blt-loop sync\n").unwrap();
+    let reopen_i = body
+        .find(&format!(
+            "blt reopen {key} --reason 'Pull request #7 needs changes'"
+        ))
+        .unwrap();
+    let note1_i = body
+        .find(&format!(
+            "blt note {key} --by owner 'src/a.rs:10: skips check; add check.'\n"
+        ))
+        .unwrap();
+    let note2_i = body
+        .find(&format!(
+            "blt note {key} --by owner -- '--flag: don'\\''t skip ``` check; quote it.'\n"
+        ))
+        .unwrap();
+    let work_i = body.find(&format!("/blt-loop work {key}\n")).unwrap();
+    let contrib_i = body.find(&format!("/blt-loop contribute {key}\n")).unwrap();
+    assert!(
+        sync_i < reopen_i
+            && reopen_i < note1_i
+            && note1_i < note2_i
+            && note2_i < work_i
+            && work_i < contrib_i,
+        "{body}"
+    );
+    assert_eq!(
+        body.matches(&format!("blt note {key} --by owner")).count(),
+        6,
+        "{body}"
+    );
+    assert!(
+        !reports1.exists(),
+        "next receive 7 removes old reports of PR 7: {reports1:?}"
+    );
+    assert!(
+        !reports1.ancestors().nth(6).unwrap().exists(),
+        "{reports1:?}"
+    );
+    let reports2 = PathBuf::from(
+        out.lines()
+            .find_map(|l| l.strip_prefix("Reports: "))
+            .unwrap(),
+    );
+    assert!(reports2.join("audit-lead.md").is_file(), "{reports2:?}");
+    assert!(
+        reports_other.is_dir(),
+        "receive 7 keeps PR 8 reports: {reports_other:?}"
+    );
+    let hidden_wt = reports2.ancestors().nth(6).unwrap();
+    fork_git(
+        hidden_wt,
+        &["update-index", "--assume-unchanged", "feature.txt"],
+    );
+    let hidden_work = hidden_wt.join("feature.txt");
+    fs::write(&hidden_work, "hidden local work\n").unwrap();
+
+    fork_git(&f.fork, &["checkout", "-q", "work"]);
+    let blt_cmds = body
+        .lines()
+        .skip_while(|line| *line != "blt-loop sync")
+        .skip(1)
+        .take_while(|line| !line.starts_with("/blt-loop "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    run_receive_comment_blt(&f.fork, &blt_cmds);
+    let shown = ok(&f.fork, &["show", &id]);
+    assert!(shown.contains("status: open\n"), "{shown}");
+    assert!(
+        shown.contains("owner: src/a.rs:10: skips check; add check.\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("owner: --flag: don't skip ``` check; quote it.\n"),
+        "{shown}"
+    );
+    let long_note = shown
+        .lines()
+        .filter_map(|line| line.split_once("owner: ").map(|(_, text)| text))
+        .find(|text| text.starts_with("src/b.rs:20: "))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert!(
+        long_note.starts_with("src/b.rs:20: keeps bad data."),
+        "{long_note}"
+    );
+    assert!(
+        long_note.ends_with("...; Reject the bad data."),
+        "{long_note}"
+    );
+    assert!(long_note.chars().count() <= 500, "{long_note}");
+    let semicolon_note = shown
+        .lines()
+        .filter_map(|line| line.split_once("owner: ").map(|(_, text)| text))
+        .find(|text| text.starts_with("src/check.rs:10: "))
+        .unwrap_or_else(|| panic!("{shown}"))
+        .strip_prefix("src/check.rs:10: ")
+        .unwrap();
+    assert!(
+        semicolon_note.starts_with("skips the limit; "),
+        "{semicolon_note}"
+    );
+    assert!(
+        semicolon_note.ends_with("; Reject the bad data."),
+        "{semicolon_note}"
+    );
+    assert!(
+        "src/check.rs:10: ".len() + semicolon_note.chars().count() <= 500,
+        "{semicolon_note}"
+    );
+    let result_note = shown
+        .lines()
+        .filter_map(|line| line.split_once("owner: ").map(|(_, text)| text))
+        .find(|text| text.starts_with("src/check.rs:11: skips the limit."))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert!(
+        result_note.ends_with("; Reject the bad data; keep the last good value."),
+        "{result_note}"
+    );
+    assert!(result_note.chars().count() <= 500, "{result_note}");
+    let queue_note = shown
+        .lines()
+        .filter_map(|line| line.split_once("owner: ").map(|(_, text)| text))
+        .find(|text| text.starts_with("src/queue.rs:40: accepts a stale token."))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert!(
+        queue_note.contains("Return HTTP 409 for a stale token."),
+        "{queue_note}"
+    );
+    assert!(
+        queue_note.ends_with("; keep the audit log."),
+        "{queue_note}"
+    );
+    assert!(queue_note.chars().count() <= 500, "{queue_note}");
+    fork_git(&f.fork, &["checkout", "-fq", "main"]);
+
+    fs::remove_file(f.d.join("comments.log")).unwrap();
+    fs::remove_file(f.d.join("comment-count")).unwrap();
+    fs::remove_file(f.d.join("comment-1.body")).unwrap();
+    let move_on_read = f.d.join("move-after-fork-read");
+    fs::write(&move_on_read, "7\n").unwrap();
+    let (out_moved, err_moved) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+    assert!(!move_on_read.exists(), "{out_moved}\n{err_moved}");
+    assert!(
+        out_moved.contains("Post this comment? Type yes.\n"),
+        "{out_moved}"
+    );
+    assert!(err_moved.contains("moved during the run"), "{err_moved}");
+    assert!(!f.d.join("comments.log").exists(), "{out_moved}");
+    assert!(!reports2.join("audit-lead.md").exists(), "{reports2:?}");
+    assert_eq!(
+        fs::read_to_string(&hidden_work).unwrap(),
+        "hidden local work\n"
+    );
+
+    let moved_reports = PathBuf::from(
+        out_moved
+            .lines()
+            .find_map(|l| l.strip_prefix("Reports: "))
+            .unwrap(),
+    );
+    assert!(
+        moved_reports.join("audit-lead.md").is_file(),
+        "{moved_reports:?}"
+    );
+    let draft = moved_reports
+        .ancestors()
+        .nth(6)
+        .unwrap()
+        .join("local-draft.txt");
+    fs::write(&draft, "draft beside the code\n").unwrap();
+    let extra = moved_reports.join("audit-3.md");
+    fs::write(&extra, "manual report\n").unwrap();
+    let unrelated = f.d.join("oxstate/blt-loop/receive/blt-loop-pr-7-manual/pr");
+    fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
+    fork_git(
+        &f.owner,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            unrelated.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    fs::write(unrelated.join("keep.txt"), "manual work\n").unwrap();
+    let pr_path = f.d.join("pr-7.json");
+    let mut pr: Value = serde_json::from_slice(&fs::read(&pr_path).unwrap()).unwrap();
+    pr["state"] = json!("closed");
+    fs::write(&pr_path, pr.to_string()).unwrap();
+    let (_, err_closed) = f.receive_fail(&["receive", "7"]);
+    assert!(
+        err_closed.contains("not an open pull request"),
+        "{err_closed}"
+    );
+    assert!(
+        !moved_reports.join("audit-lead.md").exists(),
+        "{moved_reports:?}"
+    );
+    assert!(
+        !moved_reports.join("decision.md").exists(),
+        "{moved_reports:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&draft).unwrap(),
+        "draft beside the code\n"
+    );
+    assert_eq!(fs::read_to_string(&extra).unwrap(), "manual report\n");
+    assert!(
+        reports_other.join("audit-lead.md").is_file(),
+        "{reports_other:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(unrelated.join("keep.txt")).unwrap(),
+        "manual work\n"
+    );
+
+    let (out_ao, err_ao) = f.receive_fail(&["receive", "8", "--audit-only"]);
+    assert!(!out_ao.contains("Comment:"), "{out_ao}");
+    assert!(!out_ao.contains("Post this comment?"), "{out_ao}");
+    assert!(!f.d.join("comments.log").exists(), "{err_ao}");
+
+    let (out_no_issue, _) = f.receive_fail_stdin(&["receive", "8"], "yes\n");
+    assert!(
+        out_no_issue.contains("Posted the comment on pull request 8.\n"),
+        "{out_no_issue}"
+    );
+    let body8 = fs::read_to_string(f.d.join("comment-1.body")).unwrap();
+    assert!(
+        body8.contains("Changes needed on pull request #8:\n")
+            && body8.contains("- src/a.rs:10: skips check; add check.\n")
+            && !body8.contains("blt reopen")
+            && !body8.contains("blt note")
+            && !body8.contains("/blt-loop"),
+        "{body8}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_keeps_a_paused_rebase_when_clearing_reports() {
+    let f = Fork::new("receive-paused-rebase");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    fs::write(
+        f.d.join("response-lead"),
+        format!(
+            "{}\nVerdict: changes needed\n",
+            receive_finding("feature.txt:1", "wrong text", "fix it.")
+        ),
+    )
+    .unwrap();
+    let (out, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("the comment was not posted"), "{out}\n{err}");
+    let reports = Path::new(
+        out.lines()
+            .find_map(|line| line.strip_prefix("Reports: "))
+            .unwrap(),
+    );
+    assert!(reports.join("audit-lead.md").is_file(), "{reports:?}");
+    let wt = reports
+        .ancestors()
+        .find(|path| path.join(".git").is_file())
+        .unwrap();
+    let old_head = fork_git(wt, &["rev-parse", "HEAD"]);
+    let local = wt.join("local.txt");
+    fs::write(&local, "local work\n").unwrap();
+    fork_git(wt, &["add", "local.txt"]);
+    fork_git(wt, &["commit", "-qm", "Local work"]);
+    let git_dir = fork_git(wt, &["rev-parse", "--absolute-git-dir"]);
+    let rebase = Path::new(git_dir.trim()).join("rebase-merge");
+    fork_git(
+        wt,
+        &[
+            "-c",
+            r#"sequence.editor=sh -c 'printf "break\n" >"$1.new" && cat "$1" >>"$1.new" && mv "$1.new" "$1"' sh"#,
+            "rebase",
+            "-qi",
+            old_head.trim(),
+        ],
+    );
+    assert_eq!(fork_git(wt, &["rev-parse", "HEAD"]), old_head);
+    assert!(rebase.join("orig-head").is_file(), "{rebase:?}");
+    assert!(fork_git(wt, &["status", "--porcelain", "-uno"]).is_empty());
+    let pr_path = f.d.join("pr-7.json");
+    let mut pr: Value = serde_json::from_slice(&fs::read(&pr_path).unwrap()).unwrap();
+    pr["state"] = json!("closed");
+    fs::write(&pr_path, pr.to_string()).unwrap();
+    let (_, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("not an open pull request"), "{err}");
+    assert!(!reports.join("audit-lead.md").exists(), "{reports:?}");
+    assert!(!reports.join("decision.md").exists(), "{reports:?}");
+    assert!(rebase.join("orig-head").is_file(), "{rebase:?}");
+    fork_git(wt, &["rebase", "--continue"]);
+    assert_eq!(fs::read_to_string(&local).unwrap(), "local work\n");
+}
+
+#[cfg(unix)]
+fn receive_changes_fork(name: &str, lead_text: &str) -> Fork {
+    let f = Fork::new(name);
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    fs::write(f.d.join("response-lead"), lead_text).unwrap();
+    f
+}
+
+#[cfg(unix)]
+fn receive_reports_dir(out: &str) -> PathBuf {
+    PathBuf::from(
+        out.lines()
+            .find_map(|line| line.strip_prefix("Reports: "))
+            .unwrap_or_else(|| panic!("{out}")),
+    )
+}
+
+#[cfg(unix)]
+fn receive_close_pr(f: &Fork, number: u32) {
+    let path = f.d.join(format!("pr-{number}.json"));
+    let mut pr: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pr["state"] = json!("closed");
+    fs::write(&path, pr.to_string()).unwrap();
+}
+
+#[cfg(unix)]
+fn files_named(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            files_named(&path, name, found);
+        } else if path.file_name().is_some_and(|n| n == name) {
+            found.push(path);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_reads_the_head_after_the_remote_base_for_the_comment() {
+    let lead = format!(
+        "{}\nVerdict: changes needed\n",
+        receive_finding("feature.txt:1", "wrong text", "fix it.")
+    );
+    let f = receive_changes_fork("receive-head-after-base", &lead);
+    let sha = fork_git(&f.fork, &["rev-parse", "work"]);
+    fs::write(f.d.join("move-after-base-read"), "7\n").unwrap();
+    let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+    assert!(
+        !f.d.join("move-after-base-read").exists(),
+        "the stub did not move the head: {out}\n{err}"
+    );
+    assert!(out.contains("Post this comment? Type yes.\n"), "{out}");
+    assert!(err.contains("moved during the run"), "{err}");
+    assert!(!f.d.join("comments.log").exists(), "{out}\n{err}");
+    assert!(!f.d.join("comment-count").exists(), "{out}\n{err}");
+
+    let path = f.d.join("pr-7.json");
+    let mut pr: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pr["head"]["sha"] = json!(sha.trim());
+    fs::write(&path, pr.to_string()).unwrap();
+    let (out, _) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+    assert!(
+        out.contains("Posted the comment on pull request 7.\n"),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(f.d.join("comment-count"))
+            .unwrap()
+            .trim(),
+        "1"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_refuses_a_comment_with_a_bad_finding() {
+    let good = receive_finding("src/a.rs:10", "skips check", "add check.");
+    let bad = r#"Finding: ["src/b.rs:20", "", "add check."]"#;
+    let lead = format!("{good}\n{bad}\n\nVerdict: changes needed\n");
+    let f = receive_changes_fork("receive-bad-finding", &lead);
+    let (out, err) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+    assert!(!out.contains("Comment:"), "{out}");
+    assert!(!out.contains("Post this comment?"), "{out}");
+    assert!(
+        err.contains("not three nonempty strings") && err.contains("src/b.rs:20"),
+        "{err}"
+    );
+    assert!(!f.d.join("comments.log").exists(), "{out}\n{err}");
+    assert!(!f.d.join("comment-count").exists(), "{out}\n{err}");
+    let report = fs::read_to_string(receive_reports_dir(&out).join("audit-lead.md")).unwrap();
+    assert!(report.contains(&good) && report.contains(bad), "{report}");
+
+    let two = format!(
+        "{good}\n{}\n\nVerdict: changes needed\n",
+        receive_finding("src/c.rs:1", "bad", "fix.")
+    );
+    fs::write(f.d.join("response-lead"), two).unwrap();
+    let (out, _) = f.receive_fail_stdin(&["receive", "7"], "yes\n");
+    assert!(out.contains("Comment:"), "{out}");
+    let body = fs::read_to_string(f.d.join("comment-1.body")).unwrap();
+    assert_eq!(
+        body.matches("- ").count() + body.matches("blt note").count(),
+        2,
+        "{body}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_keeps_a_worktree_whose_reflog_holds_local_commits() {
+    let lead = format!(
+        "{}\nVerdict: changes needed\n",
+        receive_finding("feature.txt:1", "wrong text", "fix it.")
+    );
+    let f = receive_changes_fork("receive-reflog", &lead);
+    let (out, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("the comment was not posted"), "{out}\n{err}");
+    let reports = receive_reports_dir(&out);
+    let wt = reports
+        .ancestors()
+        .find(|path| path.join(".git").is_file())
+        .unwrap()
+        .to_path_buf();
+    let old_head = fork_git(&wt, &["rev-parse", "HEAD"]);
+    fs::write(wt.join("local.txt"), "local work\n").unwrap();
+    fork_git(&wt, &["add", "local.txt"]);
+    fork_git(&wt, &["commit", "-qm", "Local work"]);
+    let local = fork_git(&wt, &["rev-parse", "HEAD"]);
+    fork_git(&wt, &["checkout", "-q", "--detach", old_head.trim()]);
+    assert_eq!(fork_git(&wt, &["rev-parse", "HEAD"]), old_head);
+    assert!(fork_git(&wt, &["status", "--porcelain", "-uno"]).is_empty());
+    receive_close_pr(&f, 7);
+    let (_, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("not an open pull request"), "{err}");
+    assert!(!reports.join("audit-lead.md").exists(), "{reports:?}");
+    assert!(!reports.join("decision.md").exists(), "{reports:?}");
+    assert!(wt.join(".git").is_file(), "{wt:?}");
+    let reflog = fork_git(&wt, &["reflog", "show", "--format=%H", "HEAD"]);
+    assert!(reflog.contains(local.trim()), "{reflog}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_removes_a_clean_worktree_after_a_rebase() {
+    let lead = format!(
+        "{}\nVerdict: changes needed\n",
+        receive_finding("feature.txt:1", "wrong text", "fix it.")
+    );
+    let f = receive_changes_fork("receive-rebased-clean", &lead);
+    f.owner_issue("Owner later");
+    let (out, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("the comment was not posted"), "{out}\n{err}");
+    let reports = receive_reports_dir(&out);
+    let wt = reports
+        .ancestors()
+        .find(|path| path.join(".git").is_file())
+        .unwrap()
+        .to_path_buf();
+    let reflog = fork_git(&wt, &["reflog", "show", "--format=%gs", "HEAD"]);
+    assert!(reflog.contains("rebase"), "{reflog}");
+    receive_close_pr(&f, 7);
+    let (_, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("not an open pull request"), "{err}");
+    assert!(!reports.join("audit-lead.md").exists(), "{reports:?}");
+    assert!(!wt.exists(), "{wt:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_keeps_a_commit_held_only_by_a_worktree_ref() {
+    let lead = format!(
+        "{}\nVerdict: changes needed\n",
+        receive_finding("feature.txt:1", "wrong text", "fix it.")
+    );
+    let f = receive_changes_fork("receive-worktree-ref", &lead);
+    let (out, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("the comment was not posted"), "{out}\n{err}");
+    let reports = receive_reports_dir(&out);
+    let wt = reports
+        .ancestors()
+        .find(|path| path.join(".git").is_file())
+        .unwrap()
+        .to_path_buf();
+    let old_head = fork_git(&wt, &["rev-parse", "HEAD"]);
+    fs::write(wt.join("local.txt"), "local work\n").unwrap();
+    fork_git(&wt, &["add", "local.txt"]);
+    fork_git(&wt, &["commit", "-qm", "Local work"]);
+    let local = fork_git(&wt, &["rev-parse", "HEAD"]);
+    fork_git(&wt, &["update-ref", "refs/worktree/keep", local.trim()]);
+    fork_git(&wt, &["checkout", "-q", "--detach", old_head.trim()]);
+    assert!(fork_git(&wt, &["status", "--porcelain", "-uno"]).is_empty());
+    receive_close_pr(&f, 7);
+    let (_, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("not an open pull request"), "{err}");
+    assert!(!reports.join("audit-lead.md").exists(), "{reports:?}");
+    assert!(wt.join(".git").is_file(), "{wt:?}");
+    let reflog = fork_git(&wt, &["reflog", "show", "--format=%H", "HEAD"]);
+    assert!(reflog.contains(local.trim()), "{reflog}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_leaves_no_copy_of_a_codex_reply() {
+    let lead = format!(
+        "{}\nVerdict: changes needed\n",
+        receive_finding("feature.txt:1", "wrong text", "fix it.")
+    );
+    let f = receive_changes_fork("receive-codex-copy", &lead);
+    let (out, _) = f.receive_fail(&["receive", "7"]);
+    let reports = receive_reports_dir(&out);
+    assert!(
+        fs::read_dir(f.d.join("agent-calls")).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with("-codex.args")),
+        "the codex extra did not run"
+    );
+    assert!(reports.join("audit-lead.md").is_file(), "{reports:?}");
+    let workspace = reports
+        .ancestors()
+        .find(|path| path.join(".git").is_file())
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let mut copies = Vec::new();
+    files_named(&workspace, "last-message.txt", &mut copies);
+    assert!(copies.is_empty(), "{copies:?}");
+
+    receive_close_pr(&f, 7);
+    let (_, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("not an open pull request"), "{err}");
+    assert!(!reports.join("audit-lead.md").exists(), "{reports:?}");
+    assert!(!workspace.exists(), "{workspace:?}");
 }
 
 #[cfg(unix)]

@@ -499,14 +499,11 @@ main checkout, on the main branch of upstream.
   contribute runs, while a linked worktree or a branch with work not on
   `main` exists, and while `main` has changes that are not committed.
 
-If `blt-loop receive N` asks for changes, work in the fork's main checkout:
-
-1. Run `blt-loop sync`. If the issue got a new number, use that number.
-2. Run `blt reopen ID --reason "Pull request needs changes"`.
-3. Add each finding with `blt note ID "FINDING"`.
-4. Start a new round with `blt-loop dev ID` (or `blt-loop work ID`).
-   Fix the findings, pass the gates, and have the issue reviewed and closed.
-5. Run `blt-loop contribute ID` to update the same pull request.
+If `blt-loop receive N` asks for changes, run the commands from the
+comment in the fork's main checkout. The commands use the issue key,
+which stays the same when sync changes the issue number. Run sync,
+reopen the issue if it is closed, and add the notes. Then start the work
+and wait until the issue is closed before you run contribute.
 
 The owner of the upstream repository reviews and takes the pull request
 with `blt-loop receive N`, run in the main checkout on the main branch. It
@@ -533,6 +530,13 @@ request; else it asks the contributor to send the request again, and posts
 that comment only after the person says yes. A protected registry file or
 a change outside the one issue's registry files stops before audit. A
 workflow change stops after the diff audit when the contract is clear.
+When the lead asks for changes, `receive` prints the findings and the
+comment with commands for the author; it posts the comment only after
+the person types `yes` and the pull request head has not moved. A `Finding:`
+line that is not three nonempty strings stops it before the comment; the
+report path stays. This also
+works for a workflow change, but receive never pushes, approves CI or
+merges a pull request that changes a workflow.
 `blt-loop receive N` with `--audit-only` checks the candidate and runs
 the audit without waiting for `ci`; it prints `Findings:` and the
 verdict, and takes nothing: no push, no approve, no merge, no comment.
@@ -557,6 +561,9 @@ and prints
 When a `ci` run cannot be
 proved to belong to this pull request and head, receive does not merge.
 Fresh reports stay untracked in the kept worktree that `Reports:` names.
+The next run of `receive N` for the same pull request removes the old
+reports when that run ends, even if the pull request is closed.
+It keeps other local work and leaves worktrees it did not mark.
 
 ## Issue numbers in a fork
 

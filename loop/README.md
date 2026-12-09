@@ -15,8 +15,8 @@ audit, development) in role notes and documents, not in a status.
 | Step | The person runs | Result |
 | --- | --- | --- |
 | 0a | `blt approve ID`, only for a proposal | an `open` issue; `blt add` makes one at once |
-| 0b | optional: `/blt-loop designer ID` on an open issue | `design.md`, criteria for what the user sees |
-| 0c | optional: `/blt-loop architect ID` on an open issue | the contract, `architecture.md` with the steps of large work |
+| 0b | optional: `/blt-loop design ID` on an open issue | `design.md`, criteria for what the user sees |
+| 0c | optional: `/blt-loop arch ID` on an open issue | the contract, `architecture.md` with the steps of large work |
 | 0d | optional: `/blt-loop audit ID` on an open issue | `contract-audit.md` with findings about the contract before development |
 | 1 | `/blt-loop dev ID` | the issue is claimed, implemented, handed over with `blt review` |
 | 2 | optional: `/blt-loop audit ID --extra` (any number, in parallel) | `audit-2.md`, `audit-3.md`, … |
@@ -110,7 +110,7 @@ hand stays as it is.
 The agent, model and effort of each role come from the person's loop file:
 `$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
 Windows `%APPDATA%\blt\loop.json`. `work`, `config`, `invoke`, `receive`,
-`navigator` and `session one` read it. Its top-level keys `"invoke"` (see
+`navigate` and `session one` read it. Its top-level keys `"invoke"` (see
 [Roles from words](#roles-from-words)), `"supervisor"`, `"navigator"` and
 `"receive"` are all optional; `{}` is a valid file.
 
@@ -235,8 +235,8 @@ Agents use these internal forms; people do not need them:
   rules for it. An agent that picked the skill on its own runs it first.
 
 - `blt-loop session start ID ROLE [--extra N]`: start a role session in its
-  own process group and return at once. `ROLE` is `designer`,
-  `architect`, `dev`, `audit` or `close`; `--extra N` first makes
+  own process group and return at once. `ROLE` is `design`,
+  `arch`, `dev`, `audit` or `close`; `--extra N` first makes
   `audit-N.md`. `audit` starts the lead on an issue in review, and the
   contract auditor on an open issue or one claimed by the designer, the
   architect or the contract auditor; the contract auditor uses the
@@ -582,7 +582,7 @@ Example: PR #2: B118 became B122, then B130; PR #3: B102 kept its number.
 
 ## Navigator
 
-`/blt-loop navigator` starts the navigator: one long session with the
+`/blt-loop navigate` starts the navigator: one long session with the
 person over the whole project. Role sessions do one piece of work each; the
 navigator keeps the direction. It keeps what was decided and why, and the
 threads to come back to, in notes. It explains the questions of loop roles
@@ -622,7 +622,7 @@ printed thread ID uses `CHAPTER.TN`.
 
 The navigator makes a topic when none fits. The person can ask for any
 topic. It records results without being asked, with tool commands that ask
-nothing (`blt-loop navigator` prints them in its rules: `make`, `place
+nothing (`blt-loop navigate` prints them in its rules: `make`, `place
 DIR`, `chapter NAME TEXT`, `use CHAPTER`, `topic [CHAPTER.]NAME`, `decide
 [CHAPTER.]TOPIC TEXT`, `open [CHAPTER.]TOPIC TEXT`, `done
 [CHAPTER.]THREAD`, `show [CHAPTER.]TOPIC`, `move FROM.TOPIC TO`).
@@ -811,18 +811,18 @@ For an issue that is open or claimed, `Next:` follows the last role note:
 | --- | --- |
 | `proposed` | a person approves it (`blt approve ID`) |
 | deferred, `open` or claimed by the designer, the architect or the contract auditor | a person clears the defer (`blt defer ID --clear`) |
-| `open`, no role note | `blt-loop dev ID`, optionally after `blt-loop designer ID`, `blt-loop architect ID` and `blt-loop audit ID` |
-| `open`, last role note by the designer | `blt-loop dev ID`, optionally after `blt-loop architect ID` and `blt-loop audit ID` |
+| `open`, no role note | `blt-loop dev ID`, optionally after `blt-loop design ID`, `blt-loop arch ID` and `blt-loop audit ID` |
+| `open`, last role note by the designer | `blt-loop dev ID`, optionally after `blt-loop arch ID` and `blt-loop audit ID` |
 | `open`, last role note by the architect | `blt-loop dev ID`, optionally after `blt-loop audit ID` |
 | `open`, last role note by the contract auditor | `blt-loop dev ID` after `no findings`, `blt-loop dev ID` (contract accepted with notes) after `accepted with notes`, `blt-loop dev ID` (open contract findings as notes) after `go to dev`; else `blt-loop dev ID`, optionally after `blt-loop audit ID` |
-| claimed by the designer or the architect | `blt-loop designer ID` (the designer continues), or the same for the architect |
+| claimed by the designer or the architect | `blt-loop design ID` (the designer continues), or the same for the architect |
 | claimed by the contract auditor, verdict not set | `blt-loop audit ID` (the contract auditor continues) |
 | claimed by the contract auditor, `changes needed`, supervisor note `contract audit: go to dev` | `blt-loop dev ID` (open contract findings as notes) |
-| claimed by the contract auditor, `changes needed`, only a designer note | `blt-loop designer ID` (the designer wrote the contract) |
-| claimed by the contract auditor, `changes needed`, only an architect note | `blt-loop architect ID` (the architect wrote the contract) |
-| claimed by the contract auditor, `changes needed`, designer and architect notes | the owners of the findings, designer first: `blt-loop designer ID`, `blt-loop architect ID`, or `blt-loop designer ID`, then `blt-loop architect ID`; both when no finding names an owner |
+| claimed by the contract auditor, `changes needed`, only a designer note | `blt-loop design ID` (the designer wrote the contract) |
+| claimed by the contract auditor, `changes needed`, only an architect note | `blt-loop arch ID` (the architect wrote the contract) |
+| claimed by the contract auditor, `changes needed`, designer and architect notes | the owners of the findings, designer first: `blt-loop design ID`, `blt-loop arch ID`, or `blt-loop design ID`, then `blt-loop arch ID`; both when no finding names an owner |
 | claimed by the contract auditor, `changes needed`, no designer or architect note | change the contract by hand and run `blt unclaim ID` |
-| last `designer first:` or `architect first:` note without a later ready note | `blt-loop designer ID` (the designer goes first), or the same for the architect |
+| last `designer first:` or `architect first:` note without a later ready note | `blt-loop design ID` (the designer goes first), or the same for the architect |
 | claimed by `dev`, or `review` | as before: `blt-loop dev ID`, or the lead and closer steps |
 
 When a person changes the contract during a developer or lead session, the

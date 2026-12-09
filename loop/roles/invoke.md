@@ -10,7 +10,7 @@ session.
 - Start only a role that the person clearly asked for. For an issue role,
   use only the issue that the person named. If the role, the issue for an
   issue role, or the place is not clear, ask.
-- If the person asks for the navigator, run `{{LOOP}} navigator` here in
+- If the person asks for the navigator, run `{{LOOP}} navigate` here in
   both `here` and `session` mode. Do not ask for an issue ID. Run it here
   even if the person asks for a new session.
 - Start `work` only when the person asks for the whole loop: the command
@@ -39,7 +39,7 @@ output says, the same as when the person types the command.
 
 ## New session
 
-1. Run `{{LOOP}} session one ID ROLE`. ROLE is `designer`, `architect`,
+1. Run `{{LOOP}} session one ID ROLE`. ROLE is `design`, `arch`,
    `dev`, `audit` or `close`. For an extra auditor:
    `{{LOOP}} session one ID audit --extra [N]`; give N only when the person
    named it.

@@ -1,7 +1,7 @@
 ---
 name: blt-loop
-description: "Review loop for Billet issues: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use it when the person talks about the review, audit, handoff, rework or next step of a Billet issue. A role starts only when the person calls blt-loop by name, or asks in words when the person's loop file lets the agent do it. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigator | flow"
-argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID... | designer ID | architect ID | close ID | close ID... | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigator | flow"
+description: "Review loop for Billet issues: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use it when the person talks about the review, audit, handoff, rework or next step of a Billet issue. A role starts only when the person calls blt-loop by name, or asks in words when the person's loop file lets the agent do it. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID... | design ID | arch ID | close ID | close ID... | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigate | flow"
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID... | design ID | arch ID | close ID | close ID... | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigate | flow"
 allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*)
 ---
 
@@ -41,7 +41,7 @@ what its output says.
 are its supervisor: you start the roles of that issue, and only of that
 issue, with `blt-loop session start ID ROLE`. When the person started
 `blt-loop archive ID...`, you are its archivist. When the person started
-`blt-loop navigator`, you are the navigator for the whole session: you run
+`blt-loop navigate`, you are the navigator for the whole session: you run
 the navigator commands that its role text names. When the output of
 `blt-loop invoke` lets you, you start the role that the person asked for
 in words, as that output says.

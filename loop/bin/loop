@@ -1,25 +1,39 @@
 #!/bin/sh
 set -u
 
+newline='
+'
+
 resolve() {
-    file=$1
+    case $1 in
+        /*) file=$1 ;;
+        *) file=./$1 ;;
+    esac
     while [ -L "$file" ]; do
-        target=$(readlink "$file")
+        target=$(readlink "$file" && printf .) || return 1
+        target=${target%"$newline."}
         case $target in
             /*) file=$target ;;
-            *) file=$(dirname "$file")/$target ;;
+            *) file=${file%/*}/$target ;;
         esac
     done
-    printf '%s/%s\n' "$(cd "$(dirname "$file")" && pwd -P)" "$(basename "$file")"
+    dir=$(cd "${file%/*}/" && pwd -P && printf .) || return 1
+    dir=${dir%"$newline."}
+    printf '%s/%s.' "${dir%/}" "${file##*/}"
 }
 
-SELF=$(resolve "$0")
-SELF_DIR=$(dirname "$SELF")
-SKILL_DIR=$(cd "$SELF_DIR/.." && pwd)
+SELF=$(resolve "$0") || exit 2
+SELF=${SELF%.}
+SELF_DIR=${SELF%/*}
+SELF_DIR=${SELF_DIR:-/}
+SKILL_DIR=$(cd "$SELF_DIR/.." && pwd && printf .) || exit 2
+SKILL_DIR=${SKILL_DIR%"$newline."}
 LOOP=blt-loop
-on_path=$(command -v blt-loop 2>/dev/null) || on_path=
+on_path=$(command -v blt-loop 2>/dev/null && printf .) || on_path=
+on_path=${on_path%"$newline."}
 if [ -n "$on_path" ]; then
-    case $(resolve "$on_path") in
+    on_path=$(resolve "$on_path") || on_path=
+    case ${on_path%.} in
         "$SELF" | */skills/blt-loop/bin/loop) ;;
         *) on_path= ;;
     esac
@@ -40,8 +54,8 @@ Usage:
   blt-loop audit ID               contract auditor on open issues, lead auditor on review
   blt-loop audit ID --extra [N]   extra auditor N (the next free one without N)
   blt-loop audit ID...            archive auditor: check uncommitted archive summaries
-  blt-loop designer ID            designer: design what the user sees
-  blt-loop architect ID           architect: write the contract
+  blt-loop design ID              designer: design what the user sees
+  blt-loop arch ID                architect: write the contract
   blt-loop close ID               closer: integrate and close an accepted issue
   blt-loop close ID...            closer: commit uncommitted issue archives
   blt-loop contribute ID [--force]
@@ -70,7 +84,7 @@ Usage:
   blt-loop status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
   blt-loop report ID              run summary: sessions, time, tokens
-  blt-loop navigator              navigator: the long session with the person;
+  blt-loop navigate               navigator: the long session with the person;
                                   keeps decisions and open threads in notes
   blt-loop flow                   the review loop, step by step
   blt-loop fingerprint            code fingerprint for a handoff
@@ -86,20 +100,21 @@ Internal forms, for agents, not for people:
     blt-loop invoke
     blt-loop session start ID ROLE [--extra N]
     blt-loop session one ID ROLE [--extra [N]]
+                                  ROLE: design, arch, dev, audit or close
     blt-loop session wait ID [--timeout SECONDS]
     blt-loop session answer ID QUESTION-FILE
     blt-loop session stop ID
     blt-loop session probe AGENT MODEL EFFORT
-    blt-loop navigator make
-    blt-loop navigator place DIR
-    blt-loop navigator chapter NAME TEXT
-    blt-loop navigator use CHAPTER
-    blt-loop navigator topic [CHAPTER.]NAME
-    blt-loop navigator decide [CHAPTER.]TOPIC TEXT
-    blt-loop navigator open [CHAPTER.]TOPIC TEXT
-    blt-loop navigator done [CHAPTER.]THREAD
-    blt-loop navigator show [CHAPTER.]TOPIC
-    blt-loop navigator move FROM.TOPIC TO
+    blt-loop navigate make
+    blt-loop navigate place DIR
+    blt-loop navigate chapter NAME TEXT
+    blt-loop navigate use CHAPTER
+    blt-loop navigate topic [CHAPTER.]NAME
+    blt-loop navigate decide [CHAPTER.]TOPIC TEXT
+    blt-loop navigate open [CHAPTER.]TOPIC TEXT
+    blt-loop navigate done [CHAPTER.]THREAD
+    blt-loop navigate show [CHAPTER.]TOPIC
+    blt-loop navigate move FROM.TOPIC TO
 
 Run blt-loop inside the project that holds the Billet registry. In a linked
 git worktree it uses the main checkout's registry and records the worktree
@@ -146,9 +161,61 @@ absolute() {
 
 quote() {
     case $1 in
-        '' | *[!A-Za-z0-9_./~+,:@%=-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        '' | *[!A-Za-z0-9_./~+,:@%=-]*)
+            quoted=$(printf '%s.\n' "$1" | sed "s/'/'\\\\''/g")
+            printf "'%s'" "${quoted%.}"
+            ;;
         *) printf '%s' "$1" ;;
     esac
+}
+
+quote_literal() {
+    case $1 in
+        '' | *[!A-Za-z0-9_./+,:@%=-]*)
+            rest=$1
+            printf "'"
+            while :; do
+                part=${rest%%"$newline"*}
+                printf '%s' "$(printf '%s\n' "$part" | sed "s/'/'\\\\''/g")"
+                case $rest in
+                    *"$newline"*)
+                        printf '%s' "'\"\${blt_loop_line%.}\"'"
+                        rest=${rest#*"$newline"}
+                        ;;
+                    *) break ;;
+                esac
+            done
+            printf "'"
+            ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+role_command() {
+    case $1 in
+        designer) printf '%s' design ;;
+        architect) printf '%s' arch ;;
+        navigator | nav) printf '%s' navigate ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+refuse_renamed() {
+    old_name=$1
+    shift
+    next_command=$(quote_literal "$SELF")
+    if [ "${BLT_DIR+x}" = x ]; then
+        next_command="BLT_DIR=$(quote_literal "$BLT_DIR") $next_command"
+    else
+        next_command="env -u BLT_DIR $next_command"
+    fi
+    for next_arg do
+        next_command="$next_command $(quote_literal "$next_arg")"
+    done
+    case "$SELF${BLT_DIR-}$*" in
+        *"$newline"*) next_command='(blt_loop_line=$(printf "\n."); '"$next_command)" ;;
+    esac
+    refuse "the old name \"$old_name\" is no longer used." "Next: $next_command"
 }
 
 version_is_newer() {
@@ -247,11 +314,13 @@ locate() {
     fi
     if [ -n "${BLT_DIR:-}" ]; then
         named=$(blt start --json) || exit 2
-        registry=$(printf '%s' "$named" | jq -r '.registry // ""')
+        registry=$(printf '%s' "$named" | jq -r '(.registry // "") + "."')
+        registry=${registry%.}
         [ -n "$registry" ] || refuse "blt did not report the registry that BLT_DIR names."
         BLT_DIR=$registry
         export BLT_DIR
-        ROOT=$(dirname "$registry")
+        ROOT=$(dirname "$registry" && printf .) || exit 2
+        ROOT=${ROOT%"$newline."}
     elif [ -n "$main" ]; then
         ROOT=$(find_registry "$main${here#"$CODE"}" "$main") ||
             refuse "the main checkout $main has no .blt registry." \
@@ -300,34 +369,63 @@ round_kind() {
     fi
 }
 
-escape() {
-    printf '%s' "$1" | sed 's/[\\|&]/\\&/g'
-}
-
 render() {
-    sed -e "s|{{ID}}|$(escape "$ID")|g" \
-        -e "s|{{ROUND}}|$(escape "$ROUND")|g" \
-        -e "s|{{AUDITOR}}|$(escape "$AUDITOR")|g" \
-        -e "s|{{LOOP}}|$(escape "$LOOP")|g" \
-        -e "s|{{DOCS}}|$(escape "$DOCS")|g" \
-        -e "s|{{HANDOFF}}|$(escape "$HANDOFF")|g" \
-        -e "s|{{REPORT}}|$(escape "$REPORT")|g" \
-        -e "s|{{DECISION}}|$(escape "$DECISION")|g" \
-        -e "s|{{PREVIOUS}}|$(escape "$PREVIOUS")|g" \
-        -e "s|{{DOCUMENT}}|$(escape "$DOCUMENT")|g" \
-        -e "s|{{BLT}}|$(escape "$BLT")|g" \
-        -e "s|{{WORKTREE}}|$(escape "$(quote "$WORKTREE")")|g" \
-        -e "s|{{BRANCH}}|$(escape "$(quote "$BRANCH")")|g" \
-        -e "s|{{MAIN}}|$(escape "$(quote "$MAIN")")|g" \
-        -e "s|{{MAIN_BRANCH}}|$(escape "$(quote "$MAIN_BRANCH")")|g" \
-        -e "s|{{KEY}}|$(escape "$KEY")|g" \
-        -e "s|{{ROOT}}|$(escape "$(quote "$ROOT")")|g" \
-        -e "s|{{FILES}}|$(escape "${FILES:-}")|g" \
-        -e "s|{{FINISH}}|$(escape "${FINISH_CMD:-}")|g" \
-        -e "s|{{CLOSE_COMMAND}}|$(escape "${CLOSE_CMD:-}")|g" \
-        -e "s|{{CONFIG}}|$(escape "$CONFIG_SHOWN")|g" \
-        -e "s|{{LOOP_FILE}}|$(escape "${LOOP_SHOWN:-}")|g" \
-        "$1"
+    render_loop=$LOOP
+    case "$SELF${BLT_DIR-}" in
+        *"$newline"*)
+            render_call="exec env -u BLT_DIR $(quote_literal "$SELF")"
+            if [ "${BLT_DIR+x}" = x ]; then
+                render_call="BLT_DIR=$(quote_literal "$BLT_DIR") exec $(quote_literal "$SELF")"
+            fi
+            render_call='blt_loop_line=$(printf "\n."); '"$render_call"' "$@"'
+            render_loop="sh -c $(quote_literal "$render_call") sh"
+            ;;
+    esac
+    BLT_R_ID="$ID" \
+    BLT_R_ROUND="$ROUND" \
+    BLT_R_AUDITOR="$AUDITOR" \
+    BLT_R_LOOP="$render_loop" \
+    BLT_R_DOCS="$DOCS" \
+    BLT_R_HANDOFF="$HANDOFF" \
+    BLT_R_REPORT="$REPORT" \
+    BLT_R_DECISION="$DECISION" \
+    BLT_R_PREVIOUS="$PREVIOUS" \
+    BLT_R_DOCUMENT="$DOCUMENT" \
+    BLT_R_BLT="$BLT" \
+    BLT_R_WORKTREE="$(quote "$WORKTREE")" \
+    BLT_R_BRANCH="$(quote "$BRANCH")" \
+    BLT_R_MAIN="$(quote "$MAIN")" \
+    BLT_R_MAIN_BRANCH="$(quote "$MAIN_BRANCH")" \
+    BLT_R_KEY="$KEY" \
+    BLT_R_ROOT="$(quote "$ROOT")" \
+    BLT_R_FILES="${FILES:-}" \
+    BLT_R_FINISH="${FINISH_CMD:-}" \
+    BLT_R_CLOSE_COMMAND="${CLOSE_CMD:-}" \
+    BLT_R_CONFIG="$CONFIG_SHOWN" \
+    BLT_R_LOOP_FILE="${LOOP_SHOWN:-}" \
+    awk -v names="ID ROUND AUDITOR LOOP DOCS HANDOFF REPORT DECISION PREVIOUS DOCUMENT BLT WORKTREE BRANCH MAIN MAIN_BRANCH KEY ROOT FILES FINISH CLOSE_COMMAND CONFIG LOOP_FILE" '
+        BEGIN {
+            count = split(names, list, " ")
+            for (i = 1; i <= count; i++) value[list[i]] = ENVIRON["BLT_R_" list[i]]
+        }
+        {
+            out = ""
+            rest = $0
+            while ((start = index(rest, "{{")) > 0) {
+                stop = index(substr(rest, start + 2), "}}")
+                if (!stop) break
+                name = substr(rest, start + 2, stop - 1)
+                if (name in value) {
+                    out = out substr(rest, 1, start - 1) value[name]
+                    rest = substr(rest, start + stop + 3)
+                } else {
+                    out = out substr(rest, 1, start)
+                    rest = substr(rest, start + 1)
+                }
+            }
+            print out rest
+        }
+    ' "$1"
 }
 
 create() {
@@ -406,7 +504,7 @@ open_next() {
     if [ -n "$DEFERRED" ] && { [ "$STATUS" = open ] || [ -n "$holder" ]; }; then
         printf 'a person clears the defer (blt defer %s --clear)' "$ID"
     elif [ -n "$first" ]; then
-        printf '%s %s %s (the %s goes first)' "$LOOP" "$first" "$ID" "$first"
+        printf '%s %s %s (the %s goes first)' "$LOOP" "$(role_command "$first")" "$ID" "$first"
     elif [ "$holder" = contract-auditor ]; then
         if [ "$(contract_verdict)" = 'changes needed' ]; then
             if [ "$(contract_audit_decision)" = 'go to dev' ]; then
@@ -418,7 +516,7 @@ open_next() {
             printf '%s audit %s (the contract auditor continues)' "$LOOP" "$ID"
         fi
     elif [ -n "$holder" ]; then
-        printf '%s %s %s (the %s continues)' "$LOOP" "$holder" "$ID" "$holder"
+        printf '%s %s %s (the %s continues)' "$LOOP" "$(role_command "$holder")" "$ID" "$holder"
     elif [ "$STATUS" = claimed ]; then
         printf '%s dev %s' "$LOOP" "$ID"
     else
@@ -499,21 +597,21 @@ open_optional_next() {
         else
             printf ', '
         fi
-        printf '%s %s %s' "$LOOP" "$open_role" "$ID"
+        printf '%s %s %s' "$LOOP" "$(role_command "$open_role")" "$ID"
     done
 }
 
 contract_changes_next() {
     case $(contract_authors) in
-        designer) printf '%s designer %s (the designer wrote the contract)' "$LOOP" "$ID" ;;
-        architect) printf '%s architect %s (the architect wrote the contract)' "$LOOP" "$ID" ;;
+        designer) printf '%s design %s (the designer wrote the contract)' "$LOOP" "$ID" ;;
+        architect) printf '%s arch %s (the architect wrote the contract)' "$LOOP" "$ID" ;;
         'designer architect')
             case $(finding_owners) in
-                designer) printf '%s designer %s (the owner of the findings)' "$LOOP" "$ID" ;;
-                architect) printf '%s architect %s (the owner of the findings)' "$LOOP" "$ID" ;;
-                'designer architect') printf '%s designer %s, then %s architect %s (the owners of the findings)' \
+                designer) printf '%s design %s (the owner of the findings)' "$LOOP" "$ID" ;;
+                architect) printf '%s arch %s (the owner of the findings)' "$LOOP" "$ID" ;;
+                'designer architect') printf '%s design %s, then %s arch %s (the owners of the findings)' \
                     "$LOOP" "$ID" "$LOOP" "$ID" ;;
-                *) printf '%s designer %s, then %s architect %s (no finding names an owner)' \
+                *) printf '%s design %s, then %s arch %s (no finding names an owner)' \
                     "$LOOP" "$ID" "$LOOP" "$ID" ;;
             esac
             ;;
@@ -3999,7 +4097,7 @@ role_contract() {
     file=$2
     kind=$3
     shift 3
-    [ $# -eq 1 ] || refuse "usage: blt-loop $role ID"
+    [ $# -eq 1 ] || refuse "usage: blt-loop $(role_command "$role") ID"
     load "$1"
     contract_gate "$role"
     contract_claim "$role"
@@ -7767,10 +7865,13 @@ role_checks() {
     number=$4
     table=$5
     case $role in
-        designer | architect)
-            contract_gate "$role"
+        design | arch)
+            case $role in
+                design) key=designer ;;
+                arch) key=architect ;;
+            esac
+            contract_gate "$key"
             round=$(printf '%02d' "$ROUNDS")
-            key=$role
             call="$role $ID"
             ;;
         dev)
@@ -7823,7 +7924,7 @@ role_checks() {
             key=closer
             call="close $ID"
             ;;
-        *) refuse_next "unknown role \"$role\"; use designer, architect, dev, audit, or close" ;;
+        *) refuse_next "unknown role \"$role\"; use design, arch, dev, audit, or close" ;;
     esac
     if [ "$key" = contract-audit ]; then
         setting=$(table_setting "$table" lead)
@@ -8173,6 +8274,14 @@ role_session() {
     [ $# -ge 1 ] || refuse "usage: blt-loop session start|one|wait|answer|stop|probe ..."
     form=$1
     shift
+    case $form:${2-} in
+        start:designer | start:architect | one:designer | one:architect)
+            old_role=$2
+            role_id=$1
+            shift 2
+            refuse_renamed "$old_role" session "$form" "$role_id" "$(role_command "$old_role")" "$@"
+            ;;
+    esac
     case $form in
         start) need && session_start "$@" ;;
         one) need && session_one "$@" ;;
@@ -10151,7 +10260,7 @@ fork_contribute() {
     printf '\nNext: after the merge, %s sync\n' "$(loop_command_str)"
 }
 
-NAV_USAGE="usage: blt-loop navigator, or blt-loop navigator make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO"
+NAV_USAGE="usage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO"
 NAV_MARK='<!-- blt-loop navigator v1 -->'
 
 nav_shown() {
@@ -10206,7 +10315,7 @@ nav_settings() {
         NAV_FROM="default"
     fi
     NAV_DIR=$(nav_real "$NAV_DIR") ||
-        refuse "cannot read the notes path." "Next: $LOOP navigator place DIR"
+        refuse "cannot read the notes path." "Next: $LOOP navigate place DIR"
     NAV_SHOWN=$(nav_shown "$NAV_DIR")
 }
 
@@ -10264,7 +10373,7 @@ nav_chapter_exists() {
 
 nav_need_chapter() {
     nav_chapter_exists "$1" ||
-        refuse "there is no chapter $1 in $NAV_SHOWN." "Next: $LOOP navigator chapter $1 TEXT"
+        refuse "there is no chapter $1 in $NAV_SHOWN." "Next: $LOOP navigate chapter $1 TEXT"
 }
 
 nav_chapter_about() {
@@ -10282,7 +10391,7 @@ nav_index_open_count() {
 
 nav_foreign() {
     refuse "the file $(nav_shown "$1") was not made by blt-loop." \
-        "Next: $LOOP navigator place DIR"
+        "Next: $LOOP navigate place DIR"
 }
 
 nav_exists() {
@@ -10377,7 +10486,7 @@ nav_layout() {
     NAV_HAS_CHAPTERS=no
     NAV_CHAPTERS=
     if [ ! -d "$NAV_DIR" ]; then
-        nav_exists "$NAV_DIR" && refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigator place DIR"
+        nav_exists "$NAV_DIR" && refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigate place DIR"
         return 0
     fi
     NAV_STATE=empty
@@ -10458,17 +10567,17 @@ nav_need_dir() {
     nav_layout
     [ "$NAV_STATE" != missing ] ||
         refuse "the notes directory $NAV_SHOWN does not exist." \
-            "Next: $LOOP navigator make, or $LOOP navigator place DIR"
+            "Next: $LOOP navigate make, or $LOOP navigate place DIR"
     [ "$NAV_STATE" = ready ] || refuse "the notes directory $NAV_SHOWN is not set up." \
-        "Next: $LOOP navigator make"
+        "Next: $LOOP navigate make"
 }
 
 nav_need_topic() {
     [ -f "$1/topics/$3.md" ] || {
         if [ "$NAV_HAS_CHAPTERS" = yes ] || [ "${4-}" = yes ]; then
-            refuse "there is no topic $3 in chapter $2 of $NAV_SHOWN." "Next: $LOOP navigator topic $2.$3"
+            refuse "there is no topic $3 in chapter $2 of $NAV_SHOWN." "Next: $LOOP navigate topic $2.$3"
         else
-            refuse "there is no topic $3 in $NAV_SHOWN." "Next: $LOOP navigator topic $3"
+            refuse "there is no topic $3 in $NAV_SHOWN." "Next: $LOOP navigate topic $3"
         fi
     }
 }
@@ -10494,11 +10603,11 @@ nav_parse_topic() {
                 case $nav_cmd in
                     decide | open)
                         refuse "these notes have chapters; name the chapter for topic $nav_raw." \
-                            "Next: $LOOP navigator $nav_cmd CHAPTER.$nav_raw TEXT"
+                            "Next: $LOOP navigate $nav_cmd CHAPTER.$nav_raw TEXT"
                         ;;
                     *)
                         refuse "these notes have chapters; name the chapter for topic $nav_raw." \
-                            "Next: $LOOP navigator $nav_cmd CHAPTER.$nav_raw"
+                            "Next: $LOOP navigate $nav_cmd CHAPTER.$nav_raw"
                         ;;
                 esac
             fi
@@ -10614,7 +10723,7 @@ nav_setup() {
         NAV_MAKE_LINE="Notes: made $NAV_SHOWN"
     fi
     mkdir -p "$NAV_DIR/topics" 2>/dev/null ||
-        refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigator place DIR"
+        refuse "cannot make $NAV_SHOWN." "Next: $LOOP navigate place DIR"
     printf '%s\n# Open threads\n\n' "$NAV_MARK" | nav_write "$NAV_DIR/open.md" || exit 2
     nav_index "$NAV_DIR"
 }
@@ -10645,14 +10754,14 @@ nav_place() {
     case $1 in
         "~" | "~/"* | /*) stored=$1 ;;
         *) stored=$(nav_real "$ROOT/$1") ||
-            refuse "cannot read the notes path." "Next: $LOOP navigator place DIR" ;;
+            refuse "cannot read the notes path." "Next: $LOOP navigate place DIR" ;;
     esac
     NAV_DIR=$(nav_real "$(nav_path "$stored")") ||
-        refuse "cannot read the notes path." "Next: $LOOP navigator place DIR"
+        refuse "cannot read the notes path." "Next: $LOOP navigate place DIR"
     NAV_SHOWN=$(nav_shown "$NAV_DIR")
     loop_path=$(nav_real "$LOOP_FILE") || refuse "cannot read the loop file path."
     case ${NAV_DIR%/}/ in
-        "$loop_path/"*) refuse "the notes cannot be in the loop file." "Next: $LOOP navigator place DIR" ;;
+        "$loop_path/"*) refuse "the notes cannot be in the loop file." "Next: $LOOP navigate place DIR" ;;
     esac
     nav_setup
     nav_loop_set dir "$stored"
@@ -10853,7 +10962,7 @@ nav_done() {
             if printf '%s' "$thread" | grep -Eqx 'T[0-9]+'; then
                 if [ "$NAV_HAS_CHAPTERS" = yes ]; then
                     refuse "these notes have chapters; give the full thread ID, not $thread." \
-                        "Next: $LOOP navigator done CHAPTER.$thread"
+                        "Next: $LOOP navigate done CHAPTER.$thread"
                 fi
                 NAV_CH=general
             else
@@ -10876,7 +10985,7 @@ nav_done() {
             exit
         }' "$file")
     if [ -n "$moved_dest" ]; then
-        refuse "$NAV_CH.$thread was moved to $moved_dest." "Next: $LOOP navigator done $moved_dest"
+        refuse "$NAV_CH.$thread was moved to $moved_dest." "Next: $LOOP navigate done $moved_dest"
     fi
     tid=$thread
     [ "$NAV_HAS_CHAPTERS" = yes ] && tid="$NAV_CH.$thread"
@@ -10924,7 +11033,7 @@ nav_move() {
         *.*) ;;
         *)
             refuse "name the source chapter and topic as FROM.TOPIC." \
-                "Next: $LOOP navigator move FROM.TOPIC TO"
+                "Next: $LOOP navigate move FROM.TOPIC TO"
             ;;
     esac
     from_ch=${1%%.*}
@@ -11056,7 +11165,7 @@ nav_start() {
             cur=$(nav_current_name "$NAV_DIR/current.md") || nav_foreign "$NAV_DIR/current.md"
         fi
         printf '%s' "$cur" | grep -Eqx '[a-z0-9][a-z0-9-]{0,39}' && nav_chapter_exists "$cur" ||
-            refuse "current chapter $cur does not exist in $NAV_SHOWN." "Next: $LOOP navigator use general"
+            refuse "current chapter $cur does not exist in $NAV_SHOWN." "Next: $LOOP navigate use general"
         cur_dir=$(nav_chapter_dir "$cur")
         nav_check_chapter "$cur_dir" "$cur"
         if [ "$NAV_HAS_CHAPTERS" = yes ]; then
@@ -11077,11 +11186,11 @@ EOF
     fi
     if [ "$NAV_STATE" = missing ]; then
         printf 'Notes: %s (%s) does not exist\n' "$NAV_SHOWN" "$NAV_FROM"
-        printf '  make it there: %s navigator make\n' "$LOOP"
-        printf '  or another place: %s navigator place DIR\n' "$LOOP"
+        printf '  make it there: %s navigate make\n' "$LOOP"
+        printf '  or another place: %s navigate place DIR\n' "$LOOP"
     elif [ "$NAV_STATE" != ready ]; then
         printf 'Notes: %s (%s) is not set up\n' "$NAV_SHOWN" "$NAV_FROM"
-        printf '  set it up: %s navigator make\n' "$LOOP"
+        printf '  set it up: %s navigate make\n' "$LOOP"
     else
         printf 'Notes: %s (%s)\n' "$NAV_SHOWN" "$NAV_FROM"
     fi
@@ -11223,11 +11332,11 @@ case $command in
             role_archive_audit "$@"
         fi
         ;;
-    designer)
+    design)
         need
         role_contract designer design.md design "$@"
         ;;
-    architect)
+    arch)
         need
         role_contract architect architecture.md architecture "$@"
         ;;
@@ -11259,9 +11368,12 @@ case $command in
         need
         role_report "$@"
         ;;
-    navigator)
+    navigate)
         need
         role_navigator "$@"
+        ;;
+    designer | architect | navigator | nav)
+        refuse_renamed "$command" "$(role_command "$command")" "$@"
         ;;
     config)
         need

@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -7738,6 +7740,11 @@ fn loop_shim_dir() -> &'static Path {
 
 #[cfg(unix)]
 fn loop_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
+    loop_command_at(&loop_script(), dir, args, command_on_path)
+}
+
+#[cfg(unix)]
+fn loop_command_at(script: &Path, dir: &Path, args: &[&str], command_on_path: bool) -> Command {
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
     let system: Vec<String> = std::env::var("PATH")
         .unwrap()
@@ -7749,7 +7756,7 @@ fn loop_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
     if command_on_path {
         path = format!("{}:{path}", loop_shim_dir().display());
     }
-    let mut command = Command::new(loop_script());
+    let mut command = Command::new(script);
     command
         .env_remove("BLT_DIR")
         .env_remove("CLAUDECODE")
@@ -7788,14 +7795,24 @@ fn loop_ok(dir: &Path, args: &[&str]) -> String {
 
 #[cfg(unix)]
 fn loop_checked_ok(o: Output, args: &[&str]) -> String {
+    loop_checked_ok_with(o, args, "")
+}
+
+#[cfg(unix)]
+fn loop_checked_ok_with(o: Output, args: &[&str], literal: &str) -> String {
     assert!(
         o.status.success(),
         "loop {args:?} failed: {}",
         String::from_utf8_lossy(&o.stderr)
     );
     let out = String::from_utf8(o.stdout).unwrap();
+    let bare = if literal.is_empty() {
+        out.clone()
+    } else {
+        out.replace(literal, "")
+    };
     assert!(
-        !out.contains("{{"),
+        !bare.contains("{{"),
         "loop {args:?} left a placeholder:\n{out}"
     );
     out
@@ -7956,7 +7973,7 @@ fn loop_review_loop() {
     );
     let open_next = |issue: &str| {
         format!(
-            "Next: blt-loop dev {issue}, optionally after blt-loop designer {issue}, blt-loop architect {issue} and blt-loop audit {issue}\n"
+            "Next: blt-loop dev {issue}, optionally after blt-loop design {issue}, blt-loop arch {issue} and blt-loop audit {issue}\n"
         )
     };
 
@@ -7976,7 +7993,7 @@ fn loop_review_loop() {
         &sub,
         &["audit", &id, "a1"],
         &format!(
-            "{id} is open: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID.\nNext: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}\n"
+            "{id} is open: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID.\nNext: blt-loop dev {id}, optionally after blt-loop design {id}, blt-loop arch {id} and blt-loop audit {id}\n"
         ),
     );
     loop_refused(
@@ -7992,7 +8009,7 @@ fn loop_review_loop() {
         &sub,
         &["close", &id, "x"],
         &format!(
-            "{id} is open: close takes multiple IDs only for closed issues with an uncommitted summary.md.\nNext: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}\n"
+            "{id} is open: close takes multiple IDs only for closed issues with an uncommitted summary.md.\nNext: blt-loop dev {id}, optionally after blt-loop design {id}, blt-loop arch {id} and blt-loop audit {id}\n"
         ),
     );
     loop_refused(
@@ -8112,7 +8129,7 @@ fn loop_review_loop() {
         "without blt-loop on PATH the next step names the script: {direct:?}"
     );
     loop_refused(&sub, &["lead", &id], "unknown role");
-    for role in ["designer", "architect"] {
+    for role in ["design", "arch"] {
         loop_refused(
             &sub,
             &[role, &id, "extra"],
@@ -8126,8 +8143,8 @@ fn loop_review_loop() {
     let approve_next = format!("Next: a person approves it (blt approve {proposal})\n");
     assert!(loop_ok(&sub, &["status", &proposal]).ends_with(&format!("\n{approve_next}")));
     for (args, role) in [
-        (["designer", proposal.as_str()], "designer"),
-        (["architect", proposal.as_str()], "architect"),
+        (["design", proposal.as_str()], "designer"),
+        (["arch", proposal.as_str()], "architect"),
         (["audit", proposal.as_str()], "contract auditor"),
     ] {
         loop_refused(
@@ -8145,7 +8162,7 @@ fn loop_review_loop() {
         assert!(out.ends_with(&format!("\nNext: {want}\n")), "{out}");
     };
     status_next(format!(
-        "blt-loop dev {proposal}, optionally after blt-loop designer {proposal}, blt-loop architect {proposal} and blt-loop audit {proposal}"
+        "blt-loop dev {proposal}, optionally after blt-loop design {proposal}, blt-loop arch {proposal} and blt-loop audit {proposal}"
     ));
     let gone = ok(&d, &["add", "Gone"]).trim().to_string();
     ok(&d, &["close", &gone, "--reason", "not needed"]);
@@ -8159,7 +8176,7 @@ fn loop_review_loop() {
     );
     let design = format!(".blt/docs/{}/design.md", key_of(&d, &proposal));
     let architecture = format!(".blt/docs/{}/architecture.md", key_of(&d, &proposal));
-    let out = loop_ok(&sub, &["designer", &proposal]);
+    let out = loop_ok(&sub, &["design", &proposal]);
     only_role(&out, "designer");
     assert!(!out.contains("Round:"), "{out}");
     assert!(
@@ -8168,18 +8185,16 @@ fn loop_review_loop() {
     );
     assert_eq!(show_value(&d, &proposal)["assignee"], "designer");
     status_next(format!(
-        "blt-loop designer {proposal} (the designer continues)"
+        "blt-loop design {proposal} (the designer continues)"
     ));
     loop_refused(
         &sub,
         &["dev", &proposal],
         &format!(
-            "{proposal} is claimed by the designer: the developer starts after it ends.\nNext: blt-loop designer {proposal} (the designer continues)\n"
+            "{proposal} is claimed by the designer: the developer starts after it ends.\nNext: blt-loop design {proposal} (the designer continues)\n"
         ),
     );
-    assert!(
-        loop_ok(&sub, &["designer", &proposal]).contains("\nClaim: kept: claimed by designer\n")
-    );
+    assert!(loop_ok(&sub, &["design", &proposal]).contains("\nClaim: kept: claimed by designer\n"));
     let designer_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         designer_prose.contains("If `contract-audit.md` exists, read it. Answer every finding in your design document and in the issue description."),
@@ -8208,9 +8223,9 @@ fn loop_review_loop() {
     );
     ok(&d, &["unclaim", &proposal]);
     status_next(format!(
-        "blt-loop dev {proposal}, optionally after blt-loop architect {proposal} and blt-loop audit {proposal}"
+        "blt-loop dev {proposal}, optionally after blt-loop arch {proposal} and blt-loop audit {proposal}"
     ));
-    let out = loop_ok(&sub, &["architect", &proposal]);
+    let out = loop_ok(&sub, &["arch", &proposal]);
     only_role(&out, "architect");
     assert!(
         out.contains(&format!("\nClaim: claimed {proposal} as architect\n")),
@@ -8366,7 +8381,7 @@ fn loop_review_loop() {
         "Contract audit: {contract_audit} [by hand]\n  verdict: changes needed, 1 finding\n"
     )));
     let changes = format!(
-        "blt-loop designer {proposal}, then blt-loop architect {proposal} (no finding names an owner)"
+        "blt-loop design {proposal}, then blt-loop arch {proposal} (no finding names an owner)"
     );
     status_next(changes.clone());
     loop_refused(
@@ -8380,7 +8395,7 @@ fn loop_review_loop() {
         !ok(&d, &["ready"]).contains(&proposal),
         "a contract audit with changes needed keeps the issue out of blt ready"
     );
-    let again = loop_ok(&sub, &["designer", &proposal]);
+    let again = loop_ok(&sub, &["design", &proposal]);
     assert!(
         again.contains(&format!(
             "\nClaim: claimed {proposal} as designer (taken over from contract-auditor)\n"
@@ -8413,7 +8428,7 @@ fn loop_review_loop() {
     );
     ok(&d, &["unclaim", &proposal]);
     status_next(format!(
-        "blt-loop dev {proposal}, optionally after blt-loop architect {proposal} and blt-loop audit {proposal}"
+        "blt-loop dev {proposal}, optionally after blt-loop arch {proposal} and blt-loop audit {proposal}"
     ));
     let out = loop_ok(&sub, &["audit", &proposal]);
     assert!(
@@ -9034,16 +9049,16 @@ fn loop_roles_act_on_the_person_s_contract_decisions() {
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "First");
     let key = key_of(&d, &id);
-    let first = |issue: &str, role: &str| {
-        format!("\nNext: blt-loop {role} {issue} (the {role} goes first)\n")
+    let first = |issue: &str, command: &str, role: &str| {
+        format!("\nNext: blt-loop {command} {issue} (the {role} goes first)\n")
     };
     let next = |issue: &str, want: &str| {
         let out = loop_ok(&d, &["status", issue]);
         assert!(out.ends_with(want), "{out}");
     };
-    let before_ready = |issue: &str, role: &str| {
+    let before_ready = |issue: &str, command: &str, role: &str| {
         let status = loop_ok(&d, &["status", issue]);
-        assert!(status.ends_with(&first(issue, role)), "{status}");
+        assert!(status.ends_with(&first(issue, command, role)), "{status}");
         let args = ["dev", issue];
         let refused = loop_checked_refused(
             blt_loop(&d, &args),
@@ -9079,24 +9094,24 @@ fn loop_roles_act_on_the_person_s_contract_decisions() {
         &["note", &id, "--by", "dev", "architect first: too large"],
     );
     assert_eq!(show_value(&d, &id)["assignee"], "dev");
-    before_ready(&id, "architect");
+    before_ready(&id, "arch", "architect");
     ok(&d, &["note", &id, "--by", "architect", "question: scope"]);
-    before_ready(&id, "architect");
+    before_ready(&id, "arch", "architect");
     ok(
         &d,
         &["note", &id, "--by", "designer", "design ready: views"],
     );
-    next(&id, &first(&id, "architect"));
+    next(&id, &first(&id, "arch", "architect"));
     ok(&d, &["note", &id, "--by", "dev", "contract ready: steps"]);
-    next(&id, &first(&id, "architect"));
-    let out = loop_ok(&d, &["architect", &id]);
+    next(&id, &first(&id, "arch", "architect"));
+    let out = loop_ok(&d, &["arch", &id]);
     assert!(
         out.contains(&format!(
             "\nClaim: claimed {id} as architect (taken over from dev)\n"
         )),
         "{out}"
     );
-    next(&id, &first(&id, "architect"));
+    next(&id, &first(&id, "arch", "architect"));
     ok(
         &d,
         &["note", &id, "--by", "architect", "contract ready: steps"],
@@ -9136,14 +9151,14 @@ fn loop_roles_act_on_the_person_s_contract_decisions() {
     next(
         &id,
         &format!(
-            "\nNext: blt-loop dev {id}, optionally after blt-loop architect {id} and blt-loop audit {id}\n"
+            "\nNext: blt-loop dev {id}, optionally after blt-loop arch {id} and blt-loop audit {id}\n"
         ),
     );
     ok(&d, &["note", &id, "--by", "dev", "designer first: again"]);
     same_second(&file);
-    before_ready(&id, "designer");
+    before_ready(&id, "design", "designer");
     ok(&d, &["note", &id, "--by", "designer", "question: colors"]);
-    before_ready(&id, "designer");
+    before_ready(&id, "design", "designer");
     ok(
         &d,
         &["note", &id, "--by", "designer", "design ready: again"],
@@ -9156,7 +9171,7 @@ fn loop_roles_act_on_the_person_s_contract_decisions() {
         let malformed = add(&d, "Malformed");
         ok(&d, &["note", &malformed, "--by", "dev", reason]);
         let out = loop_ok(&d, &["status", &malformed]);
-        assert!(out.ends_with(&format!("\nNext: blt-loop dev {malformed}, optionally after blt-loop designer {malformed}, blt-loop architect {malformed} and blt-loop audit {malformed}\n")), "{out}");
+        assert!(out.ends_with(&format!("\nNext: blt-loop dev {malformed}, optionally after blt-loop design {malformed}, blt-loop arch {malformed} and blt-loop audit {malformed}\n")), "{out}");
     }
 
     let revised = add(&d, "Revised");
@@ -9176,7 +9191,7 @@ fn loop_roles_act_on_the_person_s_contract_decisions() {
 
     let other = add(&d, "Other");
     ok(&d, &["claim", &other, "--by", "root"]);
-    for role in ["designer", "architect"] {
+    for role in ["design", "arch"] {
         loop_refused(
             &d,
             &[role, &other],
@@ -9189,10 +9204,10 @@ fn loop_roles_act_on_the_person_s_contract_decisions() {
     let led = add(&d, "Led");
     ok(&d, &["claim", &led, "--by", "dev"]);
     ok(&d, &["review", &led, "--summary", "round 01: done"]);
-    for role in ["designer", "architect"] {
+    for (command, role) in [("design", "designer"), ("arch", "architect")] {
         loop_refused(
             &d,
-            &[role, &led],
+            &[command, &led],
             &format!(
                 "{led} is in review: the {role} works on open issues, before review.\nNext: blt-loop audit {led}"
             ),
@@ -9232,8 +9247,8 @@ fn loop_roles_act_on_the_person_s_contract_decisions() {
     );
     ok(&d, &["rework", &led, "--reason", "round 01: see decision"]);
     assert_eq!(show_value(&d, &led)["assignee"], "dev");
-    before_ready(&led, "designer");
-    let out = loop_ok(&d, &["designer", &led]);
+    before_ready(&led, "design", "designer");
+    let out = loop_ok(&d, &["design", &led]);
     assert!(
         out.contains(&format!(
             "\nClaim: claimed {led} as designer (taken over from dev)\n"
@@ -9265,13 +9280,13 @@ fn loop_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
     let status = loop_ok(&d, &["status", &id]);
     assert!(
         status.ends_with(&format!(
-            "\nNext: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}\n"
+            "\nNext: blt-loop dev {id}, optionally after blt-loop design {id}, blt-loop arch {id} and blt-loop audit {id}\n"
         )),
         "{status}"
     );
     for (role, by) in [
-        ("designer", "designer"),
-        ("architect", "architect"),
+        ("design", "designer"),
+        ("arch", "architect"),
         ("audit", "contract-auditor"),
     ] {
         let out = loop_ok(&d, &[role, &id]);
@@ -9292,16 +9307,15 @@ fn loop_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
     let clear = format!("Next: a person clears the defer (blt defer {deferred} --clear)\n");
     let status = loop_ok(&d, &["status", &deferred]);
     assert!(status.ends_with(&format!("\n{clear}")), "{status}");
-    for role in ["designer", "architect", "audit"] {
-        assert!(!status.contains(&format!("blt-loop {role}")), "{status}");
-        let name = if role == "audit" {
-            "contract auditor"
-        } else {
-            role
-        };
+    for (command, name) in [
+        ("design", "designer"),
+        ("arch", "architect"),
+        ("audit", "contract auditor"),
+    ] {
+        assert!(!status.contains(&format!("blt-loop {command}")), "{status}");
         loop_refused(
             &d,
-            &[role, &deferred],
+            &[command, &deferred],
             &format!(
                 "{deferred} is deferred until 2999-01-01: the {name} works on issues that are not deferred.\n{clear}"
             ),
@@ -9311,10 +9325,10 @@ fn loop_contract_roles_take_blocked_issues_and_refuse_deferred_ones() {
 
     let closed = add(&d, "Closed");
     ok(&d, &["close", &closed, "--reason", "done"]);
-    for role in ["designer", "architect"] {
+    for (command, role) in [("design", "designer"), ("arch", "architect")] {
         loop_refused(
             &d,
-            &[role, &closed],
+            &[command, &closed],
             &format!(
                 "{closed} is closed: the {role} works on open issues.\nNext: blt-loop close {closed} --finish (commits the files of {closed})\n"
             ),
@@ -9772,7 +9786,7 @@ fn loop_linked_worktree() {
     assert!(loop_ok(&sub, &["audit", &id, "--extra", "2"]).contains(&changed));
 
     ok(&main, &["approve", &proposal]);
-    for role in ["designer", "architect"] {
+    for role in ["design", "arch"] {
         let out = loop_ok(&sub, &[role, &proposal]);
         assert!(
             out.contains(&format!("({rooted}update {proposal} --body - --if-hash H)")),
@@ -11251,7 +11265,7 @@ fn loop_work_without_a_loop_file() {
         format!("Proposed: ask a person to approve {id} (`blt approve {id}`) and wait."),
         "Open, or claimed by the designer, the architect or the contract auditor, and the header has no `Preparation:` line: decide if the designer is needed"
             .to_owned(),
-        "Run the chosen roles that are not done, designer first, then go to step 2.".to_owned(),
+        format!("Run the chosen roles that are not done with `blt-loop session start {id} design` and `blt-loop session start {id} arch`, designer first, then go to step 2."),
         "If `Next:` names the designer or the architect, run that role first.".to_owned(),
         "Before the first session, tell the person the `Profile:` line of the header: the profile and why blt-loop chose it.".to_owned(),
     ] {
@@ -11515,13 +11529,13 @@ fn loop_sessions_run_the_agents() {
     let key = key_of(&s.main, &id);
     let docs = format!(".blt/docs/{key}");
     s.refused(
-        &["session", "start", &id, "designer"],
+        &["session", "start", &id, "design"],
         &[],
         &format!("{id} has no running supervisor run.\nNext: the person runs blt-loop work {id}\n"),
     );
     s.ok(&["work", &id], &[]);
     s.refused(
-        &["session", "start", &id, "designer"],
+        &["session", "start", &id, "design"],
         &[],
         &format!("{id} is proposed: the designer works on open issues.\nNext: a person approves it (blt approve {id})\n"),
     );
@@ -11529,7 +11543,7 @@ fn loop_sessions_run_the_agents() {
 
     let started = std::time::Instant::now();
     let out = s.ok(
-        &["session", "start", &id, "designer"],
+        &["session", "start", &id, "design"],
         &[("FAKE_ACT", "question")],
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
@@ -11589,7 +11603,7 @@ fn loop_sessions_run_the_agents() {
         "--append-system-prompt",
         &text,
         "--",
-        &format!("/blt-loop designer {id}"),
+        &format!("/blt-loop design {id}"),
     ]
     .iter()
     .map(|a| a.to_string())
@@ -11821,6 +11835,399 @@ fn loop_sessions_run_the_agents() {
         status.contains("report 2: in progress [codex, gpt-x, high]\n"),
         "{status}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_renamed_commands_refuse_without_work() {
+    let s = Supervised::new("renamed-loop", &["claude"]);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "here", "#));
+    let id = add(&s.main, "Renamed commands");
+    let key = key_of(&s.main, &id);
+    let issue = s.main.join(format!(".blt/open/{key}.md"));
+    let bytes = fs::read(&issue).unwrap();
+    let renamed = |args: &[&str], old: &str, next: String| {
+        let err = s.refused(
+            args,
+            &[],
+            &format!("the old name \"{old}\" is no longer used."),
+        );
+        let (message, correction) = err.trim_end_matches('\n').split_once('\n').unwrap();
+        assert_eq!(
+            message,
+            format!("blt-loop: the old name \"{old}\" is no longer used.")
+        );
+        assert!(
+            correction.starts_with("Next: ")
+                && !correction.contains('\n')
+                && correction.ends_with(&format!(" {next}")),
+            "{args:?}: {err}"
+        );
+    };
+    renamed(&["designer", &id], "designer", format!("design {id}"));
+    renamed(&["architect", &id], "architect", format!("arch {id}"));
+    renamed(&["navigator"], "navigator", "navigate".to_string());
+    renamed(&["nav"], "nav", "navigate".to_string());
+    renamed(&["nav", "make"], "nav", "navigate make".to_string());
+    renamed(
+        &["nav", "decide", "api", "keep both names"],
+        "nav",
+        "navigate decide api 'keep both names'".to_string(),
+    );
+    renamed(
+        &["navigator", "make"],
+        "navigator",
+        "navigate make".to_string(),
+    );
+    renamed(
+        &["navigator", "decide", "api", "keep both names"],
+        "navigator",
+        "navigate decide api 'keep both names'".to_string(),
+    );
+    renamed(
+        &["navigator", "open", "api", "~"],
+        "navigator",
+        "navigate open api '~'".to_string(),
+    );
+    renamed(
+        &["session", "one", &id, "designer"],
+        "designer",
+        format!("session one {id} design"),
+    );
+    renamed(
+        &["session", "one", &id, "architect"],
+        "architect",
+        format!("session one {id} arch"),
+    );
+    s.ok(&["work", &id], &[]);
+    renamed(
+        &["session", "start", &id, "designer"],
+        "designer",
+        format!("session start {id} design"),
+    );
+    renamed(
+        &["session", "start", &id, "architect"],
+        "architect",
+        format!("session start {id} arch"),
+    );
+    assert!(!s.main.join(".navigator").exists());
+    assert_eq!(fs::read(&issue).unwrap(), bytes);
+    assert!(!s.main.join(format!(".blt/docs/{key}")).exists());
+    assert!(s.calls().is_empty(), "{:?}", s.calls());
+}
+
+#[cfg(unix)]
+fn loop_run_renamed_next(old: &Command, err: &str, blt_dir: Option<&Path>) -> Output {
+    let next = err
+        .lines()
+        .find_map(|line| line.strip_prefix("Next: "))
+        .unwrap_or_else(|| panic!("missing Next: in {err}"));
+    loop_run_printed(old, next, blt_dir)
+}
+
+#[cfg(unix)]
+fn loop_run_printed(old: &Command, command: &str, blt_dir: Option<&Path>) -> Output {
+    let mut shell = Command::new("sh");
+    for (key, value) in old.get_envs() {
+        if let Some(value) = value {
+            shell.env(key, value);
+        } else {
+            shell.env_remove(key);
+        }
+    }
+    if let Some(blt_dir) = blt_dir {
+        shell.env("BLT_DIR", blt_dir);
+    } else {
+        shell.env_remove("BLT_DIR");
+    }
+    shell
+        .args(["-c", command])
+        .current_dir(old.get_current_dir().unwrap())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_renamed_command_next_quotes_script_and_args() {
+    for (place, file) in [("O'Brien", "loop"), ("O'Brien\n", "loop\n")] {
+        let (n, _) = Navigator::new("renamed-loop-quoted-script");
+        let place = n.main.join(place);
+        fs::create_dir(&place).unwrap();
+        let script = place.join(file);
+        fs::copy(loop_script(), &script).unwrap();
+        fs::write(n.main.join("VERSION"), env!("CARGO_PKG_VERSION")).unwrap();
+        let link = place.join("linked");
+        std::os::unix::fs::symlink(file, &link).unwrap();
+        n.ok(&["make"]);
+        n.ok(&["topic", "api"]);
+        let notes = n.main.join(".navigator");
+        let before = tree_bytes_b23(&notes);
+        let args = ["navigator", "open", "api", "rock'n'roll"];
+        let mut old = loop_command_at(&link, &n.main, &args, false);
+        let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
+        assert_eq!(tree_bytes_b23(&notes), before);
+        assert_eq!(err.lines().count(), 2, "{err:?}");
+
+        let result = loop_run_renamed_next(&old, &err, None);
+        let out = loop_checked_ok(result, &["navigate", "open", "api", "rock'n'roll"]);
+        assert!(out.contains("Opened T1 in api: rock'n'roll"), "{out}");
+        assert!(
+            fs::read_to_string(notes.join("open.md"))
+                .unwrap()
+                .contains("api: rock'n'roll")
+        );
+    }
+}
+
+#[cfg(unix)]
+fn loop_check_renamed_design(old: &Command, err: &str, intended: &Path, id: &str) {
+    loop_check_renamed_design_with(old, err, intended, id, "")
+}
+
+#[cfg(unix)]
+fn loop_check_renamed_design_with(
+    old: &Command,
+    err: &str,
+    intended: &Path,
+    id: &str,
+    literal: &str,
+) {
+    let replay = loop_run_renamed_next(old, err, None);
+    assert!(replay.stderr.is_empty(), "{replay:?}");
+    let out = loop_checked_ok_with(replay, &["design", id], literal);
+    assert!(out.contains("\n# Role: designer\n"), "{out}");
+    let key = key_of(intended, id);
+    assert_eq!(
+        fs::read_to_string(intended.join(format!(".blt/docs/{key}/design.md"))).unwrap(),
+        include_str!("../loop/templates/design.md").replace("{{ID}}", id)
+    );
+    let status = out
+        .split_once("When your work is done, run `")
+        .unwrap()
+        .1
+        .split_once('`')
+        .unwrap()
+        .0;
+    assert_eq!(status.lines().count(), 1, "{status}");
+    let result = loop_run_printed(old, status, None);
+    assert!(result.stderr.is_empty(), "{result:?}");
+    let status = loop_checked_ok(result, &["status", id]);
+    assert!(
+        status.starts_with(&format!("Issue: {id} (claimed, designer)\n")),
+        "{status}"
+    );
+    assert_eq!(show_value(intended, id)["assignee"], "designer");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_renamed_command_next_starts_design_from_a_script_with_a_line_break() {
+    let d = dir("renamed-loop-design-script");
+    git_repo(&d, &["init", "-q", "-b", "main"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    for (place, file) in [("O'Brien\ncopy", "loop"), ("plain", "loop\n")] {
+        let skill = d.join(place);
+        for name in ["bin", "roles", "templates"] {
+            fs::create_dir_all(skill.join(name)).unwrap();
+        }
+        fs::write(skill.join("VERSION"), env!("CARGO_PKG_VERSION")).unwrap();
+        for entry in [
+            "roles/common.md",
+            "roles/designer.md",
+            "templates/design.md",
+        ] {
+            fs::copy(source.join(entry), skill.join(entry)).unwrap();
+        }
+        let script = skill.join("bin").join(file);
+        fs::copy(loop_script(), &script).unwrap();
+        let id = add(&d, "Design from a script with a line break");
+        let before = tree_bytes_b23(&d.join(".blt"));
+        let args = ["designer", &id];
+        let mut old = loop_command_at(&script, &d, &args, false);
+        let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
+        assert_eq!(tree_bytes_b23(&d.join(".blt")), before);
+        assert_eq!(err.lines().count(), 2, "{err:?}");
+        loop_check_renamed_design(&old, &err, &d, &id);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_renamed_command_next_uses_literal_blt_dir() {
+    let d = dir("renamed-loop-registry");
+    let home = d.join("home");
+    let intended = d.join("~/registry");
+    let expanded = home.join("registry");
+    for registry in [&intended, &expanded] {
+        fs::create_dir_all(registry).unwrap();
+        git_repo(registry, &["init", "-q", "-b", "main"]);
+        ok(registry, &["init", "--no-hooks"]);
+    }
+    let id = add(&intended, "Literal registry");
+    assert_eq!(add(&expanded, "Expanded registry"), id);
+    let intended_before = tree_bytes_b23(&intended.join(".blt"));
+    let expanded_before = tree_bytes_b23(&expanded.join(".blt"));
+
+    let args = ["designer", &id];
+    let mut old = loop_command(&d, &args, true);
+    old.env("HOME", &home).env("BLT_DIR", "~/registry/.blt");
+    let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
+    assert_eq!(tree_bytes_b23(&intended.join(".blt")), intended_before);
+    assert_eq!(tree_bytes_b23(&expanded.join(".blt")), expanded_before);
+
+    let result = loop_run_renamed_next(&old, &err, None);
+    assert!(result.status.success(), "{err}: {result:?}");
+    assert_eq!(show_value(&expanded, &id)["status"], "open", "{err}");
+    assert_eq!(show_value(&intended, &id)["assignee"], "designer", "{err}");
+    assert_eq!(show_value(&intended, &id)["status"], "claimed", "{err}");
+    assert_eq!(tree_bytes_b23(&expanded.join(".blt")), expanded_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_renamed_command_next_keeps_no_blt_dir_override() {
+    let d = dir("renamed-loop-empty-registry");
+    let intended = d.join("intended");
+    let other = d.join("other");
+    for project in [&intended, &other] {
+        fs::create_dir(project).unwrap();
+        git_repo(project, &["init", "-q", "-b", "main"]);
+        ok(project, &["init", "--no-hooks"]);
+    }
+    let other_registry = other.join(".blt");
+    for original in [Some(""), None] {
+        let id = add(&intended, "Current registry");
+        assert_eq!(add(&other, "Exported registry"), id);
+        let intended_before = tree_bytes_b23(&intended.join(".blt"));
+        let other_before = tree_bytes_b23(&other_registry);
+
+        let args = ["designer", &id];
+        let mut old = loop_command(&intended, &args, true);
+        if let Some(value) = original {
+            old.env("BLT_DIR", value);
+        }
+        let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
+        assert_eq!(tree_bytes_b23(&intended.join(".blt")), intended_before);
+        assert_eq!(tree_bytes_b23(&other_registry), other_before);
+
+        let result = loop_run_renamed_next(&old, &err, Some(&other_registry));
+        assert!(result.status.success(), "{err}: {result:?}");
+        assert_eq!(tree_bytes_b23(&other_registry), other_before, "{err}");
+        assert_eq!(show_value(&intended, &id)["assignee"], "designer", "{err}");
+        assert_eq!(show_value(&intended, &id)["status"], "claimed", "{err}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_renamed_command_next_uses_one_line_for_blt_dir() {
+    let d = dir("renamed-loop-line-break");
+    let intended = d.join("team's\nregistry\n");
+    fs::create_dir(&intended).unwrap();
+    git_repo(&intended, &["init", "-q", "-b", "main"]);
+    ok(&intended, &["init", "--no-hooks"]);
+    let id = add(&intended, "Registry with a line break");
+    let registry = intended.join(".blt");
+    let before = tree_bytes_b23(&registry);
+
+    let args = ["designer", &id];
+    let mut old = loop_command(&d, &args, true);
+    old.env("BLT_DIR", &registry);
+    let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
+    assert_eq!(tree_bytes_b23(&registry), before);
+    assert_eq!(err.lines().count(), 2, "{err:?}");
+
+    loop_check_renamed_design(&old, &err, &intended, &id);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_renamed_command_next_keeps_template_marks_in_values() {
+    let d = dir("renamed-loop-marks");
+    let intended = d.join("team's\n{{MAIN_BRANCH}}\n");
+    let other = d.join("team's\nnone\n");
+    for project in [&intended, &other] {
+        fs::create_dir(project).unwrap();
+        git_repo(project, &["init", "-q", "-b", "main"]);
+        ok(project, &["init", "--no-hooks"]);
+    }
+    let id = add(&intended, "Registry with a mark");
+    assert_eq!(add(&other, "Registry without a mark"), id);
+    let before = tree_bytes_b23(&intended.join(".blt"));
+    let other_before = tree_bytes_b23(&other.join(".blt"));
+
+    let args = ["designer", &id];
+    let mut old = loop_command(&d, &args, true);
+    old.env("BLT_DIR", intended.join(".blt"));
+    let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
+    assert_eq!(tree_bytes_b23(&intended.join(".blt")), before);
+    assert_eq!(tree_bytes_b23(&other.join(".blt")), other_before);
+    assert_eq!(err.lines().count(), 2, "{err:?}");
+
+    loop_check_renamed_design_with(&old, &err, &intended, &id, "{{MAIN_BRANCH}}");
+    assert_eq!(show_value(&other, &id)["status"], "open");
+    assert_eq!(tree_bytes_b23(&other.join(".blt")), other_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_renamed_command_next_uses_same_script() {
+    let d = dir("renamed-loop-path");
+    git_repo(&d, &["init", "-q", "-b", "main"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let stale = d.join("skills/blt-loop/bin/loop");
+    fs::create_dir_all(stale.parent().unwrap()).unwrap();
+    fs::write(
+        &stale,
+        "#!/bin/sh\nprintf 'unknown role: %s\\n' \"$1\" >&2\nexit 2\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stale, fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&stale, d.join("blt-loop")).unwrap();
+
+    let fresh = d.join("new-bin");
+    let script = loop_script();
+    fs::create_dir(&fresh).unwrap();
+    std::os::unix::fs::symlink(&script, fresh.join("blt-loop")).unwrap();
+    for temporary in [false, true] {
+        let id = add(&d, "Current script");
+        let before = tree_bytes_b23(&d.join(".blt"));
+        let args = ["designer", &id];
+        let program = if temporary {
+            Path::new("blt-loop")
+        } else {
+            &script
+        };
+        let mut old = loop_command_at(program, &d, &args, false);
+        let path = old
+            .get_envs()
+            .find_map(|(key, value)| (key == "PATH").then(|| value.unwrap()))
+            .unwrap();
+        let caller_path = std::env::join_paths(
+            std::iter::once(d.to_path_buf()).chain(std::env::split_paths(path)),
+        )
+        .unwrap();
+        if temporary {
+            let temporary_path = std::env::join_paths(
+                std::iter::once(fresh.clone()).chain(std::env::split_paths(&caller_path)),
+            )
+            .unwrap();
+            old.env("PATH", temporary_path);
+        } else {
+            old.env("PATH", &caller_path);
+        }
+        let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
+        assert_eq!(tree_bytes_b23(&d.join(".blt")), before);
+
+        old.env("PATH", caller_path);
+        let result = loop_run_renamed_next(&old, &err, None);
+        assert!(result.status.success(), "{err}: {result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout).starts_with("Role:  designer\n"));
+        assert_eq!(show_value(&d, &id)["assignee"], "designer", "{err}");
+    }
 }
 
 #[cfg(unix)]
@@ -12164,7 +12571,7 @@ fn loop_session_starts_a_failed_role_again() {
     s.refused_next(
         &["session", "start", &id, "lead"],
         &id,
-        "unknown role \"lead\"; use designer, architect, dev, audit, or close",
+        "unknown role \"lead\"; use design, arch, dev, audit, or close",
     );
     let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
     let dev: Vec<Value> = sessions
@@ -12257,7 +12664,7 @@ fn loop_invoke_prints_the_value_and_its_rules() {
     rules(&out, "Invoke: off");
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        prose.contains("Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`, `navigator`) yourself."),
+        prose.contains("Never start a role (`design`, `arch`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`, `navigate`) yourself."),
         "{out}"
     );
     assert!(prose.contains("`blt-loop config`"), "{out}");
@@ -12284,9 +12691,9 @@ fn loop_invoke_prints_the_value_and_its_rules() {
         rules(&out, heading);
         if value != "off" {
             let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
-            assert!(prose.contains("If the person asks for the navigator, run `blt-loop navigator` here in both `here` and `session` mode. Do not ask for an issue ID."), "{out}");
+            assert!(prose.contains("If the person asks for the navigator, run `blt-loop navigate` here in both `here` and `session` mode. Do not ask for an issue ID."), "{out}");
         } else {
-            assert!(!out.contains("run `blt-loop navigator`"), "{out}");
+            assert!(!out.contains("run `blt-loop navigate`"), "{out}");
         }
     }
     let out = s.ok(&["invoke"], &[]);
@@ -12670,12 +13077,30 @@ fn loop_session_one_checks_the_loop_file_and_the_agents() {
         ),
         expected
     );
-    let out = s.ok(&["session", "one", &id, "designer"], &CLAUDE_SESSION);
+    let out = s.ok(&["session", "one", &id, "design"], &CLAUDE_SESSION);
     assert!(
         out.starts_with("Started: 00-designer (claude, default model, default effort)"),
         "{out}"
     );
     assert_eq!(s.wait_for(&id, &[]), "00-designer: ended, exit code 0\n");
+    assert_eq!(
+        s.calls().last().unwrap().1.last().unwrap(),
+        &format!("/blt-loop design {id}")
+    );
+    let arch_id = add(&s.main, "One architect");
+    let out = s.ok(&["session", "one", &arch_id, "arch"], &CLAUDE_SESSION);
+    assert!(
+        out.starts_with("Started: 00-architect (claude, default model, default effort)"),
+        "{out}"
+    );
+    assert_eq!(
+        s.wait_for(&arch_id, &[]),
+        "00-architect: ended, exit code 0\n"
+    );
+    assert_eq!(
+        s.calls().last().unwrap().1.last().unwrap(),
+        &format!("/blt-loop arch {arch_id}")
+    );
     s.refused(
         &["session", "x", &id],
         &[],
@@ -12798,7 +13223,7 @@ fn loop_sessions_that_end_together_both_stay_recorded() {
     fs::create_dir(&lock).unwrap();
     s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "gate")]);
     s.ok(
-        &["session", "start", &id, "designer"],
+        &["session", "start", &id, "design"],
         &[("FAKE_ACT", "gate")],
     );
     fs::write(s.root.join("go"), "").unwrap();
@@ -13035,7 +13460,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
             "contract audit: changes needed",
         ],
     );
-    s.ok(&["session", "start", &ca, "architect"], &[]);
+    s.ok(&["session", "start", &ca, "arch"], &[]);
     s.wait_for(&ca, &[]);
     ok(
         &s.main,
@@ -13078,7 +13503,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
         "{out}"
     );
 
-    s.ok(&["session", "start", &ca, "architect"], &[]);
+    s.ok(&["session", "start", &ca, "arch"], &[]);
     s.wait_for(&ca, &[]);
     ok(
         &s.main,
@@ -13461,13 +13886,8 @@ fn loop_session_starts_the_contract_auditor() {
         }
         ok(&s.main, &["claim", &id, "--by", name]);
     };
-    let starts = |role: &str, why: &str| {
-        let out = s.ok(&["session", "start", &id, role], &[]);
-        let key = if role == "audit" {
-            "contract-audit"
-        } else {
-            role
-        };
+    let starts = |(command, key): (&str, &str), why: &str| {
+        let out = s.ok(&["session", "start", &id, command], &[]);
         assert!(
             out.starts_with(&format!("Started: 00-{key} (")),
             "{why}: {out}"
@@ -13475,14 +13895,9 @@ fn loop_session_starts_the_contract_auditor() {
         s.wait_for(&id, &[]);
         out
     };
-    let exists = |role: &str, why: &str| {
-        let key = if role == "audit" {
-            "contract-audit"
-        } else {
-            role
-        };
+    let exists = |(command, key): (&str, &str), why: &str| {
         let next = s.status_next(&id);
-        let out = s.run(&["session", "start", &id, role], &[]);
+        let out = s.run(&["session", "start", &id, command], &[]);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.code() == Some(2)
@@ -13512,7 +13927,7 @@ fn loop_session_starts_the_contract_auditor() {
         &[],
         &format!("{id} is open: an extra auditor works on an issue in review.\n"),
     );
-    let out = starts("audit", "open issue");
+    let out = starts(("audit", "contract-audit"), "open issue");
     assert!(
         out.starts_with("Started: 00-contract-audit (claude, fable, xhigh), process group "),
         "the contract auditor uses audit.lead: {out}"
@@ -13524,11 +13939,11 @@ fn loop_session_starts_the_contract_auditor() {
     );
     assert_eq!(
         exists(
-            "audit",
+            ("audit", "contract-audit"),
             "contract audit again on an open issue with no verdict",
         ),
         format!(
-            "Next: blt-loop dev {id}, optionally after blt-loop designer {id} and blt-loop architect {id}"
+            "Next: blt-loop dev {id}, optionally after blt-loop design {id} and blt-loop arch {id}"
         )
     );
     s.ok(&["audit", &id], &[]);
@@ -13550,32 +13965,45 @@ fn loop_session_starts_the_contract_auditor() {
 
     set_verdict("changes needed");
     exists(
-        "audit",
+        ("audit", "contract-audit"),
         "contract audit after contract audit, claimed by the contract auditor",
     );
     claim_by("designer");
-    starts("designer", "first designer");
-    exists("designer", "designer with no contract audit between");
+    starts(("design", "designer"), "first designer");
+    exists(
+        ("design", "designer"),
+        "designer with no contract audit between",
+    );
     starts(
-        "audit",
+        ("audit", "contract-audit"),
         "contract audit after the designer, claimed by the designer",
     );
     claim_by("architect");
-    starts("architect", "first architect");
+    starts(("arch", "architect"), "first architect");
+    assert_eq!(
+        s.calls().last().unwrap().1.last().unwrap(),
+        &format!("/blt-loop arch {id}")
+    );
     starts(
-        "audit",
+        ("audit", "contract-audit"),
         "contract audit after the architect, claimed by the architect",
     );
     starts(
-        "designer",
+        ("design", "designer"),
         "designer after a contract audit with changes needed",
     );
     starts(
-        "architect",
+        ("arch", "architect"),
         "architect after a contract audit with changes needed",
     );
-    exists("designer", "designer with no contract audit between");
-    exists("architect", "architect with no contract audit between");
+    exists(
+        ("design", "designer"),
+        "designer with no contract audit between",
+    );
+    exists(
+        ("arch", "architect"),
+        "architect with no contract audit between",
+    );
     s.refused(
         &["session", "start", &id, "audit"],
         &[],
@@ -13594,21 +14022,21 @@ fn loop_session_starts_the_contract_auditor() {
         ],
     );
     starts(
-        "audit",
+        ("audit", "contract-audit"),
         "contract audit after the designer and the architect",
     );
     set_verdict("no findings");
     assert_eq!(
         exists(
-            "designer",
+            ("design", "designer"),
             "designer after a contract audit with no findings, claimed by the architect",
         ),
-        format!("Next: blt-loop architect {id} (the architect continues)")
+        format!("Next: blt-loop arch {id} (the architect continues)")
     );
     ok(&s.main, &["unclaim", &id]);
     assert_eq!(
         exists(
-            "designer",
+            ("design", "designer"),
             "designer after a contract audit with no findings, not claimed",
         ),
         format!("Next: blt-loop dev {id}")
@@ -13616,7 +14044,7 @@ fn loop_session_starts_the_contract_auditor() {
     claim_by("contract-auditor");
     assert_eq!(
         exists(
-            "designer",
+            ("design", "designer"),
             "designer after a contract audit with no findings, claimed by the contract auditor",
         ),
         format!("Next: blt-loop audit {id} (the contract auditor continues)")
@@ -13624,21 +14052,24 @@ fn loop_session_starts_the_contract_auditor() {
     claim_by("architect");
     assert_eq!(
         exists(
-            "architect",
+            ("arch", "architect"),
             "architect after a contract audit with no findings",
         ),
-        format!("Next: blt-loop architect {id} (the architect continues)")
+        format!("Next: blt-loop arch {id} (the architect continues)")
     );
     ok(&s.main, &["unclaim", &id]);
     assert_eq!(
-        exists("audit", "contract audit after no findings on an open issue"),
+        exists(
+            ("audit", "contract-audit"),
+            "contract audit after no findings on an open issue"
+        ),
         format!("Next: blt-loop dev {id}")
     );
     set_verdict("changes needed");
     assert_eq!(
         s.status_next(&id),
         format!(
-            "Next: blt-loop dev {id}, optionally after blt-loop designer {id} and blt-loop architect {id}"
+            "Next: blt-loop dev {id}, optionally after blt-loop design {id} and blt-loop arch {id}"
         )
     );
     s.refused(
@@ -13661,11 +14092,11 @@ fn loop_session_starts_the_contract_auditor() {
     assert_eq!(
         s.status_next(&id),
         format!(
-            "Next: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}"
+            "Next: blt-loop dev {id}, optionally after blt-loop design {id}, blt-loop arch {id} and blt-loop audit {id}"
         )
     );
     starts(
-        "audit",
+        ("audit", "contract-audit"),
         "contract audit on an open issue with changes needed",
     );
 
@@ -13682,7 +14113,7 @@ fn loop_session_starts_the_contract_auditor() {
         fs::create_dir_all(&state).unwrap();
         fs::write(state.join("info"), format!("round=00\nrole={role}\n")).unwrap();
         exists(
-            "audit",
+            ("audit", "contract-audit"),
             &format!("a {role} session that still runs does not count"),
         );
         fs::remove_dir_all(&state).unwrap();
@@ -13691,7 +14122,7 @@ fn loop_session_starts_the_contract_auditor() {
     fs::write(state.join("info"), "round=01\nrole=designer\n").unwrap();
     fs::write(state.join("exit"), "0\n").unwrap();
     exists(
-        "audit",
+        ("audit", "contract-audit"),
         "a designer session of another round does not count",
     );
     fs::remove_dir_all(&state).unwrap();
@@ -13741,10 +14172,7 @@ fn loop_next_step_omits_refused_optional_roles() {
     let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
     s.ok(&["work", &id, "--profile", "lone", "--rounds", "1"], &[]);
 
-    s.ok(
-        &["session", "start", &id, "architect"],
-        &[("FAKE_ACT", "fail")],
-    );
+    s.ok(&["session", "start", &id, "arch"], &[("FAKE_ACT", "fail")]);
     assert!(
         s.wait_for(&id, &[])
             .starts_with("00-architect: ended, exit code 1\n")
@@ -13752,11 +14180,11 @@ fn loop_next_step_omits_refused_optional_roles() {
     assert_eq!(
         s.status_next(&id),
         format!(
-            "Next: blt-loop dev {id}, optionally after blt-loop designer {id}, blt-loop architect {id} and blt-loop audit {id}"
+            "Next: blt-loop dev {id}, optionally after blt-loop design {id}, blt-loop arch {id} and blt-loop audit {id}"
         )
     );
 
-    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.ok(&["session", "start", &id, "arch"], &[]);
     assert_eq!(s.wait_for(&id, &[]), "00-architect: ended, exit code 0\n");
     ok(
         &s.main,
@@ -14104,37 +14532,37 @@ fn loop_contract_audit_next_names_the_contract_writers() {
             vec!["designer"],
             vec![],
             "designer",
-            "blt-loop designer {id} (the designer wrote the contract)",
+            "blt-loop design {id} (the designer wrote the contract)",
         ),
         (
             vec!["architect"],
             vec!["designer"],
             "architect",
-            "blt-loop architect {id} (the architect wrote the contract)",
+            "blt-loop arch {id} (the architect wrote the contract)",
         ),
         (
             vec!["designer", "architect"],
             vec!["architect", "architect"],
             "designer, architect",
-            "blt-loop architect {id} (the owner of the findings)",
+            "blt-loop arch {id} (the owner of the findings)",
         ),
         (
             vec!["architect", "designer"],
             vec!["designer"],
             "designer, architect",
-            "blt-loop designer {id} (the owner of the findings)",
+            "blt-loop design {id} (the owner of the findings)",
         ),
         (
             vec!["designer", "architect"],
             vec!["architect", "designer"],
             "designer, architect",
-            "blt-loop designer {id}, then blt-loop architect {id} (the owners of the findings)",
+            "blt-loop design {id}, then blt-loop arch {id} (the owners of the findings)",
         ),
         (
             vec!["designer", "architect"],
             vec!["designer | architect"],
             "designer, architect",
-            "blt-loop designer {id}, then blt-loop architect {id} (no finding names an owner)",
+            "blt-loop design {id}, then blt-loop arch {id} (no finding names an owner)",
         ),
     ] {
         let id = add(&d, "Owners");
@@ -14266,7 +14694,7 @@ fn loop_contract_audit_verdicts_and_contract_notes() {
     let docs2 = format!(".blt/docs/{key2}");
     let report2 = d.join(format!("{docs2}/contract-audit.md"));
     let prev2 = d.join(format!("{docs2}/contract-audit-prev.md"));
-    let arch_out = loop_ok(&d, &["architect", &id2]);
+    let arch_out = loop_ok(&d, &["arch", &id2]);
     let arch_prose = arch_out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         arch_prose.contains("Leave code details to the developer.")
@@ -14313,7 +14741,7 @@ fn loop_contract_audit_verdicts_and_contract_notes() {
     );
     assert!(
         status2.ends_with(&format!(
-            "\nNext: blt-loop architect {id2} (the architect wrote the contract)\n"
+            "\nNext: blt-loop arch {id2} (the architect wrote the contract)\n"
         )),
         "{status2}"
     );
@@ -14736,7 +15164,7 @@ fn loop_contract_audit_limit_and_person_answer() {
         "{h}"
     );
 
-    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.ok(&["session", "start", &id, "arch"], &[]);
     s.wait_for(&id, &[]);
     s.ok(&["session", "start", &id, "audit"], &[]);
     s.wait_for(&id, &[]);
@@ -14752,7 +15180,7 @@ fn loop_contract_audit_limit_and_person_answer() {
         ],
     );
 
-    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.ok(&["session", "start", &id, "arch"], &[]);
     s.wait_for(&id, &[]);
     s.ok(&["session", "start", &id, "audit"], &[]);
     s.wait_for(&id, &[]);
@@ -14773,7 +15201,7 @@ fn loop_contract_audit_limit_and_person_answer() {
     let status = s.ok(&["status", &id], &[]);
     assert!(status.contains("  audits: 3 of 3\n"), "{status}");
 
-    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.ok(&["session", "start", &id, "arch"], &[]);
     s.wait_for(&id, &[]);
     ok(
         &s.main,
@@ -14828,7 +15256,7 @@ fn loop_contract_audit_limit_and_person_answer() {
     let status = s.ok(&["status", &id], &[]);
     assert!(status.contains("  audits: 4 of 4\n"), "{status}");
 
-    s.ok(&["session", "start", &id, "architect"], &[]);
+    s.ok(&["session", "start", &id, "arch"], &[]);
     s.wait_for(&id, &[]);
     s.refused(
         &["session", "start", &id, "audit"],
@@ -14881,7 +15309,7 @@ fn loop_contract_audit_limit_and_person_answer() {
     let key_p3 = key_of(&s.main, &id_p3);
     let docs_p3 = format!(".blt/docs/{key_p3}");
     s.ok(&["work", &id_p3], &[]);
-    s.ok(&["session", "start", &id_p3, "architect"], &[]);
+    s.ok(&["session", "start", &id_p3, "arch"], &[]);
     s.wait_for(&id_p3, &[]);
     s.ok(&["session", "start", &id_p3, "audit"], &[]);
     s.wait_for(&id_p3, &[]);
@@ -14911,7 +15339,7 @@ fn loop_contract_audit_limit_and_person_answer() {
         "{hdr_p3}"
     );
     s.refused(
-        &["session", "start", &id_p3, "architect"],
+        &["session", "start", &id_p3, "arch"],
         &[],
         &format!("a session of architect in round 00 of {id_p3} already exists;"),
     );
@@ -19310,7 +19738,7 @@ fn loop_shows_people_only_the_usage_forms() {
     let internal_forms: Vec<String> = internal
         .lines()
         .take_while(|line| !line.is_empty())
-        .map(|line| line.strip_prefix("    blt-loop ").unwrap().to_string())
+        .filter_map(|line| line.strip_prefix("    blt-loop ").map(str::to_string))
         .collect();
     assert_eq!(
         internal_forms,
@@ -19329,16 +19757,16 @@ fn loop_shows_people_only_the_usage_forms() {
             "session answer ID QUESTION-FILE",
             "session stop ID",
             "session probe AGENT MODEL EFFORT",
-            "navigator make",
-            "navigator place DIR",
-            "navigator chapter NAME TEXT",
-            "navigator use CHAPTER",
-            "navigator topic [CHAPTER.]NAME",
-            "navigator decide [CHAPTER.]TOPIC TEXT",
-            "navigator open [CHAPTER.]TOPIC TEXT",
-            "navigator done [CHAPTER.]THREAD",
-            "navigator show [CHAPTER.]TOPIC",
-            "navigator move FROM.TOPIC TO",
+            "navigate make",
+            "navigate place DIR",
+            "navigate chapter NAME TEXT",
+            "navigate use CHAPTER",
+            "navigate topic [CHAPTER.]NAME",
+            "navigate decide [CHAPTER.]TOPIC TEXT",
+            "navigate open [CHAPTER.]TOPIC TEXT",
+            "navigate done [CHAPTER.]THREAD",
+            "navigate show [CHAPTER.]TOPIC",
+            "navigate move FROM.TOPIC TO",
         ]
     );
     fn expand(form: &str) -> Vec<String> {
@@ -19394,16 +19822,16 @@ fn loop_shows_people_only_the_usage_forms() {
         "session one ID ROLE --extra N",
         "work ID --profile NAME --rounds N",
         "work ID --rounds N",
-        "navigator topic NAME",
-        "navigator topic CHAPTER.NAME",
-        "navigator decide TOPIC TEXT",
-        "navigator decide CHAPTER.TOPIC TEXT",
-        "navigator open TOPIC TEXT",
-        "navigator open CHAPTER.TOPIC TEXT",
-        "navigator done THREAD",
-        "navigator done CHAPTER.THREAD",
-        "navigator show TOPIC",
-        "navigator show CHAPTER.TOPIC",
+        "navigate topic NAME",
+        "navigate topic CHAPTER.NAME",
+        "navigate decide TOPIC TEXT",
+        "navigate decide CHAPTER.TOPIC TEXT",
+        "navigate open TOPIC TEXT",
+        "navigate open CHAPTER.TOPIC TEXT",
+        "navigate done THREAD",
+        "navigate done CHAPTER.THREAD",
+        "navigate show TOPIC",
+        "navigate show CHAPTER.TOPIC",
     ] {
         assert!(
             spellings.iter().any(|s| s == spelling),
@@ -19422,7 +19850,7 @@ fn loop_shows_people_only_the_usage_forms() {
     let off = fs::read_to_string(root.join("loop/roles/invoke-off.md")).unwrap();
     assert!(
         flat(&off).contains(
-            "Never start a role (`designer`, `architect`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`, `navigator`) yourself."
+            "Never start a role (`design`, `arch`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`, `navigate`) yourself."
         ),
         "an agent never starts the closer or the configurator on its own choice: {off}"
     );
@@ -21415,7 +21843,7 @@ fn loop_closed_next_steps_follow_archive_and_audit_state() {
     );
     loop_refused(
         &d,
-        &["designer", &id],
+        &["design", &id],
         &format!("Next: optional: blt-loop archive {id}\n"),
     );
 
@@ -26222,7 +26650,7 @@ fn loop_report_states_and_refusals() {
     assert!(o.stdout.is_empty());
     assert!(!o.stderr.is_empty());
     assert!(
-        loop_ok(&r.main, &["--help"]).contains("findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigator ")
+        loop_ok(&r.main, &["--help"]).contains("findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigate ")
     );
 }
 
@@ -26285,16 +26713,13 @@ fn loop_records_the_parts_the_run_and_the_supervisor() {
     let status = s.ok(&["status", &id], &[]);
     assert!(!status.contains("supervisor"), "{status}");
 
-    s.ok(
-        &["session", "start", &id, "architect"],
-        &[("FAKE_ACT", "fail")],
-    );
+    s.ok(&["session", "start", &id, "arch"], &[("FAKE_ACT", "fail")]);
     assert!(
         s.wait_for(&id, &[])
             .starts_with("00-architect: ended, exit code 1\n")
     );
     let out = s.ok(
-        &["session", "start", &id, "architect"],
+        &["session", "start", &id, "arch"],
         &[("FAKE_ACT", "question")],
     );
     let question = out
@@ -26334,14 +26759,14 @@ fn loop_records_the_parts_the_run_and_the_supervisor() {
     assert_eq!(s.ok(&["status", &id], &[]), before);
     assert_eq!(
         s.refused_next(
-            &["session", "start", &id, "architect"],
+            &["session", "start", &id, "arch"],
             &id,
             &format!(
                 "a session of architect in round 00 of {id} already exists; blt-loop does not start it again."
             ),
         ),
         format!(
-            "Next: blt-loop dev {id}, optionally after blt-loop designer {id} and blt-loop audit {id}"
+            "Next: blt-loop dev {id}, optionally after blt-loop design {id} and blt-loop audit {id}"
         )
     );
 }
@@ -27815,7 +28240,7 @@ fn loop_contribute_stops_for_an_issue_that_cannot_go_upstream() {
     f.stopped(
         &["contribute", &open],
         &format!("{open} is open: only a closed issue goes upstream.\n"),
-        &format!("blt-loop dev {open}, optionally after blt-loop designer {open}, blt-loop architect {open} and blt-loop audit {open}"),
+        &format!("blt-loop dev {open}, optionally after blt-loop design {open}, blt-loop arch {open} and blt-loop audit {open}"),
     );
 
     let bare = add(&f.fork, "No note");
@@ -34816,7 +35241,7 @@ impl Navigator {
     }
 
     fn command(&self, dir: &Path, args: &[&str]) -> Command {
-        let mut full = vec!["navigator"];
+        let mut full = vec!["navigate"];
         full.extend_from_slice(args);
         let mut command = loop_command(dir, &full, true);
         command
@@ -34901,7 +35326,7 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
     assert!(out.starts_with("Role:  navigator\n"), "{out}");
     assert!(
         out.contains(&format!(
-            "Notes: {} (default) does not exist\n  make it there: blt-loop navigator make\n  or another place: blt-loop navigator place DIR\n",
+            "Notes: {} (default) does not exist\n  make it there: blt-loop navigate make\n  or another place: blt-loop navigate place DIR\n",
             notes.display()
         )),
         "{out}"
@@ -34915,7 +35340,7 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
     assert_eq!(
         err,
         format!(
-            "blt-loop: the notes directory {} does not exist.\nNext: blt-loop navigator make, or blt-loop navigator place DIR\n",
+            "blt-loop: the notes directory {} does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
             notes.display()
         )
     );
@@ -34958,7 +35383,7 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
     assert_eq!(
         n.refused(&["decide", "web", "x"]),
         format!(
-            "blt-loop: there is no topic web in {}.\nNext: blt-loop navigator topic web\n",
+            "blt-loop: there is no topic web in {}.\nNext: blt-loop navigate topic web\n",
             notes.display()
         )
     );
@@ -35159,7 +35584,7 @@ fn loop_navigator_finds_the_notes_directory() {
     );
     assert_eq!(
         n.refused(&["place", "~/.config/blt/loop.json"]),
-        "blt-loop: the notes cannot be in the loop file.\nNext: blt-loop navigator place DIR\n"
+        "blt-loop: the notes cannot be in the loop file.\nNext: blt-loop navigate place DIR\n"
     );
     assert!(!n.loop_file().exists());
     let out = n.ok(&["place", "~/my notes"]);
@@ -35187,7 +35612,7 @@ fn loop_navigator_finds_the_notes_directory() {
     let loop_before = fs::read(n.loop_file()).unwrap();
     assert_eq!(
         n.refused(&["place", "~/not-a-dir"]),
-        "blt-loop: cannot make ~/not-a-dir.\nNext: blt-loop navigator place DIR\n"
+        "blt-loop: cannot make ~/not-a-dir.\nNext: blt-loop navigate place DIR\n"
     );
     assert_eq!(fs::read(n.loop_file()).unwrap(), loop_before);
     let out = n.ok(&[]);
@@ -35236,7 +35661,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigator make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO"
+            "blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO"
         ),
         "{err}"
     );
@@ -35267,7 +35692,7 @@ fn loop_navigator_can_set_up_an_empty_notes_directory() {
     let out = n.ok(&[]);
     assert!(
         out.contains(&format!(
-            "Notes: {} (.blt/config.json) is not set up\n  set it up: blt-loop navigator make\n",
+            "Notes: {} (.blt/config.json) is not set up\n  set it up: blt-loop navigate make\n",
             notes.display()
         )),
         "{out}"
@@ -35302,7 +35727,7 @@ fn loop_navigator_setup_refuses_foreign_notes_files() {
     set_loop(&n.main, r#"{"navigator": "other-notes"}"#);
     let foreign = |dir: &Path, name: &str| {
         format!(
-            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigator place DIR\n",
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
             dir.join(name).display()
         )
     };
@@ -35491,7 +35916,7 @@ fn loop_navigator_warns_only_about_notes_and_warns_last() {
     assert_eq!(
         n.refused(&[]),
         format!(
-            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigator place DIR\n",
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
             incomplete.join("index.md").display()
         )
     );
@@ -35556,13 +35981,10 @@ fn loop_navigator_chapters_start_chapter_and_use() {
         n.refused(&["chapter", "auth", "line1\nline2"])
             .contains("TEXT has a line break")
     );
-    assert!(
-        n.refused(&["use", "missing"])
-            .starts_with(&format!(
-                "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigator chapter missing TEXT\n",
-                notes.display()
-            ))
-    );
+    assert!(n.refused(&["use", "missing"]).starts_with(&format!(
+        "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigate chapter missing TEXT\n",
+        notes.display()
+    )));
 
     let out = n.ok(&["chapter", "billing", "Payment flow"]);
     assert!(
@@ -35689,7 +36111,7 @@ fn loop_navigator_chapters_start_chapter_and_use() {
     assert_eq!(
         n.refused(&[]),
         format!(
-            "blt-loop: current chapter gone does not exist in {}.\nNext: blt-loop navigator use general\n",
+            "blt-loop: current chapter gone does not exist in {}.\nNext: blt-loop navigate use general\n",
             notes.display()
         )
     );
@@ -35711,27 +36133,27 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
 
     assert_eq!(
         n.refused(&["topic", "tokens"]),
-        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigator topic CHAPTER.tokens\n"
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate topic CHAPTER.tokens\n"
     );
     assert_eq!(
         n.refused(&["decide", "tokens", "Keep v1"]),
-        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigator decide CHAPTER.tokens TEXT\n"
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate decide CHAPTER.tokens TEXT\n"
     );
     assert_eq!(
         n.refused(&["open", "tokens", "Check v2"]),
-        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigator open CHAPTER.tokens TEXT\n"
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate open CHAPTER.tokens TEXT\n"
     );
     assert_eq!(
         n.refused(&["show", "tokens"]),
-        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigator show CHAPTER.tokens\n"
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate show CHAPTER.tokens\n"
     );
     assert_eq!(
         n.refused(&["done", "T1"]),
-        "blt-loop: these notes have chapters; give the full thread ID, not T1.\nNext: blt-loop navigator done CHAPTER.T1\n"
+        "blt-loop: these notes have chapters; give the full thread ID, not T1.\nNext: blt-loop navigate done CHAPTER.T1\n"
     );
     assert_eq!(
         n.refused(&["done", "t1"]),
-        "blt-loop: these notes have chapters; give the full thread ID, not T1.\nNext: blt-loop navigator done CHAPTER.T1\n"
+        "blt-loop: these notes have chapters; give the full thread ID, not T1.\nNext: blt-loop navigate done CHAPTER.T1\n"
     );
     assert!(
         n.refused(&["done", "AUTH.t1"])
@@ -35744,14 +36166,14 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
     assert_eq!(
         n.refused(&["topic", "missing.tokens"]),
         format!(
-            "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigator chapter missing TEXT\n",
+            "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigate chapter missing TEXT\n",
             notes.display()
         )
     );
     assert_eq!(
         n.refused(&["decide", "general.api", "x"]),
         format!(
-            "blt-loop: there is no topic api in chapter general of {}.\nNext: blt-loop navigator topic general.api\n",
+            "blt-loop: there is no topic api in chapter general of {}.\nNext: blt-loop navigate topic general.api\n",
             notes.display()
         )
     );
@@ -35869,7 +36291,7 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
 
     assert_eq!(
         n.refused(&["move", "api", "backend"]),
-        "blt-loop: name the source chapter and topic as FROM.TOPIC.\nNext: blt-loop navigator move FROM.TOPIC TO\n"
+        "blt-loop: name the source chapter and topic as FROM.TOPIC.\nNext: blt-loop navigate move FROM.TOPIC TO\n"
     );
     assert_eq!(
         n.refused(&["move", "general.api", "general"]),
@@ -35878,14 +36300,14 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
     assert_eq!(
         n.refused(&["move", "general.none", "backend"]),
         format!(
-            "blt-loop: there is no topic none in chapter general of {}.\nNext: blt-loop navigator topic general.none\n",
+            "blt-loop: there is no topic none in chapter general of {}.\nNext: blt-loop navigate topic general.none\n",
             notes.display()
         )
     );
     assert_eq!(
         n.refused(&["move", "general.misc", "missing"]),
         format!(
-            "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigator chapter missing TEXT\n",
+            "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigate chapter missing TEXT\n",
             notes.display()
         )
     );
@@ -35969,7 +36391,7 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
 
     assert_eq!(
         n.refused(&["done", "general.T2"]),
-        "blt-loop: general.T2 was moved to backend.T2.\nNext: blt-loop navigator done backend.T2\n"
+        "blt-loop: general.T2 was moved to backend.T2.\nNext: blt-loop navigate done backend.T2\n"
     );
     assert!(
         n.ok(&["done", "backend.T2"])
@@ -36588,7 +37010,7 @@ fn loop_navigator_reads_only_the_named_chapter() {
     assert_eq!(
         n.refused(&[]),
         format!(
-            "blt-loop: current chapter Zed does not exist in {}.\nNext: blt-loop navigator use general\n",
+            "blt-loop: current chapter Zed does not exist in {}.\nNext: blt-loop navigate use general\n",
             notes.display()
         )
     );
@@ -36621,7 +37043,7 @@ fn loop_navigator_topic_name_error_comes_before_the_notes_check() {
     assert_eq!(
         n.refused(&["topic", "api"]),
         format!(
-            "blt-loop: the notes directory {} does not exist.\nNext: blt-loop navigator make, or blt-loop navigator place DIR\n",
+            "blt-loop: the notes directory {} does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
             notes.display()
         )
     );
@@ -36678,7 +37100,7 @@ fn loop_navigator_chapters_git_and_foreign_files() {
 
     let foreign = |rel: &str| {
         format!(
-            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigator place DIR\n",
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
             notes.join(rel).display()
         )
     };
@@ -36697,7 +37119,7 @@ fn loop_navigator_chapters_git_and_foreign_files() {
     assert_eq!(
         n.refused(&[]),
         format!(
-            "blt-loop: current chapter BAD NAME does not exist in {}.\nNext: blt-loop navigator use general\n",
+            "blt-loop: current chapter BAD NAME does not exist in {}.\nNext: blt-loop navigate use general\n",
             notes.display()
         )
     );

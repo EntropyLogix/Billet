@@ -687,6 +687,8 @@ can run role sessions in `claude`, `codex` or `agy`; an `agy` role session
 runs with `--dangerously-skip-permissions`, so its writes are not limited to
 the project, and it has network access (see
 [`loop/README.md`](loop/README.md#supervisor)).
+Start the designer with `blt-loop design ID`, the architect with
+`blt-loop arch ID`, and the navigator with `blt-loop navigate`.
 With the `"invoke"` setting of the person's loop file, an agent can also
 start a role when the person asks in words, in the same session or in a new
 one (see [`loop/README.md`](loop/README.md#roles-from-words)).

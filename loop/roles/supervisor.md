@@ -42,8 +42,9 @@ the profile and why blt-loop chose it.
      - A contract audit that ran and is not done is needed.
      Record it:
      `{{BLT}} note {{ID}} --by supervisor "preparation: designer <needed|not needed|done by hand>, architect <needed|not needed|done by hand>, contract audit <needed|not needed|done by hand>: <reason>"`.
-     Run the chosen roles that are not done, designer first, then go to
-     step 2.
+     Run the chosen roles that are not done with `{{LOOP}} session start
+     {{ID}} design` and `{{LOOP}} session start {{ID}} arch`, designer
+     first, then go to step 2.
    - Claimed by another name, and the header has no `Preparation:` line:
      record
      `{{BLT}} note {{ID}} --by supervisor "preparation: the issue was already claimed"`.

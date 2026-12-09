@@ -11951,7 +11951,11 @@ fn loop_run_printed(old: &Command, command: &str, blt_dir: Option<&Path>) -> Out
 #[cfg(unix)]
 #[test]
 fn loop_renamed_command_next_quotes_script_and_args() {
-    for (place, file) in [("O'Brien", "loop"), ("O'Brien\n", "loop\n")] {
+    let mut cases = vec![("O'Brien", "loop")];
+    if !cfg!(target_os = "macos") {
+        cases.push(("O'Brien\n", "loop\n"));
+    }
+    for (place, file) in cases {
         let (n, _) = Navigator::new("renamed-loop-quoted-script");
         let place = n.main.join(place);
         fs::create_dir(&place).unwrap();

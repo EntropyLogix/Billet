@@ -21,18 +21,17 @@ These rules are for every audit, the lead's own audit included.
 - **Past the handoff.** Look for required behavior nobody claimed,
   regressions and edge cases. Use probes (small scripts), not only
   reading.
-  - First round (`Round kind:` in the header): check each kind below.
+  - First round (`Round kind:` in the header): check each case below.
     Under "Verified claims", write for each `checked by a probe` or
     `not used here, because ...`:
     - files: missing, unreadable, not made by the tool, empty;
-    - a tool or command that fails in the middle of a change: the change is
-      all or nothing;
-    - work at the same time: other loops, other issues that change main;
+    - a tool or command failing in the middle of a change: all or nothing;
+    - parallel work: other loops, other issues changing main;
     - the repository: submodules, nested checkouts, renames, long
       histories;
     - the system: another OS, another git version, long paths, a file
-      system that does not tell upper and lower case apart;
-    - a run started again, and a run stopped in the middle.
+      system that ignores letter case;
+    - a run started again or stopped in the middle.
 - **Mutants.** A mutant breaks one contract point in the product code, in
   a likely way that is not the old bug (a fixed result, a dropped
   condition, a missing case), and runs only the tests for that point.

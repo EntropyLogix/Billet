@@ -59,17 +59,17 @@ Usage:
   blt-loop close ID               closer: integrate and close an accepted issue
   blt-loop close ID...            closer: commit uncommitted issue archives
   blt-loop contribute ID [--force]
-                                  contributor: send a closed issue from a
-                                  fork to upstream as a pull request;
+                                  contributor: send a closed fork issue
+                                  to upstream as a pull request;
                                   --force: do not stop for files that
                                   look like secrets
   blt-loop sync                   take new upstream work into main; give
-                                  new numbers to issues only in this fork
+                                  new numbers to fork-only issues
   blt-loop receive N [--no-audit|--audit-only]
-                                  owner: review and take a pull request
-                                  from a fork; --audit-only: only audit
-                                  and report; --no-audit: take without
-                                  the audit, only when the person said so
+                                  owner: review and take a fork pull
+                                  request; --audit-only: audit and
+                                  report only; --no-audit: take without
+                                  audit, only when the person said so
   blt-loop work ID [--profile NAME] [--rounds N]
                                   supervisor: run the whole loop for one issue;
                                   --profile NAME: that profile; else the
@@ -84,7 +84,7 @@ Usage:
   blt-loop status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
   blt-loop report ID              run summary: sessions, time, tokens
-  blt-loop navigate               navigator: the long session with the person;
+  blt-loop navigate               navigator: long session with the person;
                                   keeps decisions and open threads in notes
   blt-loop flow                   the review loop, step by step
   blt-loop fingerprint            code fingerprint for a handoff

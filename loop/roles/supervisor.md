@@ -42,7 +42,7 @@ the profile and why blt-loop chose it.
      - A contract audit that ran and is not done is needed.
      Record it:
      `{{BLT}} note {{ID}} --by supervisor "preparation: designer <needed|not needed|done by hand>, architect <needed|not needed|done by hand>, contract audit <needed|not needed|done by hand>: <reason>"`.
-     Run the chosen roles that are not done with `{{LOOP}} session start
+     Run the chosen roles not yet done with `{{LOOP}} session start
      {{ID}} design` and `{{LOOP}} session start {{ID}} arch`, designer
      first, then go to step 2.
    - Claimed by another name, and the header has no `Preparation:` line:
@@ -82,8 +82,8 @@ the profile and why blt-loop chose it.
 6. **Closer:** when the lead accepts, `{{LOOP}} session start {{ID}} close`.
    When it ends, tell the person the `Commit:` or `Not committed:` line
    that wait printed, if there is one, and show `{{LOOP}} status {{ID}}`.
-   Then run `{{LOOP}} report {{ID}}` and put its output, as it is, in a
-   code block before `Next:`. If it fails, say so in one line and go on.
+   Then run `{{LOOP}} report {{ID}}` and put its exact output in a code
+   block before `Next:`. If it fails, say so in one line and go on.
 
 After each start, run `{{LOOP}} session wait {{ID}}`. It blocks for up to
 about 9 minutes. Do not poll in another way.

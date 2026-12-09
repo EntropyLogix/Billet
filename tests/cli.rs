@@ -8591,13 +8591,13 @@ fn loop_review_loop() {
     }
     let audit_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
-        "First round (`Round kind:` in the header): check each kind below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
+        "First round (`Round kind:` in the header): check each case below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
         "files: missing, unreadable, not made by the tool, empty;",
-        "a tool or command that fails in the middle of a change: the change is all or nothing;",
-        "work at the same time: other loops, other issues that change main;",
+        "a tool or command failing in the middle of a change: all or nothing;",
+        "parallel work: other loops, other issues changing main;",
         "the repository: submodules, nested checkouts, renames, long histories;",
-        "the system: another OS, another git version, long paths, a file system that does not tell upper and lower case apart;",
-        "a run started again, and a run stopped in the middle.",
+        "the system: another OS, another git version, long paths, a file system that ignores letter case;",
+        "a run started again or stopped in the middle.",
         "First round: make one for every contract point about behavior.",
         "Later rounds: make one for a point whose evidence is a new or changed test and where a mistake costs much (behavior, data, safety); points checked by a probe need none.",
         "Points about text, documents or configuration need none.",
@@ -8783,7 +8783,7 @@ fn loop_review_loop() {
         "{out}"
     );
     for rule in [
-        "First round (`Round kind:` in the header): check each kind below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
+        "First round (`Round kind:` in the header): check each case below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
         "First round: make one for every contract point about behavior.",
         "Points about text, documents or configuration need none.",
         "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
@@ -11265,7 +11265,7 @@ fn loop_work_without_a_loop_file() {
         format!("Proposed: ask a person to approve {id} (`blt approve {id}`) and wait."),
         "Open, or claimed by the designer, the architect or the contract auditor, and the header has no `Preparation:` line: decide if the designer is needed"
             .to_owned(),
-        format!("Run the chosen roles that are not done with `blt-loop session start {id} design` and `blt-loop session start {id} arch`, designer first, then go to step 2."),
+        format!("Run the chosen roles not yet done with `blt-loop session start {id} design` and `blt-loop session start {id} arch`, designer first, then go to step 2."),
         "If `Next:` names the designer or the architect, run that role first.".to_owned(),
         "Before the first session, tell the person the `Profile:` line of the header: the profile and why blt-loop chose it.".to_owned(),
     ] {
@@ -15637,9 +15637,9 @@ fn loop_closer() {
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
         "allows, for this issue only, the steps below",
-        "Never push, unless the person tells you to.",
-        "(a conflict, a failed gate, a git or Billet error, or anything you do not expect), stop at once, unless the step says that this failure is not a stop.",
-        "On a conflict in scope, this command records a `Conflict key:` and aborts the rebase so the branch is as before. Show the conflict and stop.",
+        "Never push unless the person tells you.",
+        "(conflict, failed gate, git or Billet error, or anything unexpected), stop at once unless the step allows going on.",
+        "On a conflict in scope, it records a `Conflict key:` and aborts the rebase so the branch is as before. Show the conflict and stop.",
         &format!(
             "Run `cd {} && blt-loop close {} --check-base`. If the check says `Gates: run again`, run the repository's gates (AGENTS.md and the guides it names) in",
             c.root.display(),
@@ -19909,7 +19909,12 @@ fn loop_shows_people_only_the_usage_forms() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("When the person started `blt-loop archive ID...`, you are its archivist."),
+            .contains("**Exceptions.** When the person started:")
+            && skill
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("- `blt-loop archive ID...`, you are its archivist."),
         "the archivist exception names the start: {skill}"
     );
     assert!(
@@ -26662,7 +26667,7 @@ fn loop_work_tells_the_supervisor_to_show_the_report() {
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     let step = format!(
-        "6. **Closer:** when the lead accepts, `blt-loop session start {id} close`. When it ends, tell the person the `Commit:` or `Not committed:` line that wait printed, if there is one, and show `blt-loop status {id}`. Then run `blt-loop report {id}` and put its output, as it is, in a code block before `Next:`. If it fails, say so in one line and go on."
+        "6. **Closer:** when the lead accepts, `blt-loop session start {id} close`. When it ends, tell the person the `Commit:` or `Not committed:` line that wait printed, if there is one, and show `blt-loop status {id}`. Then run `blt-loop report {id}` and put its exact output in a code block before `Next:`. If it fails, say so in one line and go on."
     );
     assert!(prose.contains(&step), "{out}");
 }

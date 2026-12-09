@@ -8474,6 +8474,37 @@ fn loop_review_loop() {
             && report.contains("### 2-1 (P?)"),
         "{report}"
     );
+    for field in [
+        "- Kind: normal use | forced failure | rare system",
+        "- Where:",
+        "- Problem:",
+        "- Reproduce:",
+        "- Expected:",
+    ] {
+        assert!(
+            report.contains(field),
+            "audit template lacks {field:?}: {report}"
+        );
+    }
+    let audit_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "Round 01: check each kind below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
+        "files: missing, unreadable, not made by the tool, empty;",
+        "a tool or command that fails in the middle of a change: the change is all or nothing;",
+        "work at the same time: other loops, other issues that change main;",
+        "the repository: submodules, nested checkouts, renames, long histories;",
+        "the system: another OS, another git version, long paths, a file system that does not tell upper and lower case apart;",
+        "a run started again, and a run stopped in the middle.",
+        "Round 01: make one for every contract point about behavior.",
+        "Later rounds: make one for a point whose evidence is a new or changed test and where a mistake costs much (behavior, data, safety); points checked by a probe need none.",
+        "Points about text, documents or configuration need none.",
+        "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
+    ] {
+        assert!(
+            audit_prose.contains(rule),
+            "auditor prompt lacks {rule:?}: {out}"
+        );
+    }
     assert!(
         loop_ok(&sub, &["audit", &id, "--extra", "2"])
             .contains("audit-2.md (existing, verdict: in progress)")
@@ -8647,6 +8678,22 @@ fn loop_review_loop() {
     assert!(
         out.contains(&format!("Write: {}/audit-lead.md (created)", round(1))),
         "{out}"
+    );
+    for rule in [
+        "Round 01: check each kind below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
+        "Round 01: make one for every contract point about behavior.",
+        "Points about text, documents or configuration need none.",
+        "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
+    ] {
+        assert!(
+            lead_prose.contains(rule),
+            "lead prompt lacks {rule:?}: {out}"
+        );
+    }
+    let audit_lead = fs::read_to_string(d.join(format!("{}/audit-lead.md", round(1)))).unwrap();
+    assert!(
+        audit_lead.contains("- Kind: normal use | forced failure | rare system"),
+        "lead report template lacks Kind: {audit_lead}"
     );
     assert!(out.contains(&format!("{}/audit-2.md (auditor report)", round(1))));
     assert!(out.contains(&format!("{}/audit-3.md (auditor report)", round(1))));

@@ -21,20 +21,35 @@ These rules are for every audit, the lead's own audit included.
 - **Past the handoff.** Look for required behavior nobody claimed,
   regressions and edge cases. Use probes (small scripts), not only
   reading.
+  - Round 01: check each kind below. Under "Verified claims", write for
+    each `checked by a probe` or `not used here, because ...`:
+    - files: missing, unreadable, not made by the tool, empty;
+    - a tool or command that fails in the middle of a change: the change is
+      all or nothing;
+    - work at the same time: other loops, other issues that change main;
+    - the repository: submodules, nested checkouts, renames, long
+      histories;
+    - the system: another OS, another git version, long paths, a file
+      system that does not tell upper and lower case apart;
+    - a run started again, and a run stopped in the middle.
 - **Mutants.** A mutant breaks one contract point in the product code, in
   a likely way that is not the old bug (a fixed result, a dropped
   condition, a missing case), and runs only the tests for that point.
-  - Make one for a point whose evidence is a new or changed test and where
-    a mistake costs much (behavior, data, safety). Points about text,
-    documents or configuration, or checked by a probe, need none.
+  - Round 01: make one for every contract point about behavior.
+  - Later rounds: make one for a point whose evidence is a new or changed
+    test and where a mistake costs much (behavior, data, safety); points
+    checked by a probe need none.
+  - Points about text, documents or configuration need none.
   - A mutant the tests do not catch is a finding.
   - Under "Verified claims", list the points with mutants and the result,
     and the points without them and why.
   - Make mutants only in a copy of the repository in a temporary
     directory.
 - **Findings.** Number them `{{AUDITOR}}-1`, `{{AUDITOR}}-2`, … Each has a
-  priority, a place (file:line or command), what is wrong, how to
+  priority, a kind, a place (file:line or command), what is wrong, how to
   reproduce it, and the expected result.
+  - Kind: `normal use`, `forced failure` (you made a tool or file fail),
+    or `rare system`. Information only; priority rules stay.
   - P1: wrong behavior, data loss, a crash, or a broken gate.
   - P2: a break of the contract, or a missing required test.
   - P3: a small inconsistency.

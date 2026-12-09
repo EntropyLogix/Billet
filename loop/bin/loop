@@ -2336,7 +2336,7 @@ conflict_ignored_paths_safe() (
         function check(p) {
             if (p in below) at_risk(below[p])
             if (p in conflict_name) at_risk(conflict_name[p])
-            while (sub(/\/[^/]*$/, "", p)) {
+            while (sub(/\/[^\/]*$/, "", p)) {
                 if (p in ignored) at_risk(ignored[p])
             }
         }
@@ -2347,8 +2347,8 @@ conflict_ignored_paths_safe() (
             do {
                 below[p] = $0
                 name = p
-                while (sub(/~[^/~]*$/, "", name)) conflict_name[name] = $0
-            } while (sub(/\/[^/]*$/, "", p))
+                while (sub(/~[^\/~]*$/, "", name)) conflict_name[name] = $0
+            } while (sub(/\/[^\/]*$/, "", p))
             next
         }
         $0 == "target" || $0 == "replay" { phase = $0; next }
@@ -2359,18 +2359,18 @@ conflict_ignored_paths_safe() (
             if ($1 == "A") {
                 added[p] = 1
                 destinations[""] = 1
-                while (sub(/\/[^/]*$/, "", p)) {
+                while (sub(/\/[^\/]*$/, "", p)) {
                     if (p in below) destinations[p] = 1
                 }
             } else if ($1 == "D") {
-                while (sub(/\/[^/]*$/, "", p)) sources[p] = 1
+                while (sub(/\/[^\/]*$/, "", p)) sources[p] = 1
             }
         }
         END {
             if (!unsafe) {
                 for (p in added) {
                     src = p
-                    while (sub(/\/[^/]*$/, "", src)) {
+                    while (sub(/\/[^\/]*$/, "", src)) {
                         if (!(src in sources)) continue
                         tail = substr(p, length(src) + 1)
                         for (dst in destinations) {

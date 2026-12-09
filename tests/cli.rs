@@ -7625,6 +7625,94 @@ fn loop_script() -> PathBuf {
 }
 
 #[cfg(unix)]
+fn awk_slash_in_bracket(text: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let starts = bytes[i] == b'/'
+                && line[..i]
+                    .trim_end()
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| "(,~!{;&|'?:".contains(c));
+            if !starts {
+                i += 1;
+                continue;
+            }
+            let mut j = i + 1;
+            let mut bad = false;
+            while j < bytes.len() && bytes[j] != b'/' && !bad {
+                match bytes[j] {
+                    b'\\' => j += 2,
+                    b'[' => {
+                        j += 1;
+                        if bytes.get(j) == Some(&b'^') {
+                            j += 1;
+                        }
+                        if bytes.get(j) == Some(&b']') {
+                            j += 1;
+                        }
+                        while j < bytes.len() && bytes[j] != b']' {
+                            let class = bytes[j] == b'['
+                                && bytes.get(j + 1).is_some_and(|c| b":.=".contains(c));
+                            if class {
+                                let end = [bytes[j + 1], b']'];
+                                j = bytes[j + 2..]
+                                    .windows(2)
+                                    .position(|w| w == end)
+                                    .map_or(bytes.len(), |at| j + 2 + at + 2);
+                            } else if bytes[j] == b'/' {
+                                bad = true;
+                                break;
+                            } else {
+                                j += if bytes[j] == b'\\' { 2 } else { 1 };
+                            }
+                        }
+                        j += 1;
+                    }
+                    _ => j += 1,
+                }
+            }
+            if bad {
+                found.push(number + 1);
+                break;
+            }
+            i = j + 1;
+        }
+    }
+    found
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_script_awk_regexes_keep_slash_out_of_brackets() {
+    let bad = "while (sub(/\\/[^/]*$/, \"\", p)) {\n    x ~ /a[/]b/\n";
+    assert_eq!(awk_slash_in_bracket(bad), vec![1, 2]);
+    for sample in [
+        "    x ~ /[[:space:]/]/",
+        "    x ~ /[]/]/",
+        "    x ~ /[^]/]/",
+        "    y = c ? /[^/]/ : 0",
+        "    y = c ? 0 : /[^/]/",
+    ] {
+        assert_eq!(awk_slash_in_bracket(sample), vec![1], "{sample}");
+    }
+    let good = "while (sub(/\\/[^\\/]*$/, \"\", p)) {\n    [ -d \"$dir/.blt\" ]\n";
+    assert!(awk_slash_in_bracket(good).is_empty());
+    for sample in [
+        "    x ~ /[[:space:]]\\/[]]/",
+        "    x ~ /[]\\/]/",
+        "    y = c ? /[^\\/]/ : /a/",
+    ] {
+        assert!(awk_slash_in_bracket(sample).is_empty(), "{sample}");
+    }
+    let script = fs::read_to_string(loop_script()).unwrap();
+    assert_eq!(awk_slash_in_bracket(&script), Vec::<usize>::new());
+}
+
+#[cfg(unix)]
 fn loop_with(dir: &Path, args: &[&str], command_on_path: bool) -> Output {
     loop_with_root(dir, args, command_on_path, None)
 }
@@ -16590,6 +16678,47 @@ fn loop_closer_conflict_first_rebase_keeps_ignored_files() {
         "personal.cache",
         &["code.txt", "new.txt"],
     );
+}
+
+#[cfg(unix)]
+fn assert_closer_keeps_ignored_path_for_upstream_file(name: &str, ignored: &str, added: &str) {
+    let c = closer_conflict(name);
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    fs::write(c.main.join(".git/info/exclude"), format!("/{ignored}\n")).unwrap();
+    let added_path = c.main.join(added);
+    fs::create_dir_all(added_path.parent().unwrap()).unwrap();
+    fs::write(&added_path, "upstream copy\n").unwrap();
+    closer_git(&c.main, &["add", "-f", added]);
+    closer_git(&c.main, &["commit", "-qm", "Add upstream file"]);
+    fs::create_dir_all(c.code.join(ignored).parent().unwrap()).unwrap();
+    assert_closer_keeps_ignored_path(
+        &c,
+        &["close", &c.id, "--rebase"],
+        ignored,
+        &["code.txt", "new.txt"],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_keeps_ignored_path_two_levels_above_an_upstream_file() {
+    assert_closer_keeps_ignored_path_for_upstream_file(
+        "closer-conflict-ignored-two-levels",
+        "a/b",
+        "a/b/c",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_keeps_ignored_path_with_two_tildes() {
+    for (name, added) in [
+        ("closer-conflict-two-tildes-long", "a/b~c"),
+        ("closer-conflict-two-tildes-short", "a/b"),
+    ] {
+        assert_closer_keeps_ignored_path_for_upstream_file(name, "a/b~c~d", added);
+    }
 }
 
 #[cfg(unix)]

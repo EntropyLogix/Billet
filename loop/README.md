@@ -845,11 +845,15 @@ frozen: the developer records a fingerprint of the working tree in the
 handoff, and auditors and the lead are warned when the code no longer
 matches it.
 
-Every auditor, the lead included, checks each handoff claim. In round 01,
-the auditor checks the six problem kinds in `roles/auditing.md` (recording
-`checked by a probe` or `not used here, because ...` under "Verified
-claims") and makes a mutant for every contract point about behavior (points
-about text, documents or configuration need none). In later rounds, the
+Every auditor, the lead included, checks each handoff claim. The first
+round is the first review round of the issue and the first one after each
+`blt reopen`; the start output of the auditor and the lead says
+`Round kind: first round (the first since the issue began or was reopened)`
+or `Round kind: later round`. In the first round, the auditor checks the
+six problem kinds in `roles/auditing.md` (recording `checked by a probe` or
+`not used here, because ...` under "Verified claims") and makes a mutant
+for every contract point about behavior (points about text, documents or
+configuration need none). In later rounds, the
 auditor chooses which contract points get mutants: points whose evidence is
 a new or changed test and where a mistake costs much. A mutant runs only
 the tests for its point, and the report lists the points with and without

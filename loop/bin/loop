@@ -292,6 +292,14 @@ load() {
         sed -E 's/^- [^ ]* [^ ]* UTC //')
 }
 
+round_kind() {
+    if [ $((ROUNDS - REOPEN_ROUNDS)) -eq 1 ]; then
+        ROUND_KIND='first round (the first since the issue began or was reopened)'
+    else
+        ROUND_KIND='later round'
+    fi
+}
+
 escape() {
     printf '%s' "$1" | sed 's/[\\|&]/\\&/g'
 }
@@ -876,6 +884,7 @@ header() {
     printf 'Role:  %s\n' "$1"
     printf 'Issue: %s (%s)\n' "$ID" "$STATUS"
     [ -n "$ROUND" ] && printf 'Round: %s\n' "$ROUND"
+    [ -n "$ROUND_KIND" ] && printf 'Round kind: %s\n' "$ROUND_KIND"
     printf 'Root:  %s (paths below are relative to it)\n' "$ROOT"
 }
 
@@ -896,6 +905,7 @@ WORKTREE=none
 PREVIOUS=none
 DOCUMENT=none
 ROUND=
+ROUND_KIND=
 HANDOFF=none
 REPORT=none
 DECISION=none
@@ -1367,6 +1377,7 @@ role_audit() {
         [ -f "$ROOT/$PREVIOUS" ] || PREVIOUS=none
     fi
     lineage
+    round_kind
     header "auditor $number"
     printf 'Continue: %s audit %s --extra %s\n' "$LOOP" "$ID" "$number"
     code_place
@@ -1401,6 +1412,7 @@ role_lead() {
     report_state=$(create audit.md "$REPORT")
     decision_state=$(create decision.md "$DECISION")
     lineage
+    round_kind
     header "lead auditor"
     code_place
     printf 'Code:  %s\n' "$(code_state)"

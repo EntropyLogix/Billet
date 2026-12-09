@@ -21,8 +21,9 @@ These rules are for every audit, the lead's own audit included.
 - **Past the handoff.** Look for required behavior nobody claimed,
   regressions and edge cases. Use probes (small scripts), not only
   reading.
-  - Round 01: check each kind below. Under "Verified claims", write for
-    each `checked by a probe` or `not used here, because ...`:
+  - First round (`Round kind:` in the header): check each kind below.
+    Under "Verified claims", write for each `checked by a probe` or
+    `not used here, because ...`:
     - files: missing, unreadable, not made by the tool, empty;
     - a tool or command that fails in the middle of a change: the change is
       all or nothing;
@@ -35,7 +36,7 @@ These rules are for every audit, the lead's own audit included.
 - **Mutants.** A mutant breaks one contract point in the product code, in
   a likely way that is not the old bug (a fixed result, a dropped
   condition, a missing case), and runs only the tests for that point.
-  - Round 01: make one for every contract point about behavior.
+  - First round: make one for every contract point about behavior.
   - Later rounds: make one for a point whose evidence is a new or changed
     test and where a mistake costs much (behavior, data, safety); points
     checked by a probe need none.

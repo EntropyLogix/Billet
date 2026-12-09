@@ -8488,14 +8488,14 @@ fn loop_review_loop() {
     }
     let audit_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
-        "Round 01: check each kind below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
+        "First round (`Round kind:` in the header): check each kind below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
         "files: missing, unreadable, not made by the tool, empty;",
         "a tool or command that fails in the middle of a change: the change is all or nothing;",
         "work at the same time: other loops, other issues that change main;",
         "the repository: submodules, nested checkouts, renames, long histories;",
         "the system: another OS, another git version, long paths, a file system that does not tell upper and lower case apart;",
         "a run started again, and a run stopped in the middle.",
-        "Round 01: make one for every contract point about behavior.",
+        "First round: make one for every contract point about behavior.",
         "Later rounds: make one for a point whose evidence is a new or changed test and where a mistake costs much (behavior, data, safety); points checked by a probe need none.",
         "Points about text, documents or configuration need none.",
         "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
@@ -8680,8 +8680,8 @@ fn loop_review_loop() {
         "{out}"
     );
     for rule in [
-        "Round 01: check each kind below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
-        "Round 01: make one for every contract point about behavior.",
+        "First round (`Round kind:` in the header): check each kind below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
+        "First round: make one for every contract point about behavior.",
         "Points about text, documents or configuration need none.",
         "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
     ] {
@@ -19766,6 +19766,49 @@ fn loop_dev_reads_summary_of_reopened_archived_issue() {
         )),
         "{output}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_audit_names_the_first_round_of_each_run() {
+    let d = dir("loop-round-kind");
+    closer_git(&d, &["init", "-q", "-b", "main"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "Round kinds");
+    let submit = |summary: &str| ok(&d, &["review", &id, "--summary", summary]);
+    let first = "Round kind: first round (the first since the issue began or was reopened)\n";
+    let later = "Round kind: later round\n";
+    let check = |round: u32, kind: &str, other: &str| {
+        let line = format!("Round: {round:02}\n{kind}");
+        let lead = loop_ok(&d, &["audit", &id]);
+        assert!(lead.contains(&line), "round {round} lead: {lead}");
+        assert!(!lead.contains(other), "round {round} lead: {lead}");
+        let auditor = loop_ok(&d, &["audit", &id, "--extra"]);
+        assert!(auditor.contains(&line), "round {round} auditor: {auditor}");
+        assert!(!auditor.contains(other), "round {round} auditor: {auditor}");
+    };
+    ok(&d, &["claim", &id, "--by", "dev"]);
+    submit("one");
+    check(1, first, later);
+    ok(&d, &["rework", &id, "--reason", "round 01"]);
+    submit("two");
+    check(2, later, first);
+    ok(&d, &["rework", &id, "--reason", "round 02"]);
+    submit("three");
+    check(3, later, first);
+    ok(&d, &["close", &id, "--reason", "done"]);
+    ok(&d, &["reopen", &id, "--reason", "regression"]);
+    ok(&d, &["claim", &id, "--by", "dev"]);
+    submit("four");
+    check(4, first, later);
+    ok(&d, &["rework", &id, "--reason", "round 04"]);
+    submit("five");
+    check(5, later, first);
+    ok(&d, &["close", &id, "--reason", "done"]);
+    ok(&d, &["reopen", &id, "--reason", "again"]);
+    ok(&d, &["claim", &id, "--by", "dev"]);
+    submit("six");
+    check(6, first, later);
 }
 
 #[cfg(unix)]

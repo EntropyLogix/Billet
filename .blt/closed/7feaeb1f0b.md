@@ -8,9 +8,9 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-09T06:00:46Z"
-updated_at: "2026-12-09T06:35:40Z"
+updated_at: "2026-12-09T14:40:45Z"
 closed_at: "2026-12-09T06:35:40Z"
-release: null
+release: "1.5.0"
 claim_id: null
 ---
 

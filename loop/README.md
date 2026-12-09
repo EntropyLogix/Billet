@@ -914,6 +914,56 @@ or any other error (but not the moved branch above) the closer stops,
 does nothing more, and tells the person. It never pushes unless the
 person says so.
 
+`blt-loop close ID --rebase` runs `git rebase --merge` on the head of
+the main checkout's branch. On a conflict in scope it reads the target
+commit, the stopped commit and the unmerged index entries before it
+aborts.
+It prints a `Conflict key:` and stops. The key does not save a yes.
+Before the first rebase or retry, if Git could replace an ignored file,
+blt-loop names the path and stops. Move the file out of the worktree
+before trying again.
+Show the person the conflict. Only after their yes in the same session,
+run `blt-loop close ID --approve-conflict KEY` with that key. The retry
+must stop at the same conflict on the same target. If the target or
+conflict changed, stop without saving a yes or fixing the conflict.
+Show the new conflict as `Next:` says and wait for a new yes.
+The first rebase, the retry and each continue turn off rerere, so Git
+cannot apply an old fix. On a match, blt-loop saves the approval and
+the accepted change range in `loop-close-conflict-KEY-ROUND` in the
+main checkout's git directory and prints `Conflict: approval saved`.
+While an
+approval is saved and the issue is in review, `blt-loop close ID`
+and `--finish` refuse. The closer fixes the files in the worktree and
+keeps both sides where it can. If the rebase stops at another conflict,
+the closer stops before the fix. It can go on in the same rebase only
+with the person's yes for that fix. The approval also names this rebase
+in the worktree's HEAD reflog. The gate commands refuse during a rebase
+and need the finish of that same rebase in the reflog. An abort ends the
+approval, even if no close command sees the restored tip. A new try
+needs a new yes. When the rebase is done,
+`blt-loop close ID --check-base` asks for the gates again (always
+`Gates: run again`) and `--gates-passed CHECK` saves
+the pass bound to the resolved branch tip in the same file; a pass for an
+older tip does not count. After `git merge --ff-only`,
+`blt-loop close ID --finish-conflict [--summary TEXT]` verifies the
+approval and the saved pass. The passed tip must be on the first-parent
+history of the target branch, not on the side of a merge. It writes
+`conflict-fix.diff` next to the round's `handoff.md` — a diff of the
+accepted patch and the merged patch as two full patches, so a resolution
+that moves the same text to another place is also shown — and then runs
+the usual finish: it removes the worktree and
+the branch, runs `blt close`, and commits the issue's `.blt` files. If
+the main checkout's branch moved after the approval and before the merge,
+or the saved lines
+do not match, the gate check or the finish refuses and the closer stops.
+If a conflict, the accepted change, or the fix touches a gitlink
+(submodule), the closer stops and gives the case to the person. At a
+later gitlink conflict, run `blt-loop close ID --check-base` before the
+rebase ends to save the stop for this round. The stop stays after the
+rebase ends, even if the fix does not move the link. The gate commands
+refuse, and neither finish form writes a report, removes the worktree
+or branch, or closes the issue.
+
 When the closer stopped, `blt-loop close ID` again prints only the steps
 from the first one that is not done; it finds them from git and Billet
 (uncommitted code, a branch not yet on the main checkout's branch, a

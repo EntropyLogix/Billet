@@ -78,6 +78,9 @@ Usage:
 Internal forms, for agents, not for people:
     blt-loop archive --finish ID...
     blt-loop close ID --finish [--summary TEXT]
+    blt-loop close ID --rebase
+    blt-loop close ID --approve-conflict KEY
+    blt-loop close ID --finish-conflict [--summary TEXT]
     blt-loop close ID --check-base
     blt-loop close ID --gates-passed CHECK
     blt-loop invoke
@@ -1462,7 +1465,8 @@ normalized() {
 }
 
 change_of() {
-    git diff-tree -p -U0 --no-renames --binary --full-index "$1" "$2" -- . "$CODE_EXCLUDE" | normalized
+    git diff-tree -p -U0 --no-renames --binary --full-index \
+        --ignore-submodules=none --submodule=short "$1" "$2" -- . "$CODE_EXCLUDE" | normalized
 }
 
 closer_lines() {
@@ -1580,6 +1584,8 @@ check_code() {
         base=$(cd "$MAIN" && git rev-parse -q --verify "$tip~$j") || break
         if (cd "$MAIN" && git merge-base --is-ancestor "$base" "$MAIN_BRANCH") &&
             [ "$(cd "$MAIN" && change_of "$base" "$tip")" = "$accepted" ]; then
+            FOUND_BASE=$base
+            FOUND_TIP=$tip
             STATE="the accepted change of round $ROUND, committed by the closer ($(cd "$MAIN" && git rev-parse --short "$tip"))"
             return
         fi
@@ -1917,10 +1923,15 @@ check_registry() {
 }
 
 role_close() {
+    CONFLICT_MODE=
     for arg do
         case $arg in
-            --finish)
+            --finish | --finish-conflict)
                 close_finish "$@"
+                return
+                ;;
+            --rebase | --approve-conflict)
+                close_rebase "$@"
                 return
                 ;;
             --check-base | --gates-passed)
@@ -2026,7 +2037,52 @@ close_recorded() {
 }
 
 close_usage() {
-    refuse "usage: blt-loop close ID --finish [--summary TEXT]"
+    refuse "usage: blt-loop close ID --finish [--summary TEXT]" \
+        "       blt-loop close ID --finish-conflict [--summary TEXT]"
+}
+
+close_rebase_usage() {
+    refuse "usage: blt-loop close ID --rebase" \
+        "       blt-loop close ID --approve-conflict KEY"
+}
+
+conflict_refusal() {
+    refuse "$1" \
+        "Next: ${2:-a person restores the accepted code or returns it with blt rework $ID --reason TEXT}"
+}
+
+close_gitlink_refusal() {
+    refuse "$ID touches a gitlink (submodule); the closer stops." \
+        "Next: a person checks and handles the gitlink case for $ID by hand"
+}
+
+close_gitlink_handoff() {
+    save_gate_state "$conflict_file.gitlink" gitlink ||
+        refuse "the gitlink stop of $ID could not be saved: $conflict_file.gitlink" \
+            "Next: fix the save error, then run this command again"
+    close_gitlink_refusal
+}
+
+close_gitlink_index() (
+    cg_entries=$(git -C "$WORKTREE" ls-files --unmerged) || exit 2
+    printf '%s\n' "$cg_entries" | grep -q '^160000 '
+)
+
+close_gitlink_change() (
+    cg_diff=$(git -C "$MAIN" diff-tree -r --raw --no-renames --ignore-submodules=none \
+        "$1" "$2" -- . "$CODE_EXCLUDE") || exit 2
+    printf '%s\n' "$cg_diff" | grep -Eq '^:(160000 [0-7]{6}|[0-7]{6} 160000) '
+)
+
+close_check_gitlink_change() {
+    cg_status=0
+    close_gitlink_change "$1" "$2" || cg_status=$?
+    case $cg_status in
+        0) close_gitlink_handoff ;;
+        1) ;;
+        *) refuse "the change of $ID could not be checked for gitlinks." \
+               "Next: a person checks the git error for $ID" ;;
+    esac
 }
 
 close_gate_usage() {
@@ -2110,10 +2166,15 @@ close_gate_command() (
         *[[:space:]]*) refuse "invalid issue ID" ;;
     esac
     load "$gate_id"
+    CONFLICT_MODE=gate
     close_checks
     [ "$STATUS" = review ] ||
         refuse "$ID is $STATUS: the gate commands work on an issue in review." \
             "Next: $(next_step)"
+    if [ "$conflict_active" = yes ]; then
+        conflict_gates
+        return
+    fi
     if [ "$steps" = closer-main.md ]; then
         [ "$gate_flag" = --gates-passed ] ||
             refuse "the code of $ID is in the main checkout: the base check is for a linked worktree." \
@@ -2186,10 +2247,14 @@ close_gate_command() (
 
 close_finish() {
     finish_id=
+    finish_flag=
     finish_summary=
     while [ $# -gt 0 ]; do
         case $1 in
-            --finish) ;;
+            --finish | --finish-conflict)
+                [ -z "$finish_flag" ] || close_usage
+                finish_flag=$1
+                ;;
             --summary)
                 [ $# -ge 2 ] && [ -n "$2" ] || close_usage
                 finish_summary=$2
@@ -2207,15 +2272,278 @@ close_finish() {
         '') close_usage ;;
         *[[:space:]]*) refuse "invalid issue ID" ;;
     esac
+    [ "$finish_flag" = --finish-conflict ] && CONFLICT_MODE=finish
     FINISH_MODE=finish
     load "$finish_id"
     finish_run
 }
 
+conflict_snapshot() (
+    rebase_dir=$1/rebase-merge
+    [ -f "$rebase_dir/orig-head" ] && [ -f "$rebase_dir/onto" ] || exit 1
+    orig=$(cat "$rebase_dir/orig-head") && onto=$(cat "$rebase_dir/onto") || exit 1
+    [ "$orig" = "$2" ] && [ "$onto" = "$3" ] || exit 1
+    stopped=$(git -C "$WORKTREE" rev-parse -q --verify 'REBASE_HEAD^{commit}') || exit 1
+    entries=$(git -C "$WORKTREE" -c core.quotePath=true ls-files --unmerged) || exit 1
+    [ -n "$entries" ] || exit 1
+    digest=$(printf '%s\n' "$orig" "$stopped" "$entries" | git -C "$WORKTREE" hash-object --stdin) || exit 1
+    printf '%s:%s\n' "$onto" "$digest"
+)
+
+conflict_ignored_paths_safe() (
+    cd "$WORKTREE" || exit 2
+    ignored_paths=$(git -c core.quotePath=true ls-files --others --ignored --exclude-standard) || exit 2
+    [ -n "$ignored_paths" ] || exit 0
+    ignore_case=$(git config --bool --default false --get core.ignoreCase) || exit 2
+    path_changes() {
+        git -c core.quotePath=true diff --name-status --no-renames --no-relative \
+            --no-ext-diff --no-color --ignore-submodules=none "$@" --
+    }
+    checkout_paths=$(path_changes "$1" "$2") || exit 2
+    bases=$(git merge-base --all "$1" "$2") || exit 2
+    target_paths=$(
+        for base in $bases; do
+            path_changes "$base" "$2" || exit 2
+        done
+    ) || exit 2
+    replay_paths=$(git -c core.quotePath=true log --format= --name-status --diff-merges=separate \
+        --no-renames --no-notes --no-show-signature --no-relative --no-ext-diff --no-color \
+        --ignore-submodules=none "$2..$1" --) || exit 2
+    printf '%s\n\n%s\ntarget\n%s\nreplay\n%s\n' "$ignored_paths" "$checkout_paths" "$target_paths" "$replay_paths" |
+        LC_ALL=C awk -F '\t' -v fold="$ignore_case" '
+        function path(raw) {
+            if (raw ~ /^"/) raw = substr(raw, 2, length(raw) - 2)
+            sub(/\/$/, "", raw)
+            return fold == "true" ? tolower(raw) : raw
+        }
+        function at_risk(raw) {
+            print "Ignored path at risk: " raw
+            unsafe = 1
+            exit 1
+        }
+        function check(p) {
+            if (p in below) at_risk(below[p])
+            if (p in conflict_name) at_risk(conflict_name[p])
+            while (sub(/\/[^/]*$/, "", p)) {
+                if (p in ignored) at_risk(ignored[p])
+            }
+        }
+        $0 == "" { if (phase == "") phase = "checkout"; next }
+        phase == "" {
+            p = path($0)
+            ignored[p] = $0
+            do {
+                below[p] = $0
+                name = p
+                while (sub(/~[^/~]*$/, "", name)) conflict_name[name] = $0
+            } while (sub(/\/[^/]*$/, "", p))
+            next
+        }
+        $0 == "target" || $0 == "replay" { phase = $0; next }
+        {
+            p = path($2)
+            if (phase != "target") check(p)
+            if (phase == "checkout") next
+            if ($1 == "A") {
+                added[p] = 1
+                destinations[""] = 1
+                while (sub(/\/[^/]*$/, "", p)) {
+                    if (p in below) destinations[p] = 1
+                }
+            } else if ($1 == "D") {
+                while (sub(/\/[^/]*$/, "", p)) sources[p] = 1
+            }
+        }
+        END {
+            if (!unsafe) {
+                for (p in added) {
+                    src = p
+                    while (sub(/\/[^/]*$/, "", src)) {
+                        if (!(src in sources)) continue
+                        tail = substr(p, length(src) + 1)
+                        for (dst in destinations) {
+                            if (dst != src) check(dst == "" ? substr(tail, 2) : dst tail)
+                        }
+                    }
+                }
+            }
+            exit unsafe
+        }
+    '
+)
+
+close_rebase() (
+    [ "$#" -ge 2 ] || close_rebase_usage
+    case $1 in
+        '' | -* | *[[:space:]]*) close_rebase_usage ;;
+    esac
+    rebase_flag=$2
+    case $rebase_flag in
+        --rebase)
+            [ "$#" -eq 2 ] || close_rebase_usage
+            ;;
+        --approve-conflict)
+            [ "$#" -eq 3 ] || close_rebase_usage
+            case $3 in
+                '' | :* | *: | *:*:* | *[!0123456789abcdef:]*) close_rebase_usage ;;
+                *:*) ;;
+                *) close_rebase_usage ;;
+            esac
+            ;;
+        *) close_rebase_usage ;;
+    esac
+    CONFLICT_MODE=rebase
+    load "$1"
+    close_checks
+    close_cmd="cd $(quote "$ROOT") && $(loop_command_str) close $ID"
+    rebase_next="Next: run $close_cmd and do the steps it prints"
+    retry_next="Next: run $close_cmd --rebase, show any new conflict, and wait for a new yes before a fix"
+    [ "$STATUS" = review ] && [ "$steps" = closer-branch.md ] ||
+        refuse "the closer can rebase only a linked branch for an issue in review." "$rebase_next"
+    { [ "$start" = 2 ] || [ "$start" = 3 ]; } && [ -d "$WORKTREE" ] ||
+        refuse "$ID is not ready to rebase: the worktree must exist and the code must be committed and not merged." "$rebase_next"
+    rebase_status=$(git -C "$WORKTREE" status --porcelain) || exit 2
+    [ -z "$rebase_status" ] ||
+        refuse "the worktree of $ID has uncommitted changes: $WORKTREE." "$rebase_next"
+    rebase_git=$(git -C "$WORKTREE" rev-parse --absolute-git-dir) || exit 2
+    conflict_old_tip=$BRANCH_TIP
+    target_ref="refs/heads/$MAIN_BRANCH^{commit}"
+    conflict_onto=$(git -C "$MAIN" rev-parse --verify "$target_ref") || exit 2
+    conflict_attempt=
+    rebase_action=rebase
+    conflict_old_base=$FOUND_BASE
+    [ -n "$conflict_old_base" ] || conflict_old_base=$(closer_lines 'Change base' | tail -n 1)
+    if [ "$rebase_flag" = --approve-conflict ]; then
+        [ "${3%%:*}" = "$conflict_onto" ] ||
+            refuse "the target of $ID moved after the conflict was shown." "$retry_next"
+        [ "$start" = 2 ] ||
+            refuse "$ID is not ready for --approve-conflict: the branch does not need a rebase." "$rebase_next"
+        [ -n "$conflict_old_base" ] && [ -n "$conflict_old_tip" ] &&
+            [ "$conflict_old_base" != "$conflict_old_tip" ] &&
+            [ "$(git -C "$MAIN" rev-parse -q --verify "$conflict_old_base^{commit}" 2>/dev/null)" = "$conflict_old_base" ] &&
+            [ "$(git -C "$MAIN" rev-parse -q --verify "$conflict_old_tip^{commit}" 2>/dev/null)" = "$conflict_old_tip" ] &&
+            [ "$(cd "$MAIN" && change_of "$conflict_old_base" "$conflict_old_tip")" = "$(closer_lines Change | tail -n 1)" ] ||
+            conflict_refusal "$ID has no accepted commit range on $BRANCH that --approve-conflict can save."
+        rebase_action=retry
+    fi
+    ignored_check=0
+    conflict_ignored_paths_safe "$conflict_old_tip" "$conflict_onto" >&2 || ignored_check=$?
+    case $ignored_check in
+        0) ;;
+        1) refuse "the $rebase_action of $ID could replace an ignored file." \
+               "Next: move the ignored file out of $(quote "$WORKTREE"), then run this command again" ;;
+        *) refuse "the ignored files of $ID could not be checked." \
+               "Next: a person checks git status in $(quote "$WORKTREE")" ;;
+    esac
+    if [ "$rebase_flag" = --approve-conflict ]; then
+        close_check_gitlink_change "$conflict_old_base" "$conflict_old_tip"
+        conflict_attempt=$(new_gate_check "$conflict_file") ||
+            conflict_refusal "the conflict approval of $ID could not be saved: $conflict_file" "Next: fix the save error, then run this command again"
+        export GIT_REFLOG_ACTION="blt-loop conflict $conflict_attempt"
+    fi
+    if git -C "$WORKTREE" -c core.logAllRefUpdates=true -c rerere.enabled=false \
+        rebase --merge ${conflict_attempt:+--no-update-refs} "$conflict_onto" >&2; then
+        [ -n "$conflict_attempt" ] || return 0
+        git -C "$WORKTREE" reset --keep "$conflict_old_tip" >&2 ||
+            refuse "the branch of $ID could not be restored after the retry." \
+                "Next: a person checks git status in $(quote "$WORKTREE")"
+        refuse "the retry of $ID did not stop at the conflict shown before; the branch was restored." "$retry_next"
+    fi
+    conflict_key=$(conflict_snapshot "$rebase_git" "$conflict_old_tip" "$conflict_onto") || conflict_key=
+    if [ -d "$rebase_git/rebase-merge" ]; then
+        cg_index=0
+        close_gitlink_index || cg_index=$?
+        if [ "$cg_index" -ne 1 ]; then
+            git -C "$WORKTREE" rebase --abort >&2 ||
+                refuse "the rebase of $ID could not be aborted." \
+                    "Next: a person checks git status in $(quote "$WORKTREE")"
+            [ "$cg_index" -ne 0 ] || close_gitlink_handoff
+            refuse "the conflicts of $ID could not be checked for gitlinks." \
+                "Next: a person checks the git error for $ID"
+        fi
+    fi
+    current_onto=$(git -C "$MAIN" rev-parse -q --verify "$target_ref") || current_onto=
+    if [ -n "$conflict_attempt" ] && [ -n "$conflict_key" ] &&
+        [ "$current_onto" = "$conflict_onto" ] && [ "$3" = "$conflict_key" ]; then
+        save_gate_state "$conflict_file" "$conflict_old_base $conflict_old_tip $conflict_onto $conflict_attempt" ||
+            refuse "the conflict approval of $ID could not be saved: $conflict_file" \
+                "Next: a person aborts the rebase in $(quote "$WORKTREE"), fixes the save error, then starts this step again"
+        printf 'Conflict: approval saved\nNext: follow the conflict fix steps; after the rebase ends, run %s --check-base to check the gates\n' "$close_cmd"
+        return 0
+    fi
+    if [ -n "$conflict_key" ] || { [ -n "$conflict_attempt" ] && [ -d "$rebase_git/rebase-merge" ]; }; then
+        git -C "$WORKTREE" rebase --abort >&2 ||
+            refuse "the rebase of $ID could not be aborted." \
+                "Next: a person checks git status in $(quote "$WORKTREE")"
+    fi
+    if [ -n "$conflict_attempt" ] && [ -z "$conflict_key" ]; then
+        refuse "the retry of $ID did not stop at the conflict shown before." "$retry_next"
+    fi
+    [ -n "$conflict_key" ] ||
+        refuse "the rebase of $ID failed without a conflict key." \
+            "Next: a person checks git status in $(quote "$WORKTREE")"
+    [ "$current_onto" = "$conflict_onto" ] ||
+        refuse "the target of $ID moved during the rebase." "$retry_next"
+    if [ -n "$conflict_old_base" ]; then
+        close_check_gitlink_change "$conflict_old_base" "$conflict_old_tip"
+    fi
+    printf 'Conflict key: %s\n' "$conflict_key" >&2
+    approve_next="Next: show this conflict and wait for a yes for it, then run $close_cmd --approve-conflict $conflict_key"
+    if [ -n "$conflict_attempt" ]; then
+        refuse "the retry of $ID stopped at a different conflict; the rebase was aborted." "$approve_next"
+    fi
+    refuse "the rebase of $ID stopped at a conflict and was aborted." "$approve_next"
+)
+
+conflict_rebase_finished() {
+    git -C "$WORKTREE" reflog show --format='%H %gs' HEAD |
+        awk -v start="$conflict_onto blt-loop conflict $conflict_attempt (start): checkout $conflict_onto" \
+            -v finish="$BRANCH_TIP rebase (finish): returning to refs/heads/$BRANCH" \
+            -v action="blt-loop conflict $conflict_attempt" '
+            NR == 1 { if ($0 != finish) exit; next }
+            $0 == start { ok = 1; exit }
+            {
+                sub(/^[^ ]+ /, "")
+                if ($0 !~ /^rebase \((continue|pick|fast-forward|skip)\): / &&
+                    index($0, action " (pick): ") != 1 &&
+                    index($0, action " (fast-forward): ") != 1) exit
+            }
+            END { exit !ok }
+        '
+}
+
+conflict_gates() {
+    [ -d "$WORKTREE" ] ||
+        refuse "the worktree of $ID is missing: $WORKTREE." \
+            "Next: a person checks the worktree of $ID, then runs $(loop_command_str) close $ID --check-base again"
+    gates_head=$(cd "$MAIN" && git rev-parse HEAD) || exit 2
+    [ "$gates_head" = "$conflict_onto" ] ||
+        refuse "$MAIN_BRANCH moved after the conflict fix of $ID was approved." \
+            "Next: a person checks $MAIN_BRANCH, then returns the issue with blt rework $ID --reason TEXT or integrates the code by hand"
+    if [ "$gate_flag" = --gates-passed ] && [ "$conflict_pending" != "$gate_check $BRANCH_TIP" ]; then
+        refuse "the gates of $ID were not checked for this conflict fix." \
+            "Next: run $(loop_command_str) close $ID --check-base after the last rebase, then run the gates and use the new save command"
+    fi
+    conflict_rebase_finished ||
+        conflict_refusal "the branch of $ID did not finish its approved rebase."
+    gate_save_failed="the gate state of $ID could not be saved: $conflict_file"
+    if [ "$gate_flag" = --check-base ]; then
+        { gate_check=$(new_gate_check "$conflict_file") &&
+            save_gate_state "$conflict_file" "$conflict_approval" "$gate_check $BRANCH_TIP"; } ||
+            refuse "$gate_save_failed" "Next: run this command again"
+        printf 'Gates: run again\n'
+        gate_save_command "cd $(quote "$ROOT") && $(loop_command_str) close $ID" "$gate_check"
+        return
+    fi
+    save_gate_state "$conflict_file" "$conflict_approval" '' "$BRANCH_TIP" ||
+        refuse "$gate_save_failed" "Next: run this command again"
+    printf 'Gates: saved\n'
+}
+
 code_commits() {
     accepted=$(closer_lines Change | tail -n 1)
     empty=$(printf '' | git hash-object --stdin)
-    if [ -n "$BRANCH_TIP" ] && [ -n "$accepted" ] && [ "$accepted" != "$empty" ]; then
+    if [ "${conflict_active:-no}" != yes ] && [ -n "$BRANCH_TIP" ] && [ -n "$accepted" ] && [ "$accepted" != "$empty" ]; then
         FOUND_BASE=
         FOUND_TIP=
         j=1
@@ -2272,8 +2600,145 @@ finish_line() {
 
 finish_failed() {
     printf '%s' "$FINISH_LINES"
+    finish_flag=--finish
+    if [ "${conflict_active:-no}" = yes ]; then
+        finish_flag=--finish-conflict
+        [ "$STATUS" = review ] && finish_flag="--finish-conflict --summary TEXT"
+    fi
     refuse "$ID: $1 failed; the steps before it are done." \
-        "Next: fix the cause, then run $(loop_command_str) close $ID --finish"
+        "Next: fix the cause, then run $(loop_command_str) close $ID $finish_flag"
+}
+
+conflict_patch() {
+    git -C "$MAIN" diff --no-color --no-ext-diff --no-textconv --no-renames \
+        --ignore-submodules=none --submodule=short --binary --full-index -U0 "$1" "$2" -- . "$CODE_EXCLUDE"
+}
+
+conflict_report() (
+    cr_out=$ROOT/${HANDOFF%/*}/conflict-fix.diff
+    cr_d=$ROOT
+    cr_rest=${HANDOFF%/*}
+    while :; do
+        cr_d=$cr_d/${cr_rest%%/*}
+        [ -d "$cr_d" ] && [ ! -L "$cr_d" ] || exit 1
+        case $cr_rest in
+            */*) cr_rest=${cr_rest#*/} ;;
+            *) break ;;
+        esac
+    done
+    [ ! -L "$cr_out" ] || exit 1
+    cr_git=$(git -C "$MAIN" rev-parse --absolute-git-dir) || exit 1
+    cr_tmp=$(mktemp -d "$cr_git/loop-close-report.XXXXXXXX") || exit 1
+    cr_staged=
+    trap 'rm -rf "$cr_tmp"; [ -z "$cr_staged" ] || rm -f "$cr_staged"' 0
+    conflict_patch "$conflict_old_base" "$conflict_old_tip" >"$cr_tmp/accepted.diff" || exit 1
+    conflict_patch "$conflict_onto" "$FOUND_TIP" >"$cr_tmp/merged.diff" || exit 1
+    cr_status=0
+    (cd "$cr_tmp" && git diff --no-index --no-color --no-ext-diff --no-textconv \
+        --no-prefix --text -- accepted.diff merged.diff) >"$cr_tmp/delta" || cr_status=$?
+    case $cr_status in 0 | 1) ;; *) exit 1 ;; esac
+    {
+        printf 'Approval: the person said yes in the session.\n'
+        printf 'Gates: passed for %s\n' "$FOUND_TIP"
+        printf 'Accepted: %s..%s\n' "$conflict_old_base" "$conflict_old_tip"
+        printf 'Merged: %s..%s\n' "$conflict_onto" "$FOUND_TIP"
+        printf '\n'
+        case $cr_status in
+            0) printf 'The accepted patch and the merged patch are the same.\n' ;;
+            1) cat "$cr_tmp/delta" ;;
+        esac
+    } >"$cr_tmp/report" || exit 1
+    if [ -e "$cr_out" ]; then
+        [ ! -L "$cr_out" ] && [ -f "$cr_out" ] && cmp -s "$cr_out" "$cr_tmp/report"
+        return
+    fi
+    cr_staged=$(mktemp "$cr_out.XXXXXXXX") || exit 1
+    cat "$cr_tmp/report" >"$cr_staged" || exit 1
+    ln "$cr_staged" "$cr_out" 2>/dev/null || {
+        [ ! -L "$cr_out" ] && [ -f "$cr_out" ] && cmp -s "$cr_out" "$cr_staged"
+    }
+)
+
+conflict_checks() {
+    IFS=' ' read -r conflict_old_base conflict_old_tip conflict_onto conflict_attempt <"$conflict_file" || exit 2
+    conflict_pending=$(sed -n '2p' "$conflict_file") || exit 2
+    conflict_passed=$(sed -n '3p' "$conflict_file") || exit 2
+    case $conflict_attempt in
+        '' | *[!a-zA-Z0-9]*)
+            conflict_refusal "the saved conflict approval of $ID cannot be read."
+            ;;
+    esac
+    conflict_approval="$conflict_old_base $conflict_old_tip $conflict_onto $conflict_attempt"
+    for cf_commit in "$conflict_old_base" "$conflict_old_tip" "$conflict_onto"; do
+        [ -n "$cf_commit" ] &&
+            [ "$(git -C "$MAIN" rev-parse -q --verify "$cf_commit^{commit}" 2>/dev/null)" = "$cf_commit" ] ||
+            conflict_refusal "the saved conflict approval of $ID cannot be read."
+    done
+    [ "$conflict_old_base" != "$conflict_old_tip" ] &&
+        [ "$(cd "$MAIN" && change_of "$conflict_old_base" "$conflict_old_tip")" = "$(closer_lines Change | tail -n 1)" ] ||
+        conflict_refusal "the saved conflict approval of $ID no longer matches the accepted change of round $ROUND."
+    candidate=
+    if [ -n "$1" ]; then
+        candidate=$1
+        BRANCH_TIP=$1
+    elif [ -n "$conflict_passed" ] &&
+        [ "$(git -C "$MAIN" rev-parse -q --verify "$conflict_passed^{commit}" 2>/dev/null)" = "$conflict_passed" ] &&
+        (cd "$MAIN" && git merge-base --is-ancestor "$conflict_passed" "$MAIN_BRANCH"); then
+        candidate=$conflict_passed
+    else
+        conflict_refusal "the branch of $ID is gone, and no passed conflict fix of $ID is on $MAIN_BRANCH."
+    fi
+    close_check_gitlink_change "$conflict_old_base" "$conflict_old_tip"
+    close_check_gitlink_change "$conflict_onto" "$candidate"
+    if [ "$STATUS" = review ]; then
+        case ${CONFLICT_MODE:-} in
+            gate | finish) ;;
+            *)
+                refuse "a conflict fix of $ID is in progress." \
+                    "Next: finish the rebase in $(quote "$WORKTREE"), then run $(loop_command_str) close $ID --check-base; after the merge run $(loop_command_str) close $ID --finish-conflict --summary TEXT"
+                ;;
+        esac
+    fi
+    git -C "$MAIN" merge-base --is-ancestor "$conflict_onto" "$candidate" 2>/dev/null ||
+        conflict_refusal "the conflict fix of $ID is not on top of the approved commit of $MAIN_BRANCH."
+    cf_merges=$(git -C "$MAIN" rev-list --merges "$conflict_onto..$candidate") || exit 2
+    [ -z "$cf_merges" ] ||
+        conflict_refusal "the conflict fix of $ID has a merge commit."
+    if [ -d "$WORKTREE" ]; then
+        cf_wt_status=$(cd "$WORKTREE" && git status --porcelain) || exit 2
+        [ -z "$cf_wt_status" ] ||
+            conflict_refusal "$(quote "$WORKTREE") has uncommitted changes."
+    fi
+    merged=no
+    (cd "$MAIN" && git merge-base --is-ancestor "$candidate" "$MAIN_BRANCH") && merged=yes
+    if [ "$merged" = yes ]; then
+        git -C "$MAIN" rev-list --first-parent "refs/heads/$MAIN_BRANCH" | grep -Fxq "$candidate" ||
+            conflict_refusal "the conflict fix of $ID is not on the first-parent history of $MAIN_BRANCH."
+    fi
+    [ -d "$WORKTREE" ] || [ "$merged" = yes ] ||
+        conflict_refusal "the worktree of $ID is missing, and the conflict fix is not on $MAIN_BRANCH: $WORKTREE."
+    if [ "${CONFLICT_MODE:-}" != gate ]; then
+        [ -n "$conflict_passed" ] && [ "$conflict_passed" = "$candidate" ] ||
+            refuse "the gates of $ID were not checked for this conflict fix." \
+                "Next: run $(loop_command_str) close $ID --check-base, run the gates, and save the pass with the command it prints"
+    fi
+    [ "$STATUS" = closed ] && [ "$merged" = no ] && closed_before_integration
+    FOUND_BASE=$conflict_onto
+    FOUND_TIP=$candidate
+    if [ -z "$1" ] && ! worktree_listed; then
+        removed=", removed"
+        STATE="merged into $MAIN_BRANCH; the worktree and the branch are removed"
+        start=6
+        [ "$STATUS" = closed ] && start=7
+    else
+        STATE="the approved conflict fix of round $ROUND ($(cd "$MAIN" && git rev-parse --short "$candidate"))"
+        if [ "$merged" = yes ]; then
+            start=5
+            worktree_listed && start=4
+        else
+            start=3
+        fi
+    fi
 }
 
 finish_run() {
@@ -2288,13 +2753,24 @@ finish_run() {
     delete_branch=no
     if [ "$STATUS" != closed ] || close_recorded; then
         close_checks
+        if [ "$steps" = closer-branch.md ] && [ "$conflict_active" = no ]; then
+            close_base=${FOUND_BASE:-$(closer_lines 'Change base' | tail -n 1)}
+            close_tip=${FOUND_TIP:-$BRANCH_TIP}
+            if [ -n "$close_tip" ]; then
+                close_check_gitlink_change "${close_base:-$BASE}" "$close_tip"
+            fi
+        fi
         if [ "$steps" = closer-main.md ]; then
             merged_start=2
         else
             merged_start=4
         fi
-        [ "$start" -ge "$merged_start" ] ||
+        if [ "$start" -lt "$merged_start" ]; then
+            [ "$conflict_active" != yes ] ||
+                refuse "$ID: the code is not merged into $MAIN_BRANCH yet." \
+                    "Next: merge the branch with git merge --ff-only, then run this command again"
             refuse "$ID: the code is not merged into $MAIN_BRANCH yet." "Next: $(loop_command_str) close $ID"
+        fi
         [ "$STATUS" = closed ] || [ -n "$finish_summary" ] || close_usage
         if [ "$steps" = closer-main.md ] && [ "$MAIN_GATES" = 'run again' ]; then
             past=$(main_gate_commits "$MAIN_GATED" "$main_head") || exit 2
@@ -2307,9 +2783,13 @@ finish_run() {
             (cd "$MAIN" && git rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null) && delete_branch=yes
         fi
         if [ "$FINISH_MODE" = session ] && { [ "$remove_worktree" = yes ] || [ "$delete_branch" = yes ]; }; then
-            printf 'Not committed: %s has closer steps left: %s close %s --finish\n' "$ID" "$(loop_command_str)" "$ID"
+            defer_flag=--finish
+            [ "$conflict_active" = yes ] && defer_flag=--finish-conflict
+            printf 'Not committed: %s has closer steps left: %s close %s %s\n' "$ID" "$(loop_command_str)" "$ID" "$defer_flag"
             exit 0
         fi
+    elif [ "${CONFLICT_MODE:-}" = finish ]; then
+        conflict_refusal "no conflict approval was saved for $ID."
     fi
     if [ "$STATUS" = closed ] && [ "$remove_worktree" = no ] && [ "$delete_branch" = no ]; then
         new_case ||
@@ -2318,6 +2798,10 @@ finish_run() {
         closer_session_running && pending_refusal
     fi
     FINISH_LINES=
+    if [ "${conflict_active:-no}" = yes ] && [ "$STATUS" = review ]; then
+        conflict_report || finish_failed "the conflict fix report ${HANDOFF%/*}/conflict-fix.diff"
+        finish_line "Conflict fix: ${HANDOFF%/*}/conflict-fix.diff"
+    fi
     if [ "$remove_worktree" = yes ]; then
         (cd "$MAIN" && git worktree remove "$WORKTREE") >/dev/null || finish_failed "git worktree remove $WORKTREE"
         finish_line "Worktree: removed $WORKTREE"
@@ -2371,6 +2855,7 @@ finish_archived() {
 }
 
 close_checks() {
+    conflict_active=no
     case $STATUS in
         review | closed) ;;
         *)
@@ -2411,6 +2896,22 @@ close_checks() {
     HEAD0=${HEAD0%% *}
     MAIN=
     if [ -d "$WORKTREE" ]; then
+        close_git=$(git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null) || close_git=
+        if [ -n "$close_git" ] && { [ -d "$close_git/rebase-merge" ] || [ -d "$close_git/rebase-apply" ]; }; then
+            close_common=$(git -C "$WORKTREE" rev-parse --path-format=absolute --git-common-dir) || exit 2
+            conflict_file=$close_common/loop-close-conflict-$KEY-$ROUND
+            [ ! -e "$conflict_file.gitlink" ] || close_gitlink_refusal
+            cg_index=0
+            close_gitlink_index || cg_index=$?
+            case $cg_index in
+                0) close_gitlink_handoff ;;
+                1) ;;
+                *) refuse "the conflicts of $ID could not be checked for gitlinks." \
+                       "Next: a person checks the git error for $ID" ;;
+            esac
+            refuse "the rebase of $ID is not finished in $WORKTREE." \
+                "Next: in $(quote "$WORKTREE"), fix a conflict and run git -c rerere.enabled=false rebase --continue only with the person's yes for that fix, or run git rebase --abort"
+        fi
         [ "$(cd "$WORKTREE" && git symbolic-ref -q --short HEAD)" = "$BRANCH" ] ||
             refuse "the code of $ID is not on the branch the handoff names: $WORKTREE (branch $BRANCH)." \
                 "Next: check out $BRANCH in $(quote "$WORKTREE"), then run $LOOP close $ID again"
@@ -2442,6 +2943,8 @@ close_checks() {
     last=7
     removed=
     if [ "$steps" = closer-main.md ]; then
+        [ "${CONFLICT_MODE:-}" != finish ] ||
+            conflict_refusal "no conflict approval was saved for $ID."
         last=3
         main_code
         if [ "$STATUS" = closed ]; then
@@ -2454,7 +2957,23 @@ close_checks() {
         FILES=${FILES% }
     else
         tip=$(cd "$MAIN" && git rev-parse -q --verify "refs/heads/$BRANCH") || tip=
-        if [ -n "$tip" ]; then
+        conflict_git=$(git -C "$MAIN" rev-parse --absolute-git-dir) || exit 2
+        conflict_file=$conflict_git/loop-close-conflict-$KEY-$ROUND
+        [ ! -e "$conflict_file.gitlink" ] || close_gitlink_refusal
+        if [ -n "$tip" ] && [ -f "$conflict_file" ]; then
+            IFS=' ' read -r saved_base saved_tip saved_onto <"$conflict_file" || exit 2
+            if [ "$tip" = "$saved_tip" ]; then
+                rm -f "$conflict_file" ||
+                    refuse "the old conflict approval of $ID could not be cleared: $conflict_file" \
+                        "Next: fix the save error, then run this command again"
+            fi
+        fi
+        if [ -f "$conflict_file" ]; then
+            conflict_active=yes
+            conflict_checks "$tip"
+        elif [ "${CONFLICT_MODE:-}" = finish ]; then
+            conflict_refusal "no conflict approval was saved for $ID."
+        elif [ -n "$tip" ]; then
             BRANCH_TIP=$tip
             check_code "$tip"
             merged=no
@@ -7336,6 +7855,7 @@ Then reply with its output only."
 
 session_commit() {
     FINISH_MODE=session
+    CONFLICT_MODE=
     OWN_SESSION=$2
     load "$1"
     new_case || return 0

@@ -9978,7 +9978,7 @@ impl Closer {
         let steps = if self.linked {
             vec![
                 commit_code,
-                format!("cd {w} && git rebase main"),
+                format!("cd {r} && {loop_cmd} close {} --rebase", self.id),
                 format!("cd {m} && git merge --ff-only b1"),
                 finish,
             ]
@@ -15055,7 +15055,7 @@ fn loop_closer() {
         "allows, for this issue only, the steps below",
         "Never push, unless the person tells you to.",
         "(a conflict, a failed gate, a git or Billet error, or anything you do not expect), stop at once, unless the step says that this failure is not a stop.",
-        "On a conflict, run `git rebase --abort` so the branch is as before, and stop.",
+        "On a conflict in scope, this command records a `Conflict key:` and aborts the rebase so the branch is as before. Show the conflict and stop.",
         &format!(
             "Run `cd {} && blt-loop close {} --check-base`. If the check says `Gates: run again`, run the repository's gates (AGENTS.md and the guides it names) in",
             c.root.display(),
@@ -15528,6 +15528,1334 @@ fn loop_closer_gate_commands_need_a_pending_check() {
         c.loop_ok(&["close", &c.id, "--check-base"]),
         "Gates: still valid\n"
     );
+}
+
+#[cfg(unix)]
+fn closer_conflict(name: &str) -> Closer {
+    let c = Closer::new(name, "main", false, true, false);
+    fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "main side"]);
+    c
+}
+
+#[cfg(unix)]
+fn closer_stage_gitlink(dir: &Path, path: &str, oid: &str) {
+    closer_git(
+        dir,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},{path}", oid.trim()),
+        ],
+    );
+}
+
+#[cfg(unix)]
+fn closer_conflict_state(c: &Closer) -> PathBuf {
+    c.main
+        .join(format!(".git/loop-close-conflict-{}-01", c.key))
+}
+
+#[cfg(unix)]
+fn closer_conflict_key(err: &str) -> &str {
+    err.lines()
+        .find_map(|line| line.strip_prefix("Conflict key: "))
+        .unwrap_or_else(|| panic!("no conflict key: {err}"))
+}
+
+#[cfg(unix)]
+fn closer_rebase_conflict(c: &Closer, command: &str, file: &str) -> String {
+    let err = loop_checked_refused(
+        c.shell(&c.d, command),
+        &["close", "--rebase"],
+        "stopped at a conflict and was aborted",
+    );
+    assert!(
+        err.contains(&format!("Merge conflict in {file}\n")),
+        "{err}"
+    );
+    closer_conflict_key(&err).to_owned()
+}
+
+#[cfg(unix)]
+fn assert_closer_gitlink_finish_refuses(c: &Closer) {
+    let before = c.state();
+    for flag in ["--finish", "--finish-conflict"] {
+        let err = loop_checked_refused(
+            c.blt_loop(&["close", &c.id, flag, "--summary", "done"]),
+            &["close", flag],
+            "touches a gitlink (submodule)",
+        );
+        assert!(
+            err.contains("\nNext: a person ") && !err.contains("--finish-conflict"),
+            "{err}"
+        );
+    }
+    assert_eq!(c.state(), before);
+    assert!(c.code.is_dir());
+    assert!(!closer_git(&c.main, &["branch", "--list", "b1"]).is_empty());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    assert!(!c.round().join("conflict-fix.diff").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_without_approval_stops() {
+    let c = closer_conflict("closer-conflict-stop");
+    let out = c.close();
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let head = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    assert_eq!(
+        closer_git(&c.code, &["rev-parse", "HEAD"]),
+        tip,
+        "the abort restores the branch tip"
+    );
+    assert_eq!(
+        closer_git(&c.code, &["status", "--porcelain"]),
+        "",
+        "the abort leaves a clean index"
+    );
+    assert!(!closer_conflict_state(&c).exists());
+
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "no conflict approval was saved",
+    );
+    for args in [
+        vec!["close", &c.id, "--approve-conflict"],
+        vec!["close", &c.id, "--approve-conflict", "--bad"],
+    ] {
+        loop_checked_refused(
+            c.blt_loop(&args),
+            &["close", "--approve-conflict"],
+            "blt-loop close ID --approve-conflict KEY",
+        );
+    }
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 2 of 4 (the steps before it are done)\n"),
+        "the plain close still shows the rebase step: {out}"
+    );
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), head);
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    assert!(!closer_conflict_state(&c).exists());
+    assert!(!c.round().join("conflict-fix.diff").exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_with_approval_finishes_and_records_fix() {
+    let c = closer_conflict("closer-conflict-fix");
+    let out = c.close();
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    let old_tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let onto = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    let base = closer_git(&c.main, &["rev-parse", "HEAD~2"]);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    fs::write(c.main.join(".git/info/exclude"), "/other cache\n").unwrap();
+    let local = c.code.join("other cache");
+    fs::write(&local, "local copy\n").unwrap();
+    assert_eq!(
+        closer_git(&c.code, &["check-ignore", "other cache"]),
+        "other cache\n"
+    );
+
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(
+        out.contains("Conflict: approval saved\n")
+            && out.contains(&format!("close {} --check-base", c.id)),
+        "{out}"
+    );
+    let state = closer_conflict_state(&c);
+    assert!(state.is_file(), "the approval state is saved: {out}");
+    assert_eq!(fs::read_to_string(&local).unwrap(), "local copy\n");
+    fs::remove_file(local).unwrap();
+
+    let o = c.blt_loop(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(
+        !o.status.success(),
+        "an approval is never overwritten: {o:?}"
+    );
+
+    fs::write(c.code.join("code.txt"), "main side\nb\n").unwrap();
+    closer_git(&c.code, &["add", "code.txt"]);
+    let continued = c.shell(&c.code, "GIT_EDITOR=true git rebase --continue");
+    assert!(continued.status.success(), "{continued:?}");
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    assert_ne!(tip, old_tip);
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD~1"]), onto);
+
+    for args in [
+        vec!["close", &c.id],
+        vec!["close", &c.id, "--finish", "--summary", "done"],
+        vec!["close", &c.id, "--approve-conflict", key.as_str()],
+    ] {
+        let o = c.blt_loop(&args);
+        assert!(!o.status.success(), "{args:?}: {o:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("a conflict fix of"),
+            "{args:?}: {o:?}"
+        );
+    }
+
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "were not checked for this conflict fix",
+    );
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "the code is not merged into main yet",
+    );
+    let o = c.blt_loop(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert!(
+        !o.status.success() && String::from_utf8_lossy(&o.stderr).contains("a conflict fix of"),
+        "the plain finish cannot bypass the conflict fix: {o:?}"
+    );
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), tip);
+
+    closer_git(&c.main, &["worktree", "lock", c.code.to_str().unwrap()]);
+    let o = c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("git worktree remove"),
+        "{o:?}"
+    );
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    let report = c.round().join("conflict-fix.diff");
+    let first = fs::read(&report).unwrap();
+    let text = String::from_utf8_lossy(&first);
+    assert!(
+        !text.contains("loop-close-report."),
+        "the report names no staging path: {text}"
+    );
+    assert!(
+        text.contains("diff --git accepted.diff merged.diff"),
+        "{text}"
+    );
+    closer_git(&c.main, &["worktree", "unlock", c.code.to_str().unwrap()]);
+    closer_git(
+        &c.main,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Move main after fast-forward",
+        ],
+    );
+
+    let out = c.loop_ok(&["close", &c.id, "--finish-conflict", "--summary", "done"]);
+    assert_eq!(
+        fs::read(&report).unwrap(),
+        first,
+        "a retry accepts the same report bytes"
+    );
+    assert!(
+        out.contains(&format!(
+            "Conflict fix: .blt/docs/{}/review/round-01/conflict-fix.diff\n",
+            c.key
+        )),
+        "{out}"
+    );
+    assert!(out.contains(&format!("{}: finished\n", c.id)), "{out}");
+    assert!(out.contains("Worktree: removed "), "{out}");
+    assert!(out.contains("Branch: deleted b1\n"), "{out}");
+
+    let report = c.round().join("conflict-fix.diff");
+    let text = fs::read_to_string(&report).unwrap();
+    assert!(
+        text.starts_with(&format!(
+            "Approval: the person said yes in the session.\nGates: passed for {tip}\nAccepted: {base}..{old_tip}\nMerged: {onto}..{tip}\n",
+            tip = tip.trim(),
+            base = base.trim(),
+            old_tip = old_tip.trim(),
+            onto = onto.trim(),
+        )),
+        "{text}"
+    );
+    assert!(
+        !text.contains("are the same") && text.contains("+b"),
+        "the delta of the accepted and merged patches is shown: {text}"
+    );
+    assert!(!text.contains("other.txt"), "no unrelated commits: {text}");
+    closer_git(
+        &c.main,
+        &[
+            "cat-file",
+            "-e",
+            &format!("main:.blt/docs/{}/review/round-01/conflict-fix.diff", c.key),
+        ],
+    );
+    assert_eq!(
+        closer_git(&c.main, &["show", "main:code.txt"]),
+        "main side\nb\n"
+    );
+    assert_eq!(closer_git(&c.main, &["show", "main:new.txt"]), "n\n");
+    assert!(!c.code.exists());
+    assert_eq!(closer_git(&c.main, &["branch", "--list", "b1"]), "");
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_gitlink_stop_hands_off_to_person() {
+    let mut c = Closer::new("closer-conflict-gitlink-stop", "main", false, true, false);
+    let tree = closer_git(&c.main, &["rev-parse", "HEAD^{tree}"]);
+    let tree = tree.trim();
+    let base = closer_git(&c.main, &["commit-tree", tree, "-m", "Submodule base"]);
+    let issue = closer_git(
+        &c.main,
+        &[
+            "commit-tree",
+            tree,
+            "-p",
+            base.trim(),
+            "-m",
+            "Submodule issue side",
+        ],
+    );
+    let target = closer_git(
+        &c.main,
+        &[
+            "commit-tree",
+            tree,
+            "-p",
+            base.trim(),
+            "-m",
+            "Submodule target side",
+        ],
+    );
+    fs::create_dir(c.main.join("module")).unwrap();
+    fs::write(
+        c.main.join(".gitmodules"),
+        "[submodule \"module\"]\n\tpath = module\n\turl = ./not-used\n",
+    )
+    .unwrap();
+    closer_git(&c.main, &["add", ".gitmodules"]);
+    closer_stage_gitlink(&c.main, "module", &base);
+    closer_git(&c.main, &["commit", "-qm", "Add base gitlink"]);
+    let pre_issue_base = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    closer_stage_gitlink(&c.code, "module", &issue);
+    closer_git(&c.code, &["commit", "-qm", "Move issue gitlink"]);
+    closer_stage_gitlink(&c.code, "module", &base);
+    closer_git(&c.code, &["commit", "-qm", "Restore base gitlink"]);
+    c.record_fingerprint();
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    assert_eq!(
+        closer_git(
+            &c.main,
+            &[
+                "diff",
+                "--raw",
+                "--ignore-submodules=none",
+                pre_issue_base.trim(),
+                "b1",
+                "--",
+                "module",
+            ],
+        ),
+        "",
+        "the accepted change does not move the gitlink as a whole"
+    );
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    closer_stage_gitlink(&c.main, "module", &target);
+    closer_git(&c.main, &["commit", "-qm", "Change target gitlink"]);
+    let err = loop_checked_refused(
+        c.shell(&c.d, &steps[1].1),
+        &["close", "--rebase"],
+        "touches a gitlink (submodule)",
+    );
+    assert!(err.contains("Merge conflict in module"), "{err}");
+    assert!(err.contains("\nNext: a person "), "{err}");
+    assert!(
+        !err.contains("Conflict key:") && !err.contains("--approve-conflict"),
+        "{err}"
+    );
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+    assert!(!closer_conflict_state(&c).exists());
+    closer_git(&c.main, &["merge", "--no-ff", "-qm", "Merge b1", "b1"]);
+    assert_closer_gitlink_finish_refuses(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_later_gitlink_stop_stays_after_rebase() {
+    let mut c = Closer::new("closer-conflict-later-gitlink", "main", false, true, false);
+    let tree = closer_git(&c.main, &["rev-parse", "HEAD^{tree}"]);
+    let base = closer_git(
+        &c.main,
+        &["commit-tree", tree.trim(), "-m", "Submodule base"],
+    );
+    let link_commit = |message| {
+        closer_git(
+            &c.main,
+            &["commit-tree", tree.trim(), "-p", base.trim(), "-m", message],
+        )
+    };
+    let issue = link_commit("Submodule issue side");
+    let target = link_commit("Submodule target side");
+    fs::create_dir(c.main.join("module")).unwrap();
+    fs::write(
+        c.main.join(".gitmodules"),
+        "[submodule \"module\"]\n\tpath = module\n\turl = ./not-used\n",
+    )
+    .unwrap();
+    closer_git(&c.main, &["add", ".gitmodules"]);
+    closer_stage_gitlink(&c.main, "module", &base);
+    closer_git(&c.main, &["commit", "-qm", "Add base gitlink"]);
+    let accepted_base = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    closer_git(&c.code, &["add", "code.txt", "new.txt"]);
+    closer_git(&c.code, &["commit", "-qm", "Change text"]);
+    closer_stage_gitlink(&c.code, "module", &issue);
+    closer_git(&c.code, &["commit", "-qm", "Move issue gitlink"]);
+    closer_stage_gitlink(&c.code, "module", &base);
+    closer_git(&c.code, &["commit", "-qm", "Restore base gitlink"]);
+    c.record_fingerprint();
+    let assert_no_link_change = |base: &str| {
+        assert_eq!(
+            closer_git(
+                &c.main,
+                &[
+                    "diff",
+                    "--raw",
+                    "--ignore-submodules=none",
+                    base.trim(),
+                    "b1",
+                    "--",
+                    "module",
+                ],
+            ),
+            ""
+        );
+    };
+    assert_no_link_change(&accepted_base);
+
+    fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt"]);
+    closer_stage_gitlink(&c.main, "module", &target);
+    closer_git(
+        &c.main,
+        &["commit", "-qm", "Change target text and gitlink"],
+    );
+    let role = c.close();
+    let steps = c.steps(&role);
+    assert_eq!(steps[0].0, 2);
+    let key = closer_rebase_conflict(&c, &steps[0].1, "code.txt");
+    let approved = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(
+        approved.contains("Conflict: approval saved\n"),
+        "{approved}"
+    );
+    let state = closer_conflict_state(&c);
+    let approval = fs::read(&state).unwrap();
+    fs::write(c.code.join("code.txt"), "main side\nb\n").unwrap();
+    closer_git(&c.code, &["add", "code.txt"]);
+    let continued = c.shell(
+        &c.code,
+        "GIT_EDITOR=true git -c rerere.enabled=false rebase --continue",
+    );
+    assert!(!continued.status.success(), "{continued:?}");
+    let unmerged = closer_git(&c.code, &["ls-files", "--unmerged"]);
+    assert!(
+        unmerged
+            .lines()
+            .any(|line| line.starts_with("160000 ") && line.ends_with("\tmodule")),
+        "{unmerged}"
+    );
+    let (_, gitlink_step) = role
+        .split_once("If a line starts with `160000`, run")
+        .expect("the role records a gitlink stop");
+    let handoff_command = gitlink_step.split('`').nth(1).unwrap();
+    assert!(
+        handoff_command.ends_with(" --check-base"),
+        "{handoff_command}"
+    );
+    let err = loop_checked_refused(
+        c.shell(&c.d, handoff_command),
+        &["close", "--check-base"],
+        "touches a gitlink (submodule)",
+    );
+    assert!(err.contains("\nNext: a person "), "{err}");
+    assert_eq!(closer_git(&c.code, &["ls-files", "--unmerged"]), unmerged);
+
+    let skipped = c.shell(&c.code, "git -c rerere.enabled=false rebase --skip");
+    assert!(!skipped.status.success(), "{skipped:?}");
+    closer_git(&c.code, &["-c", "rerere.enabled=false", "rebase", "--skip"]);
+    assert_no_link_change("main");
+    for args in [
+        vec!["close", &c.id, "--check-base"],
+        vec!["close", &c.id, "--gates-passed", "Unused"],
+    ] {
+        let err = loop_checked_refused(c.blt_loop(&args), &args, "touches a gitlink (submodule)");
+        assert!(err.contains("\nNext: a person "), "{err}");
+    }
+    assert_eq!(
+        fs::read(state).unwrap(),
+        approval,
+        "no gate check or pass is saved"
+    );
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    assert_closer_gitlink_finish_refuses(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_text_stop_with_accepted_gitlink_hands_off_to_person() {
+    let mut c = Closer::new(
+        "closer-conflict-gitlink-accepted",
+        "main",
+        false,
+        true,
+        false,
+    );
+    let tree = closer_git(&c.main, &["rev-parse", "HEAD^{tree}"]);
+    let tree = tree.trim();
+    let base = closer_git(&c.main, &["commit-tree", tree, "-m", "Submodule base"]);
+    let issue = closer_git(
+        &c.main,
+        &[
+            "commit-tree",
+            tree,
+            "-p",
+            base.trim(),
+            "-m",
+            "Submodule issue side",
+        ],
+    );
+    fs::create_dir(c.main.join("module")).unwrap();
+    fs::write(
+        c.main.join(".gitmodules"),
+        "[submodule \"module\"]\n\tpath = module\n\turl = ./not-used\n",
+    )
+    .unwrap();
+    closer_git(&c.main, &["add", ".gitmodules"]);
+    closer_stage_gitlink(&c.main, "module", &base);
+    closer_git(&c.main, &["commit", "-qm", "Add base gitlink"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    closer_stage_gitlink(&c.code, "module", &issue);
+    closer_git(&c.code, &["commit", "-qm", "Move issue gitlink"]);
+    c.record_fingerprint();
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "main side"]);
+    closer_git(&c.main, &["config", "diff.ignoreSubmodules", "all"]);
+    closer_git(&c.main, &["config", "submodule.module.ignore", "all"]);
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let err = loop_checked_refused(
+        c.shell(&c.d, &steps[1].1),
+        &["close", "--rebase"],
+        "touches a gitlink (submodule)",
+    );
+    assert!(err.contains("Merge conflict in code.txt"), "{err}");
+    assert!(!err.contains("Merge conflict in module"), "{err}");
+    assert!(err.contains("\nNext: a person "), "{err}");
+    assert!(
+        !err.contains("Conflict key:") && !err.contains("--approve-conflict"),
+        "{err}"
+    );
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+    assert!(!closer_conflict_state(&c).exists());
+
+    let o = c.shell(&c.code, "git rebase --merge main");
+    assert!(!o.status.success(), "{o:?}");
+    fs::write(c.code.join("code.txt"), "main side\nb\n").unwrap();
+    closer_git(&c.code, &["add", "code.txt"]);
+    let continued = c.shell(
+        &c.code,
+        "GIT_EDITOR=true git -c rerere.enabled=false rebase --continue",
+    );
+    assert!(continued.status.success(), "{continued:?}");
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    assert_closer_gitlink_finish_refuses(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_fix_that_adds_a_gitlink_hands_off_to_person() {
+    let c = closer_conflict("closer-conflict-gitlink-fix");
+    let out = c.close();
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    let old_tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+    let saved = fs::read_to_string(closer_conflict_state(&c)).unwrap();
+
+    closer_stage_gitlink(&c.code, "module", &old_tip);
+    fs::write(c.code.join("code.txt"), "main side\nb\n").unwrap();
+    closer_git(&c.code, &["add", "code.txt"]);
+    let continued = c.shell(
+        &c.code,
+        "GIT_EDITOR=true git -c rerere.enabled=false rebase --continue",
+    );
+    assert!(continued.status.success(), "{continued:?}");
+
+    let err = loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--check-base"]),
+        &["close", "--check-base"],
+        "touches a gitlink (submodule)",
+    );
+    assert!(err.contains("\nNext: a person "), "{err}");
+    assert_eq!(
+        fs::read_to_string(closer_conflict_state(&c)).unwrap(),
+        saved,
+        "the saved approval and pass are not updated"
+    );
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    assert_closer_gitlink_finish_refuses(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_failed_gate_stops() {
+    let c = closer_conflict("closer-conflict-gate");
+    let out = c.close();
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    let onto = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+
+    fs::write(c.code.join("code.txt"), "main side\nb\n").unwrap();
+    closer_git(&c.code, &["add", "code.txt"]);
+    let continued = c.shell(&c.code, "GIT_EDITOR=true git rebase --continue");
+    assert!(continued.status.success(), "{continued:?}");
+
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(
+        check.starts_with("Gates: run again\n") && check.contains("--gates-passed"),
+        "{check}"
+    );
+    let saved_lines: Vec<String> = fs::read_to_string(closer_conflict_state(&c))
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(saved_lines.len(), 3, "{saved_lines:?}");
+    assert!(
+        saved_lines[2].is_empty(),
+        "a check clears any old pass: {saved_lines:?}"
+    );
+    assert!(
+        !c.shell(&c.code, "false").status.success(),
+        "the failed gate is never saved"
+    );
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "were not checked for this conflict fix",
+    );
+
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    closer_git(
+        &c.code,
+        &["commit", "-q", "--amend", "-m", "same code, new message"],
+    );
+    assert_ne!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    let o = c.gate_command(&check, "--gates-passed");
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("were not checked for this conflict fix"),
+        "a pass for an older tip cannot be saved: {o:?}"
+    );
+    let before = c.state();
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "were not checked for this conflict fix",
+    );
+    assert_eq!(c.state(), before);
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), onto);
+    assert_eq!(closer_git(&c.main, &["branch", "--list", "b1"]), "+ b1\n");
+    assert!(!c.round().join("conflict-fix.diff").exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_finish_rejects_a_side_merge() {
+    let c = closer_conflict("closer-conflict-side-merge");
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+    fs::write(c.code.join("code.txt"), "main side\nb\n").unwrap();
+    closer_git(&c.code, &["add", "code.txt"]);
+    let continued = c.shell(&c.code, "GIT_EDITOR=true git rebase --continue");
+    assert!(continued.status.success(), "{continued:?}");
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+
+    fs::write(c.main.join("code.txt"), "main moved\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Move main"]);
+    let merged = c.shell(&c.main, "git merge --no-ff --no-commit b1");
+    assert!(!merged.status.success(), "{merged:?}");
+    assert_eq!(
+        closer_git(&c.main, &["diff", "--name-only", "--diff-filter=U"]),
+        "code.txt\n"
+    );
+    fs::write(c.main.join("code.txt"), "different fix\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Merge with a different fix"]);
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD^2"]), tip);
+    assert_eq!(
+        closer_git(&c.main, &["show", "main:code.txt"]),
+        "different fix\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["merge", "--ff-only", "b1"]).trim(),
+        "Already up to date."
+    );
+
+    let before = c.state();
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "is not on the first-parent history of main",
+    );
+    assert_eq!(c.state(), before);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    assert!(c.code.is_dir());
+    assert_eq!(closer_git(&c.main, &["rev-parse", "b1"]), tip);
+    assert!(!c.round().join("conflict-fix.diff").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_handles_two_stops_in_one_rebase() {
+    let c = Closer::new_with_committed_code(
+        "closer-conflict-two-stops",
+        "main",
+        false,
+        true,
+        false,
+        true,
+    );
+    fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+    fs::write(c.main.join("new.txt"), "main new\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt", "new.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Change both files"]);
+    closer_git(&c.code, &["config", "rerere.enabled", "true"]);
+    closer_git(&c.code, &["config", "rerere.autoupdate", "true"]);
+    closer_git(&c.code, &["checkout", "-qb", "train-rerere"]);
+    let first = c.shell(&c.code, "git rebase main");
+    assert!(!first.status.success(), "{first:?}");
+    for file in ["code.txt", "new.txt"] {
+        assert_eq!(
+            closer_git(&c.code, &["diff", "--name-only", "--diff-filter=U"]),
+            format!("{file}\n")
+        );
+        fs::write(c.code.join(file), "cached fix\n").unwrap();
+        closer_git(&c.code, &["rerere"]);
+        closer_git(&c.code, &["add", file]);
+        let continued = c.shell(&c.code, "GIT_EDITOR=true git rebase --continue");
+        assert_eq!(
+            continued.status.success(),
+            file == "new.txt",
+            "{continued:?}"
+        );
+    }
+    closer_git(&c.code, &["checkout", "-q", "b1"]);
+    let out = c.close();
+    let steps = c.steps(&out);
+    assert_eq!(steps[0].0, 2);
+    let continue_cmd = out
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|part| part.ends_with(" rebase --continue"))
+        .expect("the closer prints a rebase continue command");
+    let continue_cmd = format!("GIT_EDITOR=true {continue_cmd}");
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let key = closer_rebase_conflict(&c, &steps[0].1, "code.txt");
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+    let state = fs::read(closer_conflict_state(&c)).unwrap();
+    for (file, fixed) in [("code.txt", "main side\nb\n"), ("new.txt", "main new\nn\n")] {
+        assert_eq!(
+            closer_git(&c.code, &["diff", "--name-only", "--diff-filter=U"]),
+            format!("{file}\n")
+        );
+        assert!(
+            fs::read_to_string(c.code.join(file))
+                .unwrap()
+                .contains("<<<<<<<")
+        );
+        fs::write(c.code.join(file), fixed).unwrap();
+        closer_git(&c.code, &["add", file]);
+        let err = loop_checked_refused(
+            c.blt_loop(&["close", &c.id, "--check-base"]),
+            &["close", "--check-base"],
+            "rebase of B1 is not finished",
+        );
+        assert!(
+            err.contains("person's yes for that fix") && !err.contains("check out"),
+            "{err}"
+        );
+        assert_eq!(fs::read(closer_conflict_state(&c)).unwrap(), state);
+        let continued = c.shell(&c.code, &continue_cmd);
+        assert_eq!(
+            continued.status.success(),
+            file == "new.txt",
+            "{continued:?}"
+        );
+    }
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    let out = c.loop_ok(&["close", &c.id, "--finish-conflict", "--summary", "done"]);
+    assert!(out.contains("B1: finished\n"), "{out}");
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["show", "main:code.txt"]),
+        "main side\nb\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["show", "main:new.txt"]),
+        "main new\nn\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_cannot_reuse_approval_after_abort() {
+    let c = closer_conflict("closer-conflict-abort-retry");
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    let approved = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(
+        approved.contains("Conflict: approval saved\n"),
+        "{approved}"
+    );
+    let path = closer_conflict_state(&c);
+    let original = fs::read(&path).unwrap();
+    let onto = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    closer_git(&c.code, &["rebase", "--abort"]);
+    let second = c.shell(&c.code, "git rebase --merge main");
+    assert!(!second.status.success(), "{second:?}");
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), onto);
+    assert_eq!(
+        closer_git(&c.code, &["diff", "--name-only", "--diff-filter=U"]),
+        "code.txt\n"
+    );
+    fs::write(c.code.join("code.txt"), "main side\nsecond fix\n").unwrap();
+    closer_git(&c.code, &["add", "code.txt"]);
+    let continued = c.shell(&c.code, "GIT_EDITOR=true git rebase --continue");
+    assert!(continued.status.success(), "{continued:?}");
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--check-base"]),
+        &["close", "--check-base"],
+        "did not finish its approved rebase",
+    );
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--gates-passed", "stale"]),
+        &["close", "--gates-passed"],
+        "were not checked for this conflict fix",
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "were not checked for this conflict fix",
+    );
+    assert!(!c.round().join("conflict-fix.diff").exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_abort_requires_fresh_approval() {
+    let c = closer_conflict("closer-conflict-abort");
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+    let path = closer_conflict_state(&c);
+    let first = fs::read_to_string(&path).unwrap();
+    closer_git(&c.code, &["rebase", "--abort"]);
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "no conflict approval was saved",
+    );
+    assert!(!path.exists());
+    assert_eq!(c.steps(&c.close())[0].0, 2);
+
+    let key = closer_rebase_conflict(&c, &c.expected(2), "code.txt");
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+    let fresh = fs::read_to_string(path).unwrap();
+    assert_ne!(first, fresh);
+    assert_eq!(
+        first.split_whitespace().take(3).collect::<Vec<_>>(),
+        fresh.split_whitespace().take(3).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        closer_git(&c.code, &["diff", "--name-only", "--diff-filter=U"]),
+        "code.txt\n"
+    );
+    fs::write(c.code.join("code.txt"), "main side\nb\n").unwrap();
+    closer_git(&c.code, &["add", "code.txt"]);
+    let continued = c.shell(
+        &c.code,
+        "GIT_EDITOR=true git -c rerere.enabled=false rebase --continue",
+    );
+    assert!(continued.status.success(), "{continued:?}");
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    let out = c.loop_ok(&["close", &c.id, "--finish-conflict", "--summary", "done"]);
+    assert!(out.contains("B1: finished\n"), "{out}");
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_retry_restores_branch_when_git_finds_no_conflict() {
+    let c = closer_conflict("closer-conflict-no-stop");
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let tip = closer_git(&c.code, &["rev-parse", "refs/heads/b1"]);
+    let onto = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    let index = closer_git(&c.code, &["write-tree"]);
+    let file = fs::read(c.code.join("code.txt")).unwrap();
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    closer_git(&c.code, &["config", "merge.default", "union"]);
+    closer_git(&c.code, &["branch", "side"]);
+    closer_git(&c.code, &["config", "rebase.updateRefs", "true"]);
+
+    let err = loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--approve-conflict", &key]),
+        &["close", "--approve-conflict"],
+        "did not stop at the conflict shown before",
+    );
+    assert!(err.contains("wait for a new yes"), "{err}");
+    assert_eq!(closer_git(&c.code, &["rev-parse", "refs/heads/b1"]), tip);
+    assert_eq!(closer_git(&c.code, &["rev-parse", "refs/heads/side"]), tip);
+    assert_eq!(
+        closer_git(&c.code, &["symbolic-ref", "HEAD"]),
+        "refs/heads/b1\n"
+    );
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), onto);
+    assert_eq!(closer_git(&c.code, &["write-tree"]), index);
+    assert_eq!(fs::read(c.code.join("code.txt")).unwrap(), file);
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+    assert!(!closer_conflict_state(&c).exists());
+    assert!(!c.round().join("conflict-fix.diff").exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+fn assert_closer_keeps_ignored_path(c: &Closer, args: &[&str], path: &str, tracked: &[&str]) {
+    let local = c.code.join(path);
+    let bytes = b"local bytes\0\n";
+    fs::write(&local, bytes).unwrap();
+    assert_eq!(
+        closer_git(&c.code, &["check-ignore", path]),
+        format!("{path}\n")
+    );
+    let snapshot = || {
+        (
+            c.state(),
+            closer_git(&c.code, &["reflog", "show", "HEAD"]),
+            closer_git(&c.code, &["symbolic-ref", "HEAD"]),
+            closer_git(&c.code, &["write-tree"]),
+            tracked
+                .iter()
+                .map(|p| fs::read(c.code.join(p)).unwrap())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let before = snapshot();
+    let err = loop_checked_refused(
+        c.blt_loop(args),
+        &["close", args[2]],
+        "could replace an ignored file",
+    );
+    assert!(
+        err.contains(&format!("Ignored path at risk: {path}\n")),
+        "{err}"
+    );
+    assert!(!err.contains("Conflict key:"), "{err}");
+    assert_eq!(fs::read(&local).unwrap(), bytes);
+    assert_eq!(snapshot(), before);
+    assert!(!closer_conflict_state(c).exists());
+    assert!(!c.round().join("conflict-fix.diff").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_first_rebase_keeps_ignored_files() {
+    let c = closer_conflict("closer-conflict-first-ignored");
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    fs::write(c.main.join(".git/info/exclude"), "/personal.cache\n").unwrap();
+    fs::write(c.main.join("personal.cache"), "upstream copy\n").unwrap();
+    closer_git(&c.main, &["add", "-f", "personal.cache"]);
+    closer_git(&c.main, &["commit", "-qm", "Add upstream cache"]);
+    assert_closer_keeps_ignored_path(
+        &c,
+        &["close", &c.id, "--rebase"],
+        "personal.cache",
+        &["code.txt", "new.txt"],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_gitlink_checkout_keeps_ignored_file() {
+    let c = closer_conflict("closer-conflict-gitlink-checkout");
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let oid = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    closer_stage_gitlink(&c.main, "personal.cache", &oid);
+    closer_git(&c.main, &["commit", "-qm", "Add upstream gitlink"]);
+    closer_git(&c.main, &["config", "diff.ignoreSubmodules", "all"]);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    fs::write(c.main.join(".git/info/exclude"), "/personal.cache\n").unwrap();
+    for args in [
+        vec!["close", &c.id, "--rebase"],
+        vec!["close", &c.id, "--approve-conflict", &key],
+    ] {
+        assert_closer_keeps_ignored_path(&c, &args, "personal.cache", &["code.txt", "new.txt"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_gitlink_replay_keeps_ignored_file() {
+    let mut c = closer_conflict("closer-conflict-gitlink-replay");
+    let oid = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    closer_stage_gitlink(&c.code, "personal.cache", &oid);
+    closer_git(&c.code, &["commit", "-qm", "Add temporary gitlink"]);
+    closer_git(
+        &c.code,
+        &["update-index", "--force-remove", "personal.cache"],
+    );
+    closer_git(&c.code, &["commit", "-qm", "Remove temporary gitlink"]);
+    c.record_fingerprint();
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    closer_git(&c.main, &["config", "diff.ignoreSubmodules", "all"]);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    fs::write(c.main.join(".git/info/exclude"), "/personal.cache\n").unwrap();
+    for args in [
+        vec!["close", &c.id, "--rebase"],
+        vec!["close", &c.id, "--approve-conflict", &key],
+    ] {
+        assert_closer_keeps_ignored_path(&c, &args, "personal.cache", &["code.txt", "new.txt"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_allows_ignored_path_only_in_main_history() {
+    let c = closer_conflict("closer-conflict-main-history");
+    fs::write(c.main.join("personal.cache"), "old main copy\n").unwrap();
+    closer_git(&c.main, &["add", "personal.cache"]);
+    closer_git(&c.main, &["commit", "-qm", "Add temporary main file"]);
+    closer_git(&c.main, &["rm", "personal.cache"]);
+    closer_git(&c.main, &["commit", "-qm", "Remove temporary main file"]);
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    fs::write(c.main.join(".git/info/exclude"), "/personal.cache\n").unwrap();
+    let local = c.code.join("personal.cache");
+    let bytes = b"local bytes\0\n";
+    fs::write(&local, bytes).unwrap();
+    assert_eq!(
+        closer_git(&c.code, &["check-ignore", "personal.cache"]),
+        "personal.cache\n"
+    );
+    let before = c.state();
+    let index = closer_git(&c.code, &["write-tree"]);
+    let tracked = fs::read(c.code.join("code.txt")).unwrap();
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    assert_eq!(c.state(), before);
+    assert_eq!(closer_git(&c.code, &["write-tree"]), index);
+    assert_eq!(fs::read(c.code.join("code.txt")).unwrap(), tracked);
+    assert_eq!(fs::read(&local).unwrap(), bytes);
+    assert!(!closer_conflict_state(&c).exists());
+    assert!(!c.round().join("conflict-fix.diff").exists());
+
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+    assert!(closer_conflict_state(&c).is_file());
+    assert_eq!(
+        closer_git(&c.code, &["diff", "--name-only", "--diff-filter=U"]),
+        "code.txt\n"
+    );
+    assert_eq!(fs::read(&local).unwrap(), bytes);
+    assert!(!c.round().join("conflict-fix.diff").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_keeps_ignored_path_changed_during_replay() {
+    let mut c = closer_conflict("closer-conflict-replay-history");
+    fs::write(c.code.join("personal.cache"), "old issue copy\n").unwrap();
+    closer_git(&c.code, &["add", "personal.cache"]);
+    closer_git(&c.code, &["commit", "-qm", "Add temporary issue file"]);
+    closer_git(&c.code, &["rm", "personal.cache"]);
+    closer_git(&c.code, &["commit", "-qm", "Remove temporary issue file"]);
+    c.record_fingerprint();
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    fs::write(c.main.join(".git/info/exclude"), "/personal.cache\n").unwrap();
+    for args in [
+        vec!["close", &c.id, "--rebase"],
+        vec!["close", &c.id, "--approve-conflict", &key],
+    ] {
+        assert_closer_keeps_ignored_path(&c, &args, "personal.cache", &["code.txt", "new.txt"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_retry_allows_unrelated_deletion() {
+    let mut c = Closer::new(
+        "closer-conflict-unrelated-delete",
+        "main",
+        false,
+        true,
+        false,
+    );
+    fs::create_dir(c.main.join("keep")).unwrap();
+    fs::write(c.main.join("gone.txt"), "remove me\n").unwrap();
+    fs::write(c.main.join("keep/old.txt"), "keep me\n").unwrap();
+    closer_git(&c.main, &["add", "gone.txt", "keep/old.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Add base files"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    c.record_fingerprint();
+    closer_git(&c.main, &["rm", "gone.txt"]);
+    fs::write(c.main.join("keep/new.txt"), "different file\n").unwrap();
+    fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt", "keep/new.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Change main files"]);
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    fs::write(c.main.join(".git/info/exclude"), "/keep/personal.cache\n").unwrap();
+    let local = c.code.join("keep/personal.cache");
+    let bytes = b"local bytes\0\n";
+    fs::write(&local, bytes).unwrap();
+    assert_eq!(
+        closer_git(&c.code, &["check-ignore", "keep/personal.cache"]),
+        "keep/personal.cache\n"
+    );
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+    assert!(closer_conflict_state(&c).is_file());
+    assert_eq!(fs::read(&local).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_retry_keeps_ignored_paths_in_moved_directories() {
+    for (name, dst) in [
+        ("closer-conflict-moved-dir", "keep"),
+        ("closer-conflict-moved-to-root", ""),
+    ] {
+        let mut c = Closer::new(name, "main", false, true, false);
+        fs::create_dir(c.main.join("old")).unwrap();
+        fs::write(c.main.join("old/old.txt"), "move me\n").unwrap();
+        closer_git(&c.main, &["add", "old/old.txt"]);
+        closer_git(&c.main, &["commit", "-qm", "Add old directory"]);
+        closer_git(&c.code, &["merge", "--ff-only", "main"]);
+        fs::write(c.code.join("old/personal.cache"), "issue copy\n").unwrap();
+        c.record_fingerprint();
+        closer_git(&c.main, &["rm", "old/old.txt"]);
+        closer_git(&c.main, &["commit", "-qm", "Remove old directory"]);
+        let base_path = Path::new(dst).join("old.txt");
+        if !dst.is_empty() {
+            fs::create_dir(c.main.join(dst)).unwrap();
+        }
+        fs::write(c.main.join(&base_path), "move me\n").unwrap();
+        fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+        closer_git(&c.main, &["add", "code.txt", base_path.to_str().unwrap()]);
+        closer_git(&c.main, &["commit", "-qm", "Move file and change code"]);
+        let steps = c.steps(&c.close());
+        c.run_step(1, &steps[0].1);
+        let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+        let path = Path::new(dst).join("personal.cache");
+        let path = path.to_str().unwrap();
+        fs::write(c.main.join(".git/info/exclude"), format!("/{path}\n")).unwrap();
+        if !dst.is_empty() {
+            fs::create_dir(c.code.join(dst)).unwrap();
+        }
+        assert_closer_keeps_ignored_path(
+            &c,
+            &["close", &c.id, "--approve-conflict", &key],
+            path,
+            &["code.txt", "old/personal.cache"],
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_retry_keeps_ignored_files() {
+    let c = closer_conflict("closer-conflict-ignored");
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    fs::write(c.main.join(".git/info/exclude"), "/personal.cache\n").unwrap();
+    fs::write(c.main.join("personal.cache"), "upstream copy\n").unwrap();
+    closer_git(&c.main, &["add", "-f", "personal.cache"]);
+    closer_git(&c.main, &["commit", "-qm", "Add upstream cache"]);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    let local = c.code.join("personal.cache");
+    let bytes = b"local bytes\0\n";
+    fs::write(&local, bytes).unwrap();
+    assert_eq!(
+        closer_git(&c.code, &["check-ignore", "personal.cache"]),
+        "personal.cache\n"
+    );
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+    let tip = closer_git(&c.code, &["rev-parse", "refs/heads/b1"]);
+    let head_log = closer_git(&c.code, &["reflog", "show", "HEAD"]);
+    let index = closer_git(&c.code, &["write-tree"]);
+    let tracked = fs::read(c.code.join("code.txt")).unwrap();
+    closer_git(&c.code, &["config", "merge.default", "union"]);
+
+    let err = loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--approve-conflict", &key]),
+        &["close", "--approve-conflict"],
+        "could replace an ignored file",
+    );
+    assert!(
+        err.contains("Ignored path at risk: personal.cache\n"),
+        "{err}"
+    );
+    assert_eq!(fs::read(&local).unwrap(), bytes);
+    assert_eq!(fs::read(c.code.join("code.txt")).unwrap(), tracked);
+    assert_eq!(closer_git(&c.code, &["rev-parse", "refs/heads/b1"]), tip);
+    assert_eq!(closer_git(&c.code, &["reflog", "show", "HEAD"]), head_log);
+    assert_eq!(
+        closer_git(&c.code, &["symbolic-ref", "HEAD"]),
+        "refs/heads/b1\n"
+    );
+    assert_eq!(closer_git(&c.code, &["write-tree"]), index);
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+    assert!(!closer_conflict_state(&c).exists());
+    assert!(!c.round().join("conflict-fix.diff").exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_requires_a_new_yes_when_the_first_stop_changes() {
+    let c = closer_conflict("closer-conflict-changed-first-stop");
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let old = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    assert!(!closer_conflict_state(&c).exists());
+
+    fs::write(c.main.join("code.txt"), "a\n").unwrap();
+    fs::write(c.main.join("new.txt"), "main new\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt", "new.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Move the first conflict"]);
+    let err = loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--approve-conflict", &old]),
+        &["close", "--approve-conflict"],
+        "moved after the conflict was shown",
+    );
+    assert!(
+        err.contains("show any new conflict") && err.contains("wait for a new yes"),
+        "{err}"
+    );
+    assert!(!closer_conflict_state(&c).exists());
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+
+    let fresh = closer_rebase_conflict(&c, &steps[1].1, "new.txt");
+    let (onto, _) = fresh.split_once(':').unwrap();
+    let (_, old_digest) = old.split_once(':').unwrap();
+    let wrong_stop = format!("{onto}:{old_digest}");
+    let err = loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--approve-conflict", &wrong_stop]),
+        &["close", "--approve-conflict"],
+        "stopped at a different conflict; the rebase was aborted",
+    );
+    assert_eq!(closer_conflict_key(&err), fresh);
+    assert!(!closer_conflict_state(&c).exists());
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+
+    let out = c.loop_ok(&["close", &c.id, "--approve-conflict", &fresh]);
+    assert!(out.contains("Conflict: approval saved\n"), "{out}");
+    assert!(closer_conflict_state(&c).is_file());
+    assert_eq!(
+        closer_git(&c.code, &["diff", "--name-only", "--diff-filter=U"]),
+        "new.txt\n"
+    );
+    fs::write(c.code.join("new.txt"), "main new\nn\n").unwrap();
+    closer_git(&c.code, &["add", "new.txt"]);
+    let continued = c.shell(
+        &c.code,
+        "GIT_EDITOR=true git -c rerere.enabled=false rebase --continue",
+    );
+    assert!(continued.status.success(), "{continued:?}");
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    let out = c.loop_ok(&["close", &c.id, "--finish-conflict", "--summary", "done"]);
+    assert!(out.contains("B1: finished\n"), "{out}");
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(closer_git(&c.main, &["show", "main:code.txt"]), "b\n");
+    assert_eq!(
+        closer_git(&c.main, &["show", "main:new.txt"]),
+        "main new\nn\n"
+    );
+    assert!(c.round().join("conflict-fix.diff").is_file());
 }
 
 #[cfg(unix)]
@@ -17643,6 +18971,9 @@ fn loop_shows_people_only_the_usage_forms() {
         [
             "archive --finish ID...",
             "close ID --finish [--summary TEXT]",
+            "close ID --rebase",
+            "close ID --approve-conflict KEY",
+            "close ID --finish-conflict [--summary TEXT]",
             "close ID --check-base",
             "close ID --gates-passed CHECK",
             "invoke",

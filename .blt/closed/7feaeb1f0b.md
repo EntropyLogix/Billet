@@ -2,17 +2,21 @@
 id: "7feaeb1f0b"
 number: 146
 title: "Make the first audit round find the known kinds of problems"
-status: open
+status: closed
 priority: 2
 depends_on: []
-assignee: null
+assignee: "dev"
 defer_until: null
 created_at: "2026-12-09T06:00:46Z"
-updated_at: "2026-12-09T06:00:46Z"
-closed_at: null
+updated_at: "2026-12-09T06:35:40Z"
+closed_at: "2026-12-09T06:35:40Z"
 release: null
 claim_id: null
 ---
+
+## Closing Summary
+
+> Added the round-01 six-kind check list, round-01 mutant rule, and finding kind field to the audit rules, template, README, and CLI tests
 
 Many review rounds after the first found problems of the same few kinds (B112, B115, B116, B130, B131, B134, B136, B144). The first round did not look for them.
 
@@ -39,6 +43,11 @@ Many review rounds after the first found problems of the same few kinds (B112, B
 ## History
 
 - 2026-12-09 06:00:46 UTC approved
+- 2026-12-09 06:09:40 UTC submitted for review by dev
+  summary: round 01: add round 01 audit checklist, mutant rule and finding kind
+- 2026-12-09 06:35:40 UTC closed: accepted in round 01
 
 ## Notes
+
+- 2026-12-09 06:35:40 UTC closer: code commits: 7c9408f5fc9254bdc1e8dca374bdbf7e910b2c52 1c9e7dd1c982869bc501164feef9ef625a4e2b4a
 

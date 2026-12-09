@@ -996,12 +996,19 @@ integration, and a person reopens it (`blt reopen ID`) or integrates the
 code by hand. The closer never integrates the code of a closed issue. On its
 first run blt-loop writes a `Change:` line under `Fingerprint:` in the
 handoff: a hash of the accepted change relative to the base of the
-audited code. blt-loop reads and replaces only the `Change:`, `Change base:`
-and `File:` lines after the last `Fingerprint:` line; such lines in the body of the
+audited code. blt-loop also writes a `Change tree:` line: the tree of the
+accepted code, without `.blt`. blt-loop reads and replaces only the `Change:`,
+`Change base:`, `Change tree:` and `File:` lines after the last `Fingerprint:`
+line; such lines in the body of the
 handoff are the developer's text. After the closer committed, rebased, or merged the code,
 blt-loop accepts the branch only if its commits on top of a commit of the
 main checkout's branch give this same change, and the worktree has no
-other changes; it refuses any other change. After the worktree and the
+other changes; it refuses any other change. The change is the same when its
+`Change:` hash is equal, or when the accepted change, merged into that commit
+with `git merge-tree` (as `git rebase` does), gives the tree of the branch.
+So a clean rebase, where git draws the diff in other hunks, is accepted. This
+needs Git 2.40 or newer; with an older Git only the hash counts. A rebase over
+a main that already holds a part of the change is refused. After the worktree and the
 branch are removed, blt-loop counts the merge as done only when it can prove
 that the accepted code is on the main branch. Without that proof it
 refuses before any step and says that the accepted code of the round is

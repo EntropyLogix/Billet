@@ -1481,6 +1481,46 @@ change_of() {
         --ignore-submodules=none --submodule=short "$1" "$2" -- . "$CODE_EXCLUDE" | normalized
 }
 
+code_tree() {
+    ct_index=$(git rev-parse --git-path "loop-close-index.$$") || return 1
+    ct_index=$(absolute "$(dirname "$ct_index")")/$(basename "$ct_index")
+    rm -f "$ct_index"
+    ct_tree=$(GIT_INDEX_FILE=$ct_index git read-tree "$1" &&
+        GIT_INDEX_FILE=$ct_index git rm -r -q -f --cached --ignore-unmatch -- ':(glob)**/.blt' ':(glob)**/.blt/**' >/dev/null &&
+        GIT_INDEX_FILE=$ct_index git write-tree)
+    ct_status=$?
+    rm -f "$ct_index"
+    [ "$ct_status" -eq 0 ] || return 1
+    printf '%s\n' "$ct_tree"
+}
+
+tree_commit() {
+    GIT_AUTHOR_NAME=blt-loop GIT_AUTHOR_EMAIL=blt-loop@localhost \
+        GIT_COMMITTER_NAME=blt-loop GIT_COMMITTER_EMAIL=blt-loop@localhost \
+        git commit-tree -m tree "$1"
+}
+
+moved_tree() {
+    mt_base=$(tree_commit "$1") || return 1
+    mt_theirs=$(tree_commit "$2") || return 1
+    mt_ours=$(tree_commit "$3") || return 1
+    mt_result=$(git merge-tree --write-tree --merge-base="$mt_base" "$mt_ours" "$mt_theirs" 2>/dev/null) || return 1
+    printf '%s\n' "${mt_result%%"
+"*}"
+}
+
+same_change() {
+    [ "$(change_of "$1" "$2")" = "$accepted" ] && return 0
+    sc_base=$(closer_lines 'Change base' | tail -n 1)
+    sc_tree=$(closer_lines 'Change tree' | tail -n 1)
+    [ -n "$sc_base" ] && [ -n "$sc_tree" ] || return 1
+    sc_old=$(code_tree "$sc_base") || return 1
+    sc_new=$(code_tree "$1") || return 1
+    sc_tip=$(code_tree "$2") || return 1
+    [ "$(moved_tree "$sc_old" "$sc_tree" "$sc_new")" = "$sc_tip" ] &&
+        [ "$(moved_tree "$sc_new" "$sc_tip" "$sc_old")" = "$sc_tree" ]
+}
+
 closer_lines() {
     awk -v name="$1: " '
         NR == FNR { if (/^Fingerprint:/) last = FNR; next }
@@ -1542,15 +1582,21 @@ worktree_change() {
     change_of "$BASE" "$tree"
 }
 
+worktree_code_tree() {
+    wc_tree=$(worktree_tree "$HEAD0") || exit 2
+    code_tree "$wc_tree"
+}
+
 store_change() {
     handoff_file=$ROOT/$HANDOFF
-    CHANGE_LINE="Change: $1" FILE_LINES="${2:-}" BASE_LINE="${3:-}" awk '
+    CHANGE_LINE="Change: $1" FILE_LINES="${2:-}" BASE_LINE="${3:-}" TREE_LINE="${4:-}" awk '
         NR == FNR { if (/^Fingerprint:/) last = FNR; next }
-        FNR > last && (/^Change: / || /^Change base: / || /^File: /) { next }
+        FNR > last && (/^Change: / || /^Change base: / || /^Change tree: / || /^File: /) { next }
         { print }
         FNR == last {
             print ENVIRON["CHANGE_LINE"]
             if (ENVIRON["BASE_LINE"] != "") print "Change base: " ENVIRON["BASE_LINE"]
+            if (ENVIRON["TREE_LINE"] != "") print "Change tree: " ENVIRON["TREE_LINE"]
             n = split(ENVIRON["FILE_LINES"], file, "\n")
             for (i = 1; i <= n; i++) if (file[i] != "") print "File: " file[i]
         }
@@ -1572,7 +1618,8 @@ handoff_code() {
             return 0
         fi
         change=$(cd "$WORKTREE" && worktree_change) || exit 2
-        store_change "$change" "" "$BASE"
+        change_tree=$(cd "$WORKTREE" && worktree_code_tree) || change_tree=
+        store_change "$change" "" "$BASE" "$change_tree"
         return 0
     fi
     accepted=$(closer_lines Change | tail -n 1)
@@ -1595,7 +1642,7 @@ check_code() {
     while [ "$j" -le "$limit" ]; do
         base=$(cd "$MAIN" && git rev-parse -q --verify "$tip~$j") || break
         if (cd "$MAIN" && git merge-base --is-ancestor "$base" "$MAIN_BRANCH") &&
-            [ "$(cd "$MAIN" && change_of "$base" "$tip")" = "$accepted" ]; then
+            (cd "$MAIN" && same_change "$base" "$tip"); then
             FOUND_BASE=$base
             FOUND_TIP=$tip
             STATE="the accepted change of round $ROUND, committed by the closer ($(cd "$MAIN" && git rev-parse --short "$tip"))"
@@ -1619,7 +1666,7 @@ accepted_on_main() {
             base=$(cd "$MAIN" && git rev-parse -q --verify "$candidate~$j") || break
             if (cd "$MAIN" && git merge-base --is-ancestor "$base" "$MAIN_BRANCH") &&
                 { [ -z "$floor" ] || (cd "$MAIN" && git merge-base --is-ancestor "$floor" "$base"); } &&
-                [ "$(cd "$MAIN" && change_of "$base" "$candidate")" = "$accepted" ]; then
+                (cd "$MAIN" && same_change "$base" "$candidate"); then
                 PROOF=$(cd "$MAIN" && git rev-parse --short "$candidate")
                 FOUND_BASE=$base
                 FOUND_TIP=$candidate
@@ -1693,7 +1740,7 @@ main_gate_history() {
         for mg_commit in $mg_candidates; do
             mg_parent=$(git -C "$MAIN" rev-parse "$mg_commit^") || exit 2
             if git -C "$MAIN" merge-base --is-ancestor "$1" "$mg_parent" &&
-                [ "$(cd "$MAIN" && change_of "$mg_parent" "$mg_commit")" = "$accepted" ]; then
+                (cd "$MAIN" && same_change "$mg_parent" "$mg_commit"); then
                 main_gate_range "$1" "$mg_parent"
                 [ "$MAIN_GATES" = 'still valid' ] || return 0
                 main_gate_range "$mg_commit" "$2"
@@ -2561,7 +2608,7 @@ code_commits() {
         j=1
         while [ "$j" -le 200 ]; do
             base=$(cd "$MAIN" && git rev-parse -q --verify "$BRANCH_TIP~$j") || break
-            if [ "$(cd "$MAIN" && change_of "$base" "$BRANCH_TIP")" = "$accepted" ]; then
+            if (cd "$MAIN" && same_change "$base" "$BRANCH_TIP"); then
                 FOUND_BASE=$base
                 FOUND_TIP=$BRANCH_TIP
                 break

@@ -9889,6 +9889,26 @@ impl Closer {
         blt_dir: bool,
         committed_code: bool,
     ) -> Closer {
+        Self::new_with_text(
+            name,
+            registry,
+            git_registry,
+            linked,
+            blt_dir,
+            committed_code,
+            ("a\n", "b\n"),
+        )
+    }
+
+    fn new_with_text(
+        name: &str,
+        registry: &str,
+        git_registry: bool,
+        linked: bool,
+        blt_dir: bool,
+        committed_code: bool,
+        (base_text, work_text): (&str, &str),
+    ) -> Closer {
         let dir = dir(name);
         let d = fs::canonicalize(&*dir).unwrap();
         let main = d.join("main");
@@ -9903,7 +9923,7 @@ impl Closer {
         if git_registry {
             closer_git(&root, &["init", "-q", "-b", "main"]);
         }
-        fs::write(main.join("code.txt"), "a\n").unwrap();
+        fs::write(main.join("code.txt"), base_text).unwrap();
         ok(&root, &["init", "--no-hooks"]);
         let id = add(&root, "Closer issue");
         let key = key_of(&root, &id);
@@ -9947,7 +9967,7 @@ impl Closer {
             c.blt_dir = Some(c.root.join(".blt"));
         }
         if committed_code {
-            fs::write(c.code.join("code.txt"), "b\n").unwrap();
+            fs::write(c.code.join("code.txt"), work_text).unwrap();
             closer_git(&c.code, &["add", "code.txt"]);
             closer_git(&c.code, &["commit", "-qm", "Add code"]);
             fs::write(c.code.join("new.txt"), "n\n").unwrap();
@@ -9956,7 +9976,7 @@ impl Closer {
         }
         c.loop_ok(&["dev", &c.id]);
         if !committed_code {
-            fs::write(c.code.join("code.txt"), "b\n").unwrap();
+            fs::write(c.code.join("code.txt"), work_text).unwrap();
             fs::write(c.code.join("new.txt"), "n\n").unwrap();
         }
         c.record_fingerprint();
@@ -10050,6 +10070,7 @@ impl Closer {
             .filter(|line| {
                 !line.starts_with("Change: ")
                     && !line.starts_with("Change base: ")
+                    && !line.starts_with("Change tree: ")
                     && !line.starts_with("File: ")
             })
             .collect::<Vec<_>>()
@@ -17589,6 +17610,155 @@ fn loop_closer_main_rejects_a_diverged_head_with_the_same_code() {
             .any(|line| line.starts_with("Change: ")),
         "a refused close writes no Change: line"
     );
+}
+
+#[cfg(unix)]
+fn closer_with_rebase(name: &str, base: &[&str], work: &[&str], moved: &[&str]) -> Closer {
+    let text = |lines: &[&str]| lines.join("\n") + "\n";
+    let c = Closer::new_with_text(
+        name,
+        "main",
+        false,
+        true,
+        false,
+        false,
+        (&text(base), &text(work)),
+    );
+    let out = c.close();
+    c.run_step(1, &c.steps(&out)[0].1);
+    fs::write(c.main.join("code.txt"), text(moved)).unwrap();
+    closer_git(&c.main, &["commit", "-qam", "Move code"]);
+    closer_git(&c.code, &["rebase", "main"]);
+    c
+}
+
+#[cfg(unix)]
+fn closer_with_repeated_lines(name: &str) -> Closer {
+    closer_with_rebase(
+        name,
+        &[
+            "{", "}", "b", "}", "esac", "a", "}", "esac", "    esac", "    esac", "b", "fi",
+            "    esac", "    esac", "    }", "    }", "b", "    }", "esac", "a", "{", "esac", "{",
+            "{",
+        ],
+        &[
+            "{", "}", "b", "}", "esac", "a", "}", "esac", "    esac", "    esac", "b", "fi",
+            "    esac", "    esac", "    }", "    }", "esac", "    }", "{", "    }", "b", "    }",
+            "esac", "a", "{", "esac",
+        ],
+        &[
+            "}", "{", "}", "b", "}", "esac", "a", "}", "esac", "    esac", "    esac", "b", "fi",
+            "    esac", "    esac", "    }", "b", "{", "{", "    }", "b", "    }", "esac", "a",
+            "{", "esac", "{", "{",
+        ],
+    )
+}
+
+#[cfg(unix)]
+fn assert_accepted(c: &Closer) {
+    let out = c.close();
+    assert!(
+        out.contains("\nCode:  the accepted change of round 01, committed by the closer ("),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_accepts_a_clean_rebase_when_the_apply_has_a_conflict() {
+    let c = closer_with_rebase(
+        "closer-rebase-conflict",
+        &[
+            "}", "fi", "esac", "    esac", "esac", "{", "a", "b", "fi", "}", "esac", "esac",
+            "    }", "    esac", "b", "    }", "    esac", "    }", "a", "esac", "    }", "{",
+            "esac", "}", "esac", "    }", "    esac", "{",
+        ],
+        &[
+            "}", "fi", "esac", "    esac", "esac", "b", "    }", "{", "a", "b", "fi", "}", "esac",
+            "esac", "    }", "    esac", "b", "    }", "    esac", "    }", "a", "fi", "esac", "}",
+            "esac", "    }", "{", "esac", "esac", "esac", "    }", "    esac", "{",
+        ],
+        &[
+            "}", "b", "a", "    esac", "fi", "esac", "    esac", "esac", "{", "a", "b", "fi", "}",
+            "esac", "esac", "    }", "    esac", "b", "    }", "    esac", "    }", "a", "esac",
+            "    }", "{", "esac", "b", "fi", "}", "esac", "    }", "    esac", "{",
+        ],
+    );
+    assert_accepted(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_accepts_a_clean_rebase_when_the_context_repeats_at_another_offset() {
+    let c = closer_with_rebase(
+        "closer-rebase-offset",
+        &[
+            "    }", "fi", "fi", "a", "}", "    }", "}", "a", "    esac", "a", "{", "}", "b", "a",
+            "esac", "a", "esac", "b", "a", "    esac", "}", "b", "a", "    }", "fi", "b",
+        ],
+        &[
+            "    }", "fi", "fi", "a", "}", "    }", "}", "a", "    esac", "a", "{", "}", "b", "a",
+            "esac", "a", "esac", "a", "}", "a", "a", "b", "a", "    esac", "}", "a", "    }", "fi",
+            "b",
+        ],
+        &[
+            "    }", "fi", "a", "}", "    }", "}", "a", "    esac", "a", "{", "}", "b", "a",
+            "esac", "a", "esac", "b", "a", "}", "b", "a", "    }", "fi", "b",
+        ],
+    );
+    assert_accepted(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_accepts_a_clean_rebase_that_draws_the_diff_differently() {
+    let c = closer_with_repeated_lines("closer-rebase-repeated");
+    assert_accepted(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_leaves_the_registry_out_of_the_rebased_trees() {
+    let c = closer_with_repeated_lines("closer-rebase-registry");
+    let extra = format!(".blt/docs/{}/extra.md", c.key);
+    fs::create_dir_all(c.code.join(&extra).parent().unwrap()).unwrap();
+    fs::write(c.code.join(&extra), "x\n").unwrap();
+    closer_git(&c.code, &["add", &extra]);
+    closer_git(&c.code, &["commit", "-qm", "Registry only"]);
+    assert_accepted(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_refuses_a_rebase_that_undoes_the_change_of_main() {
+    let c = closer_with_rebase(
+        "closer-rebase-undone",
+        &["a", "b", "c", "d", "e", "f", "g", "h"],
+        &["a", "b", "c", "d", "e", "f", "G", "h"],
+        &["A", "b", "c", "d", "e", "f", "g", "h"],
+    );
+    let text = fs::read_to_string(c.code.join("code.txt")).unwrap();
+    assert_eq!(text, "A\nb\nc\nd\ne\nf\nG\nh\n");
+    fs::write(c.code.join("code.txt"), text.replacen("A\n", "a\n", 1)).unwrap();
+    closer_git(&c.code, &["commit", "-qam", "Undo main"]);
+    c.refused("the commits of b1 are not the accepted change of round 01.");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_refuses_a_rebase_that_adds_or_drops_a_line() {
+    let refusal = "the commits of b1 are not the accepted change of round 01.";
+    let c = closer_with_repeated_lines("closer-rebase-added");
+    fs::write(c.code.join("new.txt"), "n\nextra\n").unwrap();
+    closer_git(&c.code, &["commit", "-qam", "Add a line"]);
+    c.refused(refusal);
+
+    let c = closer_with_repeated_lines("closer-rebase-dropped");
+    let text = fs::read_to_string(c.code.join("code.txt")).unwrap();
+    let text = text.replacen("esac\n", "", 1);
+    fs::write(c.code.join("code.txt"), text).unwrap();
+    closer_git(&c.code, &["commit", "-qam", "Drop a line"]);
+    c.refused(refusal);
 }
 
 #[cfg(unix)]

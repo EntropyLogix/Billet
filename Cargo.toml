@@ -1,6 +1,6 @@
 [package]
 name = "blt"
-version = "1.4.4"
+version = "1.5.0"
 description = "A file-based issue tracker and project memory for people and coding agents"
 license = "MIT"
 edition = "2024"

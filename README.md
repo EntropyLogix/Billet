@@ -139,7 +139,7 @@ From source, with Rust 1.89 or newer:
 
 ```sh
 cargo install --locked blt         # from crates.io
-cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.4.4
+cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.5.0
 cargo install --path . --locked    # from a checkout
 ```
 

@@ -1,0 +1,14 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (open)\n\nContract audit: .blt/docs/a00000000001/contract-audit.md [, default model, default effort]\n  verdict: no findings\n  audits: 2 of 3\nNo review rounds yet.\n\nNext: blt-loop dev B1, optionally after blt-loop design B1, blt-loop arch B1 and blt-loop audit B1\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B2 (open)\n\nContract audit: .blt/docs/a00000000002/contract-audit.md [, default model, default effort]\n  verdict: no findings\n  audits: 2 of 3\nNo review rounds yet.\n\nNext: blt-loop dev B2, optionally after blt-loop design B2, blt-loop arch B2 and blt-loop audit B2\n"
+  }
+]

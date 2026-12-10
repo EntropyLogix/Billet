@@ -1,0 +1,74 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (closed)\nArchived: yes\nRead:  .blt/docs/e00000000001/summary.md (archive summary)\n\nNext: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B2 (closed)\nArchived: yes\nRead:  .blt/docs/e00000000002/summary.md (archive summary)\n\nNext: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B3 (closed)\nArchived: summary written, not committed\nRead:  .blt/docs/e00000000003/summary.md (archive summary)\n\nNext: blt-loop close B3, optionally after blt-loop audit B3\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B4 (closed)\nArchived: summary written, not committed\nRead:  .blt/docs/e00000000004/summary.md (archive summary)\n\nNext: blt-loop archive B4 (or change summary.md by hand), then blt-loop close B4\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B5 (closed)\nArchived: summary written, not committed\nRead:  .blt/docs/e00000000005/summary.md (archive summary)\n\nNext: blt-loop close B5\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B6 (closed)\nArchived: summary written, not committed\nRead:  .blt/docs/e00000000006/summary.md (archive summary)\n\nNext: blt-loop close B6, optionally after blt-loop audit B6\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B7 (closed)\nUncommitted: .blt/docs/e00000000007/contract-audit.md .blt/open/e00000000007.md\n\nRound 01: .blt/docs/e00000000007/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop close B7 --finish (commits the files of B7)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B8 (closed)\nUncommitted: .blt/docs/e00000000008/contract-audit.md .blt/open/e00000000008.md\n\nRound 01: .blt/docs/e00000000008/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: none: blt-loop commits the files of B8 when this session ends\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B9 (closed)\n\nRound 01: .blt/docs/e00000000009/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B10 (closed)\nUncommitted: .blt/open/e00000000010.md\n\nRound 01: .blt/docs/e00000000010/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop close B10 --finish (commits the files of B10)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B11 (closed)\n\nRound 01: .blt/docs/e00000000011/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: optional: blt-loop archive B11\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B12 (closed)\n\nRound 01: .blt/docs/e00000000012/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: optional: blt-loop archive B12\n"
+  }
+]

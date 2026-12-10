@@ -56,6 +56,9 @@ pub enum Step {
     LinkGit {
         path: String,
     },
+    LinkJq {
+        path: String,
+    },
     Git {
         args: Vec<String>,
         cwd: String,
@@ -264,6 +267,12 @@ fn step(value: &Value, ctx: &str) -> Result<Step, String> {
         check_rel_or_root(&path, &format!("{ctx}.link_git"))?;
         return Ok(Step::LinkGit { path });
     }
+    if map.contains_key("link_jq") {
+        keys(value, &["link_jq"], ctx)?;
+        let path = string(&map["link_jq"], &format!("{ctx}.link_jq"))?;
+        check_rel_or_root(&path, &format!("{ctx}.link_jq"))?;
+        return Ok(Step::LinkJq { path });
+    }
     if map.contains_key("git") {
         let map = keys(value, &["git", "cwd"], ctx)?;
         let args = strings(&map["git"], &format!("{ctx}.git"))?;
@@ -311,6 +320,19 @@ fn check_rel_or_root(path: &str, ctx: &str) -> Result<(), String> {
         check_rel(rest, ctx)
     } else if path == "${CASE}" || path == "${HOME}" {
         Ok(())
+    } else if let Some(rest) = path.strip_prefix("${STATE:") {
+        let Some(end) = rest.find('}') else {
+            return Err(format!("{ctx}: bad path {path:?}"));
+        };
+        check_rel(&rest[..end], ctx)?;
+        let tail = &rest[end + 1..];
+        if tail.is_empty() {
+            Ok(())
+        } else if let Some(tail) = tail.strip_prefix('/') {
+            check_rel(tail, ctx)
+        } else {
+            Err(format!("{ctx}: bad path {path:?}"))
+        }
     } else {
         check_rel(path, ctx)
     }

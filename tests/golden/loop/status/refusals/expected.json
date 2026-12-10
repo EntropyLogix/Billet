@@ -1,0 +1,68 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop status ID [ROUND]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop status ID [ROUND]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop status ID [ROUND]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop status ID [ROUND]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 has no round 0 (review rounds: 1).\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 has no round 99999 (review rounds: 1).\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 has no round 2 (review rounds: 1).\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: issue B9 not found\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: no .blt registry found above <case>/outside\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: <case>/work/linked-bare is a linked worktree of a bare repository: there is no main checkout with the registry.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the main checkout <case>/work/main has no .blt registry.\nNext: cd <case>/work/main && blt init\n",
+    "stdout": ""
+  }
+]

@@ -1,0 +1,130 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"q00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/q00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"q00000000002\", \"status\": \"review\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/q00000000002/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"q00000000003\", \"status\": \"review\", \"title\": \"T B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/q00000000003/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/q00000000001"
+    },
+    {
+      "write": "work/.blt/docs/q00000000001/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s1\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:10:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "work/.blt/docs/q00000000001/questions/a.md",
+      "text": "## Question\r\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/q00000000002"
+    },
+    {
+      "write": "work/.blt/docs/q00000000002/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s2\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:10:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "work/.blt/docs/q00000000002/questions/a.md",
+      "bytes": [
+        35,
+        35,
+        32,
+        81,
+        117,
+        101,
+        115,
+        116,
+        105,
+        111,
+        110,
+        10,
+        255,
+        254
+      ]
+    },
+    {
+      "mkdir": "work/.blt/docs/q00000000003"
+    },
+    {
+      "write": "work/.blt/docs/q00000000003/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s3\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:10:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "work/.blt/docs/q00000000003/questions/a.md",
+      "text": "x\n## Question"
+    },
+    {
+      "write": "work/.blt/docs/q00000000003/questions/b.md",
+      "text": "## Question\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "report",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "report",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "report",
+        "B3"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

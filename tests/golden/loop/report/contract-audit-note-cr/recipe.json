@@ -1,0 +1,47 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"s00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/s00000000001/\", \"notes\": \"- 2026-01-01 10:01:00 UTC contract-auditor: contract audit: accepted with notes\\r\\n\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/s00000000001"
+    },
+    {
+      "write": "work/.blt/docs/s00000000001/sessions.jsonl",
+      "text": "{\"role\": \"dev\", \"round\": \"01\", \"agent\": \"agy\", \"session\": \"s1\", \"started\": \"2026-01-01T10:00:00Z\", \"ended\": \"2026-01-01T10:05:00Z\", \"exit\": 0}\n"
+    },
+    {
+      "write": "work/.blt/docs/s00000000001/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA-1 (P3) Nit\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "report",
+        "B1"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

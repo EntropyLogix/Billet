@@ -1,0 +1,79 @@
+{
+  "source": "recorded",
+  "unix_only": true,
+  "ported": true,
+  "setup": [
+    {
+      "mkdir": "work/project"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work/project"
+    },
+    {
+      "blt": [
+        "init"
+      ],
+      "cwd": "work/project"
+    },
+    {
+      "blt": [
+        "add",
+        "Issue of project"
+      ],
+      "cwd": "work/project"
+    },
+    {
+      "mkdir": "work/project\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work/project\n"
+    },
+    {
+      "blt": [
+        "init"
+      ],
+      "cwd": "work/project\n"
+    },
+    {
+      "blt": [
+        "add",
+        "Issue of project"
+      ],
+      "cwd": "work/project\n"
+    },
+    {
+      "blt": [
+        "claim",
+        "B1",
+        "--by",
+        "dev",
+        "--force"
+      ],
+      "cwd": "work/project\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work",
+      "env": {
+        "BLT_DIR": "${CASE}/work/project\n/.blt"
+      }
+    }
+  ]
+}

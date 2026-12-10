@@ -1,0 +1,32 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B1, optionally after blt-loop design B1, blt-loop arch B1 and blt-loop audit B1\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B2 (closed)\n\nContract audit: .blt/docs/b00000000002/contract-audit.md [by hand]\n  verdict: in progress\nNo review rounds yet.\n\nNext: optional: BLT_DIR=.blt blt-loop archive B2\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B1, optionally after blt-loop design B1, blt-loop arch B1 and blt-loop audit B1\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: blt did not report the registry that BLT_DIR names.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: cannot start\n",
+    "stdout": ""
+  }
+]

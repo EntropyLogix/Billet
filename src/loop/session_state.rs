@@ -1,0 +1,485 @@
+use crate::issue::{Issue, command, note_fields, value, verdict};
+use serde_json::value::RawValue;
+use std::env;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+#[cfg(unix)]
+fn pid_running(pid: &[u8]) -> bool {
+    use std::ffi::CString;
+    use std::os::raw::c_int;
+    unsafe extern "C" {
+        fn kill(pid: c_int, sig: c_int) -> c_int;
+    }
+    let Ok(text) = CString::new(pid) else {
+        return false;
+    };
+    let Ok(text) = text.to_str() else {
+        return false;
+    };
+    let Ok(pid) = text.parse::<c_int>() else {
+        return false;
+    };
+    unsafe { kill(pid, 0) == 0 }
+}
+
+#[cfg(windows)]
+fn pid_running(pid: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(pid) else {
+        return false;
+    };
+    let Ok(pid) = text.parse::<u32>() else {
+        return false;
+    };
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+        fn WaitForSingleObject(handle: *mut core::ffi::c_void, ms: u32) -> u32;
+        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+    }
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    let waited = unsafe { WaitForSingleObject(handle, 0) };
+    unsafe { CloseHandle(handle) };
+    waited == 0x102
+}
+
+fn state_root() -> PathBuf {
+    match env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+        Some(base) => PathBuf::from(base),
+        None => {
+            let home = env::var_os("HOME").unwrap_or_default();
+            let mut base = home;
+            base.push("/.local/state");
+            PathBuf::from(base)
+        }
+    }
+}
+
+fn root_hash(root: &Path) -> Option<String> {
+    let root = fs::canonicalize(root).ok()?;
+    let mut child = command("git", &root)
+        .ok()?
+        .args(["hash-object", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    {
+        let mut stdin = child.stdin.take()?;
+        stdin.write_all(&crate::path_bytes(&root)).ok()?;
+    }
+    let out = child.wait_with_output().ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let prefix = text.get(..16)?;
+    prefix
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then(|| prefix.to_string())
+}
+
+pub enum StartBlock {
+    Running,
+    ReportExists,
+    AlreadyRan,
+    AuditLimit,
+}
+
+pub struct SessionState {
+    pub dir: PathBuf,
+    pub run_file: PathBuf,
+    pub roles_file: PathBuf,
+}
+
+impl SessionState {
+    pub fn new(issue: &Issue) -> SessionState {
+        let dir = state_root()
+            .join("blt-loop")
+            .join(root_hash(&issue.root).unwrap_or_default())
+            .join(&issue.key);
+        SessionState {
+            run_file: dir.join("run"),
+            roles_file: dir.join("roles"),
+            dir,
+        }
+    }
+
+    pub fn session_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = fs::read_dir(self.dir.join("sessions"))
+            .map(|list| {
+                list.filter_map(|entry| entry.ok())
+                    .map(|entry| entry.path())
+                    .filter(|path| path.join("info").is_file())
+                    .collect()
+            })
+            .unwrap_or_default();
+        dirs.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+        dirs
+    }
+
+    pub fn session_running(&self, dir: &Path) -> bool {
+        if dir.join("exit").is_file() {
+            return false;
+        }
+        let Ok(pid) = fs::read(dir.join("pid")) else {
+            return true;
+        };
+        let pid: Vec<u8> = pid
+            .into_iter()
+            .rev()
+            .skip_while(|b| *b == b'\n')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        pid_running(&pid)
+    }
+
+    pub fn session_name(&self, dir: &Path) -> String {
+        format!(
+            "{}-{}",
+            value(&dir.join("info"), "round").unwrap_or_default(),
+            value(&dir.join("info"), "role").unwrap_or_default()
+        )
+    }
+
+    pub fn session_failed(&self, dir: &Path) -> bool {
+        if self.session_running(dir) {
+            return false;
+        }
+        let Ok(exit) = fs::read(dir.join("exit")) else {
+            return false;
+        };
+        let end = exit.iter().rposition(|&b| b != b'\n').map_or(0, |i| i + 1);
+        let exit = &exit[..end];
+        !exit.is_empty() && exit != b"0" && exit.iter().all(u8::is_ascii_digit)
+    }
+
+    pub fn last_session(&self, name: &str) -> Option<PathBuf> {
+        self.session_dirs()
+            .into_iter()
+            .filter(|dir| self.session_name(dir) == name)
+            .max_by_key(|dir| {
+                dir.file_name()
+                    .map(|name| {
+                        let name = name.as_encoded_bytes();
+                        let name = &name[name.iter().take_while(|b| **b == b'0').count()..];
+                        let digits = name.iter().take_while(|b| b.is_ascii_digit()).count();
+                        std::str::from_utf8(&name[..digits])
+                            .ok()
+                            .and_then(|n| n.parse::<i64>().ok())
+                            .unwrap_or(0)
+                    })
+                    .unwrap_or(0)
+            })
+    }
+
+    pub fn report_key(&self, dir: &Path) -> String {
+        let info = dir.join("info");
+        format!(
+            "{}|{}|{}",
+            value(&info, "role").unwrap_or_default(),
+            value(&info, "round").unwrap_or_default(),
+            value(&info, "started").unwrap_or_default()
+        )
+    }
+
+    pub fn run_state(&self) -> String {
+        value(&self.run_file, "state").unwrap_or_default()
+    }
+
+    pub fn run_kind(&self) -> String {
+        value(&self.run_file, "kind").unwrap_or_else(|| "work".to_string())
+    }
+
+    pub fn run_limit(&self) -> i64 {
+        let mut limit = value(&self.run_file, "audits").unwrap_or_default();
+        if limit.is_empty() && self.run_kind() != "one" {
+            limit = value(&self.run_file, "limit").unwrap_or_default();
+        }
+        if limit.is_empty() {
+            3
+        } else {
+            limit.parse().unwrap_or(3)
+        }
+    }
+
+    pub fn active_supervisor_run(&self) -> bool {
+        self.run_state() == "running" && self.run_kind() != "one"
+    }
+
+    fn contract_verdict(&self, issue: &Issue) -> String {
+        let file = issue.path("contract-audit.md");
+        if file.is_file() {
+            verdict(&file)
+        } else {
+            "none".to_string()
+        }
+    }
+
+    pub fn contract_audit_decision(&self, issue: &Issue) -> String {
+        let mut decision = "";
+        for line in issue.notes.split_terminator('\n') {
+            if let Some((_, who, text)) = note_fields(line) {
+                match who {
+                    "contract-auditor" if text.starts_with("contract audit: ") => decision = "",
+                    "supervisor" if text.starts_with("contract audit: ") => {
+                        let rest = &text["contract audit: ".len()..];
+                        for (name, tag) in [
+                            ("one more audit", "one more audit"),
+                            ("go to dev", "go to dev"),
+                        ] {
+                            if let Some(after) = rest.strip_prefix(name)
+                                && after.chars().next().is_none_or(|c| c == ':' || c == ' ')
+                            {
+                                decision = tag;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        decision.to_string()
+    }
+
+    pub fn contract_audit_count(&self, issue: &Issue) -> i64 {
+        let notes_n = issue
+            .notes
+            .split_terminator('\n')
+            .filter(|line| {
+                note_fields(line).is_some_and(|(_, who, text)| {
+                    who == "contract-auditor" && text.starts_with("contract audit: ")
+                })
+            })
+            .count() as i64;
+        let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let Ok(bytes) = fs::read(issue.path("sessions.jsonl")) else {
+            return notes_n;
+        };
+        for (index, line) in crate::text::lines(&bytes).enumerate() {
+            let text = String::from_utf8_lossy(line);
+            let Ok(row) =
+                serde_json::from_str::<std::collections::BTreeMap<String, &RawValue>>(&text)
+            else {
+                continue;
+            };
+            let role = row
+                .get("role")
+                .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok());
+            if role.as_deref() != Some("contract-audit") {
+                continue;
+            }
+            let get = |key: &str| crate::jq_text::or_empty(row.get(key));
+            let (session, started, question) = (get("session"), get("started"), get("question"));
+            let format = |v: Option<&RawValue>| v.map(crate::jq_text::tostring).unwrap_or_default();
+            let key = if session.is_none() && started.is_none() && question.is_none() {
+                format!("line:{index}")
+            } else {
+                format!(
+                    "{}\t{}\t{}",
+                    format(session),
+                    format(started),
+                    format(question)
+                )
+            };
+            seen.insert(key, format(get("exit")));
+        }
+        let sessions_n = seen.values().filter(|exit| *exit == "0").count() as i64;
+        notes_n.max(sessions_n)
+    }
+
+    pub fn contract_audit_limit(&self, issue: &Issue) -> i64 {
+        let extra = issue
+            .notes
+            .split_terminator('\n')
+            .filter(|line| {
+                note_fields(line).is_some_and(|(_, who, text)| {
+                    who == "supervisor"
+                        && text
+                            .strip_prefix("contract audit: one more audit")
+                            .is_some_and(|after| {
+                                after.chars().next().is_none_or(|c| c == ':' || c == ' ')
+                            })
+                })
+            })
+            .count() as i64;
+        self.run_limit() + extra
+    }
+
+    pub fn repeat_allowed(&self, issue: &Issue, round: &str, role: &str) -> bool {
+        let mut since = false;
+        for dir in self.session_dirs() {
+            let info = dir.join("info");
+            if value(&info, "round").as_deref() != Some(round) {
+                continue;
+            }
+            let seen = value(&info, "role").unwrap_or_default();
+            if seen == role {
+                since = false;
+            } else if !self.session_running(&dir) {
+                match (role, seen.as_str()) {
+                    ("contract-audit", "designer")
+                    | ("contract-audit", "architect")
+                    | ("designer", "contract-audit")
+                    | ("architect", "contract-audit") => since = true,
+                    _ => {}
+                }
+            }
+        }
+        match role {
+            "contract-audit" => {
+                since
+                    || (issue.status == "open" && self.contract_verdict(issue) == "changes needed")
+            }
+            "designer" | "architect" => since && self.contract_verdict(issue) == "changes needed",
+            _ => false,
+        }
+    }
+
+    pub fn start_block(
+        &self,
+        issue: &Issue,
+        round: &str,
+        role: &str,
+        extra_report: Option<&Path>,
+    ) -> Option<StartBlock> {
+        let name = format!("{round}-{role}");
+        for dir in self.session_dirs() {
+            if self.session_name(&dir) == name && self.session_running(&dir) {
+                return Some(StartBlock::Running);
+            }
+        }
+        let last = self.last_session(&name);
+        let failed = last.as_ref().is_some_and(|dir| self.session_failed(dir));
+        if extra_report.is_some_and(Path::exists) && !failed {
+            return Some(StartBlock::ReportExists);
+        }
+        if last.is_some() && !failed && !self.repeat_allowed(issue, round, role) {
+            return Some(StartBlock::AlreadyRan);
+        }
+        if role == "contract-audit" {
+            let count = self.contract_audit_count(issue);
+            if count >= self.contract_audit_limit(issue)
+                || (count >= self.run_limit() && self.contract_audit_decision(issue) == "go to dev")
+            {
+                return Some(StartBlock::AuditLimit);
+            }
+        }
+        None
+    }
+
+    pub fn no_extra_auditor_roles(&self) -> bool {
+        self.roles_file.is_file()
+            && fs::read(&self.roles_file)
+                .map(|text| !crate::text::lines(&text).any(|line| line.starts_with(b"audit-")))
+                .unwrap_or(false)
+    }
+
+    pub fn session_open_role_allowed(&self, issue: &Issue, role: &str) -> bool {
+        let round = format!("{:02}", issue.rounds);
+        let key = if role == "audit" {
+            "contract-audit"
+        } else {
+            role
+        };
+        self.start_block(issue, &round, key, None).is_none()
+    }
+
+    pub fn closer_session_running(&self) -> bool {
+        let own = env::var_os("OWN_SESSION").map(PathBuf::from);
+        for dir in self.session_dirs() {
+            if Some(dir.as_path()) == own.as_deref() {
+                continue;
+            }
+            if value(&dir.join("info"), "role").as_deref() != Some("closer") {
+                continue;
+            }
+            if self.session_running(&dir) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Issue, SessionState, StartBlock, pid_running};
+    use crate::issue::TestDir;
+    use std::fs;
+
+    #[test]
+    fn pid_running_sees_this_process_and_rejects_bad_input() {
+        assert!(pid_running(std::process::id().to_string().as_bytes()));
+        assert!(!pid_running(b""));
+        assert!(!pid_running(b"not a pid"));
+        assert!(!pid_running(b"12x"));
+    }
+
+    fn fixture(sand: &TestDir) -> (Issue, SessionState) {
+        let issue = Issue {
+            id: "B1".to_string(),
+            key: "k".to_string(),
+            status: "review".to_string(),
+            title: String::new(),
+            assignee: String::new(),
+            deferred: String::new(),
+            docs: "docs".to_string(),
+            notes: String::new(),
+            history: String::new(),
+            rounds: 1,
+            reopen_rounds: 0,
+            root: sand.0.clone(),
+            blt_dir: None,
+        };
+        let dir = sand.0.join("state");
+        let state = SessionState {
+            run_file: dir.join("run"),
+            roles_file: dir.join("roles"),
+            dir,
+        };
+        (issue, state)
+    }
+
+    #[test]
+    fn start_block_ignores_an_extra_report_when_the_last_session_failed() {
+        let sand = TestDir::new("start-block");
+        let (issue, state) = fixture(&sand);
+        let session = state.dir.join("sessions/003");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("info"), "round=01\nrole=lead\n").unwrap();
+        fs::write(session.join("exit"), "1\n").unwrap();
+        let report = sand.0.join("docs/review/round-01/audit-extra.md");
+        fs::create_dir_all(report.parent().unwrap()).unwrap();
+        fs::write(&report, "x").unwrap();
+        assert!(
+            state
+                .start_block(&issue, "01", "lead", Some(&report))
+                .is_none(),
+            "a failed last session leaves the role open for retry"
+        );
+        fs::write(session.join("exit"), "0\n").unwrap();
+        assert!(matches!(
+            state.start_block(&issue, "01", "lead", Some(&report)),
+            Some(StartBlock::ReportExists)
+        ));
+    }
+
+    #[test]
+    fn no_extra_auditor_roles_needs_a_roles_file_without_audit_lines() {
+        let sand = TestDir::new("roles-file");
+        let (_, state) = fixture(&sand);
+        assert!(!state.no_extra_auditor_roles());
+        fs::create_dir_all(&state.dir).unwrap();
+        fs::write(&state.roles_file, "lead\n").unwrap();
+        assert!(state.no_extra_auditor_roles());
+        fs::write(&state.roles_file, "lead\naudit-bug\n").unwrap();
+        assert!(!state.no_extra_auditor_roles());
+    }
+}

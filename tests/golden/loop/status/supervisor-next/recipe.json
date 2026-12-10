@@ -1,0 +1,535 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"c00000000001\", \"status\": \"open\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"c00000000002\", \"status\": \"open\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000002/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"c00000000003\", \"status\": \"open\", \"title\": \"T B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000003/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"c00000000004\", \"status\": \"open\", \"title\": \"T B4\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000004/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"c00000000005\", \"status\": \"open\", \"title\": \"T B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000005/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B6",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B6\", \"key\": \"c00000000006\", \"status\": \"open\", \"title\": \"T B6\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000006/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"c00000000007\", \"status\": \"open\", \"title\": \"T B7\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000007/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B8",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B8\", \"key\": \"c00000000008\", \"status\": \"open\", \"title\": \"T B8\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000008/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B9\", \"key\": \"c00000000009\", \"status\": \"open\", \"title\": \"T B9\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000009/\", \"notes\": \"- 2026-01-01 10:00:00 UTC supervisor: contract audit: one more audit\\n- 2026-01-02 10:00:00 UTC supervisor: contract audit: go to dev\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B10",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B10\", \"key\": \"c00000000010\", \"status\": \"open\", \"title\": \"T B10\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000010/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B11",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B11\", \"key\": \"c00000000011\", \"status\": \"review\", \"title\": \"T B11\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000011/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B12",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B12\", \"key\": \"c00000000012\", \"status\": \"review\", \"title\": \"T B12\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000012/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B13",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B13\", \"key\": \"c00000000013\", \"status\": \"review\", \"title\": \"T B13\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000013/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B14",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B14\", \"key\": \"c00000000014\", \"status\": \"review\", \"title\": \"T B14\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000014/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B15",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B15\", \"key\": \"c00000000015\", \"status\": \"review\", \"title\": \"T B15\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000015/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000001"
+    },
+    {
+      "write": "${STATE:work}/c00000000001/sessions/01/info",
+      "text": "round=00\nrole=designer\nsid=s01\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000001/sessions/01/exit",
+      "text": "0\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000002"
+    },
+    {
+      "write": "${STATE:work}/c00000000002/run",
+      "text": "state=stopped\nkind=work\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000002/sessions/01/info",
+      "text": "round=00\nrole=designer\nsid=s01\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000002/sessions/01/exit",
+      "text": "0\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000003"
+    },
+    {
+      "write": "${STATE:work}/c00000000003/run",
+      "text": "state=running\nkind=one\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000003/sessions/01/info",
+      "text": "round=00\nrole=designer\nsid=s01\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000003/sessions/01/exit",
+      "text": "0\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000004"
+    },
+    {
+      "write": "${STATE:work}/c00000000004/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000004/sessions/01/info",
+      "text": "round=00\nrole=designer\nsid=s01\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000005"
+    },
+    {
+      "write": "${STATE:work}/c00000000005/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000005/sessions/01/info",
+      "text": "round=00\nrole=designer\nsid=s01\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000005/sessions/01/exit",
+      "text": "0\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000006"
+    },
+    {
+      "write": "${STATE:work}/c00000000006/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000006/sessions/01/info",
+      "text": "round=00\nrole=designer\nsid=s01\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000006/sessions/01/exit",
+      "text": "2\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000007"
+    },
+    {
+      "write": "${STATE:work}/c00000000007/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000007/sessions/01/info",
+      "text": "round=00\nrole=designer\nsid=s01\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000007/sessions/01/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000007/sessions/02/info",
+      "text": "round=00\nrole=contract-audit\nsid=s02\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000007/sessions/02/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000007/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000008"
+    },
+    {
+      "write": "${STATE:work}/c00000000008/run",
+      "text": "state=running\nkind=work\naudits=1\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000008/sessions.jsonl",
+      "text": "{\"role\":\"contract-audit\",\"round\":\"01\",\"agent\":\"claude\",\"session\":\"s1\",\"started\":\"2026-01-01T10:00:00Z\",\"ended\":\"2026-01-01T10:10:00Z\",\"exit\":0}\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000009"
+    },
+    {
+      "write": "${STATE:work}/c00000000009/run",
+      "text": "state=running\nkind=work\naudits=3\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000009/sessions.jsonl",
+      "text": "{\"role\":\"contract-audit\",\"round\":\"01\",\"agent\":\"claude\",\"session\":\"s1\",\"started\":\"2026-01-01T10:00:00Z\",\"ended\":\"2026-01-01T10:10:00Z\",\"exit\":0}\n{\"role\":\"contract-audit\",\"round\":\"01\",\"agent\":\"claude\",\"session\":\"s2\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:10:00Z\",\"exit\":0}\n{\"role\":\"contract-audit\",\"round\":\"01\",\"agent\":\"claude\",\"session\":\"s3\",\"started\":\"2026-01-03T10:00:00Z\",\"ended\":\"2026-01-03T10:10:00Z\",\"exit\":0}\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000010"
+    },
+    {
+      "write": "${STATE:work}/c00000000010/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000010/sessions/01/info",
+      "text": "round=00\nrole=designer\nsid=s01\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000010/sessions/01/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000010/sessions/02/info",
+      "text": "round=00\nrole=architect\nsid=s02\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000010/sessions/02/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000010/sessions/03/info",
+      "text": "round=00\nrole=contract-audit\nsid=s03\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000010/sessions/03/exit",
+      "text": "0\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000011"
+    },
+    {
+      "write": "${STATE:work}/c00000000011/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000011/roles",
+      "text": "dev\tclaude\tm1\thigh\nlead\tclaude\tm1\thigh\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000012"
+    },
+    {
+      "write": "${STATE:work}/c00000000012/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "write": "${STATE:work}/c00000000012/roles",
+      "text": "dev\tclaude\tm1\thigh\nlead\tclaude\tm1\thigh\naudit-2\tcodex\tm2\tlow\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000013"
+    },
+    {
+      "write": "${STATE:work}/c00000000013/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000014"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000015"
+    },
+    {
+      "write": "${STATE:work}/c00000000015/run",
+      "text": "state=running\nkind=work\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000015/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted\n\n## Changes\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B4"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B5"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B6"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B8"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B9"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B10"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B11"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B12"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B13"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B14"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B15"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

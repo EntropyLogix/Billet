@@ -34,4 +34,4 @@ name = "blt-loop"
 path = "src/loop/main.rs"
 
 [dependencies]
-serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
+serde_json = { version = "=1.0.154", features = ["arbitrary_precision", "raw_value"] }

@@ -1,0 +1,53 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["show", "B1", "--json"], "stdout": "{\"id\":\"B1\",\"key\":\"50887669ec\",\"status\":\"review\",\"title\":\"First\",\"assignee\":\"\",\"defer_until\":null,\"docs_dir\":\".blt/docs/50887669ec/\",\"notes\":\"\",\"history\":\"- 2026-01-01 00:00:00 UTC approved\\n- 2026-01-02 00:00:00 UTC submitted for review\\n\",\"readiness\":{\"deferred_until\":null}}\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["show", "B1", "--json"], "stdout": "{\"id\":\"B1\",\"key\":\"50887669ec\",\"status\":\"review\",\"title\":\"First\",\"assignee\":\"\",\"defer_until\":null,\"docs_dir\":\".blt/docs/50887669ec/\",\"notes\":\"\",\"history\":\"- 2026-01-01 00:00:00 UTC approved\\n- 2026-01-02 00:00:00 UTC submitted for review\\n\",\"readiness\":{\"deferred_until\":null}}\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["show", "B1", "--json"], "stdout": "{\"id\":\"B1\",\"key\":\"50887669ec\",\"status\":\"review\",\"title\":\"First\",\"assignee\":\"\",\"defer_until\":null,\"docs_dir\":\".blt/docs/50887669ec/\",\"notes\":\"\",\"history\":\"- 2026-01-01 00:00:00 UTC approved\\n- 2026-01-02 00:00:00 UTC submitted for review\\n\",\"readiness\":{\"deferred_until\":null}}\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["show", "B9", "--json"], "status": 1, "stderr": "blt: issue B9 not found\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+      {"args": ["--version"], "stdout": "blt 1.5.0\n"}
+    ]
+  },
+  "setup": [
+    {"mkdir": "work/.blt"},
+    {"mkdir": "work/.blt/docs/50887669ec"},
+    {"mkdir": "outside"},
+    {"write": "work/seed/f", "text": "seed\n"},
+    {"git": ["init", "-q", "-b", "main"], "cwd": "work/seed"},
+    {"git": ["add", "f"], "cwd": "work/seed"},
+    {"git": ["commit", "-qm", "seed"], "cwd": "work/seed"},
+    {"git": ["clone", "-q", "--bare", "seed", "main.git"], "cwd": "work"},
+    {"git": ["-C", "main.git", "worktree", "add", "../linked-bare", "--detach"], "cwd": "work"},
+    {"mkdir": "work/main"},
+    {"git": ["init", "-q", "-b", "main"], "cwd": "work/main"},
+    {"write": "work/main/f", "text": "main\n"},
+    {"git": ["add", "f"], "cwd": "work/main"},
+    {"git": ["commit", "-qm", "main"], "cwd": "work/main"},
+    {"git": ["-C", "main", "worktree", "add", "../linked"], "cwd": "work"}
+  ],
+  "calls": [
+    {"args": ["status"], "cwd": "work"},
+    {"args": ["status", "B1", "1", "extra"], "cwd": "work"},
+    {"args": ["status", "B1", ""], "cwd": "work"},
+    {"args": ["status", "B1", "2x"], "cwd": "work"},
+    {"args": ["status", "B1", "0"], "cwd": "work"},
+    {"args": ["status", "B1", "99999"], "cwd": "work"},
+    {"args": ["status", "B1", "2"], "cwd": "work"},
+    {"args": ["status", "B9"], "cwd": "work"},
+    {"args": ["status", "B1"], "cwd": "outside"},
+    {"args": ["status", "B1"], "cwd": "work/linked-bare"},
+    {"args": ["status", "B1"], "cwd": "work/linked"}
+  ]
+}

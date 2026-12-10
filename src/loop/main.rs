@@ -1,4 +1,9 @@
 mod fingerprint;
+mod issue;
+mod jq_text;
+mod report;
+mod session_state;
+mod status;
 mod text;
 #[cfg(unix)]
 mod unix;
@@ -179,6 +184,8 @@ fn run() -> io::Result<u8> {
         }
         b"fingerprint" if !rest.is_empty() => refuse(b"usage: blt-loop fingerprint", None),
         b"fingerprint" => fingerprint::run(),
+        b"status" => status::run(rest, &self_path),
+        b"report" => report::run(rest),
         b"designer" => renamed(command, b"design", rest, &self_path),
         b"architect" => renamed(command, b"arch", rest, &self_path),
         b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),

@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (open)\n\nContract audit: .blt/docs/n00000000001/contract-audit.md [by hand]\n  verdict: changes needed\n  audits: 1 of 3\nNo review rounds yet.\n\nNext: blt-loop dev B1, optionally after blt-loop audit B1\n"
+  }
+]

@@ -1,0 +1,39 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B30",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B30\", \"key\": \"f00000000030\", \"status\": \"open\", \"title\": \"T B30\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000030/\", \"notes\": \"- 2026-01-01 10:00:00 UTC supervisor: preparation: choose an approach\\r\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000030"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B30"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

@@ -1,0 +1,311 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"d00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"d00000000002\", \"status\": \"review\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000002/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"d00000000003\", \"status\": \"review\", \"title\": \"T B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000003/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"d00000000004\", \"status\": \"review\", \"title\": \"T B4\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000004/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"d00000000005\", \"status\": \"review\", \"title\": \"T B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000005/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B6",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B6\", \"key\": \"d00000000006\", \"status\": \"review\", \"title\": \"T B6\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000006/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"d00000000007\", \"status\": \"review\", \"title\": \"T B7\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000007/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B8",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B8\", \"key\": \"d00000000008\", \"status\": \"review\", \"title\": \"T B8\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000008/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B9\", \"key\": \"d00000000009\", \"status\": \"proposed\", \"title\": \"T B9\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000009/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B10",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B10\", \"key\": \"d00000000010\", \"status\": \"weird\", \"title\": \"T B10\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000010/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B11",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B11\", \"key\": \"d00000000011\", \"status\": \"review\", \"title\": \"T B11\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000011/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000001"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000002"
+    },
+    {
+      "write": "work/.blt/docs/d00000000002/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\nchanges needed\n\n## Changes\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000003"
+    },
+    {
+      "write": "work/.blt/docs/d00000000003/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted\n\n## Changes\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000004"
+    },
+    {
+      "write": "work/.blt/docs/d00000000004/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\nchanges needed | accepted\n\n## Changes\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000005"
+    },
+    {
+      "write": "work/.blt/docs/d00000000005/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\nmaybe\n\n## Changes\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000006"
+    },
+    {
+      "write": "work/.blt/docs/d00000000006/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted with notes\n\n## Changes\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000007"
+    },
+    {
+      "write": "work/.blt/docs/d00000000007/review/round-01/audit-2.md",
+      "text": "# Audit\n\n## Verdict\n\nno findings\n\n## Findings\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000008"
+    },
+    {
+      "write": "work/.blt/docs/d00000000008/review/round-01/audit-2.md",
+      "text": "# Audit\n\n## Verdict\n\nno findings\n\n## Findings\n"
+    },
+    {
+      "write": "work/.blt/docs/d00000000008/review/round-01/audit-5.md",
+      "text": "# Audit\n\n## Verdict\n\naccepted\n\n## Findings\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000009"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000010"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000011"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B4"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B5"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B6"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B8"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B9"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B10"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B11"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

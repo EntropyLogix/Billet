@@ -1,0 +1,1169 @@
+use crate::issue::{
+    self, Issue, command, git_run, items, loop_command, loop_name, made_by, note_fields,
+    role_command, role_note, section, summary, verdict,
+};
+use crate::session_state::SessionState;
+use crate::{fingerprint, os_from_bytes, path_bytes};
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+fn refuse(message: &[u8]) -> io::Result<u8> {
+    crate::refuse(message, None)
+}
+
+fn round_name(n: i64) -> String {
+    format!("round-{n:02}")
+}
+
+pub(crate) fn sorted_dir(dir: &Path) -> Vec<PathBuf> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|list| {
+            list.filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+    entries
+}
+
+fn audit_reports(dir: &Path) -> Vec<(String, PathBuf)> {
+    sorted_dir(dir)
+        .into_iter()
+        .filter(|path| path.is_file())
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.strip_suffix(".md")?;
+            let name = name.strip_prefix("audit-")?;
+            Some((name.to_string(), path))
+        })
+        .collect()
+}
+
+fn extra_reports(dir: &Path) -> String {
+    audit_reports(dir)
+        .into_iter()
+        .filter(|(name, _)| name != "lead")
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn recorded(path: &Path, key: &str) -> Option<Vec<u8>> {
+    let text = fs::read(path).ok()?;
+    let prefix = format!("{key}: ");
+    issue::last_value(&text, prefix.as_bytes(), b"").filter(|value| !value.is_empty())
+}
+
+fn pending_first(notes: &str) -> &str {
+    let mut role = "";
+    for line in notes.split_terminator('\n') {
+        let Some((_, who, text)) = note_fields(line) else {
+            continue;
+        };
+        if text.starts_with("designer first:") {
+            role = "designer";
+        } else if text.starts_with("architect first:") {
+            role = "architect";
+        } else if (who == "designer" && role == "designer" && text.starts_with("design ready:"))
+            || (who == "architect" && role == "architect" && text.starts_with("contract ready:"))
+        {
+            role = "";
+        }
+    }
+    role
+}
+
+fn last_step(notes: &str) -> &str {
+    let mut step = "";
+    for line in notes.split_terminator('\n') {
+        if let Some((_, who, _)) = note_fields(line)
+            && matches!(who, "designer" | "architect" | "contract-auditor")
+        {
+            step = who;
+        }
+    }
+    step
+}
+
+fn prepared_audit(prepared: &str) -> &str {
+    let choices = prepared
+        .split_once("preparation: ")
+        .map(|(_, rest)| rest)
+        .unwrap_or(prepared);
+    let choices = choices.split(':').next().unwrap_or(choices);
+    if choices.contains("contract audit not needed") {
+        "not needed"
+    } else if choices.contains("contract audit done by hand") {
+        "done by hand"
+    } else if choices.contains("contract audit needed") {
+        "needed"
+    } else {
+        "not decided"
+    }
+}
+
+fn preparation_note(notes: &str) -> Option<String> {
+    notes.split_terminator('\n').rev().find_map(|line| {
+        let (stamp, who, text) = note_fields(line)?;
+        (who == "supervisor" && text.starts_with("preparation: "))
+            .then(|| format!("{stamp}: {text}"))
+    })
+}
+
+fn contract_holder(issue: &Issue) -> &str {
+    if issue.status != "claimed" {
+        return "";
+    }
+    match issue.assignee.as_str() {
+        "designer" | "architect" | "contract-auditor" => issue.assignee.as_str(),
+        _ => "",
+    }
+}
+
+fn contract_authors(issue: &Issue) -> &'static str {
+    let designer = role_note("designer", &issue.notes).is_some();
+    let architect = role_note("architect", &issue.notes).is_some();
+    match (designer, architect) {
+        (true, true) => "designer architect",
+        (true, false) => "designer",
+        (false, true) => "architect",
+        (false, false) => "",
+    }
+}
+
+fn finding_owners(issue: &Issue) -> &'static str {
+    let section = section(&issue.path("contract-audit.md"), "Findings");
+    let mut designer = false;
+    let mut architect = false;
+    for line in crate::text::lines(&section) {
+        if let Some(owner) = line.strip_prefix(b"- Owner:") {
+            let start = owner
+                .iter()
+                .position(|b| !matches!(b, b' ' | b'\t'))
+                .unwrap_or(owner.len());
+            let end = owner
+                .iter()
+                .rposition(|b| !matches!(b, b' ' | b'\t'))
+                .map_or(start, |i| i + 1);
+            let owner = &owner[start..end];
+            designer |= owner == b"designer";
+            architect |= owner == b"architect";
+        }
+    }
+    match (designer, architect) {
+        (true, true) => "designer architect",
+        (true, false) => "designer",
+        (false, true) => "architect",
+        (false, false) => "",
+    }
+}
+
+fn archive_last_note(issue: &Issue) -> String {
+    issue
+        .notes
+        .split_terminator('\n')
+        .rev()
+        .find_map(|line| {
+            let (_, who, text) = note_fields(line)?;
+            matches!(who, "archivist" | "archive-auditor").then(|| format!("{who}: {text}"))
+        })
+        .unwrap_or_default()
+}
+
+struct Archive {
+    top: PathBuf,
+    prefix: String,
+    head: Vec<u8>,
+}
+
+fn archive_setup(root: &Path) -> Option<Archive> {
+    let top = command("git", root)
+        .ok()?
+        .args(["rev-parse", "--show-toplevel"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    let top = fs::canonicalize(os_from_bytes(issue::strip_git_terminator(&top.stdout))).ok()?;
+    let head = command("git", root)
+        .ok()?
+        .args(["rev-parse", "-q", "--verify", "HEAD"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    let prefix = root
+        .strip_prefix(&top)
+        .ok()
+        .filter(|rel| !rel.as_os_str().is_empty())
+        .map(|rel| format!("{}/", String::from_utf8_lossy(&path_bytes(rel))))
+        .unwrap_or_default();
+    Some(Archive {
+        top,
+        prefix,
+        head: {
+            let mut bytes = head.stdout;
+            while bytes.last() == Some(&b'\n') {
+                bytes.pop();
+            }
+            bytes
+        },
+    })
+}
+
+fn archive_safe_paths(root: &Path, docs: &str) -> bool {
+    let parent = match docs.rsplit_once('/') {
+        Some((parent, _)) => parent,
+        None => "",
+    };
+    for directory in [root.join(".blt"), root.join(parent), root.join(docs)] {
+        if directory.is_symlink() || (directory.exists() && !directory.is_dir()) {
+            return false;
+        }
+    }
+    let output = root.join(docs).join("summary.md");
+    !output.is_symlink() && (!output.exists() || output.is_file())
+}
+
+fn archive_is_archived(root: &Path, docs: &str) -> bool {
+    if !archive_safe_paths(root, docs) {
+        return false;
+    }
+    if !root.join(docs).join("summary.md").is_file() {
+        return false;
+    }
+    !sorted_dir(&root.join(docs))
+        .into_iter()
+        .any(|entry| entry.file_name() != Some(OsStr::new("summary.md")))
+}
+
+fn archive_status(root: &Path, docs: &str) -> Option<Vec<u8>> {
+    let out = git_run(
+        root,
+        &[
+            OsStr::new("--no-optional-locks"),
+            OsStr::new("status"),
+            OsStr::new("--porcelain"),
+            OsStr::new("--ignored"),
+            OsStr::new("--untracked-files=all"),
+            OsStr::new("--"),
+            OsStr::new(docs),
+        ],
+    )?;
+    out.status.success().then_some(out.stdout)
+}
+
+fn archive_head_summary_only(archive: &Archive, docs: &str) -> bool {
+    let path = format!("{}{}", archive.prefix, docs);
+    let listed = git_run(
+        &archive.top,
+        &[
+            OsStr::new("--literal-pathspecs"),
+            OsStr::new("ls-tree"),
+            OsStr::new("-r"),
+            OsStr::new("-z"),
+            OsStr::new("--name-only"),
+            os_from_bytes(&archive.head).as_os_str(),
+            OsStr::new("--"),
+            OsStr::new(&path),
+        ],
+    )
+    .map(|out| out.stdout)
+    .unwrap_or_default();
+    if listed.iter().filter(|b| **b == 0).count() != 1 {
+        return false;
+    }
+    let object = format!(
+        "{}:{path}/summary.md",
+        String::from_utf8_lossy(&archive.head)
+    );
+    git_run(
+        &archive.top,
+        &[
+            OsStr::new("cat-file"),
+            OsStr::new("-t"),
+            OsStr::new(&object),
+        ],
+    )
+    .is_some_and(|out| out.status.success() && out.stdout == b"blob\n")
+}
+
+fn tree_list(archive: &Archive, path: &str) -> Vec<Vec<u8>> {
+    let out = git_run(
+        &archive.top,
+        &[
+            OsStr::new("--literal-pathspecs"),
+            OsStr::new("ls-tree"),
+            os_from_bytes(&archive.head).as_os_str(),
+            OsStr::new("--"),
+            OsStr::new(path),
+        ],
+    )
+    .map(|out| out.stdout)
+    .unwrap_or_default();
+    out.split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| line.to_vec())
+        .collect()
+}
+
+fn hash_file(top: &Path, file: &Path) -> Option<Vec<u8>> {
+    let out = git_run(
+        top,
+        &[
+            OsStr::new("hash-object"),
+            OsStr::new("--no-filters"),
+            OsStr::new("--"),
+            file.as_os_str(),
+        ],
+    )?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut bytes = out.stdout;
+    while bytes.last() == Some(&b'\n') {
+        bytes.pop();
+    }
+    Some(bytes)
+}
+
+fn executable(file: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(file).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(windows)]
+    {
+        let _ = file;
+        false
+    }
+}
+
+fn archive_documents_match(archive: &Archive, root: &Path, docs: &str) -> bool {
+    let directory = root.join(docs);
+    if directory.is_symlink() {
+        return false;
+    }
+    let tree = format!("{}^{{tree}}", String::from_utf8_lossy(&archive.head));
+    let verified = git_run(&archive.top, &["rev-parse", "-q", "--verify", &tree])
+        .is_some_and(|out| out.status.success());
+    if !verified {
+        return false;
+    }
+    let saved = {
+        let path = format!("{}{}", archive.prefix, docs);
+        let out = git_run(
+            &archive.top,
+            &[
+                OsStr::new("--literal-pathspecs"),
+                OsStr::new("ls-tree"),
+                OsStr::new("-r"),
+                OsStr::new("-z"),
+                OsStr::new("--name-only"),
+                os_from_bytes(&archive.head).as_os_str(),
+                OsStr::new("--"),
+                OsStr::new(&path),
+            ],
+        )
+        .map(|out| out.stdout)
+        .unwrap_or_default();
+        out.iter().filter(|b| **b == 0).count()
+    };
+    let mut disk = 0usize;
+    if directory.is_dir() {
+        let mut stack = vec![directory.clone()];
+        while let Some(dir) = stack.pop() {
+            let Ok(list) = fs::read_dir(&dir) else {
+                return false;
+            };
+            for entry in list.flatten() {
+                let file = entry.path();
+                let meta = match fs::symlink_metadata(&file) {
+                    Ok(meta) => meta,
+                    Err(_) => return false,
+                };
+                if meta.is_dir() {
+                    stack.push(file);
+                    continue;
+                }
+                if meta.is_symlink() || !meta.is_file() {
+                    return false;
+                }
+                if file.as_os_str().as_encoded_bytes().contains(&b'\n') {
+                    return false;
+                }
+                let Ok(rel) = file.strip_prefix(&directory) else {
+                    return false;
+                };
+                let wanted = format!(
+                    "{}{}/{}",
+                    archive.prefix,
+                    docs,
+                    rel.to_string_lossy().replace('\\', "/")
+                );
+                let entries = tree_list(archive, &wanted);
+                let mode = if executable(&file) {
+                    "100755"
+                } else {
+                    "100644"
+                };
+                let Some(hash) = hash_file(&archive.top, &file) else {
+                    return false;
+                };
+                let expected = format!("{mode} blob {}", String::from_utf8_lossy(&hash));
+                let matched = entries.iter().any(|line| {
+                    line.split(|b| *b == b'\t')
+                        .next()
+                        .is_some_and(|head| head == expected.as_bytes())
+                });
+                if !matched {
+                    return false;
+                }
+                disk += 1;
+            }
+        }
+    } else if directory.exists() {
+        return false;
+    }
+    saved == disk
+}
+
+fn archive_clean(archive: &Archive, root: &Path, docs: &str) -> bool {
+    let Some(dirty) = archive_status(root, docs) else {
+        return false;
+    };
+    dirty.is_empty() && archive_documents_match(archive, root, docs)
+}
+
+fn archive_state(issue: &Issue) -> &'static str {
+    if archive_is_archived(&issue.root, &issue.docs) {
+        match archive_setup(&issue.root) {
+            Some(archive)
+                if !archive_clean(&archive, &issue.root, &issue.docs)
+                    && !archive_head_summary_only(&archive, &issue.docs) =>
+            {
+                "uncommitted"
+            }
+            _ => "committed",
+        }
+    } else {
+        let dir = issue.docs_path();
+        let summary = dir.join("summary.md");
+        let mut stack = vec![dir];
+        let mut others = false;
+        while let Some(dir) = stack.pop() {
+            let Ok(list) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in list.flatten() {
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    stack.push(path);
+                } else if path != summary {
+                    others = true;
+                }
+            }
+        }
+        if others { "full" } else { "none" }
+    }
+}
+
+fn issue_files(issue: &Issue) -> Vec<Vec<u8>> {
+    let pattern = format!(":(glob).blt/*/{}.md", issue.key);
+    let out = git_run(
+        &issue.root,
+        &[
+            OsStr::new("--no-optional-locks"),
+            OsStr::new("status"),
+            OsStr::new("--porcelain"),
+            OsStr::new("-z"),
+            OsStr::new("--untracked-files=all"),
+            OsStr::new("--no-renames"),
+            OsStr::new("--"),
+            OsStr::new(&pattern),
+            os_from_bytes(issue.docs.as_bytes()).as_os_str(),
+        ],
+    )
+    .map(|out| out.stdout)
+    .unwrap_or_default();
+    out.split(|b| *b == 0)
+        .filter(|line| line.len() > 3)
+        .map(|line| line[3..].to_vec())
+        .collect()
+}
+
+fn issue_prefix(issue: &Issue) -> Option<String> {
+    let top = git_run(&issue.root, &["rev-parse", "--show-toplevel"])
+        .filter(|out| out.status.success())?;
+    let top = fs::canonicalize(os_from_bytes(issue::strip_git_terminator(&top.stdout))).ok()?;
+    let rel = issue.root.strip_prefix(&top).unwrap_or(&issue.root);
+    if rel.as_os_str().is_empty() {
+        return Some(String::new());
+    }
+    let mut text = String::from_utf8_lossy(&path_bytes(rel)).into_owned();
+    text.push('/');
+    Some(text)
+}
+
+fn new_case(issue: &Issue) -> bool {
+    if issue.status != "closed" {
+        return false;
+    }
+    if !matches!(archive_state(issue), "full" | "none") {
+        return false;
+    }
+    let summary = format!("{}/summary.md", issue.docs);
+    let dirty = git_run(
+        &issue.root,
+        &[
+            OsStr::new("--no-optional-locks"),
+            OsStr::new("status"),
+            OsStr::new("--porcelain"),
+            OsStr::new("--untracked-files=all"),
+            OsStr::new("--"),
+            OsStr::new(&summary),
+        ],
+    )
+    .map(|out| out.stdout)
+    .unwrap_or_default();
+    dirty.is_empty() && !issue_files(issue).is_empty()
+}
+
+fn uncommitted_line(issue: &Issue) -> Vec<u8> {
+    let Some(prefix) = issue_prefix(issue) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for file in issue_files(issue) {
+        out.push(b' ');
+        if let Some(rest) = file.strip_prefix(prefix.as_bytes()) {
+            out.extend_from_slice(rest);
+        } else {
+            out.extend_from_slice(&file);
+        }
+    }
+    out
+}
+
+struct Status<'a> {
+    issue: &'a Issue,
+    state: Option<SessionState>,
+    loop_name: Vec<u8>,
+    handoff: String,
+}
+
+impl<'a> Status<'a> {
+    fn state(&mut self) -> &SessionState {
+        self.state
+            .get_or_insert_with(|| SessionState::new(self.issue))
+    }
+
+    fn handoff_path(&self) -> PathBuf {
+        self.issue.root.join(&self.handoff)
+    }
+
+    fn loop_command(&self) -> Vec<u8> {
+        loop_command(self.issue, &self.loop_name)
+    }
+
+    fn step(&self, text: &str) -> Vec<u8> {
+        let mut out = self.loop_name.clone();
+        out.push(b' ');
+        out.extend_from_slice(text.as_bytes());
+        out.push(b' ');
+        out.extend_from_slice(self.issue.id.as_bytes());
+        out
+    }
+
+    fn contract_verdict(&self) -> String {
+        let file = self.issue.path("contract-audit.md");
+        if file.is_file() {
+            verdict(&file)
+        } else {
+            "none".to_string()
+        }
+    }
+
+    fn contract_audit_decision(&mut self) -> String {
+        let issue = self.issue;
+        self.state().contract_audit_decision(issue)
+    }
+
+    fn contract_changes_next(&mut self) -> Vec<u8> {
+        let id = self.issue.id.clone();
+        match contract_authors(self.issue) {
+            "designer" => {
+                let mut out = self.step("design");
+                out.extend_from_slice(b" (the designer wrote the contract)");
+                out
+            }
+            "architect" => {
+                let mut out = self.step("arch");
+                out.extend_from_slice(b" (the architect wrote the contract)");
+                out
+            }
+            "designer architect" => {
+                let owners = finding_owners(self.issue);
+                let mut out = Vec::new();
+                match owners {
+                    "designer" | "architect" => {
+                        out.extend_from_slice(&self.step(role_command(owners)));
+                        out.extend_from_slice(b" (the owner of the findings)");
+                    }
+                    "designer architect" => {
+                        out.extend_from_slice(&self.step("design"));
+                        out.extend_from_slice(b", then ");
+                        out.extend_from_slice(&self.step("arch"));
+                        out.extend_from_slice(b" (the owners of the findings)");
+                    }
+                    _ => {
+                        out.extend_from_slice(&self.step("design"));
+                        out.extend_from_slice(b", then ");
+                        out.extend_from_slice(&self.step("arch"));
+                        out.extend_from_slice(b" (no finding names an owner)");
+                    }
+                }
+                let _ = id;
+                out
+            }
+            _ => format!("change the contract by hand and run blt unclaim {id}").into_bytes(),
+        }
+    }
+
+    fn open_optional_next(&mut self, roles: &[&str]) -> Vec<u8> {
+        let mut kept = Vec::new();
+        let issue = self.issue;
+        let sup = self.state().active_supervisor_run();
+        for role in roles {
+            if sup && !self.state().session_open_role_allowed(issue, role) {
+                continue;
+            }
+            kept.push(*role);
+        }
+        if kept.is_empty() {
+            return self.step("dev");
+        }
+        let mut out = self.step("dev");
+        out.extend_from_slice(b", optionally after ");
+        for (index, role) in kept.iter().enumerate() {
+            if index == 0 {
+            } else if index == kept.len() - 1 {
+                out.extend_from_slice(b" and ");
+            } else {
+                out.extend_from_slice(b", ");
+            }
+            out.extend_from_slice(&self.step(role_command(role)));
+        }
+        out
+    }
+
+    fn open_next(&mut self) -> Vec<u8> {
+        let issue = self.issue;
+        let first = pending_first(&issue.notes).to_string();
+        let holder = contract_holder(issue).to_string();
+        if !issue.deferred.is_empty() && (issue.status == "open" || !holder.is_empty()) {
+            return format!("a person clears the defer (blt defer {} --clear)", issue.id)
+                .into_bytes();
+        }
+        if !first.is_empty() {
+            let mut out = self.step(role_command(&first));
+            out.extend_from_slice(format!(" (the {first} goes first)").as_bytes());
+            return out;
+        }
+        if holder == "contract-auditor" {
+            if self.contract_verdict() == "changes needed" {
+                if self.contract_audit_decision() == "go to dev" {
+                    let mut out = self.step("dev");
+                    out.extend_from_slice(b" (open contract findings as notes)");
+                    return out;
+                }
+                return self.contract_changes_next();
+            }
+            let mut out = self.step("audit");
+            out.extend_from_slice(b" (the contract auditor continues)");
+            return out;
+        }
+        if !holder.is_empty() {
+            let mut out = self.step(role_command(&holder));
+            out.extend_from_slice(format!(" (the {holder} continues)").as_bytes());
+            return out;
+        }
+        if issue.status == "claimed" {
+            return self.step("dev");
+        }
+        match last_step(&issue.notes) {
+            "designer" => self.open_optional_next(&["architect", "audit"]),
+            "architect" => self.open_optional_next(&["audit"]),
+            "contract-auditor" => match self.contract_verdict().as_str() {
+                "no findings" => self.step("dev"),
+                "accepted with notes" => {
+                    let mut out = self.step("dev");
+                    out.extend_from_slice(b" (contract accepted with notes)");
+                    out
+                }
+                "changes needed" => {
+                    if self.contract_audit_decision() == "go to dev" {
+                        let mut out = self.step("dev");
+                        out.extend_from_slice(b" (open contract findings as notes)");
+                        out
+                    } else {
+                        self.open_optional_next(&["audit"])
+                    }
+                }
+                _ => self.open_optional_next(&["audit"]),
+            },
+            _ => self.open_optional_next(&["designer", "architect", "audit"]),
+        }
+    }
+
+    fn archive_next(&mut self) -> Vec<u8> {
+        let ac = self.loop_command();
+        let id = self.issue.id.as_bytes();
+        match archive_state(self.issue) {
+            "full" => {
+                let mut out = b"optional: ".to_vec();
+                out.extend_from_slice(&ac);
+                out.extend_from_slice(b" archive ");
+                out.extend_from_slice(id);
+                out
+            }
+            "uncommitted" => {
+                let mut out = ac.clone();
+                match archive_last_note(self.issue).as_str() {
+                    "archive-auditor: archive audit: changes needed" => {
+                        out.extend_from_slice(b" archive ");
+                        out.extend_from_slice(id);
+                        out.extend_from_slice(b" (or change summary.md by hand), then ");
+                        out.extend_from_slice(&ac);
+                        out.extend_from_slice(b" close ");
+                        out.extend_from_slice(id);
+                    }
+                    "archive-auditor: archive audit: no findings" => {
+                        out.extend_from_slice(b" close ");
+                        out.extend_from_slice(id);
+                    }
+                    _ => {
+                        out.extend_from_slice(b" close ");
+                        out.extend_from_slice(id);
+                        out.extend_from_slice(b", optionally after ");
+                        out.extend_from_slice(&ac);
+                        out.extend_from_slice(b" audit ");
+                        out.extend_from_slice(id);
+                    }
+                }
+                out
+            }
+            _ => b"none".to_vec(),
+        }
+    }
+
+    fn pending_text(&self) -> Vec<u8> {
+        format!(
+            "none: blt-loop commits the files of {} when this session ends",
+            self.issue.id
+        )
+        .into_bytes()
+    }
+
+    fn next_step(&mut self) -> Vec<u8> {
+        let issue = self.issue;
+        match issue.status.as_str() {
+            "review" => {
+                let dir = issue.path(&format!("review/{}", round_name(issue.rounds)));
+                if dir.join("decision.md").is_file() {
+                    let (role, text) = match verdict(&dir.join("decision.md")).as_str() {
+                        "in progress" | "unrecognized verdict" => {
+                            ("audit", " (the lead continues the round)")
+                        }
+                        "accepted" => ("close", " (the closer integrates and closes it)"),
+                        _ => ("audit", " (the lead returns it with blt rework)"),
+                    };
+                    let mut out = self.step(role);
+                    out.extend_from_slice(text.as_bytes());
+                    return out;
+                }
+                let reports = extra_reports(&dir);
+                if !reports.is_empty() {
+                    let mut out = self.step("audit");
+                    out.extend_from_slice(format!(" (the lead; reports: {reports})").as_bytes());
+                    return out;
+                }
+                let roles_hint =
+                    self.state().active_supervisor_run() && self.state().no_extra_auditor_roles();
+                if roles_hint {
+                    let mut out = self.step("audit");
+                    out.extend_from_slice(b" (the lead)");
+                    return out;
+                }
+                let mut out = self.step("audit");
+                out.extend_from_slice(b" (the lead; extra auditors in parallel: ");
+                out.extend_from_slice(&self.step("audit"));
+                out.extend_from_slice(b" --extra)");
+                out
+            }
+            "claimed" | "open" => self.open_next(),
+            "proposed" => format!("a person approves it (blt approve {})", issue.id).into_bytes(),
+            "closed" => {
+                if new_case(issue) {
+                    if self.state().closer_session_running() {
+                        self.pending_text()
+                    } else {
+                        let mut out = self.loop_command();
+                        out.extend_from_slice(b" close ");
+                        out.extend_from_slice(issue.id.as_bytes());
+                        out.extend_from_slice(b" --finish (commits the files of ");
+                        out.extend_from_slice(issue.id.as_bytes());
+                        out.push(b')');
+                        out
+                    }
+                } else {
+                    self.archive_next()
+                }
+            }
+            _ => b"none".to_vec(),
+        }
+    }
+
+    fn next_line(&mut self) -> Vec<u8> {
+        let step = self.next_step();
+        if step == b"none" {
+            Vec::new()
+        } else {
+            let mut out = b"Next: ".to_vec();
+            out.extend_from_slice(&step);
+            out
+        }
+    }
+
+    fn status_next(&mut self, out: &mut Vec<u8>) {
+        let line = self.next_line();
+        if !line.is_empty() {
+            out.push(b'\n');
+            out.extend_from_slice(&line);
+            out.push(b'\n');
+        }
+    }
+
+    fn code_place(&self, out: &mut Vec<u8>) {
+        let handoff = self.handoff_path();
+        if !handoff.is_file() {
+            return;
+        }
+        if let Some(worktree) = recorded(&handoff, "Worktree") {
+            let branch = recorded(&handoff, "Branch").unwrap_or_default();
+            out.extend_from_slice(b"Worktree: ");
+            out.extend_from_slice(&worktree);
+            out.extend_from_slice(b" (branch ");
+            out.extend_from_slice(&branch);
+            out.extend_from_slice(b")\n");
+        } else {
+            out.extend_from_slice(
+                b"Worktree: not recorded in the handoff; the code is read in Root\n",
+            );
+        }
+    }
+
+    fn code_state(&self) -> Vec<u8> {
+        let handoff = self.handoff_path();
+        if !handoff.is_file() {
+            return format!(
+                "WARNING: {} is missing; the developer did not hand over this round.",
+                self.handoff
+            )
+            .into_bytes();
+        }
+        let Some(recorded_fp) = issue::recorded_fingerprint(&handoff) else {
+            return b"WARNING: the handoff has no fingerprint; the audited code state is unknown."
+                .to_vec();
+        };
+        let code_dir = recorded(&handoff, "Worktree")
+            .unwrap_or_else(|| path_bytes(&self.issue.root).into_owned());
+        let code_path = self.issue.root.join(os_from_bytes(&code_dir));
+        if !code_path.is_dir() {
+            let mut out = b"WARNING: the recorded worktree ".to_vec();
+            out.extend_from_slice(&code_dir);
+            out.extend_from_slice(b" does not exist.");
+            return out;
+        }
+        let current = fingerprint::at(&code_path).unwrap_or_default();
+        if recorded_fp == current {
+            let mut out = b"matches the handoff (".to_vec();
+            out.extend_from_slice(&recorded_fp);
+            out.push(b')');
+            out
+        } else {
+            let mut out = b"WARNING: CHANGED since the handoff.\n  handoff: ".to_vec();
+            out.extend_from_slice(&recorded_fp);
+            out.extend_from_slice(b"\n  now:     ");
+            out.extend_from_slice(&current);
+            out
+        }
+    }
+}
+
+fn detail(out: &mut Vec<u8>, label: &str, rel: &str, path: &Path, name: &str) {
+    out.extend_from_slice(format!("\n  {label}: {rel}\n").as_bytes());
+    if verdict(path) == "in progress" {
+        out.extend_from_slice(b"    in progress\n");
+        return;
+    }
+    let text = section(path, "Verdict");
+    let lines: Vec<&[u8]> = crate::text::lines(&text).collect();
+    let first = lines.iter().position(|line| issue::awk_has_field(line));
+    if let Some(first) = first {
+        let last = lines
+            .iter()
+            .rposition(|line| issue::awk_has_field(line))
+            .unwrap_or(first);
+        for line in &lines[first..=last] {
+            out.extend_from_slice(b"    ");
+            out.extend_from_slice(line);
+            out.push(b'\n');
+        }
+    }
+    for item in items(path, name) {
+        out.extend_from_slice(b"    - ");
+        out.extend_from_slice(&item);
+        out.push(b'\n');
+    }
+}
+
+fn round_detail(out: &mut Vec<u8>, issue: &Issue, wanted: i64) {
+    let dir = format!("{}/review/{}", issue.docs, round_name(wanted));
+    out.extend_from_slice(format!("Round {wanted:02}: {dir}\n").as_bytes());
+    let handoff_rel = format!("{dir}/handoff.md");
+    if issue.root.join(&handoff_rel).is_file() {
+        out.extend_from_slice(format!("  handoff: {handoff_rel}\n").as_bytes());
+    } else {
+        out.extend_from_slice(b"  handoff: missing\n");
+    }
+    let reports = audit_reports(&issue.root.join(&dir));
+    if reports.is_empty() {
+        out.extend_from_slice(b"\n  reports: none\n");
+    } else {
+        for (name, path) in reports {
+            let rel = format!("{dir}/audit-{name}.md");
+            detail(out, &format!("report {name}"), &rel, &path, "Findings");
+        }
+    }
+    let decision_rel = format!("{dir}/decision.md");
+    let decision = issue.root.join(&decision_rel);
+    if decision.is_file() {
+        detail(out, "decision", &decision_rel, &decision, "Changes");
+    } else {
+        out.extend_from_slice(b"\n  decision: none\n");
+    }
+}
+
+pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    let here = match issue::working_dir_and_tools() {
+        Ok(path) => path,
+        Err(code) => return Ok(code),
+    };
+    if !(args.len() == 1 || args.len() == 2) {
+        return refuse(b"usage: blt-loop status ID [ROUND]");
+    }
+    if args.len() == 2 {
+        let round = args[1].as_encoded_bytes();
+        if round.is_empty() || !round.iter().all(|b| b.is_ascii_digit()) {
+            return refuse(b"usage: blt-loop status ID [ROUND]");
+        }
+    }
+    let issue = match issue::load(args[0].as_os_str(), &here) {
+        Ok(issue) => issue,
+        Err(code) => return Ok(code),
+    };
+    if args.len() == 2 {
+        let raw = args[1].as_encoded_bytes();
+        let wanted = raw
+            .iter()
+            .skip_while(|b| **b == b'0')
+            .copied()
+            .collect::<Vec<u8>>();
+        let numeric = String::from_utf8_lossy(&wanted)
+            .parse::<i64>()
+            .unwrap_or(i64::MAX);
+        if wanted.is_empty() || wanted.len() > 4 || numeric > issue.rounds {
+            let mut msg = issue.id.as_bytes().to_vec();
+            msg.extend_from_slice(b" has no round ");
+            msg.extend_from_slice(raw);
+            msg.extend_from_slice(format!(" (review rounds: {}).", issue.rounds).as_bytes());
+            return refuse(&msg);
+        }
+        let mut out = Vec::new();
+        round_detail(&mut out, &issue, numeric);
+        return io::stdout().write_all(&out).map(|_| 0);
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(format!("Issue: {} ({}", issue.id, issue.status).as_bytes());
+    if !issue.assignee.is_empty() {
+        out.extend_from_slice(format!(", {}", issue.assignee).as_bytes());
+    }
+    out.extend_from_slice(b")\n");
+    if let Some(prepared) = preparation_note(&issue.notes) {
+        out.extend_from_slice(format!("Preparation: supervisor {prepared}\n").as_bytes());
+        out.extend_from_slice(
+            format!("Contract audit decision: {}\n", prepared_audit(&prepared)).as_bytes(),
+        );
+    }
+    let mut handoff = format!(
+        "{}/review/{}/handoff.md",
+        issue.docs,
+        round_name(issue.rounds)
+    );
+    if issue.status == "claimed"
+        && issue
+            .root
+            .join(format!(
+                "{}/review/{}/handoff.md",
+                issue.docs,
+                round_name(issue.rounds + 1)
+            ))
+            .is_file()
+    {
+        handoff = format!(
+            "{}/review/{}/handoff.md",
+            issue.docs,
+            round_name(issue.rounds + 1)
+        );
+    }
+    let mut status = Status {
+        issue: &issue,
+        state: None,
+        loop_name: loop_name(self_path),
+        handoff,
+    };
+    status.code_place(&mut out);
+    if issue.status == "closed" {
+        match archive_state(&issue) {
+            "committed" => {
+                out.extend_from_slice(b"Archived: yes\n");
+                out.extend_from_slice(
+                    format!("Read:  {}/summary.md (archive summary)\n", issue.docs).as_bytes(),
+                );
+                out.extend_from_slice(b"\nNext: none\n");
+                return io::stdout().write_all(&out).map(|_| 0);
+            }
+            "uncommitted" => {
+                out.extend_from_slice(b"Archived: summary written, not committed\n");
+                out.extend_from_slice(
+                    format!("Read:  {}/summary.md (archive summary)\n", issue.docs).as_bytes(),
+                );
+                let step = status.next_step();
+                out.extend_from_slice(b"\nNext: ");
+                out.extend_from_slice(&step);
+                out.push(b'\n');
+                return io::stdout().write_all(&out).map(|_| 0);
+            }
+            _ => {}
+        }
+        if new_case(&issue) {
+            out.extend_from_slice(b"Uncommitted:");
+            out.extend_from_slice(&uncommitted_line(&issue));
+            out.push(b'\n');
+        }
+    }
+    if issue.status == "review" {
+        out.extend_from_slice(b"Code:  ");
+        out.extend_from_slice(&status.code_state());
+        out.push(b'\n');
+    }
+    if issue.rounds == 0 {
+        let contract = issue.path("contract-audit.md");
+        if contract.is_file() {
+            out.extend_from_slice(
+                format!(
+                    "\nContract audit: {}/contract-audit.md{}\n",
+                    issue.docs,
+                    made_by(&issue, "contract-audit", "")
+                )
+                .as_bytes(),
+            );
+            out.extend_from_slice(
+                format!("  verdict: {}\n", summary(&contract, "Findings", "finding")).as_bytes(),
+            );
+            let count = status.state().contract_audit_count(&issue);
+            if count > 0 {
+                let limit = status.state().contract_audit_limit(&issue);
+                out.extend_from_slice(format!("  audits: {count} of {limit}\n").as_bytes());
+            }
+        }
+        out.extend_from_slice(b"No review rounds yet.\n");
+        status.status_next(&mut out);
+        return io::stdout().write_all(&out).map(|_| 0);
+    }
+    for n in 1..=issue.rounds {
+        let dir = format!("{}/review/{}", issue.docs, round_name(n));
+        out.extend_from_slice(format!("\nRound {n:02}: {dir}\n").as_bytes());
+        let label = format!("{n:02}");
+        if issue.root.join(format!("{dir}/handoff.md")).is_file() {
+            out.extend_from_slice(
+                format!("  handoff: present{}\n", made_by(&issue, "dev", &label)).as_bytes(),
+            );
+        } else {
+            out.extend_from_slice(b"  handoff: missing\n");
+        }
+        let reports = audit_reports(&issue.root.join(&dir));
+        if reports.is_empty() {
+            out.extend_from_slice(b"  reports: none\n");
+        } else {
+            for (name, path) in reports {
+                let maker = if name == "lead" {
+                    "lead".to_string()
+                } else {
+                    format!("audit-{name}")
+                };
+                out.extend_from_slice(
+                    format!(
+                        "  report {}: {}{}\n",
+                        name,
+                        summary(&path, "Findings", "finding"),
+                        made_by(&issue, &maker, &label)
+                    )
+                    .as_bytes(),
+                );
+            }
+        }
+        let decision = issue.root.join(format!("{dir}/decision.md"));
+        if decision.is_file() {
+            out.extend_from_slice(
+                format!(
+                    "  decision: {}{}\n",
+                    summary(&decision, "Changes", "change"),
+                    made_by(&issue, "lead", &label)
+                )
+                .as_bytes(),
+            );
+        } else {
+            out.extend_from_slice(b"  decision: none\n");
+        }
+    }
+    status.status_next(&mut out);
+    io::stdout().write_all(&out).map(|_| 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recorded;
+    use crate::issue::TestDir;
+    use std::fs;
+
+    #[test]
+    fn recorded_treats_an_empty_value_like_a_missing_key() {
+        let sand = TestDir::new("recorded");
+        let handoff = sand.0.join("handoff.md");
+        fs::write(&handoff, "Worktree: \nBranch: main\n").unwrap();
+        assert_eq!(recorded(&handoff, "Worktree"), None);
+        fs::write(&handoff, "Worktree: elsewhere\nWorktree: \n").unwrap();
+        assert_eq!(recorded(&handoff, "Worktree"), None);
+        fs::write(&handoff, "Worktree: \nWorktree: elsewhere\n").unwrap();
+        assert_eq!(recorded(&handoff, "Worktree"), Some(b"elsewhere".to_vec()));
+    }
+}

@@ -1,0 +1,43 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"n00000000001\", \"status\": \"open\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/n00000000001/\", \"notes\": \"- 2026-01-01 10:00:00 UTC contract-auditor: contract audit: changes needed\\n- 2026-01-02 10:00:00 UTC supervisor: contract audit: one more audit\\r\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/n00000000001"
+    },
+    {
+      "write": "work/.blt/docs/n00000000001/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

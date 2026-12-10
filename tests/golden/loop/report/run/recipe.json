@@ -1,0 +1,211 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"f00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"f00000000002\", \"status\": \"review\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000002/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"f00000000003\", \"status\": \"review\", \"title\": \"T B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000003/\", \"notes\": \"- 2026-01-02 10:00:00 UTC contract-auditor: contract audit: changes needed\\n- 2026-01-03 12:00:00 UTC contract-auditor: contract audit: accepted with notes\\n\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"f00000000004\", \"status\": \"review\", \"title\": \"T B4\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000004/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B6",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B6\", \"key\": \"f00000000006\", \"status\": \"review\", \"title\": \"T\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000006/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000001"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000002"
+    },
+    {
+      "write": "work/.blt/docs/f00000000002/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"claude\",\"session\":\"s1\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:30:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "${STATE:work}/f00000000002/sessions/01/info",
+      "text": "round=01\nrole=dev\nstarted=2026-01-02T10:00:00Z\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000003"
+    },
+    {
+      "write": "work/.blt/docs/f00000000003/sessions.jsonl",
+      "text": "{\"role\": \"supervisor\", \"agent\": \"claude\", \"session\": \"sup1\", \"started\": \"2026-01-02T09:00:00Z\", \"run\": \"2026-01-02T09:00:00Z\"}\n{\"role\": \"dev\", \"round\": \"01\", \"agent\": \"claude\", \"model\": \"sonnet-1\", \"effort\": \"high\", \"session\": \"s1\", \"started\": \"2026-01-02T10:00:00Z\", \"ended\": \"2026-01-02T10:30:00Z\", \"exit\": 0, \"run\": \"2026-01-02T09:00:00Z\"}\n{\"role\": \"lead\", \"round\": \"01\", \"agent\": \"codex\", \"model\": \"m2\", \"effort\": \"\", \"session\": \"s2\", \"started\": \"2026-01-02T11:00:00Z\", \"ended\": \"2026-01-02T11:20:00Z\", \"exit\": 0, \"run\": \"2026-01-02T09:00:00Z\"}\n{\"role\": \"supervisor\", \"agent\": \"claude\", \"session\": \"sup1\", \"started\": \"2026-01-03T09:00:00Z\", \"run\": \"2026-01-03T09:00:00Z\"}\n{\"role\": \"dev\", \"round\": \"02\", \"agent\": \"claude\", \"model\": \"sonnet-2\", \"effort\": \"medium\", \"session\": \"s3\", \"started\": \"2026-01-03T10:00:00Z\", \"part_started\": \"2026-01-03T10:00:00Z\", \"ended\": \"2026-01-03T10:20:00Z\", \"run\": \"2026-01-03T09:00:00Z\"}\n{\"role\": \"dev\", \"round\": \"02\", \"agent\": \"claude\", \"model\": \"sonnet-2\", \"effort\": \"medium\", \"session\": \"s3\", \"started\": \"2026-01-03T10:00:00Z\", \"part_started\": \"2026-01-03T10:30:00Z\", \"ended\": \"2026-01-03T10:50:00Z\", \"exit\": 0, \"run\": \"2026-01-03T09:00:00Z\"}\n{\"role\": \"closer\", \"round\": \"02\", \"agent\": \"agy\", \"session\": \"s4\", \"started\": \"2026-01-03T11:00:00Z\", \"ended\": \"2026-01-03T11:05:00Z\", \"exit\": 1, \"run\": \"2026-01-03T09:00:00Z\"}\n{\"role\": \"closer\", \"round\": \"02\", \"agent\": \"agy\", \"session\": \"s5\", \"started\": \"2026-01-03T11:10:00Z\", \"ended\": \"2026-01-03T11:15:00Z\", \"exit\": 0, \"run\": \"2026-01-03T09:00:00Z\"}\n{\"role\": \"lead\", \"round\": \"02\", \"agent\": \"codex\", \"session\": \"s6\", \"started\": \"2026-01-03T11:20:00Z\", \"ended\": \"2026-01-03T11:25:00Z\", \"exit\": 0, \"run\": \"2026-01-03T09:00:00Z\"}\n{\"role\": \"dev\", \"round\": \"02\", \"session\": \"bad\", \"started\": \"2026-01-03T12:00:00Z\"}\nnot json\n{\"role\": \"lead\", \"round\": \"02\", \"agent\": \"codex\", \"session\": \"s9\", \"started\": \"2026-01-03T13:00:00Z\", \"ended\": \"2026-01-03T13:05:00Z\", \"exit\": 0}\n"
+    },
+    {
+      "write": "${STATE:work}/f00000000003/sessions/01/info",
+      "text": "round=02\nrole=lead\nstarted=2026-01-03T13:00:00Z\n"
+    },
+    {
+      "write": "work/.blt/docs/f00000000003/questions/q1.md",
+      "text": "# Q\n\n## Question\n\nOne?\n"
+    },
+    {
+      "write": "work/.blt/docs/f00000000003/questions/q2.md",
+      "text": "# Q\n\n## Question\n\nTwo?\n"
+    },
+    {
+      "write": "work/.blt/docs/f00000000003/review/round-02/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted with notes\n\n## Changes\n\n### D1 (P2) Tweak\n\n- Change: x\n"
+    },
+    {
+      "write": "work/.blt/docs/f00000000003/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA-1 (P3) Nit\n\n- Where: f\n"
+    },
+    {
+      "write": "${HOME}/.claude/projects/p1/s1.jsonl",
+      "text": "{\"type\": \"assistant\", \"timestamp\": \"2026-01-02T10:01:00Z\", \"message\": {\"id\": \"m1\", \"model\": \"claude-a\", \"usage\": {\"input_tokens\": 100, \"output_tokens\": 50, \"cache_read_input_tokens\": 10, \"cache_creation_input_tokens\": 5}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-01-02T10:02:00Z\", \"message\": {\"id\": \"m1\", \"model\": \"claude-a\", \"usage\": {\"input_tokens\": 100, \"output_tokens\": 50, \"cache_read_input_tokens\": 10, \"cache_creation_input_tokens\": 5}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-01-02T10:03:00Z\", \"message\": {\"id\": \"m2\", \"model\": \"claude-a\", \"usage\": {\"input_tokens\": 200, \"output_tokens\": 60, \"cache_read_input_tokens\": 20, \"cache_creation_input_tokens\": 7}}}\n"
+    },
+    {
+      "write": "${HOME}/.claude/projects/p1/s1/subagents/a.jsonl",
+      "text": "{\"type\": \"assistant\", \"timestamp\": \"2026-01-02T10:04:00Z\", \"message\": {\"id\": \"m9\", \"model\": \"claude-a\", \"usage\": {\"input_tokens\": 30, \"output_tokens\": 3, \"cache_read_input_tokens\": 1, \"cache_creation_input_tokens\": 0}}}\n"
+    },
+    {
+      "write": "${HOME}/.claude/projects/p1/s3.jsonl",
+      "text": "{\"type\": \"assistant\", \"timestamp\": \"2026-01-03T10:05:00Z\", \"message\": {\"id\": \"m5\", \"model\": \"claude-b\", \"usage\": {\"input_tokens\": 400, \"output_tokens\": 40, \"cache_read_input_tokens\": 0, \"cache_creation_input_tokens\": 0}}}\n"
+    },
+    {
+      "write": "${HOME}/.claude/projects/p1/sup1.jsonl",
+      "text": "{\"type\": \"assistant\", \"timestamp\": \"2026-01-02T09:01:00Z\", \"message\": {\"id\": \"ms1\", \"model\": \"claude-sup\", \"usage\": {\"input_tokens\": 11, \"output_tokens\": 2, \"cache_read_input_tokens\": 0, \"cache_creation_input_tokens\": 0}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-01-03T09:01:00Z\", \"message\": {\"id\": \"ms2\", \"model\": \"claude-sup2\", \"usage\": {\"input_tokens\": 22, \"output_tokens\": 4, \"cache_read_input_tokens\": 0, \"cache_creation_input_tokens\": 0}}}\n"
+    },
+    {
+      "write": "${HOME}/.codex/sessions/2026/01/02/rollout-t1-s2.jsonl",
+      "text": "{\"type\": \"turn_context\", \"payload\": {\"model\": \"codex-m\", \"effort\": \"high\"}}\n{\"type\": \"token_usage_record\", \"timestamp\": \"2026-01-02T11:01:00Z\", \"payload\": {\"response_id\": \"r1\", \"usage\": {\"input_tokens\": 1000, \"cached_input_tokens\": 100, \"output_tokens\": 80, \"cache_write_input_tokens\": 9}}}\n{\"type\": \"token_usage_record\", \"timestamp\": \"2026-01-02T11:02:00Z\", \"payload\": {\"response_id\": \"r1\", \"usage\": {\"input_tokens\": 1000, \"cached_input_tokens\": 100, \"output_tokens\": 80, \"cache_write_input_tokens\": 9}}}\n{\"type\": \"token_usage_record\", \"timestamp\": \"2026-01-02T11:03:00Z\", \"payload\": {\"response_id\": \"r2\", \"usage\": {\"input_tokens\": 500, \"cached_input_tokens\": 0, \"output_tokens\": 30, \"cache_write_input_tokens\": 0}}}\n"
+    },
+    {
+      "write": "${HOME}/.codex/archived_sessions/rollout-t2-s6.jsonl",
+      "text": "{\"type\": \"turn_context\", \"payload\": {\"model\": \"codex-m\", \"effort\": \"high\"}}\n{\"type\": \"event_msg\", \"timestamp\": \"2026-01-03T11:20:30Z\", \"payload\": {\"type\": \"token_count\", \"info\": {\"total_token_usage\": {\"input_tokens\": 100, \"cached_input_tokens\": 10, \"output_tokens\": 20}}}}\n{\"type\": \"event_msg\", \"timestamp\": \"2026-01-03T11:24:00Z\", \"payload\": {\"type\": \"token_count\", \"info\": {\"total_token_usage\": {\"input_tokens\": 300, \"cached_input_tokens\": 60, \"output_tokens\": 50}}}}\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000004"
+    },
+    {
+      "write": "work/.blt/docs/f00000000004/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s1\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:30:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "${STATE:work}/f00000000004/sessions/01/info",
+      "text": "round=01\nrole=closer\n"
+    },
+    {
+      "write": "${STATE:work}/f00000000004/sessions/01/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "${STATE:work}/f00000000004/sessions/01/result",
+      "text": "Done.\nNot committed: unresolved conflicts\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000006"
+    },
+    {
+      "write": "work/.blt/docs/f00000000006/sessions.jsonl",
+      "text": "{\"role\": \"dev\", \"round\": \"01\", \"agent\": \"agy\", \"session\": \"s1\", \"started\": \"2026-01-02T10:00:00Z\", \"part_started\": \"2026-01-02T10:00:00Z\", \"ended\": \"2026-01-02T10:10:00Z\"}\n{\"role\": \"dev\", \"round\": \"01\", \"agent\": \"agy\", \"session\": \"s1\", \"started\": \"2026-01-02T10:00:00Z\", \"part_started\": \"2026-01-02T10:20:00Z\", \"ended\": \"2026-01-02T10:40:00Z\", \"exit\": 0}\n{\"role\": \"lead\", \"round\": \"01\", \"agent\": \"agy\", \"session\": \"s2\", \"started\": \"2026-01-02T10:30:00Z\", \"part_started\": \"2026-01-02T10:30:00Z\", \"ended\": \"2026-01-02T10:50:00Z\"}\n{\"role\": \"lead\", \"round\": \"01\", \"agent\": \"agy\", \"session\": \"s2\", \"started\": \"2026-01-02T10:30:00Z\", \"part_started\": \"2026-01-02T11:30:00Z\", \"ended\": \"2026-01-02T11:50:00Z\", \"exit\": 0}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "report",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "report",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "report",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "report",
+        "B4"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "report",
+        "B6"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

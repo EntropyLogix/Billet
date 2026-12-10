@@ -1,0 +1,79 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"e00000000004\", \"status\": \"closed\", \"title\": \"T B4\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000004/\", \"notes\": \"- 2026-01-03 10:00:00 UTC archive-auditor: archive audit: changes needed\\r\\n\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000001"
+    },
+    {
+      "write": "work/.blt/docs/e00000000001/summary.md",
+      "text": "# Summary\n\ndone\n"
+    },
+    {
+      "git": [
+        "add",
+        ".blt/docs/e00000000001/summary.md",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000004"
+    },
+    {
+      "write": "work/.blt/docs/e00000000004/summary.md",
+      "text": "# Summary\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B4"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

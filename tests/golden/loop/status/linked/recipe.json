@@ -1,0 +1,189 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"b00000000001\", \"status\": \"open\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/b00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "start",
+          "--json"
+        ],
+        "stdout": "{\"registry\":\".blt\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"b00000000002\", \"status\": \"closed\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/b00000000002/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"b00000000001\", \"status\": \"open\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/b00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "start",
+          "--json"
+        ],
+        "stdout": "{\"workflow\":\"x\"}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "start",
+          "--json"
+        ],
+        "status": 1,
+        "stderr": "blt: cannot start\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/main/.blt"
+    },
+    {
+      "mkdir": "work/main/.blt/docs/b00000000001"
+    },
+    {
+      "write": "work/main/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work/main"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work/main"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work/main"
+    },
+    {
+      "git": [
+        "-C",
+        "main",
+        "worktree",
+        "add",
+        "../linked"
+      ],
+      "cwd": "work"
+    },
+    {
+      "mkdir": "work/sub/.blt"
+    },
+    {
+      "write": "work/sub/.blt/docs/b00000000002/contract-audit.md",
+      "text": "# Audit\n"
+    },
+    {
+      "mkdir": "outside"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work/linked"
+    },
+    {
+      "args": [
+        "status",
+        "B2"
+      ],
+      "cwd": "work/sub",
+      "env": {
+        "BLT_DIR": "x"
+      }
+    },
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work/main",
+      "env": {
+        "BLT_DIR": ""
+      }
+    },
+    {
+      "args": [
+        "status",
+        "B2"
+      ],
+      "cwd": "work/sub",
+      "env": {
+        "BLT_DIR": "x"
+      }
+    },
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work",
+      "env": {
+        "BLT_DIR": "x"
+      }
+    }
+  ]
+}

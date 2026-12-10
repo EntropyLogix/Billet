@@ -111,6 +111,18 @@ static ROLE_AND_TEMPLATE_TEXTS: &[&str] = embed![
     "../../loop/templates/summary.md",
 ];
 
+pub(crate) fn lines(bytes: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
+    bytes
+        .strip_suffix(b"\n")
+        .unwrap_or(bytes)
+        .split(|b| *b == b'\n')
+        .filter(move |_| !bytes.is_empty())
+}
+
+pub(crate) fn c_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t'..=b'\r')
+}
+
 pub fn flow(out: &mut impl Write) -> io::Result<()> {
     let _ = std::hint::black_box(ROLE_AND_TEMPLATE_TEXTS);
     for line in README

@@ -1,6 +1,6 @@
 use crate::{on_path, os_from_bytes, refuse};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const EXCLUDE: &str = ":(glob,exclude)**/.blt/**";
@@ -48,30 +48,11 @@ fn diff_hash(mut diff: Command, mut hash_cmd: Command) -> Vec<u8> {
     hashed
 }
 
-pub fn run() -> io::Result<u8> {
-    let Some(git) = on_path("git", None) else {
-        return refuse(b"git is required but not installed", None);
-    };
-    let top = Command::new(&git)
-        .args(["rev-parse", "--show-toplevel"])
-        .stderr(Stdio::null())
-        .output();
-    let Ok(top) = top else {
-        return refuse(b"not inside a git repository", None);
-    };
-    if !top.status.success() {
-        return refuse(b"not inside a git repository", None);
-    }
-    let top = PathBuf::from(os_from_bytes(
-        top.stdout.strip_suffix(b"\n").unwrap_or(&top.stdout),
-    ));
-    if !top.is_dir() {
-        return Ok(2);
-    }
-    let git = on_path("git", Some(&top)).unwrap_or_else(|| PathBuf::from("git"));
+fn fingerprint_in(top: &Path) -> Vec<u8> {
+    let git = on_path("git", Some(top)).unwrap_or_else(|| PathBuf::from("git"));
     let cmd = || {
         let mut cmd = Command::new(&git);
-        cmd.current_dir(&top).stderr(Stdio::inherit());
+        cmd.current_dir(top).stderr(Stdio::inherit());
         cmd
     };
     let head = cmd()
@@ -121,13 +102,59 @@ pub fn run() -> io::Result<u8> {
         untracked.push(b'\n');
     }
     let untracked = hash(cmd(), &["hash-object", "--stdin"], &untracked);
+    let mut line = b"HEAD ".to_vec();
+    line.extend_from_slice(&head);
+    line.extend_from_slice(b" diff ");
+    line.extend_from_slice(&diff[..diff.len().min(12)]);
+    line.extend_from_slice(b" untracked ");
+    line.extend_from_slice(&untracked[..untracked.len().min(12)]);
+    line
+}
+
+fn top_of(cwd: &Path) -> Option<PathBuf> {
+    let git = on_path("git", Some(cwd))?;
+    let out = Command::new(git)
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(cwd)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let top = PathBuf::from(os_from_bytes(
+        out.stdout.strip_suffix(b"\n").unwrap_or(&out.stdout),
+    ));
+    top.is_dir().then_some(top)
+}
+
+pub(crate) fn at(cwd: &Path) -> Option<Vec<u8>> {
+    let top = top_of(cwd)?;
+    Some(fingerprint_in(&top))
+}
+
+pub fn run() -> io::Result<u8> {
+    let Some(git) = on_path("git", None) else {
+        return refuse(b"git is required but not installed", None);
+    };
+    let top = Command::new(&git)
+        .args(["rev-parse", "--show-toplevel"])
+        .stderr(Stdio::null())
+        .output();
+    let Ok(top) = top else {
+        return refuse(b"not inside a git repository", None);
+    };
+    if !top.status.success() {
+        return refuse(b"not inside a git repository", None);
+    }
+    let top = PathBuf::from(os_from_bytes(
+        top.stdout.strip_suffix(b"\n").unwrap_or(&top.stdout),
+    ));
+    if !top.is_dir() {
+        return Ok(2);
+    }
     let mut out = io::stdout().lock();
-    out.write_all(b"HEAD ")?;
-    out.write_all(&head)?;
-    out.write_all(b" diff ")?;
-    out.write_all(&diff[..diff.len().min(12)])?;
-    out.write_all(b" untracked ")?;
-    out.write_all(&untracked[..untracked.len().min(12)])?;
+    out.write_all(&fingerprint_in(&top))?;
     out.write_all(b"\n")?;
     Ok(0)
 }

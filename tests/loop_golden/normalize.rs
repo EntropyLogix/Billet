@@ -1,0 +1,374 @@
+use crate::commits::CommitNames;
+use crate::recipe::{Kind, Rule, Target};
+use crate::sandbox::{Entry, Sandbox};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+pub struct Roots(Vec<(Vec<u8>, &'static str)>);
+
+fn spellings(path: &Path) -> Vec<Vec<u8>> {
+    let text = path.to_string_lossy();
+    let mut out = vec![text.as_bytes().to_vec()];
+    if text.contains('/') {
+        out.push(text.replace('/', "\\").into_bytes());
+    }
+    if text.contains('\\') {
+        out.push(text.replace('\\', "/").into_bytes());
+    }
+    out
+}
+
+pub fn roots(sand: &Sandbox) -> Roots {
+    let mut list = Vec::new();
+    for (path, token) in [
+        (&sand.tmp, "<tmp>"),
+        (&sand.home, "<home>"),
+        (&sand.root, "<case>"),
+    ] {
+        for spelling in spellings(path) {
+            list.push((spelling, token));
+        }
+    }
+    list.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+    Roots(list)
+}
+
+fn path_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'~')
+}
+
+fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from > hay.len() {
+        return None;
+    }
+    hay[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|i| from + i)
+}
+
+fn find_bounded(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    while let Some(i) = find(hay, needle, at) {
+        let left_ok = i == 0 || !path_byte(hay[i - 1]);
+        let end = i + needle.len();
+        let right_ok = end == hay.len() || !path_byte(hay[end]);
+        if left_ok && right_ok {
+            return Some(i);
+        }
+        at = i + 1;
+    }
+    None
+}
+
+pub fn replace_roots(buf: &[u8], roots: &Roots) -> Vec<u8> {
+    let mut out = buf.to_vec();
+    for (pattern, token) in &roots.0 {
+        let mut next = Vec::with_capacity(out.len());
+        let mut pos = 0;
+        while let Some(i) = find_bounded(&out, pattern, pos) {
+            next.extend_from_slice(&out[pos..i]);
+            next.extend_from_slice(token.as_bytes());
+            pos = i + pattern.len();
+        }
+        next.extend_from_slice(&out[pos..]);
+        out = next;
+    }
+    out
+}
+
+fn hex(bytes: &[u8], lo: usize, hi: usize) -> bool {
+    (lo..=hi).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn digits(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.iter().all(|b| b.is_ascii_digit())
+}
+
+fn fixed(bytes: &[u8], parts: &[(usize, u8)]) -> bool {
+    let mut at = 0;
+    for &(n, sep) in parts {
+        if bytes.len() < at + n || !digits(&bytes[at..at + n]) {
+            return false;
+        }
+        at += n;
+        if sep != 0 {
+            if bytes.len() <= at || bytes[at] != sep {
+                return false;
+            }
+            at += 1;
+        }
+    }
+    at == bytes.len()
+}
+
+fn version(bytes: &[u8]) -> bool {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => return false,
+    };
+    let (head, build) = match text.split_once('+') {
+        Some((head, build)) => (head, Some(build)),
+        None => (text, None),
+    };
+    let (core, pre) = match head.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (head, None),
+    };
+    let nums: Vec<&str> = core.split('.').collect();
+    if nums.len() != 3 || !nums.iter().all(|n| digits(n.as_bytes())) {
+        return false;
+    }
+    let ok_ident = |part: &str| {
+        !part.is_empty()
+            && part
+                .split('.')
+                .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    };
+    pre.is_none_or(ok_ident) && build.is_none_or(ok_ident)
+}
+
+fn duration(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    let mut last = 4u8;
+    let mut any = false;
+    while at < bytes.len() {
+        let start = at;
+        while at < bytes.len() && bytes[at].is_ascii_digit() {
+            at += 1;
+        }
+        if at == start || at == bytes.len() {
+            return false;
+        }
+        let rank = match bytes[at] {
+            b'h' => 3,
+            b'm' => 2,
+            b's' => 1,
+            _ => return false,
+        };
+        if rank >= last {
+            return false;
+        }
+        last = rank;
+        any = true;
+        at += 1;
+    }
+    any
+}
+
+pub fn valid(kind: Kind, bytes: &[u8]) -> bool {
+    match kind {
+        Kind::Commit => hex(bytes, 4, 64),
+        Kind::Iso => fixed(
+            bytes,
+            &[
+                (4, b'-'),
+                (2, b'-'),
+                (2, b'T'),
+                (2, b':'),
+                (2, b':'),
+                (2, b'Z'),
+            ],
+        ),
+        Kind::Utc => {
+            bytes.len() == 23
+                && fixed(
+                    &bytes[..19],
+                    &[
+                        (4, b'-'),
+                        (2, b'-'),
+                        (2, b' '),
+                        (2, b':'),
+                        (2, b':'),
+                        (2, 0),
+                    ],
+                )
+                && &bytes[19..] == b" UTC"
+        }
+        Kind::Duration => duration(bytes),
+        Kind::Tokens | Kind::Pid => digits(bytes),
+        Kind::Claim => hex(bytes, 32, 32),
+        Kind::Uuid => {
+            bytes.len() == 36
+                && bytes.iter().enumerate().all(|(i, b)| {
+                    if [8, 13, 18, 23].contains(&i) {
+                        *b == b'-'
+                    } else {
+                        b.is_ascii_hexdigit() && !b.is_ascii_uppercase()
+                    }
+                })
+        }
+        Kind::Temp => {
+            !bytes.is_empty()
+                && bytes[0].is_ascii_alphanumeric()
+                && bytes
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'_' | b'-'))
+        }
+        Kind::Version => version(bytes),
+    }
+}
+
+fn token(
+    kind: Kind,
+    name: Option<&str>,
+    value: &[u8],
+    names: &CommitNames,
+) -> Result<Vec<u8>, String> {
+    match kind {
+        Kind::Commit => {
+            let id =
+                std::str::from_utf8(value).map_err(|_| "commit id is not UTF-8".to_string())?;
+            let name = names.token(id)?;
+            Ok(format!("<commit:{name}>").into_bytes())
+        }
+        Kind::Temp => Ok(match name {
+            Some(name) => format!("<temp:{name}>").into_bytes(),
+            None => b"<temp>".to_vec(),
+        }),
+        other => Ok(format!("<{}>", other.name()).into_bytes()),
+    }
+}
+
+fn apply(buf: &[u8], rule: &Rule, names: &CommitNames, ctx: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(buf.len());
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    loop {
+        let start = if rule.before.is_empty() {
+            if pos == 0 {
+                0
+            } else {
+                break;
+            }
+        } else {
+            match find(buf, &rule.before, pos) {
+                Some(i) => i + rule.before.len(),
+                None => break,
+            }
+        };
+        let end = if rule.after.is_empty() {
+            buf.len()
+        } else {
+            match find(buf, &rule.after, start) {
+                Some(i) => i,
+                None => {
+                    return Err(format!(
+                        "{ctx}: rule {} has before but no after",
+                        rule.kind.name()
+                    ));
+                }
+            }
+        };
+        let value = &buf[start..end];
+        if !valid(rule.kind, value) {
+            return Err(format!(
+                "{ctx}: rule {} value is not a {}: {:?}",
+                rule.kind.name(),
+                rule.kind.name(),
+                String::from_utf8_lossy(value)
+            ));
+        }
+        out.extend_from_slice(&buf[pos..start]);
+        out.extend_from_slice(
+            &token(rule.kind, rule.name.as_deref(), value, names)
+                .map_err(|e| format!("{ctx}: rule {}: {e}", rule.kind.name()))?,
+        );
+        count += 1;
+        pos = end;
+    }
+    out.extend_from_slice(&buf[pos..]);
+    if count == 0 {
+        return Err(format!("{ctx}: rule {} anchor not found", rule.kind.name()));
+    }
+    Ok(out)
+}
+
+fn entry_bytes<'a>(entry: &'a Option<Entry>, ctx: &str) -> Result<&'a [u8], String> {
+    match entry {
+        Some(Entry::File(bytes)) | Some(Entry::Link(bytes)) => Ok(bytes),
+        Some(Entry::Dir) => Err(format!("{ctx}: rule target is a directory")),
+        None => Err(format!("{ctx}: rule target is a deleted file")),
+    }
+}
+
+fn entry_bytes_mut<'a>(entry: &'a mut Option<Entry>, ctx: &str) -> Result<&'a mut Vec<u8>, String> {
+    match entry {
+        Some(Entry::File(bytes)) | Some(Entry::Link(bytes)) => Ok(bytes),
+        Some(Entry::Dir) => Err(format!("{ctx}: rule target is a directory")),
+        None => Err(format!("{ctx}: rule target is a deleted file")),
+    }
+}
+
+pub struct CallOut {
+    pub status: i64,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub files: BTreeMap<String, Option<Entry>>,
+}
+
+pub fn normalize(
+    out: &mut CallOut,
+    rules: &[Rule],
+    names: &CommitNames,
+    roots: &Roots,
+    ctx: &str,
+) -> Result<(), String> {
+    out.stdout = replace_roots(&out.stdout, roots);
+    out.stderr = replace_roots(&out.stderr, roots);
+    let mut files = BTreeMap::new();
+    for (key, mut entry) in std::mem::take(&mut out.files) {
+        if let Ok(bytes) = entry_bytes_mut(&mut entry, ctx) {
+            *bytes = replace_roots(bytes, roots);
+        }
+        let key = String::from_utf8(replace_roots(key.as_bytes(), roots))
+            .map_err(|_| format!("{ctx}: root rewrite made non-UTF-8 key"))?;
+        if files.insert(key.clone(), entry).is_some() {
+            return Err(format!("{ctx}: root rewrite collision on {key:?}"));
+        }
+    }
+    out.files = files;
+    for (i, rule) in rules.iter().enumerate() {
+        let at = format!("{ctx} normalize[{i}]");
+        match &rule.target {
+            Target::Stdout => out.stdout = apply(&out.stdout, rule, names, &at)?,
+            Target::Stderr => out.stderr = apply(&out.stderr, rule, names, &at)?,
+            Target::File(path) => {
+                let Some(entry) = out.files.get_mut(path) else {
+                    return Err(format!("{at}: file {path:?} is not in the delta"));
+                };
+                let bytes = apply(entry_bytes(entry, &at)?, rule, names, &at)?;
+                *entry_bytes_mut(entry, &at)? = bytes;
+            }
+            Target::Paths => {
+                let mut next: BTreeMap<String, Option<Entry>> = BTreeMap::new();
+                let mut count = 0usize;
+                for (key, entry) in std::mem::take(&mut out.files) {
+                    let touched =
+                        rule.before.is_empty() || find(key.as_bytes(), &rule.before, 0).is_some();
+                    let new_key = if touched {
+                        count += 1;
+                        String::from_utf8(apply(key.as_bytes(), rule, names, &at)?)
+                            .map_err(|_| format!("{at}: path rule made non-UTF-8 key"))?
+                    } else {
+                        key
+                    };
+                    if next.insert(new_key.clone(), entry).is_some() {
+                        return Err(format!("{at}: path rule collision on {new_key:?}"));
+                    }
+                }
+                if count == 0 {
+                    return Err(format!(
+                        "{at}: path rule {} matched no key",
+                        rule.kind.name()
+                    ));
+                }
+                out.files = next;
+            }
+        }
+    }
+    Ok(())
+}

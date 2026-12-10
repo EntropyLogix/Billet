@@ -1,0 +1,590 @@
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+pub const TOOLS: &[&str] = &["blt", "git", "gh", "claude", "codex", "agy"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Recorded,
+    Written,
+}
+
+pub struct Recipe {
+    pub source: Source,
+    pub ported: bool,
+    pub unix_only: bool,
+    pub skip_shell_macos: bool,
+    pub env: BTreeMap<String, String>,
+    pub repos: BTreeMap<String, String>,
+    pub stubs: BTreeMap<String, Vec<StubReply>>,
+    pub setup: Vec<Step>,
+    pub calls: Vec<Call>,
+}
+
+pub struct StubReply {
+    pub args: Vec<Vec<u8>>,
+    pub status: i64,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+pub struct Call {
+    pub args: Vec<String>,
+    pub cwd: String,
+    pub env: BTreeMap<String, String>,
+    pub setup: Vec<Step>,
+    pub normalize: Vec<Rule>,
+    pub pins: BTreeMap<String, Pin>,
+}
+
+pub struct Pin {
+    pub repo: String,
+    pub rev: String,
+}
+
+pub enum Step {
+    Write {
+        path: String,
+        bytes: Vec<u8>,
+    },
+    Mkdir {
+        path: String,
+    },
+    Git {
+        args: Vec<String>,
+        cwd: String,
+    },
+    Blt {
+        args: Vec<String>,
+        cwd: String,
+    },
+    Pin {
+        name: String,
+        repo: String,
+        rev: String,
+    },
+}
+
+pub enum Target {
+    Stdout,
+    Stderr,
+    File(String),
+    Paths,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Commit,
+    Iso,
+    Utc,
+    Duration,
+    Tokens,
+    Claim,
+    Uuid,
+    Pid,
+    Temp,
+    Version,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Commit => "commit",
+            Kind::Iso => "iso",
+            Kind::Utc => "utc",
+            Kind::Duration => "duration",
+            Kind::Tokens => "tokens",
+            Kind::Claim => "claim",
+            Kind::Uuid => "uuid",
+            Kind::Pid => "pid",
+            Kind::Temp => "temp",
+            Kind::Version => "version",
+        }
+    }
+}
+
+pub struct Rule {
+    pub target: Target,
+    pub before: Vec<u8>,
+    pub after: Vec<u8>,
+    pub kind: Kind,
+    pub name: Option<String>,
+}
+
+fn keys<'a>(
+    value: &'a Value,
+    allowed: &[&str],
+    ctx: &str,
+) -> Result<&'a Map<String, Value>, String> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| format!("{ctx}: must be an object"))?;
+    for key in map.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("{ctx}: unknown key {key:?}"));
+        }
+    }
+    Ok(map)
+}
+
+fn get<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    map.get(key)
+}
+
+fn string(value: &Value, ctx: &str) -> Result<String, String> {
+    value
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("{ctx}: must be a string"))
+}
+
+fn boolean(map: &Map<String, Value>, key: &str, ctx: &str) -> Result<bool, String> {
+    match get(map, key) {
+        None => Ok(false),
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| format!("{ctx}.{key}: must be a boolean")),
+    }
+}
+
+fn bytes(value: &Value, ctx: &str) -> Result<Vec<u8>, String> {
+    match value {
+        Value::String(text) => Ok(text.as_bytes().to_vec()),
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let n = item
+                    .as_u64()
+                    .ok_or_else(|| format!("{ctx}: byte must be a number"))?;
+                if n > 255 {
+                    return Err(format!("{ctx}: byte {n} out of range"));
+                }
+                out.push(n as u8);
+            }
+            Ok(out)
+        }
+        _ => Err(format!("{ctx}: must be a string or a byte array")),
+    }
+}
+
+fn strings(value: &Value, ctx: &str) -> Result<Vec<String>, String> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("{ctx}: must be an array"))?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| string(item, &format!("{ctx}[{i}]")))
+        .collect()
+}
+
+fn env_map(value: &Value, ctx: &str) -> Result<BTreeMap<String, String>, String> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| format!("{ctx}: must be an object"))?;
+    let mut out = BTreeMap::new();
+    for (key, value) in map {
+        out.insert(key.clone(), string(value, &format!("{ctx}.{key}"))?);
+    }
+    Ok(out)
+}
+
+pub fn check_rel(path: &str, ctx: &str) -> Result<(), String> {
+    if path == "." {
+        return Ok(());
+    }
+    if path.is_empty() {
+        return Err(format!("{ctx}: empty path"));
+    }
+    if path.starts_with('/') || path.starts_with('\\') || path.starts_with('~') {
+        return Err(format!("{ctx}: absolute path {path:?}"));
+    }
+    if path.contains('\\') || path.contains(':') || path.contains('\0') {
+        return Err(format!("{ctx}: bad path {path:?}"));
+    }
+    for part in path.split('/') {
+        if part.is_empty() || part == ".." {
+            return Err(format!("{ctx}: bad component in {path:?}"));
+        }
+    }
+    Ok(())
+}
+
+pub fn check_name(name: &str, ctx: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+        && !name.contains("..")
+        && !name.ends_with('/')
+        && !name.contains("//");
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{ctx}: bad name {name:?}"))
+    }
+}
+
+fn step(value: &Value, ctx: &str) -> Result<Step, String> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| format!("{ctx}: step must be an object"))?;
+    if map.contains_key("write") {
+        let map = keys(value, &["write", "text", "bytes"], ctx)?;
+        let path = string(&map["write"], &format!("{ctx}.write"))?;
+        check_rel_or_root(&path, &format!("{ctx}.write"))?;
+        let bytes = match (get(map, "text"), get(map, "bytes")) {
+            (Some(v), None) | (None, Some(v)) => bytes(v, &format!("{ctx}.text"))?,
+            (None, None) => Vec::new(),
+            (Some(_), Some(_)) => {
+                return Err(format!("{ctx}: write takes text or bytes, not both"));
+            }
+        };
+        return Ok(Step::Write { path, bytes });
+    }
+    if map.contains_key("mkdir") {
+        keys(value, &["mkdir"], ctx)?;
+        let path = string(&map["mkdir"], &format!("{ctx}.mkdir"))?;
+        check_rel_or_root(&path, &format!("{ctx}.mkdir"))?;
+        return Ok(Step::Mkdir { path });
+    }
+    if map.contains_key("git") {
+        let map = keys(value, &["git", "cwd"], ctx)?;
+        let args = strings(&map["git"], &format!("{ctx}.git"))?;
+        let cwd = cwd_of(map, ctx)?;
+        return Ok(Step::Git { args, cwd });
+    }
+    if map.contains_key("blt") {
+        let map = keys(value, &["blt", "cwd"], ctx)?;
+        let args = strings(&map["blt"], &format!("{ctx}.blt"))?;
+        let cwd = cwd_of(map, ctx)?;
+        return Ok(Step::Blt { args, cwd });
+    }
+    if map.contains_key("pin") {
+        let map = keys(value, &["pin", "repo", "rev"], ctx)?;
+        let name = string(&map["pin"], &format!("{ctx}.pin"))?;
+        check_name(&name, &format!("{ctx}.pin"))?;
+        let repo = match get(map, "repo") {
+            Some(v) => string(v, &format!("{ctx}.repo"))?,
+            None => ".".into(),
+        };
+        check_rel(&repo, &format!("{ctx}.repo"))?;
+        let rev = match get(map, "rev") {
+            Some(v) => string(v, &format!("{ctx}.rev"))?,
+            None => "HEAD".into(),
+        };
+        return Ok(Step::Pin { name, repo, rev });
+    }
+    Err(format!("{ctx}: unknown step"))
+}
+
+fn cwd_of(map: &Map<String, Value>, ctx: &str) -> Result<String, String> {
+    let cwd = match get(map, "cwd") {
+        Some(v) => string(v, &format!("{ctx}.cwd"))?,
+        None => ".".into(),
+    };
+    check_rel_or_root(&cwd, &format!("{ctx}.cwd"))?;
+    Ok(cwd)
+}
+
+fn check_rel_or_root(path: &str, ctx: &str) -> Result<(), String> {
+    if let Some(rest) = path
+        .strip_prefix("${CASE}/")
+        .or_else(|| path.strip_prefix("${HOME}/"))
+    {
+        check_rel(rest, ctx)
+    } else if path == "${CASE}" || path == "${HOME}" {
+        Ok(())
+    } else {
+        check_rel(path, ctx)
+    }
+}
+
+fn steps(value: &Value, ctx: &str) -> Result<Vec<Step>, String> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("{ctx}: must be an array"))?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| step(item, &format!("{ctx}[{i}]")))
+        .collect()
+}
+
+fn kind(name: &str, ctx: &str) -> Result<Kind, String> {
+    Ok(match name {
+        "commit" => Kind::Commit,
+        "iso" => Kind::Iso,
+        "utc" => Kind::Utc,
+        "duration" => Kind::Duration,
+        "tokens" => Kind::Tokens,
+        "claim" => Kind::Claim,
+        "uuid" => Kind::Uuid,
+        "pid" => Kind::Pid,
+        "temp" => Kind::Temp,
+        "version" => Kind::Version,
+        _ => return Err(format!("{ctx}: unknown kind {name:?}")),
+    })
+}
+
+fn rule(value: &Value, ctx: &str) -> Result<Rule, String> {
+    let map = keys(value, &["target", "before", "after", "kind", "name"], ctx)?;
+    let target = match get(map, "target") {
+        Some(v) => string(v, &format!("{ctx}.target"))?,
+        None => return Err(format!("{ctx}.target: required")),
+    };
+    let target = match target.as_str() {
+        "stdout" => Target::Stdout,
+        "stderr" => Target::Stderr,
+        "paths" => Target::Paths,
+        file if file.starts_with("file:") => {
+            let path = &file[5..];
+            check_rel(path, &format!("{ctx}.target"))?;
+            Target::File(path.to_string())
+        }
+        _ => return Err(format!("{ctx}.target: unknown target {target:?}")),
+    };
+    let before = match get(map, "before") {
+        Some(v) => bytes(v, &format!("{ctx}.before"))?,
+        None => Vec::new(),
+    };
+    let after = match get(map, "after") {
+        Some(v) => bytes(v, &format!("{ctx}.after"))?,
+        None => Vec::new(),
+    };
+    let kind = match get(map, "kind") {
+        Some(v) => kind(&string(v, &format!("{ctx}.kind"))?, &format!("{ctx}.kind"))?,
+        None => return Err(format!("{ctx}.kind: required")),
+    };
+    let name = match get(map, "name") {
+        Some(v) => {
+            let name = string(v, &format!("{ctx}.name"))?;
+            check_name(&name, &format!("{ctx}.name"))?;
+            Some(name)
+        }
+        None => None,
+    };
+    Ok(Rule {
+        target,
+        before,
+        after,
+        kind,
+        name,
+    })
+}
+
+fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
+    let map = keys(value, &["args", "status", "stdout", "stderr"], ctx)?;
+    let args = match get(map, "args") {
+        Some(v) => v
+            .as_array()
+            .ok_or_else(|| format!("{ctx}.args: must be an array"))?
+            .iter()
+            .enumerate()
+            .map(|(i, v)| bytes(v, &format!("{ctx}.args[{i}]")))
+            .collect::<Result<_, String>>()?,
+        None => return Err(format!("{ctx}.args: required")),
+    };
+    let status = match get(map, "status") {
+        Some(v) => {
+            let n = v
+                .as_i64()
+                .ok_or_else(|| format!("{ctx}.status: must be a number"))?;
+            if !(0..=255).contains(&n) {
+                return Err(format!("{ctx}.status: {n} out of range"));
+            }
+            n
+        }
+        None => 0,
+    };
+    let stdout = match get(map, "stdout") {
+        Some(v) => bytes(v, &format!("{ctx}.stdout"))?,
+        None => Vec::new(),
+    };
+    let stderr = match get(map, "stderr") {
+        Some(v) => bytes(v, &format!("{ctx}.stderr"))?,
+        None => Vec::new(),
+    };
+    Ok(StubReply {
+        args,
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn pin(value: &Value, ctx: &str) -> Result<Pin, String> {
+    let map = keys(value, &["repo", "rev"], ctx)?;
+    let repo = match get(map, "repo") {
+        Some(v) => string(v, &format!("{ctx}.repo"))?,
+        None => ".".into(),
+    };
+    check_rel(&repo, &format!("{ctx}.repo"))?;
+    let rev = match get(map, "rev") {
+        Some(v) => string(v, &format!("{ctx}.rev"))?,
+        None => "HEAD".into(),
+    };
+    Ok(Pin { repo, rev })
+}
+
+fn call(value: &Value, ctx: &str) -> Result<Call, String> {
+    let map = keys(
+        value,
+        &["args", "cwd", "env", "setup", "normalize", "pins"],
+        ctx,
+    )?;
+    let args = match get(map, "args") {
+        Some(v) => strings(v, &format!("{ctx}.args"))?,
+        None => return Err(format!("{ctx}.args: required")),
+    };
+    let cwd = cwd_of(map, ctx)?;
+    let env = match get(map, "env") {
+        Some(v) => env_map(v, &format!("{ctx}.env"))?,
+        None => BTreeMap::new(),
+    };
+    let setup = match get(map, "setup") {
+        Some(v) => steps(v, &format!("{ctx}.setup"))?,
+        None => Vec::new(),
+    };
+    let normalize = match get(map, "normalize") {
+        Some(v) => {
+            let items = v
+                .as_array()
+                .ok_or_else(|| format!("{ctx}.normalize: must be an array"))?;
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| rule(item, &format!("{ctx}.normalize[{i}]")))
+                .collect::<Result<_, String>>()?
+        }
+        None => Vec::new(),
+    };
+    let pins = match get(map, "pins") {
+        Some(v) => {
+            let map = v
+                .as_object()
+                .ok_or_else(|| format!("{ctx}.pins: must be an object"))?;
+            let mut out = BTreeMap::new();
+            for (name, value) in map {
+                check_name(name, &format!("{ctx}.pins"))?;
+                out.insert(name.clone(), pin(value, &format!("{ctx}.pins.{name}"))?);
+            }
+            out
+        }
+        None => BTreeMap::new(),
+    };
+    Ok(Call {
+        args,
+        cwd,
+        env,
+        setup,
+        normalize,
+        pins,
+    })
+}
+
+pub fn parse(value: &Value) -> Result<Recipe, String> {
+    let map = keys(
+        value,
+        &[
+            "source",
+            "ported",
+            "unix_only",
+            "skip_shell_macos",
+            "env",
+            "repos",
+            "stubs",
+            "setup",
+            "calls",
+        ],
+        "recipe",
+    )?;
+    let source = match get(map, "source") {
+        Some(v) => match string(v, "recipe.source")?.as_str() {
+            "recorded" => Source::Recorded,
+            "written" => Source::Written,
+            other => return Err(format!("recipe.source: unknown source {other:?}")),
+        },
+        None => return Err("recipe.source: required".into()),
+    };
+    let repos = match get(map, "repos") {
+        Some(v) => {
+            let map = v.as_object().ok_or("recipe.repos: must be an object")?;
+            let mut out = BTreeMap::new();
+            for (name, value) in map {
+                check_name(name, "recipe.repos")?;
+                let path = string(value, &format!("recipe.repos.{name}"))?;
+                check_rel(&path, &format!("recipe.repos.{name}"))?;
+                out.insert(name.clone(), path);
+            }
+            out
+        }
+        None => BTreeMap::new(),
+    };
+    let stubs = match get(map, "stubs") {
+        Some(v) => {
+            let map = v.as_object().ok_or("recipe.stubs: must be an object")?;
+            let mut out = BTreeMap::new();
+            for (tool, value) in map {
+                if !TOOLS.contains(&tool.as_str()) {
+                    return Err(format!("recipe.stubs: unknown tool {tool:?}"));
+                }
+                let items = value
+                    .as_array()
+                    .ok_or_else(|| format!("recipe.stubs.{tool}: must be an array"))?;
+                let list = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| stub_reply(item, &format!("recipe.stubs.{tool}[{i}]")))
+                    .collect::<Result<_, String>>()?;
+                out.insert(tool.clone(), list);
+            }
+            out
+        }
+        None => BTreeMap::new(),
+    };
+    let calls = match get(map, "calls") {
+        Some(v) => {
+            let items = v.as_array().ok_or("recipe.calls: must be an array")?;
+            if items.is_empty() {
+                return Err("recipe.calls: must not be empty".into());
+            }
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| call(item, &format!("calls[{i}]")))
+                .collect::<Result<_, String>>()?
+        }
+        None => return Err("recipe.calls: required".into()),
+    };
+    Ok(Recipe {
+        source,
+        ported: boolean(map, "ported", "recipe")?,
+        unix_only: boolean(map, "unix_only", "recipe")?,
+        skip_shell_macos: boolean(map, "skip_shell_macos", "recipe")?,
+        env: match get(map, "env") {
+            Some(v) => env_map(v, "recipe.env")?,
+            None => BTreeMap::new(),
+        },
+        repos,
+        stubs,
+        setup: match get(map, "setup") {
+            Some(v) => steps(v, "recipe.setup")?,
+            None => Vec::new(),
+        },
+        calls,
+    })
+}
+
+pub fn load(path: &Path) -> Result<Recipe, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse(&value)
+}

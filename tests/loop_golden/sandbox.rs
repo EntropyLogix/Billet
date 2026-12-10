@@ -1,0 +1,286 @@
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static N: AtomicUsize = AtomicUsize::new(0);
+
+pub struct Temp(PathBuf);
+
+impl Temp {
+    pub fn new(tag: &str) -> Result<Temp, String> {
+        let base = std::env::temp_dir().join("billet-loop-golden");
+        fs::create_dir_all(&base).map_err(|e| format!("temp base: {e}"))?;
+        let base = if cfg!(unix) {
+            fs::canonicalize(&base).map_err(|e| format!("temp base: {e}"))?
+        } else {
+            base
+        };
+        loop {
+            let n = N.fetch_add(1, Ordering::SeqCst);
+            let path = base.join(format!("{tag}-{}-{n}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Temp(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("temp {}: {e}", path.display())),
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub struct Sandbox {
+    pub parent: Temp,
+    pub root: PathBuf,
+    pub home: PathBuf,
+    pub work: PathBuf,
+    pub tmp: PathBuf,
+    pub bin: PathBuf,
+    pub state: PathBuf,
+    pub store: PathBuf,
+}
+
+impl Sandbox {
+    pub fn new(tag: &str) -> Result<Sandbox, String> {
+        let parent = Temp::new(tag)?;
+        let base = parent.path();
+        let root = base.join("case");
+        let home = root.join("home");
+        let work = root.join("work");
+        let tmp = root.join("tmp");
+        let bin = base.join("bin");
+        let state = base.join("state");
+        let store = base.join("store");
+        for dir in [
+            &home,
+            &work,
+            &tmp,
+            &root.join("xdg/config"),
+            &root.join("xdg/state"),
+            &root.join("xdg/cache"),
+            &bin,
+            &state.join("stub"),
+            &store,
+        ] {
+            fs::create_dir_all(dir).map_err(|e| format!("sandbox {}: {e}", dir.display()))?;
+        }
+        #[cfg(windows)]
+        for dir in [home.join("AppData/Roaming"), home.join("AppData/Local")] {
+            fs::create_dir_all(&dir).map_err(|e| format!("sandbox {}: {e}", dir.display()))?;
+        }
+        // Git stops an upward .git search at a broken gitfile; keep it outside
+        // the snapshotted root so a bare sandbox refuses registry discovery.
+        fs::write(base.join(".git"), "gitdir: missing\n").map_err(|e| format!("sandbox: {e}"))?;
+        fs::write(state.join("gitconfig"), "").map_err(|e| format!("sandbox: {e}"))?;
+        Ok(Sandbox {
+            parent,
+            root,
+            home,
+            work,
+            tmp,
+            bin,
+            state,
+            store,
+        })
+    }
+
+    fn under(base: &Path, rest: &str) -> Result<PathBuf, String> {
+        if rest.is_empty() {
+            return Ok(base.to_path_buf());
+        }
+        let rest = rest
+            .strip_prefix('/')
+            .ok_or_else(|| format!("bad path {rest:?}"))?;
+        Ok(base.join(rest))
+    }
+
+    pub fn place(&self, rel: &str) -> Result<PathBuf, String> {
+        if let Some(rest) = rel.strip_prefix("${CASE}") {
+            return Self::under(&self.root, rest);
+        }
+        if let Some(rest) = rel.strip_prefix("${HOME}") {
+            return Self::under(&self.home, rest);
+        }
+        Ok(self.root.join(rel))
+    }
+
+    pub fn work(&self, rel: &str) -> PathBuf {
+        self.work.join(rel)
+    }
+
+    pub fn expand(&self, text: &str) -> String {
+        text.replace("${CASE}", &self.root.to_string_lossy())
+            .replace("${HOME}", &self.home.to_string_lossy())
+    }
+
+    pub fn env(&self, path: &OsStr) -> Vec<(OsString, OsString)> {
+        #[allow(unused_mut)]
+        let mut out: Vec<(OsString, OsString)> = vec![
+            ("PATH".into(), path.to_os_string()),
+            ("HOME".into(), self.home.as_os_str().to_os_string()),
+            ("TMPDIR".into(), self.tmp.as_os_str().to_os_string()),
+            ("TMP".into(), self.tmp.as_os_str().to_os_string()),
+            ("TEMP".into(), self.tmp.as_os_str().to_os_string()),
+            (
+                "XDG_CONFIG_HOME".into(),
+                self.root.join("xdg/config").into_os_string(),
+            ),
+            (
+                "XDG_STATE_HOME".into(),
+                self.root.join("xdg/state").into_os_string(),
+            ),
+            (
+                "XDG_CACHE_HOME".into(),
+                self.root.join("xdg/cache").into_os_string(),
+            ),
+            ("TZ".into(), "UTC".into()),
+            ("LC_ALL".into(), "C".into()),
+            ("LANG".into(), "C".into()),
+            ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+            (
+                "GIT_CONFIG_GLOBAL".into(),
+                self.state.join("gitconfig").into_os_string(),
+            ),
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            ("GIT_ALLOW_PROTOCOL".into(), "file".into()),
+            (
+                "GIT_CEILING_DIRECTORIES".into(),
+                self.parent.path().as_os_str().to_os_string(),
+            ),
+            ("GIT_AUTHOR_NAME".into(), "Billet Golden".into()),
+            ("GIT_AUTHOR_EMAIL".into(), "golden@localhost".into()),
+            ("GIT_COMMITTER_NAME".into(), "Billet Golden".into()),
+            ("GIT_COMMITTER_EMAIL".into(), "golden@localhost".into()),
+            ("GIT_AUTHOR_DATE".into(), "1700000000 +0000".into()),
+            ("GIT_COMMITTER_DATE".into(), "1700000000 +0000".into()),
+            (
+                "BLT_GOLDEN_STUB_DIR".into(),
+                self.state.join("stub").into_os_string(),
+            ),
+        ];
+        #[cfg(windows)]
+        {
+            for key in [
+                "COMSPEC",
+                "NUMBER_OF_PROCESSORS",
+                "PATHEXT",
+                "PROCESSOR_ARCHITECTURE",
+                "SystemDrive",
+                "SystemRoot",
+                "USERNAME",
+                "windir",
+            ] {
+                if let Some(value) = std::env::var_os(key) {
+                    out.push((key.into(), value));
+                }
+            }
+            out.push((
+                "APPDATA".into(),
+                self.home.join("AppData/Roaming").into_os_string(),
+            ));
+            out.push((
+                "LOCALAPPDATA".into(),
+                self.home.join("AppData/Local").into_os_string(),
+            ));
+            out.push(("USERPROFILE".into(), self.home.as_os_str().to_os_string()));
+        }
+        out
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    File(Vec<u8>),
+    Link(Vec<u8>),
+    Dir,
+}
+
+pub type Snap = BTreeMap<String, Entry>;
+
+fn rel_key(root: &Path, path: &Path) -> Result<String, String> {
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| "snapshot key".to_string())?;
+    let mut parts = Vec::new();
+    for part in rel.components() {
+        let part = part
+            .as_os_str()
+            .to_str()
+            .ok_or_else(|| format!("non-UTF-8 name in {}", path.display()))?;
+        parts.push(part);
+    }
+    Ok(parts.join("/"))
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Snap) -> Result<(), String> {
+    let mut list = fs::read_dir(dir)
+        .map_err(|e| format!("snapshot {}: {e}", dir.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("snapshot {}: {e}", dir.display()))?;
+    list.sort_by_key(|e| e.file_name());
+    for item in list {
+        let path = item.path();
+        let key = rel_key(root, &path)?;
+        let meta =
+            fs::symlink_metadata(&path).map_err(|e| format!("snapshot {}: {e}", path.display()))?;
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            let target =
+                fs::read_link(&path).map_err(|e| format!("snapshot {}: {e}", path.display()))?;
+            out.insert(
+                key,
+                Entry::Link(target.as_os_str().as_encoded_bytes().to_vec()),
+            );
+        } else if kind.is_dir() {
+            out.insert(key, Entry::Dir);
+            walk(root, &path, out)?;
+        } else if kind.is_file() {
+            out.insert(
+                key,
+                Entry::File(
+                    fs::read(&path).map_err(|e| format!("snapshot {}: {e}", path.display()))?,
+                ),
+            );
+        } else {
+            return Err(format!(
+                "snapshot {}: unsupported file type",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn snapshot(root: &Path) -> Result<Snap, String> {
+    let mut out = Snap::new();
+    walk(root, root, &mut out)?;
+    Ok(out)
+}
+
+pub fn delta(before: &Snap, after: &Snap) -> BTreeMap<String, Option<Entry>> {
+    let mut out = BTreeMap::new();
+    for (key, value) in after {
+        match before.get(key) {
+            Some(old) if old == value => {}
+            _ => {
+                out.insert(key.clone(), Some(value.clone()));
+            }
+        }
+    }
+    for key in before.keys() {
+        if !after.contains_key(key) {
+            out.insert(key.clone(), None);
+        }
+    }
+    out
+}

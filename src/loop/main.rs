@@ -44,20 +44,10 @@ fn os_from_bytes(bytes: &[u8]) -> OsString {
 }
 
 fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
+    let is_file = fs::metadata(path).is_ok_and(|meta| meta.is_file());
     #[cfg(unix)]
-    {
-        unix::can_execute(path)
-    }
-    #[cfg(windows)]
-    {
-        true
-    }
+    let is_file = is_file && unix::can_execute(path);
+    is_file
 }
 
 fn on_path(name: &str, cwd: Option<&Path>) -> Option<PathBuf> {

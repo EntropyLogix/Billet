@@ -1,0 +1,7 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {"BLT_LOOP_INTERNAL": "1"},
+  "stubs": {"blt": []},
+  "calls": [{"args": []}]
+}

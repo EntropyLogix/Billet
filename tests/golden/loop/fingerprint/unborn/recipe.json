@@ -1,0 +1,14 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {"blt": [{"args": ["--version"], "stdout": "blt 1.5.0\n"}]},
+  "setup": [
+    {"git": ["init", "-q", "-b", "main", "--object-format=sha1"], "cwd": "work"},
+    {"git": ["config", "core.autocrlf", "false"], "cwd": "work"},
+    {"git": ["config", "core.filemode", "false"], "cwd": "work"},
+    {"write": "work/staged", "text": "A staged file\n"},
+    {"git": ["add", "staged"], "cwd": "work"},
+    {"write": "work/loose", "text": "A loose file\n"}
+  ],
+  "calls": [{"args": ["fingerprint"], "cwd": "work"}]
+}

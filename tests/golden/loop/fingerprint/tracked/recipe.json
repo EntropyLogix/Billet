@@ -1,0 +1,50 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {"blt": [
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"}
+  ]},
+  "setup": [
+    {"git": ["init", "-q", "-b", "main", "--object-format=sha1"], "cwd": "work"},
+    {"git": ["config", "core.autocrlf", "false"], "cwd": "work"},
+    {"git": ["config", "core.filemode", "false"], "cwd": "work"},
+    {"write": "work/.gitignore", "text": "ignored\n"},
+    {"write": "work/text", "text": "Old text\n"},
+    {"write": "work/data", "bytes": [0, 1, 255, 10]},
+    {"write": "work/.blt/issue", "text": "Old issue\n"},
+    {"write": "work/nested/.blt/issue", "text": "Old nested issue\n"},
+    {"git": ["add", "."], "cwd": "work"},
+    {"git": ["commit", "-qm", "Base"], "cwd": "work"},
+    {"pin": "base"}
+  ],
+  "calls": [
+    {
+      "args": ["fingerprint"], "cwd": "work/nested",
+      "normalize": [{"target": "stdout", "before": "HEAD ", "after": " diff ", "kind": "commit"}]
+    },
+    {
+      "args": ["fingerprint"], "cwd": "work/nested",
+      "setup": [
+        {"write": "work/text", "text": "New text\n"},
+        {"write": "work/data", "bytes": [0, 2, 254, 11]},
+        {"git": ["add", "data"], "cwd": "work"},
+        {"write": "work/a dir/it's loose", "text": "A loose file\n"},
+        {"write": "work/loose", "text": "Another loose file\n"}
+      ],
+      "normalize": [{"target": "stdout", "before": "HEAD ", "after": " diff ", "kind": "commit"}]
+    },
+    {
+      "args": ["fingerprint"], "cwd": "work/nested",
+      "setup": [
+        {"write": "work/.blt/issue", "text": "New issue\n"},
+        {"write": "work/nested/.blt/issue", "text": "New nested issue\n"},
+        {"write": "work/.blt/loose", "text": "Loose issue\n"},
+        {"write": "work/nested/.blt/loose", "text": "Loose nested issue too\n"},
+        {"write": "work/ignored", "text": "Ignored\n"}
+      ],
+      "normalize": [{"target": "stdout", "before": "HEAD ", "after": " diff ", "kind": "commit"}]
+    }
+  ]
+}

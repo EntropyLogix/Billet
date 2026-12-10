@@ -1,0 +1,17 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "entry": "O'Brien loop.exe",
+  "stubs": {"blt": [
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"}
+  ]},
+  "calls": [
+    {"args": ["designer", "B129"]},
+    {"args": ["architect", "B129"], "env": {"BLT_DIR": ""}},
+    {"args": ["navigator", "decide", "api", "rock'n'roll", "", "~"], "env": {"BLT_DIR": "~/other/.blt"}},
+    {"args": ["nav"]}
+  ]
+}

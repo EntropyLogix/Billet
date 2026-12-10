@@ -1,0 +1,21 @@
+{
+  "source": "written",
+  "ported": true,
+  "unix_only": true,
+  "repos": {"main": "repo\n"},
+  "stubs": {"blt": [{"args": ["--version"], "stdout": "blt 1.5.0\n"}]},
+  "setup": [
+    {"mkdir": "work/repo\n"},
+    {"git": ["init", "-q", "-b", "main", "--object-format=sha1"], "cwd": "work/repo\n"},
+    {"git": ["config", "core.autocrlf", "false"], "cwd": "work/repo\n"},
+    {"git": ["config", "core.filemode", "false"], "cwd": "work/repo\n"},
+    {"write": "work/repo\n/nested/file", "text": "Base\n"},
+    {"git": ["add", "."], "cwd": "work/repo\n"},
+    {"git": ["commit", "-qm", "Base"], "cwd": "work/repo\n"},
+    {"pin": "base", "repo": "repo\n"}
+  ],
+  "calls": [{
+    "args": ["fingerprint"], "cwd": "work/repo\n/nested",
+    "normalize": [{"target": "stdout", "before": "HEAD ", "after": " diff ", "kind": "commit"}]
+  }]
+}

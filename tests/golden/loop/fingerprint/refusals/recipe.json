@@ -1,0 +1,15 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {"blt": [
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+    {"args": ["--version"], "stdout": "blt 1.5.0\n"}
+  ]},
+  "setup": [{"git": ["init", "-q", "--bare", "bare"], "cwd": "work"}],
+  "calls": [
+    {"args": ["fingerprint", "extra"]},
+    {"args": ["fingerprint"], "cwd": "work"},
+    {"args": ["fingerprint"], "cwd": "work/bare"}
+  ]
+}

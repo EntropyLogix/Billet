@@ -27,6 +27,22 @@ pub fn build(dir: &Path) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
+pub fn copy_executable(stub: &Path, source: &Path, target: &Path) -> Result<(), String> {
+    let out = Command::new(stub)
+        .arg("--copy-executable")
+        .arg(source)
+        .arg(target)
+        .output()
+        .map_err(|e| format!("copy entry: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "copy entry: {}",
+            String::from_utf8_lossy(&out.stderr).trim_end()
+        ));
+    }
+    Ok(())
+}
+
 fn link(exe: &Path, at: &Path) -> Result<(), String> {
     if at.exists() {
         fs::remove_file(at).map_err(|e| format!("stub link {}: {e}", at.display()))?;

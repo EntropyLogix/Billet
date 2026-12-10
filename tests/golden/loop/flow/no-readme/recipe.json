@@ -1,0 +1,6 @@
+{
+  "source": "written",
+  "entry": "loop.exe",
+  "env": {"BLT_LOOP_INTERNAL": "1"},
+  "calls": [{"args": ["flow"]}]
+}

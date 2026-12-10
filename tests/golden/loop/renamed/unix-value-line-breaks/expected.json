@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the old name \"nav\" is no longer used.\nNext: (blt_loop_line=$(printf \"\\n.\"); BLT_DIR='team'\\''s'\"${blt_loop_line%.}\"'registry'\"${blt_loop_line%.}\"'' <home>/loop/bin/loop navigate open api ''\"${blt_loop_line%.}\"'line'\"${blt_loop_line%.}\"''\"${blt_loop_line%.}\"'')\n",
+    "stdout": ""
+  }
+]

@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the old name \"designer\" is no longer used.\nNext: (blt_loop_line=$(printf \"\\n.\"); env -u BLT_DIR '<home>/loop/bin/loop'\"${blt_loop_line%.}\"'' design B129)\n",
+    "stdout": ""
+  }
+]

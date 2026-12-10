@@ -1,0 +1,5 @@
+{
+  "source": "recorded",
+  "stubs": {"blt": [{"args": ["--version"], "stdout": "blt 1.5.0\n"}]},
+  "calls": [{"args": []}]
+}

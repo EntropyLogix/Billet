@@ -1,0 +1,99 @@
+use crate::recipe::StubReply;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub fn build(dir: &Path) -> Result<PathBuf, String> {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    fs::create_dir_all(dir).map_err(|e| format!("stub dir: {e}"))?;
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/loop_golden/stub.rs");
+    let exe = dir.join(if cfg!(windows) { "stub.exe" } else { "stub" });
+    let fresh = dir.join("stub-new");
+    let out = Command::new(rustc)
+        .arg("--edition=2024")
+        .arg("-o")
+        .arg(&fresh)
+        .arg(&src)
+        .output()
+        .map_err(|e| format!("rustc stub: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "rustc stub failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    fs::rename(&fresh, &exe).map_err(|e| format!("stub rename: {e}"))?;
+    Ok(exe)
+}
+
+fn link(exe: &Path, at: &Path) -> Result<(), String> {
+    if at.exists() {
+        fs::remove_file(at).map_err(|e| format!("stub link {}: {e}", at.display()))?;
+    }
+    fs::hard_link(exe, at)
+        .or_else(|_| fs::copy(exe, at).map(|_| ()))
+        .map_err(|e| format!("stub link {}: {e}", at.display()))
+}
+
+pub fn install(
+    bin: &Path,
+    exe: &Path,
+    stubs: &BTreeMap<String, Vec<StubReply>>,
+) -> Result<(), String> {
+    let mut names: Vec<&str> = vec!["gh", "claude", "codex", "agy"];
+    for tool in stubs.keys() {
+        if !names.contains(&tool.as_str()) {
+            names.push(tool);
+        }
+    }
+    for name in names {
+        let file = if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_string()
+        };
+        link(exe, &bin.join(file))?;
+    }
+    Ok(())
+}
+
+fn field(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(bytes.len().to_string().as_bytes());
+    out.push(b'\n');
+    out.extend_from_slice(bytes);
+    out.push(b'\n');
+}
+
+fn number(out: &mut Vec<u8>, n: i64) {
+    out.extend_from_slice(n.to_string().as_bytes());
+    out.push(b'\n');
+}
+
+pub fn write_cfg(dir: &Path, stubs: &BTreeMap<String, Vec<StubReply>>) -> Result<(), String> {
+    let mut out = b"BLTSTUB1\n".to_vec();
+    number(&mut out, stubs.len() as i64);
+    for (tool, entries) in stubs {
+        field(&mut out, tool.as_bytes());
+        number(&mut out, entries.len() as i64);
+        for entry in entries {
+            number(&mut out, entry.args.len() as i64);
+            for arg in &entry.args {
+                field(&mut out, arg);
+            }
+            number(&mut out, entry.status);
+            field(&mut out, &entry.stdout);
+            field(&mut out, &entry.stderr);
+        }
+    }
+    fs::write(dir.join("cfg"), out).map_err(|e| format!("stub cfg: {e}"))
+}
+
+pub fn violations(dir: &Path) -> Result<Option<String>, String> {
+    match fs::read(dir.join("bad")) {
+        Ok(bytes) if bytes.is_empty() => Ok(None),
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("stub bad: {e}")),
+    }
+}

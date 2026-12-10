@@ -11282,6 +11282,19 @@ case ${1-}:${2-}:${BLT_LOOP_INTERNAL-} in
     *) warn_skill_version ;;
 esac
 
+case ${1-} in
+    invoke | dev | audit | design | arch | close | archive | contribute | sync | receive | status | report | navigate | config | work | session) ;;
+    *)
+        if [ -n "${BLT_LOOP_RUST:-}" ] && [ -f "$BLT_LOOP_RUST" ] && [ -x "$BLT_LOOP_RUST" ]; then
+            case $BLT_LOOP_RUST in
+                */*) entry=$BLT_LOOP_RUST ;;
+                *) entry=./$BLT_LOOP_RUST ;;
+            esac
+            BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$0 exec "$entry" "$@"
+        fi
+        ;;
+esac
+
 [ $# -ge 1 ] || {
     usage
     exit 0

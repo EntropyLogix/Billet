@@ -1,0 +1,7 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "stubs": {"blt": [{"args": ["--version"], "stdout": "blt 1.5.0\n"}]},
+  "calls": [{"args": ["nav", "open", "api", "\nline\n\n"], "env": {"BLT_DIR": "team's\nregistry\n"}}]
+}

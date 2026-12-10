@@ -1,0 +1,11 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "entry": "loop.exe",
+  "setup": [{"write": "home/loop/SOURCE", "text": "missing-installer\n"}],
+  "stubs": {"blt": [{"args": ["--version"], "stdout": "blt 999999.0.0\n"}]},
+  "calls": [{
+    "args": [],
+    "normalize": [{"target": "stderr", "before": "the skill is ", "after": ", blt is ", "kind": "version"}]
+  }]
+}

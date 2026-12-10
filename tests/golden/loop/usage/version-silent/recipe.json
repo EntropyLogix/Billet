@@ -1,0 +1,12 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {"blt": [
+    {"args": ["--version"], "stdout": "blt 1.5.0+other\n"},
+    {"args": ["--version"], "stdout": "blt 1.5.0-rc.1\n"},
+    {"args": ["--version"], "stdout": "blt 1.4.999\n"},
+    {"args": ["--version"], "stdout": "blt 999.1.2-rc..1\n"},
+    {"args": ["--version"], "stdout": "blt 999.0.0\n", "status": 1}
+  ]},
+  "calls": [{"args": []}, {"args": []}, {"args": []}, {"args": []}, {"args": []}]
+}

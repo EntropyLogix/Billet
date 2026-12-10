@@ -1,0 +1,26 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the old name \"designer\" is no longer used.\nNext: env -u BLT_DIR '<home>/loop/bin/O'\\''Brien loop.exe' design B129\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the old name \"architect\" is no longer used.\nNext: BLT_DIR='' '<home>/loop/bin/O'\\''Brien loop.exe' arch B129\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the old name \"navigator\" is no longer used.\nNext: BLT_DIR='~/other/.blt' '<home>/loop/bin/O'\\''Brien loop.exe' navigate decide api 'rock'\\''n'\\''roll' '' '~'\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the old name \"nav\" is no longer used.\nNext: env -u BLT_DIR '<home>/loop/bin/O'\\''Brien loop.exe' navigate\n",
+    "stdout": ""
+  }
+]

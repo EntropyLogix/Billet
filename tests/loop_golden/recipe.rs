@@ -16,6 +16,7 @@ pub struct Recipe {
     pub ported: bool,
     pub unix_only: bool,
     pub skip_shell_macos: bool,
+    pub entry: Option<String>,
     pub env: BTreeMap<String, String>,
     pub repos: BTreeMap<String, String>,
     pub stubs: BTreeMap<String, Vec<StubReply>>,
@@ -50,6 +51,9 @@ pub enum Step {
         bytes: Vec<u8>,
     },
     Mkdir {
+        path: String,
+    },
+    LinkGit {
         path: String,
     },
     Git {
@@ -253,6 +257,12 @@ fn step(value: &Value, ctx: &str) -> Result<Step, String> {
         let path = string(&map["mkdir"], &format!("{ctx}.mkdir"))?;
         check_rel_or_root(&path, &format!("{ctx}.mkdir"))?;
         return Ok(Step::Mkdir { path });
+    }
+    if map.contains_key("link_git") {
+        keys(value, &["link_git"], ctx)?;
+        let path = string(&map["link_git"], &format!("{ctx}.link_git"))?;
+        check_rel_or_root(&path, &format!("{ctx}.link_git"))?;
+        return Ok(Step::LinkGit { path });
     }
     if map.contains_key("git") {
         let map = keys(value, &["git", "cwd"], ctx)?;
@@ -497,6 +507,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
             "ported",
             "unix_only",
             "skip_shell_macos",
+            "entry",
             "env",
             "repos",
             "stubs",
@@ -513,6 +524,16 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
         },
         None => return Err("recipe.source: required".into()),
     };
+    let entry = get(map, "entry")
+        .map(|value| -> Result<String, String> {
+            let name = string(value, "recipe.entry")?;
+            check_rel(&name, "recipe.entry")?;
+            if name == "." || name.contains('/') {
+                return Err("recipe.entry: must be a file name".into());
+            }
+            Ok(name)
+        })
+        .transpose()?;
     let repos = match get(map, "repos") {
         Some(v) => {
             let map = v.as_object().ok_or("recipe.repos: must be an object")?;
@@ -568,6 +589,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
         ported: boolean(map, "ported", "recipe")?,
         unix_only: boolean(map, "unix_only", "recipe")?,
         skip_shell_macos: boolean(map, "skip_shell_macos", "recipe")?,
+        entry,
         env: match get(map, "env") {
             Some(v) => env_map(v, "recipe.env")?,
             None => BTreeMap::new(),

@@ -1,0 +1,9 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "skip_shell_macos": true,
+  "entry": "loop\n",
+  "stubs": {"blt": [{"args": ["--version"], "stdout": "blt 1.5.0\n"}]},
+  "calls": [{"args": ["designer", "B129"]}]
+}

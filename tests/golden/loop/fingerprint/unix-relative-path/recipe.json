@@ -1,0 +1,25 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "env": {"BLT_LOOP_INTERNAL": "1", "PATH": "../../bin:/usr/bin:/bin"},
+  "setup": [
+    {"git": ["init", "-q", "-b", "main", "--object-format=sha1"], "cwd": "work"},
+    {"write": "work/file", "text": "Base\n"},
+    {"git": ["add", "file"], "cwd": "work"},
+    {"git": ["commit", "-qm", "Base"], "cwd": "work"},
+    {"mkdir": "bin"},
+    {"mkdir": "work/nested"},
+    {"link_git": "bin/git"}
+  ],
+  "stubs": {"git": [
+    {"args": ["rev-parse", "--verify", "-q", "HEAD"], "status": 1},
+    {"args": ["hash-object", "-t", "tree", "/dev/null"], "stdout": "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n"},
+    {"args": ["hash-object", "-t", "tree", "--stdin"], "stdout": "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n"},
+    {"args": ["diff", "--binary", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "--", ".", ":(glob,exclude)**/.blt/**"]},
+    {"args": ["ls-files", "-z", "--others", "--exclude-standard", "--", ".", ":(glob,exclude)**/.blt/**"]},
+    {"args": ["hash-object", "--stdin"], "stdout": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\n"},
+    {"args": ["hash-object", "--stdin"], "stdout": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\n"}
+  ]},
+  "calls": [{"args": ["fingerprint"], "cwd": "work/nested"}]
+}

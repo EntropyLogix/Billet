@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: git is required but not installed\n",
+    "stdout": ""
+  }
+]

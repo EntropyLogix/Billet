@@ -1,0 +1,7 @@
+{
+  "source": "written",
+  "entry": "loop.exe",
+  "setup": [{"write": "home/loop/VERSION", "text": "0.0.0\n"}],
+  "stubs": {"blt": [{"args": ["--version"], "stdout": "blt 999999.0.0\n"}]},
+  "calls": [{"args": []}]
+}

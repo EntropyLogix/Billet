@@ -7771,6 +7771,7 @@ fn loop_command_at(script: &Path, dir: &Path, args: &[&str], command_on_path: bo
         .env("PATH", path)
         .env("XDG_STATE_HOME", dir.join("xdg"))
         .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
+        .env("BLT_LOOP_RUST", env!("CARGO_BIN_EXE_blt-loop"))
         .stdin(Stdio::null());
     command
 }
@@ -11951,11 +11952,7 @@ fn loop_run_printed(old: &Command, command: &str, blt_dir: Option<&Path>) -> Out
 #[cfg(unix)]
 #[test]
 fn loop_renamed_command_next_quotes_script_and_args() {
-    let mut cases = vec![("O'Brien", "loop")];
-    if !cfg!(target_os = "macos") {
-        cases.push(("O'Brien\n", "loop\n"));
-    }
-    for (place, file) in cases {
+    for (place, file) in [("O'Brien", "loop"), ("O'Brien\n", "loop\n")] {
         let (n, _) = Navigator::new("renamed-loop-quoted-script");
         let place = n.main.join(place);
         fs::create_dir(&place).unwrap();
@@ -11970,6 +11967,22 @@ fn loop_renamed_command_next_quotes_script_and_args() {
         let before = tree_bytes_b23(&notes);
         let args = ["navigator", "open", "api", "rock'n'roll"];
         let mut old = loop_command_at(&link, &n.main, &args, false);
+        if cfg!(target_os = "linux") && file.ends_with('\n') {
+            let shim = n.main.join("readlink-shim");
+            nav_shim(
+                &shim,
+                "readlink",
+                r#"PATH=${PATH#*:} exec readlink -n "$@""#,
+            );
+            let path = old
+                .get_envs()
+                .find_map(|(key, value)| (key == "PATH").then(|| value.unwrap()))
+                .unwrap();
+            let path =
+                std::env::join_paths(std::iter::once(shim).chain(std::env::split_paths(path)))
+                    .unwrap();
+            old.env("PATH", path);
+        }
         let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
         assert_eq!(tree_bytes_b23(&notes), before);
         assert_eq!(err.lines().count(), 2, "{err:?}");
@@ -19729,7 +19742,11 @@ fn loop_skill_has_no_retry_with_shell_or() {
 #[test]
 fn loop_shows_people_only_the_usage_forms() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let usage = String::from_utf8(Command::new(loop_script()).output().unwrap().stdout).unwrap();
+    let output = loop_command_at(&loop_script(), root, &[], false)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let usage = String::from_utf8(output.stdout).unwrap();
     let (people, internal) = usage
         .split_once("\nInternal forms, for agents, not for people:\n")
         .unwrap();

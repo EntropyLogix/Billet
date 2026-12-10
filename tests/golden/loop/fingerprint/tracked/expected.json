@@ -1,0 +1,20 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "HEAD <commit:base> diff e69de29bb2d1 untracked e69de29bb2d1\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "HEAD <commit:base> diff 07b12a1bb269 untracked 7a3d562c4203\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "HEAD <commit:base> diff 07b12a1bb269 untracked 7a3d562c4203\n"
+  }
+]

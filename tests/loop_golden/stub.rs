@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
@@ -79,21 +80,31 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn main() {
-    let argv: Vec<Vec<u8>> = env::args_os()
-        .map(|a| a.as_encoded_bytes().to_vec())
-        .collect();
-    let zero = argv.first().map(Vec::as_slice).unwrap_or(b"stub");
-    let name = Path::new(&String::from_utf8_lossy(zero).into_owned())
+    let mut args = env::args_os().peekable();
+    let zero = args.next().unwrap_or_else(|| "stub".into());
+    let name = Path::new(&zero)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "stub".into());
-    let args = &argv[1.min(argv.len())..];
+    if name == "stub"
+        && args.len() == 3
+        && args.peek().map(|arg| arg.as_os_str()) == Some(OsStr::new("--copy-executable"))
+    {
+        let source = args.nth(1).unwrap();
+        let target = args.next().unwrap();
+        if let Err(err) = fs::copy(source, target) {
+            eprintln!("copy executable: {err}");
+            exit(1);
+        }
+        return;
+    }
+    let args: Vec<Vec<u8>> = args.map(|a| a.as_encoded_bytes().to_vec()).collect();
     let dir = env::var("BLT_GOLDEN_STUB_DIR").unwrap_or_else(|_| ".".into());
     let dir = Path::new(&dir);
     let fail = |message: &str| -> ! {
         let mut bad = String::from("bad ");
         bad.push_str(&name);
-        for arg in args {
+        for arg in &args {
             bad.push(' ');
             bad.push_str(&hex(arg));
         }
@@ -118,7 +129,7 @@ fn main() {
         fail("tool is not configured");
     };
     for (index, entry) in entries.iter().enumerate() {
-        if entry.args != *args {
+        if entry.args != args {
             continue;
         }
         match OpenOptions::new()

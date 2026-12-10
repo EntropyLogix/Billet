@@ -162,6 +162,17 @@ fn run_steps(
                 let dir = sand.place(path)?;
                 fs::create_dir_all(&dir).map_err(|e| format!("{at}: {}: {e}", dir.display()))?;
             }
+            Step::LinkGit { path } => {
+                let link = sand.place(path)?;
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(
+                    std::path::absolute(real_git()?).map_err(|e| format!("{at}: git path: {e}"))?,
+                    &link,
+                )
+                .map_err(|e| format!("{at}: {}: {e}", link.display()))?;
+                #[cfg(not(unix))]
+                return Err(format!("{at}: {}: link_git is Unix only", link.display()));
+            }
             Step::Git { args, cwd } | Step::Blt { args, cwd } => {
                 let (tool, label) = match step {
                     Step::Git { .. } => (real_git()?, "git"),
@@ -309,13 +320,15 @@ fn scan_repo(
 fn exec_call(
     sand: &Sandbox,
     mode: &Mode,
+    entry: Option<&Path>,
     args: &[String],
     cwd: &Path,
     env: &[(OsString, OsString)],
 ) -> Result<Output, String> {
-    let mut cmd = match mode {
-        Mode::Rust(exe) => Command::new(exe),
-        Mode::Shell(_) | Mode::Handoff(..) => Command::new(sand.bin.join("blt-loop")),
+    let mut cmd = match (entry, mode) {
+        (Some(entry), _) => Command::new(entry),
+        (None, Mode::Rust(exe)) => Command::new(exe),
+        (None, Mode::Shell(_) | Mode::Handoff(..)) => Command::new(sand.bin.join("blt-loop")),
     };
     cmd.args(args.iter().map(|a| sand.expand(a)).collect::<Vec<_>>())
         .current_dir(cwd)
@@ -343,10 +356,22 @@ fn copy_skill(source: &Path, target: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn set_up_mode(sand: &Sandbox, mode: &Mode) -> Result<(), String> {
+fn set_up_mode(
+    sand: &Sandbox,
+    mode: &Mode,
+    entry: Option<&Path>,
+    stub: &Path,
+) -> Result<(), String> {
     let script = match mode {
         Mode::Shell(script) | Mode::Handoff(script, _) => script,
-        Mode::Rust(_) => return Ok(()),
+        Mode::Rust(exe) => {
+            if let Some(entry) = entry {
+                fs::create_dir_all(entry.parent().ok_or("entry must be in a folder")?)
+                    .map_err(|e| format!("entry folder: {e}"))?;
+                stubs::copy_executable(stub, Path::new(exe), entry)?;
+            }
+            return Ok(());
+        }
     };
     #[cfg(unix)]
     {
@@ -367,6 +392,12 @@ fn set_up_mode(sand: &Sandbox, mode: &Mode) -> Result<(), String> {
             .permissions();
         mode.set_mode(mode.mode() | 0o111);
         fs::set_permissions(&local_script, mode).map_err(|e| format!("script mode: {e}"))?;
+        if let Some(entry) = entry {
+            if entry != local_script {
+                fs::rename(&local_script, entry).map_err(|e| format!("move entry: {e}"))?;
+            }
+            return Ok(());
+        }
         let link = sand.bin.join("blt-loop");
         if link.exists() {
             fs::remove_file(&link).map_err(|e| format!("blt-loop link: {e}"))?;
@@ -377,7 +408,7 @@ fn set_up_mode(sand: &Sandbox, mode: &Mode) -> Result<(), String> {
     }
     #[cfg(not(unix))]
     {
-        let _ = (sand, script);
+        let _ = (sand, script, entry);
         Err("shell mode is Unix only".into())
     }
 }
@@ -433,7 +464,11 @@ fn run_case(
 ) -> Result<Vec<Value>, String> {
     stubs::install(&sand.bin, stub, &recipe.stubs)?;
     stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs)?;
-    set_up_mode(sand, mode)?;
+    let entry = recipe
+        .entry
+        .as_ref()
+        .map(|name| sand.home.join("loop/bin").join(name));
+    set_up_mode(sand, mode, entry.as_deref(), stub)?;
     let env = step_env(sand, &recipe.env, None)?;
     let mut names = CommitNames::default();
     run_steps(sand, &recipe.setup, &env, &mut names, ctx)?;
@@ -445,8 +480,15 @@ fn run_case(
         let env = step_env(sand, &recipe.env, Some(&call.env))?;
         run_steps(sand, &call.setup, &env, &mut names, &at)?;
         let before = sandbox::snapshot(&sand.root).map_err(|e| format!("{at}: {e}"))?;
-        let output = exec_call(sand, mode, &call.args, &sand.place(&call.cwd)?, &env)
-            .map_err(|e| format!("{at}: {e}"))?;
+        let output = exec_call(
+            sand,
+            mode,
+            entry.as_deref(),
+            &call.args,
+            &sand.place(&call.cwd)?,
+            &env,
+        )
+        .map_err(|e| format!("{at}: {e}"))?;
         let after = sandbox::snapshot(&sand.root).map_err(|e| format!("{at}: {e}"))?;
         let mut out = CallOut {
             status: output
@@ -610,6 +652,10 @@ fn modes(recipe: &Recipe) -> Result<Vec<Mode>, String> {
 fn replay_case(dir: &Path, recipe: &Recipe, stub: &Path, ctx: &str) -> Result<(), String> {
     let text = fs::read_to_string(dir.join("expected.json"))
         .map_err(|_| format!("{ctx}: expected.json missing (record first)"))?;
+    let text = match recipe.source {
+        Source::Recorded => text,
+        Source::Written => text.replace("${BUILD_VERSION}", env!("CARGO_PKG_VERSION")),
+    };
     let value: Value =
         serde_json::from_str(&text).map_err(|e| format!("{ctx}: expected.json: {e}"))?;
     let expected = value
@@ -742,6 +788,225 @@ fn version_warning_records_and_replays() {
     run_recipe(dir, &recipe, &stub, "warning", true).unwrap();
     assert_eq!(fs::read(&expected).unwrap(), first);
     run_recipe(dir, &recipe, &stub, "warning", false).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn rust_version_warning_quotes_reinstall_commands() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = sandbox::Temp::new("native-reinstall").unwrap();
+    let stub = stubs::build(temp.path()).unwrap();
+    let sand = Sandbox::new("native-reinstall").unwrap();
+    let skill = sand.home.join("my skills/blt-loop");
+    let entry = skill.join("bin/loop");
+    let mode = Mode::Rust(rust_loop().unwrap().to_string());
+    set_up_mode(&sand, &mode, Some(&entry), &stub).unwrap();
+    let recipe = recipe::parse(&serde_json::json!({
+        "source": "recorded",
+        "stubs": {"blt": vec![serde_json::json!({"args": ["--version"], "stdout": "blt 999999.0.0\n"}); 4]},
+        "calls": [{"args": ["--help"]}]
+    }))
+    .unwrap();
+    stubs::install(&sand.bin, &stub, &recipe.stubs).unwrap();
+    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs).unwrap();
+    let env = step_env(&sand, &recipe.env, None).unwrap();
+    let check = |command: &str| {
+        let out = exec_call(
+            &sand,
+            &mode,
+            Some(&entry),
+            &recipe.calls[0].args,
+            &sand.work,
+            &env,
+        )
+        .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stderr, format!("blt-loop: the skill is {}, blt is 999999.0.0; install the skill again: {command}\n", env!("CARGO_PKG_VERSION")).as_bytes());
+    };
+
+    let installer = skill.join("install.sh");
+    fs::write(&installer, "").unwrap();
+    fs::set_permissions(&installer, fs::Permissions::from_mode(0o750)).unwrap();
+    check("~/'my skills/blt-loop/install.sh'");
+    fs::set_permissions(&installer, fs::Permissions::from_mode(0o644)).unwrap();
+    check("sh ~/'my skills/blt-loop/install.sh'");
+    fs::set_permissions(&installer, fs::Permissions::from_mode(0o650)).unwrap();
+    let executable = Command::new("/bin/sh")
+        .args(["-c", "test -x \"$1\"", "sh"])
+        .arg(&installer)
+        .status()
+        .unwrap();
+    check(match executable.code() {
+        Some(0) => "~/'my skills/blt-loop/install.sh'",
+        Some(1) => "sh ~/'my skills/blt-loop/install.sh'",
+        _ => panic!("test -x failed: {executable}"),
+    });
+
+    let outside = sand.work.join("O'Brien install.sh");
+    fs::write(&outside, "").unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(skill.join("SOURCE"), format!("{}\n", outside.display())).unwrap();
+    let work = sand.work.display().to_string().replace('\'', "'\\''");
+    check(&format!("'{work}/O'\\''Brien install.sh'"));
+}
+
+#[cfg(unix)]
+#[test]
+fn rust_version_warning_skips_failed_and_internal_checks() {
+    let temp = sandbox::Temp::new("native-version-silent").unwrap();
+    let stub = stubs::build(temp.path()).unwrap();
+    let sand = Sandbox::new("native-version-silent").unwrap();
+    let recipe = recipe::parse(&serde_json::json!({
+        "source": "recorded",
+        "stubs": {"blt": [
+            {"args": ["--version"], "stdout": "blt 999999.0.0\n", "status": 1},
+            {"args": ["--version"], "stdout": "blt 999999.0.0\n"}
+        ]},
+        "calls": [{"args": []}, {"args": [], "env": {"BLT_LOOP_INTERNAL": "1"}}]
+    }))
+    .unwrap();
+    let mode = Mode::Rust(rust_loop().unwrap().to_string());
+    let actual = run_case(&sand, &recipe, &mode, &stub, "native-version-silent").unwrap();
+    let usage: Vec<Value> =
+        serde_json::from_str(include_str!("golden/loop/usage/no-args/expected.json")).unwrap();
+    assert_eq!(actual, [usage[0].clone(), usage[0].clone()]);
+    let state = sand.state.join("stub");
+    assert!(state.join("used-blt-0").is_file());
+    assert!(!state.join("used-blt-1").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn rust_renamed_command_prints_real_path_when_called_through_link() {
+    let sand = Sandbox::new("native-link").unwrap();
+    let stub = stubs::build(&sand.store).unwrap();
+    let entry = sand.home.join("my skills/blt-loop/bin/loop");
+    let link = sand.bin.join("blt-loop");
+    let mode = Mode::Rust(rust_loop().unwrap().to_string());
+    set_up_mode(&sand, &mode, Some(&entry), &stub).unwrap();
+    std::os::unix::fs::symlink(&entry, &link).unwrap();
+    let env = step_env(
+        &sand,
+        &BTreeMap::from([("BLT_LOOP_INTERNAL".into(), "1".into())]),
+        None,
+    )
+    .unwrap();
+    let out = exec_call(
+        &sand,
+        &mode,
+        Some(&link),
+        &["nav".into(), "open".into(), "a b".into()],
+        &sand.work,
+        &env,
+    )
+    .unwrap();
+    let home = sand.home.display().to_string().replace('\'', "'\\''");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, format!("blt-loop: the old name \"nav\" is no longer used.\nNext: env -u BLT_DIR '{home}/my skills/blt-loop/bin/loop' navigate open 'a b'\n").as_bytes());
+}
+
+#[cfg(unix)]
+#[test]
+fn handoff_execs_ported_but_not_unported_commands() {
+    let temp = sandbox::Temp::new("handoff-dispatch").unwrap();
+    let stub = stubs::build(temp.path()).unwrap();
+    let sand = Sandbox::new("handoff-dispatch").unwrap();
+    let recipe = recipe::parse(&serde_json::json!({
+        "source": "recorded",
+        "stubs": {
+            "blt": [{"args": ["--version"], "stdout": "blt 1.5.1\n"}, {"args": ["--version"], "stdout": "blt 1.5.0\n"}],
+            "claude": [{"args": ["help", "a b"], "stdout": "handed off\n", "status": 37}]
+        },
+        "calls": [{"args": ["help", "a b"]}, {"args": ["status"]}]
+    }))
+    .unwrap();
+    let mode = Mode::Handoff(
+        manifest().join("loop/bin/loop"),
+        sand.bin.join("claude").to_str().unwrap().to_string(),
+    );
+    let actual = run_case(&sand, &recipe, &mode, &stub, "handoff-dispatch").unwrap();
+    assert_eq!(
+        actual,
+        [
+            serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "blt-loop: the skill is 1.5.0, blt is 1.5.1; install the skill again: ~/loop/install.sh\n", "files": {}}),
+            serde_json::json!({"status": 2, "stdout": "", "stderr": "blt-loop: usage: blt-loop status ID [ROUND]\n", "files": {}}),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn handoff_execs_the_checked_file_for_a_bare_name() {
+    let sand = Sandbox::new("handoff-bare-name").unwrap();
+    let stub = stubs::build(&sand.store).unwrap();
+    let recipe = recipe::parse(&serde_json::json!({
+        "source": "recorded",
+        "stubs": {"claude": vec![serde_json::json!({"args": ["help", "a b"], "stdout": "handed off\n", "status": 37}); 2]},
+        "calls": [{"args": ["help", "a b"]}]
+    }))
+    .unwrap();
+    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs).unwrap();
+    std::os::unix::fs::symlink(stub, sand.work.join("claude")).unwrap();
+    std::os::unix::fs::symlink(real_blt(), sand.bin.join("claude")).unwrap();
+    for path in [sand.root.join("absent"), sand.bin.clone()] {
+        let out = Command::new(manifest().join("loop/bin/loop"))
+            .args(&recipe.calls[0].args)
+            .current_dir(&sand.work)
+            .env_clear()
+            .envs(sand.env(path.as_os_str()))
+            .env("BLT_LOOP_RUST", "claude")
+            .env("BLT_LOOP_INTERNAL", "1")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(37), "{out:?}");
+        assert_eq!(out.stdout, b"handed off\n");
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fingerprint_uses_the_default_path_only_when_unset() {
+    let sand = Sandbox::new("fingerprint-default-path").unwrap();
+    let env = step_env(&sand, &BTreeMap::new(), None).unwrap();
+    git_at(&sand.work, &env, &["init", "-q", "--object-format=sha1"]);
+    let run = |entry: &Path, missing: bool| {
+        let mut cmd = Command::new(entry);
+        cmd.arg("fingerprint")
+            .current_dir(&sand.work)
+            .env_clear()
+            .envs(env.iter().cloned())
+            .env("BLT_LOOP_INTERNAL", "1");
+        if missing {
+            cmd.env("PATH", sand.root.join("absent"));
+        } else {
+            cmd.env_remove("PATH");
+        }
+        cmd.output().unwrap()
+    };
+    for missing in [false, true] {
+        let shell = run(&manifest().join("loop/bin/loop"), missing);
+        let native = run(Path::new(rust_loop().unwrap()), missing);
+        if missing || !shell.status.success() {
+            assert_eq!(shell.status.code(), Some(2), "{shell:?}");
+            assert_eq!(
+                shell.stderr,
+                b"blt-loop: git is required but not installed\n"
+            );
+            assert!(shell.stdout.is_empty(), "{shell:?}");
+        } else {
+            assert_eq!(
+                shell.stdout,
+                b"HEAD none diff e69de29bb2d1 untracked e69de29bb2d1\n"
+            );
+            assert!(shell.stderr.is_empty(), "{shell:?}");
+        }
+        assert_eq!(native.status, shell.status, "{native:?}");
+        assert_eq!(native.stdout, shell.stdout);
+        assert_eq!(native.stderr, shell.stderr);
+    }
 }
 
 #[cfg(target_os = "linux")]

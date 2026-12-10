@@ -1,0 +1,523 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"c00000000001\", \"status\": \"review\", \"title\": \"T\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"c00000000002\", \"status\": \"review\", \"title\": \"T\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000002/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"c00000000003\", \"status\": \"review\", \"title\": \"T\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000003/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"c00000000004\", \"status\": \"review\", \"title\": \"T\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000004/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"c00000000005\", \"status\": \"review\", \"title\": \"T\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000005/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/f",
+      "text": "v0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "-C",
+        "work",
+        "worktree",
+        "add",
+        "../dev1",
+        "-b",
+        "dev1"
+      ],
+      "cwd": "."
+    },
+    {
+      "write": "dev1/f",
+      "text": "v1\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "dev1"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Dev work"
+      ],
+      "cwd": "dev1"
+    },
+    {
+      "write": "work/f",
+      "text": "v1\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Integrate dev work"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "-C",
+        "work",
+        "worktree",
+        "add",
+        "../dev2",
+        "-b",
+        "dev2",
+        "211159804ce3afaaad312a261a18bbde9ee4af1f"
+      ],
+      "cwd": "."
+    },
+    {
+      "write": "dev2/f",
+      "text": "v1\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "dev2"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Dev work 1"
+      ],
+      "cwd": "dev2"
+    },
+    {
+      "write": "dev2/f",
+      "text": "v2\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "dev2"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Dev work 2"
+      ],
+      "cwd": "dev2"
+    },
+    {
+      "write": "dev2/f",
+      "text": "v3\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "dev2"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Dev work 3x"
+      ],
+      "cwd": "dev2"
+    },
+    {
+      "write": "work/.blt/stamp",
+      "text": "stamp\n"
+    },
+    {
+      "git": [
+        "add",
+        ".blt/stamp"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Registry stamp"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/f",
+      "text": "v2\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Integrate dev work 2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "-C",
+        "work",
+        "worktree",
+        "add",
+        "../dev3",
+        "-b",
+        "dev3",
+        "211159804ce3afaaad312a261a18bbde9ee4af1f"
+      ],
+      "cwd": "."
+    },
+    {
+      "write": "dev3/f",
+      "text": "v3\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "dev3"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Dev work 3"
+      ],
+      "cwd": "dev3"
+    },
+    {
+      "write": "dev3/f",
+      "text": "v3x\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "dev3"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Dev work 3a"
+      ],
+      "cwd": "dev3"
+    },
+    {
+      "write": "dev3/f",
+      "text": "v3\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "dev3"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Dev work 3b"
+      ],
+      "cwd": "dev3"
+    },
+    {
+      "write": "work/f",
+      "text": "v3\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Integrate dev work 3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "-C",
+        "work",
+        "worktree",
+        "add",
+        "../dev4",
+        "-b",
+        "dev4",
+        "211159804ce3afaaad312a261a18bbde9ee4af1f"
+      ],
+      "cwd": "."
+    },
+    {
+      "write": "dev4/g",
+      "text": "g\n"
+    },
+    {
+      "git": [
+        "add",
+        "g"
+      ],
+      "cwd": "dev4"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "Dev work 4"
+      ],
+      "cwd": "dev4"
+    },
+    {
+      "write": "work/.blt/docs/c00000000001/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s1\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:30:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000001/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000001/review/round-01/handoff.md",
+      "text": "# Handoff\n\nFingerprint: HEAD 40f77699f0c85a86a799d028f64f8d9fff8ff9aa diff e69de29bb2d1 untracked e69de29bb2d1\nChange: 23a23c3e413ab30aca5244921bc033ab9a60af78\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000002/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s1\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:30:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000002/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000002/review/round-01/handoff.md",
+      "text": "# Handoff\n\nFingerprint: HEAD 5799def4aef0c20045b79e03ce254d0270bc1cd3 diff e69de29bb2d1 untracked e69de29bb2d1\nChange: b9b3c0466bea94d314b968fc09fc16d10f810e9e\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000003/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s1\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:30:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000003/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000003/review/round-01/handoff.md",
+      "text": "# Handoff\n\nFingerprint: HEAD 40f77699f0c85a86a799d028f64f8d9fff8ff9aa diff e69de29bb2d1 untracked e69de29bb2d1\nChange: e69de29bb2d1bbd4656431d3d82ae935a95dcbc9\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000004/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s1\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:30:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000004/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000004/review/round-01/handoff.md",
+      "text": "# Handoff\n\nFingerprint: HEAD be669a125132376531b26debab07357377e22871 diff e69de29bb2d1 untracked e69de29bb2d1\nChange: 1111111111111111111111111111111111111111\nChange base: 211159804ce3afaaad312a261a18bbde9ee4af1f\nChange tree: 23dd26fdf85dfa51dee07cf18ca7f961a063f5a9\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000005/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"01\",\"agent\":\"agy\",\"session\":\"s1\",\"started\":\"2026-01-02T10:00:00Z\",\"ended\":\"2026-01-02T10:30:00Z\",\"exit\":0}\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000005/review/round-01/decision.md",
+      "text": "# Decision\n\n## Verdict\n\naccepted\n"
+    },
+    {
+      "write": "work/.blt/docs/c00000000005/review/round-01/handoff.md",
+      "text": "# Handoff\n\nFingerprint: HEAD 8f8f9a18a6d8e8a6b905aa15580270756cf2889b diff e69de29bb2d1 untracked e69de29bb2d1\nChange: d7a094f1bd51ad16df509a5dd6aed571e6894647\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "report",
+        "B1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "before": "commit: ",
+          "after": " ",
+          "kind": "commit"
+        }
+      ]
+    },
+    {
+      "args": [
+        "report",
+        "B2"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "before": "commits: 3, ",
+          "after": "..",
+          "kind": "commit"
+        },
+        {
+          "target": "stdout",
+          "before": "..",
+          "after": ",",
+          "kind": "commit"
+        }
+      ]
+    },
+    {
+      "args": [
+        "report",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "report",
+        "B4"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "before": "commits: 3, ",
+          "after": "..",
+          "kind": "commit"
+        },
+        {
+          "target": "stdout",
+          "before": "..",
+          "after": ",",
+          "kind": "commit"
+        }
+      ]
+    },
+    {
+      "args": [
+        "report",
+        "B5"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

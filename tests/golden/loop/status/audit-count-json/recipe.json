@@ -1,0 +1,79 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"a00000000001\", \"status\": \"open\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"a00000000002\", \"status\": \"open\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000002/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/a00000000001"
+    },
+    {
+      "write": "work/.blt/docs/a00000000001/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nno findings\n\n## Findings\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000001/sessions.jsonl",
+      "text": "{\"role\": \"contract-audit\", \"session\": 1, \"started\": \"a\", \"exit\": 0}\n{\"role\": \"contract-audit\", \"session\": 2, \"started\": \"b\", \"exit\": \"0\"}\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/a00000000002"
+    },
+    {
+      "write": "work/.blt/docs/a00000000002/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nno findings\n\n## Findings\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000002/sessions.jsonl",
+      "text": "{\"role\": \"contract-audit\", \"session\": {\"z\": 1, \"a\": 2}, \"started\": true, \"question\": [false], \"exit\": 0}\n{\"role\": \"contract-audit\", \"session\": {\"a\": 2, \"z\": 1}, \"started\": true, \"question\": [false], \"exit\": 0}\n{\"role\": \"contract-audit\", \"session\": \"s\", \"started\": false, \"question\": \"q\", \"exit\": 0}\n{\"role\": \"contract-audit\", \"session\": \"s\", \"question\": \"q\", \"exit\": 1}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B2"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

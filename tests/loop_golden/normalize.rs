@@ -7,13 +7,29 @@ use std::path::Path;
 pub struct Roots(Vec<(Vec<u8>, &'static str)>);
 
 fn spellings(path: &Path) -> Vec<Vec<u8>> {
-    let text = path.to_string_lossy();
-    let mut out = vec![text.as_bytes().to_vec()];
-    if text.contains('/') {
-        out.push(text.replace('/', "\\").into_bytes());
-    }
-    if text.contains('\\') {
-        out.push(text.replace('\\', "/").into_bytes());
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut add = |spelling: &str| {
+        for form in [
+            spelling.to_string(),
+            spelling.replace('/', "\\"),
+            spelling.replace('\\', "/"),
+        ] {
+            let bytes = form.into_bytes();
+            if !out.contains(&bytes) {
+                out.push(bytes);
+            }
+        }
+    };
+    add(&path.to_string_lossy());
+    #[cfg(windows)]
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        let text = canonical.to_string_lossy().replace('\\', "/");
+        let plain = match text.strip_prefix("//?/UNC/") {
+            Some(rest) => format!("//{rest}"),
+            None => text.strip_prefix("//?/").unwrap_or(&text).to_string(),
+        };
+        add(&text);
+        add(&plain);
     }
     out
 }

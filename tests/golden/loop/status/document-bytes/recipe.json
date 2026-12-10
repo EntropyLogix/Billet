@@ -1,0 +1,142 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"d00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"d00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/d00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/tree"
+    },
+    {
+      "mkdir": "work/.blt/docs/d00000000001"
+    },
+    {
+      "write": "work/.blt/docs/d00000000001/review/round-01/decision.md",
+      "text": "# Decision\r\n\r\n## Verdict\r\n\r\nchanges needed\r\n\r\n## Changes\r\n### D1 (P2) Change\r\n"
+    },
+    {
+      "write": "work/.blt/docs/d00000000001/review/round-01/audit-x.md",
+      "text": "# Audit\r\n\r\n## Verdict\r\n\r\nchanges needed\r\n\r\n## Findings\r\n### x-1 (P2) Finding\r\n"
+    },
+    {
+      "write": "work/.blt/docs/d00000000001/review/round-01/audit-y.md",
+      "bytes": [
+        35,
+        35,
+        32,
+        86,
+        101,
+        114,
+        100,
+        105,
+        99,
+        116,
+        10,
+        10,
+        99,
+        104,
+        97,
+        110,
+        103,
+        101,
+        115,
+        32,
+        110,
+        101,
+        101,
+        100,
+        101,
+        100,
+        32,
+        255,
+        10,
+        10,
+        35,
+        35,
+        32,
+        70,
+        105,
+        110,
+        100,
+        105,
+        110,
+        103,
+        115,
+        10,
+        35,
+        35,
+        35,
+        32,
+        121,
+        45,
+        49,
+        32,
+        40,
+        80,
+        50,
+        41,
+        32,
+        66,
+        97,
+        100,
+        32,
+        255,
+        10
+      ]
+    },
+    {
+      "write": "work/.blt/docs/d00000000001/review/round-01/handoff.md",
+      "text": "Worktree: tree\r\nBranch: main\r\nFingerprint: HEAD ffffffffffffffffffffffffffffffffffffffff diff 111111111111 untracked 222222222222\r\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B1",
+        "1"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B4 (closed)\nArchived: summary written, not committed\nRead:  .blt/docs/e00000000004/summary.md (archive summary)\n\nNext: blt-loop close B4, optionally after blt-loop audit B4\n"
+  }
+]

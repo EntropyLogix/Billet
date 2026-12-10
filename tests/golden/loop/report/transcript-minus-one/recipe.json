@@ -1,0 +1,51 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"s00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/s00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/s00000000001"
+    },
+    {
+      "write": "work/.blt/docs/s00000000001/sessions.jsonl",
+      "text": "{\"role\": \"dev\", \"round\": \"01\", \"agent\": \"claude\", \"session\": \"s1\", \"started\": \"2026-01-01T10:00:00Z\", \"ended\": \"2026-01-01T10:05:00Z\", \"exit\": 0}\n{\"role\": \"lead\", \"round\": \"01\", \"agent\": \"codex\", \"session\": \"s2\", \"started\": \"2026-01-01T10:05:00Z\", \"ended\": \"2026-01-01T10:10:00Z\", \"exit\": 0}\n"
+    },
+    {
+      "write": "${HOME}/.claude/projects/p1/s1.jsonl",
+      "text": "{\"type\":\"assistant\",\"timestamp\":\"2026-01-01T10:01:00Z\",\"message\":{\"id\":\"good\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n{\"type\":\"assistant\",\"timestamp\":\"1969-12-31T23:59:59Z\",\"message\":{\"id\":\"bad\",\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n"
+    },
+    {
+      "write": "${HOME}/.codex/archived_sessions/rollout-t1-s2.jsonl",
+      "text": "{\"type\":\"token_usage_record\",\"timestamp\":\"2026-01-01T10:06:00Z\",\"payload\":{\"response_id\":\"good\",\"usage\":{\"input_tokens\":20,\"output_tokens\":10}}}\n{\"type\":\"token_usage_record\",\"timestamp\":\"1969-12-31T23:59:59Z\",\"payload\":{\"response_id\":\"bad\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "report",
+        "B1"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B1, optionally after blt-loop design B1, blt-loop arch B1 and blt-loop audit B1\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B2 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B2, optionally after blt-loop design B2, blt-loop arch B2 and blt-loop audit B2\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B3 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B3, optionally after blt-loop design B3, blt-loop arch B3 and blt-loop audit B3\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B4 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B4, optionally after blt-loop arch B4 and blt-loop audit B4\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B5 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B5, optionally after blt-loop arch B5 and blt-loop audit B5\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B6 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B6, optionally after blt-loop design B6, blt-loop arch B6 and blt-loop audit B6\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B7 (open)\n\nContract audit: .blt/docs/c00000000007/contract-audit.md [by hand]\n  verdict: changes needed\nNo review rounds yet.\n\nNext: blt-loop dev B7, optionally after blt-loop design B7, blt-loop arch B7 and blt-loop audit B7\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B8 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B8, optionally after blt-loop design B8 and blt-loop arch B8\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B9 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B9, optionally after blt-loop design B9 and blt-loop arch B9\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B10 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B10\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B11 (review)\nCode:  WARNING: .blt/docs/c00000000011/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000011/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B11 (the lead)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B12 (review)\nCode:  WARNING: .blt/docs/c00000000012/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000012/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B12 (the lead; extra auditors in parallel: blt-loop audit B12 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B13 (review)\nCode:  WARNING: .blt/docs/c00000000013/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000013/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B13 (the lead; extra auditors in parallel: blt-loop audit B13 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B14 (review)\nCode:  WARNING: .blt/docs/c00000000014/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000014/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B14 (the lead; extra auditors in parallel: blt-loop audit B14 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B15 (review)\nCode:  WARNING: .blt/docs/c00000000015/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000015/review/round-01\n  handoff: missing\n  reports: none\n  decision: accepted [by hand]\n\nNext: blt-loop close B15 (the closer integrates and closes it)\n"
+  }
+]

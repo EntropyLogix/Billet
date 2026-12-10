@@ -1,0 +1,340 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"a00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n- 2026-01-03 10:00:00 UTC rework requested\\n- 2026-01-04 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"a00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n- 2026-01-03 10:00:00 UTC rework requested\\n- 2026-01-04 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"a00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n- 2026-01-03 10:00:00 UTC rework requested\\n- 2026-01-04 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"a00000000002\", \"status\": \"review\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000002/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"a00000000003\", \"status\": \"review\", \"title\": \"T B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000003/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"a00000000004\", \"status\": \"review\", \"title\": \"T B4\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000004/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"a00000000005\", \"status\": \"review\", \"title\": \"T B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000005/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B6",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B6\", \"key\": \"a00000000006\", \"status\": \"open\", \"title\": \"T B6\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000006/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"a00000000001\", \"status\": \"review\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC approved\\n- 2026-01-02 10:00:00 UTC submitted for review\\n- 2026-01-03 10:00:00 UTC rework requested\\n- 2026-01-04 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"a00000000007\", \"status\": \"review\", \"title\": \"T B7\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/a00000000007/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "pin": "main",
+      "repo": "."
+    },
+    {
+      "mkdir": "work/sub"
+    },
+    {
+      "write": "work/.blt/docs/a00000000001/review/round-01/handoff.md",
+      "text": "# Handoff\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000001/review/round-01/audit-2.md",
+      "text": "# Audit: B1, round 01 (2)\n\n## Verdict\n\naccepted\n\n## Findings\n\n### 2-1 (P3) Note one\n\n- Where: src/x.rs\n\n## Verified claims\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000001/review/round-01/audit-lead.md",
+      "text": "# Audit: B1, round 01 (lead)\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### A-1 (P1) First finding\n\n- Where: src/y.rs\n\n### A-2 (P2) Second finding\n\n- Where: src/z.rs\n\n## Verified claims\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000001/review/round-01/decision.md",
+      "text": "# Decision: B1, round 01\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P1) Fix it\n\n- Change: redo\n\n## Rejected points\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000001/review/round-02/handoff.md",
+      "text": "# Handoff\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000001/sessions.jsonl",
+      "text": "{\"role\":\"dev\",\"round\":\"02\",\"agent\":\"claude\",\"model\":\"m1\",\"effort\":\"high\",\"session\":\"s1\",\"started\":\"2026-01-04T10:00:00Z\",\"ended\":\"2026-01-04T10:10:00Z\",\"exit\":0}\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/a00000000002/review/round-01"
+    },
+    {
+      "write": "work/.blt/docs/a00000000003/review/round-01/handoff.md",
+      "text": "# Handoff\n\nNotes here.\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000004/review/round-01/handoff.md",
+      "text": "# Handoff\n\nFingerprint: HEAD ffffffffffffffffffffffffffffffffffffffff diff 111111111111 untracked 222222222222\n"
+    },
+    {
+      "write": "work/.blt/docs/a00000000005/review/round-01/handoff.md",
+      "text": "# Handoff\n\nWorktree: gone\nBranch: main\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/a00000000006/review/round-01"
+    },
+    {
+      "write": "work/.blt/docs/a00000000007/review/round-01/handoff.md",
+      "text": "# Handoff\n\nWorktree: .\nBranch: main\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "before": "HEAD ",
+          "after": " diff",
+          "kind": "commit"
+        }
+      ]
+    },
+    {
+      "args": [
+        "status",
+        "B1",
+        "01"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B1",
+        "2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B4"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "before": "now:     HEAD ",
+          "after": " diff",
+          "kind": "commit"
+        }
+      ]
+    },
+    {
+      "args": [
+        "status",
+        "B5"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B6"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work/sub",
+      "normalize": [
+        {
+          "target": "stdout",
+          "before": "HEAD ",
+          "after": " diff",
+          "kind": "commit"
+        }
+      ]
+    },
+    {
+      "args": [
+        "status",
+        "B7"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "before": "HEAD ",
+          "after": " diff",
+          "kind": "commit"
+        }
+      ]
+    }
+  ]
+}

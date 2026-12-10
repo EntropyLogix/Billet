@@ -1,0 +1,839 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"f00000000001\", \"status\": \"open\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"f00000000002\", \"status\": \"open\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": \"2027-01-01\", \"docs_dir\": \".blt/docs/f00000000002/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": \"2027-01-01\"}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"f00000000003\", \"status\": \"claimed\", \"title\": \"T B3\", \"assignee\": \"dev\", \"defer_until\": \"2027-01-01\", \"docs_dir\": \".blt/docs/f00000000003/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": \"2027-01-01\"}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"f00000000004\", \"status\": \"claimed\", \"title\": \"T B4\", \"assignee\": \"designer\", \"defer_until\": \"2027-01-01\", \"docs_dir\": \".blt/docs/f00000000004/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": \"2027-01-01\"}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"f00000000005\", \"status\": \"open\", \"title\": \"T B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000005/\", \"notes\": \"- 2026-01-01 10:00:00 UTC dev: designer first: begin with the design\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B6",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B6\", \"key\": \"f00000000006\", \"status\": \"open\", \"title\": \"T B6\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000006/\", \"notes\": \"- 2026-01-01 10:00:00 UTC dev: designer first: begin with the design\\n- 2026-01-02 10:00:00 UTC designer: design ready: done\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"f00000000007\", \"status\": \"claimed\", \"title\": \"T B7\", \"assignee\": \"architect\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000007/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B8",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B8\", \"key\": \"f00000000008\", \"status\": \"claimed\", \"title\": \"T B8\", \"assignee\": \"qa\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000008/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B9\", \"key\": \"f00000000009\", \"status\": \"claimed\", \"title\": \"T B9\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000009/\", \"notes\": \"- 2026-01-02 10:00:00 UTC supervisor: contract audit: go to dev\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B10",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B10\", \"key\": \"f00000000010\", \"status\": \"claimed\", \"title\": \"T B10\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000010/\", \"notes\": \"- 2026-01-01 10:00:00 UTC designer: design ready: draft\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B11",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B11\", \"key\": \"f00000000011\", \"status\": \"claimed\", \"title\": \"T B11\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000011/\", \"notes\": \"- 2026-01-01 10:00:00 UTC architect: contract ready: draft\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B12",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B12\", \"key\": \"f00000000012\", \"status\": \"claimed\", \"title\": \"T B12\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000012/\", \"notes\": \"- 2026-01-01 10:00:00 UTC designer: design ready: draft\\n- 2026-01-02 10:00:00 UTC architect: contract ready: draft\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B13",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B13\", \"key\": \"f00000000013\", \"status\": \"claimed\", \"title\": \"T B13\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000013/\", \"notes\": \"- 2026-01-01 10:00:00 UTC designer: design ready: draft\\n- 2026-01-02 10:00:00 UTC architect: contract ready: draft\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B14",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B14\", \"key\": \"f00000000014\", \"status\": \"claimed\", \"title\": \"T B14\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000014/\", \"notes\": \"- 2026-01-01 10:00:00 UTC designer: design ready: draft\\n- 2026-01-02 10:00:00 UTC architect: contract ready: draft\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B15",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B15\", \"key\": \"f00000000015\", \"status\": \"claimed\", \"title\": \"T B15\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000015/\", \"notes\": \"- 2026-01-01 10:00:00 UTC designer: design ready: draft\\n- 2026-01-02 10:00:00 UTC architect: contract ready: draft\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B16",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B16\", \"key\": \"f00000000016\", \"status\": \"claimed\", \"title\": \"T B16\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000016/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B17",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B17\", \"key\": \"f00000000017\", \"status\": \"claimed\", \"title\": \"T B17\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000017/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B18",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B18\", \"key\": \"f00000000018\", \"status\": \"claimed\", \"title\": \"T B18\", \"assignee\": \"contract-auditor\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000018/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B19",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B19\", \"key\": \"f00000000019\", \"status\": \"open\", \"title\": \"T B19\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000019/\", \"notes\": \"- 2026-01-01 10:00:00 UTC designer: design ready: done\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B20",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B20\", \"key\": \"f00000000020\", \"status\": \"open\", \"title\": \"T B20\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000020/\", \"notes\": \"- 2026-01-01 10:00:00 UTC designer: design ready: done\\n- 2026-01-02 10:00:00 UTC architect: contract ready: done\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B21",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B21\", \"key\": \"f00000000021\", \"status\": \"open\", \"title\": \"T B21\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000021/\", \"notes\": \"- 2026-01-03 10:00:00 UTC contract-auditor: contract audit: no findings\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B22",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B22\", \"key\": \"f00000000022\", \"status\": \"open\", \"title\": \"T B22\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000022/\", \"notes\": \"- 2026-01-03 10:00:00 UTC contract-auditor: contract audit: accepted with notes\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B23",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B23\", \"key\": \"f00000000023\", \"status\": \"open\", \"title\": \"T B23\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000023/\", \"notes\": \"- 2026-01-03 10:00:00 UTC contract-auditor: contract audit: changes needed\\n- 2026-01-04 10:00:00 UTC supervisor: contract audit: go to dev\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B24",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B24\", \"key\": \"f00000000024\", \"status\": \"open\", \"title\": \"T B24\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000024/\", \"notes\": \"- 2026-01-03 10:00:00 UTC contract-auditor: contract audit: changes needed\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B25",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B25\", \"key\": \"f00000000025\", \"status\": \"open\", \"title\": \"T B25\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000025/\", \"notes\": \"- 2026-01-03 10:00:00 UTC contract-auditor: contract audit: unknown\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B26",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B26\", \"key\": \"f00000000026\", \"status\": \"open\", \"title\": \"T B26\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000026/\", \"notes\": \"- 2026-01-03 10:00:00 UTC contract-auditor: contract audit: pending\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B27",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B27\", \"key\": \"f00000000027\", \"status\": \"open\", \"title\": \"T B27\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000027/\", \"notes\": \"- 2026-01-01 10:00:00 UTC supervisor: preparation: contract audit needed\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B28",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B28\", \"key\": \"f00000000028\", \"status\": \"open\", \"title\": \"T B28\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000028/\", \"notes\": \"- 2026-01-01 10:00:00 UTC supervisor: preparation: contract audit not needed\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B29",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B29\", \"key\": \"f00000000029\", \"status\": \"open\", \"title\": \"T B29\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000029/\", \"notes\": \"- 2026-01-01 10:00:00 UTC supervisor: preparation: contract audit done by hand\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B30",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B30\", \"key\": \"f00000000030\", \"status\": \"open\", \"title\": \"T B30\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000030/\", \"notes\": \"- 2026-01-01 10:00:00 UTC supervisor: preparation: choose an approach\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B31",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B31\", \"key\": \"f00000000031\", \"status\": \"open\", \"title\": \"T B31\", \"assignee\": \"dev\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000031/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B32",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B32\", \"key\": \"f00000000032\", \"status\": \"claimed\", \"title\": \"T B32\", \"assignee\": \"dev\", \"defer_until\": null, \"docs_dir\": \".blt/docs/f00000000032/\", \"notes\": \"- 2026-01-01 10:00:00 UTC lead: architect first: contract first\\n\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000001"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000002"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000003"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000004"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000005"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000006"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000007"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000008"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000009"
+    },
+    {
+      "write": "work/.blt/docs/f00000000009/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000010"
+    },
+    {
+      "write": "work/.blt/docs/f00000000010/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000011"
+    },
+    {
+      "write": "work/.blt/docs/f00000000011/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000012"
+    },
+    {
+      "write": "work/.blt/docs/f00000000012/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA-1 (P1) One\n\n- Owner: designer\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000013"
+    },
+    {
+      "write": "work/.blt/docs/f00000000013/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA-1 (P1) One\n\n- Owner: architect\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000014"
+    },
+    {
+      "write": "work/.blt/docs/f00000000014/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA-1 (P1) One\n\n- Owner: designer\n\n### CA-2 (P1) Two\n\n- Owner: architect\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000015"
+    },
+    {
+      "write": "work/.blt/docs/f00000000015/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA-1 (P1) One\n\n- Owner: auditor\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000016"
+    },
+    {
+      "write": "work/.blt/docs/f00000000016/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000017"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000018"
+    },
+    {
+      "write": "work/.blt/docs/f00000000018/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA-1 (P3) Note\n\n- Owner: designer\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000019"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000020"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000021"
+    },
+    {
+      "write": "work/.blt/docs/f00000000021/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nno findings\n\n## Findings\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000022"
+    },
+    {
+      "write": "work/.blt/docs/f00000000022/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA-1 (P3) Note\n\n- Owner: designer\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000023"
+    },
+    {
+      "write": "work/.blt/docs/f00000000023/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000024"
+    },
+    {
+      "write": "work/.blt/docs/f00000000024/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000025"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000026"
+    },
+    {
+      "write": "work/.blt/docs/f00000000026/contract-audit.md",
+      "text": "# Contract audit\n\n## Verdict\n\nchanges needed | accepted\n\n## Findings\n\n\n## Verified claims\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000027"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000028"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000029"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000030"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000031"
+    },
+    {
+      "mkdir": "work/.blt/docs/f00000000032"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B4"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B5"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B6"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B8"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B9"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B10"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B11"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B12"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B13"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B14"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B15"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B16"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B17"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B18"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B19"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B20"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B21"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B22"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B23"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B24"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B25"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B26"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B27"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B28"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B29"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B30"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B31"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B32"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

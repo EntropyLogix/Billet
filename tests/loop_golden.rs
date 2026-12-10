@@ -73,6 +73,14 @@ fn rust_loop() -> Result<&'static str, String> {
         .ok_or_else(|| "case needs the Rust blt-loop binary but none is built".to_string())
 }
 
+fn native_name() -> &'static str {
+    if cfg!(windows) {
+        "blt-loop.exe"
+    } else {
+        "blt-loop"
+    }
+}
+
 fn harness_git(args: &[&str], cwd: &Path) -> Result<String, String> {
     let out = Command::new(real_git()?)
         .args(args)
@@ -162,16 +170,27 @@ fn run_steps(
                 let dir = sand.place(path)?;
                 fs::create_dir_all(&dir).map_err(|e| format!("{at}: {}: {e}", dir.display()))?;
             }
-            Step::LinkGit { path } => {
+            Step::LinkGit { path } | Step::LinkJq { path } => {
                 let link = sand.place(path)?;
                 #[cfg(unix)]
-                std::os::unix::fs::symlink(
-                    std::path::absolute(real_git()?).map_err(|e| format!("{at}: git path: {e}"))?,
-                    &link,
-                )
-                .map_err(|e| format!("{at}: {}: {e}", link.display()))?;
+                {
+                    let target = match step {
+                        Step::LinkGit { .. } => real_git()?,
+                        Step::LinkJq { .. } => std::env::split_paths(saved_path())
+                            .map(|dir| dir.join("jq"))
+                            .find(|path| path.is_file())
+                            .ok_or("jq is not on PATH")?,
+                        _ => unreachable!(),
+                    };
+                    std::os::unix::fs::symlink(
+                        std::path::absolute(&target)
+                            .map_err(|e| format!("{at}: tool path: {e}"))?,
+                        &link,
+                    )
+                    .map_err(|e| format!("{at}: {}: {e}", link.display()))?;
+                }
                 #[cfg(not(unix))]
-                return Err(format!("{at}: {}: link_git is Unix only", link.display()));
+                return Err(format!("{at}: {}: tool link is Unix only", link.display()));
             }
             Step::Git { args, cwd } | Step::Blt { args, cwd } => {
                 let (tool, label) = match step {
@@ -327,7 +346,7 @@ fn exec_call(
 ) -> Result<Output, String> {
     let mut cmd = match (entry, mode) {
         (Some(entry), _) => Command::new(entry),
-        (None, Mode::Rust(exe)) => Command::new(exe),
+        (None, Mode::Rust(_)) => Command::new(sand.bin.join(native_name())),
         (None, Mode::Shell(_) | Mode::Handoff(..)) => Command::new(sand.bin.join("blt-loop")),
     };
     cmd.args(args.iter().map(|a| sand.expand(a)).collect::<Vec<_>>())
@@ -365,11 +384,15 @@ fn set_up_mode(
     let script = match mode {
         Mode::Shell(script) | Mode::Handoff(script, _) => script,
         Mode::Rust(exe) => {
-            if let Some(entry) = entry {
-                fs::create_dir_all(entry.parent().ok_or("entry must be in a folder")?)
-                    .map_err(|e| format!("entry folder: {e}"))?;
-                stubs::copy_executable(stub, Path::new(exe), entry)?;
-            }
+            let target = match entry {
+                Some(entry) => {
+                    fs::create_dir_all(entry.parent().ok_or("entry must be in a folder")?)
+                        .map_err(|e| format!("entry folder: {e}"))?;
+                    entry
+                }
+                None => &sand.bin.join(native_name()),
+            };
+            stubs::copy_executable(stub, Path::new(exe), target)?;
             return Ok(());
         }
     };
@@ -916,10 +939,24 @@ fn handoff_execs_ported_but_not_unported_commands() {
     let recipe = recipe::parse(&serde_json::json!({
         "source": "recorded",
         "stubs": {
-            "blt": [{"args": ["--version"], "stdout": "blt 1.5.1\n"}, {"args": ["--version"], "stdout": "blt 1.5.0\n"}],
-            "claude": [{"args": ["help", "a b"], "stdout": "handed off\n", "status": 37}]
+            "blt": [
+                {"args": ["--version"], "stdout": "blt 1.5.1\n"},
+                {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+                {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+                {"args": ["--version"], "stdout": "blt 1.5.0\n"}
+            ],
+            "claude": [
+                {"args": ["help", "a b"], "stdout": "handed off\n", "status": 37},
+                {"args": ["status"], "stdout": "handed off\n", "status": 37},
+                {"args": ["report", "B9"], "stdout": "handed off\n", "status": 37}
+            ]
         },
-        "calls": [{"args": ["help", "a b"]}, {"args": ["status"]}]
+        "calls": [
+            {"args": ["help", "a b"]},
+            {"args": ["status"]},
+            {"args": ["report", "B9"]},
+            {"args": ["navigate", "bogus"]}
+        ]
     }))
     .unwrap();
     let mode = Mode::Handoff(
@@ -931,7 +968,9 @@ fn handoff_execs_ported_but_not_unported_commands() {
         actual,
         [
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "blt-loop: the skill is 1.5.0, blt is 1.5.1; install the skill again: ~/loop/install.sh\n", "files": {}}),
-            serde_json::json!({"status": 2, "stdout": "", "stderr": "blt-loop: usage: blt-loop status ID [ROUND]\n", "files": {}}),
+            serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
+            serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
+            serde_json::json!({"status": 2, "stdout": "", "stderr": "blt-loop: no .blt registry found above <case>\n", "files": {}}),
         ]
     );
 }
@@ -1340,6 +1379,22 @@ fn normalizer_kinds_and_anchors() {
     )
     .unwrap_err();
     assert!(err.contains("collision"), "{err}");
+}
+
+#[cfg(windows)]
+#[test]
+fn normalizer_matches_canonical_nonverbatim_spelling() {
+    let sand = Sandbox::new("norm-win").unwrap();
+    let roots = normalize::roots(&sand);
+    let canonical = std::fs::canonicalize(&sand.root).unwrap();
+    let slash = canonical.to_string_lossy().replace('\\', "/");
+    let plain = match slash.strip_prefix("//?/UNC/") {
+        Some(rest) => format!("//{rest}"),
+        None => slash.strip_prefix("//?/").unwrap_or(&slash).to_string(),
+    };
+    let text = format!("{plain}/work/f {slash}/work/g {plain}\\work\\h");
+    let out = normalize::replace_roots(text.as_bytes(), &roots);
+    assert_eq!(out, b"<case>/work/f <case>/work/g <case>\\work\\h");
 }
 
 fn git_at(dir: &Path, env: &[(OsString, OsString)], args: &[&str]) -> String {

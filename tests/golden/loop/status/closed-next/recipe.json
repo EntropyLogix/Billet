@@ -1,0 +1,429 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"e00000000001\", \"status\": \"closed\", \"title\": \"T B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"e00000000002\", \"status\": \"closed\", \"title\": \"T B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000002/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"e00000000003\", \"status\": \"closed\", \"title\": \"T B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000003/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"e00000000004\", \"status\": \"closed\", \"title\": \"T B4\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000004/\", \"notes\": \"- 2026-01-03 10:00:00 UTC archive-auditor: archive audit: changes needed\\n\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"e00000000005\", \"status\": \"closed\", \"title\": \"T B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000005/\", \"notes\": \"- 2026-01-03 10:00:00 UTC archive-auditor: archive audit: no findings\\n\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B6",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B6\", \"key\": \"e00000000006\", \"status\": \"closed\", \"title\": \"T B6\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000006/\", \"notes\": \"- 2026-01-03 10:00:00 UTC archivist: archived\\n\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"e00000000007\", \"status\": \"closed\", \"title\": \"T B7\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000007/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B8",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B8\", \"key\": \"e00000000008\", \"status\": \"closed\", \"title\": \"T B8\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000008/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B9\", \"key\": \"e00000000009\", \"status\": \"closed\", \"title\": \"T B9\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000009/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B10",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B10\", \"key\": \"e00000000010\", \"status\": \"closed\", \"title\": \"T B10\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000010/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B11",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B11\", \"key\": \"e00000000011\", \"status\": \"closed\", \"title\": \"T B11\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000011/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "show",
+          "B12",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B12\", \"key\": \"e00000000012\", \"status\": \"closed\", \"title\": \"T B12\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/e00000000012/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n- 2026-01-02 10:00:00 UTC closed\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000001"
+    },
+    {
+      "write": "work/.blt/docs/e00000000001/summary.md",
+      "text": "# Summary\n\ndone\n"
+    },
+    {
+      "git": [
+        "add",
+        ".blt/docs/e00000000001/summary.md",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000002"
+    },
+    {
+      "write": "work/.blt/docs/e00000000002/summary.md",
+      "text": "# Summary\n\ndone\n"
+    },
+    {
+      "git": [
+        "add",
+        ".blt/docs/e00000000002/summary.md"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "sum"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/.blt/docs/e00000000002/summary.md",
+      "text": "# Summary\n\nchanged\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000003"
+    },
+    {
+      "write": "work/.blt/docs/e00000000003/summary.md",
+      "text": "# Summary\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000004"
+    },
+    {
+      "write": "work/.blt/docs/e00000000004/summary.md",
+      "text": "# Summary\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000005"
+    },
+    {
+      "write": "work/.blt/docs/e00000000005/summary.md",
+      "text": "# Summary\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000006"
+    },
+    {
+      "write": "work/.blt/docs/e00000000006/summary.md",
+      "text": "# Summary\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000007"
+    },
+    {
+      "write": "work/.blt/docs/e00000000007/contract-audit.md",
+      "text": "# Audit\n"
+    },
+    {
+      "write": "work/.blt/open/e00000000007.md",
+      "text": "issue\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000008"
+    },
+    {
+      "write": "work/.blt/docs/e00000000008/contract-audit.md",
+      "text": "# Audit\n"
+    },
+    {
+      "write": "work/.blt/open/e00000000008.md",
+      "text": "issue\n"
+    },
+    {
+      "write": "${STATE:work}/e00000000008/sessions/01/info",
+      "text": "round=01\nrole=closer\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000009"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000010"
+    },
+    {
+      "write": "work/.blt/open/e00000000010.md",
+      "text": "issue\n"
+    },
+    {
+      "mkdir": "work2/.blt/docs/e00000000011"
+    },
+    {
+      "mkdir": "work2/.blt"
+    },
+    {
+      "write": "work2/.blt/docs/e00000000011/contract-audit.md",
+      "text": "# Audit\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/e00000000012"
+    },
+    {
+      "write": "work/.blt/docs/e00000000012/summary.md",
+      "text": "# Summary\n\ndone\n"
+    },
+    {
+      "write": "work/.blt/docs/e00000000012/old.md",
+      "text": "# Old doc\n"
+    },
+    {
+      "git": [
+        "add",
+        ".blt/docs/e00000000012"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "arch"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B4"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B5"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B6"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B8"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B9"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B10"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "B11"
+      ],
+      "cwd": "work2"
+    },
+    {
+      "args": [
+        "status",
+        "B12"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

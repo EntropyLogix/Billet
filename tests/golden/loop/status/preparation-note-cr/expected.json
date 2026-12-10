@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B30 (open)\nPreparation: supervisor 2026-01-01 10:00:00: preparation: choose an approach\r\nContract audit decision: not decided\nNo review rounds yet.\n\nNext: blt-loop dev B30, optionally after blt-loop design B30, blt-loop arch B30 and blt-loop audit B30\n"
+  }
+]

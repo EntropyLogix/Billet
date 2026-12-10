@@ -1,0 +1,32 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Run of B1: no sessions yet\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Run of B2: no sessions yet\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Run of B3: 2 review rounds, 7 sessions, wall time 26h25m, active 1h45m, waiting n/a, other n/a, 1 session still running\n\nRole        Round  Sessions  Agent   Model        Effort    Time  Input  Output  Cache read  Cache write\ndev         01            1  claude  sonnet-1     high    30m00s    330     113          31           12\nlead        01            1  codex   m2           -       20m00s   1.4k     110         100            9\ndev         02            1  claude  sonnet-2     medium  40m00s    400      40           0            0\ncloser      02            2  agy     null         null    10m00s    n/a     n/a         n/a          n/a\nlead        02            1  codex   null         null     5m00s    240      50          60          n/a\nsupervisor  -             1  claude  claude-sup2  n/a          -     33       6           0            0\nTotal                     7                                1h45m  2.4k+    319+        191+          21+\n\ncontract audit 1: changes needed\ncontract audit 2: accepted with notes, P3 1\nround 01: no decision\nround 02: accepted with notes, P2 1\nquestions to the person: 2\nsessions failed or started again: 2 (closer 02 failed, closer 02 started again)\ncommit: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Run of B4: 1 review round, 1 session, wall time 30m00s, active 30m00s, waiting n/a, other n/a\n\nRole   Round  Sessions  Agent  Model  Effort    Time  Input  Output  Cache read  Cache write\ndev    01            1  agy    null   null    30m00s    n/a     n/a         n/a          n/a\nTotal                1                        30m00s    n/a     n/a         n/a          n/a\n\nround 01: no decision\nquestions to the person: 0\nsessions failed or started again: 0\ncommit: none (Not committed: unresolved conflicts)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Run of B6: 1 review round, 2 sessions, wall time 1h50m, active 1h00m, waiting 50m00s, other 0s\n\nRole   Round  Sessions  Agent  Model  Effort    Time  Input  Output  Cache read  Cache write\ndev    01            1  agy    null   null    30m00s    n/a     n/a         n/a          n/a\nlead   01            1  agy    null   null    40m00s    n/a     n/a         n/a          n/a\nTotal                2                         1h10m    n/a     n/a         n/a          n/a\n\nround 01: no decision\nquestions to the person: 0\nsessions failed or started again: 0\ncommit: none\n"
+  }
+]

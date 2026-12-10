@@ -1,0 +1,68 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (review)\nCode:  WARNING: .blt/docs/d00000000001/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/d00000000001/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B1 (the lead; extra auditors in parallel: blt-loop audit B1 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B2 (review)\nCode:  WARNING: .blt/docs/d00000000002/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/d00000000002/review/round-01\n  handoff: missing\n  reports: none\n  decision: changes needed [by hand]\n\nNext: blt-loop audit B2 (the lead returns it with blt rework)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B3 (review)\nCode:  WARNING: .blt/docs/d00000000003/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/d00000000003/review/round-01\n  handoff: missing\n  reports: none\n  decision: accepted [by hand]\n\nNext: blt-loop close B3 (the closer integrates and closes it)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B4 (review)\nCode:  WARNING: .blt/docs/d00000000004/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/d00000000004/review/round-01\n  handoff: missing\n  reports: none\n  decision: in progress [by hand]\n\nNext: blt-loop audit B4 (the lead continues the round)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B5 (review)\nCode:  WARNING: .blt/docs/d00000000005/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/d00000000005/review/round-01\n  handoff: missing\n  reports: none\n  decision: unrecognized verdict [by hand]\n\nNext: blt-loop audit B5 (the lead continues the round)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B6 (review)\nCode:  WARNING: .blt/docs/d00000000006/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/d00000000006/review/round-01\n  handoff: missing\n  reports: none\n  decision: accepted with notes [by hand]\n\nNext: blt-loop audit B6 (the lead returns it with blt rework)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B7 (review)\nCode:  WARNING: .blt/docs/d00000000007/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/d00000000007/review/round-01\n  handoff: missing\n  report 2: no findings [by hand]\n  decision: none\n\nNext: blt-loop audit B7 (the lead; reports: 2)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B8 (review)\nCode:  WARNING: .blt/docs/d00000000008/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/d00000000008/review/round-01\n  handoff: missing\n  report 2: no findings [by hand]\n  report 5: accepted [by hand]\n  decision: none\n\nNext: blt-loop audit B8 (the lead; reports: 2, 5)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B9 (proposed)\nNo review rounds yet.\n\nNext: a person approves it (blt approve B9)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B10 (weird)\nNo review rounds yet.\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B11 (review)\nCode:  WARNING: .blt/docs/d00000000011/review/round-00/handoff.md is missing; the developer did not hand over this round.\nNo review rounds yet.\n\nNext: blt-loop audit B11 (the lead; extra auditors in parallel: blt-loop audit B11 --extra)\n"
+  }
+]

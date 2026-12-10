@@ -1,0 +1,194 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B1, optionally after blt-loop design B1, blt-loop arch B1 and blt-loop audit B1\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B2 (open)\nNo review rounds yet.\n\nNext: a person clears the defer (blt defer B2 --clear)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B3 (claimed, dev)\nNo review rounds yet.\n\nNext: blt-loop dev B3\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B4 (claimed, designer)\nNo review rounds yet.\n\nNext: a person clears the defer (blt defer B4 --clear)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B5 (open)\nNo review rounds yet.\n\nNext: blt-loop design B5 (the designer goes first)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B6 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B6, optionally after blt-loop arch B6 and blt-loop audit B6\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B7 (claimed, architect)\nNo review rounds yet.\n\nNext: blt-loop arch B7 (the architect continues)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B8 (claimed, qa)\nNo review rounds yet.\n\nNext: blt-loop dev B8\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B9 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000009/contract-audit.md [by hand]\n  verdict: changes needed\nNo review rounds yet.\n\nNext: blt-loop dev B9 (open contract findings as notes)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B10 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000010/contract-audit.md [by hand]\n  verdict: changes needed\nNo review rounds yet.\n\nNext: blt-loop design B10 (the designer wrote the contract)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B11 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000011/contract-audit.md [by hand]\n  verdict: changes needed\nNo review rounds yet.\n\nNext: blt-loop arch B11 (the architect wrote the contract)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B12 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000012/contract-audit.md [by hand]\n  verdict: changes needed, 1 finding (P1: 1)\nNo review rounds yet.\n\nNext: blt-loop design B12 (the owner of the findings)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B13 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000013/contract-audit.md [by hand]\n  verdict: changes needed, 1 finding (P1: 1)\nNo review rounds yet.\n\nNext: blt-loop arch B13 (the owner of the findings)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B14 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000014/contract-audit.md [by hand]\n  verdict: changes needed, 2 findings (P1: 2)\nNo review rounds yet.\n\nNext: blt-loop design B14, then blt-loop arch B14 (the owners of the findings)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B15 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000015/contract-audit.md [by hand]\n  verdict: changes needed, 1 finding (P1: 1)\nNo review rounds yet.\n\nNext: blt-loop design B15, then blt-loop arch B15 (no finding names an owner)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B16 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000016/contract-audit.md [by hand]\n  verdict: changes needed\nNo review rounds yet.\n\nNext: change the contract by hand and run blt unclaim B16\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B17 (claimed, contract-auditor)\nNo review rounds yet.\n\nNext: blt-loop audit B17 (the contract auditor continues)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B18 (claimed, contract-auditor)\n\nContract audit: .blt/docs/f00000000018/contract-audit.md [by hand]\n  verdict: accepted with notes, 1 finding (P3: 1)\nNo review rounds yet.\n\nNext: blt-loop audit B18 (the contract auditor continues)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B19 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B19, optionally after blt-loop arch B19 and blt-loop audit B19\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B20 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B20, optionally after blt-loop audit B20\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B21 (open)\n\nContract audit: .blt/docs/f00000000021/contract-audit.md [by hand]\n  verdict: no findings\n  audits: 1 of 3\nNo review rounds yet.\n\nNext: blt-loop dev B21\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B22 (open)\n\nContract audit: .blt/docs/f00000000022/contract-audit.md [by hand]\n  verdict: accepted with notes, 1 finding (P3: 1)\n  audits: 1 of 3\nNo review rounds yet.\n\nNext: blt-loop dev B22 (contract accepted with notes)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B23 (open)\n\nContract audit: .blt/docs/f00000000023/contract-audit.md [by hand]\n  verdict: changes needed\n  audits: 1 of 3\nNo review rounds yet.\n\nNext: blt-loop dev B23 (open contract findings as notes)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B24 (open)\n\nContract audit: .blt/docs/f00000000024/contract-audit.md [by hand]\n  verdict: changes needed\n  audits: 1 of 3\nNo review rounds yet.\n\nNext: blt-loop dev B24, optionally after blt-loop audit B24\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B25 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B25, optionally after blt-loop audit B25\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B26 (open)\n\nContract audit: .blt/docs/f00000000026/contract-audit.md [by hand]\n  verdict: in progress\n  audits: 1 of 3\nNo review rounds yet.\n\nNext: blt-loop dev B26, optionally after blt-loop audit B26\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B27 (open)\nPreparation: supervisor 2026-01-01 10:00:00: preparation: contract audit needed\nContract audit decision: needed\nNo review rounds yet.\n\nNext: blt-loop dev B27, optionally after blt-loop design B27, blt-loop arch B27 and blt-loop audit B27\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B28 (open)\nPreparation: supervisor 2026-01-01 10:00:00: preparation: contract audit not needed\nContract audit decision: not needed\nNo review rounds yet.\n\nNext: blt-loop dev B28, optionally after blt-loop design B28, blt-loop arch B28 and blt-loop audit B28\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B29 (open)\nPreparation: supervisor 2026-01-01 10:00:00: preparation: contract audit done by hand\nContract audit decision: done by hand\nNo review rounds yet.\n\nNext: blt-loop dev B29, optionally after blt-loop design B29, blt-loop arch B29 and blt-loop audit B29\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B30 (open)\nPreparation: supervisor 2026-01-01 10:00:00: preparation: choose an approach\nContract audit decision: not decided\nNo review rounds yet.\n\nNext: blt-loop dev B30, optionally after blt-loop design B30, blt-loop arch B30 and blt-loop audit B30\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B31 (open, dev)\nNo review rounds yet.\n\nNext: blt-loop dev B31, optionally after blt-loop design B31, blt-loop arch B31 and blt-loop audit B31\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B32 (claimed, dev)\nNo review rounds yet.\n\nNext: blt-loop arch B32 (the architect goes first)\n"
+  }
+]

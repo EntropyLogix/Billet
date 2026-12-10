@@ -1,0 +1,62 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (review)\nWorktree: not recorded in the handoff; the code is read in Root\nCode:  matches the handoff (HEAD <commit:main> diff e69de29bb2d1 untracked e69de29bb2d1)\n\nRound 01: .blt/docs/a00000000001/review/round-01\n  handoff: present [by hand]\n  report 2: accepted, 1 finding (P3: 1) [by hand]\n  report lead: changes needed, 2 findings (P1: 1, P2: 1) [by hand]\n  decision: changes needed, 1 change (P1: 1) [by hand]\n\nRound 02: .blt/docs/a00000000001/review/round-02\n  handoff: present [claude, m1, high]\n  reports: none\n  decision: none\n\nNext: blt-loop audit B1 (the lead; extra auditors in parallel: blt-loop audit B1 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Round 01: .blt/docs/a00000000001/review/round-01\n  handoff: .blt/docs/a00000000001/review/round-01/handoff.md\n\n  report 2: .blt/docs/a00000000001/review/round-01/audit-2.md\n    accepted\n    - 2-1 (P3) Note one\n\n  report lead: .blt/docs/a00000000001/review/round-01/audit-lead.md\n    changes needed\n    - A-1 (P1) First finding\n    - A-2 (P2) Second finding\n\n  decision: .blt/docs/a00000000001/review/round-01/decision.md\n    changes needed\n    - D1 (P1) Fix it\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Round 02: .blt/docs/a00000000001/review/round-02\n  handoff: .blt/docs/a00000000001/review/round-02/handoff.md\n\n  reports: none\n\n  decision: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B2 (review)\nCode:  WARNING: .blt/docs/a00000000002/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/a00000000002/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B2 (the lead; extra auditors in parallel: blt-loop audit B2 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B3 (review)\nWorktree: not recorded in the handoff; the code is read in Root\nCode:  WARNING: the handoff has no fingerprint; the audited code state is unknown.\n\nRound 01: .blt/docs/a00000000003/review/round-01\n  handoff: present [by hand]\n  reports: none\n  decision: none\n\nNext: blt-loop audit B3 (the lead; extra auditors in parallel: blt-loop audit B3 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B4 (review)\nWorktree: not recorded in the handoff; the code is read in Root\nCode:  WARNING: CHANGED since the handoff.\n  handoff: HEAD ffffffffffffffffffffffffffffffffffffffff diff 111111111111 untracked 222222222222\n  now:     HEAD <commit:main> diff e69de29bb2d1 untracked e69de29bb2d1\n\nRound 01: .blt/docs/a00000000004/review/round-01\n  handoff: present [by hand]\n  reports: none\n  decision: none\n\nNext: blt-loop audit B4 (the lead; extra auditors in parallel: blt-loop audit B4 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B5 (review)\nWorktree: gone (branch main)\nCode:  WARNING: the recorded worktree gone does not exist.\n\nRound 01: .blt/docs/a00000000005/review/round-01\n  handoff: present [by hand]\n  reports: none\n  decision: none\n\nNext: blt-loop audit B5 (the lead; extra auditors in parallel: blt-loop audit B5 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B6 (open)\n\nRound 01: .blt/docs/a00000000006/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop dev B6, optionally after blt-loop design B6, blt-loop arch B6 and blt-loop audit B6\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B1 (review)\nWorktree: not recorded in the handoff; the code is read in Root\nCode:  matches the handoff (HEAD <commit:main> diff e69de29bb2d1 untracked e69de29bb2d1)\n\nRound 01: .blt/docs/a00000000001/review/round-01\n  handoff: present [by hand]\n  report 2: accepted, 1 finding (P3: 1) [by hand]\n  report lead: changes needed, 2 findings (P1: 1, P2: 1) [by hand]\n  decision: changes needed, 1 change (P1: 1) [by hand]\n\nRound 02: .blt/docs/a00000000001/review/round-02\n  handoff: present [claude, m1, high]\n  reports: none\n  decision: none\n\nNext: blt-loop audit B1 (the lead; extra auditors in parallel: blt-loop audit B1 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B7 (review)\nWorktree: . (branch main)\nCode:  matches the handoff (HEAD <commit:main> diff e69de29bb2d1 untracked e69de29bb2d1)\n\nRound 01: .blt/docs/a00000000007/review/round-01\n  handoff: present [by hand]\n  reports: none\n  decision: none\n\nNext: blt-loop audit B7 (the lead; extra auditors in parallel: blt-loop audit B7 --extra)\n"
+  }
+]

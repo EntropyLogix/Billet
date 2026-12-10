@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static N: AtomicUsize = AtomicUsize::new(0);
@@ -111,11 +113,67 @@ impl Sandbox {
         if let Some(rest) = rel.strip_prefix("${HOME}") {
             return Self::under(&self.home, rest);
         }
+        if let Some(rest) = rel.strip_prefix("${STATE:") {
+            let Some(end) = rest.find('}') else {
+                return Err(format!("bad path {rel:?}"));
+            };
+            let base = self.state_dir(&self.place(&rest[..end])?)?;
+            return Self::under(&base, &rest[end + 1..]);
+        }
         Ok(self.root.join(rel))
     }
 
     pub fn work(&self, rel: &str) -> PathBuf {
         self.work.join(rel)
+    }
+
+    pub fn state_dir(&self, root: &Path) -> Result<PathBuf, String> {
+        let canonical =
+            fs::canonicalize(root).map_err(|e| format!("state root {}: {e}", root.display()))?;
+        #[cfg(unix)]
+        let bytes = canonical.as_os_str().as_encoded_bytes();
+        #[cfg(windows)]
+        let bytes = {
+            let text = canonical.to_string_lossy().replace('\\', "/");
+            let text = match text.strip_prefix("//?/UNC/") {
+                Some(rest) => format!("//{rest}"),
+                None => text
+                    .strip_prefix("//?/")
+                    .map(str::to_string)
+                    .unwrap_or(text),
+            };
+            text.into_bytes()
+        };
+        let mut child = Command::new(crate::real_git()?)
+            .args(["hash-object", "--stdin"])
+            .current_dir(&canonical)
+            .env_clear()
+            .envs(self.env(self.bin.as_os_str()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("git hash-object: {e}"))?;
+        let mut stdin = child.stdin.take().ok_or("git hash-object: no stdin")?;
+        stdin
+            .write_all(bytes.as_ref())
+            .and_then(|()| stdin.flush())
+            .map_err(|e| format!("git hash-object stdin: {e}"))?;
+        drop(stdin);
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("git hash-object: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "git hash-object: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        let prefix = std::str::from_utf8(&out.stdout)
+            .ok()
+            .and_then(|s| s.get(..16))
+            .filter(|p| p.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or("git hash-object: invalid id")?;
+        Ok(self.root.join("xdg/state/blt-loop").join(prefix))
     }
 
     pub fn expand(&self, text: &str) -> String {

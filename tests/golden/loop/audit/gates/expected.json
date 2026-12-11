@@ -1,0 +1,44 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: issue B9 not found\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is proposed: the contract auditor works on open issues.\nNext: a person approves it (blt approve B1)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is deferred until 2999-01-01: the contract auditor works on issues that are not deferred.\nNext: a person clears the defer (blt defer B1 --clear)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is deferred until 2999-01-01: the contract auditor works on issues that are not deferred.\nNext: a person clears the defer (blt defer B1 --clear)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: second read failed\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is in review: the contract auditor works on open issues, before review.\nNext: blt-loop audit B1 (the lead; extra auditors in parallel: blt-loop audit B1 --extra)\n",
+    "stdout": ""
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "source": "written",
+  "linux_only": true,
+  "env": {"BLT_LOOP_INTERNAL": "1"},
+  "stubs": {
+    "blt": [
+      {"args": ["show", "B1", "--json"], "stdout": "{\"id\":\"B1\",\"key\":\"100000000a\",\"status\":\"claimed\",\"assignee\":\"contract-auditor\",\"docs_dir\":\".blt/docs/100000000a/\",\"notes\":\"\",\"history\":\"\"}\n"},
+      {"args": ["show", "B1", "--json"], "stdout": "{\"id\":\"B1\",\"key\":\"100000000a\",\"status\":\"claimed\",\"assignee\":\"contract-auditor\",\"docs_dir\":\".blt/docs/100000000a/\",\"notes\":\"\",\"history\":\"\"}\n"}
+    ]
+  },
+  "setup": [
+    {"write": "work/.blt/docs/100000000a/contract-audit.md", "text": "## Verdict\n\nchanges needed\n"},
+    {"symlink": "work/.blt/docs/100000000a/contract-audit-prev.md", "target": "absent.md"}
+  ],
+  "calls": [{"args": ["audit", "B1"], "cwd": "work"}]
+}

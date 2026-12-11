@@ -1,4 +1,5 @@
 mod config;
+mod contract_role;
 mod fingerprint;
 mod issue;
 mod jq_text;
@@ -192,17 +193,22 @@ fn run() -> io::Result<u8> {
         b"status" => status::run(rest, &self_path),
         b"report" => report::run(rest),
         b"navigate" => navigate::run(rest, &self_path),
+        b"design" => contract_role::run(contract_role::Role::Design, rest, &self_path),
+        b"arch" => contract_role::run(contract_role::Role::Arch, rest, &self_path),
+        b"audit" => contract_role::run(contract_role::Role::Audit, rest, &self_path),
         b"designer" => renamed(command, b"design", rest, &self_path),
         b"architect" => renamed(command, b"arch", rest, &self_path),
         b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),
-        _ => {
-            io::stderr().write_all(text::USAGE.as_bytes())?;
-            let mut msg = b"unknown role \"".to_vec();
-            msg.extend_from_slice(command.as_encoded_bytes());
-            msg.push(b'"');
-            refuse(&msg, None)
-        }
+        _ => unknown(command),
     }
+}
+
+fn unknown(command: &OsStr) -> io::Result<u8> {
+    io::stderr().write_all(text::USAGE.as_bytes())?;
+    let mut msg = b"unknown role \"".to_vec();
+    msg.extend_from_slice(command.as_encoded_bytes());
+    msg.push(b'"');
+    refuse(&msg, None)
 }
 
 fn main() -> ExitCode {

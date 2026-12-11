@@ -1,0 +1,218 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/docs/1000000001/contract-audit-prev.md",
+      "text": "Stale audit\n"
+    },
+    {
+      "write": "work/.blt/docs/1000000001/design.md",
+      "text": "# Design\n"
+    },
+    {
+      "write": "work/.blt/docs/1000000001/architecture.md",
+      "text": "# Architecture\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/docs/1000000001/contract-audit.md",
+          "text": "# Old audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/docs/1000000001/contract-audit.md",
+          "text": "## Verdict\n\naccepted with notes\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/docs/1000000001/contract-audit.md",
+          "text": "## Verdict\n\nno findings\n"
+        },
+        {
+          "write": "work/.blt/docs/1000000001/contract-audit-prev.md",
+          "text": "# Old audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/docs/1000000001/contract-audit.md",
+          "text": "## Verdict\n\nunknown verdict\n"
+        },
+        {
+          "write": "work/.blt/docs/1000000001/contract-audit-prev.md",
+          "text": "# Old audit\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"
+        }
+      ]
+    }
+  ],
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "claim",
+          "B1",
+          "--by",
+          "contract-auditor",
+          "--force"
+        ],
+        "stdout": "first line\nsecond line\n\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"- 2026-01-01 00:00:00 UTC designer: design ready: view\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"- 2026-01-01 00:00:00 UTC designer: design ready: view\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"- 2026-01-01 02:00:00 UTC architect: contract ready: rule\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"- 2026-01-01 02:00:00 UTC architect: contract ready: rule\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"- 2026-01-01 02:00:00 UTC architect: contract ready: rule\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"- 2026-01-01 02:00:00 UTC architect: contract ready: rule\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"- 2026-01-01 00:00:00 UTC designer: design ready: view\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"- 2026-01-01 00:00:00 UTC designer: design ready: view\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      }
+    ]
+  }
+}

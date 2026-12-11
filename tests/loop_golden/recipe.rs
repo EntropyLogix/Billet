@@ -55,6 +55,10 @@ pub enum Step {
     Mkdir {
         path: String,
     },
+    Rename {
+        from: String,
+        to: String,
+    },
     Chmod {
         path: String,
         mode: u32,
@@ -266,6 +270,17 @@ fn step(value: &Value, ctx: &str) -> Result<Step, String> {
             }
         };
         return Ok(Step::Write { path, bytes });
+    }
+    if map.contains_key("rename") {
+        let map = keys(value, &["rename", "to"], ctx)?;
+        let from = string(&map["rename"], &format!("{ctx}.rename"))?;
+        let to = string(
+            map.get("to").ok_or_else(|| format!("{ctx}.to: required"))?,
+            &format!("{ctx}.to"),
+        )?;
+        check_rel(&from, &format!("{ctx}.rename"))?;
+        check_rel(&to, &format!("{ctx}.to"))?;
+        return Ok(Step::Rename { from, to });
     }
     if map.contains_key("mkdir") {
         keys(value, &["mkdir"], ctx)?;

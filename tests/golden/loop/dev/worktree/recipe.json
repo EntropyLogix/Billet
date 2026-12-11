@@ -1,0 +1,586 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
+    },
+    {
+      "write": "work/.blt/open/100000000a.md",
+      "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Fix THING, now!\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/200000000b.md",
+      "text": "---\nid: \"200000000b\"\nnumber: 2\ntitle: \"\u00dcn\u00efcod\u00e9 STUFF \u2014 x/y\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/300000000c.md",
+      "text": "---\nid: \"300000000c\"\nnumber: 3\ntitle: \"B3\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/400000000d.md",
+      "text": "---\nid: \"400000000d\"\nnumber: 4\ntitle: \"B4\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/500000000e.md",
+      "text": "---\nid: \"500000000e\"\nnumber: 5\ntitle: \"B5\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/600000000f.md",
+      "text": "---\nid: \"600000000f\"\nnumber: 6\ntitle: \"B6\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/70000000b7.md",
+      "text": "---\nid: \"70000000b7\"\nnumber: 7\ntitle: \"Detached\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/80000000b8.md",
+      "text": "---\nid: \"80000000b8\"\nnumber: 8\ntitle: \"X\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/90000000b9.md",
+      "text": "---\nid: \"90000000b9\"\nnumber: 9\ntitle: \"X\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000009\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC reopened: regressions\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/90000000b9/review/round-01/handoff.md",
+      "text": "# Handoff: B9, round 01\n\nWorktree: ../old-b9\nBranch: old\n"
+    },
+    {
+      "mkdir": "old-b9"
+    },
+    {
+      "write": "work/.blt/open/10000000ba.md",
+      "text": "---\nid: \"10000000ba\"\nnumber: 10\ntitle: \"X\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff0000000a\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC rework requested: round 01\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/10000000ba/review/round-02/handoff.md",
+      "text": "# Handoff: B10, round 02\n\nWorktree: ../work-b10\nBranch: b10-x\n"
+    },
+    {
+      "mkdir": "work-b10"
+    },
+    {
+      "write": "work/.blt/open/11000000bb.md",
+      "text": "---\nid: \"11000000bb\"\nnumber: 11\ntitle: \"X\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff0000000b\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC rework requested: round 01\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/11000000bb/review/round-02/handoff.md",
+      "text": "# Handoff: B11, round 02\n\nWorktree: ../gone-b11\nBranch: b11-x\n"
+    },
+    {
+      "write": "work/.blt/open/14000000bc.md",
+      "text": "---\nid: \"14000000bc\"\nnumber: 14\ntitle: \"B14\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "mkdir": "nogit"
+    },
+    {
+      "mkdir": "nogit/.blt/open"
+    },
+    {
+      "mkdir": "nogit/.blt/closed"
+    },
+    {
+      "mkdir": "nogit/.blt/docs"
+    },
+    {
+      "write": "nogit/.blt/config.json",
+      "text": "{\n  \"prefix\": \"B\"\n}\n"
+    },
+    {
+      "write": "nogit/.blt/.gitattributes",
+      "text": "* text eol=lf\n"
+    },
+    {
+      "write": "nogit/.blt/.gitignore",
+      "text": "*.tmp-*\n"
+    },
+    {
+      "write": "nogit/.blt/.lock",
+      "text": ""
+    },
+    {
+      "write": "nogit/.blt/memory.md",
+      "text": "# Project Memory\n"
+    },
+    {
+      "write": "nogit/.blt/config.json",
+      "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
+    },
+    {
+      "write": "nogit/.blt/config.json",
+      "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
+    },
+    {
+      "write": "nogit/.blt/open/12000000bd.md",
+      "text": "---\nid: \"12000000bd\"\nnumber: 12\ntitle: \"B12\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "git": [
+        "clone",
+        "-q",
+        "--bare",
+        "work",
+        "bare"
+      ],
+      "cwd": "."
+    },
+    {
+      "git": [
+        "-C",
+        "bare",
+        "worktree",
+        "add",
+        "--quiet",
+        "../linked"
+      ],
+      "cwd": "."
+    },
+    {
+      "mkdir": "linked/.blt/open"
+    },
+    {
+      "mkdir": "linked/.blt/closed"
+    },
+    {
+      "mkdir": "linked/.blt/docs"
+    },
+    {
+      "write": "linked/.blt/config.json",
+      "text": "{\n  \"prefix\": \"B\"\n}\n"
+    },
+    {
+      "write": "linked/.blt/.gitattributes",
+      "text": "* text eol=lf\n"
+    },
+    {
+      "write": "linked/.blt/.gitignore",
+      "text": "*.tmp-*\n"
+    },
+    {
+      "write": "linked/.blt/.lock",
+      "text": ""
+    },
+    {
+      "write": "linked/.blt/memory.md",
+      "text": "# Project Memory\n"
+    },
+    {
+      "write": "linked/.blt/config.json",
+      "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
+    },
+    {
+      "write": "linked/.blt/config.json",
+      "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
+    },
+    {
+      "write": "linked/.blt/open/13000000be.md",
+      "text": "---\nid: \"13000000be\"\nnumber: 13\ntitle: \"B13\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "mkdir": "old-b9"
+    },
+    {
+      "write": "work/.blt/open/17000000b7.md",
+      "text": "---\nid: \"17000000b7\"\nnumber: 17\ntitle: \"Stale registered\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n\n\n## Notes\n\n"
+    },
+    {
+      "symlink": "work-b17",
+      "target": "gone-dir"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "dev",
+        "B1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B2"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/200000000b.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/200000000b.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B14"
+      ],
+      "cwd": "linked2",
+      "setup": [
+        {
+          "git": [
+            "worktree",
+            "add",
+            "--quiet",
+            "../linked2"
+          ],
+          "cwd": "work"
+        }
+      ],
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/14000000bc.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/14000000bc.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B3"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "mkdir": "work-b3"
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B4"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "git": [
+            "branch",
+            "b4-b4"
+          ],
+          "cwd": "work"
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B5"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "mkdir": "work-b5"
+        },
+        {
+          "git": [
+            "branch",
+            "b5-b5"
+          ],
+          "cwd": "work"
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B6"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "git": [
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "stale",
+            "../work-b6",
+            "main"
+          ],
+          "cwd": "work"
+        },
+        {
+          "rename": "work-b6",
+          "to": "moved-b6"
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B8"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "git": [
+            "update-ref",
+            "refs/heads/b8-x/nested",
+            "HEAD"
+          ],
+          "cwd": "work"
+        }
+      ],
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/80000000b8.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/80000000b8.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B9"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B10"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"checkout\"\n  }\n}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B11"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B12"
+      ],
+      "cwd": "nogit",
+      "env": {
+        "BLT_DIR": "${CASE}/nogit/.blt"
+      }
+    },
+    {
+      "args": [
+        "dev",
+        "B17"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B7"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
+        },
+        {
+          "git": [
+            "checkout",
+            "-q",
+            "--detach"
+          ],
+          "cwd": "work"
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B13"
+      ],
+      "cwd": "linked",
+      "env": {
+        "BLT_DIR": "${CASE}/linked/.blt"
+      }
+    },
+    {
+      "args": [
+        "dev",
+        "B1"
+      ],
+      "cwd": "work-b1"
+    },
+    {
+      "args": [
+        "dev",
+        "B15"
+      ],
+      "cwd": "linked15",
+      "env": {
+        "BLT_DIR": "${CASE}/linked15/.blt"
+      },
+      "setup": [
+        {
+          "git": [
+            "checkout",
+            "-q",
+            "main"
+          ],
+          "cwd": "work"
+        },
+        {
+          "git": [
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "linked15",
+            "../linked15",
+            "main"
+          ],
+          "cwd": "work"
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "side"
+          ],
+          "cwd": "linked15"
+        },
+        {
+          "mkdir": "linked15/.blt/open"
+        },
+        {
+          "mkdir": "linked15/.blt/closed"
+        },
+        {
+          "mkdir": "linked15/.blt/docs"
+        },
+        {
+          "write": "linked15/.blt/.gitattributes",
+          "text": "* text eol=lf\n"
+        },
+        {
+          "write": "linked15/.blt/.gitignore",
+          "text": "*.tmp-*\n"
+        },
+        {
+          "write": "linked15/.blt/.lock",
+          "text": ""
+        },
+        {
+          "write": "linked15/.blt/memory.md",
+          "text": "# Project Memory\n"
+        },
+        {
+          "write": "linked15/.blt/config.json",
+          "text": "{\"prefix\":\"B\",\"loop\":{\"mode\":\"worktree\"}}\n"
+        },
+        {
+          "write": "linked15/.blt/open/15000000bf.md",
+          "text": "---\nid: \"15000000bf\"\nnumber: 15\ntitle: \"Use the main branch\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+        }
+      ],
+      "normalize": [
+        {
+          "target": "file:linked15/.blt/open/15000000bf.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:linked15/.blt/open/15000000bf.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    }
+  ]
+}

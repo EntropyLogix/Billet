@@ -1,0 +1,113 @@
+{
+  "source": "written",
+  "ported": true,
+  "setup": [
+    {
+      "mkdir": "work"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "dev",
+        "--help"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "--help"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "--help",
+        "--extra"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "design",
+        "--help"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "--help"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "--help"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "-h"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "-h"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "-h",
+        "--extra"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "design",
+        "-h"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "-h"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "status",
+        "-h"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

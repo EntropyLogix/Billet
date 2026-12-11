@@ -6,6 +6,7 @@ mod jq_text;
 mod json;
 mod navigate;
 mod report;
+mod review_role;
 mod session_state;
 mod status;
 mod text;
@@ -195,7 +196,8 @@ fn run() -> io::Result<u8> {
         b"navigate" => navigate::run(rest, &self_path),
         b"design" => contract_role::run(contract_role::Role::Design, rest, &self_path),
         b"arch" => contract_role::run(contract_role::Role::Arch, rest, &self_path),
-        b"audit" => contract_role::run(contract_role::Role::Audit, rest, &self_path),
+        b"dev" => review_role::dev(rest, &self_path),
+        b"audit" => review_role::audit(rest, &self_path),
         b"designer" => renamed(command, b"design", rest, &self_path),
         b"architect" => renamed(command, b"arch", rest, &self_path),
         b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),

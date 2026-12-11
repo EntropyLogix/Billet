@@ -1,0 +1,77 @@
+{
+  "source": "written",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\"prefix\":\"B\",\"loop\":{\"mode\":\"worktree\"}}\n"
+    },
+    {
+      "write": "work/.blt/open/300000000c.md",
+      "text": "---\nid: \"300000000c\"\nnumber: 3\ntitle: \"Code folder fault\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000003\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/300000000c/review/round-01/handoff.md",
+      "text": "# Handoff: B3, round 01\n\nWorktree: ../plain\nBranch: b3-x\n\nFingerprint: HEAD a diff b untracked c\n"
+    },
+    {
+      "mkdir": "plain"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "plain"
+    },
+    {
+      "git": [
+        "config",
+        "core.worktree",
+        "${CASE}/missing"
+      ],
+      "cwd": "plain"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "audit",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B3",
+        "--extra"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

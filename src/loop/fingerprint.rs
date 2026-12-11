@@ -111,26 +111,48 @@ fn fingerprint_in(top: &Path) -> Vec<u8> {
     line
 }
 
-fn top_of(cwd: &Path) -> Option<PathBuf> {
-    let git = on_path("git", Some(cwd))?;
+pub(crate) enum FingerprintAt {
+    Found(Vec<u8>),
+    GitFailed,
+    Unavailable,
+}
+
+fn can_enter(path: &Path) -> bool {
+    let is_dir = path.is_dir();
+    #[cfg(unix)]
+    let is_dir = is_dir && crate::unix::can_execute(path);
+    is_dir
+}
+
+pub(crate) fn at(cwd: &Path) -> FingerprintAt {
+    if !can_enter(cwd) {
+        return FingerprintAt::Unavailable;
+    }
+    let Some(git) = on_path("git", Some(cwd)) else {
+        return FingerprintAt::GitFailed;
+    };
     let out = Command::new(git)
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .output();
+    let Ok(out) = out else {
+        return if can_enter(cwd) {
+            FingerprintAt::GitFailed
+        } else {
+            FingerprintAt::Unavailable
+        };
+    };
     if !out.status.success() {
-        return None;
+        return FingerprintAt::GitFailed;
     }
     let top = PathBuf::from(os_from_bytes(
         out.stdout.strip_suffix(b"\n").unwrap_or(&out.stdout),
     ));
-    top.is_dir().then_some(top)
-}
-
-pub(crate) fn at(cwd: &Path) -> Option<Vec<u8>> {
-    let top = top_of(cwd)?;
-    Some(fingerprint_in(&top))
+    if !can_enter(&top) {
+        return FingerprintAt::Unavailable;
+    }
+    FingerprintAt::Found(fingerprint_in(&top))
 }
 
 pub fn run() -> io::Result<u8> {

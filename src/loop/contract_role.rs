@@ -1,5 +1,5 @@
 use crate::issue::{self, Issue};
-use crate::{os_from_bytes, path_bytes, quote, refuse, status, text};
+use crate::{os_from_bytes, path_bytes, refuse, status, text};
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -55,7 +55,7 @@ impl Role {
     }
 }
 
-fn routes_to_contract_audit(issue: &Issue) -> bool {
+pub(crate) fn routes_to_contract_audit(issue: &Issue) -> bool {
     matches!(issue.status.as_str(), "proposed" | "open")
         || (issue.status == "claimed"
             && matches!(
@@ -64,7 +64,7 @@ fn routes_to_contract_audit(issue: &Issue) -> bool {
             ))
 }
 
-fn reload(issue: &Issue, id: &OsStr) -> Result<Issue, u8> {
+pub(crate) fn reload(issue: &Issue, id: &OsStr) -> Result<Issue, u8> {
     issue::load_at(id, issue.root.clone(), issue.blt_dir.clone())
 }
 
@@ -126,17 +126,26 @@ pub(crate) fn run(role: Role, args: &[OsString], self_path: &Path) -> io::Result
             Ok(first)
         }
     };
+    run_loaded(role, loaded, &loop_name, self_path)
+}
+
+pub(crate) fn run_loaded(
+    role: Role,
+    loaded: Result<Issue, u8>,
+    loop_name: &[u8],
+    self_path: &Path,
+) -> io::Result<u8> {
     let issue = match loaded {
         Ok(issue) => issue,
         Err(code) => return Ok(code),
     };
-    if let Some((message, next)) = gate(&issue, role, &loop_name) {
+    if let Some((message, next)) = gate(&issue, role, loop_name) {
         return refuse(&message, next.as_deref());
     }
     let Some((issue, claim)) = take_claim(issue, role)? else {
         return Ok(2);
     };
-    show_role(&issue, role, &claim, &loop_name, self_path)
+    show_role(&issue, role, &claim, loop_name, self_path)
 }
 
 fn gate(issue: &Issue, role: Role, loop_name: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
@@ -203,7 +212,7 @@ fn gate(issue: &Issue, role: Role, loop_name: &[u8]) -> Option<(Vec<u8>, Option<
     Some((message, next))
 }
 
-fn blt(issue: &Issue, args: &[&str], capture: bool) -> Option<Output> {
+pub(crate) fn blt(issue: &Issue, args: &[&str], capture: bool) -> Option<Output> {
     let mut cmd = issue::command("blt", &issue.root).ok()?;
     cmd.args(args)
         .stdin(Stdio::inherit())
@@ -255,7 +264,7 @@ fn take_claim(issue: Issue, role: Role) -> io::Result<Option<(Issue, Vec<u8>)>> 
 
 const COMMON: &str = include_str!("../../loop/roles/common.md");
 const PREVIOUS: &str = "contract-audit-prev.md";
-const DOCS: &[(&str, &str)] = &[
+pub(crate) const DOCS: &[(&str, &str)] = &[
     ("summary.md", "archive summary"),
     ("design.md", "design"),
     ("architecture.md", "architecture"),
@@ -373,15 +382,7 @@ fn show_role(
         create_document(&path, role, id)
     };
     let root = path_bytes(&issue.root);
-    let mut blt = b"cd ".to_vec();
-    blt.extend_from_slice(&quote(&root, false));
-    blt.extend_from_slice(b" && ");
-    if let Some(dir) = &issue.blt_dir {
-        blt.extend_from_slice(b"BLT_DIR=");
-        blt.extend_from_slice(&quote(dir, false));
-        blt.push(b' ');
-    }
-    blt.extend_from_slice(b"blt");
+    let blt = issue::blt_command(issue);
     let mut out = io::stdout().lock();
     writeln!(
         out,

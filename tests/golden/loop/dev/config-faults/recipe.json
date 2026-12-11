@@ -1,0 +1,153 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "write": "work/.blt/docs/700000000g/contract-audit.md",
+      "text": "# Contract audit: B7\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"
+    },
+    {
+      "mkdir": "nog/.blt"
+    },
+    {
+      "mkdir": "bad/.blt"
+    },
+    {
+      "write": "bad/.blt/config.json",
+      "text": "{\"loop\":{\"mode\":\"bogus\"}}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "dev",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B8"
+      ],
+      "cwd": "nog"
+    },
+    {
+      "args": [
+        "dev",
+        "B9"
+      ],
+      "cwd": "bad"
+    },
+    {
+      "args": [
+        "dev",
+        "1"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"700000000g\", \"title\": \"Contract fixes ready\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/700000000g/\", \"notes\": \"- 2026-01-01 00:00:00 UTC supervisor: contract audit: go to dev\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "unclaim",
+          "B7"
+        ],
+        "stderr": "blt: cannot unclaim B7\n",
+        "status": 1
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"700000000g\", \"title\": \"Contract fixes ready\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/700000000g/\", \"notes\": \"- 2026-01-01 00:00:00 UTC supervisor: contract audit: go to dev\\n\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "unclaim",
+          "B7"
+        ],
+        "stdout": "unclaimed B7\n"
+      },
+      {
+        "args": [
+          "claim",
+          "B7",
+          "--by",
+          "dev"
+        ],
+        "stderr": "blt: cannot claim B7\n",
+        "status": 1
+      },
+      {
+        "args": [
+          "show",
+          "B8",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B8\", \"key\": \"800000000h\", \"title\": \"No config\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/800000000h/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B9\", \"key\": \"9000000009\", \"title\": \"Bad config\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/9000000009/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "1",
+          "--json"
+        ],
+        "stdout": "{\"id\":\"B1\",\"key\":\"100000000a\",\"title\":\"Open issue\",\"status\":\"open\",\"assignee\":null,\"readiness\":{\"deferred_until\":null},\"docs_dir\":\".blt/docs/100000000a/\",\"notes\":\"\",\"history\":\"\"}\n"
+      },
+      {
+        "args": [
+          "claim",
+          "B1",
+          "--by",
+          "dev"
+        ],
+        "stdout": "claimed B1 as dev\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\":\"B1\",\"key\":\"100000000a\",\"title\":\"Open issue\",\"status\":\"claimed\",\"assignee\":\"dev\",\"readiness\":{\"deferred_until\":null},\"docs_dir\":\".blt/docs/100000000a/\",\"notes\":\"\",\"history\":\"\"}\n"
+      }
+    ]
+  }
+}

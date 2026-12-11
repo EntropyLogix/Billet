@@ -1,0 +1,74 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : there is no work to do.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : the lead can audit only an issue in review.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : there is nothing to audit (an issue is audited while it is in review).\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : the designer works on open issues.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : the architect works on open issues.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue:  ()\nNo review rounds yet.\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : there is no work to do.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : the lead can audit only an issue in review.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : there is nothing to audit (an issue is audited while it is in review).\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : the designer works on open issues.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop:  is : the architect works on open issues.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue:  ()\nNo review rounds yet.\n"
+  }
+]

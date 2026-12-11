@@ -1,0 +1,50 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no topic x in <case>/work/real.\nNext: blt-loop navigate topic x\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot make <case>/work/dangling.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the file <case>/work/s1/index.md was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the file <case>/work/s2/topics was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the file <case>/work/s3/chapters/zed was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the file <case>/work/s4/topics/a.md was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the file <case>/work/s5/current.md was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the file <case>/work/s6/about.md was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  }
+]

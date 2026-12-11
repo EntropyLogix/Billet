@@ -35,9 +35,46 @@ impl Temp {
     }
 }
 
+#[cfg(unix)]
+fn open_up(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return;
+    };
+    if !meta.is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700));
+    }
+    if let Ok(list) = fs::read_dir(dir) {
+        for item in list.flatten() {
+            open_up(&item.path());
+        }
+    }
+}
+
 impl Drop for Temp {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        open_up(&self.0);
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    match fs::read(path) {
+        #[cfg(unix)]
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            use std::os::unix::fs::PermissionsExt;
+            let old = fs::metadata(path)?.permissions();
+            fs::set_permissions(path, fs::Permissions::from_mode(old.mode() | 0o400))?;
+            let bytes = fs::read(path);
+            fs::set_permissions(path, old)?;
+            bytes
+        }
+        other => other,
     }
 }
 
@@ -280,11 +317,24 @@ fn rel_key(root: &Path, path: &Path) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
+fn read_dir(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
+    match fs::read_dir(dir) {
+        Ok(list) => list.collect(),
+        #[cfg(unix)]
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            use std::os::unix::fs::PermissionsExt;
+            let old = fs::metadata(dir)?.permissions();
+            fs::set_permissions(dir, fs::Permissions::from_mode(old.mode() | 0o500))?;
+            let list = fs::read_dir(dir).and_then(Iterator::collect);
+            fs::set_permissions(dir, old)?;
+            list
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn walk(root: &Path, dir: &Path, out: &mut Snap) -> Result<(), String> {
-    let mut list = fs::read_dir(dir)
-        .map_err(|e| format!("snapshot {}: {e}", dir.display()))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("snapshot {}: {e}", dir.display()))?;
+    let mut list = read_dir(dir).map_err(|e| format!("snapshot {}: {e}", dir.display()))?;
     list.sort_by_key(|e| e.file_name());
     for item in list {
         let path = item.path();
@@ -306,7 +356,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Snap) -> Result<(), String> {
             out.insert(
                 key,
                 Entry::File(
-                    fs::read(&path).map_err(|e| format!("snapshot {}: {e}", path.display()))?,
+                    read_file(&path).map_err(|e| format!("snapshot {}: {e}", path.display()))?,
                 ),
             );
         } else {

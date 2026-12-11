@@ -126,7 +126,7 @@ fn find_registry(dir: &Path, stop: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
-fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
+pub fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
     let mut code = PathBuf::new();
     let mut main = PathBuf::new();
     let mut linked = false;
@@ -208,7 +208,11 @@ fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
     }
     if linked {
         let rel = here.strip_prefix(&code).unwrap_or(here);
-        let from = main.join(rel);
+        let from = if rel.as_os_str().is_empty() {
+            main.clone()
+        } else {
+            main.join(rel)
+        };
         return find_registry(&from, Some(&main))
             .map(|root| (root, None))
             .ok_or_else(|| {

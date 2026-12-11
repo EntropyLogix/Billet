@@ -1,0 +1,36 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/index.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/xdg/config/blt/loop.json\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/notes": {
+        "directory": true
+      },
+      "work/notes/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/notes/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+      },
+      "work/notes/topics": {
+        "directory": true
+      },
+      "xdg/config/blt/loop.json": {
+        "file": "{\n  \"navigator\": {\n    \"<case>/work\": {\n      \"dir\": \"<case>/work/notes\"\n    }\n  }\n}\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop file: <case>/xdg/config/blt/loop.json: the notes of <case>/work are in <case>/work/notes\nNotes: made <case>/work/notes\n"
+  }
+]

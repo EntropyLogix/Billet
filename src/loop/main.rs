@@ -1,6 +1,9 @@
+mod config;
 mod fingerprint;
 mod issue;
 mod jq_text;
+mod json;
+mod navigate;
 mod report;
 mod session_state;
 mod status;
@@ -186,6 +189,7 @@ fn run() -> io::Result<u8> {
         b"fingerprint" => fingerprint::run(),
         b"status" => status::run(rest, &self_path),
         b"report" => report::run(rest),
+        b"navigate" => navigate::run(rest, &self_path),
         b"designer" => renamed(command, b"design", rest, &self_path),
         b"architect" => renamed(command, b"arch", rest, &self_path),
         b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),

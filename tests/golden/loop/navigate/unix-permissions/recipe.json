@@ -1,0 +1,472 @@
+{
+  "source": "written",
+  "unix_only": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "api"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "db"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "zed",
+        "Zed"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "zed.q"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "general.new"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "open",
+        "general.api",
+        "z"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "done",
+        "general.T1"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator",
+          "mode": "755"
+        },
+        {
+          "write": "work/.navigator/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T1 2026-01-01 api: y\n"
+        },
+        {
+          "chmod": "work/.navigator",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "use",
+        "zed"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "general",
+        "New"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "move",
+        "general.api",
+        "zed"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "yak",
+        "Y"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator",
+          "mode": "755"
+        },
+        {
+          "chmod": "work/.navigator/chapters",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "move",
+        "general.api",
+        "zed"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator/chapters",
+          "mode": "755"
+        },
+        {
+          "chmod": "work/.navigator/chapters/zed/topics",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "move",
+        "general.api",
+        "zed"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator/chapters/zed/topics",
+          "mode": "755"
+        },
+        {
+          "chmod": "work/.navigator/chapters/zed",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "zed.new"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "general.n2"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator/chapters/zed",
+          "mode": "755"
+        },
+        {
+          "chmod": "work/.navigator/topics",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "decide",
+        "general.api",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "move",
+        "general.api",
+        "zed"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "decide",
+        "general.api",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator/topics",
+          "mode": "755"
+        },
+        {
+          "chmod": "work/.navigator/topics/db.md",
+          "mode": "000"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "general.api"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator/topics/db.md",
+          "mode": "644"
+        },
+        {
+          "chmod": "work/.navigator/open.md",
+          "mode": "000"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator/open.md",
+          "mode": "644"
+        },
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"locked/notes\"}}\n"
+        },
+        {
+          "mkdir": "work/locked"
+        },
+        {
+          "chmod": "work/locked",
+          "mode": "600"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/locked",
+          "mode": "755"
+        },
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"ro/notes\"}}\n"
+        },
+        {
+          "mkdir": "work/ro"
+        },
+        {
+          "chmod": "work/ro",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/ro",
+          "mode": "755"
+        }
+      ]
+    }
+  ]
+}

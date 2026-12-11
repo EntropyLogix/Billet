@@ -1,0 +1,122 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: no .blt registry found above <case>/outside\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- .blt/config.json is missing\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- .blt/config.json is not valid JSON\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the notes directory <case>/work/.navigator does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- the file is not a JSON object\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\nunset\nunset\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- the section is not a JSON object\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- no \"mode\" key\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- unknown key \"extra\"\n- unknown mode \"x\"; use \"worktree\" or \"checkout\"\n- \"navigator\" is not relative; give a path from the project root, for example \"../notes\"\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- unknown mode 5; use \"worktree\" or \"checkout\"\n- \"navigator\" is not relative; give a path from the project root, for example \"../notes\"\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- \"navigator\" is not a path\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- \"navigator\" is not a path\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- \"navigator\" is not a path\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- \"navigator\" is not a path\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the notes directory <case>/work/a​b does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the notes directory <case>/work/ab does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/config.json is not valid:\n- unknown key \"é\"\n- unknown mode \"bad\"; use \"worktree\" or \"checkout\"\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the notes directory <case>/notes does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the notes directory <case>/work/docs/nav does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the notes directory <case>/work/.navigator does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
+    "stdout": ""
+  }
+]

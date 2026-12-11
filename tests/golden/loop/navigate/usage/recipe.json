@@ -1,0 +1,287 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "bogus"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        ""
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "-h"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "make",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "a",
+        "b"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "a"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "use"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "use",
+        "a",
+        "b"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "a",
+        "b"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "decide",
+        "a"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "open",
+        "a"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "done"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "done",
+        "a",
+        "b"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "show"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "a",
+        "b"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "move",
+        "a"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "move",
+        "a",
+        "b",
+        "c"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

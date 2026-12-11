@@ -1,0 +1,54 @@
+{
+  "source": "written",
+  "unix_only": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "write": "work/.navigator/index.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+    },
+    {
+      "write": "work/.navigator/open.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+    },
+    {
+      "write": "work/.navigator/topics/api.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "next"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator/topics",
+          "mode": "300"
+        }
+      ]
+    }
+  ]
+}

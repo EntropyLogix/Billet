@@ -1,0 +1,69 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "setup": [
+    {
+      "mkdir": "work"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "blt": [
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "mkdir": "outside"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "outside",
+      "env": {
+        "BLT_DIR": "${CASE}/work/.blt"
+      }
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "outside",
+      "env": {
+        "BLT_DIR": "${CASE}/work/.blt"
+      }
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "outside",
+      "env": {
+        "BLT_DIR": "${CASE}/work/.blt"
+      },
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "[]\n"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1113 @@
+use super::{R, cat, deny_lines, dirname, exists, fsp, is_dir, name_ok, temp_name};
+use crate::path_bytes;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+pub(super) enum Failed {
+    At(Vec<u8>),
+    Make(Vec<Vec<u8>>),
+    Journal(AtPath),
+    Undo(Recovery),
+}
+
+type PathBytes = Vec<u8>;
+type WritePlan = (PathBytes, PathBytes, Option<PathBytes>);
+type Manifest = (
+    PathBytes,
+    Vec<WritePlan>,
+    Vec<(PathBytes, PathBytes)>,
+    Vec<PathBytes>,
+    Option<PathBytes>,
+);
+
+pub(super) struct AtPath {
+    pub(super) path: PathBuf,
+    pub(super) error: io::Error,
+}
+
+fn at_path(path: &Path) -> impl FnOnce(io::Error) -> AtPath + '_ {
+    |error| AtPath {
+        path: path.to_owned(),
+        error,
+    }
+}
+
+pub(super) struct Recovery {
+    pub(super) journal: PathBuf,
+    pub(super) failure: AtPath,
+}
+
+fn journal(path: &Path) -> impl FnOnce(io::Error) -> Recovery + '_ {
+    |error| Recovery {
+        journal: path.to_owned(),
+        failure: at_path(path)(error),
+    }
+}
+
+fn journal_at(path: &Path) -> impl FnOnce(io::Error) -> Failed + '_ {
+    |error| Failed::Journal(at_path(path)(error))
+}
+
+struct Plan {
+    notes: PathBytes,
+    writes: Vec<WritePlan>,
+    moves: Vec<(PathBytes, PathBytes)>,
+    dirs: Vec<PathBytes>,
+    loop_file: Option<PathBytes>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Notes,
+    LoopFile,
+}
+
+#[cfg(unix)]
+fn user_id() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    unsafe { geteuid() }
+}
+
+fn slot_key(bytes: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        String::from_utf8_lossy(bytes).to_lowercase().into_bytes()
+    } else {
+        bytes.to_vec()
+    }
+}
+
+fn slot_hash(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in slot_key(bytes) {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn states(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::Notes => &["new", "active", "done"],
+        Kind::LoopFile => &["new", "ref"],
+    }
+}
+
+fn slot_stem(kind: Kind, resource: &[u8]) -> String {
+    let what = match kind {
+        Kind::Notes => "notes",
+        Kind::LoopFile => "loop",
+    };
+    format!(".blt-nav-{what}-{:016x}.tmp.", slot_hash(resource))
+}
+
+fn slot_path(dir: &Path, kind: Kind, resource: &[u8], state: &str) -> PathBuf {
+    dir.join(format!("{}{state}", slot_stem(kind, resource)))
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+#[cfg(unix)]
+struct DirLock(#[allow(dead_code)] fs::File);
+#[cfg(windows)]
+struct DirLock(#[allow(dead_code)] sys::Mutex);
+
+impl DirLock {
+    fn acquire(dir: &Path, block: bool) -> io::Result<DirLock> {
+        #[cfg(unix)]
+        {
+            let file = fs::File::open(dir)?;
+            if block {
+                file.lock()?;
+            } else {
+                file.try_lock().map_err(|e| match e {
+                    fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                    fs::TryLockError::Error(e) => e,
+                })?;
+            }
+            Ok(DirLock(file))
+        }
+        #[cfg(windows)]
+        {
+            sys::Mutex::acquire(dir, block).map(DirLock)
+        }
+    }
+}
+
+pub(super) struct Scope {
+    kind: Kind,
+    resource: PathBuf,
+    dir: PathBuf,
+    lock: Rc<DirLock>,
+}
+
+struct Txn {
+    new: PathBuf,
+    active: PathBuf,
+    done: PathBuf,
+}
+
+fn write_slot(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    let result = file.write_all(bytes).and_then(|()| file.flush());
+    drop(file);
+    if let Err(error) = result {
+        remove_file_if(path)?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn check_slot(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    let bad = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the navigator transaction file is not a private regular file",
+        )
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(bad());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if meta.uid() != user_id() || meta.permissions().mode() & 0o077 != 0 {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+
+fn slot_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    check_slot(path)?;
+    fs::read(path)
+}
+
+fn inside(root: &[u8], path: &[u8]) -> bool {
+    below(&fsp(root), &fsp(path))
+}
+
+fn below(base: &Path, path: &Path) -> bool {
+    path != base && path.starts_with(base)
+}
+
+fn clean(path: &[u8]) -> bool {
+    if cfg!(windows)
+        && (path.contains(&b'\\')
+            || path
+                .iter()
+                .enumerate()
+                .any(|(i, b)| *b == b':' && !(i == 1 && path[0].is_ascii_alphabetic())))
+    {
+        return false;
+    }
+    let path = fsp(path);
+    path.is_absolute()
+        && path
+            .components()
+            .all(|c| c != std::path::Component::ParentDir)
+}
+
+fn linked_within(base: &Path, path: &Path) -> Option<PathBuf> {
+    let rel = path.strip_prefix(base).ok()?;
+    let mut at = base.to_path_buf();
+    for part in rel.components() {
+        at.push(part.as_os_str());
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Some(at),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn linked_below(root: &[u8], path: &[u8]) -> Option<PathBuf> {
+    let path = fsp(path);
+    path.parent().and_then(|dir| linked_within(&fsp(root), dir))
+}
+
+impl Scope {
+    pub(super) fn notes(path: &[u8], held: Option<&Scope>) -> Result<Scope, AtPath> {
+        Self::open(Kind::Notes, path, held, held.is_none())
+    }
+
+    pub(super) fn loop_file(path: &[u8]) -> Result<Scope, AtPath> {
+        Self::open(Kind::LoopFile, path, None, true)
+    }
+
+    pub(super) fn pending_reference(path: &[u8]) -> Result<Option<PathBuf>, AtPath> {
+        let resource = fsp(path);
+        let Some(dir) = Self::select(Kind::LoopFile, &resource, path) else {
+            return Ok(None);
+        };
+        let reference = slot_path(&dir, Kind::LoopFile, path, "ref");
+        match fs::symlink_metadata(&reference) {
+            Ok(_) => Ok(Some(reference)),
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    || e.kind() == io::ErrorKind::NotADirectory =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(at_path(&reference)(error)),
+        }
+    }
+
+    fn referenced(kind: Kind, path: &[u8], held: &Scope) -> Result<Scope, AtPath> {
+        Self::open(kind, path, Some(held), false)
+    }
+
+    fn open(kind: Kind, path: &[u8], held: Option<&Scope>, block: bool) -> Result<Scope, AtPath> {
+        let resource = fsp(path);
+        loop {
+            let dir = Self::select(kind, &resource, path).ok_or_else(|| {
+                at_path(&resource)(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no existing directory above the resource",
+                ))
+            })?;
+            if let Some(held) = held
+                && same_dir(&held.dir, &dir)
+            {
+                return Ok(Scope {
+                    kind,
+                    resource,
+                    dir,
+                    lock: held.lock.clone(),
+                });
+            }
+            let lock = DirLock::acquire(&dir, block).map_err(at_path(&dir))?;
+            if Self::select(kind, &resource, path).is_some_and(|again| same_dir(&again, &dir)) {
+                return Ok(Scope {
+                    kind,
+                    resource,
+                    dir,
+                    lock: Rc::new(lock),
+                });
+            }
+        }
+    }
+
+    fn select(kind: Kind, resource: &Path, path: &[u8]) -> Option<PathBuf> {
+        let mut dir = match kind {
+            Kind::Notes => resource.to_path_buf(),
+            Kind::LoopFile => resource.parent().unwrap_or(resource).to_path_buf(),
+        };
+        let mut nearest = None;
+        loop {
+            if fs::metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
+                if nearest.is_none() {
+                    nearest = Some(dir.clone());
+                }
+                if states(kind)
+                    .iter()
+                    .any(|state| fs::symlink_metadata(slot_path(&dir, kind, path, state)).is_ok())
+                {
+                    return Some(dir);
+                }
+            }
+            match dir.parent() {
+                Some(up) => dir = up.to_path_buf(),
+                None => return nearest,
+            }
+        }
+    }
+
+    fn res_bytes(&self) -> PathBytes {
+        path_bytes(&self.resource).into_owned()
+    }
+
+    fn slot_dirs(&self) -> Vec<PathBuf> {
+        let mut out = vec![self.dir.clone()];
+        if self.kind != Kind::Notes || self.dir != self.resource {
+            return out;
+        }
+        let plain = |dir: &Path| {
+            fs::symlink_metadata(dir)
+                .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        };
+        if plain(&self.resource.join("topics")) {
+            out.push(self.resource.join("topics"));
+        }
+        let chapters = self.resource.join("chapters");
+        if plain(&chapters)
+            && let Ok(list) = fs::read_dir(&chapters)
+        {
+            for entry in list.flatten() {
+                let dir = entry.path();
+                if name_ok(entry.file_name().as_encoded_bytes()) && plain(&dir) {
+                    if plain(&dir.join("topics")) {
+                        out.push(dir.join("topics"));
+                    }
+                    out.push(dir);
+                }
+            }
+        }
+        out
+    }
+
+    fn prepare_in(&self, plan: &Plan, dir: &Path) -> Result<Txn, AtPath> {
+        let res = self.res_bytes();
+        let new = slot_path(dir, Kind::Notes, &res, "new");
+        let bytes = serde_json::to_vec(&(
+            &plan.notes,
+            &plan.writes,
+            &plan.moves,
+            &plan.dirs,
+            &plan.loop_file,
+        ))
+        .expect("manifest is serializable");
+        write_slot(&new, &bytes).map_err(at_path(&new))?;
+        Ok(Txn {
+            active: slot_path(dir, Kind::Notes, &res, "active"),
+            done: slot_path(dir, Kind::Notes, &res, "done"),
+            new,
+        })
+    }
+
+    fn publish_ref(&self, notes: &[u8]) -> Result<PathBuf, AtPath> {
+        let res = self.res_bytes();
+        let new = slot_path(&self.dir, Kind::LoopFile, &res, "new");
+        let reference = slot_path(&self.dir, Kind::LoopFile, &res, "ref");
+        let bytes = serde_json::to_vec(&(&res, notes)).expect("reference is serializable");
+        write_slot(&new, &bytes).map_err(at_path(&new))?;
+        fs::rename(&new, &reference)
+            .map_err(|error| match remove_file_if(&new) {
+                Ok(()) => at_path(&reference)(error),
+                Err(failed) => at_path(&new)(failed),
+            })
+            .map(|()| reference)
+    }
+
+    fn probe(
+        dir: &Path,
+        kind: Kind,
+        resource: &[u8],
+        state: &str,
+    ) -> Result<Option<PathBuf>, Recovery> {
+        let path = slot_path(dir, kind, resource, state);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => Ok(Some(path)),
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    || e.kind() == io::ErrorKind::NotADirectory =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(Recovery {
+                journal: path.clone(),
+                failure: at_path(&path)(error),
+            }),
+        }
+    }
+
+    fn drop_new(path: &Path) -> Result<(), Recovery> {
+        check_slot(path).map_err(journal(path))?;
+        fs::remove_file(path).map_err(journal(path))
+    }
+
+    pub(super) fn recover_notes(&self, held: Option<&Scope>) -> Result<(), Recovery> {
+        let res = self.res_bytes();
+        for dir in self.slot_dirs() {
+            for state in states(Kind::Notes) {
+                let Some(path) = Self::probe(&dir, Kind::Notes, &res, state)? else {
+                    continue;
+                };
+                match *state {
+                    "new" => Self::drop_new(&path)?,
+                    _ => {
+                        let plan = self.manifest(&path).map_err(journal(&path))?;
+                        self.replay(&path, &plan, *state == "active", held)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn recover_loop(&self) -> Result<(), Recovery> {
+        let res = self.res_bytes();
+        for state in states(Kind::LoopFile) {
+            let Some(path) = Self::probe(&self.dir, Kind::LoopFile, &res, state)? else {
+                continue;
+            };
+            match *state {
+                "new" => Self::drop_new(&path)?,
+                _ => {
+                    let notes = read_reference(&path, &res).map_err(journal(&path))?;
+                    let notes = Self::referenced(Kind::Notes, &notes, self).map_err(|failure| {
+                        Recovery {
+                            journal: path.clone(),
+                            failure,
+                        }
+                    })?;
+                    self.recover_referenced(&path, &notes)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn recover_referenced(&self, reference: &Path, notes: &Scope) -> Result<(), Recovery> {
+        let res = notes.res_bytes();
+        let loop_res = self.res_bytes();
+        for dir in notes.slot_dirs() {
+            for state in states(Kind::Notes) {
+                let Some(path) = Self::probe(&dir, Kind::Notes, &res, state)? else {
+                    continue;
+                };
+                match *state {
+                    "new" => {
+                        if notes.manifest(&path).ok().is_some_and(|plan| {
+                            plan.loop_file.as_deref() == Some(loop_res.as_slice())
+                        }) {
+                            Self::drop_new(&path)?;
+                        }
+                    }
+                    _ => {
+                        let plan = notes.manifest(&path).map_err(journal(&path))?;
+                        if plan.loop_file.as_deref() == Some(loop_res.as_slice()) {
+                            notes
+                                .check(&plan, Some(&self.dir))
+                                .map_err(|error| Recovery {
+                                    journal: path.clone(),
+                                    failure: at_path(&path)(error),
+                                })?;
+                            recover_one(&path, &plan, *state == "active")?;
+                        }
+                    }
+                }
+            }
+        }
+        fs::remove_file(reference).map_err(journal(reference))
+    }
+
+    fn manifest(&self, path: &Path) -> io::Result<Plan> {
+        let (notes, writes, moves, dirs, loop_file): Manifest =
+            serde_json::from_slice(&slot_bytes(path)?)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if notes != self.res_bytes() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "names different notes",
+            ));
+        }
+        if let Some(res) = &loop_file
+            && !clean(res)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "names an invalid settings resource",
+            ));
+        }
+        Ok(Plan {
+            notes,
+            writes,
+            moves,
+            dirs,
+            loop_file,
+        })
+    }
+
+    fn check(&self, plan: &Plan, settings: Option<&Path>) -> io::Result<()> {
+        let root = self.res_bytes();
+        let bad = |at: &[u8]| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("names a file outside its notes: {}", fsp(at).display()),
+            )
+        };
+        let link = |at: &Path| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("traverses the link {}", at.display()),
+            )
+        };
+        let bound = |target: &[u8]| plan.loop_file.as_deref() == Some(target);
+        for (target, staged, backup) in &plan.writes {
+            if !(inside(&root, target) || bound(target)) || !clean(target) {
+                return Err(bad(target));
+            }
+            let prefix = cat(&[target, b".tmp."]);
+            let suffix = staged.strip_prefix(prefix.as_slice()).unwrap_or_default();
+            if !clean(staged) || suffix.len() != 6 || !suffix.iter().all(u8::is_ascii_alphanumeric)
+            {
+                return Err(bad(staged));
+            }
+            if let Some(backup) = backup
+                && (!clean(backup) || *backup != cat(&[staged, b".old"]))
+            {
+                return Err(bad(backup));
+            }
+        }
+        for (from, to) in &plan.moves {
+            if !(clean(from) && clean(to) && inside(&root, from) && inside(&root, to)) {
+                return Err(bad(from));
+            }
+        }
+        let notes_paths = plan
+            .writes
+            .iter()
+            .map(|(target, _, _)| target.as_slice())
+            .filter(|target| !bound(target))
+            .chain(
+                plan.moves
+                    .iter()
+                    .flat_map(|(from, to)| [from.as_slice(), to.as_slice()]),
+            )
+            .collect::<Vec<_>>();
+        for dir in &plan.dirs {
+            let path = fsp(dir);
+            let notes_dir = below(&self.dir, &path)
+                && notes_paths.iter().any(|target| {
+                    below(&path, &fsp(target))
+                        || (below(&self.resource, &path)
+                            && path.file_name().is_some_and(|name| name == "topics")
+                            && path.parent() == fsp(target).parent())
+                });
+            let settings_dir = settings
+                .zip(plan.loop_file.as_deref())
+                .is_some_and(|(base, file)| below(base, &path) && below(&path, &fsp(file)));
+            if !clean(dir) || !(notes_dir || settings_dir) {
+                return Err(bad(dir));
+            }
+            let base = if notes_dir {
+                &self.dir
+            } else {
+                settings.expect("settings dir")
+            };
+            if let Some(at) = linked_within(base, &path) {
+                return Err(link(&at));
+            }
+        }
+        let paths = plan
+            .writes
+            .iter()
+            .map(|(target, _, _)| target.as_slice())
+            .chain(
+                plan.moves
+                    .iter()
+                    .flat_map(|(from, to)| [from.as_slice(), to.as_slice()]),
+            );
+        for path in paths {
+            if inside(&root, path)
+                && let Some(at) = linked_below(&root, path)
+            {
+                return Err(link(&at));
+            }
+            if plan.loop_file.as_deref() == Some(path)
+                && let Some(dir) = settings
+                && let Some(at) = linked_below(&path_bytes(dir), path)
+            {
+                return Err(link(&at));
+            }
+        }
+        if let Some(at) = linked_within(&self.dir, &self.resource) {
+            return Err(link(&at));
+        }
+        Ok(())
+    }
+
+    fn replay(
+        &self,
+        path: &Path,
+        plan: &Plan,
+        active: bool,
+        held: Option<&Scope>,
+    ) -> Result<(), Recovery> {
+        let owned;
+        let settings = match &plan.loop_file {
+            Some(res) => Some(match held {
+                Some(held) if held.kind == Kind::LoopFile && held.res_bytes() == *res => held,
+                _ => {
+                    owned = Self::referenced(Kind::LoopFile, res, self).map_err(|failure| {
+                        Recovery {
+                            journal: path.to_owned(),
+                            failure,
+                        }
+                    })?;
+                    &owned
+                }
+            }),
+            None => None,
+        };
+        self.check(plan, settings.map(|scope| scope.dir.as_path()))
+            .map_err(|error| Recovery {
+                journal: path.to_owned(),
+                failure: at_path(path)(error),
+            })?;
+        if let Some(settings) = settings {
+            let res = settings.res_bytes();
+            let reference = slot_path(&settings.dir, Kind::LoopFile, &res, "ref");
+            match read_reference(&reference, &res) {
+                Ok(notes) if notes == self.res_bytes() => {}
+                Ok(_) => {
+                    return Err(Recovery {
+                        journal: path.to_owned(),
+                        failure: at_path(&reference)(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "names different notes",
+                        )),
+                    });
+                }
+                Err(error) => {
+                    return Err(Recovery {
+                        journal: path.to_owned(),
+                        failure: at_path(&reference)(error),
+                    });
+                }
+            }
+            recover_one(path, plan, active)?;
+            remove_file_if(&reference).map_err(journal(&reference))
+        } else {
+            recover_one(path, plan, active)
+        }
+    }
+}
+
+fn read_reference(path: &Path, resource: &[u8]) -> io::Result<Vec<u8>> {
+    let (settings, notes): (Vec<u8>, Vec<u8>) = serde_json::from_slice(&slot_bytes(path)?)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if settings != resource || !clean(&notes) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "names different settings or notes",
+        ));
+    }
+    Ok(notes)
+}
+
+#[cfg(windows)]
+mod sys {
+    use crate::path_bytes;
+    use std::ffi::OsStr;
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_ABANDONED: u32 = 0x80;
+    const WAIT_TIMEOUT: u32 = 0x102;
+    const INFINITE: u32 = 0xffff_ffff;
+
+    type Handle = *mut core::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(attrs: Handle, owner: i32, name: *const u16) -> Handle;
+        fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+        fn ReleaseMutex(handle: Handle) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    pub(super) struct Mutex(Handle);
+
+    impl Mutex {
+        pub(super) fn acquire(dir: &Path, block: bool) -> io::Result<Mutex> {
+            let name: Vec<u16> = OsStr::new(&format!(
+                "Local\\blt-loop-navigator-{:016x}",
+                super::slot_hash(&path_bytes(dir))
+            ))
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+            let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let wait = if block { INFINITE } else { 0 };
+            match unsafe { WaitForSingleObject(handle, wait) } {
+                WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Mutex(handle)),
+                WAIT_TIMEOUT => {
+                    unsafe {
+                        CloseHandle(handle);
+                    }
+                    Err(io::Error::from(io::ErrorKind::WouldBlock))
+                }
+                _ => {
+                    let err = io::Error::last_os_error();
+                    unsafe {
+                        CloseHandle(handle);
+                    }
+                    Err(err)
+                }
+            }
+        }
+    }
+
+    impl Drop for Mutex {
+        fn drop(&mut self) {
+            unsafe {
+                ReleaseMutex(self.0);
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+pub(super) struct Batch {
+    writes: Vec<(PathBytes, Vec<u8>)>,
+    pub(super) moves: Vec<(PathBytes, PathBytes)>,
+    dirs: Vec<(PathBytes, Vec<Vec<u8>>)>,
+}
+
+impl Batch {
+    pub(super) fn new() -> Batch {
+        Batch {
+            writes: Vec::new(),
+            moves: Vec::new(),
+            dirs: Vec::new(),
+        }
+    }
+
+    pub(super) fn write(&mut self, target: PathBytes, data: Vec<u8>) {
+        self.writes.push((target, data));
+    }
+
+    pub(super) fn mkdir_p(&mut self, path: &[u8], on_error: Vec<Vec<u8>>) -> R<()> {
+        let mut missing = Vec::new();
+        let mut at = path.to_vec();
+        loop {
+            match fs::metadata(fsp(&at)) {
+                Ok(meta) if meta.is_dir() => break,
+                Ok(_) => return Err(deny_lines(&on_error)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    if fs::symlink_metadata(fsp(&at)).is_ok() {
+                        return Err(deny_lines(&on_error));
+                    }
+                    missing.push(at.clone());
+                    let up = dirname(&at);
+                    if up == at {
+                        break;
+                    }
+                    at = up;
+                }
+                Err(_) => return Err(deny_lines(&on_error)),
+            }
+        }
+        for dir in missing.iter().rev() {
+            if !self.dirs.iter().any(|(planned, _)| planned == dir) {
+                self.dirs.push((dir.clone(), on_error.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn commit(&self, notes: &Scope, settings: Option<&Scope>) -> Result<(), Failed> {
+        if self.writes.is_empty() && self.moves.is_empty() && self.dirs.is_empty() {
+            return Ok(());
+        }
+        let plan = self.plan(notes.res_bytes(), settings.map(Scope::res_bytes))?;
+        let txn = self.prepare(notes, &plan)?;
+        let reference = if let Some(settings) = settings {
+            match settings.publish_ref(&plan.notes) {
+                Ok(path) => Some(path),
+                Err(err) => {
+                    return Err(match remove_file_if(&txn.new) {
+                        Ok(()) => {
+                            if err.error.kind() == io::ErrorKind::PermissionDenied {
+                                self.parity(&settings.dir).unwrap_or(Failed::Journal(err))
+                            } else {
+                                Failed::Journal(err)
+                            }
+                        }
+                        Err(error) => Failed::Undo(Recovery {
+                            journal: txn.new.clone(),
+                            failure: at_path(&txn.new)(error),
+                        }),
+                    });
+                }
+            }
+        } else {
+            None
+        };
+        if let Err(error) = fs::rename(&txn.new, &txn.active) {
+            if let Err(failed) = remove_file_if(&txn.new) {
+                return Err(Failed::Undo(Recovery {
+                    journal: txn.new.clone(),
+                    failure: at_path(&txn.new)(failed),
+                }));
+            }
+            if let Some(path) = &reference
+                && let Err(failed) = remove_file_if(path)
+            {
+                return Err(Failed::Undo(Recovery {
+                    journal: path.clone(),
+                    failure: at_path(path)(failed),
+                }));
+            }
+            return Err(journal_at(&txn.new)(error));
+        }
+        let result = self
+            .apply(&plan)
+            .and_then(|()| fs::rename(&txn.active, &txn.done).map_err(journal_at(&txn.done)));
+        if let Err(err) = result {
+            recover_one(&txn.active, &plan, true).map_err(Failed::Undo)?;
+            self.drop_ref(&reference)?;
+            return Err(err);
+        }
+        recover_one(&txn.done, &plan, false).map_err(Failed::Undo)?;
+        self.drop_ref(&reference)?;
+        Ok(())
+    }
+
+    fn drop_ref(&self, reference: &Option<PathBuf>) -> Result<(), Failed> {
+        if let Some(path) = reference {
+            remove_file_if(path).map_err(|error| {
+                Failed::Undo(Recovery {
+                    journal: path.clone(),
+                    failure: at_path(path)(error),
+                })
+            })?;
+        }
+        Ok(())
+    }
+
+    fn prepare(&self, notes: &Scope, plan: &Plan) -> Result<Txn, Failed> {
+        let denied = |err: &AtPath| err.error.kind() == io::ErrorKind::PermissionDenied;
+        let map_err = |err: AtPath, dir: &Path| {
+            if denied(&err) {
+                self.parity(dir).unwrap_or(Failed::Journal(err))
+            } else {
+                Failed::Journal(err)
+            }
+        };
+        match notes.prepare_in(plan, &notes.dir) {
+            Err(err)
+                if denied(&err)
+                    && notes.dir == notes.resource
+                    && self.parity(&notes.dir).is_none() =>
+            {
+                if let Some(dir) = self.alternates(plan, &notes.resource).into_iter().next() {
+                    return notes
+                        .prepare_in(plan, &dir)
+                        .map_err(|err| map_err(err, &dir));
+                }
+                Err(Failed::Journal(err))
+            }
+            result => result.map_err(|err| map_err(err, &notes.dir)),
+        }
+    }
+
+    fn parity(&self, anchor: &Path) -> Option<Failed> {
+        if let Some((_, lines)) = self
+            .dirs
+            .iter()
+            .find(|(dir, _)| fsp(dir).parent() == Some(anchor))
+        {
+            return Some(Failed::Make(lines.clone()));
+        }
+        for (target, _) in &self.writes {
+            if fsp(target).parent() == Some(anchor) {
+                return Some(Failed::At(target.clone()));
+            }
+        }
+        for (from, to) in &self.moves {
+            for end in [from, to] {
+                if fsp(end).parent() == Some(anchor) {
+                    return Some(Failed::At(end.clone()));
+                }
+            }
+        }
+        None
+    }
+
+    fn alternates(&self, plan: &Plan, resource: &Path) -> Vec<PathBuf> {
+        let root = path_bytes(resource);
+        let mut out: Vec<PathBuf> = Vec::new();
+        let mut push = |dir: &[u8]| {
+            if inside(&root, dir) && is_dir(dir) && !out.iter().any(|at| at == &fsp(dir)) {
+                out.push(fsp(dir));
+            }
+        };
+        for (target, _, _) in &plan.writes {
+            push(&dirname(target));
+        }
+        for (from, to) in &plan.moves {
+            push(&dirname(from));
+            push(&dirname(to));
+        }
+        out
+    }
+
+    fn plan(&self, notes: PathBytes, loop_file: Option<PathBytes>) -> Result<Plan, Failed> {
+        let mut writes = Vec::with_capacity(self.writes.len());
+        for (target, _) in &self.writes {
+            if is_dir(target) {
+                return Err(Failed::At(target.clone()));
+            }
+            let existed = match fs::symlink_metadata(fsp(target)) {
+                Ok(meta) => {
+                    if meta.is_dir() {
+                        return Err(Failed::At(target.clone()));
+                    }
+                    if cfg!(windows) && meta.is_file() && meta.permissions().readonly() {
+                        return Err(Failed::At(target.clone()));
+                    }
+                    true
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                Err(_) => return Err(Failed::At(target.clone())),
+            };
+            let mut picked = None;
+            for n in 0..100 {
+                let staged = temp_name(target, n);
+                let backup = cat(&[&staged, b".old"]);
+                if !exists(&staged) && !exists(&backup) {
+                    picked = Some((staged, backup));
+                    break;
+                }
+            }
+            let Some((staged, backup)) = picked else {
+                return Err(Failed::At(target.clone()));
+            };
+            writes.push((target.clone(), staged, existed.then_some(backup)));
+        }
+        Ok(Plan {
+            notes,
+            writes,
+            moves: self.moves.clone(),
+            dirs: self.dirs.iter().map(|(dir, _)| dir.clone()).collect(),
+            loop_file,
+        })
+    }
+
+    fn apply(&self, plan: &Plan) -> Result<(), Failed> {
+        for (dir, lines) in &self.dirs {
+            match fs::create_dir(fsp(dir)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && is_dir(dir) => {}
+                Err(_) => return Err(Failed::Make(lines.clone())),
+            }
+        }
+        for ((_, data), (target, staged, _)) in self.writes.iter().zip(&plan.writes) {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let good = options
+                .open(fsp(staged))
+                .and_then(|mut file| file.write_all(data).and_then(|()| file.flush()))
+                .is_ok();
+            if !good {
+                return Err(Failed::At(target.clone()));
+            }
+        }
+        for (from, to) in &self.moves {
+            if exists(to) || fs::rename(fsp(from), fsp(to)).is_err() {
+                return Err(Failed::At(from.clone()));
+            }
+        }
+        for (target, staged, backup) in &plan.writes {
+            if let Some(back) = backup
+                && fs::rename(fsp(target), fsp(back)).is_err()
+            {
+                return Err(Failed::At(target.clone()));
+            }
+            if fs::rename(fsp(staged), fsp(target)).is_err() {
+                return Err(Failed::At(target.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn recover_one(path: &Path, plan: &Plan, active: bool) -> Result<(), Recovery> {
+    let result = if active {
+        rollback(plan)
+    } else {
+        cleanup(plan)
+    };
+    result
+        .and_then(|()| fs::remove_file(path).map_err(at_path(path)))
+        .map_err(|failure| Recovery {
+            journal: path.to_owned(),
+            failure,
+        })
+}
+
+fn rollback(plan: &Plan) -> Result<(), AtPath> {
+    for (target, _, backup) in plan.writes.iter().rev() {
+        match backup {
+            Some(back) => {
+                if present(&fsp(back)).map_err(at_path(&fsp(back)))? {
+                    let target = fsp(target);
+                    fs::rename(fsp(back), &target).map_err(at_path(&target))?;
+                }
+            }
+            None => {
+                let target = fsp(target);
+                remove_file_if(&target).map_err(at_path(&target))?;
+            }
+        }
+    }
+    for (from, to) in plan.moves.iter().rev() {
+        if !present(&fsp(from)).map_err(at_path(&fsp(from)))?
+            && present(&fsp(to)).map_err(at_path(&fsp(to)))?
+        {
+            fs::rename(fsp(to), fsp(from)).map_err(at_path(&fsp(from)))?;
+        }
+    }
+    for (_, staged, _) in &plan.writes {
+        remove_file_if(&fsp(staged)).map_err(at_path(&fsp(staged)))?;
+    }
+    for dir in plan.dirs.iter().rev() {
+        remove_dir_if(&fsp(dir)).map_err(at_path(&fsp(dir)))?;
+    }
+    Ok(())
+}
+
+fn cleanup(plan: &Plan) -> Result<(), AtPath> {
+    for (_, staged, backup) in &plan.writes {
+        remove_file_if(&fsp(staged)).map_err(at_path(&fsp(staged)))?;
+        if let Some(back) = backup {
+            remove_file_if(&fsp(back)).map_err(at_path(&fsp(back)))?;
+        }
+    }
+    Ok(())
+}
+
+fn present(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn remove_file_if(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn remove_dir_if(path: &Path) -> io::Result<()> {
+    match fs::remove_dir(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}

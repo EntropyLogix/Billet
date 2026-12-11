@@ -1,0 +1,118 @@
+{
+  "source": "written",
+  "unix_only": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "write": "work/.navigator/index.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+    },
+    {
+      "write": "work/.navigator/open.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+    },
+    {
+      "write": "work/.navigator/topics/api.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n"
+    },
+    {
+      "write": "work/.navigator/chapters/zed/about.md",
+      "text": "<!-- blt-loop navigator v1 -->\nZed\n"
+    },
+    {
+      "write": "work/.navigator/chapters/zed/index.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- db: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+    },
+    {
+      "write": "work/.navigator/chapters/zed/open.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+    },
+    {
+      "write": "work/.navigator/chapters/zed/topics/db.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# db\n\n## Decisions\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "decide",
+        "general.api",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "notes"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "work/.navigator",
+          "mode": "755"
+        },
+        {
+          "mkdir": "xdg/config/blt"
+        },
+        {
+          "chmod": "xdg/config/blt",
+          "mode": "555"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "notes"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "chmod": "xdg/config/blt",
+          "mode": "755"
+        }
+      ]
+    }
+  ]
+}

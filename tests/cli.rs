@@ -35251,6 +35251,7 @@ fn loop_receive_leaves_no_copy_of_a_codex_reply() {
 struct Navigator {
     main: PathBuf,
     home: PathBuf,
+    temp: PathBuf,
 }
 
 #[cfg(unix)]
@@ -35259,7 +35260,9 @@ impl Navigator {
         let (main, git) = mode_project(name);
         let home = main.parent().unwrap().join("home");
         fs::create_dir(&home).unwrap();
-        (Navigator { main, home }, git)
+        let temp = main.parent().unwrap().join("tmp");
+        fs::create_dir(&temp).unwrap();
+        (Navigator { main, home, temp }, git)
     }
 
     fn loop_file(&self) -> PathBuf {
@@ -35273,35 +35276,13 @@ impl Navigator {
         command
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
-            .env("XDG_STATE_HOME", self.home.join(".state"));
+            .env("XDG_STATE_HOME", self.home.join(".state"))
+            .env("TMPDIR", &self.temp);
         command
     }
 
     fn run_in(&self, dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
         self.output(self.command(dir, args))
-    }
-
-    fn run_with_mv(&self, shim: &Path, fail: &str, args: &[&str]) -> (Option<i32>, String, String) {
-        self.run_with_shim(shim, &[("NAV_FAIL_MV", fail)], args)
-    }
-
-    fn run_with_shim(
-        &self,
-        shim: &Path,
-        envs: &[(&str, &str)],
-        args: &[&str],
-    ) -> (Option<i32>, String, String) {
-        let mut command = self.command(&self.main, args);
-        let path = command
-            .get_envs()
-            .find(|(key, _)| *key == "PATH")
-            .and_then(|(_, value)| value)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        command.env("PATH", format!("{}:{path}", shim.display()));
-        command.envs(envs.iter().copied());
-        self.output(command)
     }
 
     fn output(&self, mut command: Command) -> (Option<i32>, String, String) {
@@ -36454,83 +36435,6 @@ fn nav_files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
 }
 
 #[cfg(unix)]
-#[test]
-fn loop_navigator_move_keeps_the_notes_when_a_write_fails() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (n, _git) = Navigator::new("navmovefail");
-    let notes = n.main.join(".navigator");
-    n.ok(&["make"]);
-    n.ok(&["topic", "api"]);
-    n.ok(&["decide", "api", "Keep v1"]);
-    n.ok(&["open", "api", "Check v2"]);
-    n.ok(&["chapter", "zed", "Later work"]);
-    n.ok(&["topic", "zed.db"]);
-    n.ok(&["open", "zed.db", "Pick a store"]);
-
-    let shim = n.main.parent().unwrap().join("mvshim");
-    fs::create_dir(&shim).unwrap();
-    let mv = shim.join("mv");
-    fs::write(
-        &mv,
-        "#!/bin/sh\nfor last; do :; done\ncase $last in *\"$NAV_FAIL_MV\") exit 1 ;; esac\nPATH=${PATH#*:} exec mv \"$@\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&mv, fs::Permissions::from_mode(0o755)).unwrap();
-
-    let before = nav_files(&notes);
-    for fail in [
-        "/.navigator/chapters/zed/open.md",
-        "/.navigator/chapters/zed/topics/api.md",
-        "/.navigator/open.md",
-        "/.navigator/index.md",
-        "/.navigator/chapters/zed/index.md",
-    ] {
-        let (code, out, err) = n.run_with_mv(&shim, fail, &["move", "general.api", "zed"]);
-        assert_eq!(code, Some(2), "{fail}: {out}{err}");
-        assert!(out.is_empty(), "{fail}: {out}");
-        assert_eq!(
-            err, "blt-loop: cannot move topic general.api; the notes did not change.\n",
-            "{fail}"
-        );
-        assert!(nav_files(&notes) == before, "{fail}");
-        let start = n.ok(&[]);
-        assert!(
-            start.contains("\n- general (current): project-wide notes (open threads: 1)\n- zed: Later work (open threads: 1)\n"),
-            "{fail}: {start}"
-        );
-        let show = n.ok(&["show", "general.api"]);
-        assert!(
-            show.contains("\nOpen threads of general.api:\n- [ ] general.T1 "),
-            "{fail}: {show}"
-        );
-        assert!(
-            n.ok(&["show", "zed.db"])
-                .contains("\nOpen threads of zed.db:\n- [ ] zed.T1 ")
-        );
-    }
-
-    let (code, out, err) = n.run_with_mv(&shim, "/none", &["move", "general.api", "zed"]);
-    assert_eq!(code, Some(0), "{err}");
-    assert!(
-        out.starts_with("Moved topic general.api to zed.api\nMoved thread general.T1 to zed.T2\n"),
-        "{out}"
-    );
-    assert!(notes.join("chapters/zed/topics/api.md").is_file());
-    let leftovers: Vec<_> = nav_files(&notes)
-        .into_keys()
-        .filter(|path| {
-            let name = path.file_name().unwrap().to_string_lossy();
-            name.contains(".tmp.")
-                || name.contains(".bak.")
-                || name.contains(".append.")
-                || name.starts_with("move.log.")
-        })
-        .collect();
-    assert!(leftovers.is_empty(), "{leftovers:?}");
-}
-
-#[cfg(unix)]
 fn nav_shim(dir: &Path, tool: &str, body: &str) {
     use std::os::unix::fs::PermissionsExt;
 
@@ -36545,9 +36449,51 @@ fn nav_shim(dir: &Path, tool: &str, body: &str) {
 }
 
 #[cfg(unix)]
+fn nav_journals(anchors: &[&Path]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in anchors {
+        if let Ok(list) = fs::read_dir(dir) {
+            for entry in list.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(".blt-nav-") && name.contains(".tmp.") {
+                    out.push(entry.path());
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[cfg(unix)]
+fn nav_leftovers(notes: &Path) -> Vec<PathBuf> {
+    nav_files(notes)
+        .into_keys()
+        .filter(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.contains(".tmp.")
+                || name.contains(".bak.")
+                || name.contains(".append.")
+                || name.starts_with("move.log.")
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn nav_locked<T>(dir: &Path, run: impl FnOnce() -> T) -> T {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = run();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+    out
+}
+
+#[cfg(unix)]
 #[test]
-fn loop_navigator_move_refuses_when_an_index_cannot_be_made() {
-    let (n, _git) = Navigator::new("navmoveread");
+fn loop_navigator_move_keeps_the_notes_when_a_write_fails() {
+    let (n, _git) = Navigator::new("navmovefail");
     let notes = n.main.join(".navigator");
     n.ok(&["make"]);
     n.ok(&["topic", "api"]);
@@ -36557,38 +36503,28 @@ fn loop_navigator_move_refuses_when_an_index_cannot_be_made() {
     n.ok(&["topic", "zed.db"]);
     n.ok(&["open", "zed.db", "Pick a store"]);
 
-    let shim = n.main.parent().unwrap().join("awkshim");
-    nav_shim(
-        &shim,
-        "awk",
-        "case $last in *\"$NAV_FAIL_AWK\") exit 2 ;; esac",
-    );
     let before = nav_files(&notes);
-    for fail in [
-        "/.navigator/chapters/zed/topics/api.md",
-        "/.navigator/chapters/zed/topics/db.md",
+    for locked in [
+        notes.clone(),
+        notes.join("topics"),
+        notes.join("chapters/zed"),
+        notes.join("chapters/zed/topics"),
     ] {
-        let (code, out, err) = n.run_with_shim(
-            &shim,
-            &[("NAV_FAIL_AWK", fail)],
-            &["move", "general.api", "zed"],
+        let (code, out, err) = nav_locked(&locked, || {
+            n.run_in(&n.main, &["move", "general.api", "zed"])
+        });
+        let at = locked.display();
+        assert_eq!(code, Some(2), "{at}: {out}{err}");
+        assert!(out.is_empty(), "{at}: {out}");
+        assert_eq!(
+            err, "blt-loop: cannot move topic general.api; the notes did not change.\n",
+            "{at}"
         );
-        assert_eq!(code, Some(2), "{fail}: {out}{err}");
-        assert!(out.is_empty(), "{fail}: {out}");
-        let expected = if fail.ends_with("api.md") {
-            "blt-loop: cannot move topic general.api; the notes did not change.\n".to_string()
-        } else {
-            format!(
-                "blt-loop: cannot read {}/chapters/zed/topics/db.md; the notes did not change.\n",
-                notes.display()
-            )
-        };
-        assert_eq!(err, expected, "{fail}");
-        assert!(nav_files(&notes) == before, "{fail}");
+        assert!(nav_files(&notes) == before, "{at}");
         let start = n.ok(&[]);
         assert!(
             start.contains("\n- general (current): project-wide notes (open threads: 1)\n- zed: Later work (open threads: 1)\n"),
-            "{fail}: {start}"
+            "{at}: {start}"
         );
         assert!(
             n.ok(&["show", "general.api"])
@@ -36599,69 +36535,63 @@ fn loop_navigator_move_refuses_when_an_index_cannot_be_made() {
                 .contains("\nOpen threads of zed.db:\n- [ ] zed.T1 ")
         );
     }
+
+    let out = n.ok(&["move", "general.api", "zed"]);
+    assert!(
+        out.starts_with("Moved topic general.api to zed.api\nMoved thread general.T1 to zed.T2\n"),
+        "{out}"
+    );
+    assert!(notes.join("chapters/zed/topics/api.md").is_file());
+    assert!(!notes.join("topics/api.md").exists());
+    let leftovers = nav_leftovers(&notes);
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
 #[cfg(unix)]
 #[test]
-fn loop_navigator_move_keeps_the_backups_when_the_undo_fails() {
-    let (n, _git) = Navigator::new("navmoveundo");
+fn loop_navigator_writes_all_files_or_none() {
+    let (n, _git) = Navigator::new("navallornone");
     let notes = n.main.join(".navigator");
     n.ok(&["make"]);
     n.ok(&["topic", "api"]);
     n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["topic", "db"]);
     n.ok(&["chapter", "zed", "Later work"]);
-    n.ok(&["topic", "zed.db"]);
-    n.ok(&["open", "zed.db", "Pick a store"]);
-    let zed = notes.join("chapters/zed");
-    let old_open = fs::read(zed.join("open.md")).unwrap();
-
-    let shim = n.main.parent().unwrap().join("mvundoshim");
-    nav_shim(
-        &shim,
-        "mv",
-        "case $last in *\"$NAV_FAIL_MV\") exit 1 ;; esac\ncase $1:$last in *.bak.*:*\"$NAV_FAIL_UNDO\") exit 1 ;; esac",
-    );
-    let (code, out, err) = n.run_with_shim(
-        &shim,
-        &[
-            ("NAV_FAIL_MV", "/.navigator/chapters/zed/index.md"),
-            ("NAV_FAIL_UNDO", "/.navigator/chapters/zed/open.md"),
-        ],
-        &["move", "general.api", "zed"],
-    );
-    assert_eq!(code, Some(2), "{out}{err}");
-    assert!(out.is_empty(), "{out}");
-    let backups: Vec<_> = nav_files(&notes)
-        .into_keys()
-        .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .contains(".bak.")
-        })
-        .collect();
-    assert_eq!(backups.len(), 1, "{backups:?}");
-    let backup = &backups[0];
-    assert_eq!(backup.parent().unwrap(), zed.as_path());
+    let commands: [&[&str]; 5] = [
+        &["decide", "general.api", "Keep v2"],
+        &["open", "general.api", "Check v3"],
+        &["done", "general.T1"],
+        &["topic", "general.new"],
+        &["chapter", "general", "All of it"],
+    ];
+    let before = nav_files(&notes);
+    for args in commands {
+        let (code, out, err) = nav_locked(&notes, || n.run_in(&n.main, args));
+        assert_eq!(code, Some(2), "{args:?}: {out}{err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(
+            err.starts_with("blt-loop: cannot write "),
+            "{args:?}: {err}"
+        );
+        assert!(nav_files(&notes) == before, "{args:?}");
+    }
+    for args in [
+        &["decide", "general.api", "Keep v2"][..],
+        &["topic", "general.new"],
+    ] {
+        let (code, out, err) = nav_locked(&notes.join("topics"), || n.run_in(&n.main, args));
+        assert_eq!(code, Some(2), "{args:?}: {out}{err}");
+        assert!(
+            err.starts_with("blt-loop: cannot write "),
+            "{args:?}: {err}"
+        );
+        assert!(nav_files(&notes) == before, "{args:?}");
+    }
+    assert!(nav_leftovers(&notes).is_empty());
     assert!(
-        backup
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("open.md.bak.")
+        n.ok(&["decide", "general.api", "Keep v2"])
+            .starts_with("Noted in general.api: Keep v2\n")
     );
-    assert_eq!(fs::read(backup).unwrap(), old_open);
-    assert_eq!(
-        err,
-        format!(
-            "blt-loop: cannot move topic general.api, and cannot undo the change in {} and {}.\nKept backups: {}\n",
-            notes.display(),
-            zed.display(),
-            backup.display()
-        )
-    );
-    assert!(notes.join("topics/api.md").is_file());
-    assert!(!zed.join("topics/api.md").exists());
 }
 
 #[cfg(unix)]
@@ -36700,44 +36630,6 @@ fn loop_navigator_index_refuses_when_a_file_cannot_be_read() {
         assert!(nav_files(&notes) == before, "{args:?}");
     }
 
-    let awk = n.main.parent().unwrap().join("awkshim");
-    nav_shim(
-        &awk,
-        "awk",
-        "case $last in *\"$NAV_FAIL_AWK\") exit 2 ;; esac",
-    );
-    let grep = n.main.parent().unwrap().join("grepshim");
-    nav_shim(
-        &grep,
-        "grep",
-        "[ \"$1\" != -c ] || case $last in *\"$NAV_FAIL_GREP\") exit 2 ;; esac",
-    );
-    for (shim, key, fail, file) in [
-        (&awk, "NAV_FAIL_AWK", "/.navigator/topics/db.md", db.clone()),
-        (
-            &grep,
-            "NAV_FAIL_GREP",
-            "/.navigator/open.md",
-            notes.join("open.md"),
-        ),
-    ] {
-        for args in commands {
-            let (code, out, err) = n.run_with_shim(shim, &[(key, fail)], args);
-            assert_eq!(code, Some(2), "{fail} {args:?}: {out}{err}");
-            assert!(out.is_empty(), "{fail} {args:?}: {out}");
-            assert_eq!(
-                err,
-                format!(
-                    "blt-loop: cannot read {}; the notes did not change.\n",
-                    file.display()
-                ),
-                "{fail} {args:?}"
-            );
-            assert_eq!(fs::read(&index).unwrap(), old_index, "{fail} {args:?}");
-            assert!(nav_files(&notes) == before, "{fail} {args:?}");
-        }
-    }
-
     n.ok(&["decide", "general.api", "Keep v2"]);
     assert!(
         fs::read_to_string(&index)
@@ -36764,7 +36656,7 @@ fn nav_thread_ids_unique(open: &Path) {
 
 #[cfg(unix)]
 #[test]
-fn loop_navigator_refuses_when_the_thread_numbers_cannot_be_read() {
+fn loop_navigator_refuses_when_the_thread_count_fails() {
     let (n, _git) = Navigator::new("navthreadread");
     let notes = n.main.join(".navigator");
     n.ok(&["make"]);
@@ -36774,28 +36666,20 @@ fn loop_navigator_refuses_when_the_thread_numbers_cannot_be_read() {
     n.ok(&["topic", "zed.db"]);
     n.ok(&["open", "zed.db", "Pick a store"]);
     let zed = notes.join("chapters/zed");
+    let last = "- [ ] T9223372036854775807 2026-01-01 db: last\n";
+    for open in [notes.join("open.md"), zed.join("open.md")] {
+        let mut text = fs::read(&open).unwrap();
+        text.extend_from_slice(last.as_bytes());
+        fs::write(&open, text).unwrap();
+    }
 
-    let shim = n.main.parent().unwrap().join("sedshim");
-    nav_shim(
-        &shim,
-        "sed",
-        "case $last in *\"$NAV_FAIL_SED\") exit 2 ;; esac",
-    );
     let before = nav_files(&notes);
-    let cases: [(&str, PathBuf, &[&str]); 2] = [
-        (
-            "/.navigator/chapters/zed/open.md",
-            zed.join("open.md"),
-            &["move", "general.api", "zed"],
-        ),
-        (
-            "/.navigator/open.md",
-            notes.join("open.md"),
-            &["open", "general.api", "Check v3"],
-        ),
+    let cases: [(PathBuf, &[&str]); 2] = [
+        (zed.join("open.md"), &["move", "general.api", "zed"]),
+        (notes.join("open.md"), &["open", "general.api", "Check v3"]),
     ];
-    for (fail, file, args) in cases {
-        let (code, out, err) = n.run_with_shim(&shim, &[("NAV_FAIL_SED", fail)], args);
+    for (file, args) in cases {
+        let (code, out, err) = n.run_in(&n.main, args);
         assert_eq!(code, Some(2), "{args:?}: {out}{err}");
         assert!(out.is_empty(), "{args:?}: {out}");
         assert_eq!(
@@ -36810,16 +36694,6 @@ fn loop_navigator_refuses_when_the_thread_numbers_cannot_be_read() {
         nav_thread_ids_unique(&notes.join("open.md"));
         nav_thread_ids_unique(&zed.join("open.md"));
     }
-
-    assert!(
-        n.ok(&["open", "general.api", "Check v3"])
-            .starts_with("Opened general.T2 ")
-    );
-    assert!(
-        n.ok(&["move", "general.api", "zed"])
-            .contains("\nMoved thread general.T1 to zed.T2\nMoved thread general.T2 to zed.T3\n")
-    );
-    nav_thread_ids_unique(&zed.join("open.md"));
 }
 
 #[cfg(unix)]
@@ -36835,26 +36709,10 @@ fn loop_navigator_topic_removes_the_new_file_when_the_index_cannot_be_made() {
     let old_index = fs::read(&index).unwrap();
     let before = nav_files(&notes);
 
-    let shim = n.main.parent().unwrap().join("awkshim");
-    nav_shim(
-        &shim,
-        "awk",
-        "case $last in *\"$NAV_FAIL_AWK\") exit 2 ;; esac",
-    );
-    let (code, out, err) = n.run_with_shim(
-        &shim,
-        &[("NAV_FAIL_AWK", "/.navigator/topics/new.md")],
-        &["topic", "general.new"],
-    );
+    let (code, out, err) = nav_locked(&notes, || n.run_in(&n.main, &["topic", "general.new"]));
     assert_eq!(code, Some(2), "{out}{err}");
     assert!(out.is_empty(), "{out}");
-    assert_eq!(
-        err,
-        format!(
-            "blt-loop: cannot read {}; the notes did not change.\n",
-            notes.join("topics/new.md").display()
-        )
-    );
+    assert_eq!(err, format!("blt-loop: cannot write {}\n", index.display()));
     assert!(!notes.join("topics/new.md").exists());
     assert_eq!(fs::read(&index).unwrap(), old_index);
     assert!(nav_files(&notes) == before);
@@ -36864,118 +36722,6 @@ fn loop_navigator_topic_removes_the_new_file_when_the_index_cannot_be_made() {
     assert!(
         n.ok(&["topic", "general.new"])
             .starts_with("Topic general.new added\n")
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn loop_navigator_index_checks_each_read() {
-    let (n, _git) = Navigator::new("navindexeach");
-    let notes = n.main.join(".navigator");
-    n.ok(&["make"]);
-    n.ok(&["topic", "api"]);
-    n.ok(&["open", "api", "Check v2"]);
-    n.ok(&["open", "api", "Check v3"]);
-    n.ok(&["topic", "db"]);
-    n.ok(&["chapter", "zed", "Later work"]);
-    let zed = notes.join("chapters/zed");
-
-    let grep = n.main.parent().unwrap().join("grepshim");
-    nav_shim(
-        &grep,
-        "grep",
-        "[ \"$1\" = -c ] && case $2 in \"$NAV_FAIL_PATTERN\") case $last in *\"$NAV_FAIL_GREP\") exit 2 ;; esac ;; esac",
-    );
-    let topic_pattern = "^- \\[ \\] T[0-9]* [0-9-]* api: ";
-    let total_pattern = "^- \\[ \\] T";
-    let cases: [(&str, &str, PathBuf, &[&str]); 3] = [
-        (
-            topic_pattern,
-            "/.navigator/open.md",
-            notes.clone(),
-            &["decide", "general.api", "Keep v1"],
-        ),
-        (
-            total_pattern,
-            "/.navigator/open.md",
-            notes.clone(),
-            &["decide", "general.api", "Keep v1"],
-        ),
-        (
-            total_pattern,
-            "/.navigator/chapters/zed/open.md",
-            zed.clone(),
-            &["topic", "zed.new"],
-        ),
-    ];
-    for (pattern, fail, dir, args) in cases {
-        let index = dir.join("index.md");
-        let old_index = fs::read(&index).unwrap();
-        let before = nav_files(&notes);
-        let (code, out, err) = n.run_with_shim(
-            &grep,
-            &[("NAV_FAIL_PATTERN", pattern), ("NAV_FAIL_GREP", fail)],
-            args,
-        );
-        assert_eq!(code, Some(2), "{pattern} {args:?}: {out}{err}");
-        assert!(out.is_empty(), "{pattern} {args:?}: {out}");
-        assert_eq!(
-            err,
-            format!(
-                "blt-loop: cannot read {}; the notes did not change.\n",
-                dir.join("open.md").display()
-            ),
-            "{pattern} {args:?}"
-        );
-        assert_eq!(fs::read(&index).unwrap(), old_index, "{pattern} {args:?}");
-        assert!(nav_files(&notes) == before, "{pattern} {args:?}");
-    }
-
-    let awk = n.main.parent().unwrap().join("awkcountshim");
-    nav_shim(
-        &awk,
-        "awk",
-        "case $last in *\"$NAV_FAIL_AWK\") c=$(($(cat \"$NAV_COUNT\") + 1)); echo \"$c\" >\"$NAV_COUNT\"; [ \"$c\" -lt 2 ] || exit 2 ;; esac",
-    );
-    let count = n.main.parent().unwrap().join("awkcount");
-    let index = notes.join("index.md");
-    let db = notes.join("topics/db.md");
-    let commands: [&[&str]; 3] = [
-        &["decide", "general.api", "Keep v1"],
-        &["open", "general.api", "Check v4"],
-        &["done", "general.T1"],
-    ];
-    for args in commands {
-        fs::write(&count, "0\n").unwrap();
-        let old_index = fs::read(&index).unwrap();
-        let (code, out, err) = n.run_with_shim(
-            &awk,
-            &[
-                ("NAV_FAIL_AWK", "/.navigator/topics/db.md"),
-                ("NAV_COUNT", count.to_str().unwrap()),
-            ],
-            args,
-        );
-        assert_eq!(code, Some(2), "{args:?}: {out}{err}");
-        assert!(out.is_empty(), "{args:?}: {out}");
-        assert_eq!(
-            err,
-            format!(
-                "blt-loop: cannot read {}; {} did not change.\n",
-                db.display(),
-                index.display()
-            ),
-            "{args:?}"
-        );
-        assert_eq!(fs::read_to_string(&count).unwrap(), "2\n", "{args:?}");
-        assert_eq!(fs::read(&index).unwrap(), old_index, "{args:?}");
-    }
-
-    n.ok(&["decide", "general.api", "Keep v2"]);
-    assert!(
-        fs::read_to_string(&index)
-            .unwrap()
-            .contains("\n- api: decisions 2, open threads 2\n- db: decisions 0, open threads 0\n")
     );
 }
 
@@ -37241,4 +36987,745 @@ fn loop_navigator_role_text_and_docs() {
             "missing `{needle}` in loop/README.md:\n{nav_doc}"
         );
     }
+}
+
+#[cfg(unix)]
+struct NavChild {
+    child: std::process::Child,
+    lines: mpsc::Receiver<(u8, Option<Vec<u8>>)>,
+    #[cfg(target_os = "linux")]
+    stdin: std::process::ChildStdin,
+    out: Vec<u8>,
+    err: Vec<u8>,
+    open: u32,
+    dead: bool,
+}
+
+#[cfg(unix)]
+impl NavChild {
+    fn spawn(command: &mut Command) -> NavChild {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        #[cfg(target_os = "linux")]
+        let stdin = child.stdin.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut pipes: Vec<(u8, Box<dyn Read + Send>)> = vec![
+            (1, Box::new(child.stdout.take().unwrap())),
+            (2, Box::new(child.stderr.take().unwrap())),
+        ];
+        for (tag, pipe) in pipes.drain(..) {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut pipe = BufReader::new(pipe);
+                let mut line = Vec::new();
+                loop {
+                    match pipe.read_until(b'\n', &mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            if tx.send((tag, Some(std::mem::take(&mut line)))).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+                if !line.is_empty() {
+                    let _ = tx.send((tag, Some(line)));
+                }
+                let _ = tx.send((tag, None));
+            });
+        }
+        NavChild {
+            child,
+            lines: rx,
+            #[cfg(target_os = "linux")]
+            stdin,
+            out: Vec::new(),
+            err: Vec::new(),
+            open: 2,
+            dead: false,
+        }
+    }
+
+    fn collect(&mut self, tag: u8, line: &[u8]) {
+        if tag == 1 {
+            self.out.extend_from_slice(line);
+        } else {
+            self.err.extend_from_slice(line);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wait_line(&mut self, want: &[u8]) {
+        loop {
+            match self.lines.recv_timeout(Duration::from_secs(20)) {
+                Ok((tag, Some(line))) => {
+                    let hit = tag == 2 && line == want;
+                    self.collect(tag, &line);
+                    if hit {
+                        return;
+                    }
+                }
+                Ok((_, None)) => {
+                    self.open -= 1;
+                    if self.open == 0 {
+                        self.kill();
+                        panic!(
+                            "navigator child output ended before {want:?}: {:?}",
+                            String::from_utf8_lossy(&self.err)
+                        );
+                    }
+                }
+                Err(_) => {
+                    self.kill();
+                    panic!(
+                        "navigator child did not write {want:?} in 20s: {:?}",
+                        String::from_utf8_lossy(&self.err)
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn resume(&mut self) {
+        self.stdin.write_all(b"\n").unwrap();
+    }
+
+    fn finish(&mut self) -> (Option<i32>, String, String) {
+        while self.open > 0 {
+            match self.lines.recv_timeout(Duration::from_secs(20)) {
+                Ok((tag, Some(line))) => self.collect(tag, &line),
+                Ok((_, None)) => self.open -= 1,
+                Err(_) => {
+                    self.kill();
+                    panic!("navigator child did not finish in 20s");
+                }
+            }
+        }
+        let status = self.child.wait().unwrap();
+        self.dead = true;
+        (
+            status.code(),
+            String::from_utf8(std::mem::take(&mut self.out)).unwrap(),
+            String::from_utf8(std::mem::take(&mut self.err)).unwrap(),
+        )
+    }
+
+    fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.dead = true;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for NavChild {
+    fn drop(&mut self) {
+        if !self.dead {
+            self.kill();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn nav_fault_lib(tag: &str) -> (TestDir, PathBuf) {
+    let dir = dir(&format!("navfault-{tag}"));
+    let so = dir.join("nav-fault.so");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/loop_navigator_fault.c");
+    let out = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&so)
+        .arg(&fixture)
+        .arg("-ldl")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "cc {}: {}",
+        fixture.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (dir, so)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_serializes_calls_on_one_notes_path() {
+    let (n, _git) = Navigator::new("navlock");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    let (_dir, so) = nav_fault_lib("lock");
+    let index = notes.join("index.md");
+
+    let mut alpha = NavChild::spawn(
+        n.command(&n.main, &["topic", "alpha"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &index),
+    );
+    alpha.wait_line(b"nav-paused\n");
+    assert!(notes.join("topics/alpha.md").is_file());
+
+    let mut beta = NavChild::spawn(
+        n.command(&n.main, &["topic", "beta"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_OBSERVE_LOCK", "1")
+            .env("TMPDIR", n.temp.join("missing-beta")),
+    );
+    beta.wait_line(b"nav-blocked\n");
+    let mut show = NavChild::spawn(
+        n.command(&n.main, &["show", "alpha"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_OBSERVE_LOCK", "1"),
+    );
+    show.wait_line(b"nav-blocked\n");
+
+    alpha.resume();
+    let (code, out, err) = alpha.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.starts_with("Topic alpha added\n"), "{out}");
+    let (code, out, err) = beta.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.starts_with("Topic beta added\n"), "{out}");
+    let (code, out, err) = show.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("Open threads of alpha:"), "{out}");
+
+    let text = fs::read_to_string(&index).unwrap();
+    assert!(
+        text.contains("- alpha:") && text.contains("- beta:"),
+        "{text}"
+    );
+    assert!(
+        nav_leftovers(&notes).is_empty(),
+        "{:?}",
+        nav_leftovers(&notes)
+    );
+    assert!(nav_journals(&[&notes]).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_lock_covers_two_projects_sharing_one_home() {
+    let (a, _git) = Navigator::new("navlocka");
+    let (b_main, _git) = mode_project("navlockb");
+    let b = Navigator {
+        main: b_main,
+        home: a.home.clone(),
+        temp: a.temp.clone(),
+    };
+    let (_dir, so) = nav_fault_lib("share");
+    let loop_file = a.loop_file();
+    fs::create_dir_all(loop_file.parent().unwrap()).unwrap();
+    fs::write(
+        &loop_file,
+        b"{\"invoke\": \"off\", \"navigator\": {\"keep\": {\"dir\": \"~/keep\"}}}\n",
+    )
+    .unwrap();
+
+    let mut pa = NavChild::spawn(
+        a.command(&a.main, &["place", "notes"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
+    );
+    pa.wait_line(b"nav-paused\n");
+    assert!(a.main.join("notes/index.md").is_file());
+
+    let mut pb = NavChild::spawn(
+        b.command(&b.main, &["place", "notes"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_OBSERVE_LOCK", "1"),
+    );
+    pb.wait_line(b"nav-blocked\n");
+
+    pa.resume();
+    let (code, out, err) = pa.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    let (code, out, err) = pb.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+
+    let text = fs::read_to_string(&loop_file).unwrap();
+    for root in [&a.main, &b.main] {
+        assert!(text.contains(&format!("\"{}\"", root.display())), "{text}");
+    }
+    assert!(
+        text.contains("\"keep\"") && text.contains("\"invoke\""),
+        "{text}"
+    );
+    for n in [&a, &b] {
+        assert!(n.main.join("notes/index.md").is_file());
+        assert!(n.ok(&[]).contains("Notes:"));
+    }
+    assert!(nav_journals(&[&a.main, &b.main, loop_file.parent().unwrap()]).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_recovers_after_the_caller_stops() {
+    let (mut n, _git) = Navigator::new("navkill");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    let (_dir, so) = nav_fault_lib("kill");
+    let index = notes.join("index.md");
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["topic", "new"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &index),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(notes.join("topics/new.md").is_file());
+    child.kill();
+    fs::remove_dir(&n.temp).unwrap();
+    n.temp = n.temp.with_file_name("retry-tmp");
+    fs::create_dir(&n.temp).unwrap();
+    n.home = n.home.with_file_name("missing-retry-home");
+
+    let out = n.ok(&["topic", "other"]);
+    assert!(out.starts_with("Topic other added\n"), "{out}");
+    let text = fs::read_to_string(&index).unwrap();
+    assert!(
+        text.contains("- api:") && text.contains("- other:") && !text.contains("- new:"),
+        "{text}"
+    );
+    assert!(!notes.join("topics/new.md").exists());
+    assert!(
+        nav_leftovers(&notes).is_empty(),
+        "{:?}",
+        nav_leftovers(&notes)
+    );
+    assert!(nav_journals(&[&notes]).is_empty());
+    assert!(n.ok(&["topic", "new"]).starts_with("Topic new added\n"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_reports_a_failed_undo_without_blocking_other_notes() {
+    let (a, _git) = Navigator::new("navundofail");
+    let (b_main, _git) = mode_project("navundoother");
+    let b = Navigator {
+        main: b_main,
+        home: a.home.clone(),
+        temp: a.temp.clone(),
+    };
+    let notes = a.main.join(".navigator");
+    let topics = notes.join("topics");
+    let topic = topics.join("new.md");
+    let index = notes.join("index.md");
+    a.ok(&["make"]);
+    a.ok(&["topic", "api"]);
+    let before = nav_files(&notes);
+    let other = notes.join("other");
+    let loop_file = a.loop_file();
+    fs::create_dir_all(loop_file.parent().unwrap()).unwrap();
+    fs::write(
+        &loop_file,
+        serde_json::to_vec(&json!({
+            "navigator": {(b.main.to_str().unwrap()): {"dir": other.to_str().unwrap()}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (_dir, so) = nav_fault_lib("undofail");
+    let mut child = NavChild::spawn(
+        a.command(&a.main, &["topic", "new"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &index),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(topic.is_file());
+    child.kill();
+    let active = nav_journals(&[&notes]);
+    assert_eq!(active.len(), 1, "{active:?}");
+    nav_locked(&topics, || {
+        let err = a.refused(&[]);
+        assert!(
+            err.starts_with(&format!(
+                "blt-loop: cannot recover {} (journal {}): ",
+                topic.display(),
+                active[0].display()
+            )),
+            "{err}"
+        );
+        assert!(b.ok(&["make"]).starts_with("Notes: made "));
+        assert!(other.join("index.md").is_file());
+        assert_eq!(nav_journals(&[&notes]), active);
+        assert!(topic.is_file());
+    });
+    let out = a.ok(&[]);
+    assert!(out.contains("- api:") && !out.contains("- new:"), "{out}");
+    let mut after = nav_files(&notes);
+    after.retain(|path, _| !path.starts_with(&other));
+    assert_eq!(after, before);
+    assert!(nav_journals(&[&notes]).is_empty());
+    assert!(a.ok(&["topic", "new"]).starts_with("Topic new added\n"));
+    assert!(b.ok(&[]).contains("Notes:"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_recovers_a_stopped_place_before_reading_the_loop_file() {
+    let (a, _git) = Navigator::new("navplacekill");
+    let (b_main, _git) = mode_project("navplaceother");
+    let b = Navigator {
+        main: b_main,
+        home: a.home.clone(),
+        temp: a.temp.clone(),
+    };
+    let (_dir, so) = nav_fault_lib("placekill");
+    let loop_file = a.loop_file();
+    fs::create_dir_all(loop_file.parent().unwrap()).unwrap();
+    fs::write(&loop_file, b"{\"invoke\": \"off\"}\n").unwrap();
+
+    let mut child = NavChild::spawn(
+        a.command(&a.main, &["place", "notes"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(a.main.join("notes/index.md").is_file());
+    assert!(!loop_file.exists());
+    child.kill();
+    let stuck = nav_journals(&[&a.main, loop_file.parent().unwrap()]);
+    assert_eq!(stuck.len(), 2, "{stuck:?}");
+
+    let out = b.ok(&["place", "notes"]);
+    assert!(out.starts_with("Loop file: "), "{out}");
+    let text = fs::read_to_string(&loop_file).unwrap();
+    assert!(
+        text.contains("\"invoke\"") && text.contains("\"off\""),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("\"{}\"", b.main.display())),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&format!("\"{}\"", a.main.display())),
+        "{text}"
+    );
+    assert!(!a.main.join("notes").exists());
+    assert!(nav_journals(&[&a.main, &b.main, loop_file.parent().unwrap()]).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_recovers_a_stopped_place_from_the_notes() {
+    let (a, _git) = Navigator::new("navplacenotes");
+    let (b_main, _git) = mode_project("navplacerecover");
+    let b = Navigator {
+        main: b_main,
+        home: a.home.with_file_name("missing-home"),
+        temp: a.temp.with_file_name("missing-tmp"),
+    };
+    let (_dir, so) = nav_fault_lib("placenotes");
+    let loop_file = a.loop_file();
+    fs::create_dir_all(loop_file.parent().unwrap()).unwrap();
+    fs::write(&loop_file, b"{\"invoke\": \"off\"}\n").unwrap();
+    let notes = a.main.join("notes");
+    let mut at = b.main.as_path();
+    let mut ups = String::new();
+    let rest = loop {
+        if let Ok(rest) = notes.strip_prefix(at) {
+            break rest.to_path_buf();
+        }
+        ups.push_str("../");
+        at = at.parent().unwrap();
+    };
+    let relative = format!("{ups}{}", rest.display());
+    fs::create_dir_all(b.main.join(".blt")).unwrap();
+    fs::write(
+        b.main.join(".blt/config.json"),
+        format!("{{\"loop\": {{\"navigator\": {relative:?}}}}}\n"),
+    )
+    .unwrap();
+
+    let mut child = NavChild::spawn(
+        a.command(&a.main, &["place", "notes"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(notes.join("index.md").is_file());
+    assert!(!loop_file.exists());
+    child.kill();
+    let stuck = nav_journals(&[&a.main, loop_file.parent().unwrap()]);
+    assert_eq!(stuck.len(), 2, "{stuck:?}");
+
+    let out = b.ok(&["make"]);
+    assert!(out.starts_with("Notes: made "), "{out}");
+    assert_eq!(fs::read(&loop_file).unwrap(), b"{\"invoke\": \"off\"}\n");
+    assert!(notes.join("index.md").is_file());
+    assert!(notes.join("open.md").is_file());
+    assert!(nav_journals(&[&a.main, loop_file.parent().unwrap()]).is_empty());
+    assert!(nav_leftovers(&a.main).is_empty());
+    assert!(nav_leftovers(&notes).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_recovers_stopped_bootstrap_with_missing_parents() {
+    stopped_bootstrap_with_missing_parents("navbootstop", "nested/notes");
+    stopped_bootstrap_with_missing_parents("navbootstopraw", r"nest:ed/notes\one");
+}
+
+#[cfg(target_os = "linux")]
+fn stopped_bootstrap_with_missing_parents(name: &str, destination: &str) {
+    let (n, _git) = Navigator::new(name);
+    let (_dir, so) = nav_fault_lib(name);
+    let loop_file = n.loop_file();
+    let notes = n.main.join(destination);
+    let top = destination.split('/').next().unwrap();
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["place", destination])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(notes.join("index.md").is_file());
+    child.kill();
+    let stuck = nav_journals(&[&n.main, &n.home]);
+    assert_eq!(stuck.len(), 2, "{stuck:?}");
+
+    let out = n.ok(&[]);
+    assert!(out.contains("does not exist"), "{out}");
+    assert!(!n.main.join(top).exists());
+    assert!(!loop_file.exists());
+    assert!(!n.home.join(".config").exists());
+    assert!(nav_journals(&[&n.main, &n.home]).is_empty());
+
+    let out = n.ok(&["place", destination]);
+    assert!(out.starts_with("Loop file: "), "{out}");
+    assert!(notes.join("index.md").is_file());
+    assert!(notes.join("open.md").is_file());
+    assert!(notes.join("topics").is_dir());
+    let json: Value = serde_json::from_str(&fs::read_to_string(&loop_file).unwrap()).unwrap();
+    let dir = json["navigator"]
+        .as_object()
+        .and_then(|roots| roots.values().next())
+        .and_then(|entry| entry["dir"].as_str())
+        .unwrap();
+    assert_eq!(
+        dir,
+        fs::canonicalize(&notes).unwrap().to_str().unwrap(),
+        "{json}"
+    );
+    assert!(nav_journals(&[&n.main, &n.home]).is_empty());
+    assert!(nav_leftovers(&n.main.join(top)).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_refuses_a_busy_interrupted_place() {
+    let (a, _git) = Navigator::new("navplacebusy");
+    let (b_main, _git) = mode_project("navplacebusyother");
+    let b = Navigator {
+        main: b_main,
+        home: a.home.clone(),
+        temp: a.temp.clone(),
+    };
+    let (_dir, so) = nav_fault_lib("placebusy");
+    let loop_file = a.loop_file();
+    fs::create_dir_all(loop_file.parent().unwrap()).unwrap();
+    fs::write(&loop_file, b"{\"invoke\": \"off\"}\n").unwrap();
+
+    let mut child = NavChild::spawn(
+        a.command(&a.main, &["place", "notes"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
+    );
+    child.wait_line(b"nav-paused\n");
+    child.kill();
+    let stuck = nav_journals(&[&a.main, loop_file.parent().unwrap()]);
+    assert_eq!(stuck.len(), 2, "{stuck:?}");
+    let reference = stuck
+        .iter()
+        .find(|path| path.starts_with(loop_file.parent().unwrap()))
+        .unwrap()
+        .clone();
+
+    let guard = fs::File::open(&a.main).unwrap();
+    guard.lock().unwrap();
+    let err = b.refused(&["place", "other"]);
+    assert!(
+        err.starts_with(&format!(
+            "blt-loop: cannot recover {} (journal {}): ",
+            a.main.display(),
+            reference.display()
+        )),
+        "{err}"
+    );
+    assert_eq!(nav_journals(&[&a.main, loop_file.parent().unwrap()]), stuck);
+    assert!(!loop_file.exists());
+    drop(guard);
+
+    let out = b.ok(&["place", "other"]);
+    assert!(out.starts_with("Loop file: "), "{out}");
+    assert!(b.main.join("other/index.md").is_file());
+    assert!(!a.main.join("notes").exists());
+    assert!(nav_journals(&[&a.main, &b.main, loop_file.parent().unwrap()]).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_writes_under_a_read_only_notes_root() {
+    let (n, _git) = Navigator::new("navreadonlyroot");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+
+    let out = nav_locked(&notes, || n.ok(&["topic", "zed.alpha"]));
+    assert!(out.starts_with("Topic zed.alpha added\n"), "{out}");
+    assert!(notes.join("chapters/zed/topics/alpha.md").is_file());
+    let text = fs::read_to_string(notes.join("chapters/zed/index.md")).unwrap();
+    assert!(text.contains("- alpha:"), "{text}");
+    assert!(nav_leftovers(&notes).is_empty());
+    assert!(nav_journals(&[&notes, &notes.join("chapters/zed")]).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_recovers_a_journal_under_a_read_only_notes_root() {
+    let (n, _git) = Navigator::new("navreadonlyrecover");
+    let notes = n.main.join(".navigator");
+    let chapter = notes.join("chapters/v2");
+    let index = chapter.join("index.md");
+    let topics = chapter.join("topics");
+    let db = topics.join("db.md");
+    let anchors = [&*notes, &*chapter, &*topics];
+    n.ok(&["make"]);
+    n.ok(&["chapter", "v2", "Second"]);
+    n.ok(&["topic", "v2.api"]);
+    let before = nav_files(&notes);
+    let old_index = fs::read_to_string(&index).unwrap();
+    let new_index = old_index.replacen(
+        "\n\nOpen threads:",
+        "\n- db: decisions 0, open threads 0\n\nOpen threads:",
+        1,
+    );
+    assert_ne!(old_index, new_index);
+    let (_dir, so) = nav_fault_lib("readonlyrecover");
+
+    let ((code, out, err), db_bytes) = nav_locked(&notes, || {
+        let mut child = NavChild::spawn(
+            n.command(&n.main, &["topic", "v2.db"])
+                .env("LD_PRELOAD", &so)
+                .env("BLT_TEST_NAV_PAUSE_AT", &index),
+        );
+        child.wait_line(b"nav-paused\n");
+        child.kill();
+
+        let active = nav_journals(&anchors);
+        assert_eq!(active.len(), 1, "{active:?}");
+        assert!(active[0].starts_with(&chapter), "{active:?}");
+        let name = active[0].file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with(".blt-nav-notes-") && name.ends_with(".tmp.active"));
+        let db_bytes = fs::read(&db).unwrap();
+        let next = NavChild::spawn(&mut n.command(&n.main, &["show", "v2.api"])).finish();
+        (next, db_bytes)
+    });
+    assert_eq!(code, Some(0), "{out}{err}");
+    let journals = nav_journals(&anchors);
+    assert!(journals.is_empty(), "{journals:?}");
+    let leftovers = nav_leftovers(&notes);
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    let mut complete = before.clone();
+    complete.insert(index.clone(), new_index.into_bytes());
+    complete.insert(db, db_bytes);
+    let after = nav_files(&notes);
+    assert!(
+        after == before || after == complete,
+        "chapter index after recovery: {:?}",
+        fs::read_to_string(&index)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_late_write_failure_keeps_the_old_inode() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (n, _git) = Navigator::new("navlate");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    let api = notes.join("topics/api.md");
+    fs::set_permissions(&api, fs::Permissions::from_mode(0o640)).unwrap();
+    let link = n.main.join("api-linked.md");
+    fs::hard_link(&api, &link).unwrap();
+    let stat = fs::metadata(&link).unwrap();
+    let before = nav_files(&notes);
+    let (_dir, so) = nav_fault_lib("late");
+    let index = notes.join("index.md");
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["decide", "api", "Keep v2"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_FAIL_AFTER", &api)
+            .env("BLT_TEST_NAV_FAIL_AT", &index),
+    );
+    let (code, out, err) = child.finish();
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(err, format!("blt-loop: cannot write {}\n", index.display()));
+    assert_eq!(nav_files(&notes), before);
+    let meta = fs::metadata(&api).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+    assert_eq!(meta.dev(), stat.dev());
+    assert_eq!(meta.ino(), stat.ino());
+    let topic = fs::read_to_string(&api).unwrap();
+    assert!(
+        topic.contains("Keep v1") && !topic.contains("Keep v2"),
+        "{topic}"
+    );
+    assert!(
+        nav_leftovers(&notes).is_empty(),
+        "{:?}",
+        nav_leftovers(&notes)
+    );
+    assert!(nav_journals(&[&notes]).is_empty());
+    assert!(
+        n.ok(&["decide", "api", "Keep v2"])
+            .starts_with("Noted in api: Keep v2\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_place_matches_the_shell_on_a_named_pipe() {
+    let (n, _git) = Navigator::new("navfifo");
+    let fifo = n.loop_file();
+    fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+    let mkfifo = || {
+        let out = Command::new("mkfifo").arg(&fifo).output().unwrap();
+        assert!(out.status.success(), "mkfifo failed");
+    };
+    mkfifo();
+
+    let mut shell = n.command(&n.main, &["place", "notes"]);
+    shell.env_remove("BLT_LOOP_RUST");
+    let shell_result = NavChild::spawn(&mut shell).finish();
+    assert_eq!(shell_result.0, Some(0), "{shell_result:?}");
+    let notes = n.main.join("notes");
+    let shell_notes = nav_files(&notes);
+    assert!(fs::metadata(&fifo).unwrap().is_file());
+    let shell_loop = fs::read(&fifo).unwrap();
+    let aside = n.main.join("shell-result");
+    fs::create_dir(&aside).unwrap();
+    fs::rename(&notes, aside.join("notes")).unwrap();
+    fs::rename(&fifo, aside.join("loop.json")).unwrap();
+    mkfifo();
+
+    let mut rust = n.command(&n.main, &["place", "notes"]);
+    let rust_result = NavChild::spawn(&mut rust).finish();
+    assert_eq!(rust_result, shell_result);
+    assert_eq!(nav_files(&notes), shell_notes);
+    assert!(fs::metadata(&fifo).unwrap().is_file());
+    assert_eq!(fs::read(&fifo).unwrap(), shell_loop);
+    assert!(nav_journals(&[&n.main, fifo.parent().unwrap()]).is_empty());
 }

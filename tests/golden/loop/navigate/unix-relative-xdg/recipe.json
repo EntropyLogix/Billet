@@ -1,0 +1,53 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config",
+    "XDG_CONFIG_HOME": "rel"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "work/sub"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "place",
+        "notes"
+      ],
+      "cwd": "work/sub"
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

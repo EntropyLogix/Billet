@@ -1,0 +1,1061 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f1\"}}\n"
+        },
+        {
+          "mkdir": "work/f1"
+        },
+        {
+          "write": "work/f1/x.txt",
+          "text": "x\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f2\"}}\n"
+        },
+        {
+          "mkdir": "work/f2"
+        },
+        {
+          "write": "work/f2/.hidden",
+          "text": "x\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f3\"}}\n"
+        },
+        {
+          "mkdir": "work/f3"
+        },
+        {
+          "write": "work/f3/index.md",
+          "text": "x\n"
+        },
+        {
+          "write": "work/f3/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f3/topics"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f4\"}}\n"
+        },
+        {
+          "mkdir": "work/f4"
+        },
+        {
+          "write": "work/f4/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f4/open.md",
+          "text": "x\n"
+        },
+        {
+          "mkdir": "work/f4/topics"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f5\"}}\n"
+        },
+        {
+          "mkdir": "work/f5"
+        },
+        {
+          "write": "work/f5/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f5/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "write": "work/f5/topics",
+          "text": "x\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f6\"}}\n"
+        },
+        {
+          "mkdir": "work/f6"
+        },
+        {
+          "write": "work/f6/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f6/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f6/topics"
+        },
+        {
+          "write": "work/f6/topics/a.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# a\n\n## Decisions\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f7\"}}\n"
+        },
+        {
+          "mkdir": "work/f7"
+        },
+        {
+          "write": "work/f7/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- a: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f7/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f7/topics"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f8\"}}\n"
+        },
+        {
+          "mkdir": "work/f8"
+        },
+        {
+          "write": "work/f8/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- a: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f8/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "write": "work/f8/topics/a.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# b\n\n## Decisions\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f9\"}}\n"
+        },
+        {
+          "mkdir": "work/f9"
+        },
+        {
+          "write": "work/f9/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f9/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f9/topics"
+        },
+        {
+          "mkdir": "work/f9/chapters/Bad"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f10\"}}\n"
+        },
+        {
+          "mkdir": "work/f10"
+        },
+        {
+          "write": "work/f10/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f10/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f10/topics"
+        },
+        {
+          "write": "work/f10/chapters",
+          "text": "x\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f11\"}}\n"
+        },
+        {
+          "mkdir": "work/f11"
+        },
+        {
+          "write": "work/f11/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f11/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f11/topics"
+        },
+        {
+          "mkdir": "work/f11/about.md"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f12\"}}\n"
+        },
+        {
+          "mkdir": "work/f12"
+        },
+        {
+          "write": "work/f12/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f12/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f12/topics"
+        },
+        {
+          "write": "work/f12/current.md",
+          "text": "x\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f13\"}}\n"
+        },
+        {
+          "mkdir": "work/f13"
+        },
+        {
+          "write": "work/f13/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f13/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f13/topics"
+        },
+        {
+          "write": "work/f13/current.md",
+          "text": "<!-- blt-loop navigator v1 -->\nnope\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f14\"}}\n"
+        },
+        {
+          "mkdir": "work/f14"
+        },
+        {
+          "write": "work/f14/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f14/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T1 2026-01-01 api:\n"
+        },
+        {
+          "mkdir": "work/f14/topics"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f15\"}}\n"
+        },
+        {
+          "mkdir": "work/f15"
+        },
+        {
+          "write": "work/f15/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f15/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f15/topics"
+        },
+        {
+          "mkdir": "work/f15/chapters/zed/topics"
+        },
+        {
+          "write": "work/f15/chapters/zed/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f15/chapters/zed/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f16\"}}\n"
+        },
+        {
+          "mkdir": "work/f16"
+        },
+        {
+          "write": "work/f16/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- a: decisions 0, open threads 0\n- a: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f16/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "write": "work/f16/topics/a.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# a\n\n## Decisions\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f17\"}}\n"
+        },
+        {
+          "mkdir": "work/f17"
+        },
+        {
+          "write": "work/f17/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f17/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f17/topics"
+        },
+        {
+          "write": "work/f17/about.md",
+          "text": "<!-- blt-loop navigator v1 -->\nx\ny\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f18\"}}\n"
+        },
+        {
+          "mkdir": "work/f18"
+        },
+        {
+          "write": "work/f18/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f18/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f18/topics"
+        },
+        {
+          "write": "work/f18/about.md",
+          "text": "<!-- blt-loop navigator v1 -->\n\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f19\"}}\n"
+        },
+        {
+          "mkdir": "work/f19"
+        },
+        {
+          "write": "work/f19/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f19/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f19/topics"
+        },
+        {
+          "mkdir": "work/f19/chapters/general"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f20\"}}\n"
+        },
+        {
+          "mkdir": "work/f20"
+        },
+        {
+          "write": "work/f20/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f20/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f20/topics"
+        },
+        {
+          "mkdir": "work/f20/chapters/zed/topics"
+        },
+        {
+          "write": "work/f20/chapters/zed/about.md",
+          "text": "<!-- blt-loop navigator v1 -->\nZed\n"
+        },
+        {
+          "write": "work/f20/chapters/zed/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f20/chapters/zed/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "write": "work/f20/chapters/zed/x",
+          "text": "x\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f21\"}}\n"
+        },
+        {
+          "mkdir": "work/f21"
+        },
+        {
+          "write": "work/f21/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f21/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f21/topics"
+        },
+        {
+          "mkdir": "work/f21/chapters/zed/topics"
+        },
+        {
+          "write": "work/f21/chapters/zed/about.md",
+          "text": "<!-- blt-loop navigator v1 -->\nZed\n"
+        },
+        {
+          "write": "work/f21/chapters/zed/index.md",
+          "text": "bad\n"
+        },
+        {
+          "write": "work/f21/chapters/zed/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f22\"}}\n"
+        },
+        {
+          "mkdir": "work/f22"
+        },
+        {
+          "write": "work/f22/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "mkdir": "work/f22/topics"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f23\"}}\n"
+        },
+        {
+          "mkdir": "work/f23"
+        },
+        {
+          "write": "work/f23/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\n"
+        },
+        {
+          "write": "work/f23/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f23/topics"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f24\"}}\n"
+        },
+        {
+          "mkdir": "work/f24"
+        },
+        {
+          "write": "work/f24/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n\n"
+        },
+        {
+          "write": "work/f24/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f24/topics"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f25\"}}\n"
+        },
+        {
+          "mkdir": "work/f25"
+        },
+        {
+          "write": "work/f25/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f25/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n"
+        },
+        {
+          "mkdir": "work/f25/topics"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f26\"}}\n"
+        },
+        {
+          "mkdir": "work/f26"
+        },
+        {
+          "write": "work/f26/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f26/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f26/topics"
+        },
+        {
+          "write": "work/f26/current.md",
+          "text": "<!-- blt-loop navigator v1 -->\nzed\n"
+        },
+        {
+          "mkdir": "work/f26/chapters/zed/topics"
+        },
+        {
+          "write": "work/f26/chapters/zed/about.md",
+          "text": "<!-- blt-loop navigator v1 -->\nZed\n"
+        },
+        {
+          "write": "work/f26/chapters/zed/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f26/chapters/zed/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f27\"}}\n"
+        },
+        {
+          "mkdir": "work/f27"
+        },
+        {
+          "write": "work/f27/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f27/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f27/topics"
+        },
+        {
+          "write": "work/f27/current.md",
+          "text": "<!-- blt-loop navigator v1 -->\nzed\n"
+        },
+        {
+          "mkdir": "work/f27/chapters/zed/topics"
+        },
+        {
+          "write": "work/f27/chapters/zed/about.md",
+          "text": "<!-- blt-loop navigator v1 -->\nZed\n"
+        },
+        {
+          "write": "work/f27/chapters/zed/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f27/chapters/zed/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f27/chapters/yak/topics"
+        },
+        {
+          "write": "work/f27/chapters/yak/about.md",
+          "text": "<!-- blt-loop navigator v1 -->\nYak\n"
+        },
+        {
+          "write": "work/f27/chapters/yak/index.md",
+          "text": "bad\n"
+        },
+        {
+          "write": "work/f27/chapters/yak/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"f28\"}}\n"
+        },
+        {
+          "mkdir": "work/f28"
+        },
+        {
+          "write": "work/f28/index.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+        },
+        {
+          "write": "work/f28/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+        },
+        {
+          "mkdir": "work/f28/topics"
+        },
+        {
+          "write": "work/f28/topics/a.txt",
+          "text": "x\n"
+        }
+      ]
+    }
+  ]
+}

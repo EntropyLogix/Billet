@@ -1,0 +1,400 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "not json\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": ""
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{} {}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "[]\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "null\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"x\": 1, \"invoke\": \"maybe\", \"receive\": {\"ci_wait_seconds\": 0.5, \"y\": 1}, \"navigator\": {\"/r\": {\"dir\": \"\", \"z\": 1}, \"/s\": 5, \"/t\": {\"dir\": \"a\\nb\"}, \"/u\": {\"dir\": 7}}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"invoke\": 5, \"receive\": 5, \"navigator\": 5}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"receive\": {\"ci_wait_seconds\": \"5\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"receive\": {\"ci_wait_seconds\": 3000000000}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"receive\": {\"ci_wait_seconds\": 1e1000}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": 5}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": {}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": {\"profiles\": {}, \"default\": \"p\", \"k\": 1}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": {\"profiles\": 5, \"default\": 5}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": {\"profiles\": {\"p\": 5}, \"default\": {}}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": {\"profiles\": {\"p\": {}}, \"default\": \"zz\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": {\"default\": {\"claude\": \"p\", \"bad\": \"q\", \"codex\": \"\", \"agy\": 5, \"*\": \"nope\"}, \"profiles\": {\"p\": {\"supervisor\": {}, \"designer\": {\"agent\": \"gpt\", \"model\": \"\", \"effort\": \"x\", \"k\": 1}, \"architect\": 5, \"dev\": {\"agent\": \"agy\", \"model\": \"m\", \"effort\": \"\"}, \"audit\": {\"lead\": {\"agent\": \"codex\", \"model\": \"m\"}, \"extra\": [{\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, 5, {\"agent\": 3, \"model\": 4, \"effort\": null}]}, \"rounds\": 0, \"q\": 1}}}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "n"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": {\"default\": \"p\", \"profiles\": {\"p\": {\"designer\": {}, \"audit\": 5, \"rounds\": 2.5}, \"r\": {\"audit\": {\"extra\": 5, \"z\": 1}, \"rounds\": 10000, \"closer\": []}, \"s\": {\"audit\": {}, \"rounds\": \"3\"}}}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"x\": 1, \"invoke\": \"maybe\", \"receive\": {\"ci_wait_seconds\": 0.5, \"y\": 1}, \"navigator\": {\"/r\": {\"dir\": \"\", \"z\": 1}, \"/s\": 5, \"/t\": {\"dir\": \"a\\nb\"}, \"/u\": {\"dir\": 7}}}\n"
+        }
+      ]
+    }
+  ]
+}

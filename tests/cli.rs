@@ -10235,6 +10235,7 @@ impl Closer {
                 ),
             )
             .env("XDG_STATE_HOME", self.d.join("xdg"))
+            .env("BLT_LOOP_RUST", env!("CARGO_BIN_EXE_blt-loop"))
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@t")
             .env("GIT_COMMITTER_NAME", "t")
@@ -16351,6 +16352,16 @@ fn loop_closer_conflict_with_approval_finishes_and_records_fix() {
         "{text}"
     );
     closer_git(&c.main, &["worktree", "unlock", c.code.to_str().unwrap()]);
+    fs::write(&report, b"local report\n").unwrap();
+    loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--finish-conflict", "--summary", "done"]),
+        &["close", "--finish-conflict"],
+        "the conflict fix report",
+    );
+    assert_eq!(fs::read(&report).unwrap(), b"local report\n");
+    assert!(c.code.is_dir());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    fs::write(&report, &first).unwrap();
     closer_git(
         &c.main,
         &[
@@ -18191,6 +18202,32 @@ fn loop_closer_refuses_a_rebase_that_undoes_the_change_of_main() {
 
 #[cfg(unix)]
 #[test]
+fn loop_closer_refuses_when_main_absorbs_part_of_the_change() {
+    let c = Closer::new("closer-rebase-absorbed", "main", false, true, false);
+    c.run_step(1, &c.steps(&c.close())[0].1);
+    fs::write(c.main.join("code.txt"), "b\n").unwrap();
+    closer_git(&c.main, &["commit", "-qam", "Absorb one accepted file"]);
+    closer_git(&c.main, &["commit", "--allow-empty", "-qm", "Advance base"]);
+    c.loop_ok(&["close", &c.id, "--rebase"]);
+    assert_eq!(
+        closer_git(&c.code, &["diff", "--name-only", "main", "HEAD"]),
+        "new.txt\n"
+    );
+    let args = ["close", &c.id];
+    let old = c
+        .loop_cmd(&args)
+        .env_remove("BLT_LOOP_RUST")
+        .output()
+        .unwrap();
+    let new = c.blt_loop(&args);
+    assert_eq!(new.status.code(), old.status.code());
+    assert_eq!(new.stdout, old.stdout);
+    assert_eq!(new.stderr, old.stderr);
+    loop_checked_refused(new, &args, "the commits of b1 are not the accepted change");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_closer_refuses_a_rebase_that_adds_or_drops_a_line() {
     let refusal = "the commits of b1 are not the accepted change of round 01.";
     let c = closer_with_repeated_lines("closer-rebase-added");
@@ -19045,6 +19082,45 @@ fn loop_closer_finish_stops_on_failed_step_and_resumes() {
     );
     assert!(out.contains(" Close Closer issue\n"), "{out}");
     c.assert_closed();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_rebase_stops_on_git_failure_and_retries() {
+    let c = Closer::new("closer-rebase-git-failure", "main", false, true, false);
+    c.run_step(1, &c.steps(&c.close())[0].1);
+    let args = ["close", &c.id, "--rebase"];
+    let old_tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
+    let target = closer_git(&c.main, &["rev-parse", "HEAD"]);
+    let hook = c.main.join(".git/hooks/pre-rebase");
+    fs::write(&hook, "#!/bin/sh\nprintf 'rebase blocked\\n' >&2\nexit 1\n").unwrap();
+    set_mode(&hook, 0o755);
+    let released = c
+        .loop_cmd(&args)
+        .env_remove("BLT_LOOP_RUST")
+        .output()
+        .unwrap();
+    let result = c.blt_loop(&args);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert_eq!(result.status.code(), released.status.code());
+    assert_eq!(result.stdout, released.stdout);
+    assert_eq!(result.stderr, released.stderr);
+    let err = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        err.contains("rebase blocked\n") && err.contains("failed without a conflict key"),
+        "{err}"
+    );
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), old_tip);
+    assert_eq!(closer_git(&c.main, &["rev-parse", "HEAD"]), target);
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+    assert!(!closer_conflict_state(&c).exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    fs::remove_file(hook).unwrap();
+    c.loop_ok(&args);
+    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD^"]), target);
+    assert_ne!(closer_git(&c.code, &["rev-parse", "HEAD"]), old_tip);
+    assert_eq!(fs::read(c.code.join("code.txt")).unwrap(), b"b\n");
+    assert!(!closer_conflict_state(&c).exists());
 }
 
 #[cfg(unix)]

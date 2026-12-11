@@ -439,7 +439,7 @@ fn archive_clean(archive: &Archive, root: &Path, docs: &str) -> bool {
     dirty.is_empty() && archive_documents_match(archive, root, docs)
 }
 
-fn archive_state(issue: &Issue) -> &'static str {
+pub(crate) fn archive_state(issue: &Issue) -> &'static str {
     if archive_is_archived(&issue.root, &issue.docs) {
         match archive_setup(&issue.root) {
             Some(archive)
@@ -475,7 +475,7 @@ fn archive_state(issue: &Issue) -> &'static str {
     }
 }
 
-fn issue_files(issue: &Issue) -> Vec<Vec<u8>> {
+pub(crate) fn issue_files(issue: &Issue) -> Vec<Vec<u8>> {
     let pattern = format!(":(glob).blt/*/{}.md", issue.key);
     let out = git_run(
         &issue.root,
@@ -499,20 +499,20 @@ fn issue_files(issue: &Issue) -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn issue_prefix(issue: &Issue) -> Option<String> {
+pub(crate) fn issue_prefix(issue: &Issue) -> Option<(PathBuf, String)> {
     let top = git_run(&issue.root, &["rev-parse", "--show-toplevel"])
         .filter(|out| out.status.success())?;
     let top = fs::canonicalize(os_from_bytes(issue::strip_git_terminator(&top.stdout))).ok()?;
     let rel = issue.root.strip_prefix(&top).unwrap_or(&issue.root);
     if rel.as_os_str().is_empty() {
-        return Some(String::new());
+        return Some((top, String::new()));
     }
     let mut text = String::from_utf8_lossy(&path_bytes(rel)).into_owned();
     text.push('/');
-    Some(text)
+    Some((top, text))
 }
 
-fn new_case(issue: &Issue) -> bool {
+pub(crate) fn new_case(issue: &Issue) -> bool {
     if issue.status != "closed" {
         return false;
     }
@@ -537,7 +537,7 @@ fn new_case(issue: &Issue) -> bool {
 }
 
 fn uncommitted_line(issue: &Issue) -> Vec<u8> {
-    let Some(prefix) = issue_prefix(issue) else {
+    let Some((_, prefix)) = issue_prefix(issue) else {
         return Vec::new();
     };
     let mut out = Vec::new();

@@ -17,6 +17,7 @@ pub struct Recipe {
     pub unix_only: bool,
     pub linux_only: bool,
     pub skip_shell_macos: bool,
+    pub skip_git_internal: bool,
     pub entry: Option<String>,
     pub env: BTreeMap<String, String>,
     pub repos: BTreeMap<String, String>,
@@ -40,6 +41,14 @@ pub struct Call {
     pub setup: Vec<Step>,
     pub normalize: Vec<Rule>,
     pub pins: BTreeMap<String, Pin>,
+    pub captures: BTreeMap<String, Capture>,
+}
+
+pub struct Capture {
+    pub stderr: bool,
+    pub before: Vec<u8>,
+    pub after: Vec<u8>,
+    pub conflict_key: bool,
 }
 
 pub struct Pin {
@@ -51,6 +60,10 @@ pub enum Step {
     Write {
         path: String,
         bytes: Vec<u8>,
+    },
+    WriteExpanded {
+        path: String,
+        text: String,
     },
     Mkdir {
         path: String,
@@ -270,6 +283,16 @@ fn step(value: &Value, ctx: &str) -> Result<Step, String> {
             }
         };
         return Ok(Step::Write { path, bytes });
+    }
+    if map.contains_key("write_expanded") {
+        let map = keys(value, &["write_expanded", "text"], ctx)?;
+        let path = string(&map["write_expanded"], &format!("{ctx}.write_expanded"))?;
+        check_rel_or_root(&path, &format!("{ctx}.write_expanded"))?;
+        let text = match get(map, "text") {
+            Some(v) => string(v, &format!("{ctx}.text"))?,
+            None => String::new(),
+        };
+        return Ok(Step::WriteExpanded { path, text });
     }
     if map.contains_key("rename") {
         let map = keys(value, &["rename", "to"], ctx)?;
@@ -516,6 +539,44 @@ fn pin(value: &Value, ctx: &str) -> Result<Pin, String> {
     Ok(Pin { repo, rev })
 }
 
+fn capture(value: &Value, ctx: &str) -> Result<Capture, String> {
+    let map = keys(value, &["target", "before", "after", "kind"], ctx)?;
+    let target = match get(map, "target") {
+        Some(v) => string(v, &format!("{ctx}.target"))?,
+        None => return Err(format!("{ctx}.target: required")),
+    };
+    let stderr = match target.as_str() {
+        "stdout" => false,
+        "stderr" => true,
+        _ => return Err(format!("{ctx}.target: unknown target {target:?}")),
+    };
+    let before = match get(map, "before") {
+        Some(v) => bytes(v, &format!("{ctx}.before"))?,
+        None => Vec::new(),
+    };
+    let after = match get(map, "after") {
+        Some(v) => bytes(v, &format!("{ctx}.after"))?,
+        None => Vec::new(),
+    };
+    if before.is_empty() || after.is_empty() {
+        return Err(format!("{ctx}: empty anchor"));
+    }
+    let conflict_key = match get(map, "kind") {
+        Some(v) => match string(v, &format!("{ctx}.kind"))?.as_str() {
+            "temp" => false,
+            "conflict_key" => true,
+            other => return Err(format!("{ctx}.kind: unknown kind {other:?}")),
+        },
+        None => return Err(format!("{ctx}.kind: required")),
+    };
+    Ok(Capture {
+        stderr,
+        before,
+        after,
+        conflict_key,
+    })
+}
+
 fn call(value: &Value, ctx: &str) -> Result<Call, String> {
     let map = keys(
         value,
@@ -527,6 +588,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
             "setup",
             "normalize",
             "pins",
+            "captures",
         ],
         ctx,
     )?;
@@ -574,6 +636,23 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
         }
         None => BTreeMap::new(),
     };
+    let captures = match get(map, "captures") {
+        Some(v) => {
+            let map = v
+                .as_object()
+                .ok_or_else(|| format!("{ctx}.captures: must be an object"))?;
+            let mut out = BTreeMap::new();
+            for (name, value) in map {
+                check_name(name, &format!("{ctx}.captures"))?;
+                out.insert(
+                    name.clone(),
+                    capture(value, &format!("{ctx}.captures.{name}"))?,
+                );
+            }
+            out
+        }
+        None => BTreeMap::new(),
+    };
     Ok(Call {
         args,
         cwd,
@@ -582,6 +661,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
         setup,
         normalize,
         pins,
+        captures,
     })
 }
 
@@ -594,6 +674,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
             "unix_only",
             "linux_only",
             "skip_shell_macos",
+            "skip_git_internal",
             "entry",
             "env",
             "repos",
@@ -673,6 +754,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
     };
     let unix_only = boolean(map, "unix_only", "recipe")?;
     let linux_only = boolean(map, "linux_only", "recipe")?;
+    let mut captured = std::collections::BTreeSet::new();
     for (i, call) in calls.iter().enumerate() {
         if call.env.contains_key("BLT_TEST_NAV_FAIL_AT")
             && !(source == Source::Written && linux_only)
@@ -681,6 +763,11 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
                 "calls[{i}].env: BLT_TEST_NAV_FAIL_AT needs a written linux_only case"
             ));
         }
+        for name in call.captures.keys() {
+            if !captured.insert(name) {
+                return Err(format!("calls[{i}].captures: duplicate name {name:?}"));
+            }
+        }
     }
     Ok(Recipe {
         source,
@@ -688,6 +775,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
         unix_only,
         linux_only,
         skip_shell_macos: boolean(map, "skip_shell_macos", "recipe")?,
+        skip_git_internal: boolean(map, "skip_git_internal", "recipe")?,
         entry,
         env: match get(map, "env") {
             Some(v) => env_map(v, "recipe.env")?,

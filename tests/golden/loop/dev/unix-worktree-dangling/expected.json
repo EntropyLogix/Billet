@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, and no handoff of B17 records a worktree, but the path <case>/work-b17 already exists. blt-loop does not reuse or remove it.\nNext: a person removes or renames it, then runs blt-loop dev B17 again\n",
+    "stdout": ""
+  }
+]

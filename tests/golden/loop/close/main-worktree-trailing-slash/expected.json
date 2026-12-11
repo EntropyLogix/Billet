@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the registry <case>/work/.blt (found from the current directory; BLT_DIR is not set) is not in the repository of the main checkout <case>/work/, so the closer cannot commit it.\nNext: a person integrates the code and closes B1 by hand: blt close B1 --reason TEXT, then commits the registry\n",
+    "stdout": ""
+  }
+]

@@ -1,0 +1,74 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "setup": [
+  {
+   "mkdir": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/code.txt",
+   "text": "a\n"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/.blt/open/100000000a.md",
+   "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Code change\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "init"
+   ],
+   "cwd": "work"
+  },
+  {
+   "pin": "init",
+   "repo": ".",
+   "rev": "HEAD"
+  },
+  {
+   "write": "work/.blt/docs/100000000a/review/round-01/decision.md",
+   "text": "# Decision: B1, round 01\n\n## Verdict\n\naccepted\n\n## Changes\n\n### D1 (P?) Title\n\n- Change:\n- Where:\n- Done when:\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\n## Sources\n"
+  },
+  {
+   "write_expanded": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+   "text": "# Handoff: B1, round 01\n\nWorktree: ${CASE}/work/\nBranch: main\n\nFingerprint: HEAD ce96f1dae2783be08e0e531e529fd85e3fca07cf diff e69de29bb2d1 untracked e69de29bb2d1\n"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work"
+  }
+ ],
+ "skip_git_internal": true
+}

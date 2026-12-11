@@ -1,0 +1,106 @@
+{
+ "source": "recorded",
+ "ported": false,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "setup": [
+  {
+   "mkdir": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/code.txt",
+   "text": "a\n"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/.blt/closed/500000000e.md",
+   "text": "---\nid: \"500000000e\"\nnumber: 5\ntitle: \"Done\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n"
+  },
+  {
+   "write": "work/.blt/docs/500000000e/summary.md",
+   "text": "# Summary\n\nDone.\n"
+  },
+  {
+   "write": "work/.blt/open/700000000g.md",
+   "text": "---\nid: \"700000000g\"\nnumber: 7\ntitle: \"Open\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC opened\n\n## Notes\n\n"
+  },
+  {
+   "write": "work/.blt/closed/600000000f.md",
+   "text": "---\nid: \"600000000f\"\nnumber: 6\ntitle: \"Done two\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "init"
+   ],
+   "cwd": "work"
+  },
+  {
+   "pin": "init",
+   "repo": ".",
+   "rev": "HEAD"
+  },
+  {
+   "write": "work/.blt/docs/600000000f/summary.md",
+   "text": "# Summary\n\nNot committed.\n"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "close",
+    "B6"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B5",
+    "B6"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B6",
+    "B6"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B7",
+    "B6"
+   ],
+   "cwd": "work"
+  }
+ ],
+ "skip_git_internal": true
+}

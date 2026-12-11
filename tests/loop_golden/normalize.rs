@@ -37,9 +37,10 @@ fn spellings(path: &Path) -> Vec<Vec<u8>> {
 pub fn roots(sand: &Sandbox) -> Roots {
     let mut list = Vec::new();
     for (path, token) in [
-        (&sand.tmp, "<tmp>"),
-        (&sand.home, "<home>"),
-        (&sand.root, "<case>"),
+        (sand.tmp.as_path(), "<tmp>"),
+        (sand.home.as_path(), "<home>"),
+        (sand.root.as_path(), "<case>"),
+        (sand.parent.path(), "<base>"),
     ] {
         for spelling in spellings(path) {
             list.push((spelling, token));

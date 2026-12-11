@@ -1,0 +1,302 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "setup": [
+  {
+   "mkdir": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/code.txt",
+   "text": "a\n"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/.blt/open/100000000a.md",
+   "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Code change\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "init"
+   ],
+   "cwd": "work"
+  },
+  {
+   "pin": "init",
+   "repo": ".",
+   "rev": "HEAD"
+  },
+  {
+   "git": [
+    "-C",
+    "${CASE}/work",
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "b1",
+    "${CASE}/code"
+   ],
+   "cwd": "."
+  },
+  {
+   "write": "code/code.txt",
+   "text": "b\n"
+  },
+  {
+   "write": "code/new.txt",
+   "text": "n\n"
+  },
+  {
+   "write": "work/.blt/docs/100000000a/review/round-01/decision.md",
+   "text": "# Decision: B1, round 01\n\n## Verdict\n\naccepted\n\n## Changes\n\n### D1 (P?) Title\n\n- Change:\n- Where:\n- Done when:\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\n## Sources\n"
+  },
+  {
+   "write_expanded": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+   "text": "# Handoff: B1, round 01\n\nWorktree: ${CASE}/code\nBranch: b1\n\nFingerprint: HEAD ce96f1dae2783be08e0e531e529fd85e3fca07cf diff 53f69a242fb6 untracked a800744459f6\n"
+  },
+  {
+   "write": "work/.blt/open/200000000b.md",
+   "text": "---\nid: \"200000000b\"\nnumber: 2\ntitle: \"Other issue\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n\n## Notes\n\n"
+  },
+  {
+   "write": "work/.blt/open/300000000c.md",
+   "text": "---\nid: \"300000000c\"\nnumber: 3\ntitle: \"Claimed\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n\n## Notes\n\n"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "HEAD ",
+     "after": " diff",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "before": "Fingerprint: HEAD ",
+     "after": " diff ",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "before": "Change base: ",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "rename": "work/.blt/docs/100000000a/review/round-01/decision.md",
+     "to": "work/.blt/docs/100000000a/review/round-01/away.md"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "rename": "work/.blt/docs/100000000a/review/round-01/away.md",
+     "to": "work/.blt/docs/100000000a/review/round-01/decision.md"
+    },
+    {
+     "write": "work/.blt/docs/100000000a/review/round-01/decision.md",
+     "text": "# Decision: B1, round 01\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P?) Title\n\n- Change:\n- Where:\n- Done when:\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\n## Sources\n"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "write": "work/.blt/docs/100000000a/review/round-01/decision.md",
+     "text": "# Decision: B1, round 01\n\n## Verdict\n\naccepted\n\n## Changes\n\n### D1 (P?) Title\n\n- Change:\n- Where:\n- Done when:\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\n## Sources\n"
+    },
+    {
+     "rename": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "to": "work/.blt/docs/100000000a/review/round-01/away.md"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "rename": "work/.blt/docs/100000000a/review/round-01/away.md",
+     "to": "work/.blt/docs/100000000a/review/round-01/handoff.md"
+    },
+    {
+     "write_expanded": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "text": "# Handoff: B1, round 01\n\nWorktree: ${CASE}/code\nBranch: b1\n\n"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "write_expanded": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "text": "# Handoff: B1, round 01\n\nWorktree: ${CASE}/code\nBranch: b1\n\nFingerprint: HEAD ce96f1dae2783be08e0e531e529fd85e3fca07cf diff 53f69a242fb6 untracked a800744459f6\n"
+    }
+   ],
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "HEAD ",
+     "after": " diff",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "before": "Fingerprint: HEAD ",
+     "after": " diff ",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "before": "Change base: ",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1",
+    "--finish"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B2",
+    "--finish"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B3",
+    "--finish"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B9"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B9",
+    "--finish"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "git": [
+      "checkout",
+      "-q",
+      "--detach",
+      "HEAD"
+     ],
+     "cwd": "work"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "git": [
+      "checkout",
+      "-q",
+      "main"
+     ],
+     "cwd": "work"
+    }
+   ],
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "HEAD ",
+     "after": " diff",
+     "kind": "commit"
+    }
+   ]
+  }
+ ],
+ "skip_git_internal": true
+}

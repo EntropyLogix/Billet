@@ -1,0 +1,220 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "setup": [
+  {
+   "mkdir": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/code.txt",
+   "text": "a\n"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/.blt/open/100000000a.md",
+   "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Code change\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "init"
+   ],
+   "cwd": "work"
+  },
+  {
+   "pin": "init",
+   "repo": ".",
+   "rev": "HEAD"
+  },
+  {
+   "git": [
+    "-C",
+    "${CASE}/work",
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "b1",
+    "${CASE}/code"
+   ],
+   "cwd": "."
+  },
+  {
+   "write": "work/.blt/docs/100000000a/review/round-01/decision.md",
+   "text": "# Decision: B1, round 01\n\n## Verdict\n\naccepted\n\n## Changes\n\n### D1 (P?) Title\n\n- Change:\n- Where:\n- Done when:\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\n## Sources\n"
+  },
+  {
+   "write_expanded": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+   "text": "# Handoff: B1, round 01\n\nWorktree: ${CASE}/code\nBranch: b1\n\nFingerprint: HEAD ce96f1dae2783be08e0e531e529fd85e3fca07cf diff e69de29bb2d1 untracked e69de29bb2d1\n"
+  },
+  {
+   "write": "work/.blt/open/200000000b.md",
+   "text": "---\nid: \"200000000b\"\nnumber: 2\ntitle: \"Other issue\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n\n## Notes\n\n"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "HEAD ",
+     "after": " diff",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "before": "Fingerprint: HEAD ",
+     "after": " diff ",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/.blt/docs/100000000a/review/round-01/handoff.md",
+     "before": "Change base: ",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "git": [
+      "commit",
+      "-qm",
+      "Empty",
+      "--allow-empty"
+     ],
+     "cwd": "code"
+    }
+   ],
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "committed by the closer (",
+     "after": ")",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
+    "B1",
+    "--rebase"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B1",
+    "--check-base"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B1",
+    "--finish",
+    "--summary",
+    "No code change"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "git": [
+      "-C",
+      "${CASE}/work",
+      "merge",
+      "-q",
+      "--ff-only",
+      "b1"
+     ],
+     "cwd": "."
+    }
+   ],
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "Commit: ",
+     "after": " ",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/.blt/closed/100000000a.md",
+     "before": "updated_at: \"",
+     "after": "\"\n",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/.blt/closed/100000000a.md",
+     "before": "closed_at: \"",
+     "after": "\"\n",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/.blt/closed/100000000a.md",
+     "before": "submitted for review\n- ",
+     "after": " closed:",
+     "kind": "utc"
+    },
+    {
+     "target": "file:work/.blt/closed/100000000a.md",
+     "before": "## Notes\n\n- ",
+     "after": " closer: code commits",
+     "kind": "utc"
+    },
+    {
+     "target": "file:work/.git/refs/heads/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ],
+   "pins": {
+    "close": {
+     "repo": ".",
+     "rev": "HEAD"
+    }
+   }
+  }
+ ],
+ "skip_git_internal": true
+}

@@ -1,0 +1,159 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "not json\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": ""
+        }
+      ]
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{} {}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "[]\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "null\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "bytes": [
+            239,
+            187,
+            191,
+            123,
+            34,
+            105,
+            110,
+            118,
+            111,
+            107,
+            101,
+            34,
+            58,
+            32,
+            34,
+            104,
+            101,
+            114,
+            101,
+            34,
+            125,
+            10
+          ]
+        }
+      ]
+    }
+  ]
+}

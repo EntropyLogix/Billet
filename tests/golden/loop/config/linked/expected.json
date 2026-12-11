@@ -1,0 +1,14 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: worktree (.blt/config.json)\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: worktree (.blt/config.json)\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  }
+]

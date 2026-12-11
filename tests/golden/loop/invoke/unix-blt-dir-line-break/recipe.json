@@ -1,0 +1,22 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "env": {
+    "BLT_DIR": "${CASE}/work\n"
+  },
+  "setup": [
+    {
+      "write": "xdg/config/blt/loop.json",
+      "text": "{\"invoke\":\"here\"}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\"loop\": {\"mode\": \"checkout\"}}\n"
+    },
+    {
+      "write": "xdg/config/blt/loop.json",
+      "text": "{\"invoke\": \"here\"}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "config",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "config",
+        ""
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "config",
+        "--shows"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "config",
+        "--show",
+        "x"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "entry": "loop",
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "stubs": {
+    "blt": []
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "only-jq"
+    },
+    {
+      "link_jq": "only-jq/jq"
+    },
+    {
+      "mkdir": "only-jq-git"
+    },
+    {
+      "link_jq": "only-jq-git/jq"
+    },
+    {
+      "link_git": "only-jq-git/git"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "${CASE}/only-jq-git"
+      }
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "${CASE}/only-jq-git"
+      }
+    },
+    {
+      "args": [
+        "config"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "../../bin:${CASE}/only-jq"
+      }
+    },
+    {
+      "args": [
+        "config",
+        "x"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "../../bin:${CASE}/only-jq"
+      }
+    }
+  ]
+}

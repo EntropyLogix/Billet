@@ -1,0 +1,91 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "write": "${HOME}/.claude/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    },
+    {
+      "write": "${HOME}/.agents/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    },
+    {
+      "write": "${HOME}/.gemini/antigravity-cli/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"invoke\": \"session\", \"supervisor\": {\"default\": \"zeta\", \"profiles\": {\"zeta\": {\"rounds\": 7, \"designer\": {\"agent\": \"claude\", \"model\": \"m-d\", \"effort\": \"e-d\"}, \"architect\": {\"agent\": \"codex\", \"model\": \"m-a\", \"effort\": \"e-a\"}, \"dev\": {\"agent\": \"agy\", \"model\": \"m-v\", \"effort\": \"\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"m-l\", \"effort\": \"e-l\"}, \"extra\": [{\"agent\": \"agy\", \"model\": \"m-2\", \"effort\": \"e-2\"}, {\"agent\": \"codex\", \"model\": \"m-3\", \"effort\": \"e-3\"}]}, \"closer\": {\"agent\": \"claude\", \"model\": \"m-c\", \"effort\": \"e-c\"}}, \"alpha\": {\"designer\": {\"agent\": \"agy\", \"model\": \"am-d\", \"effort\": \"ae-d\"}, \"architect\": {\"agent\": \"claude\", \"model\": \"am-a\", \"effort\": \"ae-a\"}, \"dev\": {\"agent\": \"codex\", \"model\": \"am-v\", \"effort\": \"ae-v\"}, \"audit\": {\"lead\": {\"agent\": \"agy\", \"model\": \"am-l\", \"effort\": \"ae-l\"}, \"extra\": []}, \"closer\": {\"agent\": \"codex\", \"model\": \"am-c\", \"effort\": \"ae-c\"}}, \"mid\": {\"designer\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}, \"architect\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}, \"dev\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}, \"extra\": [{\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}]}, \"closer\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}}}}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"invoke\": \"off\", \"supervisor\": {\"default\": {\"claude\": \"zeta\", \"*\": \"alpha\", \"codex\": \"alpha\"}, \"profiles\": {\"zeta\": {\"rounds\": 7, \"designer\": {\"agent\": \"claude\", \"model\": \"m-d\", \"effort\": \"e-d\"}, \"architect\": {\"agent\": \"codex\", \"model\": \"m-a\", \"effort\": \"e-a\"}, \"dev\": {\"agent\": \"agy\", \"model\": \"m-v\", \"effort\": \"\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"m-l\", \"effort\": \"e-l\"}, \"extra\": [{\"agent\": \"agy\", \"model\": \"m-2\", \"effort\": \"e-2\"}, {\"agent\": \"codex\", \"model\": \"m-3\", \"effort\": \"e-3\"}]}, \"closer\": {\"agent\": \"claude\", \"model\": \"m-c\", \"effort\": \"e-c\"}}, \"alpha\": {\"designer\": {\"agent\": \"agy\", \"model\": \"am-d\", \"effort\": \"ae-d\"}, \"architect\": {\"agent\": \"claude\", \"model\": \"am-a\", \"effort\": \"ae-a\"}, \"dev\": {\"agent\": \"codex\", \"model\": \"am-v\", \"effort\": \"ae-v\"}, \"audit\": {\"lead\": {\"agent\": \"agy\", \"model\": \"am-l\", \"effort\": \"ae-l\"}, \"extra\": []}, \"closer\": {\"agent\": \"codex\", \"model\": \"am-c\", \"effort\": \"ae-c\"}}, \"mid\": {\"designer\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}, \"architect\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}, \"dev\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}, \"extra\": [{\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}]}, \"closer\": {\"agent\": \"claude\", \"model\": \"mm\", \"effort\": \"me\"}}}}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"supervisor\": {\"default\": \"na\\tme\", \"profiles\": {\"na\\tme\": {\"designer\": {\"agent\": \"claude\", \"model\": \"mo\\ndel\", \"effort\": \"e-d\"}, \"architect\": {\"agent\": \"codex\", \"model\": \"m-a\", \"effort\": \"ef\\rfort\"}, \"dev\": {\"agent\": \"agy\", \"model\": \"m-v\", \"effort\": \"\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"m-l\", \"effort\": \"e-l\"}, \"extra\": []}, \"closer\": {\"agent\": \"claude\", \"model\": \"m-c\", \"effort\": \"e-c\"}}, \"li\\nne\": {\"designer\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"architect\": {\"agent\": \"codex\", \"model\": \"m\", \"effort\": \"e\"}, \"dev\": {\"agent\": \"agy\", \"model\": \"m\", \"effort\": \"\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"extra\": []}, \"closer\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}}}}}\n"
+        }
+      ]
+    }
+  ]
+}

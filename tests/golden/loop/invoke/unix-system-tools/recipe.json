@@ -1,0 +1,59 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "tools"
+    },
+    {
+      "link_jq": "tools/jq"
+    },
+    {
+      "mkdir": "outside"
+    },
+    {
+      "write": "xdg/config/blt/loop.json",
+      "text": "{\"invoke\": \"here\", \"supervisor\": {\"default\": \"p\", \"profiles\": {\"p\": {\"designer\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"architect\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"dev\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"extra\": []}, \"closer\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}}}}}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "${CASE}/tools:/usr/bin:/bin"
+      }
+    },
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "outside",
+      "env": {
+        "PATH": "${CASE}/tools:/usr/bin:/bin"
+      }
+    }
+  ]
+}

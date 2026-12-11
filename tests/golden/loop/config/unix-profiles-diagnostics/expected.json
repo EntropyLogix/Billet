@@ -1,0 +1,32 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; ~/loop/bin/loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile b (default for *), rounds: 3\n  designer   claude, m, e\n  architect  agy, m, default effort\n  dev        codex, m, e\n  lead       claude, m, e\n  audit-2    agy, m, e\n  closer     claude, m, e\nProfile a, rounds: 3\n  designer   agy, m, default effort\n  architect  codex, m, e\n  dev        claude, m, e\n  lead       agy, m, e\n  audit-2    codex, m, e\n  closer     agy, m, e\nProblems:\n  - agent agy is not on PATH\n  - agent agy has no blt-loop skill (<home>/.gemini/antigravity-cli/skills/blt-loop/SKILL.md or <home>/.gemini/config/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent claude is not on PATH\n  - agent claude has no blt-loop skill (<home>/.claude/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill (<home>/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; <home>/loop/bin/loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile b (default for *), rounds: 3\n  designer   claude, m, e\n  architect  agy, m, default effort\n  dev        codex, m, e\n  lead       claude, m, e\n  audit-2    agy, m, e\n  closer     claude, m, e\nProfile a, rounds: 3\n  designer   agy, m, default effort\n  architect  codex, m, e\n  dev        claude, m, e\n  lead       agy, m, e\n  audit-2    codex, m, e\n  closer     agy, m, e\nProblems:\n  - agent agy is not on PATH\n  - agent agy has no blt-loop skill (<case>/h2/.gemini/antigravity-cli/skills/blt-loop/SKILL.md or <case>/h2/.gemini/config/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent codex has no blt-loop skill (<case>/h2/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; <home>/loop/bin/loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile b (default for *), rounds: 3\n  designer   claude, m, e\n  architect  agy, m, default effort\n  dev        codex, m, e\n  lead       claude, m, e\n  audit-2    agy, m, e\n  closer     claude, m, e\nProfile a, rounds: 3\n  designer   agy, m, default effort\n  architect  codex, m, e\n  dev        claude, m, e\n  lead       agy, m, e\n  audit-2    codex, m, e\n  closer     agy, m, e\nProblems:\n  - agent agy is not on PATH\n  - agent claude has no blt-loop skill (<case>/h3/.claude/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent codex has no blt-loop skill (<case>/h3/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; <home>/loop/bin/loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile b (default for *), rounds: 3\n  designer   claude, m, e\n  architect  agy, m, default effort\n  dev        codex, m, e\n  lead       claude, m, e\n  audit-2    agy, m, e\n  closer     claude, m, e\nProfile a, rounds: 3\n  designer   agy, m, default effort\n  architect  codex, m, e\n  dev        claude, m, e\n  lead       agy, m, e\n  audit-2    codex, m, e\n  closer     agy, m, e\nProblems:\n  - agent claude has no blt-loop skill (<case>/h4/.claude/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent codex has no blt-loop skill (<case>/h4/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; <home>/loop/bin/loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile b (default for *), rounds: 3\n  designer   claude, m, e\n  architect  agy, m, default effort\n  dev        codex, m, e\n  lead       claude, m, e\n  audit-2    agy, m, e\n  closer     claude, m, e\nProfile a, rounds: 3\n  designer   agy, m, default effort\n  architect  codex, m, e\n  dev        claude, m, e\n  lead       agy, m, e\n  audit-2    codex, m, e\n  closer     agy, m, e\nProblems:\n  - agent agy is not on PATH\n  - agent agy has no blt-loop skill (<case>/h5/.gemini/antigravity-cli/skills/blt-loop/SKILL.md or <case>/h5/.gemini/config/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent codex has no blt-loop skill (<case>/h5/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n"
+  }
+]

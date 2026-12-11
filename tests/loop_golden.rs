@@ -551,8 +551,9 @@ fn run_case(
     let mut results = Vec::new();
     for (i, call) in recipe.calls.iter().enumerate() {
         let at = format!("{ctx} call {i}");
-        let env = step_env(sand, &recipe.env, Some(&call.env))?;
+        let mut env = step_env(sand, &recipe.env, Some(&call.env))?;
         run_steps(sand, &call.setup, &env, &mut names, &at)?;
+        env.retain(|(key, _)| !call.unset_env.iter().any(|name| key == name.as_str()));
         let before = sandbox::snapshot(&sand.root).map_err(|e| format!("{at}: {e}"))?;
         let first_day = normalize::days_now();
         let output = exec_call(
@@ -1000,13 +1001,17 @@ fn handoff_execs_ported_but_not_unported_commands() {
                 {"args": ["--version"], "stdout": "blt 1.5.0\n"},
                 {"args": ["--version"], "stdout": "blt 1.5.0\n"},
                 {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+                {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+                {"args": ["--version"], "stdout": "blt 1.5.0\n"},
                 {"args": ["--version"], "stdout": "blt 1.5.0\n"}
             ],
             "claude": [
                 {"args": ["help", "a b"], "stdout": "handed off\n", "status": 37},
                 {"args": ["status"], "stdout": "handed off\n", "status": 37},
                 {"args": ["report", "B9"], "stdout": "handed off\n", "status": 37},
-                {"args": ["navigate", "bogus"], "stdout": "handed off\n", "status": 37}
+                {"args": ["navigate", "bogus"], "stdout": "handed off\n", "status": 37},
+                {"args": ["config", "--show"], "stdout": "handed off\n", "status": 37},
+                {"args": ["invoke", "x"], "stdout": "handed off\n", "status": 37}
             ]
         },
         "calls": [
@@ -1014,7 +1019,9 @@ fn handoff_execs_ported_but_not_unported_commands() {
             {"args": ["status"]},
             {"args": ["report", "B9"]},
             {"args": ["navigate", "bogus"]},
-            {"args": ["invoke", "x"]}
+            {"args": ["config", "--show"]},
+            {"args": ["invoke", "x"]},
+            {"args": ["session", "bogus"]}
         ]
     }))
     .unwrap();
@@ -1030,8 +1037,98 @@ fn handoff_execs_ported_but_not_unported_commands() {
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
-            serde_json::json!({"status": 2, "stdout": "", "stderr": "blt-loop: usage: blt-loop invoke\n", "files": {}}),
+            serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
+            serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
+            serde_json::json!({"status": 2, "stdout": "", "stderr": "blt-loop: unknown session form \"bogus\"; use start, one, wait, answer, stop, or probe\n", "files": {}}),
         ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn invoke_needs_no_tools_and_config_needs_only_blt_and_git() {
+    let sand = Sandbox::new("native-tool-paths").unwrap();
+    let stub = stubs::build(&sand.store).unwrap();
+    let mode = Mode::Rust(rust_loop().unwrap().to_string());
+    set_up_mode(&sand, &mode, None, &stub).unwrap();
+    let entry = sand.bin.join(native_name());
+    fs::create_dir_all(sand.root.join("xdg/config/blt")).unwrap();
+    fs::write(
+        sand.root.join("xdg/config/blt/loop.json"),
+        "{\"invoke\": \"here\"}\n",
+    )
+    .unwrap();
+    let bare = sand.tmp.join("bare");
+    fs::create_dir(&bare).unwrap();
+    let out = Command::new(&entry)
+        .arg("invoke")
+        .current_dir(&sand.work)
+        .env_clear()
+        .envs(sand.env(bare.as_os_str()))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        out.stdout.starts_with(b"Invoke: here (loop file "),
+        "{out:?}"
+    );
+
+    let tools = sand.tmp.join("tools");
+    fs::create_dir(&tools).unwrap();
+    std::os::unix::fs::symlink(real_blt(), tools.join("blt")).unwrap();
+    std::os::unix::fs::symlink(real_git().unwrap(), tools.join("git")).unwrap();
+    fs::create_dir(sand.work.join(".blt")).unwrap();
+    let out = Command::new(&entry)
+        .args(["config", "--show"])
+        .current_dir(&sand.work)
+        .env_clear()
+        .envs(sand.env(tools.as_os_str()))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(shown.contains("Loop file: "), "{out:?}");
+    assert!(shown.contains("Problems: none"), "{out:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn invoke_prefers_appdata_over_xdg_config_home() {
+    let sand = Sandbox::new("invoke-appdata").unwrap();
+    let stub = stubs::build(&sand.store).unwrap();
+    let mode = Mode::Rust(rust_loop().unwrap().to_string());
+    set_up_mode(&sand, &mode, None, &stub).unwrap();
+    let entry = sand.bin.join(native_name());
+    let appdata = sand.home.join("AppData/Roaming/blt");
+    fs::create_dir_all(&appdata).unwrap();
+    fs::write(appdata.join("loop.json"), "{\"invoke\": \"here\"}\n").unwrap();
+    fs::create_dir_all(sand.root.join("xdg/config/blt")).unwrap();
+    fs::write(
+        sand.root.join("xdg/config/blt/loop.json"),
+        "{\"invoke\": \"off\"}\n",
+    )
+    .unwrap();
+    let run = |appdata: &OsStr| {
+        Command::new(&entry)
+            .arg("invoke")
+            .current_dir(&sand.work)
+            .env_clear()
+            .envs(sand.env(sand.bin.as_os_str()))
+            .env("APPDATA", appdata)
+            .output()
+            .unwrap()
+    };
+    let out = run(sand.home.join("AppData/Roaming").as_os_str());
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        out.stdout.starts_with(b"Invoke: here (loop file "),
+        "{out:?}"
+    );
+    let out = run(OsStr::new(""));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        out.stdout.starts_with(b"Invoke: off (loop file "),
+        "{out:?}"
     );
 }
 

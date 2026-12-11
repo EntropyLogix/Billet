@@ -1,0 +1,147 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1",
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": []
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "work/sub"
+    },
+    {
+      "write": "xdg/config/blt/loop.json",
+      "text": "{\"invoke\": \"session\", \"supervisor\": {\"default\": {\"*\": \"b\"}, \"profiles\": {\"b\": {\"designer\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"architect\": {\"agent\": \"agy\", \"model\": \"m\", \"effort\": \"\"}, \"dev\": {\"agent\": \"codex\", \"model\": \"m\", \"effort\": \"e\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"extra\": [{\"agent\": \"agy\", \"model\": \"m\", \"effort\": \"e\"}]}, \"closer\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}}, \"a\": {\"designer\": {\"agent\": \"agy\", \"model\": \"m\", \"effort\": \"\"}, \"architect\": {\"agent\": \"codex\", \"model\": \"m\", \"effort\": \"e\"}, \"dev\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"e\"}, \"audit\": {\"lead\": {\"agent\": \"agy\", \"model\": \"m\", \"effort\": \"e\"}, \"extra\": [{\"agent\": \"codex\", \"model\": \"m\", \"effort\": \"e\"}]}, \"closer\": {\"agent\": \"agy\", \"model\": \"m\", \"effort\": \"e\"}}}}}\n"
+    },
+    {
+      "mkdir": "tools"
+    },
+    {
+      "link_jq": "tools/jq"
+    },
+    {
+      "link_git": "tools/git"
+    },
+    {
+      "symlink": "tools/blt",
+      "target": "../../bin/blt"
+    },
+    {
+      "mkdir": "tools2"
+    },
+    {
+      "symlink": "tools2/claude",
+      "target": "../../bin/claude"
+    },
+    {
+      "symlink": "tools2/codex",
+      "target": "../../bin/codex"
+    },
+    {
+      "mkdir": "tools3"
+    },
+    {
+      "symlink": "tools3/agy",
+      "target": "../../bin/agy"
+    },
+    {
+      "mkdir": "h2"
+    },
+    {
+      "write": "h2/.claude/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    },
+    {
+      "mkdir": "h3"
+    },
+    {
+      "write": "h3/.gemini/config/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    },
+    {
+      "mkdir": "h4"
+    },
+    {
+      "write": "h4/.gemini/antigravity-cli/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    },
+    {
+      "mkdir": "h5"
+    },
+    {
+      "mkdir": "ccfg"
+    },
+    {
+      "write": "ccfg/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "${CASE}/tools:/usr/bin:/bin"
+      }
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "${CASE}/tools:${CASE}/tools2:/usr/bin:/bin",
+        "HOME": "${CASE}/h2"
+      }
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "${CASE}/tools:${CASE}/tools2:/usr/bin:/bin",
+        "HOME": "${CASE}/h3"
+      }
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "${CASE}/tools:${CASE}/tools2:/usr/bin:/bin:${CASE}/tools3",
+        "HOME": "${CASE}/h4"
+      }
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work/sub",
+      "env": {
+        "PATH": "${CASE}/tools:${CASE}/tools2:/usr/bin:/bin",
+        "HOME": "${CASE}/h5",
+        "CLAUDE_CONFIG_DIR": "../ccfg"
+      }
+    }
+  ]
+}

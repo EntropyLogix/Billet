@@ -1,12 +1,16 @@
 use crate::json::{self, J};
-use crate::{os_from_bytes, path_bytes};
+use crate::text as loop_text;
+use crate::{issue, on_path, os_from_bytes, path_bytes, quote, refuse};
+use std::collections::BTreeSet;
 use std::env;
+use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub struct ProjectConfig {
     pub shown: Vec<u8>,
-    #[allow(dead_code)]
     pub mode: Option<String>,
     pub problems: Vec<u8>,
     pub values: Vec<J>,
@@ -153,8 +157,8 @@ pub struct LoopFile {
 }
 
 impl LoopFile {
-    pub fn fs_path(&self, root: &Path) -> PathBuf {
-        root.join(os_from_bytes(&self.path))
+    pub fn fs_path(&self, root: &Path) -> Option<PathBuf> {
+        (!self.path.is_empty()).then(|| root.join(os_from_bytes(&self.path)))
     }
 }
 
@@ -164,22 +168,23 @@ fn env_bytes(name: &str) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-pub fn loop_file_path() -> Vec<u8> {
+pub fn loop_file_path() -> Option<Vec<u8>> {
     if cfg!(windows) {
         let appdata = env_bytes("APPDATA");
         if !appdata.is_empty() {
             let mut out = appdata;
             out.extend_from_slice(b"/blt/loop.json");
-            return out;
+            return Some(out);
         }
     }
     let mut out = env_bytes("XDG_CONFIG_HOME");
     if out.is_empty() {
-        out = env_bytes("HOME");
+        let home = env::var_os("HOME")?;
+        out = path_bytes(Path::new(&home)).into_owned();
         out.extend_from_slice(b"/.config");
     }
     out.extend_from_slice(b"/blt/loop.json");
-    out
+    Some(out)
 }
 
 fn tojson(text: &str) -> String {
@@ -429,14 +434,15 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
 }
 
 pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
-    let path = loop_file_path();
     let mut file = LoopFile {
-        path,
+        path: loop_file_path().unwrap_or_default(),
         present: false,
         problems: Vec::new(),
         value: None,
     };
-    let fs_path = file.fs_path(root);
+    let Some(fs_path) = file.fs_path(root) else {
+        return file;
+    };
     if !fs::metadata(&fs_path).is_ok_and(|meta| meta.is_file()) {
         return file;
     }
@@ -460,6 +466,415 @@ pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
     }
     file.value = Some(value);
     file
+}
+
+impl LoopFile {
+    fn invoke_value(&self) -> Option<&str> {
+        self.value.as_ref()?.get("invoke")?.str()
+    }
+}
+
+fn parts_line(out: &mut impl Write, parts: &[&[u8]]) -> io::Result<()> {
+    for part in parts {
+        out.write_all(part)?;
+    }
+    out.write_all(b"\n")
+}
+
+fn indented(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    for line in loop_text::lines(bytes) {
+        out.write_all(b"  ")?;
+        out.write_all(line)?;
+        out.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+fn mode_block(out: &mut impl Write, project: &ProjectConfig, loop_name: &[u8]) -> io::Result<()> {
+    if !project.problems.is_empty() {
+        parts_line(
+            out,
+            &[
+                b"Loop mode: the loop section of ",
+                &project.shown,
+                b" is not valid:",
+            ],
+        )?;
+        return indented(out, &project.problems);
+    }
+    match &project.mode {
+        Some(mode) => parts_line(
+            out,
+            &[b"Loop mode: ", mode.as_bytes(), b" (", &project.shown, b")"],
+        ),
+        None => parts_line(
+            out,
+            &[
+                b"Loop mode: not set in ",
+                &project.shown,
+                b", so blt-loop works as in checkout; ",
+                loop_name,
+                b" config sets it",
+            ],
+        ),
+    }
+}
+
+fn role_row<'a>(table: &mut String, agents: &mut BTreeSet<&'a str>, role: &str, item: &'a J) {
+    let agent = item.get("agent").and_then(J::str).unwrap_or_default();
+    let model = item.get("model").and_then(J::str).unwrap_or_default();
+    let effort = item.get("effort").and_then(J::str).unwrap_or_default();
+    agents.insert(agent);
+    let _ = writeln!(table, "{role}\t{agent}\t{model}\t{effort}");
+}
+
+fn role_rows(out: &mut impl Write, table: &[u8]) -> io::Result<()> {
+    for line in loop_text::lines(table) {
+        let mut fields = line.split(|b| *b == b'\t');
+        let role = fields.next().unwrap_or_default();
+        let agent = fields.next().unwrap_or_default();
+        if role == b"profile" {
+            out.write_all(agent)?;
+            out.write_all(b"\n")?;
+            continue;
+        }
+        out.write_all(b"  ")?;
+        out.write_all(role)?;
+        for _ in role.len()..10 {
+            out.write_all(b" ")?;
+        }
+        out.write_all(b" ")?;
+        out.write_all(agent)?;
+        out.write_all(b", ")?;
+        let model = fields.next().unwrap_or_default();
+        out.write_all(if model.is_empty() {
+            b"default model"
+        } else {
+            model
+        })?;
+        out.write_all(b", ")?;
+        let effort = fields.next().unwrap_or_default();
+        out.write_all(if effort.is_empty() {
+            b"default effort"
+        } else {
+            effort
+        })?;
+        out.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+fn is_skill_file(root: &Path, file: &[u8]) -> bool {
+    fs::metadata(root.join(os_from_bytes(file))).is_ok_and(|meta| meta.is_file())
+}
+
+fn skill_file(agent: &str, root: &Path) -> Option<Vec<u8>> {
+    let home = || env::var_os("HOME").map(|value| path_bytes(Path::new(&value)).into_owned());
+    Some(match agent {
+        "claude" => {
+            let mut base = env_bytes("CLAUDE_CONFIG_DIR");
+            if base.is_empty() {
+                base = home()?;
+                base.extend_from_slice(b"/.claude");
+            }
+            base.extend_from_slice(b"/skills/blt-loop/SKILL.md");
+            base
+        }
+        "codex" => {
+            let mut out = home()?;
+            out.extend_from_slice(b"/.agents/skills/blt-loop/SKILL.md");
+            out
+        }
+        "agy" => {
+            let mut first = home()?;
+            let mut second = first.clone();
+            first.extend_from_slice(b"/.gemini/antigravity-cli/skills/blt-loop/SKILL.md");
+            if is_skill_file(root, &first) {
+                return Some(first);
+            }
+            second.extend_from_slice(b"/.gemini/config/skills/blt-loop/SKILL.md");
+            if is_skill_file(root, &second) {
+                return Some(second);
+            }
+            first.extend_from_slice(b" or ");
+            first.extend_from_slice(&second);
+            first
+        }
+        _ => return None,
+    })
+}
+
+fn agent_problems(agents: &BTreeSet<&str>, root: &Path) -> Vec<u8> {
+    let mut out = Vec::new();
+    for agent in agents {
+        if on_path(agent, Some(root)).is_none() {
+            let _ = writeln!(out, "- agent {agent} is not on PATH");
+        }
+        let file = skill_file(agent, root);
+        if !file
+            .as_deref()
+            .is_some_and(|path| is_skill_file(root, path))
+        {
+            out.extend_from_slice(b"- agent ");
+            out.extend_from_slice(agent.as_bytes());
+            out.extend_from_slice(b" has no blt-loop skill (");
+            out.extend_from_slice(file.as_deref().unwrap_or_default());
+            out.extend_from_slice(b" is missing); install the blt-loop skill for it\n");
+        }
+    }
+    out
+}
+
+fn profile_rows<'a>(out: &mut impl Write, supervisor: &'a J) -> io::Result<BTreeSet<&'a str>> {
+    let mut table = String::new();
+    let mut agents = BTreeSet::new();
+    let Some(profiles) = supervisor.get("profiles").and_then(J::fields) else {
+        return Ok(agents);
+    };
+    for (name, item) in profiles {
+        let mark = match supervisor.get("default") {
+            Some(J::Str(default)) => {
+                if default == name {
+                    " (default)".to_string()
+                } else {
+                    String::new()
+                }
+            }
+            Some(other) => {
+                let keys: Vec<&str> = other
+                    .fields()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|(_, value)| value.str() == Some(name.as_str()))
+                    .map(|(key, _)| key.as_str())
+                    .collect();
+                if keys.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (default for {})", keys.join(", "))
+                }
+            }
+            None => String::new(),
+        };
+        let rounds = item.get("rounds").and_then(J::num).unwrap_or(3.0).floor();
+        let _ = writeln!(table, "profile\tProfile {name}{mark}, rounds: {rounds}");
+        role_row(
+            &mut table,
+            &mut agents,
+            "designer",
+            item.get("designer").unwrap_or(&J::Null),
+        );
+        role_row(
+            &mut table,
+            &mut agents,
+            "architect",
+            item.get("architect").unwrap_or(&J::Null),
+        );
+        role_row(
+            &mut table,
+            &mut agents,
+            "dev",
+            item.get("dev").unwrap_or(&J::Null),
+        );
+        let audit = item.get("audit").unwrap_or(&J::Null);
+        role_row(
+            &mut table,
+            &mut agents,
+            "lead",
+            audit.get("lead").unwrap_or(&J::Null),
+        );
+        if let Some(J::Arr(extras)) = audit.get("extra") {
+            for (index, extra) in extras.iter().enumerate() {
+                role_row(
+                    &mut table,
+                    &mut agents,
+                    &format!("audit-{}", index + 2),
+                    extra,
+                );
+            }
+        }
+        role_row(
+            &mut table,
+            &mut agents,
+            "closer",
+            item.get("closer").unwrap_or(&J::Null),
+        );
+    }
+    role_rows(out, table.as_bytes())?;
+    Ok(agents)
+}
+
+fn settings_block(out: &mut impl Write, file: &LoopFile, root: &Path) -> io::Result<()> {
+    parts_line(
+        out,
+        &[
+            b"Loop file: ",
+            &file.path,
+            if file.present {
+                b""
+            } else {
+                b" (does not exist)"
+            },
+        ],
+    )?;
+    if !file.problems.is_empty() {
+        parts_line(out, &[b"Invoke: off (the loop file is not valid)"])?;
+        parts_line(
+            out,
+            &[b"Profile: none: work refuses the file until its problems are corrected"],
+        )?;
+        parts_line(out, &[b"Problems:"])?;
+        return indented(out, &file.problems);
+    }
+    match file.invoke_value() {
+        Some(value) => parts_line(out, &[b"Invoke: ", value.as_bytes()])?,
+        None => parts_line(out, &[b"Invoke: off (not set)"])?,
+    }
+    let Some(supervisor) = file.value.as_ref().and_then(|v| v.get("supervisor")) else {
+        parts_line(
+            out,
+            &[b"Profile: none: work runs every role in the agent of its own session, with that agent's default model and effort"],
+        )?;
+        return parts_line(out, &[b"Problems: none"]);
+    };
+    let agents = profile_rows(out, supervisor)?;
+    let problems = agent_problems(&agents, root);
+    if problems.is_empty() {
+        parts_line(out, &[b"Problems: none"])
+    } else {
+        parts_line(out, &[b"Problems:"])?;
+        indented(out, &problems)
+    }
+}
+
+pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    let here = match issue::working_dir_and_tools() {
+        Ok(here) => here,
+        Err(code) => return Ok(code),
+    };
+    let show = match args {
+        [] => false,
+        [arg] if arg.as_encoded_bytes() == b"--show" => true,
+        _ => return refuse(b"usage: blt-loop config [--show]", None),
+    };
+    let (root, blt_dir) = match issue::locate(&here) {
+        Ok(found) => found,
+        Err(code) => return Ok(code),
+    };
+    let project = read_project(&root, blt_dir.as_deref());
+    let file = read_loop_file(&root, "");
+    let loop_name = issue::loop_name(self_path);
+    let root_bytes = path_bytes(&root);
+    let mut out = io::stdout().lock();
+    if !show {
+        parts_line(&mut out, &[b"Role:  configurator"])?;
+        parts_line(
+            &mut out,
+            &[
+                b"Root:  ",
+                &root_bytes,
+                b" (paths below are relative to it)",
+            ],
+        )?;
+    }
+    mode_block(&mut out, &project, &loop_name)?;
+    settings_block(&mut out, &file, &root)?;
+    if !show {
+        parts_line(&mut out, &[b"Read:  ", &project.shown])?;
+        parts_line(&mut out, &[b"       ", &file.path])?;
+        parts_line(
+            &mut out,
+            &[
+                b"Write: ",
+                &project.shown,
+                b" (only its loop section, after the person confirms)",
+            ],
+        )?;
+        parts_line(
+            &mut out,
+            &[
+                b"       ",
+                &file.path,
+                b" (after the person confirms the whole file)",
+            ],
+        )?;
+        let mut blt = b"cd ".to_vec();
+        blt.extend_from_slice(&quote(&root_bytes, false));
+        blt.extend_from_slice(b" && ");
+        if let Some(dir) = &blt_dir {
+            blt.extend_from_slice(b"BLT_DIR=");
+            blt.extend_from_slice(&quote(dir, false));
+            blt.push(b' ');
+        }
+        blt.extend_from_slice(b"blt");
+        let rendered_loop = loop_text::render_loop_name(self_path, &loop_name, blt_dir.as_deref());
+        loop_text::instructions(
+            &mut out,
+            include_str!("../../loop/roles/config.md"),
+            &[
+                (b"CONFIG", &project.shown[..]),
+                (b"LOOP_FILE", &file.path[..]),
+                (b"BLT", &blt[..]),
+                (b"LOOP", &rendered_loop[..]),
+            ],
+        )?;
+    }
+    Ok(0)
+}
+
+pub fn invoke(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    if !args.is_empty() {
+        return refuse(b"usage: blt-loop invoke", None);
+    }
+    let file = read_loop_file(Path::new("."), "");
+    let loop_name = issue::loop_name(self_path);
+    let mut out = io::stdout().lock();
+    let mut enabled = false;
+    if !file.present {
+        parts_line(
+            &mut out,
+            &[b"Invoke: off (no loop file at ", &file.path, b")"],
+        )?;
+    } else if !file.problems.is_empty() {
+        parts_line(
+            &mut out,
+            &[
+                b"Invoke: off (the loop file ",
+                &file.path,
+                b" is not valid:)",
+            ],
+        )?;
+        indented(&mut out, &file.problems)?;
+        parts_line(
+            &mut out,
+            &[b"Next: the person runs ", &loop_name, b" config"],
+        )?;
+    } else if let Some(value) = file.invoke_value() {
+        parts_line(
+            &mut out,
+            &[
+                b"Invoke: ",
+                value.as_bytes(),
+                b" (loop file ",
+                &file.path,
+                b")",
+            ],
+        )?;
+        enabled = value != "off";
+    } else {
+        parts_line(
+            &mut out,
+            &[b"Invoke: off (no \"invoke\" key in ", &file.path, b")"],
+        )?;
+    }
+    let template = if enabled {
+        include_str!("../../loop/roles/invoke.md")
+    } else {
+        include_str!("../../loop/roles/invoke-off.md")
+    };
+    let rendered_loop = loop_text::render_loop_name(self_path, &loop_name, None);
+    loop_text::instructions(&mut out, template, &[(b"LOOP", &rendered_loop[..])])?;
+    Ok(0)
 }
 
 #[cfg(test)]

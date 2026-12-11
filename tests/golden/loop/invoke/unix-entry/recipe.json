@@ -1,0 +1,36 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "entry": "loop",
+  "env": {
+    "BLT_LOOP_INTERNAL": "1",
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "calls": [
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"invoke\": \"maybe\"}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"invoke\": \"here\"}\n"
+        }
+      ]
+    }
+  ]
+}

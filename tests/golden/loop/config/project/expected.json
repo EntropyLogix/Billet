@@ -1,0 +1,56 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: the loop section of .blt/config.json is not valid:\n  - .blt/config.json is missing\nLoop file: <case>/xdg/config/blt/loop.json (does not exist)\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: the loop section of .blt/config.json is not valid:\n  - .blt/config.json is not valid JSON\nLoop file: <case>/xdg/config/blt/loop.json (does not exist)\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: the loop section of .blt/config.json is not valid:\n  - the file is not a JSON object\nLoop file: <case>/xdg/config/blt/loop.json (does not exist)\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: the loop section of .blt/config.json is not valid:\n  - unknown key \"extra\"\n  - unknown mode \"x\"; use \"worktree\" or \"checkout\"\n  - \"navigator\" is not relative; give a path from the project root, for example \"../notes\"\nLoop file: <case>/xdg/config/blt/loop.json (does not exist)\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: worktree (.blt/config.json)\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: checkout (.blt/config.json)\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: no .blt registry found above <case>/outside\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop config [--show]\n",
+    "stdout": ""
+  }
+]

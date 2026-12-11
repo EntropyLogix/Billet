@@ -11283,7 +11283,7 @@ case ${1-}:${2-}:${BLT_LOOP_INTERNAL-} in
 esac
 
 case ${1-} in
-    invoke | dev | audit | design | arch | close | archive | contribute | sync | receive | config | work | session) ;;
+    dev | audit | design | arch | close | archive | contribute | sync | receive | work | session) ;;
     *)
         if [ -n "${BLT_LOOP_RUST:-}" ] && [ -f "$BLT_LOOP_RUST" ] && [ -x "$BLT_LOOP_RUST" ]; then
             case $BLT_LOOP_RUST in

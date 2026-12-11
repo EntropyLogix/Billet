@@ -1,0 +1,42 @@
+{
+  "source": "written",
+  "ported": true,
+  "unix_only": true,
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"invoke\":\"here\",\"supervisor\":{\"default\":\"p\",\"profiles\":{\"p\":{\"designer\":{\"agent\":\"claude\",\"model\":\"m\",\"effort\":\"e\"},\"architect\":{\"agent\":\"codex\",\"model\":\"m\",\"effort\":\"e\"},\"dev\":{\"agent\":\"claude\",\"model\":\"m\",\"effort\":\"e\"},\"audit\":{\"lead\":{\"agent\":\"agy\",\"model\":\"m\",\"effort\":\"e\"},\"extra\":[]},\"closer\":{\"agent\":\"claude\",\"model\":\"m\",\"effort\":\"e\"}}}}}\n"
+        }
+      ],
+      "unset_env": [
+        "HOME"
+      ]
+    },
+    {
+      "args": [
+        "config"
+      ],
+      "cwd": "work",
+      "unset_env": [
+        "HOME",
+        "XDG_CONFIG_HOME"
+      ]
+    }
+  ]
+}

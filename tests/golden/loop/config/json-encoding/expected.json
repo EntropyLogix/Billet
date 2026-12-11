@@ -1,0 +1,32 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: here\nProfile p (default), rounds: 3\n  designer   claude, m, e\n  architect  codex, m, e\n  dev        claude, m�, e\n  lead       agy, m, e\n  closer     claude, m, e\nProblems:\n  - agent agy has no blt-loop skill (<home>/.gemini/antigravity-cli/skills/blt-loop/SKILL.md or <home>/.gemini/config/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent claude has no blt-loop skill (<home>/.claude/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent codex has no blt-loop skill (<home>/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: here\nProfile p (default), rounds: 3\n  designer   claude, m, e\n  architect  codex, m, e\n  dev        claude, �, e\n  lead       agy, m, e\n  closer     claude, m, e\nProblems:\n  - agent agy has no blt-loop skill (<home>/.gemini/antigravity-cli/skills/blt-loop/SKILL.md or <home>/.gemini/config/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent claude has no blt-loop skill (<home>/.claude/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent codex has no blt-loop skill (<home>/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not valid JSON\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: here\nProfile p (default), rounds: 3\n  designer   claude, m, e\n  architect  codex, m, e\n  dev        claude, 𐀀-\\udc00-�, e\n  lead       agy, m, e\n  closer     claude, m, e\nProblems:\n  - agent agy has no blt-loop skill (<home>/.gemini/antigravity-cli/skills/blt-loop/SKILL.md or <home>/.gemini/config/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent claude has no blt-loop skill (<home>/.claude/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n  - agent codex has no blt-loop skill (<home>/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  }
+]

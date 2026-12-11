@@ -1,0 +1,242 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "pin": "main",
+      "repo": "."
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/.blt/open/100000000a.md",
+      "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"First round\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000001\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+      "text": "# Handoff: B1, round 01\n\nWorktree: .\nBranch: main\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/review/round-01/audit-10.md",
+      "text": "# Audit: B1, round 01 (10)\n\n## Verdict\n\nno findings\n\n## Findings\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/review/round-01/audit-2.md",
+      "text": "# Audit: B1, round 01 (2)\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### 2-1 (P2) A gap\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/review/round-01/audit-8.md",
+      "text": "# Audit: B1, round 01 (8)\n\n## Verdict\n\naccepted\n\n## Findings\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/review/round-01/audit-4.md",
+      "text": "# Audit: B1, round 01 (4)\n\n## Verdict\n\nin progress\n\n## Findings\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/review/round-01/note.txt",
+      "text": "not a report\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/100000000a/review/round-01/audit-5.md"
+    },
+    {
+      "write": "work/.blt/open/200000000b.md",
+      "text": "---\nid: \"200000000b\"\nnumber: 2\ntitle: \"Later round\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000002\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC rework requested: round 01\n- 2026-01-03 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/200000000b/review/round-01/decision.md",
+      "text": "# Decision: B2, round 01\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P2) Earlier fix\n"
+    },
+    {
+      "write": "work/.blt/docs/200000000b/review/round-02/handoff.md",
+      "text": "# Handoff: B2, round 02\n\nNotes only.\n"
+    },
+    {
+      "write": "work/.blt/open/300000000c.md",
+      "text": "---\nid: \"300000000c\"\nnumber: 3\ntitle: \"Reopened first\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000003\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC reopened: regressions\n- 2026-01-03 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/300000000c/review/round-01/decision.md",
+      "text": "# Decision: B3, round 01\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P1) Old fix\n"
+    },
+    {
+      "write": "work/.blt/docs/300000000c/review/round-02/handoff.md",
+      "text": "# Handoff: B3, round 02\n\nWorktree: .\nBranch: main\n"
+    },
+    {
+      "write": "work/.blt/open/400000000d.md",
+      "text": "---\nid: \"400000000d\"\nnumber: 4\ntitle: \"Recorded place gone\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000004\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/400000000d/review/round-01/handoff.md",
+      "text": "# Handoff: B4, round 01\n\nWorktree: ../gone\nBranch: b4-x\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "write": "work/.blt/open/500000000e.md",
+      "text": "---\nid: \"500000000e\"\nnumber: 5\ntitle: \"No handoff\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000005\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/600000000f.md",
+      "text": "---\nid: \"600000000f\"\nnumber: 6\ntitle: \"No previous decision\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000006\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC rework requested: round 01\n- 2026-01-03 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/600000000f/review/round-02/handoff.md",
+      "text": "# Handoff: B6, round 02\n\nNotes only.\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1",
+        "--extra"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1",
+        "--extra",
+        "3"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B2",
+        "--extra"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B3",
+        "--extra"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B4"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B5"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B6"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

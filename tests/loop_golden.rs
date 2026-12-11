@@ -185,6 +185,15 @@ fn run_steps(
                 }
                 fs::write(&file, bytes).map_err(|e| format!("{at}: {}: {e}", file.display()))?;
             }
+            Step::Rename { from, to } => {
+                let old = sand.place(from)?;
+                let new = sand.place(to)?;
+                if new.symlink_metadata().is_ok() {
+                    return Err(format!("{at}: {} already exists", new.display()));
+                }
+                fs::rename(&old, &new)
+                    .map_err(|e| format!("{at}: {} to {}: {e}", old.display(), new.display()))?;
+            }
             Step::Mkdir { path } => {
                 let dir = sand.place(path)?;
                 fs::create_dir_all(&dir).map_err(|e| format!("{at}: {}: {e}", dir.display()))?;
@@ -1046,7 +1055,7 @@ fn handoff_execs_ported_but_not_unported_commands() {
 
 #[cfg(unix)]
 #[test]
-fn contract_handoff_routes_only_stage_five_forms() {
+fn handoff_routes_contract_and_review_but_not_archive_forms() {
     let temp = sandbox::Temp::new("contract-route").unwrap();
     let stub = stubs::build(temp.path()).unwrap();
     let sand = Sandbox::new("contract-route").unwrap();
@@ -1066,9 +1075,12 @@ fn contract_handoff_routes_only_stage_five_forms() {
         "env": {"BLT_LOOP_INTERNAL": "1"},
         "setup": [{"mkdir": "work/.blt"}, {"mkdir": "work/sub"}],
         "stubs": {
-            "blt": [show("B1", "open", 1), show("B2", "review", 2), show("B2", "review", 2),
+            "blt": [show("B1", "open", 1), show("B2", "review", 2),
                     show("B3", "closed", 3), show("B3", "closed", 3), show("B3", "closed", 3)],
-            "claude": [handoff(&["design", "B1"]), handoff(&["arch", "B1"]), handoff(&["audit", "B1"])]
+            "claude": [handoff(&["design", "B1"]), handoff(&["arch", "B1"]), handoff(&["audit", "B1"]),
+                       handoff(&["audit", "B2"]), handoff(&["audit", "B1", "--extra", "1"]),
+                       handoff(&["audit", "B2", "--extra"]), handoff(&["dev"]), handoff(&["dev", "B2"]),
+                       handoff(&["audit"])]
         },
         "calls": [
             {"args": ["design", "B1"], "cwd": "work/sub"},
@@ -1078,7 +1090,10 @@ fn contract_handoff_routes_only_stage_five_forms() {
             {"args": ["audit", "B3"], "cwd": "work/sub"},
             {"args": ["audit", "B3", "B3"], "cwd": "work/sub"},
             {"args": ["audit", "B1", "--extra", "1"], "cwd": "work/sub"},
-            {"args": ["dev"], "cwd": "work/sub"}
+            {"args": ["audit", "B2", "--extra"], "cwd": "work/sub"},
+            {"args": ["dev"], "cwd": "work/sub"},
+            {"args": ["dev", "B2"], "cwd": "work/sub"},
+            {"args": ["audit"], "cwd": "work/sub"}
         ]
     })).unwrap();
     let mode = Mode::Handoff(
@@ -1086,17 +1101,10 @@ fn contract_handoff_routes_only_stage_five_forms() {
         "../../../bin/claude".into(),
     );
     let actual = run_case(&sand, &recipe, &mode, &stub, "contract-route").unwrap();
-    for out in &actual[..3] {
+    for out in &actual[..4] {
         assert_eq!(out["status"], 37);
         assert_eq!(out["stdout"], "handed off\n");
     }
-    assert_eq!(actual[3]["status"], 0);
-    assert!(
-        actual[3]["stdout"]
-            .as_str()
-            .unwrap()
-            .starts_with("Role:  lead auditor\n")
-    );
     for out in &actual[4..6] {
         assert_eq!(out["status"], 2);
         assert!(
@@ -1106,15 +1114,10 @@ fn contract_handoff_routes_only_stage_five_forms() {
                 .starts_with("blt-loop: B3 is closed and has no uncommitted summary.md:")
         );
     }
-    assert_eq!(actual[6]["status"], 2);
-    assert!(
-        actual[6]["stderr"]
-            .as_str()
-            .unwrap()
-            .contains("extra auditors are numbered from 2.")
-    );
-    assert_eq!(actual[7]["status"], 2);
-    assert_eq!(actual[7]["stderr"], "blt-loop: usage: blt-loop dev ID\n");
+    for out in &actual[6..11] {
+        assert_eq!(out["status"], 37);
+        assert_eq!(out["stdout"], "handed off\n");
+    }
 }
 
 #[cfg(unix)]

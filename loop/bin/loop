@@ -11293,7 +11293,7 @@ if [ -n "${BLT_LOOP_RUST:-}" ] && [ -f "$BLT_LOOP_RUST" ] && [ -x "$BLT_LOOP_RUS
     esac
 fi
 case ${1-} in
-    dev | audit | close | archive | contribute | sync | receive | work | session) ;;
+    audit | close | archive | contribute | sync | receive | work | session) ;;
     *)
         if [ -n "$loop_entry" ]; then
             BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$0 exec "$loop_entry" "$@"
@@ -11328,6 +11328,17 @@ case $command in
         role_dev "$@"
         ;;
     audit)
+        if [ -n "$loop_entry" ]; then
+            audit_flag=no
+            for arg do
+                case $arg in
+                    -*) audit_flag=yes ;;
+                esac
+            done
+            if [ $# -eq 0 ] || [ "$audit_flag" = yes ]; then
+                BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" audit "$@"
+            fi
+        fi
         need
         [ $# -ge 1 ] || refuse "usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]"
         audit_flag=no
@@ -11350,7 +11361,13 @@ case $command in
                     role_contract_audit "$@"
                     ;;
                 closed:*) role_archive_audit "$@" ;;
-                *) role_audit "$@" ;;
+                *)
+                    if [ -n "$loop_entry" ]; then
+                        BLT_LOOP_REVIEW_ROOT=$ROOT BLT_LOOP_REVIEW_NAME=$LOOP \
+                            BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" audit "$@"
+                    fi
+                    role_audit "$@"
+                    ;;
             esac
         else
             role_archive_audit "$@"

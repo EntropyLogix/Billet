@@ -1,0 +1,207 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "config",
+        "core.autocrlf",
+        "false"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "pin": "base",
+      "repo": "."
+    },
+    {
+      "git": [
+        "worktree",
+        "add",
+        "--quiet",
+        "../code"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/f",
+      "text": "code2\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "second"
+      ],
+      "cwd": "work"
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\"prefix\":\"B\",\"loop\":{\"mode\":\"worktree\"}}\n"
+    },
+    {
+      "mkdir": "plain"
+    },
+    {
+      "write": "work/.blt/open/100000000a.md",
+      "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Matching fingerprint\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000001\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+      "text": "# Handoff: B1, round 01\n\nWorktree: ../code\nBranch: code\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "write": "work/.blt/open/200000000b.md",
+      "text": "---\nid: \"200000000b\"\nnumber: 2\ntitle: \"Changed fingerprint\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000002\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC rework requested: again\n- 2026-01-03 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/200000000b/review/round-02/handoff.md",
+      "text": "# Handoff: B2, round 02\n\nWorktree: ../code\nBranch: code\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "write": "work/.blt/open/300000000c.md",
+      "text": "---\nid: \"300000000c\"\nnumber: 3\ntitle: \"No git in place\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000003\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/300000000c/review/round-01/handoff.md",
+      "text": "# Handoff: B3, round 01\n\nWorktree: ../plain\nBranch: b3-x\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "write": "work/.blt/docs/200000000b/review/round-01/decision.md",
+      "text": "# Decision: B2, round 01\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1",
+        "--extra"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B2"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "code/f",
+          "text": "changed\n"
+        }
+      ],
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B3"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B2",
+        "--extra"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    }
+  ]
+}

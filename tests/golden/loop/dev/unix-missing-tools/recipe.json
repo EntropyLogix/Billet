@@ -1,0 +1,54 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "entry": "loop",
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "stubs": {
+    "blt": []
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "only-jq"
+    },
+    {
+      "mkdir": "only-jq-git"
+    },
+    {
+      "link_jq": "only-jq-git/jq"
+    },
+    {
+      "link_git": "only-jq-git/git"
+    },
+    {
+      "link_jq": "only-jq/jq"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "dev",
+        "B1"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "${CASE}/only-jq-git"
+      }
+    },
+    {
+      "args": [
+        "dev",
+        "B1"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "../../bin:${CASE}/only-jq"
+      }
+    }
+  ]
+}

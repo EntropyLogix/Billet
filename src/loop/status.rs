@@ -14,7 +14,7 @@ fn refuse(message: &[u8]) -> io::Result<u8> {
     crate::refuse(message, None)
 }
 
-fn round_name(n: i64) -> String {
+pub(crate) fn round_name(n: i64) -> String {
     format!("round-{n:02}")
 }
 
@@ -30,7 +30,7 @@ pub(crate) fn sorted_dir(dir: &Path) -> Vec<PathBuf> {
     entries
 }
 
-fn audit_reports(dir: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn audit_reports(dir: &Path) -> Vec<(String, PathBuf)> {
     sorted_dir(dir)
         .into_iter()
         .filter(|path| path.is_file())
@@ -51,13 +51,13 @@ fn extra_reports(dir: &Path) -> String {
         .join(", ")
 }
 
-fn recorded(path: &Path, key: &str) -> Option<Vec<u8>> {
+pub(crate) fn recorded(path: &Path, key: &str) -> Option<Vec<u8>> {
     let text = fs::read(path).ok()?;
     let prefix = format!("{key}: ");
     issue::last_value(&text, prefix.as_bytes(), b"").filter(|value| !value.is_empty())
 }
 
-fn pending_first(notes: &str) -> &str {
+pub(crate) fn pending_first(notes: &str) -> &str {
     let mut role = "";
     for line in notes.split_terminator('\n') {
         let Some((_, who, text)) = note_fields(line) else {
@@ -88,7 +88,7 @@ fn last_step(notes: &str) -> &str {
     step
 }
 
-fn prepared_audit(prepared: &str) -> &str {
+pub(crate) fn prepared_audit(prepared: &str) -> &str {
     let choices = prepared
         .split_once("preparation: ")
         .map(|(_, rest)| rest)
@@ -105,7 +105,7 @@ fn prepared_audit(prepared: &str) -> &str {
     }
 }
 
-fn preparation_note(notes: &str) -> Option<String> {
+pub(crate) fn preparation_note(notes: &str) -> Option<String> {
     notes.split_terminator('\n').rev().find_map(|line| {
         let (stamp, who, text) = note_fields(line)?;
         (who == "supervisor" && text.starts_with("preparation: "))
@@ -113,7 +113,7 @@ fn preparation_note(notes: &str) -> Option<String> {
     })
 }
 
-fn contract_holder(issue: &Issue) -> &str {
+pub(crate) fn contract_holder(issue: &Issue) -> &str {
     if issue.status != "claimed" {
         return "";
     }
@@ -569,14 +569,79 @@ pub(crate) fn next_step(issue: &Issue, loop_name: &[u8]) -> Vec<u8> {
     .next_step()
 }
 
+pub(crate) fn contract_verdict(issue: &Issue) -> String {
+    let file = issue.path("contract-audit.md");
+    if file.is_file() {
+        verdict(&file)
+    } else {
+        "none".to_string()
+    }
+}
+
+pub(crate) fn code_place(issue: &Issue, handoff: &str, out: &mut Vec<u8>) {
+    let path = issue.root.join(handoff);
+    if !path.is_file() {
+        return;
+    }
+    if let Some(worktree) = recorded(&path, "Worktree") {
+        let branch = recorded(&path, "Branch").unwrap_or_default();
+        out.extend_from_slice(b"Worktree: ");
+        out.extend_from_slice(&worktree);
+        out.extend_from_slice(b" (branch ");
+        out.extend_from_slice(&branch);
+        out.extend_from_slice(b")\n");
+    } else {
+        out.extend_from_slice(b"Worktree: not recorded in the handoff; the code is read in Root\n");
+    }
+}
+
+pub(crate) fn code_state(issue: &Issue, handoff: &str) -> Vec<u8> {
+    let path = issue.root.join(handoff);
+    if !path.is_file() {
+        return format!(
+            "WARNING: {handoff} is missing; the developer did not hand over this round."
+        )
+        .into_bytes();
+    }
+    let Some(recorded_fp) = issue::recorded_fingerprint(&path) else {
+        return b"WARNING: the handoff has no fingerprint; the audited code state is unknown."
+            .to_vec();
+    };
+    let code_dir =
+        recorded(&path, "Worktree").unwrap_or_else(|| path_bytes(&issue.root).into_owned());
+    let code_path = issue.root.join(os_from_bytes(&code_dir));
+    if !code_path.is_dir() {
+        let mut out = b"WARNING: the recorded worktree ".to_vec();
+        out.extend_from_slice(&code_dir);
+        out.extend_from_slice(b" does not exist.");
+        return out;
+    }
+    let current = match fingerprint::at(&code_path) {
+        fingerprint::FingerprintAt::Found(current) => current,
+        fingerprint::FingerprintAt::GitFailed => {
+            let _ = io::stderr().write_all(b"blt-loop: not inside a git repository\n");
+            Vec::new()
+        }
+        fingerprint::FingerprintAt::Unavailable => Vec::new(),
+    };
+    if recorded_fp == current {
+        let mut out = b"matches the handoff (".to_vec();
+        out.extend_from_slice(&recorded_fp);
+        out.push(b')');
+        out
+    } else {
+        let mut out = b"WARNING: CHANGED since the handoff.\n  handoff: ".to_vec();
+        out.extend_from_slice(&recorded_fp);
+        out.extend_from_slice(b"\n  now:     ");
+        out.extend_from_slice(&current);
+        out
+    }
+}
+
 impl<'a> Status<'a> {
     fn state(&mut self) -> &SessionState {
         self.state
             .get_or_insert_with(|| SessionState::new(self.issue))
-    }
-
-    fn handoff_path(&self) -> PathBuf {
-        self.issue.root.join(&self.handoff)
     }
 
     fn loop_command(&self) -> Vec<u8> {
@@ -593,12 +658,7 @@ impl<'a> Status<'a> {
     }
 
     fn contract_verdict(&self) -> String {
-        let file = self.issue.path("contract-audit.md");
-        if file.is_file() {
-            verdict(&file)
-        } else {
-            "none".to_string()
-        }
+        contract_verdict(self.issue)
     }
 
     fn contract_audit_decision(&mut self) -> String {
@@ -862,59 +922,11 @@ impl<'a> Status<'a> {
     }
 
     fn code_place(&self, out: &mut Vec<u8>) {
-        let handoff = self.handoff_path();
-        if !handoff.is_file() {
-            return;
-        }
-        if let Some(worktree) = recorded(&handoff, "Worktree") {
-            let branch = recorded(&handoff, "Branch").unwrap_or_default();
-            out.extend_from_slice(b"Worktree: ");
-            out.extend_from_slice(&worktree);
-            out.extend_from_slice(b" (branch ");
-            out.extend_from_slice(&branch);
-            out.extend_from_slice(b")\n");
-        } else {
-            out.extend_from_slice(
-                b"Worktree: not recorded in the handoff; the code is read in Root\n",
-            );
-        }
+        code_place(self.issue, &self.handoff, out)
     }
 
     fn code_state(&self) -> Vec<u8> {
-        let handoff = self.handoff_path();
-        if !handoff.is_file() {
-            return format!(
-                "WARNING: {} is missing; the developer did not hand over this round.",
-                self.handoff
-            )
-            .into_bytes();
-        }
-        let Some(recorded_fp) = issue::recorded_fingerprint(&handoff) else {
-            return b"WARNING: the handoff has no fingerprint; the audited code state is unknown."
-                .to_vec();
-        };
-        let code_dir = recorded(&handoff, "Worktree")
-            .unwrap_or_else(|| path_bytes(&self.issue.root).into_owned());
-        let code_path = self.issue.root.join(os_from_bytes(&code_dir));
-        if !code_path.is_dir() {
-            let mut out = b"WARNING: the recorded worktree ".to_vec();
-            out.extend_from_slice(&code_dir);
-            out.extend_from_slice(b" does not exist.");
-            return out;
-        }
-        let current = fingerprint::at(&code_path).unwrap_or_default();
-        if recorded_fp == current {
-            let mut out = b"matches the handoff (".to_vec();
-            out.extend_from_slice(&recorded_fp);
-            out.push(b')');
-            out
-        } else {
-            let mut out = b"WARNING: CHANGED since the handoff.\n  handoff: ".to_vec();
-            out.extend_from_slice(&recorded_fp);
-            out.extend_from_slice(b"\n  now:     ");
-            out.extend_from_slice(&current);
-            out
-        }
+        code_state(self.issue, &self.handoff)
     }
 }
 

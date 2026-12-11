@@ -339,8 +339,13 @@ pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Re
     if !out.status.success() {
         return Err(2);
     }
-    let info: Value = serde_json::from_slice(&out.stdout).map_err(|_| 2u8)?;
-    let history = jtext(info.get("history"));
+    let info = serde_json::from_slice::<Value>(&out.stdout).ok();
+    let field = |name: &str| {
+        info.as_ref()
+            .map(|info| jtext(info.get(name)))
+            .unwrap_or_default()
+    };
+    let history = field("history");
     let mut rounds = 0i64;
     let mut reopen_rounds = 0i64;
     for line in history.lines() {
@@ -354,17 +359,21 @@ pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Re
             }
         }
     }
-    let docs = jtext(info.get("docs_dir"));
+    let docs = field("docs_dir");
     let docs = docs.strip_suffix('/').unwrap_or(&docs).to_string();
     Ok(Issue {
-        id: jtext(info.get("id")),
-        key: jtext(info.get("key")),
-        status: jtext(info.get("status")),
-        title: jtext(info.get("title")),
-        assignee: jtext_or_empty(info.get("assignee")),
-        deferred: jtext_or_empty(info.get("readiness").and_then(|r| r.get("deferred_until"))),
+        id: field("id"),
+        key: field("key"),
+        status: field("status"),
+        title: field("title"),
+        assignee: jtext_or_empty(info.as_ref().and_then(|info| info.get("assignee"))),
+        deferred: jtext_or_empty(
+            info.as_ref()
+                .and_then(|info| info.get("readiness"))
+                .and_then(|r| r.get("deferred_until")),
+        ),
         docs,
-        notes: jtext(info.get("notes")),
+        notes: field("notes"),
         history,
         rounds,
         reopen_rounds,
@@ -416,6 +425,19 @@ pub fn loop_command(issue: &Issue, loop_name: &[u8]) -> Vec<u8> {
         }
         None => loop_name.to_vec(),
     }
+}
+
+pub(crate) fn blt_command(issue: &Issue) -> Vec<u8> {
+    let mut out = b"cd ".to_vec();
+    out.extend_from_slice(&quote(&path_bytes(&issue.root), false));
+    out.extend_from_slice(b" && ");
+    if let Some(dir) = &issue.blt_dir {
+        out.extend_from_slice(b"BLT_DIR=");
+        out.extend_from_slice(&quote(dir, false));
+        out.push(b' ');
+    }
+    out.extend_from_slice(b"blt");
+    out
 }
 
 pub fn role_command(role: &str) -> &str {

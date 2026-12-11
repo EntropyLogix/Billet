@@ -1,0 +1,350 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work"
+    },
+    {
+      "mkdir": "outside"
+    },
+    {
+      "write": "work/.blt/open/100000000a.md",
+      "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"First issue\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/200000000b.md",
+      "text": "---\nid: \"200000000b\"\nnumber: 2\ntitle: \"Proposed issue\"\nstatus: proposed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/closed/300000000c.md",
+      "text": "---\nid: \"300000000c\"\nnumber: 3\ntitle: \"Closed issue\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/400000000d.md",
+      "text": "---\nid: \"400000000d\"\nnumber: 4\ntitle: \"In review\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/500000000e.md",
+      "text": "---\nid: \"500000000e\"\nnumber: 5\ntitle: \"Designer has it\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"designer\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000005\"\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/600000000f.md",
+      "text": "---\nid: \"600000000f\"\nnumber: 6\ntitle: \"Architect has it\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"architect\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000006\"\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/70000000b7.md",
+      "text": "---\nid: \"70000000b7\"\nnumber: 7\ntitle: \"Contract audit ended\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"contract-auditor\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000007\"\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/70000000b7/contract-audit.md",
+      "text": "# Contract audit: B7\n\n## Verdict\n\naccepted\n\n## Findings\n"
+    },
+    {
+      "write": "work/.blt/open/80000000b8.md",
+      "text": "---\nid: \"80000000b8\"\nnumber: 8\ntitle: \"Contract changes undecided\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"contract-auditor\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000008\"\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/80000000b8/contract-audit.md",
+      "text": "# Contract audit: B8\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"
+    },
+    {
+      "write": "work/.blt/open/90000000a9.md",
+      "text": "---\nid: \"90000000a9\"\nnumber: 9\ntitle: \"Contract changes go to dev\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"contract-auditor\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000009\"\n---\n\n## History\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC supervisor: contract audit: go to dev\n"
+    },
+    {
+      "write": "work/.blt/docs/90000000a9/contract-audit.md",
+      "text": "# Contract audit: B9\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### CA1 (P2) Gap\n"
+    },
+    {
+      "write": "work/.blt/open/10000000b1.md",
+      "text": "---\nid: \"10000000b1\"\nnumber: 10\ntitle: \"Deferred issue\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: \"2999-01-01\"\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/14000000b4.md",
+      "text": "---\nid: \"14000000b4\"\nnumber: 14\ntitle: \"Blocked issue\"\nstatus: open\npriority: 2\ndepends_on: [\"10000000b1\"]\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/11000000b2.md",
+      "text": "---\nid: \"11000000b2\"\nnumber: 11\ntitle: \"Designer first\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC lead: designer first: view states\n"
+    },
+    {
+      "write": "work/.blt/open/12000000b3.md",
+      "text": "---\nid: \"12000000b3\"\nnumber: 12\ntitle: \"Architect first\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC lead: architect first: split the contract\n"
+    },
+    {
+      "write": "work/.blt/open/13000000b4.md",
+      "text": "---\nid: \"13000000b4\"\nnumber: 13\ntitle: \"Claimed, no name\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000013\"\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/open/15000000b5.md",
+      "text": "---\nid: \"15000000b5\"\nnumber: 15\ntitle: \"Contract changes go to dev\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"contract-auditor\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000015\"\n---\n\n## History\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC supervisor: contract audit: go to dev\n"
+    },
+    {
+      "write": "work/.blt/docs/15000000b5/contract-audit.md",
+      "text": "# Contract audit: B15\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA1 (P2) Gap\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "dev"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B1",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B99"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B3"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B4"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B5"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B6"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B8"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B10"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B14"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B11"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B12"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B11"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/open/11000000b2.md",
+          "text": "---\nid: \"11000000b2\"\nnumber: 11\ntitle: \"Designer first\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC lead: designer first: view states\n- 2026-01-01 00:00:01 UTC designer: design ready: states are in\n"
+        }
+      ],
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/11000000b2.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/11000000b2.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B12"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/open/12000000b3.md",
+          "text": "---\nid: \"12000000b3\"\nnumber: 12\ntitle: \"Architect first\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC lead: architect first: split the contract\n- 2026-01-01 00:00:01 UTC architect: contract ready: split is in\n"
+        }
+      ],
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/12000000b3.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/12000000b3.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B13"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B9"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/90000000a9.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/90000000a9.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\""
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "dev",
+        "B1"
+      ],
+      "cwd": "outside"
+    },
+    {
+      "args": [
+        "dev",
+        "B15"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

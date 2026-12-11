@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "blt-loop: not inside a git repository\n",
+    "stdout": "Issue: B3 (review, dev)\nWorktree: ../plain (branch b3-x)\nCode:  WARNING: CHANGED since the handoff.\n  handoff: HEAD <commit:base> diff e69de29bb2d1 untracked e69de29bb2d1\n  now:     \n\nRound 01: .blt/docs/300000000c/review/round-01\n  handoff: present [by hand]\n  reports: none\n  decision: none\n\nNext: blt-loop audit B3 (the lead; extra auditors in parallel: blt-loop audit B3 --extra)\n"
+  }
+]

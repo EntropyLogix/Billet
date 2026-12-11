@@ -1,0 +1,698 @@
+[
+  {
+    "files": {
+      "work-b1": {
+        "directory": true
+      },
+      "work-b1/.git": {
+        "file": "gitdir: <case>/work/.git/worktrees/work-b1\n"
+      },
+      "work/.blt/docs/100000000a": {
+        "directory": true
+      },
+      "work/.blt/docs/100000000a/review": {
+        "directory": true
+      },
+      "work/.blt/docs/100000000a/review/round-01": {
+        "directory": true
+      },
+      "work/.blt/docs/100000000a/review/round-01/handoff.md": {
+        "file": "# Handoff: B1, round 01\n\n## Summary\n\n## Changes\n\n## Evidence\n\n| Item | Evidence (test file:line, or command and result) |\n| --- | --- |\n\n## Contract notes\n\n## Checks run\n\n## Disputed\n\n## Unrelated problems recorded\n\nWorktree: <case>/work-b1\nBranch: b1-fix-thing-now\nFingerprint: as the last step, run `blt-loop fingerprint` in the worktree above and put its output here\n"
+      },
+      "work/.blt/open/100000000a.md": {
+        "file": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Fix THING, now!\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: \"<claim>\"\n---\n\n## History\n\n## Notes\n\n"
+      },
+      "work/.git/logs/refs/heads/b1-fix-thing-now": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\tbranch: Created from main\n"
+      },
+      "work/.git/refs/heads/b1-fix-thing-now": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b1": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b1/HEAD": {
+        "file": "ref: refs/heads/b1-fix-thing-now\n"
+      },
+      "work/.git/worktrees/work-b1/ORIG_HEAD": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b1/commondir": {
+        "file": "../..\n"
+      },
+      "work/.git/worktrees/work-b1/gitdir": {
+        "file": "<case>/work-b1/.git\n"
+      },
+      "work/.git/worktrees/work-b1/index": {
+        "file": [
+          68,
+          73,
+          82,
+          67,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          84,
+          82,
+          69,
+          69,
+          0,
+          0,
+          0,
+          25,
+          0,
+          48,
+          32,
+          48,
+          10,
+          75,
+          130,
+          93,
+          198,
+          66,
+          203,
+          110,
+          185,
+          160,
+          96,
+          229,
+          75,
+          248,
+          214,
+          146,
+          136,
+          251,
+          238,
+          73,
+          4,
+          114,
+          213,
+          63,
+          120,
+          125,
+          134,
+          169,
+          50,
+          162,
+          90,
+          133,
+          55,
+          206,
+          226,
+          54,
+          216,
+          24,
+          70,
+          168,
+          241
+        ]
+      },
+      "work/.git/worktrees/work-b1/logs": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b1/logs/HEAD": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\n11b795a54f16b8dca67ad4193a8bf79d0cc42727 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\treset: moving to HEAD\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  developer\nIssue: B1 (claimed)\nRound: 01\nRoot:  <case>/work (paths below are relative to it)\nClaim: claimed B1 as dev\nDesigner: not reviewed\nArchitect: not reviewed\nLoop mode: worktree (.blt/config.json)\nWorktree: <case>/work-b1 (branch b1-fix-thing-now), made by blt-loop from main, recorded in the handoff; work there, not in <case>/work where blt-loop was started\nMode:  new work\nRead:  cd <case>/work && blt show B1 (the contract)\nWrite: .blt/docs/100000000a/review/round-01/handoff.md (created)\n\n--- instructions ---\n\n# blt-loop: rules for every role\n\nYou have one role in a review loop on Billet issue B1. The header above\ngives the issue, the round, the files to read and the files you may write.\n\n- **Files.** Of the loop documents, write only those under `Write:`. Only\n  the developer changes code, tests and project documents. Make no other\n  reports, notes or copies in the repository. Put probes and scratch\n  files in a temporary directory outside it, and delete them at the end.\n- **Evidence.** Documents of other roles are claims. Base every statement\n  on code you read or a command you ran, and say which.\n- **Tool output.** Run tests and gates with quiet output and read only the\n  failures. Read the work as a diff against its base (where its branch\n  left the main branch), with changes not committed and new files; read\n  whole files only when the diff is not enough.\n- **Billet.** You may always read (`cd <case>/work && blt show`, `list`, `ready`,\n  `recall`). Of the commands that change the registry, run only those your\n  role names. Approving, revising, closing, reopening and releasing are for\n  people; your role names the only exceptions.\n- **Registry.** The registry is in `Root:`. Run every `blt` command as\n  printed here (`cd <case>/work && blt ...`), also from another directory: a linked\n  worktree has the branch's own copy of `.blt`, which is not the registry.\n- **Questions about the loop** (how it works, what is next): show the\n  output of `blt-loop flow` and `blt-loop status B1`; do not answer\n  from memory.\n- **Messages.** Short: the result, then what the person must decide, then\n  the path of your document.\n- **Next step.** When your work is done, run `blt-loop status B1`\n  and end your last message with its `Next:` line, without being asked.\n\n# Role: developer\n\nImplement B1 from `cd <case>/work && blt show B1`. In rework, also read\n`none`. Ask if the contract is not clear.\n\n- Work in `Worktree:`. Change only the contract scope. Record unrelated\n  work with `cd <case>/work && blt add TITLE --body TEXT --proposed`; do not fix it.\n- Run required checks. Commit, push or tag only when the person asks.\n- Release work: prepare metadata and packaging; a person releases, tags and\n  publishes.\n- If work is large or unclear and `Architect:` says \"not reviewed\", ask\n  the person if the architect goes first. Ask the same if `Designer:` says\n  \"not reviewed\" and the user sees a change. If the person says no, go on.\n- If `Designer:` or `Architect:` names a supervisor decision, that question\n  is answered. Do not ask the person about it, in any round.\n- If the person decides a contract change in this session, show the exact\n  replacement text for every changed point. Run\n  `cd <case>/work && blt update B1 --body - --if-hash H` only after the person says\n  yes. Before the update, run `cd <case>/work && blt show B1` again, after your\n  own claim and notes. H is its `Hash:` line. Make your change on the\n  description in that output, and keep changes by others. If the update is\n  refused, read the issue again and make your change on the new text. Change\n  only those points; keep the other points and the history. Then run\n  `cd <case>/work && blt note B1 --by dev \"contract changed with the person's approval: <one line>\"`.\n  Without yes, do not update; record the decision in the handoff.\n- If the person chooses the architect or designer first, run\n  `cd <case>/work && blt note B1 --by dev \"<role> first: <one line>\"` and stop. Keep\n  the claim. If a command fails, stop and tell the person.\n\n## Hand over\n\n1. Fill in `.blt/docs/100000000a/review/round-01/handoff.md`. For each contract or decision item, give evidence\n   (test and assertion, or command and result), or mark not verified.\n2. If `Contract notes:` is in the header, list each ID under\n   `Contract notes` in `.blt/docs/100000000a/review/round-01/handoff.md`: `done` with evidence or `not done`\n   with a reason.\n3. Put disagreements under `Disputed`; do not leave out an item.\n4. After the last check, put `cd <case>/work-b1 && blt-loop fingerprint`\n   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and\n   `Fingerprint:`.\n5. Run `cd <case>/work && blt review B1 --summary \"round 01: <one line>\"`.\n6. Tell the person it is ready for audit, and stop. Change no code until\n   rework.\n\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  developer\nIssue: B1 (claimed)\nRound: 01\nRoot:  <case>/work (paths below are relative to it)\nClaimed by: dev\nDesigner: not reviewed\nArchitect: not reviewed\nLoop mode: worktree (.blt/config.json)\nWorktree: <case>/work-b1 (branch b1-fix-thing-now), recorded in the handoff; work there, not in <case>/work where blt-loop was started\nMode:  new work\nRead:  cd <case>/work && blt show B1 (the contract)\nWrite: .blt/docs/100000000a/review/round-01/handoff.md (existing)\n\n--- instructions ---\n\n# blt-loop: rules for every role\n\nYou have one role in a review loop on Billet issue B1. The header above\ngives the issue, the round, the files to read and the files you may write.\n\n- **Files.** Of the loop documents, write only those under `Write:`. Only\n  the developer changes code, tests and project documents. Make no other\n  reports, notes or copies in the repository. Put probes and scratch\n  files in a temporary directory outside it, and delete them at the end.\n- **Evidence.** Documents of other roles are claims. Base every statement\n  on code you read or a command you ran, and say which.\n- **Tool output.** Run tests and gates with quiet output and read only the\n  failures. Read the work as a diff against its base (where its branch\n  left the main branch), with changes not committed and new files; read\n  whole files only when the diff is not enough.\n- **Billet.** You may always read (`cd <case>/work && blt show`, `list`, `ready`,\n  `recall`). Of the commands that change the registry, run only those your\n  role names. Approving, revising, closing, reopening and releasing are for\n  people; your role names the only exceptions.\n- **Registry.** The registry is in `Root:`. Run every `blt` command as\n  printed here (`cd <case>/work && blt ...`), also from another directory: a linked\n  worktree has the branch's own copy of `.blt`, which is not the registry.\n- **Questions about the loop** (how it works, what is next): show the\n  output of `blt-loop flow` and `blt-loop status B1`; do not answer\n  from memory.\n- **Messages.** Short: the result, then what the person must decide, then\n  the path of your document.\n- **Next step.** When your work is done, run `blt-loop status B1`\n  and end your last message with its `Next:` line, without being asked.\n\n# Role: developer\n\nImplement B1 from `cd <case>/work && blt show B1`. In rework, also read\n`none`. Ask if the contract is not clear.\n\n- Work in `Worktree:`. Change only the contract scope. Record unrelated\n  work with `cd <case>/work && blt add TITLE --body TEXT --proposed`; do not fix it.\n- Run required checks. Commit, push or tag only when the person asks.\n- Release work: prepare metadata and packaging; a person releases, tags and\n  publishes.\n- If work is large or unclear and `Architect:` says \"not reviewed\", ask\n  the person if the architect goes first. Ask the same if `Designer:` says\n  \"not reviewed\" and the user sees a change. If the person says no, go on.\n- If `Designer:` or `Architect:` names a supervisor decision, that question\n  is answered. Do not ask the person about it, in any round.\n- If the person decides a contract change in this session, show the exact\n  replacement text for every changed point. Run\n  `cd <case>/work && blt update B1 --body - --if-hash H` only after the person says\n  yes. Before the update, run `cd <case>/work && blt show B1` again, after your\n  own claim and notes. H is its `Hash:` line. Make your change on the\n  description in that output, and keep changes by others. If the update is\n  refused, read the issue again and make your change on the new text. Change\n  only those points; keep the other points and the history. Then run\n  `cd <case>/work && blt note B1 --by dev \"contract changed with the person's approval: <one line>\"`.\n  Without yes, do not update; record the decision in the handoff.\n- If the person chooses the architect or designer first, run\n  `cd <case>/work && blt note B1 --by dev \"<role> first: <one line>\"` and stop. Keep\n  the claim. If a command fails, stop and tell the person.\n\n## Hand over\n\n1. Fill in `.blt/docs/100000000a/review/round-01/handoff.md`. For each contract or decision item, give evidence\n   (test and assertion, or command and result), or mark not verified.\n2. If `Contract notes:` is in the header, list each ID under\n   `Contract notes` in `.blt/docs/100000000a/review/round-01/handoff.md`: `done` with evidence or `not done`\n   with a reason.\n3. Put disagreements under `Disputed`; do not leave out an item.\n4. After the last check, put `cd <case>/work-b1 && blt-loop fingerprint`\n   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and\n   `Fingerprint:`.\n5. Run `cd <case>/work && blt review B1 --summary \"round 01: <one line>\"`.\n6. Tell the person it is ready for audit, and stop. Change no code until\n   rework.\n\n"
+  },
+  {
+    "files": {
+      "work-b2": {
+        "directory": true
+      },
+      "work-b2/.git": {
+        "file": "gitdir: <case>/work/.git/worktrees/work-b2\n"
+      },
+      "work/.blt/docs/200000000b": {
+        "directory": true
+      },
+      "work/.blt/docs/200000000b/review": {
+        "directory": true
+      },
+      "work/.blt/docs/200000000b/review/round-01": {
+        "directory": true
+      },
+      "work/.blt/docs/200000000b/review/round-01/handoff.md": {
+        "file": "# Handoff: B2, round 01\n\n## Summary\n\n## Changes\n\n## Evidence\n\n| Item | Evidence (test file:line, or command and result) |\n| --- | --- |\n\n## Contract notes\n\n## Checks run\n\n## Disputed\n\n## Unrelated problems recorded\n\nWorktree: <case>/work-b2\nBranch: b2-n-cod-stuff-x-y\nFingerprint: as the last step, run `blt-loop fingerprint` in the worktree above and put its output here\n"
+      },
+      "work/.blt/open/200000000b.md": {
+        "file": "---\nid: \"200000000b\"\nnumber: 2\ntitle: \"Ünïcodé STUFF — x/y\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: \"<claim>\"\n---\n\n## History\n\n## Notes\n\n"
+      },
+      "work/.git/logs/refs/heads/b2-n-cod-stuff-x-y": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\tbranch: Created from main\n"
+      },
+      "work/.git/refs/heads/b2-n-cod-stuff-x-y": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b2": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b2/HEAD": {
+        "file": "ref: refs/heads/b2-n-cod-stuff-x-y\n"
+      },
+      "work/.git/worktrees/work-b2/ORIG_HEAD": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b2/commondir": {
+        "file": "../..\n"
+      },
+      "work/.git/worktrees/work-b2/gitdir": {
+        "file": "<case>/work-b2/.git\n"
+      },
+      "work/.git/worktrees/work-b2/index": {
+        "file": [
+          68,
+          73,
+          82,
+          67,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          84,
+          82,
+          69,
+          69,
+          0,
+          0,
+          0,
+          25,
+          0,
+          48,
+          32,
+          48,
+          10,
+          75,
+          130,
+          93,
+          198,
+          66,
+          203,
+          110,
+          185,
+          160,
+          96,
+          229,
+          75,
+          248,
+          214,
+          146,
+          136,
+          251,
+          238,
+          73,
+          4,
+          114,
+          213,
+          63,
+          120,
+          125,
+          134,
+          169,
+          50,
+          162,
+          90,
+          133,
+          55,
+          206,
+          226,
+          54,
+          216,
+          24,
+          70,
+          168,
+          241
+        ]
+      },
+      "work/.git/worktrees/work-b2/logs": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b2/logs/HEAD": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\n11b795a54f16b8dca67ad4193a8bf79d0cc42727 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\treset: moving to HEAD\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  developer\nIssue: B2 (claimed)\nRound: 01\nRoot:  <case>/work (paths below are relative to it)\nClaim: claimed B2 as dev\nDesigner: not reviewed\nArchitect: not reviewed\nLoop mode: worktree (.blt/config.json)\nWorktree: <case>/work-b2 (branch b2-n-cod-stuff-x-y), made by blt-loop from main, recorded in the handoff; work there, not in <case>/work where blt-loop was started\nMode:  new work\nRead:  cd <case>/work && blt show B2 (the contract)\nWrite: .blt/docs/200000000b/review/round-01/handoff.md (created)\n\n--- instructions ---\n\n# blt-loop: rules for every role\n\nYou have one role in a review loop on Billet issue B2. The header above\ngives the issue, the round, the files to read and the files you may write.\n\n- **Files.** Of the loop documents, write only those under `Write:`. Only\n  the developer changes code, tests and project documents. Make no other\n  reports, notes or copies in the repository. Put probes and scratch\n  files in a temporary directory outside it, and delete them at the end.\n- **Evidence.** Documents of other roles are claims. Base every statement\n  on code you read or a command you ran, and say which.\n- **Tool output.** Run tests and gates with quiet output and read only the\n  failures. Read the work as a diff against its base (where its branch\n  left the main branch), with changes not committed and new files; read\n  whole files only when the diff is not enough.\n- **Billet.** You may always read (`cd <case>/work && blt show`, `list`, `ready`,\n  `recall`). Of the commands that change the registry, run only those your\n  role names. Approving, revising, closing, reopening and releasing are for\n  people; your role names the only exceptions.\n- **Registry.** The registry is in `Root:`. Run every `blt` command as\n  printed here (`cd <case>/work && blt ...`), also from another directory: a linked\n  worktree has the branch's own copy of `.blt`, which is not the registry.\n- **Questions about the loop** (how it works, what is next): show the\n  output of `blt-loop flow` and `blt-loop status B2`; do not answer\n  from memory.\n- **Messages.** Short: the result, then what the person must decide, then\n  the path of your document.\n- **Next step.** When your work is done, run `blt-loop status B2`\n  and end your last message with its `Next:` line, without being asked.\n\n# Role: developer\n\nImplement B2 from `cd <case>/work && blt show B2`. In rework, also read\n`none`. Ask if the contract is not clear.\n\n- Work in `Worktree:`. Change only the contract scope. Record unrelated\n  work with `cd <case>/work && blt add TITLE --body TEXT --proposed`; do not fix it.\n- Run required checks. Commit, push or tag only when the person asks.\n- Release work: prepare metadata and packaging; a person releases, tags and\n  publishes.\n- If work is large or unclear and `Architect:` says \"not reviewed\", ask\n  the person if the architect goes first. Ask the same if `Designer:` says\n  \"not reviewed\" and the user sees a change. If the person says no, go on.\n- If `Designer:` or `Architect:` names a supervisor decision, that question\n  is answered. Do not ask the person about it, in any round.\n- If the person decides a contract change in this session, show the exact\n  replacement text for every changed point. Run\n  `cd <case>/work && blt update B2 --body - --if-hash H` only after the person says\n  yes. Before the update, run `cd <case>/work && blt show B2` again, after your\n  own claim and notes. H is its `Hash:` line. Make your change on the\n  description in that output, and keep changes by others. If the update is\n  refused, read the issue again and make your change on the new text. Change\n  only those points; keep the other points and the history. Then run\n  `cd <case>/work && blt note B2 --by dev \"contract changed with the person's approval: <one line>\"`.\n  Without yes, do not update; record the decision in the handoff.\n- If the person chooses the architect or designer first, run\n  `cd <case>/work && blt note B2 --by dev \"<role> first: <one line>\"` and stop. Keep\n  the claim. If a command fails, stop and tell the person.\n\n## Hand over\n\n1. Fill in `.blt/docs/200000000b/review/round-01/handoff.md`. For each contract or decision item, give evidence\n   (test and assertion, or command and result), or mark not verified.\n2. If `Contract notes:` is in the header, list each ID under\n   `Contract notes` in `.blt/docs/200000000b/review/round-01/handoff.md`: `done` with evidence or `not done`\n   with a reason.\n3. Put disagreements under `Disputed`; do not leave out an item.\n4. After the last check, put `cd <case>/work-b2 && blt-loop fingerprint`\n   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and\n   `Fingerprint:`.\n5. Run `cd <case>/work && blt review B2 --summary \"round 01: <one line>\"`.\n6. Tell the person it is ready for audit, and stop. Change no code until\n   rework.\n\n"
+  },
+  {
+    "files": {
+      "work-b14": {
+        "directory": true
+      },
+      "work-b14/.git": {
+        "file": "gitdir: <case>/work/.git/worktrees/work-b14\n"
+      },
+      "work/.blt/docs/14000000bc": {
+        "directory": true
+      },
+      "work/.blt/docs/14000000bc/review": {
+        "directory": true
+      },
+      "work/.blt/docs/14000000bc/review/round-01": {
+        "directory": true
+      },
+      "work/.blt/docs/14000000bc/review/round-01/handoff.md": {
+        "file": "# Handoff: B14, round 01\n\n## Summary\n\n## Changes\n\n## Evidence\n\n| Item | Evidence (test file:line, or command and result) |\n| --- | --- |\n\n## Contract notes\n\n## Checks run\n\n## Disputed\n\n## Unrelated problems recorded\n\nWorktree: <case>/work-b14\nBranch: b14-b14\nFingerprint: as the last step, run `blt-loop fingerprint` in the worktree above and put its output here\n"
+      },
+      "work/.blt/open/14000000bc.md": {
+        "file": "---\nid: \"14000000bc\"\nnumber: 14\ntitle: \"B14\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: \"<claim>\"\n---\n\n## History\n\n## Notes\n\n"
+      },
+      "work/.git/logs/refs/heads/b14-b14": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\tbranch: Created from main\n"
+      },
+      "work/.git/refs/heads/b14-b14": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b14": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b14/HEAD": {
+        "file": "ref: refs/heads/b14-b14\n"
+      },
+      "work/.git/worktrees/work-b14/ORIG_HEAD": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b14/commondir": {
+        "file": "../..\n"
+      },
+      "work/.git/worktrees/work-b14/gitdir": {
+        "file": "<case>/work-b14/.git\n"
+      },
+      "work/.git/worktrees/work-b14/index": {
+        "file": [
+          68,
+          73,
+          82,
+          67,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          84,
+          82,
+          69,
+          69,
+          0,
+          0,
+          0,
+          25,
+          0,
+          48,
+          32,
+          48,
+          10,
+          75,
+          130,
+          93,
+          198,
+          66,
+          203,
+          110,
+          185,
+          160,
+          96,
+          229,
+          75,
+          248,
+          214,
+          146,
+          136,
+          251,
+          238,
+          73,
+          4,
+          114,
+          213,
+          63,
+          120,
+          125,
+          134,
+          169,
+          50,
+          162,
+          90,
+          133,
+          55,
+          206,
+          226,
+          54,
+          216,
+          24,
+          70,
+          168,
+          241
+        ]
+      },
+      "work/.git/worktrees/work-b14/logs": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b14/logs/HEAD": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\n11b795a54f16b8dca67ad4193a8bf79d0cc42727 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\treset: moving to HEAD\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  developer\nIssue: B14 (claimed)\nRound: 01\nRoot:  <case>/work (paths below are relative to it)\nClaim: claimed B14 as dev\nDesigner: not reviewed\nArchitect: not reviewed\nLoop mode: worktree (.blt/config.json)\nWorktree: <case>/work-b14 (branch b14-b14), made by blt-loop from main, recorded in the handoff; work there, not in <case>/linked2 where blt-loop was started\nMode:  new work\nRead:  cd <case>/work && blt show B14 (the contract)\nWrite: .blt/docs/14000000bc/review/round-01/handoff.md (created)\n\n--- instructions ---\n\n# blt-loop: rules for every role\n\nYou have one role in a review loop on Billet issue B14. The header above\ngives the issue, the round, the files to read and the files you may write.\n\n- **Files.** Of the loop documents, write only those under `Write:`. Only\n  the developer changes code, tests and project documents. Make no other\n  reports, notes or copies in the repository. Put probes and scratch\n  files in a temporary directory outside it, and delete them at the end.\n- **Evidence.** Documents of other roles are claims. Base every statement\n  on code you read or a command you ran, and say which.\n- **Tool output.** Run tests and gates with quiet output and read only the\n  failures. Read the work as a diff against its base (where its branch\n  left the main branch), with changes not committed and new files; read\n  whole files only when the diff is not enough.\n- **Billet.** You may always read (`cd <case>/work && blt show`, `list`, `ready`,\n  `recall`). Of the commands that change the registry, run only those your\n  role names. Approving, revising, closing, reopening and releasing are for\n  people; your role names the only exceptions.\n- **Registry.** The registry is in `Root:`. Run every `blt` command as\n  printed here (`cd <case>/work && blt ...`), also from another directory: a linked\n  worktree has the branch's own copy of `.blt`, which is not the registry.\n- **Questions about the loop** (how it works, what is next): show the\n  output of `blt-loop flow` and `blt-loop status B14`; do not answer\n  from memory.\n- **Messages.** Short: the result, then what the person must decide, then\n  the path of your document.\n- **Next step.** When your work is done, run `blt-loop status B14`\n  and end your last message with its `Next:` line, without being asked.\n\n# Role: developer\n\nImplement B14 from `cd <case>/work && blt show B14`. In rework, also read\n`none`. Ask if the contract is not clear.\n\n- Work in `Worktree:`. Change only the contract scope. Record unrelated\n  work with `cd <case>/work && blt add TITLE --body TEXT --proposed`; do not fix it.\n- Run required checks. Commit, push or tag only when the person asks.\n- Release work: prepare metadata and packaging; a person releases, tags and\n  publishes.\n- If work is large or unclear and `Architect:` says \"not reviewed\", ask\n  the person if the architect goes first. Ask the same if `Designer:` says\n  \"not reviewed\" and the user sees a change. If the person says no, go on.\n- If `Designer:` or `Architect:` names a supervisor decision, that question\n  is answered. Do not ask the person about it, in any round.\n- If the person decides a contract change in this session, show the exact\n  replacement text for every changed point. Run\n  `cd <case>/work && blt update B14 --body - --if-hash H` only after the person says\n  yes. Before the update, run `cd <case>/work && blt show B14` again, after your\n  own claim and notes. H is its `Hash:` line. Make your change on the\n  description in that output, and keep changes by others. If the update is\n  refused, read the issue again and make your change on the new text. Change\n  only those points; keep the other points and the history. Then run\n  `cd <case>/work && blt note B14 --by dev \"contract changed with the person's approval: <one line>\"`.\n  Without yes, do not update; record the decision in the handoff.\n- If the person chooses the architect or designer first, run\n  `cd <case>/work && blt note B14 --by dev \"<role> first: <one line>\"` and stop. Keep\n  the claim. If a command fails, stop and tell the person.\n\n## Hand over\n\n1. Fill in `.blt/docs/14000000bc/review/round-01/handoff.md`. For each contract or decision item, give evidence\n   (test and assertion, or command and result), or mark not verified.\n2. If `Contract notes:` is in the header, list each ID under\n   `Contract notes` in `.blt/docs/14000000bc/review/round-01/handoff.md`: `done` with evidence or `not done`\n   with a reason.\n3. Put disagreements under `Disputed`; do not leave out an item.\n4. After the last check, put `cd <case>/work-b14 && blt-loop fingerprint`\n   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and\n   `Fingerprint:`.\n5. Run `cd <case>/work && blt review B14 --summary \"round 01: <one line>\"`.\n6. Tell the person it is ready for audit, and stop. Change no code until\n   rework.\n\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, and no handoff of B3 records a worktree, but the path <case>/work-b3 already exists. blt-loop does not reuse or remove it.\nNext: a person removes or renames it, then runs blt-loop dev B3 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, and no handoff of B4 records a worktree, but the branch b4-b4 already exists. blt-loop does not reuse or remove it.\nNext: a person removes or renames it, then runs blt-loop dev B4 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, and no handoff of B5 records a worktree, but the path <case>/work-b5 and the branch b5-b5 already exist. blt-loop does not reuse or remove them.\nNext: a person removes or renames them, then runs blt-loop dev B5 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, and no handoff of B6 records a worktree, but git still registers the worktree <case>/work-b6, whose directory is gone. blt-loop does not reuse or remove it.\nNext: a person runs git worktree prune in <case>/work, then runs blt-loop dev B6 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.blt/open/80000000b8.md": {
+        "file": "---\nid: \"80000000b8\"\nnumber: 8\ntitle: \"X\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: \"<claim>\"\n---\n\n## History\n\n## Notes\n\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: git could not make the worktree <case>/work-b8 of B8:\nfatal: cannot lock ref 'refs/heads/b8-x': 'refs/heads/b8-x/nested' exists; cannot create 'refs/heads/b8-x'\nNext: a person fixes the cause, removes what git left, and runs blt-loop dev B8 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work-b9": {
+        "directory": true
+      },
+      "work-b9/.git": {
+        "file": "gitdir: <case>/work/.git/worktrees/work-b9\n"
+      },
+      "work/.blt/docs/90000000b9/review/round-02": {
+        "directory": true
+      },
+      "work/.blt/docs/90000000b9/review/round-02/handoff.md": {
+        "file": "# Handoff: B9, round 02\n\n## Summary\n\n## Changes\n\n## Evidence\n\n| Item | Evidence (test file:line, or command and result) |\n| --- | --- |\n\n## Contract notes\n\n## Checks run\n\n## Disputed\n\n## Unrelated problems recorded\n\nWorktree: <case>/work-b9\nBranch: b9-x\nFingerprint: as the last step, run `blt-loop fingerprint` in the worktree above and put its output here\n"
+      },
+      "work/.git/logs/refs/heads/b9-x": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\tbranch: Created from main\n"
+      },
+      "work/.git/refs/heads/b9-x": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b9": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b9/HEAD": {
+        "file": "ref: refs/heads/b9-x\n"
+      },
+      "work/.git/worktrees/work-b9/ORIG_HEAD": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b9/commondir": {
+        "file": "../..\n"
+      },
+      "work/.git/worktrees/work-b9/gitdir": {
+        "file": "<case>/work-b9/.git\n"
+      },
+      "work/.git/worktrees/work-b9/index": {
+        "file": [
+          68,
+          73,
+          82,
+          67,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          84,
+          82,
+          69,
+          69,
+          0,
+          0,
+          0,
+          25,
+          0,
+          48,
+          32,
+          48,
+          10,
+          75,
+          130,
+          93,
+          198,
+          66,
+          203,
+          110,
+          185,
+          160,
+          96,
+          229,
+          75,
+          248,
+          214,
+          146,
+          136,
+          251,
+          238,
+          73,
+          4,
+          114,
+          213,
+          63,
+          120,
+          125,
+          134,
+          169,
+          50,
+          162,
+          90,
+          133,
+          55,
+          206,
+          226,
+          54,
+          216,
+          24,
+          70,
+          168,
+          241
+        ]
+      },
+      "work/.git/worktrees/work-b9/logs": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b9/logs/HEAD": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\n11b795a54f16b8dca67ad4193a8bf79d0cc42727 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\treset: moving to HEAD\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  developer\nIssue: B9 (claimed)\nRound: 02\nRoot:  <case>/work (paths below are relative to it)\nClaimed by: dev\nDesigner: not reviewed\nArchitect: not reviewed\nLoop mode: worktree (.blt/config.json)\nWorktree: <case>/work-b9 (branch b9-x), made by blt-loop from main, recorded in the handoff; work there, not in <case>/work where blt-loop was started\nMode:  new work\nRead:  cd <case>/work && blt show B9 (the contract)\nWrite: .blt/docs/90000000b9/review/round-02/handoff.md (created)\n\n--- instructions ---\n\n# blt-loop: rules for every role\n\nYou have one role in a review loop on Billet issue B9. The header above\ngives the issue, the round, the files to read and the files you may write.\n\n- **Files.** Of the loop documents, write only those under `Write:`. Only\n  the developer changes code, tests and project documents. Make no other\n  reports, notes or copies in the repository. Put probes and scratch\n  files in a temporary directory outside it, and delete them at the end.\n- **Evidence.** Documents of other roles are claims. Base every statement\n  on code you read or a command you ran, and say which.\n- **Tool output.** Run tests and gates with quiet output and read only the\n  failures. Read the work as a diff against its base (where its branch\n  left the main branch), with changes not committed and new files; read\n  whole files only when the diff is not enough.\n- **Billet.** You may always read (`cd <case>/work && blt show`, `list`, `ready`,\n  `recall`). Of the commands that change the registry, run only those your\n  role names. Approving, revising, closing, reopening and releasing are for\n  people; your role names the only exceptions.\n- **Registry.** The registry is in `Root:`. Run every `blt` command as\n  printed here (`cd <case>/work && blt ...`), also from another directory: a linked\n  worktree has the branch's own copy of `.blt`, which is not the registry.\n- **Questions about the loop** (how it works, what is next): show the\n  output of `blt-loop flow` and `blt-loop status B9`; do not answer\n  from memory.\n- **Messages.** Short: the result, then what the person must decide, then\n  the path of your document.\n- **Next step.** When your work is done, run `blt-loop status B9`\n  and end your last message with its `Next:` line, without being asked.\n\n# Role: developer\n\nImplement B9 from `cd <case>/work && blt show B9`. In rework, also read\n`none`. Ask if the contract is not clear.\n\n- Work in `Worktree:`. Change only the contract scope. Record unrelated\n  work with `cd <case>/work && blt add TITLE --body TEXT --proposed`; do not fix it.\n- Run required checks. Commit, push or tag only when the person asks.\n- Release work: prepare metadata and packaging; a person releases, tags and\n  publishes.\n- If work is large or unclear and `Architect:` says \"not reviewed\", ask\n  the person if the architect goes first. Ask the same if `Designer:` says\n  \"not reviewed\" and the user sees a change. If the person says no, go on.\n- If `Designer:` or `Architect:` names a supervisor decision, that question\n  is answered. Do not ask the person about it, in any round.\n- If the person decides a contract change in this session, show the exact\n  replacement text for every changed point. Run\n  `cd <case>/work && blt update B9 --body - --if-hash H` only after the person says\n  yes. Before the update, run `cd <case>/work && blt show B9` again, after your\n  own claim and notes. H is its `Hash:` line. Make your change on the\n  description in that output, and keep changes by others. If the update is\n  refused, read the issue again and make your change on the new text. Change\n  only those points; keep the other points and the history. Then run\n  `cd <case>/work && blt note B9 --by dev \"contract changed with the person's approval: <one line>\"`.\n  Without yes, do not update; record the decision in the handoff.\n- If the person chooses the architect or designer first, run\n  `cd <case>/work && blt note B9 --by dev \"<role> first: <one line>\"` and stop. Keep\n  the claim. If a command fails, stop and tell the person.\n\n## Hand over\n\n1. Fill in `.blt/docs/90000000b9/review/round-02/handoff.md`. For each contract or decision item, give evidence\n   (test and assertion, or command and result), or mark not verified.\n2. If `Contract notes:` is in the header, list each ID under\n   `Contract notes` in `.blt/docs/90000000b9/review/round-02/handoff.md`: `done` with evidence or `not done`\n   with a reason.\n3. Put disagreements under `Disputed`; do not leave out an item.\n4. After the last check, put `cd <case>/work-b9 && blt-loop fingerprint`\n   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and\n   `Fingerprint:`.\n5. Run `cd <case>/work && blt review B9 --summary \"round 02: <one line>\"`.\n6. Tell the person it is ready for audit, and stop. Change no code until\n   rework.\n\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  developer\nIssue: B10 (claimed)\nRound: 02\nRoot:  <case>/work (paths below are relative to it)\nClaimed by: dev\nDesigner: not reviewed\nArchitect: not reviewed\nLoop mode: checkout (.blt/config.json)\nWorktree: ../work-b10 (branch b10-x), recorded in the handoff; work there, not in <case>/work where blt-loop was started\nMode:  fixes after round-01\nRead:  none (read the rework reason in cd <case>/work && blt show B10)\n       cd <case>/work && blt show B10 (the contract)\nWrite: .blt/docs/10000000ba/review/round-02/handoff.md (existing)\n\n--- instructions ---\n\n# blt-loop: rules for every role\n\nYou have one role in a review loop on Billet issue B10. The header above\ngives the issue, the round, the files to read and the files you may write.\n\n- **Files.** Of the loop documents, write only those under `Write:`. Only\n  the developer changes code, tests and project documents. Make no other\n  reports, notes or copies in the repository. Put probes and scratch\n  files in a temporary directory outside it, and delete them at the end.\n- **Evidence.** Documents of other roles are claims. Base every statement\n  on code you read or a command you ran, and say which.\n- **Tool output.** Run tests and gates with quiet output and read only the\n  failures. Read the work as a diff against its base (where its branch\n  left the main branch), with changes not committed and new files; read\n  whole files only when the diff is not enough.\n- **Billet.** You may always read (`cd <case>/work && blt show`, `list`, `ready`,\n  `recall`). Of the commands that change the registry, run only those your\n  role names. Approving, revising, closing, reopening and releasing are for\n  people; your role names the only exceptions.\n- **Registry.** The registry is in `Root:`. Run every `blt` command as\n  printed here (`cd <case>/work && blt ...`), also from another directory: a linked\n  worktree has the branch's own copy of `.blt`, which is not the registry.\n- **Questions about the loop** (how it works, what is next): show the\n  output of `blt-loop flow` and `blt-loop status B10`; do not answer\n  from memory.\n- **Messages.** Short: the result, then what the person must decide, then\n  the path of your document.\n- **Next step.** When your work is done, run `blt-loop status B10`\n  and end your last message with its `Next:` line, without being asked.\n\n# Role: developer\n\nImplement B10 from `cd <case>/work && blt show B10`. In rework, also read\n`none (read the rework reason in cd <case>/work && blt show B10)`. Ask if the contract is not clear.\n\n- Work in `Worktree:`. Change only the contract scope. Record unrelated\n  work with `cd <case>/work && blt add TITLE --body TEXT --proposed`; do not fix it.\n- Run required checks. Commit, push or tag only when the person asks.\n- Release work: prepare metadata and packaging; a person releases, tags and\n  publishes.\n- If work is large or unclear and `Architect:` says \"not reviewed\", ask\n  the person if the architect goes first. Ask the same if `Designer:` says\n  \"not reviewed\" and the user sees a change. If the person says no, go on.\n- If `Designer:` or `Architect:` names a supervisor decision, that question\n  is answered. Do not ask the person about it, in any round.\n- If the person decides a contract change in this session, show the exact\n  replacement text for every changed point. Run\n  `cd <case>/work && blt update B10 --body - --if-hash H` only after the person says\n  yes. Before the update, run `cd <case>/work && blt show B10` again, after your\n  own claim and notes. H is its `Hash:` line. Make your change on the\n  description in that output, and keep changes by others. If the update is\n  refused, read the issue again and make your change on the new text. Change\n  only those points; keep the other points and the history. Then run\n  `cd <case>/work && blt note B10 --by dev \"contract changed with the person's approval: <one line>\"`.\n  Without yes, do not update; record the decision in the handoff.\n- If the person chooses the architect or designer first, run\n  `cd <case>/work && blt note B10 --by dev \"<role> first: <one line>\"` and stop. Keep\n  the claim. If a command fails, stop and tell the person.\n\n## Hand over\n\n1. Fill in `.blt/docs/10000000ba/review/round-02/handoff.md`. For each contract or decision item, give evidence\n   (test and assertion, or command and result), or mark not verified.\n2. If `Contract notes:` is in the header, list each ID under\n   `Contract notes` in `.blt/docs/10000000ba/review/round-02/handoff.md`: `done` with evidence or `not done`\n   with a reason.\n3. Put disagreements under `Disputed`; do not leave out an item.\n4. After the last check, put `cd ../work-b10 && blt-loop fingerprint`\n   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and\n   `Fingerprint:`.\n5. Run `cd <case>/work && blt review B10 --summary \"round 02: <one line>\"`.\n6. Tell the person it is ready for audit, and stop. Change no code until\n   rework.\n\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the worktree recorded for B11 in .blt/docs/11000000bb/review/round-02/handoff.md does not exist: ../gone-b11.\nNext: a person restores it, or writes the place of the code in the Worktree: and Branch: lines of .blt/docs/11000000bb/review/round-02/handoff.md, then runs blt-loop dev B11 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, but the registry <case>/nogit is not in a git repository.\nNext: a person sets the mode to checkout with blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, and no handoff of B17 records a worktree, but the path <case>/work-b17 already exists. blt-loop does not reuse or remove it.\nNext: a person removes or renames it, then runs blt-loop dev B17 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, but the main checkout <case>/work is not on a branch.\nNext: check out a branch in <case>/work, then run blt-loop dev B7 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the blt-loop mode is worktree, but the registry <case>/linked is in a linked worktree of a bare repository: there is no main checkout.\nNext: a person sets the mode to checkout with blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  developer\nIssue: B1 (claimed)\nRound: 01\nRoot:  <case>/work (paths below are relative to it)\nClaimed by: dev\nDesigner: not reviewed\nArchitect: not reviewed\nLoop mode: worktree (.blt/config.json)\nWorktree: <case>/work-b1 (branch b1-fix-thing-now), recorded in the handoff\nMode:  new work\nRead:  cd <case>/work && blt show B1 (the contract)\nWrite: .blt/docs/100000000a/review/round-01/handoff.md (existing)\n\n--- instructions ---\n\n# blt-loop: rules for every role\n\nYou have one role in a review loop on Billet issue B1. The header above\ngives the issue, the round, the files to read and the files you may write.\n\n- **Files.** Of the loop documents, write only those under `Write:`. Only\n  the developer changes code, tests and project documents. Make no other\n  reports, notes or copies in the repository. Put probes and scratch\n  files in a temporary directory outside it, and delete them at the end.\n- **Evidence.** Documents of other roles are claims. Base every statement\n  on code you read or a command you ran, and say which.\n- **Tool output.** Run tests and gates with quiet output and read only the\n  failures. Read the work as a diff against its base (where its branch\n  left the main branch), with changes not committed and new files; read\n  whole files only when the diff is not enough.\n- **Billet.** You may always read (`cd <case>/work && blt show`, `list`, `ready`,\n  `recall`). Of the commands that change the registry, run only those your\n  role names. Approving, revising, closing, reopening and releasing are for\n  people; your role names the only exceptions.\n- **Registry.** The registry is in `Root:`. Run every `blt` command as\n  printed here (`cd <case>/work && blt ...`), also from another directory: a linked\n  worktree has the branch's own copy of `.blt`, which is not the registry.\n- **Questions about the loop** (how it works, what is next): show the\n  output of `blt-loop flow` and `blt-loop status B1`; do not answer\n  from memory.\n- **Messages.** Short: the result, then what the person must decide, then\n  the path of your document.\n- **Next step.** When your work is done, run `blt-loop status B1`\n  and end your last message with its `Next:` line, without being asked.\n\n# Role: developer\n\nImplement B1 from `cd <case>/work && blt show B1`. In rework, also read\n`none`. Ask if the contract is not clear.\n\n- Work in `Worktree:`. Change only the contract scope. Record unrelated\n  work with `cd <case>/work && blt add TITLE --body TEXT --proposed`; do not fix it.\n- Run required checks. Commit, push or tag only when the person asks.\n- Release work: prepare metadata and packaging; a person releases, tags and\n  publishes.\n- If work is large or unclear and `Architect:` says \"not reviewed\", ask\n  the person if the architect goes first. Ask the same if `Designer:` says\n  \"not reviewed\" and the user sees a change. If the person says no, go on.\n- If `Designer:` or `Architect:` names a supervisor decision, that question\n  is answered. Do not ask the person about it, in any round.\n- If the person decides a contract change in this session, show the exact\n  replacement text for every changed point. Run\n  `cd <case>/work && blt update B1 --body - --if-hash H` only after the person says\n  yes. Before the update, run `cd <case>/work && blt show B1` again, after your\n  own claim and notes. H is its `Hash:` line. Make your change on the\n  description in that output, and keep changes by others. If the update is\n  refused, read the issue again and make your change on the new text. Change\n  only those points; keep the other points and the history. Then run\n  `cd <case>/work && blt note B1 --by dev \"contract changed with the person's approval: <one line>\"`.\n  Without yes, do not update; record the decision in the handoff.\n- If the person chooses the architect or designer first, run\n  `cd <case>/work && blt note B1 --by dev \"<role> first: <one line>\"` and stop. Keep\n  the claim. If a command fails, stop and tell the person.\n\n## Hand over\n\n1. Fill in `.blt/docs/100000000a/review/round-01/handoff.md`. For each contract or decision item, give evidence\n   (test and assertion, or command and result), or mark not verified.\n2. If `Contract notes:` is in the header, list each ID under\n   `Contract notes` in `.blt/docs/100000000a/review/round-01/handoff.md`: `done` with evidence or `not done`\n   with a reason.\n3. Put disagreements under `Disputed`; do not leave out an item.\n4. After the last check, put `cd <case>/work-b1 && blt-loop fingerprint`\n   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and\n   `Fingerprint:`.\n5. Run `cd <case>/work && blt review B1 --summary \"round 01: <one line>\"`.\n6. Tell the person it is ready for audit, and stop. Change no code until\n   rework.\n\n"
+  },
+  {
+    "files": {
+      "linked15/.blt/docs/15000000bf": {
+        "directory": true
+      },
+      "linked15/.blt/docs/15000000bf/review": {
+        "directory": true
+      },
+      "linked15/.blt/docs/15000000bf/review/round-01": {
+        "directory": true
+      },
+      "linked15/.blt/docs/15000000bf/review/round-01/handoff.md": {
+        "file": "# Handoff: B15, round 01\n\n## Summary\n\n## Changes\n\n## Evidence\n\n| Item | Evidence (test file:line, or command and result) |\n| --- | --- |\n\n## Contract notes\n\n## Checks run\n\n## Disputed\n\n## Unrelated problems recorded\n\nWorktree: <case>/work-b15\nBranch: b15-use-the-main-branch\nFingerprint: as the last step, run `blt-loop fingerprint` in the worktree above and put its output here\n"
+      },
+      "linked15/.blt/open/15000000bf.md": {
+        "file": "---\nid: \"15000000bf\"\nnumber: 15\ntitle: \"Use the main branch\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: \"<claim>\"\n---\n\n## History\n\n## Notes\n\n"
+      },
+      "work-b15": {
+        "directory": true
+      },
+      "work-b15/.git": {
+        "file": "gitdir: <case>/work/.git/worktrees/work-b15\n"
+      },
+      "work/.git/logs/refs/heads/b15-use-the-main-branch": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\tbranch: Created from main\n"
+      },
+      "work/.git/refs/heads/b15-use-the-main-branch": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b15": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b15/HEAD": {
+        "file": "ref: refs/heads/b15-use-the-main-branch\n"
+      },
+      "work/.git/worktrees/work-b15/ORIG_HEAD": {
+        "file": "11b795a54f16b8dca67ad4193a8bf79d0cc42727\n"
+      },
+      "work/.git/worktrees/work-b15/commondir": {
+        "file": "../..\n"
+      },
+      "work/.git/worktrees/work-b15/gitdir": {
+        "file": "<case>/work-b15/.git\n"
+      },
+      "work/.git/worktrees/work-b15/index": {
+        "file": [
+          68,
+          73,
+          82,
+          67,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          84,
+          82,
+          69,
+          69,
+          0,
+          0,
+          0,
+          25,
+          0,
+          48,
+          32,
+          48,
+          10,
+          75,
+          130,
+          93,
+          198,
+          66,
+          203,
+          110,
+          185,
+          160,
+          96,
+          229,
+          75,
+          248,
+          214,
+          146,
+          136,
+          251,
+          238,
+          73,
+          4,
+          114,
+          213,
+          63,
+          120,
+          125,
+          134,
+          169,
+          50,
+          162,
+          90,
+          133,
+          55,
+          206,
+          226,
+          54,
+          216,
+          24,
+          70,
+          168,
+          241
+        ]
+      },
+      "work/.git/worktrees/work-b15/logs": {
+        "directory": true
+      },
+      "work/.git/worktrees/work-b15/logs/HEAD": {
+        "file": "0000000000000000000000000000000000000000 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\n11b795a54f16b8dca67ad4193a8bf79d0cc42727 11b795a54f16b8dca67ad4193a8bf79d0cc42727 Billet Golden <golden@localhost> 1700000000 +0000\treset: moving to HEAD\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  developer\nIssue: B15 (claimed)\nRound: 01\nRoot:  <case>/linked15 (paths below are relative to it)\nClaim: claimed B15 as dev\nDesigner: not reviewed\nArchitect: not reviewed\nLoop mode: worktree (<case>/linked15/.blt/config.json)\nWorktree: <case>/work-b15 (branch b15-use-the-main-branch), made by blt-loop from main, recorded in the handoff; work there, not in <case>/linked15 where blt-loop was started\nMode:  new work\nRead:  cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt show B15 (the contract)\nWrite: .blt/docs/15000000bf/review/round-01/handoff.md (created)\n\n--- instructions ---\n\n# blt-loop: rules for every role\n\nYou have one role in a review loop on Billet issue B15. The header above\ngives the issue, the round, the files to read and the files you may write.\n\n- **Files.** Of the loop documents, write only those under `Write:`. Only\n  the developer changes code, tests and project documents. Make no other\n  reports, notes or copies in the repository. Put probes and scratch\n  files in a temporary directory outside it, and delete them at the end.\n- **Evidence.** Documents of other roles are claims. Base every statement\n  on code you read or a command you ran, and say which.\n- **Tool output.** Run tests and gates with quiet output and read only the\n  failures. Read the work as a diff against its base (where its branch\n  left the main branch), with changes not committed and new files; read\n  whole files only when the diff is not enough.\n- **Billet.** You may always read (`cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt show`, `list`, `ready`,\n  `recall`). Of the commands that change the registry, run only those your\n  role names. Approving, revising, closing, reopening and releasing are for\n  people; your role names the only exceptions.\n- **Registry.** The registry is in `Root:`. Run every `blt` command as\n  printed here (`cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt ...`), also from another directory: a linked\n  worktree has the branch's own copy of `.blt`, which is not the registry.\n- **Questions about the loop** (how it works, what is next): show the\n  output of `blt-loop flow` and `blt-loop status B15`; do not answer\n  from memory.\n- **Messages.** Short: the result, then what the person must decide, then\n  the path of your document.\n- **Next step.** When your work is done, run `blt-loop status B15`\n  and end your last message with its `Next:` line, without being asked.\n\n# Role: developer\n\nImplement B15 from `cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt show B15`. In rework, also read\n`none`. Ask if the contract is not clear.\n\n- Work in `Worktree:`. Change only the contract scope. Record unrelated\n  work with `cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt add TITLE --body TEXT --proposed`; do not fix it.\n- Run required checks. Commit, push or tag only when the person asks.\n- Release work: prepare metadata and packaging; a person releases, tags and\n  publishes.\n- If work is large or unclear and `Architect:` says \"not reviewed\", ask\n  the person if the architect goes first. Ask the same if `Designer:` says\n  \"not reviewed\" and the user sees a change. If the person says no, go on.\n- If `Designer:` or `Architect:` names a supervisor decision, that question\n  is answered. Do not ask the person about it, in any round.\n- If the person decides a contract change in this session, show the exact\n  replacement text for every changed point. Run\n  `cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt update B15 --body - --if-hash H` only after the person says\n  yes. Before the update, run `cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt show B15` again, after your\n  own claim and notes. H is its `Hash:` line. Make your change on the\n  description in that output, and keep changes by others. If the update is\n  refused, read the issue again and make your change on the new text. Change\n  only those points; keep the other points and the history. Then run\n  `cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt note B15 --by dev \"contract changed with the person's approval: <one line>\"`.\n  Without yes, do not update; record the decision in the handoff.\n- If the person chooses the architect or designer first, run\n  `cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt note B15 --by dev \"<role> first: <one line>\"` and stop. Keep\n  the claim. If a command fails, stop and tell the person.\n\n## Hand over\n\n1. Fill in `.blt/docs/15000000bf/review/round-01/handoff.md`. For each contract or decision item, give evidence\n   (test and assertion, or command and result), or mark not verified.\n2. If `Contract notes:` is in the header, list each ID under\n   `Contract notes` in `.blt/docs/15000000bf/review/round-01/handoff.md`: `done` with evidence or `not done`\n   with a reason.\n3. Put disagreements under `Disputed`; do not leave out an item.\n4. After the last check, put `cd <case>/work-b15 && blt-loop fingerprint`\n   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and\n   `Fingerprint:`.\n5. Run `cd <case>/linked15 && BLT_DIR=<case>/linked15/.blt blt review B15 --summary \"round 01: <one line>\"`.\n6. Tell the person it is ready for audit, and stop. Change no code until\n   rework.\n\n"
+  }
+]

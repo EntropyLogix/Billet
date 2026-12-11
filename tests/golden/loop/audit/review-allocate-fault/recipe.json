@@ -1,0 +1,74 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work"
+    },
+    {
+      "pin": "main",
+      "repo": "."
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/.blt/open/100000000a.md",
+      "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Allocate failure\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000001\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/review/round-01/handoff.md",
+      "text": "# Handoff: B1, round 01\n\nWorktree: .\nBranch: main\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
+    },
+    {
+      "chmod": "work/.blt/docs/100000000a/review/round-01",
+      "mode": "555"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "audit",
+        "B1",
+        "--extra"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "unix_only": true
+}

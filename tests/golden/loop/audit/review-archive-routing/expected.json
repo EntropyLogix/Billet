@@ -1,0 +1,14 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B5 is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: blt-loop close B5 --finish (commits the files of B5)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B6 is open: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID.\nNext: blt-loop dev B6, optionally after blt-loop design B6, blt-loop arch B6 and blt-loop audit B6\n",
+    "stdout": ""
+  }
+]

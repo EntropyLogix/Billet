@@ -1,0 +1,193 @@
+[
+  {
+    "files": {
+      "work/.navigator": {
+        "directory": true
+      },
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+      },
+      "work/.navigator/topics": {
+        "directory": true
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Notes: made <case>/work/.navigator\n"
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/topics/api.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Topic api added\n"
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n- db: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/topics/db.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# db\n\n## Decisions\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Topic db added\n"
+  },
+  {
+    "files": {
+      "work/.navigator/chapters": {
+        "directory": true
+      },
+      "work/.navigator/chapters/zed": {
+        "directory": true
+      },
+      "work/.navigator/chapters/zed/about.md": {
+        "file": "<!-- blt-loop navigator v1 -->\nZed\n"
+      },
+      "work/.navigator/chapters/zed/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/chapters/zed/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+      },
+      "work/.navigator/chapters/zed/topics": {
+        "directory": true
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Chapter zed added: Zed\n"
+  },
+  {
+    "files": {
+      "work/.navigator/chapters/zed/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- q: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/chapters/zed/topics/q.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# q\n\n## Decisions\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Topic zed.q added\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/index.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/open.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/open.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/current.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/about.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot move topic general.api; the notes did not change.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot make <case>/work/.navigator/chapters/yak.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot move topic general.api; the notes did not change.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot move topic general.api; the notes did not change.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/chapters/zed/index.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/topics/n2.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot write <case>/work/.navigator/topics/api.md\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot move topic general.api; the notes did not change.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the file <case>/work/.navigator/topics/db.md was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the file <case>/work/.navigator/open.md was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot read the notes path.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot make <case>/work/ro/notes.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the notes directory <case>/work/ro/notes does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
+    "stdout": ""
+  }
+]

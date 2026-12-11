@@ -1,0 +1,34 @@
+[
+  {
+    "files": {
+      "work/project\n/.navigator": {
+        "directory": true
+      },
+      "work/project\n/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/project\n/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+      },
+      "work/project\n/.navigator/topics": {
+        "directory": true
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Notes: made <case>/work/project\n/.navigator\n"
+  },
+  {
+    "files": {
+      "work/project\n/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/project\n/.navigator/topics/api.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Topic api added\n"
+  }
+]

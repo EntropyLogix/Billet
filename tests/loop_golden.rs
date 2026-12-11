@@ -143,6 +143,25 @@ fn step_env(
     Ok(env)
 }
 
+#[cfg(target_os = "linux")]
+fn nav_fault(sand: &Sandbox) -> Result<PathBuf, String> {
+    let so = sand.store.join("nav-fault.so");
+    if so.exists() {
+        return Ok(so);
+    }
+    let out = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&so)
+        .arg(manifest().join("tests/loop_navigator_fault.c"))
+        .arg("-ldl")
+        .output()
+        .map_err(|e| format!("cc: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("cc: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(so)
+}
+
 fn checked(cmd: &mut Command, ctx: &str) -> Result<Output, String> {
     cmd.stdin(Stdio::null());
     let out = cmd.output().map_err(|e| format!("{ctx}: spawn: {e}"))?;
@@ -169,6 +188,31 @@ fn run_steps(
             Step::Mkdir { path } => {
                 let dir = sand.place(path)?;
                 fs::create_dir_all(&dir).map_err(|e| format!("{at}: {}: {e}", dir.display()))?;
+            }
+            Step::Chmod { path, mode } => {
+                let target = sand.place(path)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&target, fs::Permissions::from_mode(*mode))
+                        .map_err(|e| format!("{at}: {}: {e}", target.display()))?;
+                }
+                #[cfg(not(unix))]
+                return Err(format!(
+                    "{at}: {}: chmod {mode:o} is Unix only",
+                    target.display()
+                ));
+            }
+            Step::Symlink { path, target } => {
+                let link = sand.place(path)?;
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(target, &link)
+                    .map_err(|e| format!("{at}: {}: {e}", link.display()))?;
+                #[cfg(not(unix))]
+                return Err(format!(
+                    "{at}: {} -> {target}: symlink is Unix only",
+                    link.display()
+                ));
             }
             Step::LinkGit { path } | Step::LinkJq { path } => {
                 let link = sand.place(path)?;
@@ -357,6 +401,13 @@ fn exec_call(
     if let Mode::Handoff(_, exe) = mode {
         cmd.env("BLT_LOOP_RUST", exe);
     }
+    #[cfg(target_os = "linux")]
+    if env
+        .iter()
+        .any(|(key, _)| key.as_encoded_bytes() == b"BLT_TEST_NAV_FAIL_AT")
+    {
+        cmd.env("LD_PRELOAD", nav_fault(sand)?);
+    }
     checked(&mut cmd, "call")
 }
 
@@ -503,6 +554,7 @@ fn run_case(
         let env = step_env(sand, &recipe.env, Some(&call.env))?;
         run_steps(sand, &call.setup, &env, &mut names, &at)?;
         let before = sandbox::snapshot(&sand.root).map_err(|e| format!("{at}: {e}"))?;
+        let first_day = normalize::days_now();
         let output = exec_call(
             sand,
             mode,
@@ -522,6 +574,7 @@ fn run_case(
             stdout: output.stdout,
             stderr: output.stderr,
             files: sandbox::delta(&before, &after),
+            days: vec![first_day, normalize::days_now()],
         };
         for (name, pin) in &call.pins {
             let dir = sand.work(&pin.repo);
@@ -641,6 +694,9 @@ fn record_case(
 
 fn modes(recipe: &Recipe) -> Result<Vec<Mode>, String> {
     if recipe.unix_only && !cfg!(unix) {
+        return Ok(Vec::new());
+    }
+    if recipe.linux_only && !cfg!(target_os = "linux") {
         return Ok(Vec::new());
     }
     let shell_required = recipe.source == Source::Recorded
@@ -943,19 +999,22 @@ fn handoff_execs_ported_but_not_unported_commands() {
                 {"args": ["--version"], "stdout": "blt 1.5.1\n"},
                 {"args": ["--version"], "stdout": "blt 1.5.0\n"},
                 {"args": ["--version"], "stdout": "blt 1.5.0\n"},
+                {"args": ["--version"], "stdout": "blt 1.5.0\n"},
                 {"args": ["--version"], "stdout": "blt 1.5.0\n"}
             ],
             "claude": [
                 {"args": ["help", "a b"], "stdout": "handed off\n", "status": 37},
                 {"args": ["status"], "stdout": "handed off\n", "status": 37},
-                {"args": ["report", "B9"], "stdout": "handed off\n", "status": 37}
+                {"args": ["report", "B9"], "stdout": "handed off\n", "status": 37},
+                {"args": ["navigate", "bogus"], "stdout": "handed off\n", "status": 37}
             ]
         },
         "calls": [
             {"args": ["help", "a b"]},
             {"args": ["status"]},
             {"args": ["report", "B9"]},
-            {"args": ["navigate", "bogus"]}
+            {"args": ["navigate", "bogus"]},
+            {"args": ["invoke", "x"]}
         ]
     }))
     .unwrap();
@@ -970,7 +1029,8 @@ fn handoff_execs_ported_but_not_unported_commands() {
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "blt-loop: the skill is 1.5.0, blt is 1.5.1; install the skill again: ~/loop/install.sh\n", "files": {}}),
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
-            serde_json::json!({"status": 2, "stdout": "", "stderr": "blt-loop: no .blt registry found above <case>\n", "files": {}}),
+            serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
+            serde_json::json!({"status": 2, "stdout": "", "stderr": "blt-loop: usage: blt-loop invoke\n", "files": {}}),
         ]
     );
 }
@@ -1159,6 +1219,16 @@ fn snapshot_reports_what_changed() {
     let delta = sandbox::delta(&second, &third);
     assert_eq!(delta.get("work/added"), Some(&None));
     assert_eq!(delta.get("work/before"), Some(&None));
+    let lock = sand.tmp.join("blt-loop-navigator-123");
+    fs::create_dir(&lock).unwrap();
+    fs::write(sand.tmp.join("other"), b"x").unwrap();
+    let snap = sandbox::snapshot(&sand.root).unwrap();
+    assert!(snap.contains_key("tmp/blt-loop-navigator-123"));
+    assert!(snap.contains_key("tmp/other"));
+    fs::write(lock.join("active"), b"[]").unwrap();
+    let snap = sandbox::snapshot(&sand.root).unwrap();
+    assert!(snap.contains_key("tmp/blt-loop-navigator-123"));
+    assert!(snap.contains_key("tmp/blt-loop-navigator-123/active"));
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("missing-target", sand.work.join("link")).unwrap();
@@ -1200,11 +1270,41 @@ fn normalize_stdout(
         stdout: text.to_vec(),
         stderr: Vec::new(),
         files: BTreeMap::new(),
+        days: vec![normalize::days_now()],
     };
     let sand = Sandbox::new("norm")?;
     let roots = normalize::roots(&sand);
     normalize::normalize(&mut out, rules, names, &roots, "test")?;
     Ok(out.stdout)
+}
+
+#[test]
+fn normalizer_day_replaces_only_the_call_dates() {
+    let names = CommitNames::default();
+    let day_rule = rule(recipe::Target::Stdout, "", "", Kind::Day);
+    let mut out = CallOut {
+        status: 0,
+        stdout: b"- 2026-12-10: a\n- 2026-01-01: b\n12026-12-10 2026-12-11\n".to_vec(),
+        stderr: Vec::new(),
+        files: BTreeMap::new(),
+        days: vec![20_797, 20_798],
+    };
+    let sand = Sandbox::new("norm").unwrap();
+    let roots = normalize::roots(&sand);
+    normalize::normalize(&mut out, &[day_rule], &names, &roots, "test").unwrap();
+    assert_eq!(
+        out.stdout,
+        b"- <day>: a\n- 2026-01-01: b\n12026-12-10 <day>\n".to_vec()
+    );
+    let mut none = CallOut {
+        status: 0,
+        stdout: b"- 2026-01-01: b\n".to_vec(),
+        stderr: Vec::new(),
+        files: BTreeMap::new(),
+        days: vec![20_797],
+    };
+    let day_rule = rule(recipe::Target::Stdout, "", "", Kind::Day);
+    assert!(normalize::normalize(&mut none, &[day_rule], &names, &roots, "test").is_err());
 }
 
 #[test]
@@ -1328,6 +1428,7 @@ fn normalizer_kinds_and_anchors() {
     let tmp = sand.tmp.to_string_lossy().replace('\\', "/");
     let text = format!("{case}/a {tmp}/c {home}/x ~/x {home_win}\\x ~\\x ~ lone ~x");
     let mut out = CallOut {
+        days: Vec::new(),
         status: 0,
         stdout: text.into_bytes(),
         stderr: Vec::new(),
@@ -1339,6 +1440,7 @@ fn normalizer_kinds_and_anchors() {
         b"<case>/a <tmp>/c <home>/x ~/x <home>\\x ~\\x ~ lone ~x"
     );
     let mut out = CallOut {
+        days: Vec::new(),
         status: 0,
         stdout: Vec::new(),
         stderr: format!("err {tmp}/x").into_bytes(),
@@ -1362,6 +1464,7 @@ fn normalizer_kinds_and_anchors() {
     assert_eq!(out.files["work/f"], Some(Entry::File(b"<home>/y".to_vec())));
     assert!(out.files.contains_key("d/<temp>"));
     let mut out = CallOut {
+        days: Vec::new(),
         status: 0,
         stdout: Vec::new(),
         stderr: Vec::new(),
@@ -1487,12 +1590,14 @@ fn commit_names_from_two_repos() {
     .unwrap();
     assert_eq!(swapped, b"at <commit:a/main~1> done");
     let actual = vec![out_json(&CallOut {
+        days: Vec::new(),
         status: 0,
         stdout: swapped,
         stderr: Vec::new(),
         files: BTreeMap::new(),
     })];
     let recorded = vec![out_json(&CallOut {
+        days: Vec::new(),
         status: 0,
         stdout: first,
         stderr: Vec::new(),

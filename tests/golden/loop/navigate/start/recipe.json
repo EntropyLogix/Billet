@@ -1,0 +1,175 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "mkdir": "work/.navigator"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "api"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "open",
+        "api",
+        "Check v2"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.navigator/open.md",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "[]\n"
+        }
+      ],
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "day"
+        }
+      ]
+    }
+  ]
+}

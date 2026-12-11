@@ -1,0 +1,73 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "readonly-home"
+    },
+    {
+      "chmod": "readonly-home",
+      "mode": "555"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "one"
+      ],
+      "cwd": "work",
+      "env": {
+        "HOME": "${CASE}/missing-home",
+        "XDG_CONFIG_HOME": ""
+      }
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "two"
+      ],
+      "cwd": "work",
+      "env": {
+        "HOME": "${CASE}/readonly-home",
+        "XDG_CONFIG_HOME": ""
+      }
+    }
+  ]
+}

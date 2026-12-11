@@ -1,0 +1,27 @@
+[
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 2\n\nOpen threads: 2 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T9223372036854775806 2026-01-01 api: big\n- [ ] T9223372036854775807 <day> api: next\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Opened general.T9223372036854775807 in general.api: next\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot read <case>/work/.navigator/open.md; the notes did not change.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot read <case>/work/.navigator/open.md; the notes did not change.\n",
+    "stdout": ""
+  }
+]

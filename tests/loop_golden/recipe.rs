@@ -15,6 +15,7 @@ pub struct Recipe {
     pub source: Source,
     pub ported: bool,
     pub unix_only: bool,
+    pub linux_only: bool,
     pub skip_shell_macos: bool,
     pub entry: Option<String>,
     pub env: BTreeMap<String, String>,
@@ -52,6 +53,14 @@ pub enum Step {
     },
     Mkdir {
         path: String,
+    },
+    Chmod {
+        path: String,
+        mode: u32,
+    },
+    Symlink {
+        path: String,
+        target: String,
     },
     LinkGit {
         path: String,
@@ -93,6 +102,7 @@ pub enum Kind {
     Pid,
     Temp,
     Version,
+    Day,
 }
 
 impl Kind {
@@ -108,6 +118,7 @@ impl Kind {
             Kind::Pid => "pid",
             Kind::Temp => "temp",
             Kind::Version => "version",
+            Kind::Day => "day",
         }
     }
 }
@@ -261,6 +272,29 @@ fn step(value: &Value, ctx: &str) -> Result<Step, String> {
         check_rel_or_root(&path, &format!("{ctx}.mkdir"))?;
         return Ok(Step::Mkdir { path });
     }
+    if map.contains_key("chmod") {
+        let map = keys(value, &["chmod", "mode"], ctx)?;
+        let path = string(&map["chmod"], &format!("{ctx}.chmod"))?;
+        check_rel_or_root(&path, &format!("{ctx}.chmod"))?;
+        let mode = match get(map, "mode") {
+            Some(Value::String(text)) => u32::from_str_radix(text, 8)
+                .ok()
+                .filter(|mode| *mode <= 0o777)
+                .ok_or_else(|| format!("{ctx}.mode: must be an octal mode"))?,
+            _ => return Err(format!("{ctx}.mode: must be an octal mode")),
+        };
+        return Ok(Step::Chmod { path, mode });
+    }
+    if map.contains_key("symlink") {
+        let map = keys(value, &["symlink", "target"], ctx)?;
+        let path = string(&map["symlink"], &format!("{ctx}.symlink"))?;
+        check_rel_or_root(&path, &format!("{ctx}.symlink"))?;
+        let target = match get(map, "target") {
+            Some(value) => string(value, &format!("{ctx}.target"))?,
+            None => return Err(format!("{ctx}.target: required")),
+        };
+        return Ok(Step::Symlink { path, target });
+    }
     if map.contains_key("link_git") {
         keys(value, &["link_git"], ctx)?;
         let path = string(&map["link_git"], &format!("{ctx}.link_git"))?;
@@ -361,6 +395,7 @@ fn kind(name: &str, ctx: &str) -> Result<Kind, String> {
         "pid" => Kind::Pid,
         "temp" => Kind::Temp,
         "version" => Kind::Version,
+        "day" => Kind::Day,
         _ => return Err(format!("{ctx}: unknown kind {name:?}")),
     })
 }
@@ -528,6 +563,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
             "source",
             "ported",
             "unix_only",
+            "linux_only",
             "skip_shell_macos",
             "entry",
             "env",
@@ -592,7 +628,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
         }
         None => BTreeMap::new(),
     };
-    let calls = match get(map, "calls") {
+    let calls: Vec<Call> = match get(map, "calls") {
         Some(v) => {
             let items = v.as_array().ok_or("recipe.calls: must be an array")?;
             if items.is_empty() {
@@ -606,10 +642,22 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
         }
         None => return Err("recipe.calls: required".into()),
     };
+    let unix_only = boolean(map, "unix_only", "recipe")?;
+    let linux_only = boolean(map, "linux_only", "recipe")?;
+    for (i, call) in calls.iter().enumerate() {
+        if call.env.contains_key("BLT_TEST_NAV_FAIL_AT")
+            && !(source == Source::Written && linux_only)
+        {
+            return Err(format!(
+                "calls[{i}].env: BLT_TEST_NAV_FAIL_AT needs a written linux_only case"
+            ));
+        }
+    }
     Ok(Recipe {
         source,
         ported: boolean(map, "ported", "recipe")?,
-        unix_only: boolean(map, "unix_only", "recipe")?,
+        unix_only,
+        linux_only,
         skip_shell_macos: boolean(map, "skip_shell_macos", "recipe")?,
         entry,
         env: match get(map, "env") {

@@ -1,0 +1,100 @@
+{
+  "source": "written",
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "write": "work/.navigator/index.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n"
+    },
+    {
+      "write": "work/.navigator/open.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T9223372036854775806 2026-01-01 api: big\n"
+    },
+    {
+      "write": "work/.navigator/topics/api.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n"
+    },
+    {
+      "write": "work/.navigator/chapters/zed/about.md",
+      "text": "<!-- blt-loop navigator v1 -->\nZed\n"
+    },
+    {
+      "write": "work/.navigator/chapters/zed/index.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- db: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+    },
+    {
+      "write": "work/.navigator/chapters/zed/open.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+    },
+    {
+      "write": "work/.navigator/chapters/zed/topics/db.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# db\n\n## Decisions\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "open",
+        "general.api",
+        "next"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.navigator/open.md",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "open",
+        "general.api",
+        "more"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "move",
+        "zed.db",
+        "general"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

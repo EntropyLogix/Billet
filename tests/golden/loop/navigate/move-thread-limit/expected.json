@@ -1,0 +1,31 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot read <case>/work/.navigator/chapters/zed/open.md; the notes did not change.\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.navigator/chapters/zed/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- db: decisions 0, open threads 1\n- mv: decisions 0, open threads 2\n\nOpen threads: 3 (open.md)\n"
+      },
+      "work/.navigator/chapters/zed/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T9223372036854775805 2026-01-01 db: last\n- [ ] T9223372036854775806 2026-01-01 mv: first\n- [ ] T9223372036854775807 2026-01-01 mv: second\n"
+      },
+      "work/.navigator/chapters/zed/topics/mv.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# mv\n\n## Decisions\n"
+      },
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T1 2026-01-01 mv: first (moved to zed.T9223372036854775806 <day>)\n- [x] T2 2026-01-01 mv: second (moved to zed.T9223372036854775807 <day>)\n"
+      },
+      "work/.navigator/topics/mv.md": null
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Moved topic general.mv to zed.mv\nMoved thread general.T1 to zed.T9223372036854775806\nMoved thread general.T2 to zed.T9223372036854775807\n"
+  }
+]

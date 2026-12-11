@@ -1,0 +1,409 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "outside"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "outside"
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "not json\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": ""
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "[1]\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{} {}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": 5}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"mode\": \"x\", \"extra\": 1, \"navigator\": \"/abs\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"mode\": 5, \"navigator\": \"~/n\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": 5}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"a\\u0001b\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"a\\u0085b\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"a\\u200bb\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"a\\ue000b\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"\\u00e9\": 1, \"mode\": \"checkout\", \"mode\": \"bad\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"navigator\": \"../notes\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"mode\": \"worktree\", \"navigator\": \"docs/nav\"}, \"other\": 1}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\": {\"mode\": \"checkout\"}}\n"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,196 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the notes directory <case>/work/.navigator does not exist.\nNext: blt-loop navigate make, or blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.navigator": {
+        "directory": true
+      },
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+      },
+      "work/.navigator/topics": {
+        "directory": true
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Notes: made <case>/work/.navigator\n"
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/topics/api.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Topic api added\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no thread T1 in open.md.\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T1 <day> api: a\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Opened T1 in api: a\n"
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 2\n\nOpen threads: 2 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T1 <day> api: a\n- [ ] T2 <day> api: b\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Opened T2 in api: b\n"
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T1 <day> api: a (done <day>)\n- [ ] T2 <day> api: b\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "T1 is done\n"
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T1 <day> api: a (done <day>)\n- [x] T2 <day> api: b (done <day>)\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "T2 is done\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: T1 is already done.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no thread T9 in open.md.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: \"x\" is not a thread: give T and its number, for example T3.\nusage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: \"T\" is not a thread: give T and its number, for example T3.\nusage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: \"T1x\" is not a thread: give T and its number, for example T3.\nusage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no chapter zed in <case>/work/.navigator.\nNext: blt-loop navigate chapter zed TEXT\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: \"Bad\" is not a chapter name: use lowercase letters, digits and -, at most 40.\nusage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: \"a.x\" is not a thread: give T and its number, for example T3.\nusage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: \"a\nb\" is not a thread: give T and its number, for example T3.\nusage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: T1 is already done.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no thread T3 in open.md.\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T3 2026-01-01 api: x (done <day>)\n- [ ] T30 2026-01-01 api: y\n- [x] T4 2026-01-01 api: z (moved to zed.T1 2026-01-02)\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "T3 is done\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: general.T4 was moved to zed.T1.\nNext: blt-loop navigate done zed.T1\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T3 2026-01-01 api: x (done <day>)\n- [x] T30 2026-01-01 api: y (done <day>)\n- [x] T4 2026-01-01 api: z (moved to zed.T1 2026-01-02)\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "T30 is done\n"
+  }
+]

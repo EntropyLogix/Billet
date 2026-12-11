@@ -1,0 +1,579 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "zed",
+        "Later"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "api"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "decide",
+        "api",
+        "Keep",
+        "v1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.navigator/topics/api.md",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "open",
+        "api",
+        "Check v2"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.navigator/open.md",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "Zed",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "zed",
+        ""
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "zed",
+        "a\tb"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "zed",
+        "Later",
+        "work"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "zed",
+        "Later work too"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "general",
+        "Main",
+        "notes"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "api"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "zed.db"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "nope.db"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "use",
+        "zed"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "use",
+        "general"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "use",
+        "nope"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "use",
+        "Bad"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "use",
+        "zed"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.navigator/chapters/zed/open.md",
+          "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T1 2026-01-01 db: Pick\n- [x] T2 2026-01-02 db: Old (done 2026-01-03)\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "zed.db"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "db"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "decide",
+        "db",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "open",
+        "db",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "done",
+        "T1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "done",
+        "zed.T1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.navigator/chapters/zed/open.md",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "done",
+        "zed.T1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "done",
+        "zed.T7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "done",
+        "zed.x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "done",
+        "x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "open",
+        "zed.db",
+        "Next"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.navigator/chapters/zed/open.md",
+          "kind": "day"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "chapter",
+        "b-2",
+        "Second"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "day"
+        }
+      ]
+    }
+  ]
+}

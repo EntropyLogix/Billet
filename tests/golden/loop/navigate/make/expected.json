@@ -1,0 +1,61 @@
+[
+  {
+    "files": {
+      "work/empty/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/empty/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+      },
+      "work/empty/topics": {
+        "directory": true
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Notes: <case>/work/empty exists\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Notes: <case>/work/empty exists\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot make <case>/work/file.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot make <case>/work/file/sub.\nNext: blt-loop navigate place DIR\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/deep": {
+        "directory": true
+      },
+      "work/deep/er": {
+        "directory": true
+      },
+      "work/deep/er/notes": {
+        "directory": true
+      },
+      "work/deep/er/notes/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/deep/er/notes/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+      },
+      "work/deep/er/notes/topics": {
+        "directory": true
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Notes: made <case>/work/deep/er/notes\n"
+  }
+]

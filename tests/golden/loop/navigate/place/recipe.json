@@ -1,0 +1,252 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "mkdir": "work/sub"
+    },
+    {
+      "mkdir": "work/ready"
+    },
+    {
+      "write": "work/ready/index.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+    },
+    {
+      "write": "work/ready/open.md",
+      "text": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+    },
+    {
+      "mkdir": "work/ready/topics"
+    },
+    {
+      "write": "work/foreign/x.txt",
+      "text": "x\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "place",
+        ""
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "a\nb"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "a\tb"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "notes"
+      ],
+      "cwd": "work/sub"
+    },
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "~/n"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "${CASE}/abs/notes"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "${CASE}/xdg/config/blt/loop.json/x"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "${CASE}/xdg/config/blt/loop.json"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "foreign"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "ready"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "~/n2"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\n  \"invoke\": \"here\",\n  \"receive\": {\"ci_wait_seconds\": 60.0},\n  \"navigator\": {\"/other\": {\"dir\": \"x\"}},\n  \"supervisor\": {\"default\": {\"claude\": \"p\", \"*\": \"p\"}, \"profiles\": {\"p\": {\"designer\": {\"agent\": \"claude\", \"model\": \"m\\u00e9\\u001f\\u007f\", \"effort\": \"high\"}, \"architect\": {\"agent\": \"agy\", \"model\": \"g\", \"effort\": \"\"}, \"dev\": {\"agent\": \"codex\", \"model\": \"c\", \"effort\": \"low\"}, \"audit\": {\"lead\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"x\"}, \"extra\": []}, \"closer\": {\"agent\": \"claude\", \"model\": \"m\", \"effort\": \"x\"}, \"rounds\": 1e3}}}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "./ready/../notes2/."
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "navigate",
+        "show",
+        "x"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

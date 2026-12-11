@@ -1,0 +1,47 @@
+[
+  {
+    "files": {
+      "work/.navigator": {
+        "directory": true
+      },
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/open.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Open threads\n\n"
+      },
+      "work/.navigator/topics": {
+        "directory": true
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Notes: made <case>/work/.navigator\n"
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- one: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/topics/one.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# one\n\n## Decisions\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Topic one added\n"
+  },
+  {
+    "files": {
+      "work/.navigator/index.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- one: decisions 0, open threads 0\n- two: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n"
+      },
+      "work/.navigator/topics/two.md": {
+        "file": "<!-- blt-loop navigator v1 -->\n# two\n\n## Decisions\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Topic two added\n"
+  }
+]

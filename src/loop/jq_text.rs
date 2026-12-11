@@ -61,15 +61,15 @@ fn compact(raw: &RawValue, out: &mut String) {
     }
 }
 
-fn object_fields(text: &str) -> Option<Vec<(String, &RawValue)>> {
+pub(crate) fn object_fields(text: &str) -> Option<Vec<(String, &RawValue)>> {
     let mut rest = text.strip_prefix('{')?.trim_end();
     if let Some(inner) = rest.strip_suffix('}') {
         rest = inner.trim_end();
     }
     let mut fields: Vec<(String, &RawValue)> = Vec::new();
     while !rest.is_empty() {
-        let mut stream =
-            serde_json::Deserializer::from_str(rest.trim_start()).into_iter::<String>();
+        rest = rest.trim_start();
+        let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<String>();
         let key = stream.next()?.ok()?;
         rest = rest[stream.byte_offset()..].trim_start();
         rest = rest.strip_prefix(':')?.trim_start();
@@ -88,12 +88,12 @@ fn object_fields(text: &str) -> Option<Vec<(String, &RawValue)>> {
     Some(fields)
 }
 
-fn json_string(decoded: &str, out: &mut String) {
+pub(crate) fn json_string(decoded: &str, out: &mut String) {
     let encoded = serde_json::to_string(decoded).unwrap_or_default();
     out.push_str(&encoded.replace('\u{7f}', "\\u007f"));
 }
 
-fn number(text: &str, out: &mut String) {
+pub(crate) fn number(text: &str, out: &mut String) {
     let (neg, unsigned) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text),
@@ -205,6 +205,10 @@ mod tests {
     fn tostring_keeps_object_order_and_compacts() {
         assert_eq!(tostring(raw("{\"z\":1,\"a\":2}")), "{\"z\":1,\"a\":2}");
         assert_eq!(tostring(raw("{\"a\":2,\"z\":1}")), "{\"a\":2,\"z\":1}");
+        assert_eq!(
+            tostring(raw("{\n  \"a\": {\n    \"b\": 1\n  },\n  \"c\": 2\n}")),
+            "{\"a\":{\"b\":1},\"c\":2}"
+        );
         assert_eq!(tostring(raw("[false]")), "[false]");
         assert_eq!(tostring(raw("true")), "true");
         assert_eq!(tostring(raw("1")), "1");

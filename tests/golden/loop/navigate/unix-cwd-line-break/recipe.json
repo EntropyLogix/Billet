@@ -1,0 +1,56 @@
+{
+  "source": "written",
+  "unix_only": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/project/.blt"
+    },
+    {
+      "write": "work/project/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "work/project\n/.blt"
+    },
+    {
+      "write": "work/project\n/.blt/config.json",
+      "text": "{}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work/project\n"
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "api"
+      ],
+      "cwd": "work/project\n"
+    }
+  ]
+}

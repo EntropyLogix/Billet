@@ -71,7 +71,9 @@ Decisions of this plan (architect):
   `## The loop` part of `loop/README.md` are read at build time
   (`include_str!`). `Cargo.toml` `include` adds these files, so
   `cargo package` and crates.io builds work. The skill folder no longer
-  needs `roles/` and `templates/`. The texts do not change in 1.5.1.
+  needs `roles/`, and of `templates/` only `templates/summary.md`
+  (`blt-loop archive` prints its path; Done when 7). The texts do not
+  change in 1.5.1.
 - A3. External programs stay external, as in 1.5.0: `blt`, `git`, `gh`,
   and the agent programs `claude`, `codex`, `agy` are run from `PATH`.
   Everything that the script did with `jq`, `awk`, `sed`, `sort`,

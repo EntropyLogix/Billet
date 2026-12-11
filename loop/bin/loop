@@ -11282,15 +11282,21 @@ case ${1-}:${2-}:${BLT_LOOP_INTERNAL-} in
     *) warn_skill_version ;;
 esac
 
+loop_entry=
+if [ -n "${BLT_LOOP_RUST:-}" ] && [ -f "$BLT_LOOP_RUST" ] && [ -x "$BLT_LOOP_RUST" ]; then
+    case $BLT_LOOP_RUST in
+        /*) loop_entry=$BLT_LOOP_RUST ;;
+        *)
+            loop_entry=$(pwd -P && printf .) || exit 2
+            loop_entry=${loop_entry%"$newline."}/$BLT_LOOP_RUST
+            ;;
+    esac
+fi
 case ${1-} in
-    dev | audit | design | arch | close | archive | contribute | sync | receive | work | session) ;;
+    dev | audit | close | archive | contribute | sync | receive | work | session) ;;
     *)
-        if [ -n "${BLT_LOOP_RUST:-}" ] && [ -f "$BLT_LOOP_RUST" ] && [ -x "$BLT_LOOP_RUST" ]; then
-            case $BLT_LOOP_RUST in
-                */*) entry=$BLT_LOOP_RUST ;;
-                *) entry=./$BLT_LOOP_RUST ;;
-            esac
-            BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$0 exec "$entry" "$@"
+        if [ -n "$loop_entry" ]; then
+            BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$0 exec "$loop_entry" "$@"
         fi
         ;;
 esac
@@ -11336,6 +11342,11 @@ case $command in
             load "$1"
             case $STATUS:$ASSIGNEE in
                 proposed:* | open:* | claimed:designer | claimed:architect | claimed:contract-auditor)
+                    if [ -n "$loop_entry" ]; then
+                        BLT_LOOP_CONTRACT_DISPATCH=1 BLT_LOOP_CONTRACT_NAME=$LOOP \
+                            BLT_LOOP_CONTRACT_ROOT=$ROOT \
+                            BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" audit "$@"
+                    fi
                     role_contract_audit "$@"
                     ;;
                 closed:*) role_archive_audit "$@" ;;

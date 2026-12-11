@@ -1,0 +1,73 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/100000000a"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work/100000000a"
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "base"
+      ],
+      "cwd": "work/100000000a"
+    },
+    {
+      "git": [
+        "worktree",
+        "add",
+        "--quiet",
+        "../linked"
+      ],
+      "cwd": "work/100000000a"
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work/100000000a"
+    },
+    {
+      "write": "work/100000000a/.blt/open/100000000a.md",
+      "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Issue 1\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work/linked",
+      "normalize": [
+        {
+          "target": "file:work/100000000a/.blt/open/100000000a.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/100000000a/.blt/open/100000000a.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\"\n"
+        }
+      ]
+    }
+  ]
+}

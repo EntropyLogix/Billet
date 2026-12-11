@@ -1,0 +1,206 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "outside"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "arch"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1",
+        "extra"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "outside"
+    },
+    {
+      "args": [
+        "arch",
+        "B9"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "stdout": "",
+        "stderr": "blt: issue B9 not found\n",
+        "status": 1
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "claim",
+          "B1",
+          "--by",
+          "architect",
+          "--force"
+        ],
+        "status": 1,
+        "stdout": "not kept\n",
+        "stderr": "blt: claim failed\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"proposed\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": \"2999-01-01\"}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"architect\", \"readiness\": {\"deferred_until\": \"2999-01-01\"}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"human\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"review\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 00:00:00 UTC submitted for review\\n\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"closed\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"other\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      }
+    ]
+  }
+}

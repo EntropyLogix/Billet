@@ -1046,6 +1046,79 @@ fn handoff_execs_ported_but_not_unported_commands() {
 
 #[cfg(unix)]
 #[test]
+fn contract_handoff_routes_only_stage_five_forms() {
+    let temp = sandbox::Temp::new("contract-route").unwrap();
+    let stub = stubs::build(temp.path()).unwrap();
+    let sand = Sandbox::new("contract-route").unwrap();
+    let show = |id: &str, state: &str, number: u8| {
+        let key = format!("100000000{number}a");
+        let info = serde_json::json!({
+            "id": id, "key": key, "status": state,
+            "docs_dir": format!(".blt/docs/{key}/"), "notes": "",
+            "history": if state == "review" { "- 2026-01-01 00:00:00 UTC submitted for review\n" } else { "" }
+        });
+        serde_json::json!({"args": ["show", id, "--json"], "stdout": format!("{info}\n")})
+    };
+    let handoff =
+        |args: &[&str]| serde_json::json!({"args": args, "status": 37, "stdout": "handed off\n"});
+    let recipe = recipe::parse(&serde_json::json!({
+        "source": "recorded",
+        "env": {"BLT_LOOP_INTERNAL": "1"},
+        "setup": [{"mkdir": "work/.blt"}, {"mkdir": "work/sub"}],
+        "stubs": {
+            "blt": [show("B1", "open", 1), show("B2", "review", 2), show("B2", "review", 2),
+                    show("B3", "closed", 3), show("B3", "closed", 3), show("B3", "closed", 3)],
+            "claude": [handoff(&["design", "B1"]), handoff(&["arch", "B1"]), handoff(&["audit", "B1"])]
+        },
+        "calls": [
+            {"args": ["design", "B1"], "cwd": "work/sub"},
+            {"args": ["arch", "B1"], "cwd": "work/sub"},
+            {"args": ["audit", "B1"], "cwd": "work/sub"},
+            {"args": ["audit", "B2"], "cwd": "work/sub"},
+            {"args": ["audit", "B3"], "cwd": "work/sub"},
+            {"args": ["audit", "B3", "B3"], "cwd": "work/sub"},
+            {"args": ["audit", "B1", "--extra", "1"], "cwd": "work/sub"},
+            {"args": ["dev"], "cwd": "work/sub"}
+        ]
+    })).unwrap();
+    let mode = Mode::Handoff(
+        manifest().join("loop/bin/loop"),
+        "../../../bin/claude".into(),
+    );
+    let actual = run_case(&sand, &recipe, &mode, &stub, "contract-route").unwrap();
+    for out in &actual[..3] {
+        assert_eq!(out["status"], 37);
+        assert_eq!(out["stdout"], "handed off\n");
+    }
+    assert_eq!(actual[3]["status"], 0);
+    assert!(
+        actual[3]["stdout"]
+            .as_str()
+            .unwrap()
+            .starts_with("Role:  lead auditor\n")
+    );
+    for out in &actual[4..6] {
+        assert_eq!(out["status"], 2);
+        assert!(
+            out["stderr"]
+                .as_str()
+                .unwrap()
+                .starts_with("blt-loop: B3 is closed and has no uncommitted summary.md:")
+        );
+    }
+    assert_eq!(actual[6]["status"], 2);
+    assert!(
+        actual[6]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("extra auditors are numbered from 2.")
+    );
+    assert_eq!(actual[7]["status"], 2);
+    assert_eq!(actual[7]["stderr"], "blt-loop: usage: blt-loop dev ID\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn invoke_needs_no_tools_and_config_needs_only_blt_and_git() {
     let sand = Sandbox::new("native-tool-paths").unwrap();
     let stub = stubs::build(&sand.store).unwrap();

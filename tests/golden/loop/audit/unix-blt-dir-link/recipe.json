@@ -1,0 +1,155 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    },
+    {
+      "blt": [
+        "init",
+        "--no-hooks"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/.blt/open/100000000a.md",
+      "text": "---\nid: \"100000000a\"\nnumber: 1\ntitle: \"Issue 1\"\nstatus: open\npriority: 2\ndepends_on: [\"200000000a\"]\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC designer: design ready: old\n- 2026-01-01 01:00:00 UTC designer: design ready: screen\n- 2026-01-01 02:00:00 UTC architect: contract ready: detail\n\n"
+    },
+    {
+      "write": "work/.blt/open/200000000a.md",
+      "text": "---\nid: \"200000000a\"\nnumber: 2\ntitle: \"Issue 2\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n## Notes\n\n"
+    },
+    {
+      "write": "work/.blt/docs/100000000a/summary.md",
+      "text": "# Summary\n"
+    },
+    {
+      "mkdir": "work/sub"
+    },
+    {
+      "symlink": "work/link",
+      "target": "."
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "design",
+        "1"
+      ],
+      "cwd": "work",
+      "env": {
+        "BLT_DIR": "link/.blt"
+      },
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "utc",
+          "before": "## History\n\n- ",
+          "after": " claimed --force by designer bypassing blockers B2"
+        }
+      ]
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work",
+      "env": {
+        "BLT_DIR": "link/.blt"
+      },
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "utc",
+          "before": "## History\n\n- ",
+          "after": " claimed --force by designer bypassing blockers B2"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "utc",
+          "before": " claimed --force by designer bypassing blockers B2\n- ",
+          "after": " claimed --force by architect bypassing blockers B2"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work",
+      "env": {
+        "BLT_DIR": "link/.blt"
+      },
+      "normalize": [
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "iso",
+          "before": "updated_at: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "claim",
+          "before": "claim_id: \"",
+          "after": "\"\n"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "utc",
+          "before": "## History\n\n- ",
+          "after": " claimed --force by designer bypassing blockers B2"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "utc",
+          "before": " claimed --force by designer bypassing blockers B2\n- ",
+          "after": " claimed --force by architect bypassing blockers B2"
+        },
+        {
+          "target": "file:work/.blt/open/100000000a.md",
+          "kind": "utc",
+          "before": " claimed --force by architect bypassing blockers B2\n- ",
+          "after": " claimed --force by contract-auditor bypassing blockers B2"
+        }
+      ]
+    }
+  ]
+}

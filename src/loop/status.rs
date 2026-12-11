@@ -123,7 +123,7 @@ fn contract_holder(issue: &Issue) -> &str {
     }
 }
 
-fn contract_authors(issue: &Issue) -> &'static str {
+pub(crate) fn contract_authors(issue: &Issue) -> &'static str {
     let designer = role_note("designer", &issue.notes).is_some();
     let architect = role_note("architect", &issue.notes).is_some();
     match (designer, architect) {
@@ -557,6 +557,16 @@ struct Status<'a> {
     state: Option<SessionState>,
     loop_name: Vec<u8>,
     handoff: String,
+}
+
+pub(crate) fn next_step(issue: &Issue, loop_name: &[u8]) -> Vec<u8> {
+    Status {
+        issue,
+        loop_name: loop_name.to_vec(),
+        state: None,
+        handoff: String::new(),
+    }
+    .next_step()
 }
 
 impl<'a> Status<'a> {

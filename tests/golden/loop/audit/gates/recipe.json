@@ -1,0 +1,158 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "audit"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B9"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "audit",
+        "B1"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "stdout": "",
+        "stderr": "blt: issue B9 not found\n",
+        "status": 1
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"proposed\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"proposed\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": \"2999-01-01\"}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": \"2999-01-01\"}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": \"2999-01-01\"}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"contract-auditor\", \"readiness\": {\"deferred_until\": \"2999-01-01\"}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "",
+        "stderr": "blt: second read failed\n",
+        "status": 1
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"review\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 00:00:00 UTC submitted for review\\n\"}\n"
+      }
+    ]
+  }
+}

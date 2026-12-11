@@ -1,0 +1,112 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "arch",
+        "B1"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"dev\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "unclaim",
+          "B1"
+        ],
+        "status": 1,
+        "stdout": "not kept\n",
+        "stderr": "blt: release failed\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"claimed\", \"assignee\": \"dev\", \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "unclaim",
+          "B1"
+        ],
+        "stdout": "not kept\n",
+        "stderr": "release detail\n"
+      },
+      {
+        "args": [
+          "claim",
+          "B1",
+          "--by",
+          "architect",
+          "--force"
+        ],
+        "status": 1,
+        "stdout": "not kept\n",
+        "stderr": "blt: claim failed\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"1000000001\", \"title\": \"An issue\", \"status\": \"open\", \"assignee\": null, \"readiness\": {\"deferred_until\": null}, \"docs_dir\": \".blt/docs/1000000001/\", \"notes\": \"\", \"history\": \"\"}\n"
+      },
+      {
+        "args": [
+          "claim",
+          "B1",
+          "--by",
+          "architect",
+          "--force"
+        ],
+        "stdout": "not shown before reload\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "",
+        "stderr": "blt: reload failed\n",
+        "status": 1
+      }
+    ]
+  }
+}

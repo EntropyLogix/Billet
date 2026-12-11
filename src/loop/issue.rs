@@ -324,6 +324,10 @@ pub fn working_dir_and_tools() -> Result<PathBuf, u8> {
 
 pub fn load(id: &OsStr, here: &Path) -> Result<Issue, u8> {
     let (root, blt_dir) = locate(here)?;
+    load_at(id, root, blt_dir)
+}
+
+pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Result<Issue, u8> {
     let mut cmd = command("blt", &root).map_err(|_| 2u8)?;
     cmd.args([OsStr::new("show"), id, OsStr::new("--json")])
         .stderr(Stdio::piped());
@@ -389,12 +393,7 @@ pub fn loop_name(self_path: &Path) -> Vec<u8> {
     }
     let shown = path_bytes(self_path).into_owned();
     let home = env::var_os("HOME").unwrap_or_default();
-    let home = if home.is_empty() {
-        PathBuf::new()
-    } else {
-        fs::canonicalize(&home).unwrap_or_else(|_| PathBuf::from(home))
-    };
-    let home = path_bytes(&home);
+    let home = path_bytes(Path::new(&home));
     if !home.is_empty()
         && let Some(rest) = shown.strip_prefix(&home[..])
         && rest.first() == Some(&b'/')

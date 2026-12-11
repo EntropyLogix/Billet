@@ -137,12 +137,11 @@ pub fn flow(out: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn instructions(
+pub(crate) fn write_rendered(
     out: &mut impl Write,
     template: &str,
     fields: &[(&[u8], &[u8])],
 ) -> io::Result<()> {
-    out.write_all(b"\n--- instructions ---\n\n")?;
     for line in lines(template.as_bytes()) {
         let mut rest = line;
         while let Some(start) = rest.windows(2).position(|pair| pair == b"{{") {
@@ -165,7 +164,28 @@ pub(crate) fn instructions(
         out.write_all(rest)?;
         out.write_all(b"\n")?;
     }
-    out.write_all(b"\n")
+    Ok(())
+}
+
+pub(crate) fn role_instructions(
+    out: &mut impl Write,
+    templates: &[&str],
+    fields: &[(&[u8], &[u8])],
+) -> io::Result<()> {
+    out.write_all(b"\n--- instructions ---\n\n")?;
+    for template in templates {
+        write_rendered(out, template, fields)?;
+        out.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn instructions(
+    out: &mut impl Write,
+    template: &str,
+    fields: &[(&[u8], &[u8])],
+) -> io::Result<()> {
+    role_instructions(out, &[template], fields)
 }
 
 pub(crate) fn render_loop_name(

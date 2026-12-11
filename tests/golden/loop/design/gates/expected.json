@@ -1,0 +1,80 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop design ID\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop design ID\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: no .blt registry found above <case>/outside\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: issue B9 not found\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: claim failed\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is proposed: the designer works on open issues.\nNext: a person approves it (blt approve B1)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is deferred until 2999-01-01: the designer works on issues that are not deferred.\nNext: a person clears the defer (blt defer B1 --clear)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is deferred until 2999-01-01: the designer works on issues that are not deferred.\nNext: a person clears the defer (blt defer B1 --clear)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is claimed by human, not by a role of blt-loop.\nNext: the holder of the claim ends the work, or a person runs blt unclaim B1\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is claimed by (no name), not by a role of blt-loop.\nNext: the holder of the claim ends the work, or a person runs blt unclaim B1\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is in review: the designer works on open issues, before review.\nNext: blt-loop audit B1 (the lead; extra auditors in parallel: blt-loop audit B1 --extra)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is closed: the designer works on open issues.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is other: the designer works on open issues.\n",
+    "stdout": ""
+  }
+]

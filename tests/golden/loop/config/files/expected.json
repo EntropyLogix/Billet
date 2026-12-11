@@ -1,0 +1,38 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not valid JSON\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file must have one JSON object\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file must have one JSON object\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: here\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\n"
+  }
+]

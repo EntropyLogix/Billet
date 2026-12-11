@@ -1,0 +1,71 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "XDG_CONFIG_HOME": "rel",
+    "APPDATA": "rel"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "work/sub"
+    },
+    {
+      "write": "work/rel/blt/loop.json",
+      "text": "{\"invoke\": \"here\"}\n"
+    },
+    {
+      "write": "work/sub/rel/blt/loop.json",
+      "text": "{\"invoke\": \"off\"}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work/sub"
+    },
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "work/sub"
+    },
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

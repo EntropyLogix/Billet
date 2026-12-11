@@ -1,0 +1,17 @@
+{
+  "source": "written",
+  "ported": true,
+  "unix_only": true,
+  "calls": [
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "work",
+      "unset_env": [
+        "HOME",
+        "XDG_CONFIG_HOME"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Invoke: off (the loop file <case>/xdg/config/blt/loop.json is not valid:)\n  - unknown key \"x\"\nNext: the person runs blt-loop config\n\n--- instructions ---\n\n# Invoke: off\n\nThe person did not let an agent start roles from words.\n\nRun only `blt-loop status ID` or `blt-loop flow`, show the result, and give\nthe person the command from its `Next:` line. Never start a role\n(`design`, `arch`, `dev`, `audit`, `close`, `archive`, `config`,\n`work`, `receive`, `navigate`) yourself.\n\nTo let an agent start a role when the person asks in words, the person\nsets `\"invoke\"` with `blt-loop config`.\n\n"
+  }
+]

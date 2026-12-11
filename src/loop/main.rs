@@ -187,6 +187,8 @@ fn run() -> io::Result<u8> {
         }
         b"fingerprint" if !rest.is_empty() => refuse(b"usage: blt-loop fingerprint", None),
         b"fingerprint" => fingerprint::run(),
+        b"config" => config::run(rest, &self_path),
+        b"invoke" => config::invoke(rest, &self_path),
         b"status" => status::run(rest, &self_path),
         b"report" => report::run(rest),
         b"navigate" => navigate::run(rest, &self_path),

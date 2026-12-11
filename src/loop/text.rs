@@ -136,3 +136,71 @@ pub fn flow(out: &mut impl Write) -> io::Result<()> {
     }
     Ok(())
 }
+
+pub(crate) fn instructions(
+    out: &mut impl Write,
+    template: &str,
+    fields: &[(&[u8], &[u8])],
+) -> io::Result<()> {
+    out.write_all(b"\n--- instructions ---\n\n")?;
+    for line in lines(template.as_bytes()) {
+        let mut rest = line;
+        while let Some(start) = rest.windows(2).position(|pair| pair == b"{{") {
+            let Some(stop) = rest[start + 2..].windows(2).position(|pair| pair == b"}}") else {
+                break;
+            };
+            let name = &rest[start + 2..start + 2 + stop];
+            match fields.iter().find(|(key, _)| *key == name) {
+                Some((_, value)) => {
+                    out.write_all(&rest[..start])?;
+                    out.write_all(value)?;
+                    rest = &rest[start + stop + 4..];
+                }
+                None => {
+                    out.write_all(&rest[..start + 1])?;
+                    rest = &rest[start + 1..];
+                }
+            }
+        }
+        out.write_all(rest)?;
+        out.write_all(b"\n")?;
+    }
+    out.write_all(b"\n")
+}
+
+pub(crate) fn render_loop_name(
+    self_path: &std::path::Path,
+    loop_name: &[u8],
+    blt_dir: Option<&[u8]>,
+) -> Vec<u8> {
+    let self_bytes = crate::path_bytes(self_path);
+    let blt_var = blt_dir
+        .map(<[u8]>::to_vec)
+        .or_else(|| std::env::var_os("BLT_DIR").map(|v| v.as_encoded_bytes().to_vec()));
+    let newline =
+        self_bytes.contains(&b'\n') || blt_var.as_ref().is_some_and(|v| v.contains(&b'\n'));
+    if !newline {
+        return loop_name.to_vec();
+    }
+    let mut call = match &blt_var {
+        Some(value) => {
+            let mut call = b"BLT_DIR=".to_vec();
+            call.extend_from_slice(&crate::quote(value, true));
+            call.extend_from_slice(b" exec ");
+            call.extend_from_slice(&crate::quote(&self_bytes, true));
+            call
+        }
+        None => {
+            let mut call = b"exec env -u BLT_DIR ".to_vec();
+            call.extend_from_slice(&crate::quote(&self_bytes, true));
+            call
+        }
+    };
+    call.extend_from_slice(b" \"$@\"");
+    let mut wrapped = b"blt_loop_line=$(printf \"\\n.\"); ".to_vec();
+    wrapped.extend_from_slice(&call);
+    let mut out = b"sh -c ".to_vec();
+    out.extend_from_slice(&crate::quote(&wrapped, true));
+    out.extend_from_slice(b" sh");
+    out
+}

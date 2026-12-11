@@ -1,0 +1,85 @@
+{
+  "source": "written",
+  "ported": true,
+  "unix_only": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "navigate"
+      ],
+      "cwd": "work",
+      "unset_env": [
+        "HOME",
+        "XDG_CONFIG_HOME"
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "topic",
+        "x"
+      ],
+      "cwd": "work",
+      "unset_env": [
+        "HOME",
+        "XDG_CONFIG_HOME"
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "/"
+      ],
+      "cwd": "work",
+      "unset_env": [
+        "HOME",
+        "XDG_CONFIG_HOME"
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "place",
+        "notes"
+      ],
+      "cwd": "work",
+      "unset_env": [
+        "HOME",
+        "XDG_CONFIG_HOME"
+      ]
+    },
+    {
+      "args": [
+        "navigate",
+        "make"
+      ],
+      "cwd": "work",
+      "unset_env": [
+        "HOME",
+        "XDG_CONFIG_HOME"
+      ]
+    }
+  ]
+}

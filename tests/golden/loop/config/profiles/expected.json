@@ -1,0 +1,20 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: session\nProfile zeta (default), rounds: 7\n  designer   claude, m-d, e-d\n  architect  codex, m-a, e-a\n  dev        agy, m-v, default effort\n  lead       claude, m-l, e-l\n  audit-2    agy, m-2, e-2\n  audit-3    codex, m-3, e-3\n  closer     claude, m-c, e-c\nProfile alpha, rounds: 3\n  designer   agy, am-d, ae-d\n  architect  claude, am-a, ae-a\n  dev        codex, am-v, ae-v\n  lead       agy, am-l, ae-l\n  closer     codex, am-c, ae-c\nProfile mid, rounds: 3\n  designer   claude, mm, me\n  architect  claude, mm, me\n  dev        claude, mm, me\n  lead       claude, mm, me\n  audit-2    claude, mm, me\n  closer     claude, mm, me\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off\nProfile zeta (default for claude), rounds: 7\n  designer   claude, m-d, e-d\n  architect  codex, m-a, e-a\n  dev        agy, m-v, default effort\n  lead       claude, m-l, e-l\n  audit-2    agy, m-2, e-2\n  audit-3    codex, m-3, e-3\n  closer     claude, m-c, e-c\nProfile alpha (default for *, codex), rounds: 3\n  designer   agy, am-d, ae-d\n  architect  claude, am-a, ae-a\n  dev        codex, am-v, ae-v\n  lead       agy, am-l, ae-l\n  closer     codex, am-c, ae-c\nProfile mid, rounds: 3\n  designer   claude, mm, me\n  architect  claude, mm, me\n  dev        claude, mm, me\n  lead       claude, mm, me\n  audit-2    claude, mm, me\n  closer     claude, mm, me\nProblems: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (not set)\nProfile na\n  designer   claude, mo, default effort\n  del        e-d, default model, default effort\n  architect  codex, m-a, ef\rfort\n  dev        agy, m-v, default effort\n  lead       claude, m-l, e-l\n  closer     claude, m-c, e-c\nProfile li\n  ne, rounds: 3 , default model, default effort\n  designer   claude, m, e\n  architect  codex, m, e\n  dev        agy, m, default effort\n  lead       claude, m, e\n  closer     claude, m, e\nProblems: none\n"
+  }
+]

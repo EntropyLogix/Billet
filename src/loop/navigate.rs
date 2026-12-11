@@ -215,16 +215,14 @@ fn absolute_entry(entry: &[u8]) -> bool {
             && (entry[2] == b'/' || entry[2] == b'\\'))
 }
 
-fn home() -> Vec<u8> {
-    env::var_os("HOME")
-        .map(|home| {
-            if cfg!(windows) {
-                path_bytes(Path::new(&home)).into_owned()
-            } else {
-                home.as_encoded_bytes().to_vec()
-            }
-        })
-        .unwrap_or_default()
+fn home() -> Option<Vec<u8>> {
+    env::var_os("HOME").map(|home| {
+        if cfg!(windows) {
+            path_bytes(Path::new(&home)).into_owned()
+        } else {
+            home.as_encoded_bytes().to_vec()
+        }
+    })
 }
 
 fn glob_md(dir: &[u8]) -> io::Result<Vec<Vec<u8>>> {
@@ -547,7 +545,10 @@ fn not_made(path: &[u8], nav: &Nav) -> u8 {
 
 impl Nav {
     fn show(&self, path: &[u8]) -> Vec<u8> {
-        let mut homes = vec![home()];
+        let Some(home) = home() else {
+            return Vec::new();
+        };
+        let mut homes = vec![home];
         if cfg!(windows)
             && let Some(real) = env::var_os("HOME").and_then(|h| fs::canonicalize(h).ok())
         {
@@ -568,10 +569,10 @@ impl Nav {
     fn path_of(&self, entry: &[u8]) -> Vec<u8> {
         let entry = &slashes(entry);
         if entry == b"~" {
-            return home();
+            return home().unwrap_or_default();
         }
         if let Some(rest) = entry.strip_prefix(b"~/") {
-            return join(&home(), rest);
+            return home().map_or_else(Vec::new, |home| join(&home, rest));
         }
         if absolute_entry(entry) {
             return entry.to_vec();
@@ -1118,9 +1119,12 @@ impl Nav {
         let place = self.path_of(&stored);
         self.dir = real(&place).ok_or_else(cannot)?;
         self.shown = self.show(&self.dir);
-        let actual_path = path_bytes(&self.loop_file.fs_path(&self.root_path)).into_owned();
-        let loop_path =
-            real(&actual_path).ok_or_else(|| deny(&[b"cannot read the loop file path."]))?;
+        let bad_path = || deny(&[b"cannot read the loop file path."]);
+        let Some(actual_path) = self.loop_file.fs_path(&self.root_path) else {
+            self.layout(true)?;
+            return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
+        };
+        let loop_path = real(&path_bytes(&actual_path)).ok_or_else(bad_path)?;
         let dir = self.dir.strip_suffix(b"/").unwrap_or(&self.dir);
         if cat(&[dir, b"/"]).starts_with(&cat(&[&loop_path, b"/"])) {
             return Err(deny(&[
@@ -1986,8 +1990,9 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     }
     let bytes: Vec<&[u8]> = args.iter().map(|a| a.as_encoded_bytes()).collect();
     let placing = matches!(bytes.as_slice(), [b"place", _]);
-    let raw = path_bytes(&root_path.join(os_from_bytes(&config::loop_file_path()))).into_owned();
-    let settings = match real(&raw) {
+    let path = config::loop_file_path()
+        .and_then(|path| real(&path_bytes(&root_path.join(os_from_bytes(&path)))));
+    let settings = match path {
         Some(path) => match Scope::loop_file(&path) {
             Ok(scope) => Some(scope),
             Err(err) => match Scope::pending_reference(&path) {

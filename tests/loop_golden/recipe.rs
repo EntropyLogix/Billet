@@ -36,6 +36,7 @@ pub struct Call {
     pub args: Vec<String>,
     pub cwd: String,
     pub env: BTreeMap<String, String>,
+    pub unset_env: Vec<String>,
     pub setup: Vec<Step>,
     pub normalize: Vec<Rule>,
     pub pins: BTreeMap<String, Pin>,
@@ -503,7 +504,15 @@ fn pin(value: &Value, ctx: &str) -> Result<Pin, String> {
 fn call(value: &Value, ctx: &str) -> Result<Call, String> {
     let map = keys(
         value,
-        &["args", "cwd", "env", "setup", "normalize", "pins"],
+        &[
+            "args",
+            "cwd",
+            "env",
+            "unset_env",
+            "setup",
+            "normalize",
+            "pins",
+        ],
         ctx,
     )?;
     let args = match get(map, "args") {
@@ -514,6 +523,10 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
     let env = match get(map, "env") {
         Some(v) => env_map(v, &format!("{ctx}.env"))?,
         None => BTreeMap::new(),
+    };
+    let unset_env = match get(map, "unset_env") {
+        Some(v) => strings(v, &format!("{ctx}.unset_env"))?,
+        None => Vec::new(),
     };
     let setup = match get(map, "setup") {
         Some(v) => steps(v, &format!("{ctx}.setup"))?,
@@ -550,6 +563,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
         args,
         cwd,
         env,
+        unset_env,
         setup,
         normalize,
         pins,

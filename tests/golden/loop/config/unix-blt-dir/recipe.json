@@ -1,0 +1,60 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "setup": [
+    {
+      "mkdir": "work/sub dir"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work/sub dir"
+    },
+    {
+      "blt": [
+        "init"
+      ],
+      "cwd": "work/sub dir"
+    },
+    {
+      "write": "work/sub dir/.blt/config.json",
+      "text": "{\"loop\": {\"mode\": \"checkout\"}}\n"
+    },
+    {
+      "write": "xdg/config/blt/loop.json",
+      "text": "{\"invoke\": \"here\"}\n"
+    },
+    {
+      "mkdir": "outside"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config"
+      ],
+      "cwd": "outside",
+      "env": {
+        "BLT_DIR": "${CASE}/work/sub dir/.blt"
+      }
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "outside",
+      "env": {
+        "BLT_DIR": "${CASE}/work/sub dir/.blt"
+      }
+    }
+  ]
+}

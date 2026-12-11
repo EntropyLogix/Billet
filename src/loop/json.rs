@@ -32,14 +32,70 @@ fn from_raw(raw: &RawValue) -> Option<J> {
     })
 }
 
-pub fn stream(bytes: &[u8]) -> Option<Vec<J>> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+fn parse_stream(bytes: &[u8]) -> Option<Vec<J>> {
     let text = std::str::from_utf8(bytes).ok()?;
     let mut out = Vec::new();
     for item in serde_json::Deserializer::from_str(text).into_iter::<Box<RawValue>>() {
         out.push(from_raw(&item.ok()?)?);
     }
     Some(out)
+}
+
+fn unicode_escape(bytes: &[u8]) -> Option<u16> {
+    let hex = bytes.strip_prefix(br"\u")?.get(..4)?;
+    u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
+}
+
+fn repair_strings(bytes: &[u8]) -> Vec<u8> {
+    const REPLACEMENT: &[u8] = b"\xef\xbf\xbd";
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut quoted = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let mut end = i + 1;
+        match bytes[i] {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted => match unicode_escape(&bytes[i..]) {
+                Some(0xdc00..=0xdfff) => {
+                    out.extend_from_slice(REPLACEMENT);
+                    i += 6;
+                    continue;
+                }
+                Some(0xd800..=0xdbff)
+                    if matches!(unicode_escape(&bytes[i + 6..]), Some(0xdc00..=0xdfff)) =>
+                {
+                    end = i + 12;
+                }
+                Some(_) => end = i + 6,
+                None => end = (i + 2).min(bytes.len()),
+            },
+            b if quoted && !b.is_ascii() => {
+                let width = match b {
+                    0xc2..=0xdf => 2,
+                    0xe0..=0xef => 3,
+                    0xf0..=0xf4 => 4,
+                    _ => 1,
+                };
+                while end - i < width && bytes.get(end).is_some_and(|b| (0x80..=0xbf).contains(b)) {
+                    end += 1;
+                }
+                if std::str::from_utf8(&bytes[i..end]).is_err() {
+                    out.extend_from_slice(REPLACEMENT);
+                    i = end;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        out.extend_from_slice(&bytes[i..end]);
+        i = end;
+    }
+    out
+}
+
+pub fn stream(bytes: &[u8]) -> Option<Vec<J>> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    parse_stream(bytes).or_else(|| parse_stream(&repair_strings(bytes)))
 }
 
 impl J {

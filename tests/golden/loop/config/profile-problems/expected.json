@@ -1,0 +1,44 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - unknown key \"bogus\"\n  - receive: not a JSON object\n  - navigator: not a JSON object\n  - invoke: unknown value 5; use \"off\", \"here\" or \"session\"\n  - supervisor: not a JSON object\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - supervisor: no \"profiles\" key\n  - supervisor: no \"default\" key\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - supervisor: unknown key \"extra\"\n  - supervisor.profiles: not a JSON object\n  - supervisor.default: not a text or a JSON object\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - supervisor: unknown key \"k\"\n  - supervisor.profiles: no profile\n  - supervisor.default: no profile named \"zz\"\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - supervisor.profiles.p.rounds: not a whole number from 1 to 9999\n  - supervisor.profiles.p: no \"designer\" key\n  - supervisor.profiles.p: no \"architect\" key\n  - supervisor.profiles.p: no \"dev\" key\n  - supervisor.profiles.p: no \"audit\" key\n  - supervisor.profiles.p: no \"closer\" key\n  - supervisor.default: no entry\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - supervisor.profiles.p: \"supervisor\" is not a role here: choose the supervisor model in your own session\n  - supervisor.profiles.p: unknown key \"q\"\n  - supervisor.profiles.p.rounds: not a whole number from 1 to 9999\n  - supervisor.profiles.p: no \"closer\" key\n  - supervisor.profiles.p.designer: unknown key \"k\"\n  - supervisor.profiles.p.designer.model: not a text\n  - supervisor.profiles.p.designer.agent: unsupported agent \"gpt\"; use \"claude\", \"codex\" or \"agy\"\n  - supervisor.profiles.p.architect: not a JSON object\n  - supervisor.profiles.p.audit.lead: no \"effort\" key\n  - supervisor.profiles.p.audit.extra[1]: not a JSON object\n  - supervisor.profiles.p.audit.extra[2].agent: not a text\n  - supervisor.profiles.p.audit.extra[2].model: not a text\n  - supervisor.profiles.p.audit.extra[2].effort: not a text\n  - supervisor.profiles.r.rounds: not a whole number from 1 to 9999\n  - supervisor.profiles.r: no \"designer\" key\n  - supervisor.profiles.r: no \"architect\" key\n  - supervisor.profiles.r: no \"dev\" key\n  - supervisor.profiles.r: no \"closer\" key\n  - supervisor.profiles.r.audit: no \"lead\" key\n  - supervisor.profiles.r.audit: no \"extra\" key\n  - supervisor.profiles.s.rounds: not a whole number from 1 to 9999\n  - supervisor.profiles.s: no \"designer\" key\n  - supervisor.profiles.s: no \"architect\" key\n  - supervisor.profiles.s: no \"dev\" key\n  - supervisor.profiles.s.closer: not a JSON object\n  - supervisor.profiles.s.audit: unknown key \"z\"\n  - supervisor.profiles.s.audit: no \"lead\" key\n  - supervisor.profiles.s.audit.extra: not a JSON array\n  - supervisor.default: unknown agent \"bad\"; use \"claude\", \"codex\", \"agy\" or \"*\"\n  - supervisor.default.codex: not a text\n  - supervisor.default.agy: not a text\n  - supervisor.default.*: no profile named \"nope\"\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Loop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: <case>/xdg/config/blt/loop.json\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - unknown key \"x\"\n  - receive: unknown key \"y\"\n  - receive.ci_wait_seconds: not a whole number from 1 to 2147483647\n  - navigator.\"/r\": unknown key \"z\"\n  - navigator.\"/r\".dir: not a text\n  - navigator.\"/s\": not a JSON object\n  - navigator.\"/t\".dir: not a text\n  - navigator.\"/u\".dir: not a text\n  - invoke: unknown value \"maybe\"; use \"off\", \"here\" or \"session\"\n"
+  }
+]

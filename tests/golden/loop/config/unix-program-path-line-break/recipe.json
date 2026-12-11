@@ -1,0 +1,24 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "unix_only": true,
+  "entry": "loop\n",
+  "skip_shell_macos": true,
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\"loop\":{\"mode\":\"checkout\"}}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

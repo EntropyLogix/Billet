@@ -1,0 +1,102 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "repos": {
+    "main": "main"
+  },
+  "stubs": {
+    "blt": [
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      },
+      {
+        "args": [
+          "--version"
+        ],
+        "stdout": "blt 1.5.0\n"
+      }
+    ]
+  },
+  "setup": [
+    {
+      "mkdir": "work/main/.blt"
+    },
+    {
+      "write": "work/main/.blt/config.json",
+      "text": "{\"loop\": {\"mode\": \"worktree\"}}\n"
+    },
+    {
+      "write": "work/main/f",
+      "text": "code\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ],
+      "cwd": "work/main"
+    },
+    {
+      "git": [
+        "add",
+        "f"
+      ],
+      "cwd": "work/main"
+    },
+    {
+      "git": [
+        "commit",
+        "-qm",
+        "init"
+      ],
+      "cwd": "work/main"
+    },
+    {
+      "pin": "base",
+      "repo": "main",
+      "rev": "HEAD"
+    },
+    {
+      "git": [
+        "-C",
+        "main",
+        "worktree",
+        "add",
+        "../linked"
+      ],
+      "cwd": "work"
+    },
+    {
+      "write": "work/linked/.blt/config.json",
+      "text": "{\"loop\": {\"mode\": \"checkout\"}}\n"
+    },
+    {
+      "write": "xdg/config/blt/loop.json",
+      "text": "{\"invoke\": \"off\"}\n"
+    }
+  ],
+  "calls": [
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work/linked"
+    },
+    {
+      "args": [
+        "config",
+        "--show"
+      ],
+      "cwd": "work/main"
+    }
+  ]
+}

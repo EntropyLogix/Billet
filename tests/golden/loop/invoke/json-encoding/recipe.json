@@ -1,0 +1,32 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config"
+  },
+  "calls": [
+    {
+      "args": [
+        "invoke"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "bytes": [
+            123,
+            34,
+            120,
+            34,
+            58,
+            34,
+            255,
+            34,
+            125,
+            10
+          ]
+        }
+      ]
+    }
+  ]
+}

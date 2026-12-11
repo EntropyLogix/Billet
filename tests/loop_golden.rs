@@ -185,6 +185,14 @@ fn run_steps(
                 }
                 fs::write(&file, bytes).map_err(|e| format!("{at}: {}: {e}", file.display()))?;
             }
+            Step::WriteExpanded { path, text } => {
+                let file = sand.place(path)?;
+                if let Some(dir) = file.parent() {
+                    fs::create_dir_all(dir).map_err(|e| format!("{at}: {}: {e}", dir.display()))?;
+                }
+                fs::write(&file, sand.expand_text(text))
+                    .map_err(|e| format!("{at}: {}: {e}", file.display()))?;
+            }
             Step::Rename { from, to } => {
                 let old = sand.place(from)?;
                 let new = sand.place(to)?;
@@ -538,6 +546,38 @@ fn out_json(out: &CallOut) -> Value {
     Value::Object(m)
 }
 
+fn expand_capture_arg(arg: &str, seen: &BTreeMap<String, String>) -> Result<String, String> {
+    match arg
+        .strip_prefix("${CAPTURE:")
+        .and_then(|arg| arg.strip_suffix('}'))
+    {
+        Some(name) => seen
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("unknown capture {name}")),
+        None => Ok(arg.to_owned()),
+    }
+}
+
+fn capture_value<'a>(bytes: &'a [u8], before: &[u8], after: &[u8]) -> Option<&'a [u8]> {
+    if before.is_empty() || after.is_empty() {
+        return None;
+    }
+    let mut starts = bytes
+        .windows(before.len())
+        .enumerate()
+        .filter(|(_, window)| *window == before);
+    let start = starts.next()?.0 + before.len();
+    if starts.next().is_some() {
+        return None;
+    }
+    let rest = &bytes[start..];
+    let end = rest
+        .windows(after.len())
+        .position(|window| window == after)?;
+    Some(&rest[..end])
+}
+
 fn run_case(
     sand: &Sandbox,
     recipe: &Recipe,
@@ -558,23 +598,67 @@ fn run_case(
     let roots = normalize::roots(sand);
     let watch_commits = needs_commits(recipe);
     let mut results = Vec::new();
+    let mut captured = BTreeMap::new();
     for (i, call) in recipe.calls.iter().enumerate() {
         let at = format!("{ctx} call {i}");
         let mut env = step_env(sand, &recipe.env, Some(&call.env))?;
         run_steps(sand, &call.setup, &env, &mut names, &at)?;
         env.retain(|(key, _)| !call.unset_env.iter().any(|name| key == name.as_str()));
-        let before = sandbox::snapshot(&sand.root).map_err(|e| format!("{at}: {e}"))?;
+        let args = call
+            .args
+            .iter()
+            .map(|arg| expand_capture_arg(arg, &captured))
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(|e| format!("{at}: {e}"))?;
+        let before = sandbox::snapshot(&sand.root, recipe.skip_git_internal)
+            .map_err(|e| format!("{at}: {e}"))?;
         let first_day = normalize::days_now();
         let output = exec_call(
             sand,
             mode,
             entry.as_deref(),
-            &call.args,
+            &args,
             &sand.place(&call.cwd)?,
             &env,
         )
         .map_err(|e| format!("{at}: {e}"))?;
-        let after = sandbox::snapshot(&sand.root).map_err(|e| format!("{at}: {e}"))?;
+        for (name, cap) in &call.captures {
+            let bytes = if cap.stderr {
+                &output.stderr
+            } else {
+                &output.stdout
+            };
+            let value = capture_value(bytes, &cap.before, &cap.after)
+                .ok_or_else(|| format!("{at}: capture {name}: no match"))?;
+            let ok = if cap.conflict_key {
+                let mut parts = value.split(|b| *b == b':');
+                let hex40 = |part: Option<&[u8]>| {
+                    part.is_some_and(|part| {
+                        part.len() == 40
+                            && part
+                                .iter()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+                    })
+                };
+                hex40(parts.next()) && hex40(parts.next()) && parts.next().is_none()
+            } else {
+                value.len() == 12 && value.iter().all(|b| b.is_ascii_alphanumeric())
+            };
+            if !ok {
+                return Err(format!(
+                    "{at}: capture {name}: bad value {:?}",
+                    String::from_utf8_lossy(value)
+                ));
+            }
+            if captured
+                .insert(name.clone(), String::from_utf8_lossy(value).into_owned())
+                .is_some()
+            {
+                return Err(format!("{at}: capture {name}: duplicate name"));
+            }
+        }
+        let after = sandbox::snapshot(&sand.root, recipe.skip_git_internal)
+            .map_err(|e| format!("{at}: {e}"))?;
         let mut out = CallOut {
             status: output
                 .status
@@ -827,10 +911,23 @@ fn loop_goldens() {
         .unwrap_or_else(|e| panic!("{e}"));
     let stub_dir = sandbox::Temp::new("stub-bin").unwrap_or_else(|e| panic!("{e}"));
     let stub = stubs::build(stub_dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let record_prefix = if record {
+        std::env::var("BLT_LOOP_GOLDEN_RECORD_PREFIX").ok()
+    } else {
+        None
+    };
+    let mut matched = false;
     let mut failed = Vec::new();
     for case in &cases {
         let dir = base.join(case);
         let name = case.to_string_lossy().replace('\\', "/");
+        if record_prefix
+            .as_ref()
+            .is_some_and(|prefix| !name.starts_with(prefix))
+        {
+            continue;
+        }
+        matched = true;
         let result = (|| {
             let recipe = recipe::load(&dir.join("recipe.json"))?;
             run_recipe(&dir, &recipe, &stub, &name, record)
@@ -839,6 +936,7 @@ fn loop_goldens() {
             failed.push(format!("{name}: {e}"));
         }
     }
+    assert!(matched, "no golden case matches the record prefix");
     if !failed.is_empty() {
         panic!("golden cases failed:\n{}", failed.join("\n"));
     }
@@ -851,6 +949,82 @@ fn record_flag() {
     assert!(record_requested(Some("record"), false).is_err());
     assert!(record_requested(Some("replay"), true).is_err());
     assert!(record_requested(Some(""), true).is_err());
+}
+
+#[test]
+fn capture_value_bounds() {
+    let bytes = b"Save the pass: close B1 --gates-passed abcdefghijkl\n";
+    assert_eq!(
+        capture_value(bytes, b" --gates-passed ", b"\n"),
+        Some(&b"abcdefghijkl"[..])
+    );
+    assert_eq!(capture_value(bytes, b" --check-base ", b"\n"), None);
+    assert_eq!(capture_value(bytes, b" --gates-passed ", b"!"), None);
+    assert_eq!(capture_value(bytes, b"", b"\n"), None);
+    assert_eq!(capture_value(bytes, b" --gates-passed ", b""), None);
+    let two = b"--gates-passed abcdefghijkl\n--gates-passed mnopqrstuvwx\n";
+    assert_eq!(capture_value(two, b" --gates-passed ", b"\n"), None);
+    let prefix = b"--gates-passed abcdefghijkl";
+    assert_eq!(capture_value(prefix, b" --gates-passed ", b"\n"), None);
+}
+
+#[test]
+fn expand_capture_arg_whole_arg() {
+    let mut seen = BTreeMap::new();
+    seen.insert("g1".to_string(), "abcdefghijkl".to_string());
+    assert_eq!(
+        expand_capture_arg("${CAPTURE:g1}", &seen).unwrap(),
+        "abcdefghijkl"
+    );
+    assert_eq!(expand_capture_arg("plain", &seen).unwrap(), "plain");
+    assert!(expand_capture_arg("${CAPTURE:nope}", &seen).is_err());
+    assert_eq!(
+        expand_capture_arg("x${CAPTURE:g1}", &seen).unwrap(),
+        "x${CAPTURE:g1}"
+    );
+    assert_eq!(
+        expand_capture_arg("${CAPTURE:g1", &seen).unwrap(),
+        "${CAPTURE:g1"
+    );
+    assert!(expand_capture_arg("${CAPTURE:}", &seen).is_err());
+}
+
+#[test]
+fn captures_parse_rejects_bad_shapes() {
+    let base = serde_json::json!({"source": "written", "calls": [{"args": ["flow"]}]});
+    let mut bad = base.clone();
+    bad["calls"][0]["captures"] = serde_json::json!({
+        "c": {"target": "file", "before": "a", "after": "b", "kind": "temp"}
+    });
+    assert!(recipe::parse(&bad).is_err());
+    let mut bad = base.clone();
+    bad["calls"][0]["captures"] = serde_json::json!({
+        "c": {"target": "stdout", "before": "", "after": "b", "kind": "temp"}
+    });
+    assert!(recipe::parse(&bad).is_err());
+    let mut bad = base.clone();
+    bad["calls"][0]["captures"] = serde_json::json!({
+        "c": {"target": "stderr", "before": "a", "after": "b", "kind": "commit"}
+    });
+    assert!(recipe::parse(&bad).is_err());
+    let mut bad = base.clone();
+    bad["calls"][0]["captures"] = serde_json::json!({
+        "c": {"target": "stdout", "before": "a", "after": "b"}
+    });
+    assert!(recipe::parse(&bad).is_err());
+    let mut bad = serde_json::json!({
+        "source": "written",
+        "calls": [
+            {"args": ["flow"], "captures": {"c": {"target": "stdout", "before": "a", "after": "b", "kind": "temp"}}},
+            {"args": ["flow"], "captures": {"c": {"target": "stdout", "before": "a", "after": "b", "kind": "temp"}}}
+        ]
+    });
+    assert!(recipe::parse(&bad).is_err());
+    bad = serde_json::json!({
+        "source": "written",
+        "calls": [{"args": ["flow"], "captures": {"c": {"target": "stdout", "before": "a", "after": "b", "kind": "conflict_key"}}}]
+    });
+    assert!(recipe::parse(&bad).is_ok());
 }
 
 #[cfg(target_os = "linux")]
@@ -1364,13 +1538,13 @@ fn unexpected_tool_call_fails_case() {
 fn snapshot_reports_what_changed() {
     let sand = Sandbox::new("snap").unwrap();
     fs::write(sand.work.join("before"), "old\n").unwrap();
-    let first = sandbox::snapshot(&sand.root).unwrap();
-    let same = sandbox::snapshot(&sand.root).unwrap();
+    let first = sandbox::snapshot(&sand.root, false).unwrap();
+    let same = sandbox::snapshot(&sand.root, false).unwrap();
     assert!(sandbox::delta(&first, &same).is_empty());
     fs::write(sand.work.join("before"), "changed\n").unwrap();
     fs::write(sand.work.join("added"), "new\n").unwrap();
     fs::create_dir_all(sand.work.join("dir/deep")).unwrap();
-    let second = sandbox::snapshot(&sand.root).unwrap();
+    let second = sandbox::snapshot(&sand.root, false).unwrap();
     assert_eq!(
         sandbox::delta(&first, &second),
         BTreeMap::from([
@@ -1388,24 +1562,24 @@ fn snapshot_reports_what_changed() {
     );
     fs::remove_file(sand.work.join("added")).unwrap();
     fs::remove_file(sand.work.join("before")).unwrap();
-    let third = sandbox::snapshot(&sand.root).unwrap();
+    let third = sandbox::snapshot(&sand.root, false).unwrap();
     let delta = sandbox::delta(&second, &third);
     assert_eq!(delta.get("work/added"), Some(&None));
     assert_eq!(delta.get("work/before"), Some(&None));
     let lock = sand.tmp.join("blt-loop-navigator-123");
     fs::create_dir(&lock).unwrap();
     fs::write(sand.tmp.join("other"), b"x").unwrap();
-    let snap = sandbox::snapshot(&sand.root).unwrap();
+    let snap = sandbox::snapshot(&sand.root, false).unwrap();
     assert!(snap.contains_key("tmp/blt-loop-navigator-123"));
     assert!(snap.contains_key("tmp/other"));
     fs::write(lock.join("active"), b"[]").unwrap();
-    let snap = sandbox::snapshot(&sand.root).unwrap();
+    let snap = sandbox::snapshot(&sand.root, false).unwrap();
     assert!(snap.contains_key("tmp/blt-loop-navigator-123"));
     assert!(snap.contains_key("tmp/blt-loop-navigator-123/active"));
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("missing-target", sand.work.join("link")).unwrap();
-        let snap = sandbox::snapshot(&sand.root).unwrap();
+        let snap = sandbox::snapshot(&sand.root, false).unwrap();
         assert_eq!(
             snap.get("work/link"),
             Some(&Entry::Link(b"missing-target".to_vec()))
@@ -1418,9 +1592,78 @@ fn snapshot_reports_what_changed() {
                 .unwrap()
                 .success()
         );
-        let err = sandbox::snapshot(&sand.root).unwrap_err();
+        let err = sandbox::snapshot(&sand.root, false).unwrap_err();
         assert!(err.contains("unsupported file type"), "{err}");
     }
+}
+
+#[test]
+fn snapshot_skips_git_internal_but_keeps_close_state() {
+    let sand = Sandbox::new("snap-git").unwrap();
+    fs::create_dir_all(sand.work.join(".git/worktrees/code")).unwrap();
+    fs::create_dir_all(sand.work.join(".git/refs/heads")).unwrap();
+    fs::write(sand.work.join(".git/loop-close-conflict-test"), b"old\n").unwrap();
+    fs::write(
+        sand.work.join(".git/worktrees/code/loop-close-gates-test"),
+        b"old\n",
+    )
+    .unwrap();
+    let first = sandbox::snapshot(&sand.root, true).unwrap();
+    fs::write(sand.work.join(".git/loop-close-conflict-test"), b"new\n").unwrap();
+    fs::write(
+        sand.work.join(".git/worktrees/code/loop-close-gates-test"),
+        b"new\n",
+    )
+    .unwrap();
+    fs::write(sand.work.join(".git/refs/heads/main"), b"tip\n").unwrap();
+    fs::create_dir(sand.work.join(".git/logs")).unwrap();
+    fs::create_dir(sand.work.join(".git/worktrees/code/refs")).unwrap();
+    fs::write(sand.work.join(".git/ORIG_HEAD"), b"ignored\n").unwrap();
+    fs::write(sand.work.join(".git/worktrees/code/index"), b"ignored\n").unwrap();
+    let files = sand.work.join(".git/loop-close-files.test");
+    fs::create_dir(&files).unwrap();
+    fs::write(files.join("state"), b"root\n").unwrap();
+    let report = sand.work.join(".git/worktrees/code/loop-close-report.test");
+    fs::create_dir_all(report.join("parts")).unwrap();
+    fs::write(report.join("parts/state"), b"linked\n").unwrap();
+    let second = sandbox::snapshot(&sand.root, true).unwrap();
+    assert_eq!(
+        sandbox::delta(&first, &second),
+        BTreeMap::from([
+            (
+                "work/.git/loop-close-conflict-test".to_string(),
+                Some(Entry::File(b"new\n".to_vec()))
+            ),
+            (
+                "work/.git/loop-close-files.test".to_string(),
+                Some(Entry::Dir)
+            ),
+            (
+                "work/.git/loop-close-files.test/state".to_string(),
+                Some(Entry::File(b"root\n".to_vec()))
+            ),
+            (
+                "work/.git/refs/heads/main".to_string(),
+                Some(Entry::File(b"tip\n".to_vec()))
+            ),
+            (
+                "work/.git/worktrees/code/loop-close-gates-test".to_string(),
+                Some(Entry::File(b"new\n".to_vec()))
+            ),
+            (
+                "work/.git/worktrees/code/loop-close-report.test".to_string(),
+                Some(Entry::Dir)
+            ),
+            (
+                "work/.git/worktrees/code/loop-close-report.test/parts".to_string(),
+                Some(Entry::Dir)
+            ),
+            (
+                "work/.git/worktrees/code/loop-close-report.test/parts/state".to_string(),
+                Some(Entry::File(b"linked\n".to_vec()))
+            ),
+        ])
+    );
 }
 
 fn rule(target: recipe::Target, before: &str, after: &str, kind: Kind) -> recipe::Rule {

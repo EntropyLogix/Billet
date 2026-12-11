@@ -1,0 +1,26 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the summary of B6 must begin with \"# Archive: B6\" and have only the template headings, in order\nNext: fix .blt/docs/600000000f/summary.md, then run blt-loop close B6 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B5 is closed and has no uncommitted summary.md: close takes multiple IDs only for uncommitted archives.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the summary of B6 must begin with \"# Archive: B6\" and have only the template headings, in order\nNext: fix .blt/docs/600000000f/summary.md, then run blt-loop close B6 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: issue B7 not found\n",
+    "stdout": ""
+  }
+]

@@ -27,6 +27,11 @@
       "cwd": "work"
     },
     {
+      "pin": "init",
+      "repo": ".",
+      "rev": "HEAD"
+    },
+    {
       "blt": [
         "init",
         "--no-hooks"
@@ -211,14 +216,6 @@
     },
     {
       "mkdir": "old-b9"
-    },
-    {
-      "write": "work/.blt/open/17000000b7.md",
-      "text": "---\nid: \"17000000b7\"\nnumber: 17\ntitle: \"Stale registered\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n\n\n## Notes\n\n"
-    },
-    {
-      "symlink": "work-b17",
-      "target": "gone-dir"
     }
   ],
   "calls": [
@@ -240,6 +237,12 @@
           "kind": "claim",
           "before": "claim_id: \"",
           "after": "\""
+        },
+        {
+          "target": "file:work/.git/refs/heads/b1-fix-thing-now",
+          "before": "",
+          "after": "\n",
+          "kind": "commit"
         }
       ]
     },
@@ -268,6 +271,12 @@
           "kind": "claim",
           "before": "claim_id: \"",
           "after": "\""
+        },
+        {
+          "target": "file:work/.git/refs/heads/b2-n-cod-stuff-x-y",
+          "before": "",
+          "after": "\n",
+          "kind": "commit"
         }
       ]
     },
@@ -300,6 +309,12 @@
           "kind": "claim",
           "before": "claim_id: \"",
           "after": "\""
+        },
+        {
+          "target": "file:work/.git/refs/heads/b14-b14",
+          "before": "",
+          "after": "\n",
+          "kind": "commit"
         }
       ]
     },
@@ -411,7 +426,15 @@
         "dev",
         "B9"
       ],
-      "cwd": "work"
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.git/refs/heads/b9-x",
+          "before": "",
+          "after": "\n",
+          "kind": "commit"
+        }
+      ]
     },
     {
       "args": [
@@ -442,19 +465,6 @@
       "env": {
         "BLT_DIR": "${CASE}/nogit/.blt"
       }
-    },
-    {
-      "args": [
-        "dev",
-        "B17"
-      ],
-      "cwd": "work",
-      "setup": [
-        {
-          "write": "work/.blt/config.json",
-          "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
-        }
-      ]
     },
     {
       "args": [
@@ -579,8 +589,15 @@
           "kind": "claim",
           "before": "claim_id: \"",
           "after": "\""
+        },
+        {
+          "target": "file:work/.git/refs/heads/b15-use-the-main-branch",
+          "before": "",
+          "after": "\n",
+          "kind": "commit"
         }
       ]
     }
-  ]
+  ],
+  "skip_git_internal": true
 }

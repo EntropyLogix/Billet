@@ -1,0 +1,38 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B5 is closed, and the last decision (round 01) is not accepted: missing.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B5 is archived or being archived: close --finish does not change it.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B6 is archived or being archived: close --finish does not change it.\nNext: blt-loop close B6, optionally after blt-loop audit B6\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B6 is archived or being archived: close --finish does not change it.\nNext: blt-loop close B6, optionally after blt-loop audit B6\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B6 is archived or being archived: close --finish does not change it.\nNext: blt-loop close B6, optionally after blt-loop audit B6\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B7 is archived or being archived: close --finish does not change it.\nNext: blt-loop close B7, optionally after blt-loop audit B7\n",
+    "stdout": ""
+  }
+]

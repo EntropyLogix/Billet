@@ -218,6 +218,15 @@ impl Sandbox {
             .replace("${HOME}", &self.home.to_string_lossy())
     }
 
+    pub fn expand_text(&self, text: &str) -> String {
+        #[cfg(windows)]
+        let show = |path: &Path| path.to_string_lossy().replace('\\', "/");
+        #[cfg(not(windows))]
+        let show = |path: &Path| path.to_string_lossy().into_owned();
+        text.replace("${CASE}", &show(&self.root))
+            .replace("${HOME}", &show(&self.home))
+    }
+
     pub fn env(&self, path: &OsStr) -> Vec<(OsString, OsString)> {
         #[allow(unused_mut)]
         let mut out: Vec<(OsString, OsString)> = vec![
@@ -333,7 +342,27 @@ fn read_dir(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
     }
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Snap) -> Result<(), String> {
+fn git_snapshot_entry(key: &str, is_dir: bool) -> (bool, bool) {
+    let git_path = key
+        .strip_prefix(".git/")
+        .or_else(|| key.split_once("/.git/").map(|(_, path)| path));
+    let Some(path) = git_path else {
+        return (!is_dir || key.rsplit('/').next() != Some(".git"), is_dir);
+    };
+    let mut parts = path.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("refs"), None, None) | (Some("refs"), Some("heads"), None) => (false, is_dir),
+        (Some("refs"), Some("heads"), Some(_)) => (!is_dir, is_dir),
+        (Some("worktrees"), _, None) => (false, is_dir),
+        (Some("worktrees"), Some(_), Some(name)) if name.starts_with("loop-close-") => {
+            (true, is_dir)
+        }
+        (Some(name), _, _) if name.starts_with("loop-close-") => (true, is_dir),
+        _ => (false, false),
+    }
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Snap, skip_git_internal: bool) -> Result<(), String> {
     let mut list = read_dir(dir).map_err(|e| format!("snapshot {}: {e}", dir.display()))?;
     list.sort_by_key(|e| e.file_name());
     for item in list {
@@ -342,16 +371,27 @@ fn walk(root: &Path, dir: &Path, out: &mut Snap) -> Result<(), String> {
         let meta =
             fs::symlink_metadata(&path).map_err(|e| format!("snapshot {}: {e}", path.display()))?;
         let kind = meta.file_type();
-        if kind.is_symlink() {
+        let (keep, descend) = if skip_git_internal {
+            git_snapshot_entry(&key, kind.is_dir())
+        } else {
+            (true, kind.is_dir())
+        };
+        if kind.is_dir() {
+            if keep {
+                out.insert(key, Entry::Dir);
+            }
+            if descend {
+                walk(root, &path, out, skip_git_internal)?;
+            }
+        } else if !keep {
+            continue;
+        } else if kind.is_symlink() {
             let target =
                 fs::read_link(&path).map_err(|e| format!("snapshot {}: {e}", path.display()))?;
             out.insert(
                 key,
                 Entry::Link(target.as_os_str().as_encoded_bytes().to_vec()),
             );
-        } else if kind.is_dir() {
-            out.insert(key, Entry::Dir);
-            walk(root, &path, out)?;
         } else if kind.is_file() {
             out.insert(
                 key,
@@ -369,9 +409,9 @@ fn walk(root: &Path, dir: &Path, out: &mut Snap) -> Result<(), String> {
     Ok(())
 }
 
-pub fn snapshot(root: &Path) -> Result<Snap, String> {
+pub fn snapshot(root: &Path, skip_git_internal: bool) -> Result<Snap, String> {
     let mut out = Snap::new();
-    walk(root, root, &mut out)?;
+    walk(root, root, &mut out, skip_git_internal)?;
     Ok(out)
 }
 

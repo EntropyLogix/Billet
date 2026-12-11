@@ -11383,7 +11383,32 @@ case $command in
         ;;
     close)
         need
-        role_close "$@"
+        if [ -n "$loop_entry" ]; then
+            close_internal=no
+            for arg do
+                case $arg in
+                    --finish|--finish-conflict|--rebase|--approve-conflict|--check-base|--gates-passed) close_internal=yes; break ;;
+                esac
+            done
+            if [ "$close_internal" = yes ] || [ "$#" -eq 0 ]; then
+                BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" close "$@"
+            elif [ "$#" -eq 1 ]; then
+                case $1 in
+                    ''|-*|*[[:space:]]*) BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" close "$@" ;;
+                esac
+                load "$1"
+                if [ "$STATUS" = closed ] && [ "$(archive_state)" = uncommitted ]; then
+                    close_archive "$ID"
+                else
+                    BLT_LOOP_CLOSE_ROOT=$ROOT BLT_LOOP_CLOSE_NAME=$LOOP \
+                        BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" close "$@"
+                fi
+            else
+                role_close "$@"
+            fi
+        else
+            role_close "$@"
+        fi
         ;;
     archive)
         need

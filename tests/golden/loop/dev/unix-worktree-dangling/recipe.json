@@ -1,0 +1,60 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "unix_only": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "setup": [
+  {
+   "mkdir": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "init"
+   ],
+   "cwd": "work"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/.blt/config.json",
+   "text": "{\n  \"prefix\": \"B\",\n  \"loop\": {\n    \"mode\": \"worktree\"\n  }\n}\n"
+  },
+  {
+   "write": "work/.blt/open/17000000b7.md",
+   "text": "---\nid: \"17000000b7\"\nnumber: 17\ntitle: \"Stale registered\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\n## History\n\n\n\n## Notes\n\n"
+  },
+  {
+   "symlink": "work-b17",
+   "target": "gone-dir"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "dev",
+    "B17"
+   ],
+   "cwd": "work"
+  }
+ ],
+ "skip_git_internal": true
+}

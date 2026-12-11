@@ -1,0 +1,188 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID...\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID...\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: invalid issue ID\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: invalid issue ID\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: invalid issue ID\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID...\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --finish [--summary TEXT]\n       blt-loop close ID --finish-conflict [--summary TEXT]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --finish [--summary TEXT]\n       blt-loop close ID --finish-conflict [--summary TEXT]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --finish [--summary TEXT]\n       blt-loop close ID --finish-conflict [--summary TEXT]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --finish [--summary TEXT]\n       blt-loop close ID --finish-conflict [--summary TEXT]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --finish [--summary TEXT]\n       blt-loop close ID --finish-conflict [--summary TEXT]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID --rebase\n       blt-loop close ID --approve-conflict KEY\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID (--check-base | --gates-passed CHECK)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID (--check-base | --gates-passed CHECK)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID (--check-base | --gates-passed CHECK)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stdout": ""
+  }
+]

@@ -348,6 +348,18 @@ golden cases of the stage's commands (G5), recorded in that stage from
     `Next:` leaves out an optional role exactly when `session start`
     refuses it, and keeps the main roles; outside a run `Next:` is as in
     1.5.0. The same cases are goldens recorded from `v1.5.0`.
+13a. **Prompts.** No new port. Record from `v1.5.0` every path that
+    prints a role, skill or template text: each command and internal
+    form that prints one, in `checkout` and `worktree` mode, first and
+    later round, with and without `--extra [N]`, each `invoke` state,
+    each agent of a profile, and each branch that picks, joins or fills
+    these texts. Check: all these cases pass against the Rust binary
+    with the same bytes; a test fails when a file of `loop/roles/*.md`,
+    `loop/templates/*.md`, `loop/SKILL.md`, the loop part of
+    `loop/README.md`, or a `{{NAME}}` in them, is in no recorded case.
+    In stage 14 these cases become plain snapshot tests (full expected
+    texts in the repository, byte for byte, no recorder, no `v1.5.0`
+    tag); they stay when the other goldens go.
 14. **Switch and remove.** The Rust binary is the entry; `loop/bin/loop`
     and `BLT_LOOP_RUST` are removed; `tests/cli.rs` runs the binary;
     installers, release workflow and documents of `## Affected code`.

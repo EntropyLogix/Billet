@@ -71,9 +71,8 @@ Decisions of this plan (architect):
   `## The loop` part of `loop/README.md` are read at build time
   (`include_str!`). `Cargo.toml` `include` adds these files, so
   `cargo package` and crates.io builds work. The skill folder no longer
-  needs `roles/`, and of `templates/` only `templates/summary.md`
-  (`blt-loop archive` prints its path; Done when 7). The texts do not
-  change in 1.5.1.
+  needs `roles/` and `templates/`. The texts do not change in 1.5.1,
+  except E7.
 - A3. External programs stay external, as in 1.5.0: `blt`, `git`, `gh`,
   and the agent programs `claude`, `codex`, `agy` are run from `PATH`.
   Everything that the script did with `jq`, `awk`, `sed`, `sort`,
@@ -181,7 +180,7 @@ Decisions of this plan (architect):
 - G5. Coverage: every command and internal form of the 1.5.0 usage text,
   every usage refusal, at least one success path and each kind of refusal
   per command, the old names of P4, every item of P5, and one case per
-  exception E1-E6 below. A case with a path that ends in a line break
+  exception E1-E7 below. A case with a path that ends in a line break
   runs on Linux and macOS (names say so). Permission-based failures run
   on Unix only (names say so).
 - G6. Stubs for `gh`, `claude`, `codex`, `agy` (and failing `git` or
@@ -213,6 +212,10 @@ Only these; anything else is a finding.
   in Git Bash), role sessions in their own process group, `session stop`
   ends the whole tree.
 - E6. The version check of A5.
+- E7. `blt-loop archive` prints the text of the summary template in place
+  of the path `SKILL-FOLDER/templates/summary.md (template)`, as the skill
+  folder has no `templates/`. Made in stage 14, with the prompt snapshot
+  tests; until then the output stays as in 1.5.0.
 
 ## Approach
 
@@ -374,7 +377,9 @@ golden cases of the stage's commands (G5), recorded in that stage from
     README.md loop/README.md CONTRIBUTING.md TESTING.md install.sh
     loop/install.sh install.ps1` finds no `jq` need, and Git Bash or a
     POSIX shell only as the way to run `loop/install.sh` (on Windows, the
-    step that `install.ps1` prints).
+    step that `install.ps1` prints). E7 is made here; a test checks that
+    every skill file path that blt-loop output names exists in the
+    installed skill folder.
 
 ## Risks
 

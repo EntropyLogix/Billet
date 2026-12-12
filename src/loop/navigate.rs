@@ -180,7 +180,7 @@ fn real(path: &[u8]) -> Option<Vec<u8>> {
         if !can_enter(&fs_path) {
             return None;
         }
-        return fs::canonicalize(&fs_path)
+        return crate::paths::canonical(&fs_path)
             .ok()
             .map(|p| path_bytes(&p).into_owned());
     }
@@ -550,7 +550,7 @@ impl Nav {
         };
         let mut homes = vec![home];
         if cfg!(windows)
-            && let Some(real) = env::var_os("HOME").and_then(|h| fs::canonicalize(h).ok())
+            && let Some(real) = env::var_os("HOME").and_then(|h| crate::paths::canonical(h).ok())
         {
             homes.push(path_bytes(&real).into_owned());
         }

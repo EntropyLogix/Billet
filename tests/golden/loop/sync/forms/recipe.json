@@ -1,0 +1,47 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "setup": [
+  {
+   "mkdir": "work/plain/.blt"
+  },
+  {
+   "write": "work/plain/.blt/config.json",
+   "text": "{\"prefix\": \"B\"}\n"
+  },
+  {
+   "mkdir": "work/empty"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "sync",
+    "extra"
+   ],
+   "cwd": "work/empty"
+  },
+  {
+   "args": [
+    "sync",
+    "--help"
+   ],
+   "cwd": "work/empty"
+  },
+  {
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/empty"
+  },
+  {
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/plain"
+  }
+ ]
+}

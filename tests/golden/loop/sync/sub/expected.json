@@ -1,0 +1,18 @@
+[
+  {
+    "files": {
+      "work/fork/.git/refs/heads/main": {
+        "file": "<commit:renum>\n"
+      },
+      "work/fork/sub/.blt/.lock": {
+        "file": ""
+      },
+      "work/fork/sub/.blt/open/5eeeee.md": {
+        "file": "---\nid: \"5eeeee\"\nnumber: 3\ntitle: \"T5\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: null\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- <utc> number: B5 -> B3\n\n## Notes\n\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:base> (no new commits)\nMain: up to date with upstream/main\nB5 (5eeeee) -> B3\nCommitted: <commit:renum> Renumber local issues after sync\n\nNext: none\n"
+  }
+]

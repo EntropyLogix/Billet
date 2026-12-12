@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the new numbers of the local issues wait for each other.\nNext: a person gives them numbers with blt update, then runs blt-loop sync again\n",
+    "stdout": "Upstream: upstream/main at <commit:base> (no new commits)\nMain: up to date with upstream/main\n"
+  }
+]

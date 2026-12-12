@@ -1,0 +1,18 @@
+[
+  {
+    "files": {
+      "work/fork/.git/refs/remotes/upstream/main": {
+        "file": "<commit:up1>\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the rebase of main on upstream/main stopped at a conflict in: .blt/open/4ddddd.md. Main is unchanged.\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n",
+    "stdout": "Upstream: upstream/main at <commit:up1> (1 new commit)\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the rebase of main on upstream/main stopped at a conflict in: .blt/open/4ddddd.md. Main is unchanged.\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n",
+    "stdout": "Upstream: upstream/main at <commit:up1> (1 new commit)\n"
+  }
+]

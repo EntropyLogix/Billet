@@ -1238,9 +1238,15 @@ fn candidate(
 ) -> Option<Vec<u8>> {
     let git = |args: &[&OsStr]| {
         let mut cmd = issue::command("git", registry.root).ok()?;
-        cmd.env("GIT_DIR", commit_dir)
-            .env("GIT_WORK_TREE", &archive.top)
-            .env("GIT_INDEX_FILE", commit_dir.join("index"))
+        cmd.env("GIT_DIR", crate::paths::plain(commit_dir).as_os_str())
+            .env(
+                "GIT_WORK_TREE",
+                crate::paths::plain(&archive.top).as_os_str(),
+            )
+            .env(
+                "GIT_INDEX_FILE",
+                crate::paths::plain(&commit_dir.join("index")).as_os_str(),
+            )
             .args(args)
             .stderr(Stdio::inherit());
         cmd.output().ok()
@@ -1268,9 +1274,15 @@ fn candidate(
     }
     let tree = git(&[OsStr::new("write-tree")]).filter(|out| out.status.success())?;
     let mut cmd = issue::command("git", registry.root).ok()?;
-    cmd.env("GIT_DIR", commit_dir)
-        .env("GIT_WORK_TREE", &archive.top)
-        .env("GIT_INDEX_FILE", commit_dir.join("index"))
+    cmd.env("GIT_DIR", crate::paths::plain(commit_dir).as_os_str())
+        .env(
+            "GIT_WORK_TREE",
+            crate::paths::plain(&archive.top).as_os_str(),
+        )
+        .env(
+            "GIT_INDEX_FILE",
+            crate::paths::plain(&commit_dir.join("index")).as_os_str(),
+        )
         .args(["commit", "--quiet", "-m", "Archive issue documents"])
         .stdout(Stdio::from(io::stderr()))
         .stderr(Stdio::from(io::stderr()));
@@ -1411,7 +1423,7 @@ fn commit_apply(
             } else {
                 archive.top.join(path)
             };
-            fs::canonicalize(path).ok()
+            crate::paths::canonical(path).ok()
         });
         let Some(common) = common else {
             return Err(b"archive commit failed".to_vec());
@@ -1462,16 +1474,19 @@ fn commit_apply(
             Ok(cmd) => cmd,
             Err(_) => return Err(Vec::new()),
         };
-        cmd.env("GIT_INDEX_FILE", tmp.join("commit").join("index"))
-            .args([
-                OsStr::new("update-ref"),
-                OsStr::new("-m"),
-                OsStr::new("commit: Archive issue documents"),
-                OsStr::new("HEAD"),
-                os_from_bytes(&new_commit).as_os_str(),
-                os_from_bytes(archive.head_id()).as_os_str(),
-            ])
-            .stderr(Stdio::inherit());
+        cmd.env(
+            "GIT_INDEX_FILE",
+            crate::paths::plain(&tmp.join("commit").join("index")).as_os_str(),
+        )
+        .args([
+            OsStr::new("update-ref"),
+            OsStr::new("-m"),
+            OsStr::new("commit: Archive issue documents"),
+            OsStr::new("HEAD"),
+            os_from_bytes(&new_commit).as_os_str(),
+            os_from_bytes(archive.head_id()).as_os_str(),
+        ])
+        .stderr(Stdio::inherit());
         signals.check()?;
         if !cmd.status().is_ok_and(|status| status.success()) {
             return Err(Vec::new());

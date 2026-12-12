@@ -1,0 +1,200 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "skip_git_internal": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "fork": "fork",
+  "upstream": "upstream.git"
+ },
+ "setup": [
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "upstream.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "seed"
+   ],
+   "cwd": "work"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "write": "work/seed/code.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "work/seed/.blt/open/3ccccc.md",
+   "text": "---\nid: \"3ccccc\"\nnumber: 3\ntitle: \"Base title\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 3ccccc.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC dev: base note\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Base"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "pin": "base",
+   "repo": "upstream.git",
+   "rev": "main"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "fork"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "remote",
+    "rename",
+    "origin",
+    "upstream"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "write": "work/fork/.blt/open/3ccccc.md",
+   "text": "---\nid: \"3ccccc\"\nnumber: 3\ntitle: \"Base title\"\nstatus: open\npriority: 4\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-03-03T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 3ccccc.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n- 2026-03-03 00:00:00 UTC dev: local work\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC dev: base note\n- 2026-03-03 00:00:00 UTC dev: local note\n- 2026-04-04 00:00:00 UTC dev: ours tie\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Local edit"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "pin": "f1",
+   "repo": "fork",
+   "rev": "HEAD"
+  },
+  {
+   "write": "work/seed/.blt/open/3ccccc.md",
+   "text": "---\nid: \"3ccccc\"\nnumber: 3\ntitle: \"Upstream title\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-02-02T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 3ccccc.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n- 2026-02-02 00:00:00 UTC submitted for review\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC dev: base note\n- 2026-02-02 00:00:00 UTC lead: up note\n  continued up\n- 2026-04-04 00:00:00 UTC lead: theirs tie\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Upstream edit"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "pin": "up1",
+   "repo": "upstream.git",
+   "rev": "main"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/fork",
+   "pins": {
+    "newmain": {
+     "repo": "fork",
+     "rev": "HEAD"
+    }
+   },
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": " at ",
+     "after": " (",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/blt-loop-fork-replay",
+     "before": "",
+     "after": " ",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/blt-loop-fork-replay",
+     "before": "<commit:f1> ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/heads/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/remotes/upstream/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  }
+ ]
+}

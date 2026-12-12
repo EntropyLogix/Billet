@@ -1,0 +1,117 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "unix_only": true,
+ "skip_git_internal": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "fork": "fork",
+  "upstream": "upstream.git"
+ },
+ "setup": [
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "upstream.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "seed"
+   ],
+   "cwd": "work"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "write": "work/seed/code.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "work/seed/.blt/open/1aaaaa.md",
+   "text": "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"T1\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 1aaaaa.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Base"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "pin": "base",
+   "repo": "upstream.git",
+   "rev": "main"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "fork"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "remote",
+    "rename",
+    "origin",
+    "upstream"
+   ],
+   "cwd": "work/fork"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/fork",
+   "setup": [
+    {
+     "git": [
+      "remote",
+      "set-url",
+      "upstream",
+      "${CASE}/work/missing.git"
+     ],
+     "cwd": "work/fork"
+    }
+   ]
+  }
+ ]
+}

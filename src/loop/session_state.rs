@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 #[cfg(unix)]
-fn pid_running(pid: &[u8]) -> bool {
+pub(crate) fn pid_running(pid: &[u8]) -> bool {
     use std::ffi::CString;
     use std::os::raw::c_int;
     unsafe extern "C" {
@@ -26,7 +26,7 @@ fn pid_running(pid: &[u8]) -> bool {
 }
 
 #[cfg(windows)]
-fn pid_running(pid: &[u8]) -> bool {
+pub(crate) fn pid_running(pid: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(pid) else {
         return false;
     };
@@ -48,7 +48,7 @@ fn pid_running(pid: &[u8]) -> bool {
     waited == 0x102
 }
 
-fn state_root() -> PathBuf {
+pub(crate) fn state_root() -> PathBuf {
     match env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
         Some(base) => PathBuf::from(base),
         None => {
@@ -60,8 +60,8 @@ fn state_root() -> PathBuf {
     }
 }
 
-fn root_hash(root: &Path) -> Option<String> {
-    let root = fs::canonicalize(root).ok()?;
+pub(crate) fn root_hash(root: &Path) -> Option<String> {
+    let root = crate::paths::canonical(root).ok()?;
     let mut child = command("git", &root)
         .ok()?
         .args(["hash-object", "--stdin"])
@@ -81,6 +81,24 @@ fn root_hash(root: &Path) -> Option<String> {
         .bytes()
         .all(|b| b.is_ascii_hexdigit())
         .then(|| prefix.to_string())
+}
+
+pub(crate) fn session_running(dir: &Path) -> bool {
+    if dir.join("exit").is_file() {
+        return false;
+    }
+    let Ok(pid) = fs::read(dir.join("pid")) else {
+        return true;
+    };
+    let pid: Vec<u8> = pid
+        .into_iter()
+        .rev()
+        .skip_while(|b| *b == b'\n')
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    pid_running(&pid)
 }
 
 pub enum StartBlock {
@@ -123,21 +141,7 @@ impl SessionState {
     }
 
     pub fn session_running(&self, dir: &Path) -> bool {
-        if dir.join("exit").is_file() {
-            return false;
-        }
-        let Ok(pid) = fs::read(dir.join("pid")) else {
-            return true;
-        };
-        let pid: Vec<u8> = pid
-            .into_iter()
-            .rev()
-            .skip_while(|b| *b == b'\n')
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        pid_running(&pid)
+        session_running(dir)
     }
 
     pub fn session_name(&self, dir: &Path) -> String {

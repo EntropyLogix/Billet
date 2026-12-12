@@ -7,10 +7,12 @@ mod issue;
 mod jq_text;
 mod json;
 mod navigate;
+mod paths;
 mod report;
 mod review_role;
 mod session_state;
 mod status;
+mod sync;
 mod text;
 #[cfg(unix)]
 mod unix;
@@ -88,10 +90,10 @@ fn self_path() -> io::Result<PathBuf> {
         && !script.is_empty()
     {
         return Ok(env::var_os("BLT_LOOP_SCRIPT_ARG0")
-            .and_then(|invoked| fs::canonicalize(invoked).ok())
+            .and_then(|invoked| paths::canonical(invoked).ok())
             .unwrap_or_else(|| PathBuf::from(script)));
     }
-    env::current_exe().and_then(fs::canonicalize)
+    env::current_exe().and_then(paths::canonical)
 }
 
 fn quote(value: &[u8], literal: bool) -> Vec<u8> {
@@ -201,6 +203,7 @@ fn run() -> io::Result<u8> {
         b"dev" => review_role::dev(rest, &self_path),
         b"audit" => review_role::audit(rest, &self_path),
         b"close" => close::run(rest, &self_path),
+        b"sync" => sync::run(rest, &self_path),
         b"archive" => archive::run(rest, &self_path),
         b"designer" => renamed(command, b"design", rest, &self_path),
         b"architect" => renamed(command, b"arch", rest, &self_path),

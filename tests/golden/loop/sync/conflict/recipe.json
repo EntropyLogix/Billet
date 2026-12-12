@@ -1,0 +1,190 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "skip_git_internal": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "fork": "fork",
+  "upstream": "upstream.git"
+ },
+ "setup": [
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "upstream.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "seed"
+   ],
+   "cwd": "work"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "write": "work/seed/code.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "work/seed/.blt/open/4ddddd.md",
+   "text": "---\nid: \"4ddddd\"\nnumber: 4\ntitle: \"Same\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 4ddddd.\n\n## History\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Base"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "pin": "base",
+   "repo": "upstream.git",
+   "rev": "main"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "fork"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "remote",
+    "rename",
+    "origin",
+    "upstream"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "write": "work/fork/.blt/open/4ddddd.md",
+   "text": "---\nid: \"4ddddd\"\nnumber: 4\ntitle: \"Local same\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-03-03T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 4ddddd local.\n\n## History\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Local edit"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "pin": "f1",
+   "repo": "fork",
+   "rev": "HEAD"
+  },
+  {
+   "write": "work/seed/.blt/open/4ddddd.md",
+   "text": "---\nid: \"4ddddd\"\nnumber: 4\ntitle: \"Upstream same\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-02-02T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 4ddddd upstream.\n\n## History\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Upstream edit"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "pin": "up1",
+   "repo": "upstream.git",
+   "rev": "main"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/fork",
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": " at ",
+     "after": " (",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/remotes/upstream/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/fork",
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": " at ",
+     "after": " (",
+     "kind": "commit"
+    }
+   ]
+  }
+ ]
+}

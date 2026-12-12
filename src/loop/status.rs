@@ -211,7 +211,8 @@ pub(crate) fn archive_top(root: &Path) -> Option<Archive> {
         .output()
         .ok()
         .filter(|out| out.status.success())?;
-    let top = fs::canonicalize(os_from_bytes(issue::strip_git_terminator(&top.stdout))).ok()?;
+    let top =
+        crate::paths::canonical(os_from_bytes(issue::strip_git_terminator(&top.stdout))).ok()?;
     let prefix = root
         .strip_prefix(&top)
         .ok()
@@ -379,6 +380,7 @@ pub(crate) fn archive_old_files(archive: &Archive, docs: &str) -> Vec<u8> {
 }
 
 pub(crate) fn hash_file(top: &Path, file: &Path) -> Option<Vec<u8>> {
+    let file = crate::paths::plain(file);
     let out = command("git", top)
         .ok()?
         .args([
@@ -600,10 +602,15 @@ pub(crate) fn issue_files(issue: &Issue) -> Vec<Vec<u8>> {
 }
 
 pub(crate) fn issue_prefix(issue: &Issue) -> Option<(PathBuf, String)> {
-    let top = git_run(&issue.root, &["rev-parse", "--show-toplevel"])
-        .filter(|out| out.status.success())?;
-    let top = fs::canonicalize(os_from_bytes(issue::strip_git_terminator(&top.stdout))).ok()?;
-    let rel = issue.root.strip_prefix(&top).unwrap_or(&issue.root);
+    issue_top_and_prefix(&issue.root)
+}
+
+pub(crate) fn issue_top_and_prefix(root: &Path) -> Option<(PathBuf, String)> {
+    let top =
+        git_run(root, &["rev-parse", "--show-toplevel"]).filter(|out| out.status.success())?;
+    let top =
+        crate::paths::canonical(os_from_bytes(issue::strip_git_terminator(&top.stdout))).ok()?;
+    let rel = root.strip_prefix(&top).unwrap_or(root);
     if rel.as_os_str().is_empty() {
         return Some((top, String::new()));
     }

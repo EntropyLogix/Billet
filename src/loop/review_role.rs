@@ -34,7 +34,7 @@ fn deny(msg: &[u8], next: Option<&[u8]>) -> u8 {
 }
 
 fn absolute(path: &Path) -> Option<PathBuf> {
-    fs::canonicalize(path).ok()
+    crate::paths::canonical(path).ok()
 }
 
 fn slug(title: &str) -> String {

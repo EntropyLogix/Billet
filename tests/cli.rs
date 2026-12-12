@@ -30885,6 +30885,725 @@ fn loop_sync_and_contribute_do_not_remove_the_worktree_of_a_run_that_goes_on() {
 }
 
 #[cfg(unix)]
+fn real_tool(name: &str) -> PathBuf {
+    std::env::var("PATH")
+        .unwrap()
+        .split(':')
+        .map(|entry| Path::new(entry).join(name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("no {name} on test PATH"))
+}
+
+#[cfg(unix)]
+fn sync_shim(f: &Fork, tag: &str, tool: &str, script: &str, shell: bool) -> Command {
+    let mut command = f.command(&f.fork, &["sync"], false);
+    let path = command
+        .get_envs()
+        .find(|(key, _)| key.to_string_lossy() == "PATH")
+        .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        .unwrap();
+    let shim = f.d.join(format!("shim-{tag}"));
+    fs::create_dir(&shim).unwrap();
+    fs::write(
+        shim.join(tool),
+        format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_TOOL\" \"$@\"\n"),
+    )
+    .unwrap();
+    set_mode(&shim.join(tool), 0o755);
+    command
+        .env("BILLET_REAL_TOOL", real_tool(tool))
+        .env("PATH", format!("{}:{path}", shim.display()));
+    if shell {
+        command.env_remove("BLT_LOOP_RUST");
+    }
+    command
+}
+
+#[cfg(unix)]
+fn assert_sync_lock_clean(f: &Fork) {
+    assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert!(!fork_git(&f.fork, &["worktree", "list"]).contains("blt-loop-fork"));
+}
+
+#[cfg(unix)]
+fn sync_fault_replay_fixture(f: &Fork) -> (String, String) {
+    f.owner_issue("Shared upstream");
+    fs::write(f.fork.join("local.txt"), "l\n").unwrap();
+    f.commit_all(&f.fork, "Add local.txt");
+    let old = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    let up = f.short(&f.fork, "upstream/main");
+    (old, up)
+}
+
+#[cfg(unix)]
+fn sync_fault_numbers_fixture(f: &Fork) -> (String, String) {
+    let made = f.make("Mine", "mine.txt", "m\n");
+    f.owner_issue("Owner one");
+    let head = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    (made.key, head)
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_refuses_the_failed_step_and_cleans_up() {
+    for (tag, tool, script) in [
+        (
+            "worktree-add",
+            "git",
+            "case \" $* \" in *\" worktree add \"*) echo 'injected worktree add failure' >&2; exit 1;; esac",
+        ),
+        (
+            "cherry-pick",
+            "git",
+            "case \" $* \" in *\" cherry-pick -n \"*) echo 'injected pick failure' >&2; exit 1;; esac",
+        ),
+        (
+            "pick-commit",
+            "git",
+            "case \" $* \" in *\" commit -q --no-verify \"*) exit 1;; esac",
+        ),
+        (
+            "reset",
+            "git",
+            "for last; do :; done\nif [ \"$last\" != HEAD ]; then\n\
+             case \" $* \" in *\" reset -q --hard \"*) exit 1;; esac\nfi",
+        ),
+        (
+            "blt-update",
+            "blt",
+            "if [ \"$1\" = update ]; then exit 1; fi",
+        ),
+        (
+            "renumber-commit",
+            "git",
+            "case \" $* \" in *\" -m Renumber local issues after sync \"*) exit 1;; esac",
+        ),
+        (
+            "renumber-add",
+            "git",
+            "if [ \"$3\" = add ] && [ \"$4\" = -- ]; then exit 1; fi",
+        ),
+    ] {
+        for shell in [false, true] {
+            sync_fault(tag, tool, script, shell);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn sync_fault(tag: &str, tool: &str, script: &str, shell: bool) {
+    let f = Fork::new(&format!(
+        "sync-fault-{tag}-{}",
+        if shell { "shell" } else { "rust" }
+    ));
+    match tag {
+        "worktree-add" | "cherry-pick" | "pick-commit" | "reset" => {
+            let (old, _) = sync_fault_replay_fixture(&f);
+            let output = sync_shim(&f, tag, tool, script, shell).output().unwrap();
+            let (out, err) = (
+                String::from_utf8(output.stdout).unwrap(),
+                String::from_utf8(output.stderr).unwrap(),
+            );
+            assert_eq!(output.status.code(), Some(2), "{tag} {shell}: {err}");
+            let up = f.short(&f.fork, "upstream/main");
+            assert_eq!(
+                out,
+                format!("Upstream: upstream/main at {up} (1 new commit)\n"),
+                "{tag} {shell}"
+            );
+            let up_ref = fork_git(&f.fork, &["rev-parse", "refs/remotes/upstream/main"]);
+            assert_eq!(
+                up_ref.trim(),
+                fork_git(&f.owner, &["rev-parse", "HEAD"]).trim()
+            );
+            match tag {
+                "worktree-add" => {
+                    assert_eq!(
+                        err,
+                        format!(
+                            "blt-loop: cannot make a temporary worktree in {}.\n",
+                            f.fork.join(".git/blt-loop-fork").display()
+                        ),
+                        "{tag} {shell}"
+                    );
+                }
+                "cherry-pick" => {
+                    assert_eq!(
+                        err,
+                        "blt-loop: the rebase of main on upstream/main stopped at a conflict in: injected pick failure . Main is unchanged.\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n",
+                        "{tag} {shell}"
+                    );
+                }
+                "pick-commit" => {
+                    assert_eq!(
+                        err,
+                        format!(
+                            "blt-loop: the rebase of main on upstream/main stopped at a conflict in: the commit of {old}. Main is unchanged.\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n"
+                        ),
+                        "{tag} {shell}"
+                    );
+                }
+                "reset" => {
+                    assert_eq!(
+                        err,
+                        "blt-loop: git reset to the replayed main failed.\nNext: fix the cause, then run blt-loop sync again\n",
+                        "{tag} {shell}"
+                    );
+                    let map = fs::read_to_string(f.fork.join(".git/blt-loop-fork-replay")).unwrap();
+                    let mut fields = map.trim().split(' ');
+                    assert_eq!(fields.next(), Some(old.as_str()), "{tag} {shell}: {map}");
+                    assert_eq!(map.trim().len(), 81, "{tag} {shell}: {map}");
+                }
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(),
+                old,
+                "{tag} {shell}: main must not move"
+            );
+            assert_sync_lock_clean(&f);
+            let out = f.ok(&["sync"]);
+            assert!(out.ends_with("\nNext: none\n"), "{tag} {shell}: {out}");
+        }
+        "blt-update" | "renumber-commit" | "renumber-add" => {
+            let (key, before) = sync_fault_numbers_fixture(&f);
+            let output = sync_shim(&f, tag, tool, script, shell).output().unwrap();
+            let (out, err) = (
+                String::from_utf8(output.stdout).unwrap(),
+                String::from_utf8(output.stderr).unwrap(),
+            );
+            assert_eq!(output.status.code(), Some(2), "{tag} {shell}: {err}");
+            let up = f.short(&f.fork, "upstream/main");
+            let head = if tag == "blt-update" {
+                format!(
+                    "Upstream: upstream/main at {up} (1 new commit)\nMain: rebased on upstream/main (2 local commits on top)\n"
+                )
+            } else {
+                format!(
+                    "Upstream: upstream/main at {up} (1 new commit)\nMain: rebased on upstream/main (2 local commits on top)\nB2 ({key}) -> B3\n"
+                )
+            };
+            assert_eq!(out, head, "{tag} {shell}");
+            assert_ne!(
+                fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(),
+                before,
+                "{tag} {shell}: main already rebased"
+            );
+            if tag == "blt-update" {
+                assert_eq!(
+                    err,
+                    format!(
+                        "blt-loop: blt update {key} --number 3 failed.\nNext: fix the cause, then run blt-loop sync again\n"
+                    ),
+                    "{tag} {shell}"
+                );
+                assert_eq!(
+                    fork_git(&f.fork, &["status", "--porcelain"]),
+                    "",
+                    "{tag} {shell}"
+                );
+                assert_sync_lock_clean(&f);
+                let out = f.ok(&["sync"]);
+                assert!(
+                    out.contains(&format!("B2 ({key}) -> B3\n"))
+                        && out.contains(" Renumber local issues after sync\n\nNext: none\n"),
+                    "{tag} {shell}: {out}"
+                );
+            } else {
+                assert_eq!(
+                    err,
+                    "blt-loop: the commit of the new numbers failed.\nNext: fix the cause, then commit the changed issue files\n",
+                    "{tag} {shell}"
+                );
+                assert_ne!(
+                    fork_git(&f.fork, &["status", "--porcelain"]),
+                    "",
+                    "{tag} {shell}: the renumbered issue file stays dirty"
+                );
+                if tag == "renumber-add" {
+                    assert_eq!(
+                        fork_git(&f.fork, &["status", "--porcelain"]),
+                        format!(" M .blt/closed/{key}.md\n"),
+                        "{tag} {shell}"
+                    );
+                    assert_eq!(
+                        fork_git(&f.fork, &["log", "-1", "--format=%s"]),
+                        "Close B2\n",
+                        "{tag} {shell}"
+                    );
+                    let map = fs::read_to_string(f.fork.join(".git/blt-loop-fork-replay")).unwrap();
+                    assert_eq!(
+                        fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(),
+                        map.lines().last().unwrap().split_once(' ').unwrap().1,
+                        "{tag} {shell}"
+                    );
+                }
+                f.stopped(
+                    &["sync"],
+                    "main has changes that are not committed.\n",
+                    "commit or stash them, then run blt-loop sync again",
+                );
+                assert_sync_lock_clean(&f);
+            }
+        }
+        _ => unreachable!("{tag}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_stops_when_the_replay_map_cannot_be_saved() {
+    for shell in [false, true] {
+        let f = Fork::new(&format!(
+            "sync-map-fail-{}",
+            if shell { "shell" } else { "rust" }
+        ));
+        let (old, _) = sync_fault_replay_fixture(&f);
+        let map = f.fork.join(".git/blt-loop-fork-replay");
+        fs::create_dir(&map).unwrap();
+        let mut command = f.command(&f.fork, &["sync"], false);
+        if shell {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let output = command.output().unwrap();
+        let err = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{shell}: {err}");
+        let refusal = format!(
+            "blt-loop: cannot save the replayed commits of main.\nNext: fix access to {}, then run blt-loop sync again\n",
+            map.display()
+        );
+        let want = if shell {
+            format!("cat: {}: Is a directory\n{refusal}", map.display())
+        } else {
+            refusal
+        };
+        assert_eq!(err, want, "{shell}");
+        assert_eq!(fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(), old);
+        assert_sync_lock_clean(&f);
+        fs::remove_dir(&map).unwrap();
+        let out = f.ok(&["sync"]);
+        assert!(out.ends_with("\nNext: none\n"), "{shell}: {out}");
+        let map = fs::read_to_string(f.fork.join(".git/blt-loop-fork-replay")).unwrap();
+        assert!(map.starts_with(&format!("{old} ")), "{shell}: {map}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_ends_on_term_and_the_next_run_works() {
+    for shell in [false, true] {
+        let f = Fork::new(&format!(
+            "sync-term-{}",
+            if shell { "shell" } else { "rust" }
+        ));
+        f.owner_issue("Shared upstream");
+        let main0 = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+        let started = f.d.join("git-started");
+        let go = f.d.join("git-go");
+        let script = format!(
+            "if [ \"$3\" = fetch ]; then\n\
+             touch '{}'\n\
+             while [ ! -f '{}' ]; do sleep 0.1; done\nfi",
+            started.display(),
+            go.display()
+        );
+        let child = sync_shim(&f, "term", "git", &script, shell)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..300 {
+            if started.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(started.exists(), "{shell}: the fetch did not start");
+        let kill = Command::new("sh")
+            .arg("-c")
+            .arg(format!("kill -TERM {}", child.id()))
+            .output()
+            .unwrap();
+        assert!(kill.status.success());
+        fs::write(&go, "").unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(143),
+            "{shell}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(), main0);
+        assert_sync_lock_clean(&f);
+        let out = f.ok(&["sync"]);
+        assert!(
+            out.contains("Main: rebased on upstream/main (no local commits on top)"),
+            "{shell}: {out}"
+        );
+        assert!(out.ends_with("\nNext: none\n"), "{shell}: {out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_keeps_both_replay_steps_for_shell_contribute() {
+    for shell in [false, true] {
+        let f = Fork::new(&format!(
+            "sync-map-handoff-{}",
+            if shell { "shell" } else { "rust" }
+        ));
+        let made = f.make("Mine", "mine.txt", "m\n");
+        write_handoff(&f, &made.key, "Adds mine.txt.");
+        let local = |f: &Fork| -> Vec<String> {
+            fork_git(&f.fork, &["rev-list", "--reverse", "upstream/main..HEAD"])
+                .lines()
+                .map(str::to_string)
+                .collect()
+        };
+        let old = local(&f);
+        assert!(!old.is_empty(), "{shell}");
+        let mut lists = Vec::new();
+        let mut codes = Vec::new();
+        for file in ["other-one.txt", "other-two.txt"] {
+            fs::write(f.owner.join(file), "o\n").unwrap();
+            f.commit_all(&f.owner, &format!("Upstream move {file}"));
+            f.owner_push();
+            let mut command = f.command(&f.fork, &["sync"], false);
+            if shell {
+                command.env_remove("BLT_LOOP_RUST");
+            }
+            let o = command.output().unwrap();
+            let out = String::from_utf8(o.stdout).unwrap();
+            let err = String::from_utf8(o.stderr).unwrap();
+            assert!(o.status.success(), "{shell} {file}: {err}");
+            assert!(
+                out.contains("Main: rebased on upstream/main"),
+                "{shell} {file}: {out}"
+            );
+            let now = local(&f);
+            let code = fork_git(
+                &f.fork,
+                &["log", "-1", "--format=%H", "--grep=^Add mine.txt$"],
+            )
+            .trim()
+            .to_string();
+            let close = fork_git(&f.fork, &["log", "-1", "--format=%H", "--grep=^Close B2$"])
+                .trim()
+                .to_string();
+            assert!(now.contains(&code), "{shell} {file}: {code} in {now:?}");
+            assert!(now.contains(&close), "{shell} {file}: {close} in {now:?}");
+            codes.push(code);
+            lists.push(now);
+        }
+        let [first, second]: [Vec<String>; 2] = lists.try_into().unwrap();
+        assert_eq!(old.len(), first.len(), "{shell}");
+        assert_eq!(first.len(), second.len(), "{shell}");
+        assert_ne!(codes[0], made.code, "{shell}");
+        assert_ne!(codes[1], codes[0], "{shell}");
+        let map = fs::read_to_string(f.fork.join(".git/blt-loop-fork-replay")).unwrap();
+        let expected: String = old
+            .iter()
+            .zip(&first)
+            .chain(first.iter().zip(&second))
+            .map(|(a, b)| format!("{a} {b}\n"))
+            .collect();
+        assert_eq!(map, expected, "{shell}");
+        let file = f.fork.join(format!(".blt/closed/{}.md", made.key));
+        let text = fs::read_to_string(&file).unwrap();
+        let line = text.lines().find(|line| line.contains(&made.code)).unwrap();
+        let real = line.split(&made.code).nth(1).unwrap().trim().to_string();
+        fs::write(
+            &file,
+            text.replacen(
+                &format!("{} {real}", made.code),
+                &format!("{} {}", made.code, "0".repeat(40)),
+                1,
+            ),
+        )
+        .unwrap();
+        f.commit_all(&f.fork, "Mangle the recorded change");
+        let mut command = f.command(&f.fork, &["contribute", &made.id], true);
+        command.env_remove("BLT_LOOP_RUST");
+        let o = command.output().unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert!(o.status.success(), "{shell}: {err}");
+        let branch = format!("contribute/{}", made.key);
+        let pick = fork_git(
+            &f.fork,
+            &["log", "-1", "--format=%H", "--grep=Add mine.txt", &branch],
+        )
+        .trim()
+        .to_string();
+        let picked = f.short(&f.fork, &pick);
+        assert!(
+            out.contains(&format!("Picked: {picked} Add mine.txt")),
+            "{shell}: {out}"
+        );
+        assert_eq!(
+            fork_git(&f.fork, &["rev-parse", &format!("{pick}^{{tree}}")]),
+            fork_git(&f.fork, &["rev-parse", &format!("{}^{{tree}}", codes[1])]),
+            "{shell}"
+        );
+        assert!(out.contains("Pushed: "), "{shell}: {out}");
+        assert_sync_lock_clean(&f);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_stops_for_a_session_with_a_live_process() {
+    let f = Fork::new("sync-session-pid");
+    let made = f.make("Mine", "mine.txt", "m\n");
+    let sessions = f.sessions_dir().join(format!("{}/sessions/0009", made.key));
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join("info"), "round=09\nrole=dev\n").unwrap();
+    let mut sleeper = Command::new("sleep").arg("30").spawn().unwrap();
+    fs::write(sessions.join("pid"), format!("{}\n", sleeper.id())).unwrap();
+    f.stopped(
+        &["sync"],
+        &format!(
+            "a blt-loop session runs for {}: main must not change under it.\n",
+            made.id
+        ),
+        &format!(
+            "wait for it (blt-loop session wait {}), then run blt-loop sync again",
+            made.id
+        ),
+    );
+    assert_sync_lock_clean(&f);
+    sleeper.kill().unwrap();
+    sleeper.wait().unwrap();
+    let out = f.ok(&["sync"]);
+    assert!(out.ends_with("\nNext: none\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_ignores_number_files_outside_open_and_closed() {
+    for shell in [false, true] {
+        let f = Fork::new(&format!(
+            "sync-odd-number-{}",
+            if shell { "shell" } else { "rust" }
+        ));
+        fs::create_dir_all(f.owner.join(".blt/archive")).unwrap();
+        fs::write(
+            f.owner.join(".blt/archive/notes.md"),
+            "---\nnumber: 999\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            f.owner.join(".blt/open/.hidden.md"),
+            "---\nnumber: 998\n---\n",
+        )
+        .unwrap();
+        f.commit_all(&f.owner, "Odd files upstream");
+        f.owner_issue("Owner one");
+        let made = f.make("Mine", "mine.txt", "m\n");
+        fs::write(
+            f.fork.join(".blt/closed/.hidden.md"),
+            "---\nnumber: 997\n---\n",
+        )
+        .unwrap();
+        f.commit_all(&f.fork, "Odd file");
+        let mut command = f.command(&f.fork, &["sync"], false);
+        if shell {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let o = command.output().unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert!(o.status.success(), "{shell}: {err}");
+        assert!(
+            out.contains(&format!("B2 ({}) -> B3\n", made.key)),
+            "{shell}: {out}"
+        );
+        assert_eq!(out.matches(" -> B").count(), 1, "{shell}: {out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_keeps_number_text() {
+    for shell in [false, true] {
+        let f = Fork::new(&format!(
+            "sync-number-text-{}",
+            if shell { "shell" } else { "rust" }
+        ));
+        let made = f.make("Mine", "mine.txt", "m\n");
+        let file = f.fork.join(format!(".blt/closed/{}.md", made.key));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("number: 2\n"), "{text}");
+        fs::write(&file, text.replacen("number: 2\n", "number: 02\n", 1)).unwrap();
+        f.commit_all(&f.fork, "Pad the number");
+        let head = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+        let mut command = f.command(&f.fork, &["sync"], false);
+        if shell {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let o = command.output().unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert_eq!(o.status.code(), Some(2), "{shell}: {err}");
+        let up = f.short(&f.fork, "upstream/main");
+        assert_eq!(
+            out,
+            format!(
+                "Upstream: upstream/main at {up} (no new commits)\nMain: up to date with upstream/main\n"
+            ),
+            "{shell}: {out}"
+        );
+        assert!(err.contains("got \"02\""), "{shell}: {err}");
+        assert!(
+            err.ends_with(&format!(
+                "blt-loop: blt update {} --number 2 failed.\nNext: fix the cause, then run blt-loop sync again\n",
+                made.key
+            )),
+            "{shell}: {err}"
+        );
+        assert_eq!(
+            fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(),
+            head,
+            "{shell}"
+        );
+        assert!(fs::read_to_string(&file).unwrap().contains("number: 02\n"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_refuses_conflict_on_issue_not_open_upstream() {
+    for shell in [false, true] {
+        let f = Fork::new(&format!(
+            "sync-closed-conflict-{}",
+            if shell { "shell" } else { "rust" }
+        ));
+        let id = add(&f.owner, "Closed upstream");
+        let key = key_of(&f.owner, &id);
+        ok(&f.owner, &["close", &id, "--reason", "done"]);
+        f.commit_all(&f.owner, "Close shared issue");
+        f.owner_push();
+        f.ok(&["sync"]);
+        let rel = format!(".blt/closed/{key}.md");
+        let file = f.fork.join(&rel);
+        let mut text = fs::read_to_string(&file).unwrap();
+        text.push_str("local line\n");
+        fs::write(&file, text).unwrap();
+        f.commit_all(&f.fork, "Touch the closed issue");
+        let head = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+        let bytes = fs::read(&file).unwrap();
+        fs::remove_file(f.owner.join(&rel)).unwrap();
+        f.commit_all(&f.owner, "Remove the closed issue");
+        f.owner_push();
+        let mut command = f.command(&f.fork, &["sync"], false);
+        if shell {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let o = command.output().unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert_eq!(o.status.code(), Some(2), "{shell}: {err}");
+        let up = f.short(&f.fork, "upstream/main");
+        assert_eq!(
+            out,
+            format!("Upstream: upstream/main at {up} (1 new commit)\n"),
+            "{shell}: {out}"
+        );
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: the rebase of main on upstream/main stopped at a conflict in: {rel}. Main is unchanged.\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n"
+            ),
+            "{shell}"
+        );
+        assert_eq!(
+            fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(),
+            head,
+            "{shell}"
+        );
+        assert_eq!(fs::read(&file).unwrap(), bytes, "{shell}");
+        assert_sync_lock_clean(&f);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_fetch_failure_keeps_refs_and_allows_retry() {
+    for shell in [false, true] {
+        let f = Fork::new(&format!(
+            "sync-fetch-{}",
+            if shell { "shell" } else { "rust" }
+        ));
+        f.owner_issue("Shared upstream");
+        let before = f.state();
+        let old_up = fork_git(&f.fork, &["rev-parse", "refs/remotes/upstream/main"]);
+        let output = sync_shim(
+            &f,
+            "fetch",
+            "git",
+            "if [ \"$3\" = fetch ]; then printf 'fetch stdout\\n'; printf 'fetch stderr\\n' >&2; exit 1; fi",
+            shell,
+        )
+        .output()
+        .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{shell}");
+        assert!(output.stdout.is_empty(), "{shell}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "blt-loop: git fetch upstream failed:\nfetch stdout\nfetch stderr\nNext: fix the cause (access to upstream), then run blt-loop sync again\n",
+            "{shell}"
+        );
+        assert_eq!(f.state(), before, "{shell}");
+        assert_eq!(
+            fork_git(&f.fork, &["rev-parse", "refs/remotes/upstream/main"]),
+            old_up
+        );
+        assert!(!f.fork.join(".git/blt-loop-fork-replay").exists());
+        assert_sync_lock_clean(&f);
+        assert!(f.ok(&["sync"]).ends_with("\nNext: none\n"), "{shell}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sync_skips_an_upstream_patch_before_cherry_pick() {
+    let f = Fork::new("sync-equivalent");
+    fs::write(f.fork.join("same.txt"), "same\n").unwrap();
+    f.commit_all(&f.fork, "Local copy of patch");
+    let old = fork_git(&f.fork, &["rev-parse", "HEAD"]).trim().to_string();
+    fs::write(f.owner.join("up.txt"), "up\n").unwrap();
+    f.commit_all(&f.owner, "Add up.txt");
+    fs::write(f.owner.join("same.txt"), "same\n").unwrap();
+    f.commit_all(&f.owner, "Upstream copy of patch");
+    f.owner_push();
+    let tip = fork_git(&f.owner, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    assert_ne!(old, tip);
+    let output = sync_shim(
+        &f,
+        "equivalent",
+        "git",
+        &format!(
+            "for last; do :; done\ncase \" $* \" in *\" cherry-pick -n \"*) if [ \"$last\" = '{old}' ]; then echo 'tried the equivalent commit' >&2; exit 1; fi;; esac"
+        ),
+        false,
+    )
+    .output()
+    .unwrap();
+    let out = String::from_utf8(output.stdout).unwrap();
+    let err = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{err}");
+    assert!(
+        out.contains("Main: rebased on upstream/main (no local commits on top)"),
+        "{out}"
+    );
+    assert_eq!(fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(), tip);
+    assert!(!f.fork.join(".git/blt-loop-fork-replay").exists());
+    assert_sync_lock_clean(&f);
+}
+
+#[cfg(unix)]
 const RECEIVE_GH: &str = r#"#!/bin/sh
 if [ "$1" = --version ]; then
     printf 'gh version 2.45.0\nhttps://cli.github.com/\n'

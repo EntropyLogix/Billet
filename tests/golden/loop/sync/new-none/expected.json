@@ -1,0 +1,30 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:base> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n\nNext: none\n"
+  },
+  {
+    "files": {
+      "work/fork/.git/refs/heads/main": {
+        "file": "<commit:up1>\n"
+      },
+      "work/fork/.git/refs/remotes/upstream/main": {
+        "file": "<commit:up1>\n"
+      },
+      "work/fork/up.txt": {
+        "file": "u\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:up1> (1 new commit)\nMain: rebased on upstream/main (no local commits on top)\nnumbers: no change\n\nNext: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:up1> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n\nNext: none\n"
+  }
+]

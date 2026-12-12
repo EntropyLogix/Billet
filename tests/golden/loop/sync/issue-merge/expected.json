@@ -1,0 +1,21 @@
+[
+  {
+    "files": {
+      "work/fork/.blt/open/3ccccc.md": {
+        "file": "---\nid: \"3ccccc\"\nnumber: 3\ntitle: \"Upstream title\"\nstatus: open\npriority: 4\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-03-03T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 3ccccc.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n- 2026-02-02 00:00:00 UTC submitted for review\n- 2026-03-03 00:00:00 UTC dev: local work\n\n## Notes\n\n- 2026-01-01 00:00:00 UTC dev: base note\n- 2026-02-02 00:00:00 UTC lead: up note\n  continued up\n- 2026-03-03 00:00:00 UTC dev: local note\n- 2026-04-04 00:00:00 UTC dev: ours tie\n- 2026-04-04 00:00:00 UTC lead: theirs tie\n\n"
+      },
+      "work/fork/.git/blt-loop-fork-replay": {
+        "file": "<commit:f1> <commit:newmain>\n"
+      },
+      "work/fork/.git/refs/heads/main": {
+        "file": "<commit:newmain>\n"
+      },
+      "work/fork/.git/refs/remotes/upstream/main": {
+        "file": "<commit:up1>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:up1> (1 new commit)\nMain: rebased on upstream/main (1 local commit on top)\nnumbers: no change\n\nNext: none\n"
+  }
+]

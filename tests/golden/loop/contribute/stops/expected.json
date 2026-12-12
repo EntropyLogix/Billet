@@ -1,0 +1,32 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B9 is open: only a closed issue goes upstream.\nNext: blt-loop dev B9, optionally after blt-loop design B9, blt-loop arch B9 and blt-loop audit B9\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nB6 is already upstream as B6.\n\nNext: none\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the code commit 1111111111111111111111111111111111111111 of B7 is not on main: no single commit in upstream/main..main has its change.\nNext: a person sends B7 by hand (see CONTRIBUTING.md, Send a change)\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the code commit 2222222222222222222222222222222222222222 of B8 is not on main: no single commit in upstream/main..main has its change.\nNext: a person sends B8 by hand (see CONTRIBUTING.md, Send a change)\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the code commit 2222222222222222222222222222222222222222 of B8 is not on main: no single commit in upstream/main..main has its change.\nNext: a person sends B8 by hand (see CONTRIBUTING.md, Send a change)\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  }
+]

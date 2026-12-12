@@ -30628,6 +30628,386 @@ fn loop_contribute_first_run_removes_the_new_branch_when_the_push_fails() {
 }
 
 #[cfg(unix)]
+fn contribute_shim(f: &Fork, tag: &str, tool: &str, script: &str, shell: bool) -> Command {
+    let real = match tool {
+        "blt" => PathBuf::from(env!("CARGO_BIN_EXE_blt")),
+        _ => real_tool(tool),
+    };
+    let mut command = f.command(&f.fork, &[], true);
+    let path = command
+        .get_envs()
+        .find(|(key, _)| key.to_string_lossy() == "PATH")
+        .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        .unwrap();
+    let shim = f.d.join(format!("shim-{tag}"));
+    fs::create_dir(&shim).unwrap();
+    fs::write(
+        shim.join(tool),
+        format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_TOOL\" \"$@\"\n"),
+    )
+    .unwrap();
+    set_mode(&shim.join(tool), 0o755);
+    command
+        .env("BILLET_REAL_TOOL", real)
+        .env("PATH", format!("{}:{path}", shim.display()));
+    if shell {
+        command.env_remove("BLT_LOOP_RUST");
+    }
+    command
+}
+
+#[cfg(unix)]
+fn assert_nothing_sent(f: &Fork, key: &str, main: &str, at: &str) {
+    assert_sync_lock_clean(f);
+    assert_eq!(fork_git(&f.fork, &["rev-parse", "HEAD"]), main, "{at}");
+    for dir in [&f.fork, &f.origin] {
+        let refs = fork_git(dir, &["for-each-ref"]);
+        assert!(!refs.contains(&format!("contribute/{key}")), "{at}: {refs}");
+    }
+    assert!(!fork_gh_log(f).contains("pr create"), "{at}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_stops_at_a_failed_step_and_the_next_run_works() {
+    for (tag, tool, script) in [
+        (
+            "ls-remote",
+            "git",
+            "case \" $* \" in *\" ls-remote origin \"*) echo injected >&2; exit 1;; esac",
+        ),
+        (
+            "worktree-add",
+            "git",
+            "case \" $* \" in *\" worktree add \"*) echo injected >&2; exit 1;; esac",
+        ),
+        (
+            "cherry-pick",
+            "git",
+            "case \" $* \" in *\" cherry-pick -n \"*) echo injected >&2; exit 1;; esac",
+        ),
+        (
+            "issue-commit",
+            "git",
+            "case \" $* \" in *\" -m Close Mine \"*) echo injected >&2; exit 1;; esac",
+        ),
+        (
+            "blt-update",
+            "blt",
+            "if [ \"$1\" = update ]; then echo injected >&2; exit 1; fi",
+        ),
+        (
+            "number-commit",
+            "git",
+            "case \" $* \" in *\" -m Renumber Mine \"*) echo injected >&2; exit 1;; esac",
+        ),
+        (
+            "branch",
+            "git",
+            "case \" $* \" in *\" branch -f contribute/\"*) echo injected >&2; exit 1;; esac",
+        ),
+    ] {
+        for shell in [false, true] {
+            let at = format!("{tag}-{}", if shell { "shell" } else { "rust" });
+            let f = Fork::new(&format!("contribute-fault-{at}"));
+            f.make("Local one", "one.txt", "1\n");
+            let made = f.make("Mine", "mine.txt", "m\n");
+            let (id, key) = (&made.id, &made.key);
+            let main = fork_git(&f.fork, &["rev-parse", "HEAD"]);
+            let short = f.short(&f.fork, &made.code);
+            let again = format!("then run blt-loop contribute {id} again\n");
+            let expected = match tag {
+                "ls-remote" => format!(
+                    "blt-loop: git ls-remote origin failed:\ninjected\nNext: fix the cause (access to origin), {again}"
+                ),
+                "worktree-add" => format!(
+                    "blt-loop: cannot make a temporary worktree in {}.\n",
+                    f.fork.join(".git/blt-loop-fork").display()
+                ),
+                "cherry-pick" => format!(
+                    "blt-loop: commit {short} (Add mine.txt) of {id} does not apply to upstream/main: conflict in injected . Main is unchanged.\nNext: find the local change that {id} builds on; if it is another issue, run blt-loop contribute with that issue first\n"
+                ),
+                "issue-commit" => format!(
+                    "blt-loop: the commit of the issue files failed.\nNext: fix the cause, {again}"
+                ),
+                "blt-update" => format!(
+                    "blt-loop: blt update {key} --number 2 failed on the branch.\nNext: fix the cause, {again}"
+                ),
+                "number-commit" => format!(
+                    "blt-loop: the commit of the new number failed.\nNext: fix the cause, {again}"
+                ),
+                _ => format!(
+                    "blt-loop: cannot make the branch contribute/{key}.\nNext: fix the cause, {again}"
+                ),
+            };
+            let output = contribute_shim(&f, tag, tool, script, shell)
+                .args(["contribute", id])
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert_eq!(output.status.code(), Some(2), "{at}: {err}");
+            assert_eq!(err, expected, "{at}");
+            assert_nothing_sent(&f, key, &main, &at);
+            let out = f.ok(&["contribute", id]);
+            assert!(out.contains("Pull request: "), "{at}: {out}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_ends_on_term_and_the_next_run_works() {
+    for shell in [false, true] {
+        let at = if shell { "shell" } else { "rust" };
+        let f = Fork::with_template(
+            &format!("contribute-term-{at}"),
+            "- [ ] `[ ! -f \"$GH_DIR/kill\" ] || kill -TERM \"$(head -n 1 ../.pid)\"`\n",
+        );
+        let made = f.make("Mine", "mine.txt", "m\n");
+        let main = fork_git(&f.fork, &["rev-parse", "HEAD"]);
+        fs::write(f.d.join("kill"), "").unwrap();
+        let mut command = f.command(&f.fork, &["contribute", &made.id], true);
+        if shell {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let output = command.output().unwrap();
+        let err = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(143), "{at}: {err}");
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(out.ends_with("Gates: running\n"), "{at}: {out}");
+        assert_nothing_sent(&f, &made.key, &main, at);
+        fs::remove_file(f.d.join("kill")).unwrap();
+        let out = f.ok(&["contribute", &made.id]);
+        assert!(out.contains("Pull request: "), "{at}: {out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_ends_on_term_while_it_checks_the_origin_tip() {
+    for shell in [false, true] {
+        let at = if shell { "shell" } else { "rust" };
+        let f = Fork::new(&format!("contribute-term-tip-{at}"));
+        let made = f.make("Mine", "mine.txt", "1\n");
+        f.ok(&["contribute", &made.id]);
+        let branch = format!("contribute/{}", made.key);
+        fs::write(f.owner.join("other.txt"), "o\n").unwrap();
+        f.commit_all(&f.owner, "Other work");
+        fork_git(
+            &f.owner,
+            &[
+                "push",
+                "-q",
+                "--force",
+                f.origin.to_str().unwrap(),
+                &format!("HEAD:refs/heads/{branch}"),
+            ],
+        );
+        let before = f.state();
+        let script = format!(
+            "case \" $* \" in *\" fetch -q --no-tags \"*) kill -TERM \"$(head -n 1 '{}')\";; esac",
+            f.fork.join(".git/blt-loop-fork/.pid").display()
+        );
+        let output = contribute_shim(&f, "term", "git", &script, shell)
+            .args(["contribute", &made.id])
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(143), "{at}: {err}");
+        assert_eq!(err, "", "{at}");
+        f.assert_clean_stop(&before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_names_the_repository_and_the_owner_from_the_remote_urls() {
+    for (index, (upstream, origin, repo, head)) in [
+        (
+            "https://github.com/OWNER/REPO.git",
+            "git@github.com:CONTRIB/REPO.git",
+            "OWNER/REPO",
+            "CONTRIB:",
+        ),
+        (
+            "git@github.com:OWNER/REPO/",
+            "ssh://git@github.com/CONTRIB/REPO",
+            "OWNER/REPO",
+            "CONTRIB:",
+        ),
+        (
+            "https://user@git.example.com/OWNER/REPO",
+            "https://git.example.com/CONTRIB/REPO",
+            "git.example.com/OWNER/REPO",
+            "CONTRIB:",
+        ),
+        (
+            "git@git.example.com:OWNER/REPO.git",
+            "/srv/CONTRIB/REPO",
+            "git.example.com/OWNER/REPO",
+            "",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for shell in [false, true] {
+            let at = format!("{index}-{}", if shell { "shell" } else { "rust" });
+            let f = Fork::new(&format!("contribute-urls-{at}"));
+            let made = f.make("Mine", "mine.txt", "1\n");
+            let script = format!(
+                "case \" $* \" in\n\
+                 *\" remote get-url upstream \") echo '{upstream}'; exit 0;;\n\
+                 *\" remote get-url origin \") echo '{origin}'; exit 0;;\n\
+                 esac"
+            );
+            let output = contribute_shim(&f, "urls", "git", &script, shell)
+                .args(["contribute", &made.id])
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{at}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let log = fork_gh_log(&f);
+            let branch = format!("contribute/{}", made.key);
+            assert!(
+                log.contains(&format!("pr list --repo {repo} --head {branch} --state")),
+                "{at}: {log}"
+            );
+            assert!(
+                log.contains(&format!(
+                    "pr create --repo {repo} --base main --head {head}{branch} --title"
+                )),
+                "{at}: {log}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_does_not_wait_for_a_gate_background_child() {
+    struct KillPid(PathBuf);
+    impl Drop for KillPid {
+        fn drop(&mut self) {
+            if let Ok(pid) = fs::read_to_string(&self.0) {
+                let pid = pid.trim();
+                if !pid.is_empty() {
+                    let _ = Command::new("kill").args(["-TERM", pid]).status();
+                }
+            }
+        }
+    }
+    let mut errs = Vec::new();
+    for shell in [false, true] {
+        let at = if shell { "shell" } else { "rust" };
+        let f = Fork::with_template(
+            &format!("contribute-gate-bg-{at}"),
+            "- [ ] `sleep 30 & echo $! >\"$GH_DIR/bg.pid\"; echo started`\n- [ ] `echo stop && false`\n",
+        );
+        let _guard = KillPid(f.d.join("bg.pid"));
+        let made = f.make("Mine", "mine.txt", "1\n");
+        let mut command = f.command(&f.fork, &["contribute", &made.id], true);
+        if shell {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let start = std::time::Instant::now();
+        let output = command.output().unwrap();
+        let elapsed = start.elapsed();
+        drop(_guard);
+        let out = String::from_utf8_lossy(&output.stdout).into_owned();
+        let err = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "{at}: gate waited for background child ({elapsed:?})"
+        );
+        assert_eq!(output.status.code(), Some(2), "{at}: {err}");
+        assert!(out.ends_with("Gates: running\n"), "{at}: {out}");
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: the gates fail on contribute/{}:\necho stop && false\nstop\nNext: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n",
+                made.key
+            ),
+            "{at}"
+        );
+        assert!(!f.fork.join(".git/blt-loop-fork").exists(), "{at}");
+        errs.push(err.replace(&made.key, "<KEY>"));
+    }
+    assert_eq!(errs[0], errs[1]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_contribute_gate_crlf_blt_dir_and_tail_limit() {
+    let mut blt_dir_errs = Vec::new();
+    let mut tail_errs = Vec::new();
+    for shell in [false, true] {
+        let at = if shell { "shell" } else { "rust" };
+        let run_case = |name: &str, template: &str, blt_dir: bool| -> (Fork, String, Output) {
+            let f = Fork::with_template(&format!("{name}-{at}"), template);
+            let made = f.make("Mine", "mine.txt", "1\n");
+            let mut command = f.command(&f.fork, &["contribute", &made.id], true);
+            if blt_dir {
+                command.env("BLT_DIR", f.fork.join(".blt"));
+            }
+            if shell {
+                command.env_remove("BLT_LOOP_RUST");
+            }
+            let output = command.output().unwrap();
+            (f, made.key, output)
+        };
+
+        let (_, _, crlf) = run_case("contribute-crlf", "- [ ] `echo crlf-ok`\r\n", false);
+        let crlf_out = String::from_utf8_lossy(&crlf.stdout).into_owned();
+        let crlf_err = String::from_utf8_lossy(&crlf.stderr).into_owned();
+        assert_eq!(crlf.status.code(), Some(0), "{at}: {crlf_err}");
+        assert!(
+            crlf_out.contains("Gates: running\nGates: passed\nPushed: "),
+            "{at}: {crlf_out}"
+        );
+        assert_eq!(crlf_err, "", "{at}");
+
+        let (f, key, env_gate) = run_case(
+            "contribute-blt-dir",
+            "- [ ] `printf 'BLT_DIR=<%s>\\n' \"${BLT_DIR:-}\"; false`\n",
+            true,
+        );
+        let env_err = String::from_utf8_lossy(&env_gate.stderr).into_owned();
+        assert_eq!(env_gate.status.code(), Some(2), "{at}: {env_err}");
+        assert!(env_err.contains("\nBLT_DIR=<>\n"), "{at}: {env_err}");
+        blt_dir_errs.push(
+            env_err
+                .replace(&key, "<KEY>")
+                .replace(&f.fork.display().to_string(), "<FORK>"),
+        );
+
+        let (_, key, tail_gate) = run_case(
+            "contribute-tail",
+            "- [ ] `i=1; while [ \"$i\" -le 25 ]; do echo \"line-$i\"; i=$((i+1)); done; false`\n",
+            false,
+        );
+        let tail_err = String::from_utf8_lossy(&tail_gate.stderr).into_owned();
+        assert_eq!(tail_gate.status.code(), Some(2), "{at}: {tail_err}");
+        let expected_tail: String = (6..=25).map(|n| format!("line-{n}\n")).collect();
+        assert_eq!(
+            tail_err,
+            format!(
+                "blt-loop: the gates fail on contribute/{key}:\ni=1; while [ \"$i\" -le 25 ]; do echo \"line-$i\"; i=$((i+1)); done; false\n{expected_tail}Next: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n"
+            ),
+            "{at}"
+        );
+        assert!(!tail_err.contains("line-5\n"), "{at}: {tail_err}");
+        tail_errs.push(tail_err.replace(&key, "<KEY>"));
+    }
+    assert_eq!(blt_dir_errs[0], blt_dir_errs[1]);
+    assert_eq!(tail_errs[0], tail_errs[1]);
+}
+
+#[cfg(unix)]
 fn ended_process_id() -> u32 {
     let mut child = Command::new("true").spawn().unwrap();
     let id = child.id();
@@ -30886,6 +31266,9 @@ fn loop_sync_and_contribute_do_not_remove_the_worktree_of_a_run_that_goes_on() {
 
 #[cfg(unix)]
 fn real_tool(name: &str) -> PathBuf {
+    if name == "blt" {
+        return PathBuf::from(env!("CARGO_BIN_EXE_blt"));
+    }
     std::env::var("PATH")
         .unwrap()
         .split(':')

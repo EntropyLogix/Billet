@@ -436,6 +436,7 @@ mod tests {
             deferred: String::new(),
             docs: "docs".to_string(),
             notes: String::new(),
+            depends_on: Vec::new(),
             history: String::new(),
             rounds: 1,
             reopen_rounds: 0,

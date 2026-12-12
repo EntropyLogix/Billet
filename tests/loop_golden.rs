@@ -81,6 +81,10 @@ fn native_name() -> &'static str {
     }
 }
 
+fn rust_entry(sand: &Sandbox) -> PathBuf {
+    sand.home.join("loop/bin").join(native_name())
+}
+
 fn harness_git(args: &[&str], cwd: &Path) -> Result<String, String> {
     let out = Command::new(real_git()?)
         .args(args)
@@ -100,7 +104,7 @@ fn harness_git(args: &[&str], cwd: &Path) -> Result<String, String> {
 }
 
 fn child_path(sand: &Sandbox) -> Result<OsString, String> {
-    let mut parts: Vec<PathBuf> = vec![sand.bin.clone()];
+    let mut parts: Vec<PathBuf> = vec![sand.bin.clone(), sand.home.join("loop/bin")];
     if let Some(dir) = real_blt().parent() {
         parts.push(dir.to_path_buf());
     }
@@ -126,8 +130,32 @@ impl Mode {
 
 fn expand_env(sand: &Sandbox, env: &BTreeMap<String, String>, out: &mut Vec<(OsString, OsString)>) {
     for (key, value) in env {
-        out.push((key.clone().into(), sand.expand(value).into()));
+        let value = value.replace("${BIN}", &sand.bin.to_string_lossy());
+        #[cfg(windows)]
+        let value = value.replace("${GIT_CMD}", &git_cmd().to_string_lossy());
+        out.push((key.clone().into(), sand.expand(&value).into()));
     }
+}
+
+#[cfg(windows)]
+fn git_cmd() -> PathBuf {
+    let out = Command::new(real_git().unwrap())
+        .arg("--exec-path")
+        .output()
+        .unwrap();
+    let exec = PathBuf::from(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim()
+            .replace('/', "\\"),
+    );
+    if let Some(root) = exec.ancestors().nth(3) {
+        let cmd = root.join("cmd");
+        if cmd.join("git.exe").is_file() && !cmd.join("sh.exe").is_file() {
+            return cmd;
+        }
+    }
+    exec.parent().and_then(Path::parent).unwrap().join("bin")
 }
 
 fn step_env(
@@ -172,6 +200,7 @@ fn run_steps(
     sand: &Sandbox,
     steps: &[Step],
     env: &[(OsString, OsString)],
+    stub: &Path,
     names: &mut CommitNames,
     ctx: &str,
 ) -> Result<(), String> {
@@ -253,6 +282,22 @@ fn run_steps(
                 #[cfg(not(unix))]
                 return Err(format!("{at}: {}: tool link is Unix only", link.display()));
             }
+            Step::WrapTool { tool, dir } => {
+                let target = match tool.as_str() {
+                    "git" => Some(real_git()?),
+                    "blt" => Some(real_blt().to_path_buf()),
+                    "gh" => None,
+                    _ => unreachable!(),
+                };
+                stubs::install_wrapper(
+                    &sand.place(dir)?,
+                    stub,
+                    tool,
+                    &sand.state.join("stub"),
+                    target.as_deref(),
+                )
+                .map_err(|e| format!("{at}: wrap_tool {tool}: {e}"))?;
+            }
             Step::Git { args, cwd } | Step::Blt { args, cwd } => {
                 let (tool, label) = match step {
                     Step::Git { .. } => (real_git()?, "git"),
@@ -260,7 +305,7 @@ fn run_steps(
                 };
                 let out = checked(
                     Command::new(tool)
-                        .args(args.iter().map(|a| sand.expand(a)).collect::<Vec<_>>())
+                        .args(args.iter().map(|a| sand.expand_text(a)).collect::<Vec<_>>())
                         .current_dir(sand.place(cwd)?)
                         .env_clear()
                         .envs(env.iter().cloned()),
@@ -307,6 +352,68 @@ fn commits_id(sand: &Sandbox, dir: &Path, rev: &str) -> Result<String, String> {
     String::from_utf8(out.stdout)
         .map(|s| s.trim().to_string())
         .map_err(|_| "commit id is not UTF-8".to_string())
+}
+
+fn commit_by_subject(sand: &Sandbox, dir: &Path, subject: &str) -> Result<String, String> {
+    let env = step_env(sand, &BTreeMap::new(), None)?;
+    let cat = Command::new(real_git()?)
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objecttype)\t%(objectname)",
+        ])
+        .env_clear()
+        .envs(env.iter().cloned())
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("git cat-file: {e}"))?;
+    if !cat.status.success() {
+        return Err(format!(
+            "git cat-file failed: {}",
+            String::from_utf8_lossy(&cat.stderr)
+        ));
+    }
+    let commits: Vec<&str> = std::str::from_utf8(&cat.stdout)
+        .map_err(|_| "git cat-file output is not UTF-8".to_string())?
+        .lines()
+        .filter_map(|line| line.strip_prefix("commit\t"))
+        .collect();
+    if commits.is_empty() {
+        return Err(format!("no commit with subject {subject:?}"));
+    }
+    let out = Command::new(real_git()?)
+        .arg("-C")
+        .arg(dir)
+        .args(["log", "--no-walk=unsorted", "--format=%H%x09%s"])
+        .args(&commits)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("git log: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git log failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let text =
+        String::from_utf8(out.stdout).map_err(|_| "git log output is not UTF-8".to_string())?;
+    let mut matches = Vec::new();
+    for line in text.lines() {
+        if let Some((id, subj)) = line.split_once('\t')
+            && subj == subject
+        {
+            matches.push(id.to_string());
+        }
+    }
+    match matches.len() {
+        1 => Ok(matches.pop().unwrap()),
+        0 => Err(format!("no commit with subject {subject:?}")),
+        n => Err(format!("{n} commits with subject {subject:?}")),
+    }
 }
 
 fn needs_commits(recipe: &Recipe) -> bool {
@@ -407,7 +514,7 @@ fn exec_call(
 ) -> Result<Output, String> {
     let mut cmd = match (entry, mode) {
         (Some(entry), _) => Command::new(entry),
-        (None, Mode::Rust(_)) => Command::new(sand.bin.join(native_name())),
+        (None, Mode::Rust(_)) => Command::new(rust_entry(sand)),
         (None, Mode::Shell(_) | Mode::Handoff(..)) => Command::new(sand.bin.join("blt-loop")),
     };
     cmd.args(args.iter().map(|a| sand.expand(a)).collect::<Vec<_>>())
@@ -452,14 +559,10 @@ fn set_up_mode(
     let script = match mode {
         Mode::Shell(script) | Mode::Handoff(script, _) => script,
         Mode::Rust(exe) => {
-            let target = match entry {
-                Some(entry) => {
-                    fs::create_dir_all(entry.parent().ok_or("entry must be in a folder")?)
-                        .map_err(|e| format!("entry folder: {e}"))?;
-                    entry
-                }
-                None => &sand.bin.join(native_name()),
-            };
+            let default_entry = rust_entry(sand);
+            let target = entry.unwrap_or(&default_entry);
+            fs::create_dir_all(target.parent().ok_or("entry must be in a folder")?)
+                .map_err(|e| format!("entry folder: {e}"))?;
             stubs::copy_executable(stub, Path::new(exe), target)?;
             return Ok(());
         }
@@ -607,7 +710,9 @@ fn run_case(
     ctx: &str,
 ) -> Result<Vec<Value>, String> {
     stubs::install(&sand.bin, stub, &recipe.stubs)?;
-    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs)?;
+    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs, &|s| {
+        sand.expand_text(s)
+    })?;
     let entry = recipe
         .entry
         .as_ref()
@@ -615,7 +720,7 @@ fn run_case(
     set_up_mode(sand, mode, entry.as_deref(), stub)?;
     let env = step_env(sand, &recipe.env, None)?;
     let mut names = CommitNames::default();
-    run_steps(sand, &recipe.setup, &env, &mut names, ctx)?;
+    run_steps(sand, &recipe.setup, &env, stub, &mut names, ctx)?;
     let roots = normalize::roots(sand);
     let watch_commits = needs_commits(recipe);
     let mut results = Vec::new();
@@ -623,7 +728,7 @@ fn run_case(
     for (i, call) in recipe.calls.iter().enumerate() {
         let at = format!("{ctx} call {i}");
         let mut env = step_env(sand, &recipe.env, Some(&call.env))?;
-        run_steps(sand, &call.setup, &env, &mut names, &at)?;
+        run_steps(sand, &call.setup, &env, stub, &mut names, &at)?;
         env.retain(|(key, _)| !call.unset_env.iter().any(|name| key == name.as_str()));
         let args = call
             .args
@@ -693,8 +798,11 @@ fn run_case(
         };
         for (name, pin) in &call.pins {
             let dir = sand.work(&pin.repo);
-            let id =
-                commits_id(sand, &dir, &pin.rev).map_err(|e| format!("{at}: pin {name}: {e}"))?;
+            let id = match &pin.target {
+                recipe::PinTarget::Rev(rev) => commits_id(sand, &dir, rev),
+                recipe::PinTarget::Subject(subject) => commit_by_subject(sand, &dir, subject),
+            }
+            .map_err(|e| format!("{at}: pin {name}: {e}"))?;
             names.pin(&id, name).map_err(|e| format!("{at}: {e}"))?;
         }
         if watch_commits {
@@ -812,6 +920,9 @@ fn modes(recipe: &Recipe) -> Result<Vec<Mode>, String> {
         return Ok(Vec::new());
     }
     if recipe.linux_only && !cfg!(target_os = "linux") {
+        return Ok(Vec::new());
+    }
+    if recipe.windows_only && !cfg!(windows) {
         return Ok(Vec::new());
     }
     let shell_required = recipe.source == Source::Recorded
@@ -1152,7 +1263,10 @@ fn rust_version_warning_quotes_reinstall_commands() {
     }))
     .unwrap();
     stubs::install(&sand.bin, &stub, &recipe.stubs).unwrap();
-    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs).unwrap();
+    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs, &|s| {
+        sand.expand_text(s)
+    })
+    .unwrap();
     let env = step_env(&sand, &recipe.env, None).unwrap();
     let check = |command: &str| {
         let out = exec_call(
@@ -1382,7 +1496,7 @@ fn invoke_needs_no_tools_and_config_needs_only_blt_and_git() {
     let stub = stubs::build(&sand.store).unwrap();
     let mode = Mode::Rust(rust_loop().unwrap().to_string());
     set_up_mode(&sand, &mode, None, &stub).unwrap();
-    let entry = sand.bin.join(native_name());
+    let entry = rust_entry(&sand);
     fs::create_dir_all(sand.root.join("xdg/config/blt")).unwrap();
     fs::write(
         sand.root.join("xdg/config/blt/loop.json"),
@@ -1429,7 +1543,7 @@ fn invoke_prefers_appdata_over_xdg_config_home() {
     let stub = stubs::build(&sand.store).unwrap();
     let mode = Mode::Rust(rust_loop().unwrap().to_string());
     set_up_mode(&sand, &mode, None, &stub).unwrap();
-    let entry = sand.bin.join(native_name());
+    let entry = rust_entry(&sand);
     let appdata = sand.home.join("AppData/Roaming/blt");
     fs::create_dir_all(&appdata).unwrap();
     fs::write(appdata.join("loop.json"), "{\"invoke\": \"here\"}\n").unwrap();
@@ -1474,7 +1588,10 @@ fn handoff_execs_the_checked_file_for_a_bare_name() {
         "calls": [{"args": ["help", "a b"]}]
     }))
     .unwrap();
-    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs).unwrap();
+    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs, &|s| {
+        sand.expand_text(s)
+    })
+    .unwrap();
     std::os::unix::fs::symlink(stub, sand.work.join("claude")).unwrap();
     std::os::unix::fs::symlink(real_blt(), sand.bin.join("claude")).unwrap();
     for path in [sand.root.join("absent"), sand.bin.clone()] {
@@ -2159,7 +2276,7 @@ fn stub_dispatches_and_refuses() {
             },
         ],
     );
-    stubs::write_cfg(&state, &map).unwrap();
+    stubs::write_cfg(&state, &map, &|s| s.to_string()).unwrap();
     let t1 = sand.bin.join(tool);
     fs::hard_link(&exe, &t1)
         .or_else(|_| fs::copy(&exe, &t1).map(|_| ()))
@@ -2197,7 +2314,7 @@ fn stub_dispatches_and_refuses() {
     assert!(stubs::violations(&state).unwrap().is_some());
     let other = Sandbox::new("stub2").unwrap();
     let state2 = other.state.join("stub");
-    stubs::write_cfg(&state2, &map).unwrap();
+    stubs::write_cfg(&state2, &map, &|s| s.to_string()).unwrap();
     let t2 = other.bin.join(tool);
     fs::hard_link(&exe, &t2)
         .or_else(|_| fs::copy(&exe, &t2).map(|_| ()))
@@ -2212,4 +2329,84 @@ fn stub_dispatches_and_refuses() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("unexpected"));
     let bad = stubs::violations(&state2).unwrap().unwrap();
     assert!(bad.contains("t1"), "{bad}");
+}
+
+#[test]
+fn wrap_tool_runs_target_with_args_and_status() {
+    let temp = sandbox::Temp::new("wrap-tool").unwrap();
+    let exe = stubs::build(temp.path()).unwrap();
+    let sand = Sandbox::new("wrap-tool").unwrap();
+    let tools = sand.work.join("tools");
+    let state = sand.state.join("stub");
+    stubs::install_wrapper(&tools, &exe, "blt", &state, Some(real_blt())).unwrap();
+    let wrapped = tools.join(if cfg!(windows) { "blt.exe" } else { "blt" });
+    let out = Command::new(&wrapped)
+        .arg("--version")
+        .env("BLT_GOLDEN_STUB_DIR", &state)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        format!("blt {}", env!("CARGO_PKG_VERSION"))
+    );
+    assert!(stubs::violations(&state).unwrap().is_none());
+}
+
+#[test]
+fn pin_by_subject_names_dangling_commit_and_rejects_ambiguous() {
+    let sand = Sandbox::new("pin-subject").unwrap();
+    let env = step_env(&sand, &BTreeMap::new(), None).unwrap();
+    let repo = sand.work.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_at(&repo, &env, &["init", "-q", "-b", "main"]);
+    let main_id = commit(&repo, &env, "Main commit");
+    git_at(&repo, &env, &["checkout", "-q", "--detach", "HEAD"]);
+    let dangling = commit(&repo, &env, "Close Mine");
+    git_at(&repo, &env, &["checkout", "-q", "main"]);
+    assert_eq!(
+        commit_by_subject(&sand, &repo, "Close Mine").unwrap(),
+        dangling
+    );
+    assert!(commit_by_subject(&sand, &repo, "Missing").is_err());
+
+    let mut names = CommitNames::default();
+    names.pin(&dangling, "close-mine").unwrap();
+    scan_repo(&env, &repo, None, &mut names, 0).unwrap();
+    let rule_commit = rule(recipe::Target::Stdout, "Committed: ", " ", Kind::Commit);
+    let normalized = normalize_stdout(
+        format!("Committed: {} Close Mine", &dangling[..7]).as_bytes(),
+        std::slice::from_ref(&rule_commit),
+        &names,
+    )
+    .unwrap();
+    assert_eq!(normalized, b"Committed: <commit:close-mine> Close Mine");
+
+    let actual = vec![out_json(&CallOut {
+        days: Vec::new(),
+        status: 0,
+        stdout: normalized,
+        stderr: Vec::new(),
+        files: BTreeMap::new(),
+    })];
+    let wrong = vec![out_json(&CallOut {
+        days: Vec::new(),
+        status: 0,
+        stdout: format!(
+            "Committed: <commit:{}> Close Mine",
+            names.token(&main_id).unwrap()
+        )
+        .into_bytes(),
+        stderr: Vec::new(),
+        files: BTreeMap::new(),
+    })];
+    assert!(compare(&actual, &wrong, "pin-subject-swap").is_err());
+
+    git_at(&repo, &env, &["checkout", "-q", "--detach", "HEAD"]);
+    fs::write(repo.join("extra"), "x\n").unwrap();
+    git_at(&repo, &env, &["add", "extra"]);
+    let _dup = commit(&repo, &env, "Close Mine");
+    git_at(&repo, &env, &["checkout", "-q", "main"]);
+    assert!(commit_by_subject(&sand, &repo, "Close Mine").is_err());
 }

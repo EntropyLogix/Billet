@@ -1,4 +1,7 @@
+mod contribute;
 mod merge;
+
+pub(crate) use contribute::run as run_contribute;
 
 use crate::issue::{self, command};
 use crate::session_state::{pid_running, root_hash, session_running, state_root};
@@ -92,6 +95,7 @@ struct Sync {
     work: PathBuf,
     up: Upstream,
     signals: Option<Signals>,
+    contribution: Option<Vec<u8>>,
 }
 
 struct ForkLock {
@@ -324,18 +328,23 @@ impl ForkLock {
             }
         }
         sync.signals = Some(Signals::install());
+        let lock = ForkLock {
+            root: sync.root.clone(),
+            main: sync.main.clone(),
+            tmp,
+        };
+        lock.mark(sync);
+        Ok(lock)
+    }
+
+    fn mark(&self, sync: &Sync) {
         let mark = cat(&[
             std::process::id().to_string().as_bytes(),
             b"\n",
             &sync.again(),
             b"\n",
         ]);
-        let _ = fs::write(tmp.join(".pid"), mark);
-        Ok(ForkLock {
-            root: sync.root.clone(),
-            main: sync.main.clone(),
-            tmp,
-        })
+        let _ = fs::write(self.tmp.join(".pid"), mark);
     }
 
     fn clear(&self) {
@@ -366,6 +375,24 @@ fn first_record(cwd: &Path) -> Option<(PathBuf, bool)> {
 }
 
 type NumLine = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, Vec<u8>);
+
+#[derive(Clone, Copy)]
+enum PickFilter<'a> {
+    Closed(&'a [Vec<u8>]),
+    Registry,
+}
+
+fn registry_path(path: &[u8]) -> bool {
+    let mut parts = path.split(|b| *b == b'/');
+    let mut last = parts.next().unwrap_or_default();
+    for part in parts {
+        if last == b".blt" {
+            return true;
+        }
+        last = part;
+    }
+    false
+}
 
 struct Replay {
     head: Vec<u8>,
@@ -409,6 +436,10 @@ impl Sync {
     }
 
     fn git_wt(&self, args: &[&[u8]]) -> Command {
+        self.git_opts(&[], args)
+    }
+
+    fn git_opts(&self, opts: &[&[u8]], args: &[&[u8]]) -> Command {
         let mut cmd = self.tool("git").unwrap_or_else(|| {
             let mut cmd = Command::new("git");
             cmd.current_dir(&self.root);
@@ -418,6 +449,9 @@ impl Sync {
             .arg(crate::paths::plain(&self.work).as_ref())
             .arg("-c")
             .arg("core.hooksPath=/dev/null");
+        for opt in opts {
+            cmd.arg("-c").arg(os_from_bytes(opt));
+        }
         for arg in args {
             cmd.arg(os_from_bytes(arg));
         }
@@ -480,8 +514,19 @@ impl Sync {
         }
     }
 
+    fn action(&self) -> &[u8] {
+        if self.contribution.is_some() {
+            b"contribute"
+        } else {
+            b"sync"
+        }
+    }
+
     fn again(&self) -> Vec<u8> {
-        cat(&[&self.loop_cmd(), b" sync"])
+        match &self.contribution {
+            Some(id) => cat(&[&self.loop_cmd(), b" contribute ", id]),
+            None => cat(&[&self.loop_cmd(), b" sync"]),
+        }
     }
 
     fn stop(&self, message: &[u8], next: &[u8]) -> u8 {
@@ -495,7 +540,7 @@ impl Sync {
         )
     }
 
-    fn checks(&mut self) -> Result<(), u8> {
+    fn checks(&mut self) -> Result<(Vec<u8>, Option<Vec<u8>>), u8> {
         self.sig()?;
         let main = self.main.clone();
         if !Self::quiet(&mut self.git(&main, &[b"remote", b"get-url", b"upstream"])) {
@@ -504,7 +549,13 @@ impl Sync {
                 b"git remote add upstream URL (the repository you forked)",
             ));
         }
-        let _ = Self::out(&mut self.git(&main, &[b"remote", b"get-url", b"upstream"]));
+        let up_url = Self::out(&mut self.git(&main, &[b"remote", b"get-url", b"upstream"]))
+            .map(|(data, _)| trimmed(&data).to_vec())
+            .unwrap_or_default();
+        let mut origin_url = None;
+        if self.contribution.is_some() {
+            origin_url = Some(self.check_contribute_remotes(&up_url)?);
+        }
         let (heads, ok) =
             Self::merged(self.git(&main, &[b"ls-remote", b"--symref", b"upstream", b"HEAD"]))
                 .unwrap_or_default();
@@ -549,7 +600,8 @@ impl Sync {
         self.sig()?;
         if self.code.as_ref().is_some_and(|code| *code != self.main) || branch != self.mb {
             let message = cat(&[
-                b"sync runs in the main checkout ",
+                self.action(),
+                b" runs in the main checkout ",
                 &path_bytes(&self.main),
                 b", on ",
                 &self.mb,
@@ -574,7 +626,7 @@ impl Sync {
         }
         self.sessions()?;
         self.stay()?;
-        Ok(())
+        Ok((up_url, origin_url))
     }
 
     fn sessions(&self) -> Result<(), u8> {
@@ -1027,7 +1079,7 @@ impl Sync {
             .collect()
     }
 
-    fn filtered(&self, commit: &[u8], closed: &[Vec<u8>]) -> Option<Vec<u8>> {
+    fn filtered(&self, commit: &[u8], filter: PickFilter<'_>) -> Option<Vec<u8>> {
         let verify = cat(&[commit, b"^"]);
         let (parent, ok) =
             Self::out(&mut self.git_wt(&[b"rev-parse", b"-q", b"--verify", &verify]))?;
@@ -1038,7 +1090,10 @@ impl Sync {
         let paths: Vec<Vec<u8>> = self
             .diff_tree(&parent, commit)
             .into_iter()
-            .filter(|path| self.closed_path(path, closed).is_some())
+            .filter(|path| match &filter {
+                PickFilter::Closed(closed) => self.closed_path(path, closed).is_some(),
+                PickFilter::Registry => registry_path(path),
+            })
             .collect();
         if paths.is_empty() {
             return Some(commit.to_vec());
@@ -1209,11 +1264,13 @@ impl Sync {
         Ok(())
     }
 
-    fn resolve(&self, commit: &[u8]) -> Result<(), Vec<Vec<u8>>> {
+    fn resolve(&self, commit: &[u8], merge_issues: bool) -> Result<(), Vec<Vec<u8>>> {
         let mut conflicts: Vec<Vec<u8>> = Vec::new();
         let mut done: Vec<Vec<u8>> = Vec::new();
         for file in self.unmerged() {
-            let key = issue_key(&self.reg_rel, &file);
+            let key = merge_issues
+                .then(|| issue_key(&self.reg_rel, &file))
+                .flatten();
             match key {
                 Some(key) if self.up.open.contains_key(&key) => {
                     if done.contains(&key) {
@@ -1236,20 +1293,19 @@ impl Sync {
         Ok(())
     }
 
-    fn pick(&self, commit: &[u8], closed: &[Vec<u8>]) -> Result<bool, Vec<Vec<u8>>> {
-        let source = if closed.is_empty() {
-            commit.to_vec()
-        } else {
-            match self.filtered(commit, closed) {
+    fn pick(&self, commit: &[u8], filter: PickFilter<'_>) -> Result<bool, Vec<Vec<u8>>> {
+        let source = match filter {
+            PickFilter::Closed([]) => commit.to_vec(),
+            _ => match self.filtered(commit, filter) {
                 Some(source) => source,
                 None => return Err(vec![cat(&[b"the files of commit ", commit])]),
-            }
+            },
         };
         let (out, ok) =
             Self::merged(self.git_wt(&[b"cherry-pick", b"-n", &source])).unwrap_or_default();
         if !ok {
             if !self.unmerged().is_empty() {
-                self.resolve(commit)?;
+                self.resolve(commit, matches!(filter, PickFilter::Closed(_)))?;
             } else {
                 let flat: Vec<u8> = out
                     .iter()
@@ -1315,7 +1371,7 @@ impl Sync {
                 continue;
             }
             self.sig()?;
-            let picked = self.pick(commit, &closed);
+            let picked = self.pick(commit, PickFilter::Closed(&closed));
             self.sig()?;
             match picked {
                 Err(conflicts) => {
@@ -1600,7 +1656,7 @@ impl Sync {
 
     fn go(&mut self) -> Result<(), u8> {
         let lock = ForkLock::acquire(self)?;
-        self.checks()?;
+        let _ = self.checks()?;
         self.sync_run(&lock)?;
         drop(lock);
         self.sig()
@@ -1650,38 +1706,27 @@ fn prefix_of(registry: Option<&[u8]>, root: &Path) -> String {
     }
 }
 
-pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
-    let Ok(cwd) = env::current_dir() else {
-        return Ok(2);
-    };
-    let Ok(here) = crate::paths::canonical(&cwd) else {
-        return Ok(2);
-    };
-    if let Err(code) = issue::need(&here) {
-        return Ok(code);
-    }
-    if !args.is_empty() {
-        return crate::refuse(b"usage: blt-loop sync", None);
-    }
+fn open(
+    here: &Path,
+    self_path: &Path,
+    root: PathBuf,
+    registry: Option<Vec<u8>>,
+) -> Result<Sync, u8> {
     let loop_name = issue::loop_name(self_path);
-    let (root, registry) = match issue::locate_with_worktree_list(&here, first_record) {
-        Ok(found) => found,
-        Err(code) => return Ok(code),
-    };
-    let code = show_toplevel(&here);
+    let code = show_toplevel(here);
     let Some((main, pre)) = status::issue_top_and_prefix(&root) else {
         let message = cat(&[
             b"the registry ",
             &path_bytes(&root),
             b" is not in a git repository.",
         ]);
-        return Ok(refuse_lines(&message, &[]));
+        return Err(refuse_lines(&message, &[]));
     };
     let reg_rel = format!("{pre}.blt");
     let prefix = prefix_of(registry.as_deref(), &root);
     let common = common_of(&main);
     let work = common.join("blt-loop-fork").join("work");
-    let mut sync = Sync {
+    Ok(Sync {
         root,
         main,
         reg_rel,
@@ -1696,6 +1741,30 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         work,
         up: Upstream::default(),
         signals: None,
+        contribution: None,
+    })
+}
+
+pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    let Ok(cwd) = env::current_dir() else {
+        return Ok(2);
+    };
+    let Ok(here) = crate::paths::canonical(&cwd) else {
+        return Ok(2);
+    };
+    if let Err(code) = issue::need(&here) {
+        return Ok(code);
+    }
+    if !args.is_empty() {
+        return crate::refuse(b"usage: blt-loop sync", None);
+    }
+    let (root, registry) = match issue::locate_with_worktree_list(&here, first_record) {
+        Ok(found) => found,
+        Err(code) => return Ok(code),
+    };
+    let mut sync = match open(&here, self_path, root, registry) {
+        Ok(sync) => sync,
+        Err(code) => return Ok(code),
     };
     match sync.go() {
         Ok(()) => {

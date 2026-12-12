@@ -1,0 +1,26 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B6 depends on B7, which is not upstream.\nNext: blt-loop contribute B7 first; after its merge, blt-loop sync, then blt-loop contribute B6\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B7 depends on B6, which is not upstream.\nNext: blt-loop contribute B6 first; after its merge, blt-loop sync, then blt-loop contribute B7\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B8 depends on B5, which is not upstream.\nNext: blt-loop contribute B5 first; after its merge, blt-loop sync, then blt-loop contribute B8\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B9 depends on B6, B7, which are not upstream.\nNext: blt-loop contribute B6 first; after its merge, blt-loop sync, then blt-loop contribute B9\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  }
+]

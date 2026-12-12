@@ -15,6 +15,7 @@ pub struct Recipe {
     pub source: Source,
     pub ported: bool,
     pub unix_only: bool,
+    pub windows_only: bool,
     pub linux_only: bool,
     pub skip_shell_macos: bool,
     pub skip_git_internal: bool,
@@ -52,9 +53,14 @@ pub struct Capture {
     pub conflict_key: bool,
 }
 
+pub enum PinTarget {
+    Rev(String),
+    Subject(String),
+}
+
 pub struct Pin {
     pub repo: String,
-    pub rev: String,
+    pub target: PinTarget,
 }
 
 pub enum Step {
@@ -86,6 +92,10 @@ pub enum Step {
     },
     LinkJq {
         path: String,
+    },
+    WrapTool {
+        tool: String,
+        dir: String,
     },
     Git {
         args: Vec<String>,
@@ -347,6 +357,17 @@ fn step(value: &Value, ctx: &str) -> Result<Step, String> {
         check_rel_or_root(&path, &format!("{ctx}.link_jq"))?;
         return Ok(Step::LinkJq { path });
     }
+    if map.contains_key("wrap_tool") {
+        let map = keys(value, &["wrap_tool"], ctx)?;
+        let map = keys(&map["wrap_tool"], &["tool", "dir"], ctx)?;
+        let tool = string(&map["tool"], &format!("{ctx}.wrap_tool.tool"))?;
+        if !["git", "blt", "gh"].contains(&tool.as_str()) {
+            return Err(format!("{ctx}.wrap_tool.tool: unknown tool {tool:?}"));
+        }
+        let dir = string(&map["dir"], &format!("{ctx}.wrap_tool.dir"))?;
+        check_rel_or_root(&dir, &format!("{ctx}.wrap_tool.dir"))?;
+        return Ok(Step::WrapTool { tool, dir });
+    }
     if map.contains_key("git") {
         let map = keys(value, &["git", "cwd"], ctx)?;
         let args = strings(&map["git"], &format!("{ctx}.git"))?;
@@ -527,17 +548,25 @@ fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
 }
 
 fn pin(value: &Value, ctx: &str) -> Result<Pin, String> {
-    let map = keys(value, &["repo", "rev"], ctx)?;
+    let map = keys(value, &["repo", "rev", "subject"], ctx)?;
     let repo = match get(map, "repo") {
         Some(v) => string(v, &format!("{ctx}.repo"))?,
         None => ".".into(),
     };
     check_rel(&repo, &format!("{ctx}.repo"))?;
-    let rev = match get(map, "rev") {
-        Some(v) => string(v, &format!("{ctx}.rev"))?,
-        None => "HEAD".into(),
+    let target = match (get(map, "rev"), get(map, "subject")) {
+        (Some(_), Some(_)) => return Err(format!("{ctx}: pin takes rev or subject, not both")),
+        (Some(v), None) => PinTarget::Rev(string(v, &format!("{ctx}.rev"))?),
+        (None, Some(v)) => {
+            let subject = string(v, &format!("{ctx}.subject"))?;
+            if subject.is_empty() {
+                return Err(format!("{ctx}.subject: must not be empty"));
+            }
+            PinTarget::Subject(subject)
+        }
+        (None, None) => PinTarget::Rev("HEAD".into()),
     };
-    Ok(Pin { repo, rev })
+    Ok(Pin { repo, target })
 }
 
 fn capture(value: &Value, ctx: &str) -> Result<Capture, String> {
@@ -675,6 +704,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
             "source",
             "ported",
             "unix_only",
+            "windows_only",
             "linux_only",
             "skip_shell_macos",
             "skip_git_internal",
@@ -757,6 +787,10 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
     };
     let unix_only = boolean(map, "unix_only", "recipe")?;
     let linux_only = boolean(map, "linux_only", "recipe")?;
+    let windows_only = boolean(map, "windows_only", "recipe")?;
+    if windows_only && (unix_only || linux_only || source != Source::Written) {
+        return Err("recipe.windows_only: needs a written case for Windows only".into());
+    }
     let mut captured = std::collections::BTreeSet::new();
     for (i, call) in calls.iter().enumerate() {
         if call.env.contains_key("BLT_TEST_NAV_FAIL_AT")
@@ -777,6 +811,7 @@ pub fn parse(value: &Value) -> Result<Recipe, String> {
         ported: boolean(map, "ported", "recipe")?,
         unix_only,
         linux_only,
+        windows_only,
         skip_shell_macos: boolean(map, "skip_shell_macos", "recipe")?,
         skip_git_internal: boolean(map, "skip_git_internal", "recipe")?,
         entry,

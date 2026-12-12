@@ -1,0 +1,27 @@
+[
+  {
+    "files": {
+      "work/fork/.blt/.lock": {
+        "file": ""
+      },
+      "work/fork/.blt/closed/2bbbbb.md": {
+        "file": "---\nid: \"2bbbbb\"\nnumber: 2\ntitle: \"Mine\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\nWhy text.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n- 2026-01-01 00:10:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n- <utc> number: B5 -> B2\n\n## Notes\n\n- 2026-01-02 00:00:00 UTC closer: code commits: <commit:fork/contribute/2bbbbb~1> efe1ba8a87c45d0db1a242e643d11214fdec5010\n\n"
+      },
+      "work/fork/.git/refs/heads/contribute/2bbbbb": {
+        "file": "<commit:fork/contribute/2bbbbb>\n"
+      },
+      "work/fork/.git/refs/heads/main": {
+        "file": "<commit:fork/main>\n"
+      },
+      "work/fork/.git/refs/remotes/origin/contribute/2bbbbb": {
+        "file": "<commit:fork/contribute/2bbbbb>\n"
+      },
+      "work/origin/.git/refs/heads/contribute/2bbbbb": {
+        "file": "<commit:fork/contribute/2bbbbb>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nB5 (2bbbbb) -> B2\nCommitted: <commit:fork/main> Renumber local issues after sync\nBranch: contribute/2bbbbb from upstream/main <commit:fork/upstream/HEAD>\nPicked: <commit:fork/contribute/2bbbbb~1> Add mine.txt\nCommitted: <commit:fork/contribute/2bbbbb> Close Mine\nnumbers: no change\nFiles: 3 changed against upstream/main\n  A .blt/closed/2bbbbb.md\n  A .blt/docs/2bbbbb/review/round-01/handoff.md\n  A mine.txt\nGates: none (no commands in .github/pull_request_template.md)\nPushed: contribute/2bbbbb to origin\nPull request: https://github.com/OWNER/REPO/pull/7 (opened)\n\nNext: after the merge, blt-loop sync\n"
+  }
+]

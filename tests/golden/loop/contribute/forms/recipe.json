@@ -1,0 +1,46 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "calls": [
+  {
+   "args": [
+    "contribute"
+   ]
+  },
+  {
+   "args": [
+    "contribute",
+    "--force"
+   ]
+  },
+  {
+   "args": [
+    "contribute",
+    "--help"
+   ]
+  },
+  {
+   "args": [
+    "contribute",
+    "B1",
+    "--unknown"
+   ]
+  },
+  {
+   "args": [
+    "contribute",
+    "B1",
+    "B2"
+   ]
+  },
+  {
+   "args": [
+    "contribute",
+    ""
+   ]
+  }
+ ]
+}

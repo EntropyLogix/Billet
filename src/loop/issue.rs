@@ -18,6 +18,7 @@ pub struct Issue {
     pub deferred: String,
     pub docs: String,
     pub notes: String,
+    pub depends_on: Vec<String>,
     #[allow(dead_code)]
     pub history: String,
     pub rounds: i64,
@@ -409,6 +410,17 @@ pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Re
         ),
         docs,
         notes: field("notes"),
+        depends_on: info
+            .as_ref()
+            .and_then(|info| info.get("depends_on"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
         history,
         rounds,
         reopen_rounds,

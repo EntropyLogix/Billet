@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: commit <commit:fork/main~1> (Add code.txt) of B3 does not apply to upstream/main: conflict in code.txt. Main is unchanged.\nNext: find the local change that B3 builds on; if it is another issue, run blt-loop contribute with that issue first\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nBranch: contribute/3ccccc from upstream/main <commit:fork/upstream/HEAD>\n"
+  }
+]

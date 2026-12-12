@@ -1,0 +1,78 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  archivist\nIssues: B5 B6\nRoot:  <case>/work (paths below are relative to it)\nFull documents commit: <commit:seed>\nRead:  cd <case>/work && blt show B5\n       .blt/docs/500000000e/ (documents of B5)\n       cd <case>/work && blt show B6\n       .blt/docs/600000000f/ (documents of B6)\n       <home>/loop/templates/summary.md (template)\nWrite: .blt/docs/500000000e/summary.md\n       .blt/docs/600000000f/summary.md\nFinish: blt-loop archive --finish B5 B6\n\n--- instructions ---\n\n# Role: archivist\n\nWrite a short record of each issue under `Issues:` so blt-loop can remove its\nother documents from the working tree. Git keeps the old documents in the\ncommit on the `Full documents commit:` line. Starting this role allows, for these issues\nonly, the files under `Write:` and the `Finish:` command. Never commit or\npush.\n\nRun `blt` commands as printed (`cd <case>/work && blt ...`). Write short, simple Basic\nEnglish, with one meaning (AGENTS.md).\n\nFor each issue:\n\n1. Read `cd <case>/work && blt show ID`, each old document through the `git show` lines\n   under `--- full documents of ID ---`, `AGENTS.md`, and `git log`.\n2. Write its `summary.md` under `Write:` from the template under `Read:`.\n   Start with `# Archive: ID`. Keep the template headings in order and add\n   none. Keep it short: blt-loop warns above 3072 bytes.\n   - `## Work`: the whole product change, not only the last round.\n   - `## Decisions`: only the person's choices, each with its reason.\n   - `## Rejected points`: only useful points, each with its reason, or `None.`\n   - `## Commits`: work commits from Git, one `HASH subject` line each, or\n     one line saying none and naming the closing commit.\n   - `## Full documents`: the lines under `--- full documents of ID ---`,\n     as printed.\n3. Change no other file. Do not remove old documents: blt-loop does that.\n\nRun the `Finish:` command. It checks each summary, removes the other files\nof each documents directory, adds the archivist note, and makes no commit.\nIf it refuses a summary, fix that summary and run `Finish:` again.\n\nTell the person the archived issues, any issues not done, each\n`blt-loop: warning:` line that the `Finish:` command printed with its\nsummary path, and end with the `Next:` line printed by `Finish:`.\n\n--- full documents of B5 ---\n\nFull documents commit: <commit:seed>\ngit show '<commit:seed>:.blt/docs/500000000e/old.md'\ngit show '<commit:seed>:.blt/docs/500000000e/summary.md'\n\n--- full documents of B6 ---\n\nFull documents commit: <commit:seed>\ngit show '<commit:seed>:.blt/docs/600000000f/nested/note.md'\ngit show '<commit:seed>:.blt/docs/600000000f/old.md'\n\n"
+  },
+  {
+    "files": {
+      "work/.blt/closed/500000000e.md": {
+        "file": "---\nid: \"500000000e\"\nnumber: 5\ntitle: \"Done\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n- <utc> archivist: archive: summary written\n\n"
+      },
+      "work/.blt/closed/600000000f.md": {
+        "file": "---\nid: \"600000000f\"\nnumber: 6\ntitle: \"Done two\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n- <utc> archivist: archive: summary written\n\n"
+      },
+      "work/.blt/docs/500000000e/old.md": null,
+      "work/.blt/docs/600000000f/nested": null,
+      "work/.blt/docs/600000000f/nested/note.md": null,
+      "work/.blt/docs/600000000f/old.md": null
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "B5: archived\nB6: archived\n\nNext: blt-loop close B5 B6, optionally after blt-loop audit B5 B6\n"
+  },
+  {
+    "files": {
+      "work/.blt/closed/500000000e.md": {
+        "file": "---\nid: \"500000000e\"\nnumber: 5\ntitle: \"Done\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n- <utc> archivist: archive: summary written\n- <utc> archivist: archive: summary written\n\n"
+      },
+      "work/.blt/closed/600000000f.md": {
+        "file": "---\nid: \"600000000f\"\nnumber: 6\ntitle: \"Done two\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n- <utc> archivist: archive: summary written\n- <utc> archivist: archive: summary written\n\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "B5: archived\nB6: archived\n\nNext: blt-loop close B5 B6, optionally after blt-loop audit B5 B6\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  archive auditor\nIssues: B5\nRoot:  <case>/work (paths below are relative to it)\nRead:  cd <case>/work && blt show B5\n       .blt/docs/500000000e/summary.md (archive summary of B5)\n       the full documents: git show lines in ## Full documents\n       AGENTS.md and git log\nWrite: no file\nNotes: cd <case>/work && blt note B5 --by archive-auditor \"archive audit: VERDICT\"\n\n--- instructions ---\n\n# Role: archive auditor\n\nCheck each `summary.md` under `Issues:`. This audit is advice only: write\nno file and change no status. A new run checks the current summaries and\nadds a new note; the last note counts.\n\nRun `blt` commands as printed (`cd <case>/work && blt ...`).\n\nFor each issue:\n\n1. Read `cd <case>/work && blt show ID`, the summary under `Read:`, each old document\n   through the `git show` lines in `## Full documents`, `AGENTS.md`, and\n   `git log`.\n2. Check:\n   - `## Work`: describes the whole product change.\n   - `## Decisions`: only the person's choices, each with its reason.\n   - `## Rejected points`: only useful points, each with its reason, or `None.`\n   - `## Commits`: matches the real git commits of the work.\n   - `## Full documents`: every `git show` line runs cleanly.\n   - Text: short, simple Basic English.\n3. Run `cd <case>/work && blt note ID --by archive-auditor \"archive audit: no findings\"`\n   or `cd <case>/work && blt note ID --by archive-auditor \"archive audit: changes needed\"`.\n   Run no other registry command.\n\nGive any findings (`AA1`, `AA2`, ...) to the person in the reply: issue,\nheading, problem, and fix. Then run `blt-loop status ID` for each issue and\nend with its `Next:` line as printed.\n\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  archive auditor\nIssues: B6 B5\nRoot:  <case>/work (paths below are relative to it)\nRead:  cd <case>/work && blt show B6\n       .blt/docs/600000000f/summary.md (archive summary of B6)\n       cd <case>/work && blt show B5\n       .blt/docs/500000000e/summary.md (archive summary of B5)\n       the full documents: git show lines in ## Full documents\n       AGENTS.md and git log\nWrite: no file\nNotes: cd <case>/work && blt note B6 --by archive-auditor \"archive audit: VERDICT\"\n       cd <case>/work && blt note B5 --by archive-auditor \"archive audit: VERDICT\"\n\n--- instructions ---\n\n# Role: archive auditor\n\nCheck each `summary.md` under `Issues:`. This audit is advice only: write\nno file and change no status. A new run checks the current summaries and\nadds a new note; the last note counts.\n\nRun `blt` commands as printed (`cd <case>/work && blt ...`).\n\nFor each issue:\n\n1. Read `cd <case>/work && blt show ID`, the summary under `Read:`, each old document\n   through the `git show` lines in `## Full documents`, `AGENTS.md`, and\n   `git log`.\n2. Check:\n   - `## Work`: describes the whole product change.\n   - `## Decisions`: only the person's choices, each with its reason.\n   - `## Rejected points`: only useful points, each with its reason, or `None.`\n   - `## Commits`: matches the real git commits of the work.\n   - `## Full documents`: every `git show` line runs cleanly.\n   - Text: short, simple Basic English.\n3. Run `cd <case>/work && blt note ID --by archive-auditor \"archive audit: no findings\"`\n   or `cd <case>/work && blt note ID --by archive-auditor \"archive audit: changes needed\"`.\n   Run no other registry command.\n\nGive any findings (`AA1`, `AA2`, ...) to the person in the reply: issue,\nheading, problem, and fix. Then run `blt-loop status ID` for each issue and\nend with its `Next:` line as printed.\n\n"
+  },
+  {
+    "files": {
+      "work/.git/refs/heads/main": {
+        "file": "<commit:main>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "blt-loop: warning: the last archive audit of B6 says changes needed\n",
+    "stdout": "B5: archive committed\nB6: archive committed\nArchive commit: <commit:main>\n\nNext: none\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B5 (closed)\nArchived: yes\nRead:  .blt/docs/500000000e/summary.md (archive summary)\n\nNext: none\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B5 is closed, and the last decision (round 01) is not accepted: missing.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "B5: already archived\nB6: already archived\nNo documents needed archiving.\n"
+  }
+]

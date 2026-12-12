@@ -72,17 +72,30 @@ pub fn command(tool: &str, cwd: &Path) -> io::Result<Command> {
     Ok(cmd)
 }
 
-pub(crate) fn git_run<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Option<std::process::Output> {
+fn git_output<S: AsRef<OsStr>>(
+    cwd: &Path,
+    args: &[S],
+    stderr: Stdio,
+) -> Option<std::process::Output> {
     command("git", cwd)
         .ok()?
         .args(args)
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .output()
         .ok()
 }
 
+pub(crate) fn git_run<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Option<std::process::Output> {
+    git_output(cwd, args, Stdio::null())
+}
+
 pub(crate) fn git_stdout<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Option<Vec<u8>> {
     let out = git_run(cwd, args)?;
+    out.status.success().then_some(out.stdout)
+}
+
+fn git_stdout_inherit<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Option<Vec<u8>> {
+    let out = git_output(cwd, args, Stdio::inherit())?;
     out.status.success().then_some(out.stdout)
 }
 
@@ -91,16 +104,18 @@ pub(crate) fn strip_git_terminator(data: &[u8]) -> &[u8] {
 }
 
 pub(crate) fn worktree_main(cwd: &Path) -> Option<(PathBuf, bool)> {
-    let list = git_stdout(
-        cwd,
-        &[
-            OsStr::new("worktree"),
-            OsStr::new("list"),
-            OsStr::new("--porcelain"),
-            OsStr::new("-z"),
-        ],
-    )?;
-    let mut fields = list.split(|b| *b == 0);
+    let args = ["worktree", "list", "--porcelain", "-z"];
+    let out = git_output(cwd, &args, Stdio::piped())?;
+    let (list, separator) = if out.status.code() == Some(129) {
+        (git_stdout_inherit(cwd, &args[..3])?, b'\n')
+    } else {
+        let _ = io::stderr().write_all(&out.stderr);
+        if !out.status.success() {
+            return None;
+        }
+        (out.stdout, 0)
+    };
+    let mut fields = list.split(|b| *b == separator);
     let first = fields.next()?.strip_prefix(b"worktree ")?;
     let bare = fields.next() == Some(b"bare");
     Some((PathBuf::from(os_from_bytes(first)), bare))
@@ -139,12 +154,21 @@ pub fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
         if let Some(canonical) = absolute(&PathBuf::from(os_from_bytes(top))) {
             code = canonical;
         }
-        let git_dir = git_stdout(here, &[OsStr::new("rev-parse"), OsStr::new("--git-dir")]);
+        let _ = git_stdout_inherit(
+            here,
+            &[
+                OsStr::new("symbolic-ref"),
+                OsStr::new("-q"),
+                OsStr::new("--short"),
+                OsStr::new("HEAD"),
+            ],
+        );
+        let git_dir = git_stdout_inherit(here, &[OsStr::new("rev-parse"), OsStr::new("--git-dir")]);
         let git_dir = git_dir
             .as_deref()
             .map(strip_git_terminator)
             .and_then(|rel| absolute(&here.join(os_from_bytes(rel))));
-        let common = git_stdout(
+        let common = git_stdout_inherit(
             here,
             &[OsStr::new("rev-parse"), OsStr::new("--git-common-dir")],
         );
@@ -152,10 +176,7 @@ pub fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
             .as_deref()
             .map(strip_git_terminator)
             .and_then(|rel| absolute(&here.join(os_from_bytes(rel))));
-        if env::var_os("BLT_DIR").is_none_or(|v| v.is_empty())
-            && git_dir.is_some()
-            && git_dir != common
-        {
+        if env::var_os("BLT_DIR").is_none_or(|v| v.is_empty()) && git_dir != common {
             let (first, bare) = worktree_main(here).unwrap_or_default();
             if bare {
                 let mut msg = path_bytes(&code).into_owned();

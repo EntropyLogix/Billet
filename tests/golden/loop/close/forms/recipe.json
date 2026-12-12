@@ -6,6 +6,10 @@
  },
  "setup": [
   {
+   "write": "work/.git",
+   "text": "invalid gitfile\n"
+  },
+  {
    "mkdir": "work/.blt"
   },
   {

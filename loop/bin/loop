@@ -11335,7 +11335,7 @@ case $command in
                     -*) audit_flag=yes ;;
                 esac
             done
-            if [ $# -eq 0 ] || [ "$audit_flag" = yes ]; then
+            if [ $# -eq 0 ] || [ "$audit_flag" = yes ] || [ $# -gt 1 ]; then
                 BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" audit "$@"
             fi
         fi
@@ -11360,7 +11360,13 @@ case $command in
                     fi
                     role_contract_audit "$@"
                     ;;
-                closed:*) role_archive_audit "$@" ;;
+                closed:*)
+                    if [ -n "$loop_entry" ]; then
+                        BLT_LOOP_ARCHIVE_AUDIT_ROOT=$ROOT BLT_LOOP_ARCHIVE_AUDIT_NAME=$LOOP \
+                            BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" audit "$@"
+                    fi
+                    role_archive_audit "$@"
+                    ;;
                 *)
                     if [ -n "$loop_entry" ]; then
                         BLT_LOOP_REVIEW_ROOT=$ROOT BLT_LOOP_REVIEW_NAME=$LOOP \
@@ -11398,19 +11404,23 @@ case $command in
                 esac
                 load "$1"
                 if [ "$STATUS" = closed ] && [ "$(archive_state)" = uncommitted ]; then
-                    close_archive "$ID"
+                    BLT_LOOP_CLOSE_ARCHIVE=1 BLT_LOOP_CLOSE_ROOT=$ROOT BLT_LOOP_CLOSE_NAME=$LOOP \
+                        BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" close "$ID"
                 else
                     BLT_LOOP_CLOSE_ROOT=$ROOT BLT_LOOP_CLOSE_NAME=$LOOP \
                         BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" close "$@"
                 fi
             else
-                role_close "$@"
+                BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" close "$@"
             fi
         else
             role_close "$@"
         fi
         ;;
     archive)
+        if [ -n "$loop_entry" ]; then
+            BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" archive "$@"
+        fi
         need
         role_archive "$@"
         ;;

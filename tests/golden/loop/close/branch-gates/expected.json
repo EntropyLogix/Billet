@@ -25,7 +25,7 @@
       }
     },
     "status": 0,
-    "stderr": "Rebasing (1/1)\r\r                                                                                \rSuccessfully rebased and updated refs/heads/b1.\n",
+    "stderr": "Successfully rebased and updated refs/heads/b1.\n",
     "stdout": ""
   },
   {

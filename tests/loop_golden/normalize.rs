@@ -385,6 +385,42 @@ pub struct CallOut {
     pub days: Vec<i64>,
 }
 
+pub fn git_rebase_stderr(stderr: &[u8]) -> Vec<u8> {
+    let stderr = stderr
+        .strip_prefix(b"Rebasing (1/1)\r")
+        .or_else(|| stderr.strip_prefix(b"Rebasing (1/1)\n"))
+        .unwrap_or(stderr);
+    let stderr = if let Some(rest) = stderr.strip_prefix(b"\r\x1b[K") {
+        rest
+    } else if let Some(rest) = stderr.strip_prefix(b"\r") {
+        let n = rest.iter().take_while(|byte| **byte == b' ').count();
+        rest[n..].strip_prefix(b"\r").unwrap_or(stderr)
+    } else {
+        stderr
+    };
+    let mut out = Vec::with_capacity(stderr.len());
+    for line in stderr.split_inclusive(|byte| *byte == b'\n') {
+        if line.starts_with(b"hint: Disable this message with \"git config ") {
+            continue;
+        }
+        let commit = [b"Could not apply ".as_slice(), b"error: could not apply "]
+            .into_iter()
+            .find_map(|prefix| {
+                let rest = line.strip_prefix(prefix)?;
+                let n = find(rest, b"... # ", 0)?;
+                hex(&rest[..n], 4, 40).then_some(prefix.len() + n)
+            });
+        if let Some(n) = commit {
+            out.extend_from_slice(&line[..n]);
+            out.extend_from_slice(b"... ");
+            out.extend_from_slice(&line[n + b"... # ".len()..]);
+        } else {
+            out.extend_from_slice(line);
+        }
+    }
+    out
+}
+
 pub fn normalize(
     out: &mut CallOut,
     rules: &[Rule],

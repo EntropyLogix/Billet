@@ -1,0 +1,252 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop archive ID... or blt-loop archive --finish ID...\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop archive ID... or blt-loop archive --finish ID...\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop archive ID... or blt-loop archive --finish ID...\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID...\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop close ID...\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]\nWithout a flag it runs the lead; extra auditors are numbered from 2.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is closed: there is nothing to audit (an issue is audited while it is in review).\nNext: optional: blt-loop archive B1\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: invalid issue reference \" \"\nUsage: blt show ID\nSee 'blt help show'.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: invalid issue ID\nNo issues were archived in this run; issues left: B1 'x y'\nNext: a person fixes the cause, then runs blt-loop archive B1 'x y' again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: invalid issue reference \"bogus\"\nUsage: blt show ID\nSee 'blt help show'.\nblt-loop: cannot read issue bogus\nNo issues were archived in this run; issues left: B1 bogus B4\nNext: a person fixes the cause, then runs blt-loop archive B1 bogus B4 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B3 is open: only closed issues can be archived\nNo issues were archived in this run; issues left: B3\nNext: B3 is open\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B3 is open: only closed issues can be archived\nNo issues were archived in this run; issues left: B1 B3\nAlready archived: B4\nNext: blt-loop archive B1 B4 (B3 is open; archive it after it is closed)\n",
+    "stdout": "B4: already archived\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the summary of B1 is missing: .blt/docs/100000000a/summary.md\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive --finish B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the summary of B1 must begin with \"# Archive: B1\" and have only the template headings, in order\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive --finish B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the summary of B1 has no git show line that gives the saved bytes of .blt/docs/100000000a/old.md\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive --finish B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: Git hides documents of B1; clear their index flags first\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: documents of B1 have changes that are not in a commit\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: documents of B1 have changes that are not in a commit\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: documents of B2 have changes that are not in a commit\nNo issues were archived in this run; issues left: B2\nNext: a person fixes the cause, then runs blt-loop archive B2 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: documents of B2 have changes other than summary.md\nNo issues were archived in this run; issues left: B2\nNext: a person fixes the cause, then runs blt-loop archive --finish B2 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "B4: already archived\nNo documents needed archiving.\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "B4: already archived\nNo documents needed archiving.\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: optional: blt-loop archive B1\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B4 is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B3 is open: archive audit takes only closed issues with an uncommitted summary.md; open issues and reviews take one ID.\nNext: blt-loop dev B3, optionally after blt-loop design B3, blt-loop arch B3 and blt-loop audit B3\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is closed, and the last decision (round 01) is not accepted: missing.\nNext: optional: blt-loop archive B1\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B4 is closed, and the last decision (round 01) is not accepted: missing.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B3 is open: close takes multiple IDs only for closed issues with an uncommitted summary.md.\nNext: blt-loop dev B3, optionally after blt-loop design B3, blt-loop arch B3 and blt-loop audit B3\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B4 is closed and has no uncommitted summary.md: close takes multiple IDs only for uncommitted archives.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 is closed and has no uncommitted summary.md: close takes multiple IDs only for uncommitted archives.\nNext: optional: blt-loop archive B1\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: invalid issue ID\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Role:  archivist\nIssues: B9\nRoot:  <case>/work (paths below are relative to it)\nFull documents commit: <commit:seed>\nRead:  cd <case>/work && blt show B9\n       <home>/loop/templates/summary.md (template)\nWrite: .blt/docs/90000000a9/summary.md\nFinish: blt-loop archive --finish B9\n\n--- instructions ---\n\n# Role: archivist\n\nWrite a short record of each issue under `Issues:` so blt-loop can remove its\nother documents from the working tree. Git keeps the old documents in the\ncommit on the `Full documents commit:` line. Starting this role allows, for these issues\nonly, the files under `Write:` and the `Finish:` command. Never commit or\npush.\n\nRun `blt` commands as printed (`cd <case>/work && blt ...`). Write short, simple Basic\nEnglish, with one meaning (AGENTS.md).\n\nFor each issue:\n\n1. Read `cd <case>/work && blt show ID`, each old document through the `git show` lines\n   under `--- full documents of ID ---`, `AGENTS.md`, and `git log`.\n2. Write its `summary.md` under `Write:` from the template under `Read:`.\n   Start with `# Archive: ID`. Keep the template headings in order and add\n   none. Keep it short: blt-loop warns above 3072 bytes.\n   - `## Work`: the whole product change, not only the last round.\n   - `## Decisions`: only the person's choices, each with its reason.\n   - `## Rejected points`: only useful points, each with its reason, or `None.`\n   - `## Commits`: work commits from Git, one `HASH subject` line each, or\n     one line saying none and naming the closing commit.\n   - `## Full documents`: the lines under `--- full documents of ID ---`,\n     as printed.\n3. Change no other file. Do not remove old documents: blt-loop does that.\n\nRun the `Finish:` command. It checks each summary, removes the other files\nof each documents directory, adds the archivist note, and makes no commit.\nIf it refuses a summary, fix that summary and run `Finish:` again.\n\nTell the person the archived issues, any issues not done, each\n`blt-loop: warning:` line that the `Finish:` command printed with its\nsummary path, and end with the `Next:` line printed by `Finish:`.\n\n--- full documents of B9 ---\n\nFull documents commit: <commit:seed>\nNo old documents.\n\n"
+  },
+  {
+    "files": {
+      "work/.blt/closed/90000000a9.md": {
+        "file": "---\nid: \"90000000a9\"\nnumber: 9\ntitle: \"No documents\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n- <utc> archivist: archive: summary written\n\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "B9: archived\n\nNext: blt-loop close B9, optionally after blt-loop audit B9\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: invalid issue reference \"bogus\"\nUsage: blt show ID\nSee 'blt help show'.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: invalid issue ID\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B4 is closed and has no uncommitted summary.md: archive audit takes only closed issues with an uncommitted summary.md.\nNext: none\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: invalid issue reference \"bogus\"\nUsage: blt show ID\nSee 'blt help show'.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: invalid issue ID\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the registry <case>/norepo is not in a git repository\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot read the git commit\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  }
+]

@@ -8,7 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
 fn refuse(message: &[u8]) -> io::Result<u8> {
     crate::refuse(message, None)
@@ -173,13 +173,37 @@ fn archive_last_note(issue: &Issue) -> String {
         .unwrap_or_default()
 }
 
-struct Archive {
-    top: PathBuf,
-    prefix: String,
-    head: Vec<u8>,
+pub(crate) struct Archive {
+    pub(crate) top: PathBuf,
+    pub(crate) prefix: String,
+    head: Option<Vec<u8>>,
 }
 
-fn archive_setup(root: &Path) -> Option<Archive> {
+impl Archive {
+    pub(crate) fn head(&mut self, root: &Path) -> bool {
+        if self.head.is_none() {
+            let out = git_run(
+                root,
+                &[
+                    OsStr::new("rev-parse"),
+                    OsStr::new("-q"),
+                    OsStr::new("--verify"),
+                    OsStr::new("HEAD"),
+                ],
+            );
+            self.head = out
+                .filter(|out| out.status.success())
+                .map(|out| issue::strip_git_terminator(&out.stdout).to_vec());
+        }
+        self.head.is_some()
+    }
+
+    pub(crate) fn head_id(&self) -> &[u8] {
+        self.head.as_deref().unwrap_or_default()
+    }
+}
+
+pub(crate) fn archive_top(root: &Path) -> Option<Archive> {
     let top = command("git", root)
         .ok()?
         .args(["rev-parse", "--show-toplevel"])
@@ -188,13 +212,6 @@ fn archive_setup(root: &Path) -> Option<Archive> {
         .ok()
         .filter(|out| out.status.success())?;
     let top = fs::canonicalize(os_from_bytes(issue::strip_git_terminator(&top.stdout))).ok()?;
-    let head = command("git", root)
-        .ok()?
-        .args(["rev-parse", "-q", "--verify", "HEAD"])
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
     let prefix = root
         .strip_prefix(&top)
         .ok()
@@ -204,17 +221,16 @@ fn archive_setup(root: &Path) -> Option<Archive> {
     Some(Archive {
         top,
         prefix,
-        head: {
-            let mut bytes = head.stdout;
-            while bytes.last() == Some(&b'\n') {
-                bytes.pop();
-            }
-            bytes
-        },
+        head: None,
     })
 }
 
-fn archive_safe_paths(root: &Path, docs: &str) -> bool {
+fn archive_setup(root: &Path) -> Option<Archive> {
+    let mut archive = archive_top(root)?;
+    archive.head(root).then_some(archive)
+}
+
+pub(crate) fn archive_safe_paths(root: &Path, docs: &str) -> bool {
     let parent = match docs.rsplit_once('/') {
         Some((parent, _)) => parent,
         None => "",
@@ -228,37 +244,69 @@ fn archive_safe_paths(root: &Path, docs: &str) -> bool {
     !output.is_symlink() && (!output.exists() || output.is_file())
 }
 
-fn archive_is_archived(root: &Path, docs: &str) -> bool {
+pub(crate) fn archive_is_archived(root: &Path, docs: &str) -> bool {
     if !archive_safe_paths(root, docs) {
         return false;
     }
     if !root.join(docs).join("summary.md").is_file() {
         return false;
     }
-    !sorted_dir(&root.join(docs))
-        .into_iter()
-        .any(|entry| entry.file_name() != Some(OsStr::new("summary.md")))
+    fs::read_dir(root.join(docs)).is_ok_and(|mut entries| {
+        entries.all(|item| item.is_ok_and(|entry| entry.file_name() == "summary.md"))
+    })
 }
 
-fn archive_status(root: &Path, docs: &str) -> Option<Vec<u8>> {
-    let out = git_run(
-        root,
-        &[
-            OsStr::new("--no-optional-locks"),
-            OsStr::new("status"),
-            OsStr::new("--porcelain"),
-            OsStr::new("--ignored"),
-            OsStr::new("--untracked-files=all"),
-            OsStr::new("--"),
-            OsStr::new(docs),
-        ],
-    )?;
+pub(crate) fn archive_status(root: &Path, docs: &str, skip_summary: bool) -> Option<Vec<u8>> {
+    let mut args: Vec<OsString> = vec![
+        OsStr::new("--no-optional-locks").into(),
+        OsStr::new("status").into(),
+        OsStr::new("--porcelain").into(),
+        OsStr::new("--ignored").into(),
+        OsStr::new("--untracked-files=all").into(),
+        OsStr::new("--").into(),
+        OsStr::new(docs).into(),
+    ];
+    if skip_summary {
+        args.push(OsString::from(format!(":(exclude){docs}/summary.md")));
+    }
+    let out = git_run(root, &args)?;
     out.status.success().then_some(out.stdout)
 }
 
-fn archive_head_summary_only(archive: &Archive, docs: &str) -> bool {
+pub(crate) fn archive_others(root: &Path, docs: &str) -> bool {
+    let summary = root.join(docs).join("summary.md");
+    let mut stack = vec![root.join(docs)];
+    while let Some(dir) = stack.pop() {
+        let Ok(list) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in list.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() && !meta.is_symlink() {
+                stack.push(path);
+            } else if path != summary {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn archive_git<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Option<Output> {
+    command("git", dir)
+        .ok()?
+        .args(args)
+        .stderr(Stdio::inherit())
+        .output()
+        .ok()
+}
+
+pub(crate) fn archive_head_summary_only(archive: &Archive, docs: &str) -> bool {
     let path = format!("{}{}", archive.prefix, docs);
-    let listed = git_run(
+    let listed = archive_git(
         &archive.top,
         &[
             OsStr::new("--literal-pathspecs"),
@@ -266,7 +314,7 @@ fn archive_head_summary_only(archive: &Archive, docs: &str) -> bool {
             OsStr::new("-r"),
             OsStr::new("-z"),
             OsStr::new("--name-only"),
-            os_from_bytes(&archive.head).as_os_str(),
+            os_from_bytes(archive.head_id()).as_os_str(),
             OsStr::new("--"),
             OsStr::new(&path),
         ],
@@ -278,7 +326,7 @@ fn archive_head_summary_only(archive: &Archive, docs: &str) -> bool {
     }
     let object = format!(
         "{}:{path}/summary.md",
-        String::from_utf8_lossy(&archive.head)
+        String::from_utf8_lossy(archive.head_id())
     );
     git_run(
         &archive.top,
@@ -291,35 +339,57 @@ fn archive_head_summary_only(archive: &Archive, docs: &str) -> bool {
     .is_some_and(|out| out.status.success() && out.stdout == b"blob\n")
 }
 
-fn tree_list(archive: &Archive, path: &str) -> Vec<Vec<u8>> {
-    let out = git_run(
+fn tree_list(archive: &Archive, path: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let out = archive_git(
         &archive.top,
         &[
             OsStr::new("--literal-pathspecs"),
             OsStr::new("ls-tree"),
-            os_from_bytes(&archive.head).as_os_str(),
+            os_from_bytes(archive.head_id()).as_os_str(),
             OsStr::new("--"),
-            OsStr::new(path),
+            os_from_bytes(path).as_os_str(),
+        ],
+    )
+    .filter(|out| out.status.success())
+    .map(|out| out.stdout)?;
+    Some(
+        out.split(|b| *b == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| line.to_vec())
+            .collect(),
+    )
+}
+
+pub(crate) fn archive_old_files(archive: &Archive, docs: &str) -> Vec<u8> {
+    let path = format!("{}{}", archive.prefix, docs);
+    archive_git(
+        &archive.top,
+        &[
+            OsStr::new("--literal-pathspecs"),
+            OsStr::new("ls-tree"),
+            OsStr::new("-r"),
+            OsStr::new("-z"),
+            os_from_bytes(archive.head_id()).as_os_str(),
+            OsStr::new("--"),
+            OsStr::new(&path),
         ],
     )
     .map(|out| out.stdout)
-    .unwrap_or_default();
-    out.split(|b| *b == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| line.to_vec())
-        .collect()
+    .unwrap_or_default()
 }
 
-fn hash_file(top: &Path, file: &Path) -> Option<Vec<u8>> {
-    let out = git_run(
-        top,
-        &[
+pub(crate) fn hash_file(top: &Path, file: &Path) -> Option<Vec<u8>> {
+    let out = command("git", top)
+        .ok()?
+        .args([
             OsStr::new("hash-object"),
             OsStr::new("--no-filters"),
             OsStr::new("--"),
             file.as_os_str(),
-        ],
-    )?;
+        ])
+        .stderr(Stdio::inherit())
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -333,8 +403,7 @@ fn hash_file(top: &Path, file: &Path) -> Option<Vec<u8>> {
 fn executable(file: &Path) -> bool {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::metadata(file).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+        crate::unix::can_execute(file)
     }
     #[cfg(windows)]
     {
@@ -343,20 +412,24 @@ fn executable(file: &Path) -> bool {
     }
 }
 
-fn archive_documents_match(archive: &Archive, root: &Path, docs: &str) -> bool {
-    let directory = root.join(docs);
+pub(crate) fn archive_documents_match(
+    archive: &Archive,
+    directory: &Path,
+    docs: &str,
+    skip_summary: bool,
+) -> bool {
     if directory.is_symlink() {
         return false;
     }
-    let tree = format!("{}^{{tree}}", String::from_utf8_lossy(&archive.head));
-    let verified = git_run(&archive.top, &["rev-parse", "-q", "--verify", &tree])
+    let tree = format!("{}^{{tree}}", String::from_utf8_lossy(archive.head_id()));
+    let verified = archive_git(&archive.top, &["rev-parse", "-q", "--verify", &tree])
         .is_some_and(|out| out.status.success());
     if !verified {
         return false;
     }
-    let saved = {
+    let mut saved = {
         let path = format!("{}{}", archive.prefix, docs);
-        let out = git_run(
+        let out = archive_git(
             &archive.top,
             &[
                 OsStr::new("--literal-pathspecs"),
@@ -364,7 +437,7 @@ fn archive_documents_match(archive: &Archive, root: &Path, docs: &str) -> bool {
                 OsStr::new("-r"),
                 OsStr::new("-z"),
                 OsStr::new("--name-only"),
-                os_from_bytes(&archive.head).as_os_str(),
+                os_from_bytes(archive.head_id()).as_os_str(),
                 OsStr::new("--"),
                 OsStr::new(&path),
             ],
@@ -373,39 +446,66 @@ fn archive_documents_match(archive: &Archive, root: &Path, docs: &str) -> bool {
         .unwrap_or_default();
         out.iter().filter(|b| **b == 0).count()
     };
+    if skip_summary {
+        let object = format!(
+            "{}:{}{}/summary.md",
+            String::from_utf8_lossy(archive.head_id()),
+            archive.prefix,
+            docs
+        );
+        let saved_summary = git_run(
+            &archive.top,
+            &[
+                OsStr::new("cat-file"),
+                OsStr::new("-t"),
+                OsStr::new(&object),
+            ],
+        )
+        .is_some_and(|out| out.status.success() && out.stdout == b"blob\n");
+        if saved_summary {
+            let Some(without_summary) = saved.checked_sub(1) else {
+                return false;
+            };
+            saved = without_summary;
+        }
+    }
     let mut disk = 0usize;
     if directory.is_dir() {
-        let mut stack = vec![directory.clone()];
+        let mut stack = vec![directory.to_path_buf()];
         while let Some(dir) = stack.pop() {
             let Ok(list) = fs::read_dir(&dir) else {
                 return false;
             };
-            for entry in list.flatten() {
+            for entry in list {
+                let Ok(entry) = entry else {
+                    return false;
+                };
                 let file = entry.path();
                 let meta = match fs::symlink_metadata(&file) {
                     Ok(meta) => meta,
                     Err(_) => return false,
                 };
-                if meta.is_dir() {
+                if meta.is_dir() && !meta.is_symlink() {
                     stack.push(file);
                     continue;
                 }
-                if meta.is_symlink() || !meta.is_file() {
+                if !meta.is_file() || meta.is_symlink() {
                     return false;
                 }
                 if file.as_os_str().as_encoded_bytes().contains(&b'\n') {
                     return false;
                 }
-                let Ok(rel) = file.strip_prefix(&directory) else {
+                let Ok(rel) = file.strip_prefix(directory) else {
                     return false;
                 };
-                let wanted = format!(
-                    "{}{}/{}",
-                    archive.prefix,
-                    docs,
-                    rel.to_string_lossy().replace('\\', "/")
-                );
-                let entries = tree_list(archive, &wanted);
+                if skip_summary && rel == Path::new("summary.md") {
+                    continue;
+                }
+                let mut wanted = format!("{}{}/", archive.prefix, docs).into_bytes();
+                wanted.extend_from_slice(&path_bytes(rel));
+                let Some(entries) = tree_list(archive, &wanted) else {
+                    return false;
+                };
                 let mode = if executable(&file) {
                     "100755"
                 } else {
@@ -426,17 +526,17 @@ fn archive_documents_match(archive: &Archive, root: &Path, docs: &str) -> bool {
                 disk += 1;
             }
         }
-    } else if directory.exists() {
+    } else if directory.symlink_metadata().is_ok() {
         return false;
     }
     saved == disk
 }
 
-fn archive_clean(archive: &Archive, root: &Path, docs: &str) -> bool {
-    let Some(dirty) = archive_status(root, docs) else {
+pub(crate) fn archive_clean(archive: &Archive, root: &Path, docs: &str) -> bool {
+    let Some(dirty) = archive_status(root, docs, false) else {
         return false;
     };
-    dirty.is_empty() && archive_documents_match(archive, root, docs)
+    dirty.is_empty() && archive_documents_match(archive, &root.join(docs), docs, false)
 }
 
 pub(crate) fn archive_state(issue: &Issue) -> &'static str {

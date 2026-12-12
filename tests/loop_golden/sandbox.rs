@@ -354,10 +354,16 @@ fn git_snapshot_entry(key: &str, is_dir: bool) -> (bool, bool) {
         (Some("refs"), None, None) | (Some("refs"), Some("heads"), None) => (false, is_dir),
         (Some("refs"), Some("heads"), Some(_)) => (!is_dir, is_dir),
         (Some("worktrees"), _, None) => (false, is_dir),
-        (Some("worktrees"), Some(_), Some(name)) if name.starts_with("loop-close-") => {
+        (Some("worktrees"), Some(_), Some(name))
+            if name.starts_with("loop-close-") || name.starts_with("billet-archive.") =>
+        {
             (true, is_dir)
         }
-        (Some(name), _, _) if name.starts_with("loop-close-") => (true, is_dir),
+        (Some(name), _, _)
+            if name.starts_with("loop-close-") || name.starts_with("billet-archive.") =>
+        {
+            (true, is_dir)
+        }
         _ => (false, false),
     }
 }

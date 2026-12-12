@@ -40,6 +40,7 @@ pub struct Call {
     pub unset_env: Vec<String>,
     pub setup: Vec<Step>,
     pub normalize: Vec<Rule>,
+    pub git_rebase_stderr: bool,
     pub pins: BTreeMap<String, Pin>,
     pub captures: BTreeMap<String, Capture>,
 }
@@ -587,6 +588,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
             "unset_env",
             "setup",
             "normalize",
+            "git_rebase_stderr",
             "pins",
             "captures",
         ],
@@ -660,6 +662,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
         unset_env,
         setup,
         normalize,
+        git_rebase_stderr: boolean(map, "git_rebase_stderr", ctx)?,
         pins,
         captures,
     })

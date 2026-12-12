@@ -20773,6 +20773,18 @@ fn archive_closed(dir: &Path, title: &str) -> (String, PathBuf) {
 }
 
 #[cfg(unix)]
+fn archive_ready(name: &str) -> (TestDir, String, PathBuf) {
+    let d = archive_repo(name);
+    let (id, docs) = archive_closed(&d, "Archive documents");
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let start = loop_ok(&d, &["archive", &id]);
+    archive_write_summaries(&d, &start);
+    loop_ok(&d, &["archive", "--finish", &id]);
+    (d, id, docs)
+}
+
+#[cfg(unix)]
 fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
     use std::os::unix::fs::PermissionsExt;
     let mut command = loop_command(dir, args, true);
@@ -20793,6 +20805,39 @@ fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
     command.env("BILLET_REAL_BLT", env!("CARGO_BIN_EXE_blt"));
     command.env("PATH", format!("{}:{path}", shim.display()));
     command
+}
+
+#[cfg(unix)]
+fn archive_git_shim(dir: &Path, args: &[&str], script: &str) -> Command {
+    let mut command = loop_command(dir, args, true);
+    add_archive_git_shim(&mut command, &dir.join("git-shim"), script);
+    command
+}
+
+#[cfg(unix)]
+fn add_archive_git_shim(command: &mut Command, shim: &Path, script: &str) {
+    let path = command
+        .get_envs()
+        .find(|(key, _)| key.to_string_lossy() == "PATH")
+        .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        .unwrap();
+    fs::create_dir_all(shim).unwrap();
+    fs::write(
+        shim.join("git"),
+        format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_GIT\" \"$@\"\n"),
+    )
+    .unwrap();
+    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    command.env(
+        "BILLET_REAL_GIT",
+        std::env::var("PATH")
+            .unwrap()
+            .split(':')
+            .map(|entry| Path::new(entry).join("git"))
+            .find(|path| path.is_file())
+            .expect("no git on test PATH"),
+    );
+    command.env("PATH", format!("{}:{path}", shim.display()));
 }
 
 #[cfg(unix)]
@@ -21187,6 +21232,494 @@ fn loop_archive_retries_two_issues_after_commit_failure() {
     }
     assert_eq!(changed, expected);
     ok(&d, &["check"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_archive_finish_restores_when_second_note_fails() {
+    for rust in [false, true] {
+        let d = archive_repo("loop-archive-note-fail");
+        let (first, first_docs) = archive_closed(&d, "Archive note fail one");
+        let (second, second_docs) = archive_closed(&d, "Archive note fail two");
+        closer_git(&d, &["add", "."]);
+        closer_git(&d, &["commit", "-qm", "Seed documents"]);
+        let start = loop_ok(&d, &["archive", &first, &second]);
+        archive_write_summaries(&d, &start);
+        let first_files = archive_files(&first_docs);
+        let second_files = archive_files(&second_docs);
+        let head = closer_git(&d, &["rev-parse", "HEAD"]);
+        let index = fs::read(d.join(".git/index")).unwrap();
+        let mut command = archive_blt_shim(
+            &d,
+            &["archive", "--finish", &first, &second],
+            "if [ \"$1\" = note ]; then\n\
+                n=$(cat \"$BILLET_MARKER\" 2>/dev/null || printf 0)\n\
+                n=$((n + 1))\n\
+                printf '%s' \"$n\" >\"$BILLET_MARKER\"\n\
+                if [ \"$n\" -eq 2 ]; then printf 'note fault marker\\n' >&2; exit 1; fi\n\
+            fi",
+        );
+        command.env("BILLET_MARKER", d.join("notes"));
+        if !rust {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "rust={rust}");
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(!out.contains(": archived"), "rust={rust}: {out}");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(err.contains("note fault marker"), "rust={rust}: {err}");
+        assert!(
+            err.contains(&format!("cannot record archivist note for {second}")),
+            "rust={rust}: {err}"
+        );
+        assert!(
+            err.contains(&format!(
+                "Next: a person fixes the cause, then runs blt-loop archive --finish {first} {second} again"
+            )),
+            "rust={rust}: {err}"
+        );
+        assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+        assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
+        for (docs, frozen) in [(&first_docs, &first_files), (&second_docs, &second_files)] {
+            assert_eq!(archive_files(docs), *frozen);
+        }
+        let first_key = key_of(&d, &first);
+        let second_key = key_of(&d, &second);
+        let first_issue =
+            fs::read_to_string(d.join(format!(".blt/closed/{first_key}.md"))).unwrap();
+        let second_issue =
+            fs::read_to_string(d.join(format!(".blt/closed/{second_key}.md"))).unwrap();
+        assert!(
+            first_issue.contains("archivist: archive: summary written"),
+            "{first_issue}"
+        );
+        assert!(
+            !second_issue.contains("archivist: archive: summary written"),
+            "{second_issue}"
+        );
+        assert!(fs::read_dir(d.join(".git")).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("billet-archive.")
+        }));
+        let mut retry = loop_command(&d, &["archive", "--finish", &first, &second], true);
+        if !rust {
+            retry.env_remove("BLT_LOOP_RUST");
+        }
+        let output = retry.output().unwrap();
+        assert!(output.status.success(), "rust={rust}");
+        let output = String::from_utf8_lossy(&output.stdout);
+        assert!(output.contains(&format!("{first}: archived")), "{output}");
+        assert!(output.contains(&format!("{second}: archived")), "{output}");
+        for docs in [&first_docs, &second_docs] {
+            assert_eq!(archive_names(docs), vec!["summary.md"]);
+        }
+        let second_issue =
+            fs::read_to_string(d.join(format!(".blt/closed/{second_key}.md"))).unwrap();
+        assert!(
+            second_issue.contains("archivist: archive: summary written"),
+            "{second_issue}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_restores_index_when_update_ref_fails() {
+    for rust in [false, true] {
+        let d = archive_repo("loop-close-archive-update-ref");
+        let (first, first_docs) = archive_closed(&d, "Close update-ref one");
+        let (second, second_docs) = archive_closed(&d, "Close update-ref two");
+        closer_git(&d, &["add", "."]);
+        closer_git(&d, &["commit", "-qm", "Seed documents"]);
+        let start = loop_ok(&d, &["archive", &first, &second]);
+        archive_write_summaries(&d, &start);
+        loop_ok(&d, &["archive", "--finish", &first, &second]);
+        fs::write(d.join("outside.txt"), "outside\n").unwrap();
+        closer_git(&d, &["add", "outside.txt"]);
+        let fixed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for docs in [&first_docs, &second_docs] {
+            fs::File::open(docs.join("summary.md"))
+                .unwrap()
+                .set_modified(fixed)
+                .unwrap();
+        }
+        let first_files = archive_files(&first_docs);
+        let second_files = archive_files(&second_docs);
+        let head = closer_git(&d, &["rev-parse", "HEAD"]);
+        let index = fs::read(d.join(".git/index")).unwrap();
+        let mut command = archive_git_shim(
+            &d,
+            &["close", &first, &second],
+            "if [ \"$1\" = update-ref ] ||\n\
+                { [ \"$1\" = -C ] && [ \"$3\" = update-ref ]; }; then\n\
+                printf 'update-ref fault marker\\n' >&2\n\
+                exit 1\n\
+            fi",
+        );
+        if !rust {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "rust={rust}");
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(!out.contains(": archive committed"), "rust={rust}: {out}");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            err.contains("update-ref fault marker"),
+            "rust={rust}: {err}"
+        );
+        assert!(
+            err.contains(&format!(
+                "Next: a person fixes the cause, then runs blt-loop close {first} {second} again"
+            )),
+            "rust={rust}: {err}"
+        );
+        assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+        assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
+        assert_eq!(
+            closer_git(&d, &["status", "--porcelain", "--", "outside.txt"]),
+            "A  outside.txt\n"
+        );
+        for (docs, frozen) in [(&first_docs, &first_files), (&second_docs, &second_files)] {
+            assert_eq!(archive_files(docs), *frozen);
+            assert_eq!(
+                fs::metadata(docs.join("summary.md"))
+                    .unwrap()
+                    .modified()
+                    .unwrap(),
+                fixed,
+                "rust={rust}"
+            );
+        }
+        assert!(fs::read_dir(d.join(".git")).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("billet-archive.")
+        }));
+        let mut retry = loop_command(&d, &["close", &first, &second], true);
+        if !rust {
+            retry.env_remove("BLT_LOOP_RUST");
+        }
+        let output = retry.output().unwrap();
+        assert!(output.status.success(), "rust={rust}");
+        let output = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.contains(&format!("{first}: archive committed")),
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!("{second}: archive committed")),
+            "{output}"
+        );
+        assert_eq!(closer_git(&d, &["rev-parse", "HEAD^"]), head);
+        let first_key = key_of(&d, &first);
+        let second_key = key_of(&d, &second);
+        let mut changed: Vec<String> =
+            closer_git(&d, &["show", "--format=", "--name-status", "HEAD"])
+                .lines()
+                .map(str::to_string)
+                .collect();
+        changed.sort();
+        let mut wanted: Vec<String> = [
+            format!("M\t.blt/closed/{first_key}.md"),
+            format!("M\t.blt/closed/{second_key}.md"),
+            format!("D\t.blt/docs/{first_key}/old.md"),
+            format!("A\t.blt/docs/{first_key}/summary.md"),
+            format!("D\t.blt/docs/{second_key}/old.md"),
+            format!("A\t.blt/docs/{second_key}/summary.md"),
+        ]
+        .into();
+        wanted.sort();
+        assert_eq!(changed, wanted, "rust={rust}");
+        assert_eq!(
+            closer_git(&d, &["diff", "--cached", "--name-only"]).trim(),
+            "outside.txt"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_archive_refuses_failed_index_scan() {
+    for finish in [true, false] {
+        for rust in [true, false] {
+            let name = if finish {
+                "loop-archive-scan-finish"
+            } else {
+                "loop-archive-scan-close"
+            };
+            let d = archive_repo(name);
+            let (id, docs) = archive_closed(&d, "Archive index scan");
+            closer_git(&d, &["add", "."]);
+            closer_git(&d, &["commit", "-qm", "Seed documents"]);
+            let start = loop_ok(&d, &["archive", &id]);
+            archive_write_summaries(&d, &start);
+            let args: &[&str] = if finish {
+                &["archive", "--finish", &id]
+            } else {
+                loop_ok(&d, &["archive", "--finish", &id]);
+                &["close", &id]
+            };
+            let frozen = archive_files(&docs);
+            let head = closer_git(&d, &["rev-parse", "HEAD"]);
+            let index = fs::read(d.join(".git/index")).unwrap();
+            let mut command = archive_git_shim(
+                &d,
+                args,
+                "ls=0; v=0\n\
+                for arg in \"$@\"; do\n\
+                    [ \"$arg\" = ls-files ] && ls=1\n\
+                    [ \"$arg\" = -v ] && v=1\n\
+                done\n\
+                if [ \"$ls\" = 1 ] && [ \"$v\" = 1 ]; then\n\
+                    printf 'ls-files fault marker\\n' >&2\n\
+                    exit 1\n\
+                fi",
+            );
+            if !rust {
+                command.env_remove("BLT_LOOP_RUST");
+            }
+            let output = command.output().unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "finish={finish} rust={rust}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                err.contains(&format!("blt-loop: cannot inspect documents of {id}")),
+                "{err}"
+            );
+            if finish {
+                assert!(err.contains("No issues were archived in this run"), "{err}");
+                assert!(
+                    err.contains(&format!(
+                        "Next: a person fixes the cause, then runs blt-loop archive --finish {id} again"
+                    )),
+                    "{err}"
+                );
+            } else {
+                assert!(!err.contains("Next:"), "{err}");
+            }
+            assert_eq!(archive_files(&docs), frozen);
+            assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+            assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_archive_finish_stops_at_late_issue_read() {
+    let d = archive_repo("loop-archive-late-read");
+    let (first, first_docs) = archive_closed(&d, "Archive late read one");
+    let (second, second_docs) = archive_closed(&d, "Archive late read two");
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let start = loop_ok(&d, &["archive", &first, &second]);
+    archive_write_summaries(&d, &start);
+    let head = closer_git(&d, &["rev-parse", "HEAD"]);
+    let index = fs::read(d.join(".git/index")).unwrap();
+    let mut command = archive_blt_shim(
+        &d,
+        &["archive", "--finish", &first, &second],
+        "if [ \"$1\" = show ] && [ \"$2\" = \"$BILLET_TARGET\" ]; then\n\
+            n=$(cat \"$BILLET_MARKER\" 2>/dev/null || printf 0)\n\
+            n=$((n + 1))\n\
+            printf '%s' \"$n\" >\"$BILLET_MARKER\"\n\
+            if [ \"$n\" -eq 3 ]; then printf 'late read fault\\n' >&2; exit 1; fi\n\
+        fi",
+    );
+    command.env("BILLET_MARKER", d.join("shows"));
+    command.env("BILLET_TARGET", &second);
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(out.contains(&format!("{first}: archived")), "{out}");
+    assert!(!out.contains(&format!("{second}: archived")), "{out}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("late read fault"), "{err}");
+    assert!(!err.contains("Next:"), "{err}");
+    for docs in [&first_docs, &second_docs] {
+        assert_eq!(archive_names(docs), vec!["summary.md"]);
+    }
+    let second_issue =
+        fs::read_to_string(d.join(format!(".blt/closed/{}.md", key_of(&d, &second)))).unwrap();
+    assert!(
+        second_issue.contains("archivist: archive: summary written"),
+        "{second_issue}"
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
+    assert!(fs::read_dir(d.join(".git")).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("billet-archive.")
+    }));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_archive_refuses_empty_issue_id() {
+    for rust in [true, false] {
+        let d = archive_repo("loop-archive-empty-id");
+        archive_closed(&d, "Archive empty id");
+        let mut command = loop_command(&d, &["archive", ""], true);
+        if !rust {
+            command.env_remove("BLT_LOOP_RUST");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(err.contains("blt-loop: invalid issue ID"), "{err}");
+        assert!(
+            err.contains("No issues were archived in this run; issues left:\n"),
+            "{err}"
+        );
+        assert!(
+            err.contains("Next: a person fixes the cause, then runs blt-loop archive '' again"),
+            "{err}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_archive_finish_restores_after_term_signal() {
+    let d = archive_repo("loop-archive-term-finish");
+    let (first, first_docs) = archive_closed(&d, "Archive term one");
+    let (second, second_docs) = archive_closed(&d, "Archive term two");
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let start = loop_ok(&d, &["archive", &first, &second]);
+    archive_write_summaries(&d, &start);
+    let first_files = archive_files(&first_docs);
+    let second_files = archive_files(&second_docs);
+    let head = closer_git(&d, &["rev-parse", "HEAD"]);
+    let index = fs::read(d.join(".git/index")).unwrap();
+    let mut command = archive_blt_shim(
+        &d,
+        &["archive", "--finish", &first, &second],
+        "if [ \"$1\" = note ]; then\n\
+            n=$(cat \"$BILLET_MARKER\" 2>/dev/null || printf 0)\n\
+            n=$((n + 1))\n\
+            printf '%s' \"$n\" >\"$BILLET_MARKER\"\n\
+            if [ \"$n\" -eq 2 ]; then kill -TERM \"$PPID\"; exit 0; fi\n\
+        fi",
+    );
+    command.env("BILLET_MARKER", d.join("notes"));
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(!out.contains(": archived"), "{out}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("No issues were archived in this run"), "{err}");
+    assert!(
+        err.contains(&format!(
+            "Next: a person fixes the cause, then runs blt-loop archive --finish {first} {second} again"
+        )),
+        "{err}"
+    );
+    for (docs, frozen) in [(&first_docs, &first_files), (&second_docs, &second_files)] {
+        assert_eq!(archive_files(docs), *frozen);
+    }
+    let first_issue =
+        fs::read_to_string(d.join(format!(".blt/closed/{}.md", key_of(&d, &first)))).unwrap();
+    assert!(
+        first_issue.contains("archivist: archive: summary written"),
+        "{first_issue}"
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
+    assert!(fs::read_dir(d.join(".git")).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("billet-archive.")
+    }));
+    let output = loop_ok(&d, &["archive", "--finish", &first, &second]);
+    assert!(output.contains(&format!("{first}: archived")), "{output}");
+    assert!(output.contains(&format!("{second}: archived")), "{output}");
+    for docs in [&first_docs, &second_docs] {
+        assert_eq!(archive_names(docs), vec!["summary.md"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_restores_after_term_signal() {
+    let d = archive_repo("loop-archive-term-close");
+    let (first, first_docs) = archive_closed(&d, "Close term one");
+    let (second, second_docs) = archive_closed(&d, "Close term two");
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let start = loop_ok(&d, &["archive", &first, &second]);
+    archive_write_summaries(&d, &start);
+    loop_ok(&d, &["archive", "--finish", &first, &second]);
+    fs::write(d.join("outside.txt"), "outside\n").unwrap();
+    closer_git(&d, &["add", "outside.txt"]);
+    let first_files = archive_files(&first_docs);
+    let second_files = archive_files(&second_docs);
+    let head = closer_git(&d, &["rev-parse", "HEAD"]);
+    let index = fs::read(d.join(".git/index")).unwrap();
+    let mut command = archive_git_shim(
+        &d,
+        &["close", &first, &second],
+        "if [ \"$1\" = --literal-pathspecs ] && [ \"$2\" = reset ] && [ \"$3\" = -q ] &&\n\
+            [ \"$4\" = --no-refresh ]; then\n\
+            \"$BILLET_REAL_GIT\" \"$@\"\n\
+            code=$?\n\
+            kill -TERM \"$PPID\"\n\
+            exit $code\n\
+        fi",
+    );
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(!out.contains(": archive committed"), "{out}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        err.contains(&format!(
+            "Next: a person fixes the cause, then runs blt-loop close {first} {second} again"
+        )),
+        "{err}"
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read(d.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        closer_git(&d, &["status", "--porcelain", "--", "outside.txt"]),
+        "A  outside.txt\n"
+    );
+    for (docs, frozen) in [(&first_docs, &first_files), (&second_docs, &second_files)] {
+        assert_eq!(archive_files(docs), *frozen);
+    }
+    assert!(fs::read_dir(d.join(".git")).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("billet-archive.")
+    }));
+    let output = loop_ok(&d, &["close", &first, &second]);
+    assert!(
+        output.contains(&format!("{first}: archive committed")),
+        "{output}"
+    );
+    assert!(
+        output.contains(&format!("{second}: archive committed")),
+        "{output}"
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD^"]), head);
 }
 
 #[cfg(unix)]
@@ -21863,7 +22396,7 @@ fn loop_archive_audit_checks_uncommitted_summaries_and_refuses_mixed_states() {
     assert!(single.contains("## Commits"), "{single}");
     assert!(single.contains("## Full documents"), "{single}");
 
-    let two = loop_ok(&d, &["audit", &a, &b]);
+    let two = loop_ok(&d, &["audit", &a[1..], &b.to_ascii_lowercase(), &a]);
     assert!(two.contains(&format!("Issues: {a} {b}\n")), "{two}");
     assert!(
         two.contains(&format!(
@@ -22136,6 +22669,598 @@ fn loop_close_archive_validates_summaries_and_warns_on_changes_needed() {
     assert!(
         !clean_stderr.contains("warning"),
         "newer no findings note should clear warning: {clean_stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_refuses_hook_edit_to_issue_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (d, id, docs) = archive_ready("loop-close-archive-issue-hook");
+    let path = format!(".blt/closed/{}.md", key_of(&d, &id));
+    closer_git(&d, &["config", "core.hooksPath", ".git/issue-hooks"]);
+    fs::create_dir(d.join(".git/issue-hooks")).unwrap();
+    let hook = d.join(".git/issue-hooks/pre-commit");
+    fs::write(
+        &hook,
+        format!("#!/bin/sh\nprintf '\\nlate hook edit\\n' >> {path}\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let before = archive_snapshot(&d);
+    let summaries = archive_files(&docs);
+    loop_refused(
+        &d,
+        &["close", &id],
+        &format!("blt-loop: a hook changed the archive files in {path}\n"),
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), before.0);
+    assert_eq!(fs::read(d.join(".git/index")).unwrap(), before.1);
+    assert_eq!(archive_files(&docs), summaries);
+    let issue = fs::read_to_string(d.join(&path)).unwrap();
+    assert!(issue.ends_with("\nlate hook edit\n"), "{issue}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_refuses_staged_or_hidden_documents() {
+    for hidden in [false, true] {
+        let (d, id, docs) = archive_ready("loop-close-archive-staged-hidden");
+        let rel = format!(".blt/docs/{}", key_of(&d, &id));
+        let message = if hidden {
+            closer_git(
+                &d,
+                &["update-index", "--skip-worktree", &format!("{rel}/old.md")],
+            );
+            format!("Git hides documents of {id}; clear their index flags first")
+        } else {
+            closer_git(&d, &["add", "--", &format!("{rel}/summary.md")]);
+            format!("documents of {id} have staged changes that are not in a commit")
+        };
+        let before = archive_snapshot(&d);
+        let files = archive_files(&docs);
+        loop_refused(&d, &["close", &id], &message);
+        assert_eq!(archive_snapshot(&d), before, "hidden={hidden}");
+        assert_eq!(archive_files(&docs), files, "hidden={hidden}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_records_removed_open_issue_file() {
+    let d = archive_repo("loop-close-archive-removed-open");
+    let (id, docs) = archive_closed(&d, "Archive removed open");
+    let key = key_of(&d, &id);
+    let open = format!(".blt/open/{key}.md");
+    fs::copy(d.join(format!(".blt/closed/{key}.md")), d.join(&open)).unwrap();
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    fs::remove_file(d.join(&open)).unwrap();
+    let start = loop_ok(&d, &["archive", &id]);
+    archive_write_summaries(&d, &start);
+    loop_ok(&d, &["archive", "--finish", &id]);
+    loop_ok(&d, &["close", &id]);
+    assert_eq!(
+        closer_git(&d, &["diff", "--name-status", "HEAD^", "HEAD", "--", &open]),
+        format!("D\t{open}\n")
+    );
+    assert!(closer_git(&d, &["diff", "--cached", "HEAD", "--", &open]).is_empty());
+    assert!(d.join(format!(".blt/closed/{key}.md")).is_file());
+    assert!(docs.join("summary.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_preserves_concurrent_head() {
+    let (d, id, docs) = archive_ready("loop-close-archive-concurrent");
+    let other = closer_git(
+        &d,
+        &[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            "HEAD",
+            "-m",
+            "Concurrent change",
+        ],
+    );
+    let mut command = archive_git_shim(
+        &d,
+        &["close", &id],
+        "if [ \"$1\" = update-ref ]; then \"$BILLET_REAL_GIT\" update-ref HEAD \"$BILLET_OTHER\" || exit 9; fi",
+    );
+    command.env("BILLET_OTHER", other.trim());
+    let before = archive_snapshot(&d);
+    let summaries = archive_files(&docs);
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(!out.contains("archive committed"), "{out}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("Next: a person fixes the cause"), "{err}");
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]).trim(), other.trim());
+    assert_eq!(fs::read(d.join(".git/index")).unwrap(), before.1);
+    assert_eq!(archive_files(&docs), summaries);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_archive_accepts_executable_document() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = archive_repo("loop-archive-executable-doc");
+    let (id, docs) = archive_closed(&d, "Archive executable");
+    closer_git(&d, &["config", "core.filemode", "true"]);
+    fs::set_permissions(docs.join("old.md"), fs::Permissions::from_mode(0o755)).unwrap();
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let old = format!(".blt/docs/{}/old.md", key_of(&d, &id));
+    let listed = closer_git(&d, &["ls-tree", "HEAD", "--", &old]);
+    assert!(listed.starts_with("100755 blob "), "{listed}");
+    let start = loop_ok(&d, &["archive", &id]);
+    archive_write_summaries(&d, &start);
+    loop_ok(&d, &["archive", "--finish", &id]);
+    assert_eq!(archive_names(&docs), vec!["summary.md"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_refuses_failed_reset() {
+    let (d, id, docs) = archive_ready("loop-close-archive-reset");
+    let mut command = archive_git_shim(
+        &d,
+        &["close", &id],
+        "if [ \"$1\" = --literal-pathspecs ] && [ \"$2\" = reset ]; then printf 'reset fault marker\\n' >&2; exit 1; fi",
+    );
+    let before = archive_snapshot(&d);
+    let summaries = archive_files(&docs);
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(!out.contains("archive committed"), "{out}");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("reset fault marker"), "{err}");
+    assert!(err.contains("Next: a person fixes the cause"), "{err}");
+    assert_eq!(archive_snapshot(&d), before);
+    assert_eq!(archive_files(&docs), summaries);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_prints_common_dir_failure() {
+    let (d, id, docs) = archive_ready("loop-close-archive-common-dir");
+    let mut command = archive_git_shim(
+        &d,
+        &["close", &id],
+        "if [ \"$1\" = rev-parse ] && [ \"$2\" = --git-common-dir ]; then printf 'common-dir fault marker\\n' >&2; exit 1; fi",
+    );
+    let before = archive_snapshot(&d);
+    let summaries = archive_files(&docs);
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.starts_with("common-dir fault marker\n"), "{err}");
+    assert!(
+        err.contains("blt-loop: archive commit failed\nNext: "),
+        "{err}"
+    );
+    assert_eq!(archive_snapshot(&d), before);
+    assert_eq!(archive_files(&docs), summaries);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_archive_and_status_show_missing_tree_git_errors() {
+    let d = archive_repo("loop-archive-missing-tree");
+    let (id, docs) = archive_closed(&d, "Archive missing tree");
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let start = loop_ok(&d, &["archive", &id]);
+    archive_write_summaries(&d, &start);
+    let summary_path = docs.join("summary.md");
+    let complete_summary = fs::read(&summary_path).unwrap();
+    fs::remove_file(&summary_path).unwrap();
+    let key = key_of(&d, &id);
+    let rel = format!(".blt/docs/{key}");
+    let tree = closer_git(&d, &["rev-parse", &format!("HEAD:{rel}")]);
+    let tree = tree.trim();
+    fs::remove_file(d.join(".git/objects").join(&tree[..2]).join(&tree[2..])).unwrap();
+    let check = |d: &TestDir, args: &[&str], expected: i32| {
+        let mut reference = loop_command(d, args, true);
+        reference.env_remove("BLT_LOOP_RUST");
+        let shell = reference.output().unwrap();
+        let rust = blt_loop(d, args);
+        assert_eq!(rust.status.code(), Some(expected));
+        assert_eq!(
+            (rust.status, &rust.stdout, &rust.stderr),
+            (shell.status, &shell.stdout, &shell.stderr),
+            "{args:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&rust.stderr)
+                .lines()
+                .any(|line| line.starts_with("error:") && line.contains(tree)),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&rust.stderr)
+        );
+    };
+    check(&d, &["archive", &id], 2);
+    fs::write(&summary_path, &complete_summary).unwrap();
+    check(&d, &["archive", "--finish", &id], 2);
+    fs::remove_file(docs.join("old.md")).unwrap();
+    let summary = fs::read(docs.join("summary.md")).unwrap();
+    let before = archive_snapshot(&d);
+    check(&d, &["close", &id], 2);
+    check(&d, &["status", &id], 0);
+    assert_eq!(fs::read(docs.join("summary.md")).unwrap(), summary);
+    assert_eq!(archive_snapshot(&d), before);
+}
+
+#[cfg(unix)]
+fn git_symbolic_ref_error(dir: &Path) -> Vec<u8> {
+    let out = Command::new("git")
+        .args(["symbolic-ref", "-q", "--short", "HEAD"])
+        .current_dir(dir)
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{dir:?}: symbolic-ref succeeded");
+    assert!(
+        !out.stderr.is_empty(),
+        "{dir:?}: symbolic-ref wrote no error"
+    );
+    out.stderr
+}
+
+#[cfg(unix)]
+fn assert_loop_git_parity(dir: &Path, args: &[&str], git_stderr: &[u8]) -> Output {
+    assert_loop_git_parity_reset(dir, args, git_stderr, || {})
+}
+
+#[cfg(unix)]
+fn assert_loop_git_parity_reset(
+    dir: &Path,
+    args: &[&str],
+    git_stderr: &[u8],
+    reset: impl Fn(),
+) -> Output {
+    let shell = assert_loop_git_parity_with(dir, args, |_| {}, reset);
+    assert_loop_git_stderr(args, &shell, git_stderr);
+    shell
+}
+
+#[cfg(unix)]
+fn assert_loop_git_parity_with(
+    dir: &Path,
+    args: &[&str],
+    configure: impl Fn(&mut Command),
+    reset: impl Fn(),
+) -> Output {
+    let run = |mut command: Command| {
+        configure(&mut command);
+        command.env("LC_ALL", "C").output().unwrap()
+    };
+    let mut command = loop_command(dir, args, true);
+    command.env_remove("BLT_LOOP_RUST");
+    let shell = run(command);
+    reset();
+    let handoff = run(loop_command(dir, args, true));
+    reset();
+    let mut command = loop_command_at(Path::new(env!("CARGO_BIN_EXE_blt-loop")), dir, args, false);
+    command.env_remove("BLT_LOOP_RUST");
+    let direct = run(command);
+    reset();
+    for (mode, output) in [("handoff", handoff), ("direct", direct)] {
+        assert_eq!(output.status.code(), shell.status.code(), "{mode} {args:?}");
+        assert_eq!(
+            output.stdout,
+            shell.stdout,
+            "{mode} {args:?} stdout: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert_eq!(
+            output.stderr,
+            shell.stderr,
+            "{mode} {args:?} stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    shell
+}
+
+#[cfg(unix)]
+fn assert_loop_git_stderr(args: &[&str], shell: &Output, git_stderr: &[u8]) {
+    if git_stderr.is_empty() {
+        assert!(
+            shell.stderr.is_empty(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&shell.stderr)
+        );
+    } else {
+        assert!(
+            shell.stderr.starts_with(git_stderr),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&shell.stderr)
+        );
+        assert_eq!(
+            shell
+                .stderr
+                .windows(git_stderr.len())
+                .filter(|line| *line == git_stderr)
+                .count(),
+            1,
+            "{args:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_git_registry_empty_ref() {
+    let d = archive_repo("loop-git-registry-empty-ref");
+    let (closed, _) = archive_closed(&d, "Empty ref closed");
+    let review = add(&d, "Empty ref review");
+    ok(&d, &["claim", &review, "--by", "dev"]);
+    loop_ok(&d, &["dev", &review]);
+    ok(&d, &["review", &review, "--summary", "done"]);
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    fs::write(d.join(".git/refs/heads/main"), b"").unwrap();
+    let git_stderr = git_symbolic_ref_error(&d);
+    for args in [
+        vec!["status", &closed],
+        vec!["archive", &closed],
+        vec!["close", &closed],
+        vec!["close", &closed, &review],
+        vec!["audit", &closed],
+        vec!["dev", &review],
+    ] {
+        assert_loop_git_parity(&d, &args, &git_stderr);
+    }
+    let round = d.join(format!(".blt/docs/{}/review/round-01", key_of(&d, &review)));
+    assert_loop_git_parity_reset(&d, &["audit", &review], &git_stderr, || {
+        for name in ["audit-lead.md", "decision.md"] {
+            let _ = fs::remove_file(round.join(name));
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_git_registry_detached_and_unborn() {
+    let d = archive_repo("loop-git-detached-unborn");
+    let open = add(&d, "Detached and unborn");
+    let output = assert_loop_git_parity(&d, &["status", &open], b"");
+    assert!(output.status.success(), "{output:?}");
+    closer_git(&d, &["commit", "--allow-empty", "-qm", "Seed"]);
+    closer_git(&d, &["checkout", "--detach", "-q"]);
+    let output = assert_loop_git_parity(&d, &["status", &open], b"");
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_git_closer_empty_worktree_ref() {
+    let c = Closer::new(
+        "loop-git-close-empty-worktree-ref",
+        "main",
+        false,
+        true,
+        false,
+    );
+    fs::write(c.main.join(".git/refs/heads/b1"), b"").unwrap();
+    let git_stderr = git_symbolic_ref_error(&c.code);
+    let output = assert_loop_git_parity(&c.main, &["close", &c.id], &git_stderr);
+    assert_eq!(output.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        err.contains("is not on the branch the handoff names:"),
+        "{err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_git_registry_multi_close_locates_once() {
+    let (d, archived, _) = archive_ready("loop-git-multi-close-locates-once");
+    let open = add(&d, "Multi close open");
+    let linked = d.join("linked");
+    closer_git(
+        &d,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    fs::write(d.join(".git/refs/heads/linked"), b"").unwrap();
+    let git_stderr = git_symbolic_ref_error(&linked);
+    let output = assert_loop_git_parity(&linked, &["close", &archived, &open], &git_stderr);
+    assert_eq!(output.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("is open: close takes multiple IDs"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_git_registry_shows_only_unsilenced_stderr() {
+    let d = archive_repo("loop-git-lookup-streams");
+    let open = add(&d, "Lookup streams");
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed"]);
+    let linked = d.join("linked");
+    closer_git(
+        &d,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let script = "case \" $*\" in\n\
+        *\" rev-parse --git-dir\"*) printf 'git-dir marker\\n' >&2 ;;\n\
+        *\" rev-parse --git-common-dir\"*) printf 'common-dir marker\\n' >&2 ;;\n\
+        *\" rev-parse --show-toplevel\"*) printf 'top marker\\n' >&2 ;;\n\
+        *\" worktree list\"*) printf 'worktree list marker\\n' >&2 ;;\n\
+        esac";
+    let mut command = archive_git_shim(&linked, &["status", &open], script);
+    let handoff = command.output().unwrap();
+    let shell = command.env_remove("BLT_LOOP_RUST").output().unwrap();
+    let expected = b"git-dir marker\ncommon-dir marker\nworktree list marker\n";
+    assert_eq!(handoff.stderr, expected, "handoff");
+    assert_eq!(shell.stderr, expected, "shell");
+    assert_eq!(handoff.status.code(), shell.status.code());
+    assert_eq!(handoff.stdout, shell.stdout);
+}
+
+#[cfg(unix)]
+fn loop_git_linked_checkout(main: &Path) -> PathBuf {
+    closer_git(main, &["add", "."]);
+    closer_git(main, &["commit", "-qm", "Seed registry"]);
+    let linked = main.join("linked");
+    closer_git(
+        main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    assert!(linked.join(".blt").is_dir());
+    linked
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_git_registry_without_worktree_list_z() {
+    let main = archive_repo("loop-git-no-worktree-list-z");
+    let open = add(&main, "Open issue");
+    let dev = add(&main, "Developer issue");
+    ok(&main, &["claim", &dev, "--by", "dev"]);
+    let handoff = format!(
+        ".blt/docs/{}/review/round-01/handoff.md",
+        key_of(&main, &dev)
+    );
+    let linked = loop_git_linked_checkout(&main);
+    let shim = dir("loop-git-old-git-shim");
+    let configure = |cmd: &mut Command| {
+        add_archive_git_shim(
+            cmd,
+            &shim,
+            r#"
+if [ "$*" = 'worktree list --porcelain -z' ]; then
+    printf '%s\n' 'error: unknown switch z' 'usage: git worktree list [--porcelain]' >&2
+    exit 129
+fi"#,
+        );
+    };
+    let status = assert_loop_git_parity_with(&linked, &["status", &open], configure, || {});
+    assert!(status.status.success(), "{status:?}");
+    assert!(status.stderr.is_empty(), "{status:?}");
+    let out = assert_loop_git_parity_with(&linked, &["close", &open], configure, || {});
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("the closer works on an issue in review"),
+        "{err}"
+    );
+    assert!(!err.contains("unknown switch"), "{err}");
+    assert!(!err.contains("usage: git worktree list"), "{err}");
+    let expected = std::cell::RefCell::new(None);
+    let out = assert_loop_git_parity_with(&linked, &["dev", &dev], configure, || {
+        assert!(!linked.join(&handoff).exists());
+        let doc = fs::read(main.join(&handoff)).unwrap();
+        if let Some(before) = expected.replace(Some(doc.clone())) {
+            assert_eq!(doc, before);
+        }
+        fs::remove_file(main.join(&handoff)).unwrap();
+    });
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_git_registry_failed_git_dir_uses_main_checkout() {
+    let main = archive_repo("loop-git-failed-git-dir");
+    let id = add(&main, "Design issue");
+    ok(&main, &["claim", &id, "--by", "designer"]);
+    let doc = format!(".blt/docs/{}/design.md", key_of(&main, &id));
+    let linked = loop_git_linked_checkout(&main);
+    let shim = dir("loop-git-dir-failure-shim");
+    let marker = "git-dir failed\n";
+    let expected = std::cell::RefCell::new(None);
+    let out = assert_loop_git_parity_with(
+        &linked,
+        &["design", &id],
+        |cmd| {
+            add_archive_git_shim(
+                cmd,
+                &shim,
+                r#"
+if [ "$*" = 'rev-parse --git-dir' ]; then
+    printf 'git-dir failed\n' >&2
+    exit 128
+fi"#,
+            )
+        },
+        || {
+            assert!(!linked.join(&doc).exists());
+            let bytes = fs::read(main.join(&doc)).unwrap();
+            if let Some(before) = expected.replace(Some(bytes.clone())) {
+                assert_eq!(bytes, before);
+            }
+            fs::remove_file(main.join(&doc)).unwrap();
+        },
+    );
+    assert_loop_git_stderr(&["design", &id], &out, marker.as_bytes());
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(&format!("Root:  {} (", main.display())),
+        "{out:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_git_registry_worktree_list_failure_is_not_hidden() {
+    let main = archive_repo("loop-git-worktree-list-failure");
+    let id = add(&main, "Worktree list failure");
+    let linked = loop_git_linked_checkout(&main);
+    let shim = dir("loop-git-list-failure-shim");
+    let mut command = loop_command_at(
+        Path::new(env!("CARGO_BIN_EXE_blt-loop")),
+        &linked,
+        &["status", &id],
+        false,
+    );
+    add_archive_git_shim(
+        &mut command,
+        &shim,
+        r#"
+case "$*" in
+    'worktree list --porcelain -z') printf 'worktree list failed\n' >&2; exit 128 ;;
+    'worktree list --porcelain') printf 'worktree list retried\n' >&2; exit 128 ;;
+esac"#,
+    );
+    let out = command.output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        out.stderr,
+        format!(
+            "worktree list failed\nblt-loop: the main checkout of {} is missing.\n",
+            linked.display()
+        )
+        .as_bytes()
     );
 }
 

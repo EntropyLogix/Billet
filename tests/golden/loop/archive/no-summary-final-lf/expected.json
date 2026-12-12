@@ -1,0 +1,27 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the summary of B6 has no git show line that gives the saved bytes of .blt/docs/600000000f/old.md\nNo issues were archived in this run; issues left: B6\nNext: a person fixes the cause, then runs blt-loop archive --finish B6 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.blt/closed/600000000f.md": {
+        "file": "---\nid: \"600000000f\"\nnumber: 6\ntitle: \"Done two\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n- <utc> archivist: archive: summary written\n\n"
+      },
+      "work/.blt/docs/600000000f/nested": null,
+      "work/.blt/docs/600000000f/nested/note.md": null,
+      "work/.blt/docs/600000000f/old.md": null
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "B6: archived\n\nNext: blt-loop close B6, optionally after blt-loop audit B6\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the summary of B6 has no git show line that gives the saved bytes of .blt/docs/600000000f/old.md\nNext: fix .blt/docs/600000000f/summary.md, then run blt-loop close B6 again\n",
+    "stdout": ""
+  }
+]

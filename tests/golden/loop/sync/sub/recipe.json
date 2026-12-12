@@ -1,0 +1,165 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "skip_git_internal": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "fork": "fork",
+  "upstream": "upstream.git"
+ },
+ "setup": [
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "upstream.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "seed"
+   ],
+   "cwd": "work"
+  },
+  {
+   "mkdir": "work/seed/sub"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work/seed/sub"
+  },
+  {
+   "write": "work/seed/code.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "work/seed/sub/.blt/open/9eeeee.md",
+   "text": "---\nid: \"9eeeee\"\nnumber: 2\ntitle: \"T2\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: null\nupdated_at: null\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Base"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "pin": "base",
+   "repo": "upstream.git",
+   "rev": "main"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "fork"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "remote",
+    "rename",
+    "origin",
+    "upstream"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "write": "work/fork/sub/.blt/open/5eeeee.md",
+   "text": "---\nid: \"5eeeee\"\nnumber: 5\ntitle: \"T5\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: null\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n## Notes\n\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Local issue"
+   ],
+   "cwd": "work/fork"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/fork/sub",
+   "pins": {
+    "renum": {
+     "repo": "fork",
+     "rev": "HEAD"
+    }
+   },
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": " at ",
+     "after": " (",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "Committed: ",
+     "after": " Renumber",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/heads/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/sub/.blt/open/5eeeee.md",
+     "before": "updated_at: \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/fork/sub/.blt/open/5eeeee.md",
+     "before": "- ",
+     "after": " number:",
+     "kind": "utc"
+    }
+   ]
+  }
+ ]
+}

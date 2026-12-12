@@ -1,0 +1,60 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no remote upstream.\nNext: git remote add upstream URL (the repository you forked), then run blt-loop sync again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: sync runs in the main checkout <case>/work/fork, on main.\nNext: cd <case>/work/fork && git switch main, then run blt-loop sync again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: sync runs in the main checkout <case>/work/fork, on main.\nNext: cd <case>/work/fork && git switch main, then run blt-loop sync again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: main has changes that are not committed.\nNext: commit or stash them, then run blt-loop sync again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: a blt-loop session runs for B1: main must not change under it.\nNext: wait for it (blt-loop session wait B1), then run blt-loop sync again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: main moves in sync, and these would stay on the old main: worktree <case>/work/linked (branch wt), branch left.\nNext: finish them (blt-loop close ID) or remove them, then run blt-loop sync again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot tell the main branch of upstream.\nNext: check the remote upstream, then run blt-loop sync again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot tell the main branch of upstream.\nNext: check the remote upstream, then run blt-loop sync again\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/fork/.git/refs/remotes/upstream/main": {
+        "file": "<commit:base>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:base> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n\nNext: none\n"
+  }
+]

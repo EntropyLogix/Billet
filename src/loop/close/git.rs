@@ -45,7 +45,7 @@ pub(super) fn bytes_path(path: &[u8]) -> PathBuf {
 }
 
 pub(super) fn absolute(path: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(path).ok()
+    crate::paths::canonical(path).ok()
 }
 
 pub(super) fn hash_stdin(dir: &Path, args: &[&OsStr], bytes: &[u8]) -> Option<Vec<u8>> {
@@ -140,7 +140,7 @@ fn index_path(dir: &Path) -> Option<PathBuf> {
 
 fn indexed(dir: &Path, index: &Path) -> Option<Command> {
     let mut cmd = git(dir)?;
-    cmd.env("GIT_INDEX_FILE", index);
+    cmd.env("GIT_INDEX_FILE", crate::paths::plain(index).as_os_str());
     Some(cmd)
 }
 

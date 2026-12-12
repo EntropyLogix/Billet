@@ -1,0 +1,26 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop sync\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: usage: blt-loop sync\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: no .blt registry found above <case>/work/empty\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the registry <case>/work/plain is not in a git repository.\n",
+    "stdout": ""
+  }
+]

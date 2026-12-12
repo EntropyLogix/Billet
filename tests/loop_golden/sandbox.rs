@@ -351,8 +351,12 @@ fn git_snapshot_entry(key: &str, is_dir: bool) -> (bool, bool) {
     };
     let mut parts = path.split('/');
     match (parts.next(), parts.next(), parts.next()) {
-        (Some("refs"), None, None) | (Some("refs"), Some("heads"), None) => (false, is_dir),
-        (Some("refs"), Some("heads"), Some(_)) => (!is_dir, is_dir),
+        (Some("refs"), None, None)
+        | (Some("refs"), Some("heads"), None)
+        | (Some("refs"), Some("remotes"), None) => (false, is_dir),
+        (Some("refs"), Some("heads"), Some(_)) | (Some("refs"), Some("remotes"), Some(_)) => {
+            (!is_dir, is_dir)
+        }
         (Some("worktrees"), _, None) => (false, is_dir),
         (Some("worktrees"), Some(_), Some(name))
             if name.starts_with("loop-close-") || name.starts_with("billet-archive.") =>
@@ -364,6 +368,7 @@ fn git_snapshot_entry(key: &str, is_dir: bool) -> (bool, bool) {
         {
             (true, is_dir)
         }
+        (Some("blt-loop-fork" | "blt-loop-fork-replay"), _, _) => (true, is_dir),
         _ => (false, false),
     }
 }

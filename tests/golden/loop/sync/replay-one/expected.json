@@ -1,0 +1,21 @@
+[
+  {
+    "files": {
+      "work/fork/.git/blt-loop-fork-replay": {
+        "file": "<commit:local1> <commit:newmain>\n"
+      },
+      "work/fork/.git/refs/heads/main": {
+        "file": "<commit:newmain>\n"
+      },
+      "work/fork/.git/refs/remotes/upstream/main": {
+        "file": "<commit:up1>\n"
+      },
+      "work/fork/up.txt": {
+        "file": "up\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:up1> (1 new commit)\nMain: rebased on upstream/main (1 local commit on top)\nnumbers: no change\n\nNext: none\n"
+  }
+]

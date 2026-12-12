@@ -1,0 +1,14 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: cannot make <case>/work/fork/.git/blt-loop-fork\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no remote upstream.\nNext: git remote add upstream URL (the repository you forked), then run blt-loop sync again\n",
+    "stdout": ""
+  }
+]

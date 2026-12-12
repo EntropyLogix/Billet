@@ -1,0 +1,32 @@
+[
+  {
+    "files": {
+      "work/fork/.blt/closed": {
+        "directory": true
+      },
+      "work/fork/.blt/closed/2bbbbb.md": {
+        "file": "---\nid: \"2bbbbb\"\nnumber: 5\ntitle: \"T2 closed\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-02-02T00:00:00Z\"\nclosed_at: \"2026-02-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\nBody of 2bbbbb closed.\n\n## History\n\n- 2026-02-02 00:00:00 UTC closed\n\n## Notes\n\n"
+      },
+      "work/fork/.blt/docs/2bbbbb/note.md": null,
+      "work/fork/.blt/docs/2bbbbb/own.md": {
+        "file": "upstream doc\n"
+      },
+      "work/fork/.blt/open/2bbbbb.md": null,
+      "work/fork/.git/blt-loop-fork-replay": {
+        "file": "<commit:f2> <commit:new1>\n<commit:f4> <commit:new2>\n"
+      },
+      "work/fork/.git/refs/heads/main": {
+        "file": "<commit:new2>\n"
+      },
+      "work/fork/.git/refs/remotes/upstream/main": {
+        "file": "<commit:up2>\n"
+      },
+      "work/fork/up.txt": {
+        "file": "up\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:up2> (3 new commits)\nMain: rebased on upstream/main (2 local commits on top)\nDropped: 1 commit of B2 (2bbbbb): closed upstream as B5\nnumbers: no change\n\nNext: none\n"
+  }
+]

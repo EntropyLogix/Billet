@@ -11293,7 +11293,7 @@ if [ -n "${BLT_LOOP_RUST:-}" ] && [ -f "$BLT_LOOP_RUST" ] && [ -x "$BLT_LOOP_RUS
     esac
 fi
 case ${1-} in
-    audit | close | archive | contribute | sync | receive | work | session) ;;
+    audit | close | archive | contribute | receive | work | session) ;;
     *)
         if [ -n "$loop_entry" ]; then
             BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$0 exec "$loop_entry" "$@"

@@ -1,0 +1,72 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "unix_only": true,
+ "skip_git_internal": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "fork": "fork"
+ },
+ "setup": [
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "fork"
+   ],
+   "cwd": "work"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Base"
+   ],
+   "cwd": "work/fork"
+  }
+ ],
+ "calls": [
+  {
+   "setup": [
+    {
+     "chmod": "work/fork/.git",
+     "mode": "0555"
+    }
+   ],
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "setup": [
+    {
+     "chmod": "work/fork/.git",
+     "mode": "0755"
+    }
+   ],
+   "args": [
+    "sync"
+   ],
+   "cwd": "work/fork"
+  }
+ ]
+}

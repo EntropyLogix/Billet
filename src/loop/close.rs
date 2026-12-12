@@ -508,7 +508,15 @@ impl Close {
             .and_then(|rel| git::absolute(&self.worktree_path.join(os_from_bytes(&rel))));
             if git_dir.is_some() && git_dir == common {
                 self.steps = Steps::Main;
-                self.main = git::bytes_path(&self.worktree);
+                #[cfg(unix)]
+                {
+                    self.main = git::bytes_path(&self.worktree);
+                }
+                #[cfg(windows)]
+                {
+                    self.main = git::absolute(&self.worktree_path)
+                        .unwrap_or_else(|| crate::paths::plain(&self.worktree_path).into_owned());
+                }
             }
         } else {
             self.check_registry()?;
@@ -1055,11 +1063,14 @@ fn commit_issue_files(ctx: &Close) -> CloseResult<Vec<u8>> {
         issue::command("git", &top)
             .ok()
             .map(|mut cmd| {
-                cmd.env("GIT_INDEX_FILE", &temp_index)
-                    .args(args)
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::inherit())
-                    .status()
+                cmd.env(
+                    "GIT_INDEX_FILE",
+                    crate::paths::plain(&temp_index).as_os_str(),
+                )
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .status()
             })
             .is_some_and(|status| status.is_ok_and(|status| status.success()))
     };

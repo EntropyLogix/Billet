@@ -1,0 +1,24 @@
+[
+  {
+    "files": {
+      "work/fork/.blt/.lock": {
+        "file": ""
+      },
+      "work/fork/.blt/open/1aaaaa.md": {
+        "file": "---\nid: \"1aaaaa\"\nnumber: 4\ntitle: \"T2\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: null\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- <utc> number: B2 -> B4\n\n## Notes\n\n"
+      },
+      "work/fork/.blt/open/2bbbbb.md": {
+        "file": "---\nid: \"2bbbbb\"\nnumber: 5\ntitle: \"T4\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: null\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- <utc> number: B4 -> B5\n\n## Notes\n\n"
+      },
+      "work/fork/.blt/open/3ccccc.md": {
+        "file": "---\nid: \"3ccccc\"\nnumber: 6\ntitle: \"T5\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: null\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- <utc> number: B5 -> B6\n\n## Notes\n\n"
+      },
+      "work/fork/.git/refs/heads/main": {
+        "file": "<commit:renum>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:base> (no new commits)\nMain: up to date with upstream/main\nB2 (1aaaaa) -> B4\nB4 (2bbbbb) -> B5\nB5 (3ccccc) -> B6\nCommitted: <commit:renum> Renumber local issues after sync\n\nNext: none\n"
+  }
+]

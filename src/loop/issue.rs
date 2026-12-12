@@ -68,7 +68,7 @@ pub fn command(tool: &str, cwd: &Path) -> io::Result<Command> {
     let exe = on_path(tool, Some(cwd))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{tool} not on PATH")))?;
     let mut cmd = Command::new(exe);
-    cmd.current_dir(cwd);
+    cmd.current_dir(crate::paths::plain(cwd).as_ref());
     Ok(cmd)
 }
 
@@ -122,7 +122,7 @@ pub(crate) fn worktree_main(cwd: &Path) -> Option<(PathBuf, bool)> {
 }
 
 fn absolute(path: &Path) -> Option<PathBuf> {
-    fs::canonicalize(path).ok()
+    crate::paths::canonical(path).ok()
 }
 
 fn find_registry(dir: &Path, stop: Option<&Path>) -> Option<PathBuf> {
@@ -142,6 +142,13 @@ fn find_registry(dir: &Path, stop: Option<&Path>) -> Option<PathBuf> {
 }
 
 pub fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
+    locate_with_worktree_list(here, worktree_main)
+}
+
+pub(crate) fn locate_with_worktree_list(
+    here: &Path,
+    worktree_list: fn(&Path) -> Option<(PathBuf, bool)>,
+) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
     let mut code = PathBuf::new();
     let mut main = PathBuf::new();
     let mut linked = false;
@@ -177,7 +184,7 @@ pub fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
             .map(strip_git_terminator)
             .and_then(|rel| absolute(&here.join(os_from_bytes(rel))));
         if env::var_os("BLT_DIR").is_none_or(|v| v.is_empty()) && git_dir != common {
-            let (first, bare) = worktree_main(here).unwrap_or_default();
+            let (first, bare) = worktree_list(here).unwrap_or_default();
             if bare {
                 let mut msg = path_bytes(&code).into_owned();
                 msg.extend_from_slice(
@@ -225,7 +232,14 @@ pub fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
             Some(parent) if !parent.as_os_str().is_empty() => here.join(parent),
             _ => PathBuf::from(here),
         };
-        return Ok((root, Some(registry.into_bytes())));
+        #[cfg(windows)]
+        let root = crate::paths::canonical(&root)
+            .unwrap_or_else(|_| crate::paths::plain(&root).into_owned());
+        #[cfg(windows)]
+        let registry = path_bytes(Path::new(&registry)).into_owned();
+        #[cfg(not(windows))]
+        let registry = registry.into_bytes();
+        return Ok((root, Some(registry)));
     }
     if linked {
         let rel = here.strip_prefix(&code).unwrap_or(here);
@@ -338,7 +352,7 @@ pub fn need(cwd: &Path) -> Result<(), u8> {
 
 pub fn working_dir_and_tools() -> Result<PathBuf, u8> {
     let cwd = env::current_dir().map_err(|_| 2u8)?;
-    let here = fs::canonicalize(cwd).map_err(|_| 2u8)?;
+    let here = crate::paths::canonical(cwd).map_err(|_| 2u8)?;
     need(&here)?;
     Ok(here)
 }
@@ -404,7 +418,7 @@ pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Re
 }
 
 pub fn loop_name(self_path: &Path) -> Vec<u8> {
-    let resolved = on_path("blt-loop", None).and_then(|path| fs::canonicalize(path).ok());
+    let resolved = on_path("blt-loop", None).and_then(|path| crate::paths::canonical(path).ok());
     let native = if cfg!(windows) { "loop.exe" } else { "loop" };
     let is_loop = resolved.as_ref().is_some_and(|path| {
         if path == self_path {

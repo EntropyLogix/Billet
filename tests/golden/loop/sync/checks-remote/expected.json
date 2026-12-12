@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: git ls-remote upstream failed:\nfatal: '<case>/work/missing.git' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\nNext: fix the cause (access to upstream), then run blt-loop sync again\n",
+    "stdout": ""
+  }
+]

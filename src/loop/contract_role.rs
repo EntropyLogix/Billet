@@ -327,9 +327,9 @@ fn copy_report_file(path: &Path, target: &Path) -> io::Result<()> {
     }
     let mut source = fs::File::open(path)?;
     if let Ok(meta) = fs::metadata(target) {
-        let same = fs::canonicalize(path)
+        let same = crate::paths::canonical(path)
             .ok()
-            .zip(fs::canonicalize(target).ok())
+            .zip(crate::paths::canonical(target).ok())
             .is_some_and(|(a, b)| a == b);
         let same = same || {
             use std::os::unix::fs::MetadataExt;

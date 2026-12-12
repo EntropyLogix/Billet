@@ -180,7 +180,7 @@ Decisions of this plan (architect):
 - G5. Coverage: every command and internal form of the 1.5.0 usage text,
   every usage refusal, at least one success path and each kind of refusal
   per command, the old names of P4, every item of P5, and one case per
-  exception E1-E7 below. A case with a path that ends in a line break
+  exception E1-E8 below. A case with a path that ends in a line break
   runs on Linux and macOS (names say so). Permission-based failures run
   on Unix only (names say so).
 - G6. Stubs for `gh`, `claude`, `codex`, `agy` (and failing `git` or
@@ -216,6 +216,12 @@ Only these; anything else is a finding.
   of the path `SKILL-FOLDER/templates/summary.md (template)`, as the skill
   folder has no `templates/`. Made in stage 14, with the prompt snapshot
   tests; until then the output stays as in 1.5.0.
+- E8. `blt-loop contribute` runs each PR template gate with `sh -c`, as
+  1.5.0. When `sh` is not on `PATH` on Windows, it uses the `sh.exe` of the
+  Git for Windows install of the `git` on `PATH` (`usr\bin\sh.exe` or
+  `bin\sh.exe` under it). With neither, it refuses before any push with a
+  `blt-loop:` line that names the gate, and `Next:` to install Git for
+  Windows or run in Git Bash. Written cases; made in stage 10.
 
 ## Approach
 

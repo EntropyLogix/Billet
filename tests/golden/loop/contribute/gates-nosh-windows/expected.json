@@ -1,0 +1,8 @@
+[
+  {
+    "status": 2,
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nBranch: contribute/2bbbbb from upstream/main <commit:fork/upstream/HEAD>\nPicked: <commit:fork/main~1> Add mine.txt\nCommitted: <commit:close-mine> Close Mine\nnumbers: no change\nFiles: 3 changed against upstream/main\n  A .blt/closed/2bbbbb.md\n  A .blt/docs/2bbbbb/review/round-01/handoff.md\n  A mine.txt\nGates: running\n",
+    "stderr": "blt-loop: sh is required for the gate: echo gate-one\nNext: install Git for Windows or run in Git Bash, then run blt-loop contribute B2 again\n",
+    "files": {}
+  }
+]

@@ -1,0 +1,24 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the branch has files that look like secrets: .env, id_rsa\nNext: blt-loop contribute B2 --force (only if these files hold no secrets)\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nBranch: contribute/2bbbbb from upstream/main <commit:fork/upstream/HEAD>\nPicked: <commit:fork/main~1> Add secret bits\nCommitted: <commit:close-secrets> Close Secrets\nnumbers: no change\nFiles: 5 changed against upstream/main\n  A .blt/closed/2bbbbb.md\n  A .blt/docs/2bbbbb/review/round-01/handoff.md\n  A .env (looks like a secret)\n  A id_rsa (looks like a secret)\n  A ok.txt\n"
+  },
+  {
+    "files": {
+      "work/fork/.git/refs/heads/contribute/2bbbbb": {
+        "file": "<commit:close-secrets>\n"
+      },
+      "work/fork/.git/refs/remotes/origin/contribute/2bbbbb": {
+        "file": "<commit:close-secrets>\n"
+      },
+      "work/origin/.git/refs/heads/contribute/2bbbbb": {
+        "file": "<commit:close-secrets>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nBranch: contribute/2bbbbb from upstream/main <commit:fork/upstream/HEAD>\nPicked: <commit:fork/main~1> Add secret bits\nCommitted: <commit:close-secrets> Close Secrets\nnumbers: no change\nFiles: 5 changed against upstream/main\n  A .blt/closed/2bbbbb.md\n  A .blt/docs/2bbbbb/review/round-01/handoff.md\n  A .env (looks like a secret)\n  A id_rsa (looks like a secret)\n  A ok.txt\nGates: running\nGates: passed\nPushed: contribute/2bbbbb to origin\nPull request: https://github.com/OWNER/REPO/pull/7 (updated)\n\nNext: after the merge, blt-loop sync\n"
+  }
+]

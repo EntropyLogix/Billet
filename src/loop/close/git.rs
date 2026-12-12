@@ -98,7 +98,7 @@ pub(super) fn normalized(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(super) fn change_of(dir: &Path, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn change_of(dir: &Path, a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let diff = out(
         dir,
         &[
@@ -322,8 +322,57 @@ pub(super) fn files_git(dir: &Path, args: &[&OsStr], files: &[Vec<u8>]) -> Optio
     cmd.output().ok()
 }
 
-pub(super) fn worktree_listed(main: &Path, worktree: &[u8]) -> bool {
-    let Some(list) = out(
+#[cfg(any(windows, test))]
+fn ends_with_sep(path: &[u8]) -> bool {
+    if path.ends_with(b"/") || path.ends_with(b"\\") {
+        let is_root = path == b"/"
+            || (path.len() == 3
+                && path[0].is_ascii_alphabetic()
+                && path[1] == b':'
+                && matches!(path[2], b'/' | b'\\'));
+        return !is_root;
+    }
+    false
+}
+
+#[cfg(any(windows, test))]
+fn canonical_or_ancestor(path: &Path) -> Option<PathBuf> {
+    if let Ok(resolved) = crate::paths::canonical(path) {
+        return Some(resolved);
+    }
+    let mut suffix = Vec::new();
+    let mut current = path;
+    while let Some(name) = current.file_name() {
+        suffix.push(name.to_os_string());
+        let parent = current.parent()?;
+        if let Ok(mut resolved) = crate::paths::canonical(parent) {
+            for part in suffix.into_iter().rev() {
+                resolved.push(part);
+            }
+            return Some(resolved);
+        }
+        current = parent;
+    }
+    None
+}
+
+fn worktree_matches(entry: &[u8], worktree: &[u8]) -> bool {
+    #[cfg(windows)]
+    if entry != worktree
+        && !ends_with_sep(entry)
+        && !ends_with_sep(worktree)
+        && let (Some(a), Some(b)) = (
+            canonical_or_ancestor(&bytes_path(entry)),
+            canonical_or_ancestor(&bytes_path(worktree)),
+        )
+    {
+        return crate::path_bytes(&a).eq_ignore_ascii_case(&crate::path_bytes(&b));
+    }
+    entry == worktree
+}
+
+pub(super) fn worktree_entry(main: &Path, worktree: &[u8]) -> Option<Vec<u8>> {
+    let list = out(
         main,
         &[
             OsStr::new("worktree"),
@@ -331,8 +380,60 @@ pub(super) fn worktree_listed(main: &Path, worktree: &[u8]) -> bool {
             OsStr::new("--porcelain"),
         ],
     )
-    .filter(|out| out.status.success()) else {
-        return false;
-    };
-    crate::text::lines(&list.stdout).any(|line| line.strip_prefix(b"worktree ") == Some(worktree))
+    .filter(|out| out.status.success())?;
+    crate::text::lines(&list.stdout)
+        .filter_map(|line| line.strip_prefix(b"worktree "))
+        .find(|entry| worktree_matches(entry, worktree))
+        .map(<[u8]>::to_vec)
+}
+
+pub(super) fn worktree_listed(main: &Path, worktree: &[u8]) -> bool {
+    worktree_entry(main, worktree).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_or_ancestor, ends_with_sep, worktree_matches};
+
+    #[test]
+    fn worktree_matches_exact_bytes_and_separator_guard() {
+        assert!(worktree_matches(b"/tmp/case/code", b"/tmp/case/code"));
+        assert!(!worktree_matches(b"/tmp/case/code", b"/tmp/case/code/"));
+        assert!(ends_with_sep(b"C:/work/"));
+        assert!(ends_with_sep(b"C:\\work\\"));
+        assert!(!ends_with_sep(b"C:/"));
+        assert!(!ends_with_sep(b"C:\\"));
+        assert!(!ends_with_sep(b"/"));
+        assert!(!ends_with_sep(b"C:/work"));
+    }
+
+    #[test]
+    fn canonical_or_ancestor_resolves_missing_leaf_from_existing_parent() {
+        let dir = crate::issue::TestDir::new("close-git-ancestor");
+        let missing = dir.0.join("missing-leaf");
+        let resolved = canonical_or_ancestor(&missing).unwrap();
+        assert_eq!(
+            resolved,
+            crate::paths::canonical(&dir.0)
+                .unwrap()
+                .join("missing-leaf")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn worktree_matches_handles_windows_slashes_and_case() {
+        let dir = crate::issue::TestDir::new("close-git-win-match");
+        let code = dir.0.join("code");
+        std::fs::create_dir(&code).unwrap();
+        let canonical = crate::paths::canonical(&code).unwrap();
+        let forward = crate::path_bytes(&canonical).into_owned();
+        let back = String::from_utf8_lossy(&forward)
+            .replace('/', "\\")
+            .into_bytes();
+        assert!(worktree_matches(&forward, &back));
+        let mut trailed = forward.clone();
+        trailed.push(b'/');
+        assert!(!worktree_matches(&forward, &trailed));
+    }
 }

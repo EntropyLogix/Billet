@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: git push to origin failed:\nremote: error: denying non-fast-forward refs/heads/contribute/2bbbbb (you should pull first)        \nTo <case>/work/origin/.git\n ! [remote rejected] contribute/2bbbbb -> contribute/2bbbbb (non-fast-forward)\nerror: failed to push some refs to '<case>/work/origin/.git'\nNext: fix the cause (access to origin, gh auth login), then run blt-loop contribute B2 again\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nBranch: contribute/2bbbbb rebuilt from upstream/main <commit:fork/upstream/HEAD>\nPicked: <commit:fork/main~1> Add mine.txt\nCommitted: <commit:close-mine> Close Mine\nnumbers: no change\nFiles: 3 changed against upstream/main\n  A .blt/closed/2bbbbb.md\n  A .blt/docs/2bbbbb/review/round-01/handoff.md\n  A mine.txt\nGates: none (no commands in .github/pull_request_template.md)\n"
+  }
+]

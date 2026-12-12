@@ -1,9 +1,9 @@
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::exit;
+use std::process::{Command, exit};
 
 struct Entry {
     args: Vec<Vec<u8>>,
@@ -98,9 +98,44 @@ fn main() {
         }
         return;
     }
-    let args: Vec<Vec<u8>> = args.map(|a| a.as_encoded_bytes().to_vec()).collect();
+    let raw_args: Vec<OsString> = args.collect();
     let dir = env::var("BLT_GOLDEN_STUB_DIR").unwrap_or_else(|_| ".".into());
     let dir = Path::new(&dir);
+    if let Ok(target_bytes) = fs::read(dir.join(format!("wrap-{name}"))) {
+        #[cfg(unix)]
+        let target = {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(target_bytes)
+        };
+        #[cfg(not(unix))]
+        let target = OsString::from(String::from_utf8_lossy(&target_bytes).into_owned());
+        match Command::new(&target).args(&raw_args).status() {
+            Ok(status) => {
+                if let Some(code) = status.code() {
+                    exit(code);
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    if let Some(sig) = status.signal() {
+                        exit(128 + sig);
+                    }
+                }
+                exit(1);
+            }
+            Err(err) => {
+                eprintln!(
+                    "stub: {name}: cannot run {}: {err}",
+                    Path::new(&target).display()
+                );
+                exit(127);
+            }
+        }
+    }
+    let args: Vec<Vec<u8>> = raw_args
+        .iter()
+        .map(|a| a.as_encoded_bytes().to_vec())
+        .collect();
     let fail = |message: &str| -> ! {
         let mut bad = String::from("bad ");
         bad.push_str(&name);

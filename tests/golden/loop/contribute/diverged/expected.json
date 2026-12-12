@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: origin has a commit on contribute/2bbbbb that blt-loop did not push: <commit:origin/contribute/2bbbbb>.\nNext: take it into main, or delete the branch on origin, then run blt-loop contribute B2 again\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n"
+  }
+]

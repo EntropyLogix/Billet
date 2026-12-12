@@ -3,6 +3,8 @@ mod gates;
 mod git;
 mod proof;
 
+pub(crate) use git::change_of;
+
 use crate::issue::{self, Issue};
 use crate::session_state::SessionState;
 use crate::{config, contract_role, os_from_bytes, path_bytes, quote, status, text};
@@ -58,6 +60,30 @@ pub(super) enum ConflictMode {
     Rebase,
     Gate,
     Finish,
+}
+
+#[cfg(any(windows, test))]
+fn preserve_trailing_sep(raw: &[u8], resolved: &Path, windows_sep: bool) -> PathBuf {
+    let is_sep = |b: u8| b == b'/' || (windows_sep && b == b'\\');
+    let is_bare_root = raw == b"/"
+        || (windows_sep
+            && raw.len() == 3
+            && raw[0].is_ascii_alphabetic()
+            && raw[1] == b':'
+            && is_sep(raw[2]));
+    let trailing = if is_bare_root {
+        0
+    } else {
+        raw.iter().rev().take_while(|&&b| is_sep(b)).count()
+    };
+    if trailing == 0 {
+        return resolved.to_path_buf();
+    }
+    let mut out = resolved.as_os_str().to_os_string();
+    for _ in 0..trailing {
+        out.push("/");
+    }
+    PathBuf::from(out)
 }
 
 pub(super) struct Close {
@@ -514,8 +540,9 @@ impl Close {
                 }
                 #[cfg(windows)]
                 {
-                    self.main = git::absolute(&self.worktree_path)
+                    let resolved = git::absolute(&self.worktree_path)
                         .unwrap_or_else(|| crate::paths::plain(&self.worktree_path).into_owned());
+                    self.main = preserve_trailing_sep(&self.worktree, &resolved, true);
                 }
             }
         } else {
@@ -1156,7 +1183,7 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>) -> CloseResult<()> {
             return Err(finish_archived(ctx));
         }
     }
-    let mut remove_worktree = false;
+    let mut remove_worktree: Option<Vec<u8>> = None;
     let mut delete_branch = false;
     if ctx.issue.status != "closed" || ctx.close_recorded() {
         ctx.close_checks()?;
@@ -1237,7 +1264,7 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>) -> CloseResult<()> {
             ));
         }
         if ctx.steps == Steps::Branch {
-            remove_worktree = git::worktree_listed(&ctx.main, &ctx.worktree);
+            remove_worktree = git::worktree_entry(&ctx.main, &ctx.worktree);
             delete_branch = git::silent(
                 &ctx.main,
                 &[
@@ -1260,7 +1287,7 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>) -> CloseResult<()> {
             None,
         ));
     }
-    if ctx.issue.status == "closed" && !remove_worktree && !delete_branch {
+    if ctx.issue.status == "closed" && remove_worktree.is_none() && !delete_branch {
         if !status::new_case(&ctx.issue) {
             return Err(refuse_lines(
                 &format!(
@@ -1294,14 +1321,14 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>) -> CloseResult<()> {
             format!("Conflict fix: {dir}/conflict-fix.diff").into_bytes(),
         );
     }
-    if remove_worktree {
+    if let Some(ref listed) = remove_worktree {
         let removed_ok = issue::command("git", &ctx.main)
             .ok()
             .map(|mut cmd| {
                 cmd.args([
                     OsStr::new("worktree"),
                     OsStr::new("remove"),
-                    os_from_bytes(&ctx.worktree).as_os_str(),
+                    os_from_bytes(listed).as_os_str(),
                 ])
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit())
@@ -1957,5 +1984,41 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     match show(&mut ctx) {
         Ok(()) => Ok(0),
         Err(code) => Ok(code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preserve_trailing_sep;
+    use crate::path_bytes;
+    use std::path::Path;
+
+    #[test]
+    fn preserve_trailing_sep_keeps_trailing_slash_for_registry_compare() {
+        let top = Path::new("C:/Users/runneradmin/case/work");
+        let no_slash = preserve_trailing_sep(b"C:/Users/RUNNER~1/case/work", top, true);
+        assert_eq!(path_bytes(&no_slash), path_bytes(top));
+
+        let with_slash = preserve_trailing_sep(b"C:/Users/RUNNER~1/case/work/", top, true);
+        assert_ne!(path_bytes(&with_slash), path_bytes(top));
+        assert_eq!(
+            path_bytes(&with_slash).as_ref(),
+            b"C:/Users/runneradmin/case/work/"
+        );
+
+        let with_backslash = preserve_trailing_sep(b"C:\\Users\\RUNNER~1\\case\\work\\", top, true);
+        assert_ne!(path_bytes(&with_backslash), path_bytes(top));
+        assert_eq!(
+            path_bytes(&with_backslash).as_ref(),
+            b"C:/Users/runneradmin/case/work/"
+        );
+
+        let drive_root = preserve_trailing_sep(b"C:/", Path::new("C:/"), true);
+        assert_eq!(path_bytes(&drive_root).as_ref(), b"C:/");
+
+        let unix_top = Path::new("/tmp/work");
+        let unix_slash = preserve_trailing_sep(b"/tmp/work/", unix_top, false);
+        assert_ne!(path_bytes(&unix_slash), path_bytes(unix_top));
+        assert_eq!(path_bytes(&unix_slash).as_ref(), b"/tmp/work/");
     }
 }

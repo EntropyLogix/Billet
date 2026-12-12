@@ -1,0 +1,361 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "skip_git_internal": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "fork": "fork",
+  "origin": "origin/.git",
+  "upstream": "upstream.git"
+ },
+ "setup": [
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "upstream.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "origin/.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "seed"
+   ],
+   "cwd": "work"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "write": "work/seed/code.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "work/seed/.github/pull_request_template.md",
+   "text": "Issue:\n\n## What changes\n\n## Why\n\n## Gates\n\n- [ ] The commit subject follows [CONTRIBUTING.md](x)\n- [ ] With `blt`: the pull request has the issue file and its documents\n"
+  },
+  {
+   "write": "work/seed/.blt/open/1aaaaa.md",
+   "text": "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"Upstream one\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody of 1aaaaa.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Start the project"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "fork"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "remote",
+    "rename",
+    "origin",
+    "upstream"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "remote",
+    "set-url",
+    "upstream",
+    "https://github.com/OWNER/REPO.git"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "remote",
+    "add",
+    "origin",
+    "https://github.com/CONTRIB/REPO.git"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "config",
+    "url.${CASE}/work/upstream.git.insteadof",
+    "https://github.com/OWNER/REPO.git"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "config",
+    "url.${CASE}/work/origin/.git.insteadof",
+    "https://github.com/CONTRIB/REPO.git"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "write": "work/fork/mine.txt",
+   "text": "m\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Add mine.txt"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "write": "work/fork/.blt/closed/2bbbbb.md",
+   "text": "---\nid: \"2bbbbb\"\nnumber: 5\ntitle: \"Mine\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\nWhy text.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n- 2026-01-01 00:10:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n- 2026-01-02 00:00:00 UTC closer: code commits: 53e22203f4aca4a5ebe0290be597fea5ea8aa5a1 efe1ba8a87c45d0db1a242e643d11214fdec5010\n\n"
+  },
+  {
+   "write": "work/fork/.blt/docs/2bbbbb/review/round-01/handoff.md",
+   "text": "# Handoff: B2, round 01\n\n## Summary\n\nAdds mine.txt.\n\n## Changes\n\nx\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/fork"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Close B5"
+   ],
+   "cwd": "work/fork"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "contribute",
+    "B5"
+   ],
+   "cwd": "work/fork",
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": " at ",
+     "after": " (",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "from upstream/main ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "Picked: ",
+     "after": " ",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "Committed: ",
+     "after": " ",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/heads/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/heads/contribute/2bbbbb",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/remotes/origin/contribute/2bbbbb",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/origin/.git/refs/heads/contribute/2bbbbb",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.blt/closed/2bbbbb.md",
+     "before": "updated_at: \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/fork/.blt/closed/2bbbbb.md",
+     "before": "UTC closed\n- ",
+     "after": " number:",
+     "kind": "utc"
+    },
+    {
+     "target": "file:work/fork/.blt/closed/2bbbbb.md",
+     "before": "code commits: ",
+     "after": " ",
+     "kind": "commit"
+    }
+   ]
+  }
+ ],
+ "stubs": {
+  "gh": [
+   {
+    "args": [
+     "auth",
+     "status",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth status [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "list",
+     "--repo",
+     "owner/repo",
+     "--head",
+     "branch",
+     "--state",
+     "open",
+     "--json",
+     "url",
+     "--jq",
+     ".",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr list [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "edit",
+     "--title",
+     "title",
+     "--body-file",
+     "file",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr edit [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "create",
+     "--repo",
+     "owner/repo",
+     "--base",
+     "main",
+     "--head",
+     "branch",
+     "--title",
+     "title",
+     "--body-file",
+     "file",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr create [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status"
+    ]
+   },
+   {
+    "args": [
+     "pr",
+     "list",
+     "--repo",
+     "${CASE}/work/upstream",
+     "--head",
+     "contribute/2bbbbb",
+     "--state",
+     "open",
+     "--json",
+     "url",
+     "--jq",
+     ".[0].url // empty"
+    ],
+    "stdout": ""
+   },
+   {
+    "args": [
+     "pr",
+     "create",
+     "--repo",
+     "${CASE}/work/upstream",
+     "--base",
+     "main",
+     "--head",
+     "contribute/2bbbbb",
+     "--title",
+     "Mine",
+     "--body-file",
+     "${CASE}/work/fork/.git/blt-loop-fork/body.md"
+    ],
+    "stdout": "https://github.com/OWNER/REPO/pull/7\n"
+   }
+  ]
+ }
+}

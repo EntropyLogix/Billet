@@ -1,0 +1,30 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no remote upstream.\nNext: git remote add upstream URL (the repository you forked), then run blt-loop contribute B2 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no remote origin for your fork.\nNext: git remote add origin URL (your fork), then run blt-loop contribute B2 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: origin is the upstream repository, not your fork.\nNext: point origin to your fork (git remote set-url origin URL), then run blt-loop contribute B2 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/fork/.git/refs/remotes/upstream/main": {
+        "file": "<commit:fork/main>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Upstream: upstream/main at <commit:fork/main> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nB2 is already upstream as B2.\n\nNext: none\n"
+  }
+]

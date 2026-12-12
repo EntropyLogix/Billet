@@ -1,0 +1,8 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the gates fail on contribute/2bbbbb:\necho trouble && false\ntrouble\nNext: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n",
+    "stdout": "Upstream: upstream/main at <commit:fork/upstream/HEAD> (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nBranch: contribute/2bbbbb from upstream/main <commit:fork/upstream/HEAD>\nPicked: <commit:fork/main~1> Add mine.txt\nCommitted: <commit:close-mine> Close Mine\nnumbers: no change\nFiles: 3 changed against upstream/main\n  A .blt/closed/2bbbbb.md\n  A .blt/docs/2bbbbb/review/round-01/handoff.md\n  A mine.txt\nGates: running\n"
+  }
+]

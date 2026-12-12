@@ -14,10 +14,17 @@ impl Temp {
     pub fn new(tag: &str) -> Result<Temp, String> {
         let base = std::env::temp_dir().join("billet-loop-golden");
         fs::create_dir_all(&base).map_err(|e| format!("temp base: {e}"))?;
-        let base = if cfg!(unix) {
-            fs::canonicalize(&base).map_err(|e| format!("temp base: {e}"))?
-        } else {
-            base
+        let base = fs::canonicalize(&base).map_err(|e| format!("temp base: {e}"))?;
+        #[cfg(windows)]
+        let base = {
+            let text = base.to_string_lossy();
+            if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+                PathBuf::from(format!(r"\\{rest}"))
+            } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+                PathBuf::from(rest)
+            } else {
+                base
+            }
         };
         loop {
             let n = N.fetch_add(1, Ordering::SeqCst);

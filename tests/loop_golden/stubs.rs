@@ -52,6 +52,30 @@ fn link(exe: &Path, at: &Path) -> Result<(), String> {
         .map_err(|e| format!("stub link {}: {e}", at.display()))
 }
 
+pub fn install_wrapper(
+    dir: &Path,
+    exe: &Path,
+    tool: &str,
+    state_dir: &Path,
+    target: Option<&Path>,
+) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("wrap {tool} dir: {e}"))?;
+    let file = if cfg!(windows) {
+        format!("{tool}.exe")
+    } else {
+        tool.to_string()
+    };
+    link(exe, &dir.join(&file))?;
+    let wrap = state_dir.join(format!("wrap-{tool}"));
+    if let Some(target) = target {
+        fs::write(&wrap, target.as_os_str().as_encoded_bytes())
+            .map_err(|e| format!("wrap {tool}: {e}"))?;
+    } else if wrap.exists() {
+        fs::remove_file(&wrap).map_err(|e| format!("wrap {tool}: {e}"))?;
+    }
+    Ok(())
+}
+
 pub fn install(
     bin: &Path,
     exe: &Path,
@@ -86,7 +110,11 @@ fn number(out: &mut Vec<u8>, n: i64) {
     out.push(b'\n');
 }
 
-pub fn write_cfg(dir: &Path, stubs: &BTreeMap<String, Vec<StubReply>>) -> Result<(), String> {
+pub fn write_cfg(
+    dir: &Path,
+    stubs: &BTreeMap<String, Vec<StubReply>>,
+    expand: &dyn Fn(&str) -> String,
+) -> Result<(), String> {
     let mut out = b"BLTSTUB1\n".to_vec();
     number(&mut out, stubs.len() as i64);
     for (tool, entries) in stubs {
@@ -95,7 +123,10 @@ pub fn write_cfg(dir: &Path, stubs: &BTreeMap<String, Vec<StubReply>>) -> Result
         for entry in entries {
             number(&mut out, entry.args.len() as i64);
             for arg in &entry.args {
-                field(&mut out, arg);
+                match std::str::from_utf8(arg) {
+                    Ok(text) => field(&mut out, expand(text).as_bytes()),
+                    Err(_) => field(&mut out, arg),
+                }
             }
             number(&mut out, entry.status);
             field(&mut out, &entry.stdout);

@@ -163,6 +163,7 @@
     "B1",
     "--rebase"
    ],
+   "git_rebase_stderr": true,
    "cwd": "work",
    "normalize": [
     {

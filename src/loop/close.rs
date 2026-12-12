@@ -457,7 +457,7 @@ impl Close {
                     ));
                 }
             }
-            let symbolic = git::silent(
+            let symbolic = git::line(
                 &self.worktree_path,
                 &[
                     OsStr::new("symbolic-ref"),
@@ -466,8 +466,6 @@ impl Close {
                     OsStr::new("HEAD"),
                 ],
             )
-            .filter(|out| out.status.success())
-            .map(|out| issue::strip_git_terminator(&out.stdout).to_vec())
             .unwrap_or_default();
             if symbolic != self.branch {
                 return Err(refuse_lines(
@@ -1864,9 +1862,32 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             return Ok(refuse_lines(b"invalid issue ID", &[]));
         }
     }
+    if env::var_os("BLT_LOOP_SCRIPT").is_some()
+        && env::var_os("BLT_LOOP_CLOSE_ARCHIVE").as_deref() == Some(OsStr::new("1"))
+        && let Some(root) = env::var_os("BLT_LOOP_CLOSE_ROOT")
+    {
+        let registry = env::var_os("BLT_DIR")
+            .filter(|value| !value.is_empty())
+            .map(OsString::into_encoded_bytes);
+        let loop_name = env::var_os("BLT_LOOP_CLOSE_NAME")
+            .map(OsString::into_encoded_bytes)
+            .unwrap_or_else(|| issue::loop_name(self_path));
+        return crate::archive::close(args, &PathBuf::from(root), registry.as_deref(), &loop_name);
+    }
     if args.len() != 1 {
+        let mut first: Option<(Issue, Vec<u8>)> = None;
         for arg in args {
-            let (issue, loop_name) = match load_close(arg.as_os_str(), self_path) {
+            let loaded = if let Some((first_issue, loop_name)) = &first {
+                issue::load_at(
+                    arg.as_os_str(),
+                    first_issue.root.clone(),
+                    first_issue.blt_dir.clone(),
+                )
+                .map(|issue| (issue, loop_name.clone()))
+            } else {
+                load_close(arg.as_os_str(), self_path)
+            };
+            let (issue, loop_name) = match loaded {
                 Ok(loaded) => loaded,
                 Err(code) => return Ok(code),
             };
@@ -1900,26 +1921,26 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                     &[next],
                 ));
             }
+            if first.is_none() {
+                first = Some((issue, loop_name));
+            }
         }
-        return Ok(refuse_lines(
-            b"the archive commit of closed issues runs through the loop script, not the native entry.",
-            &[],
-        ));
+        let Some((issue, loop_name)) = first else {
+            return Ok(refuse_lines(b"usage: blt-loop close ID...", &[]));
+        };
+        return crate::archive::close(args, &issue.root, issue.blt_dir.as_deref(), &loop_name);
     }
     let (issue, loop_name) = match load_close(args[0].as_os_str(), self_path) {
         Ok(loaded) => loaded,
         Err(code) => return Ok(code),
     };
     if issue.status == "closed" && status::archive_state(&issue) == "uncommitted" {
-        return Ok(refuse_lines(
-            &format!(
-                "{} is closed with an uncommitted summary.md: the archive commit runs through the loop script, not the native entry.",
-                issue.id
-            )
-            .into_bytes(),
-            &[format!("Next: {}", String::from_utf8_lossy(&status::next_step(&issue, &loop_name)))
-                .into_bytes()],
-        ));
+        return crate::archive::close(
+            &[OsString::from(&issue.id)],
+            &issue.root,
+            issue.blt_dir.as_deref(),
+            &loop_name,
+        );
     }
     let mut ctx = Close::new(issue, loop_name, self_path);
     match show(&mut ctx) {

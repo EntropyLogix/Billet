@@ -1,0 +1,62 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: .blt: must be a real directory (not a symbolic link)\nblt-loop: cannot read issue B1\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: .blt: must be a real directory (not a symbolic link)\nblt-loop: cannot read issue B1\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive --finish B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: .blt: must be a real directory (not a symbolic link)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: .blt: must be a real directory (not a symbolic link)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: warning: .blt/docs: must be a real directory (not a symbolic link); run `blt check`\nblt-loop: unsafe document path for B1\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: warning: .blt/docs: must be a real directory (not a symbolic link); run `blt check`\nblt-loop: unsafe document path for B1\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive --finish B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: warning: .blt/docs/100000000a: must be a real directory (not a symbolic link); run `blt check`\nblt-loop: unsafe document path for B1\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: warning: .blt/docs/100000000a: must be a real directory (not a symbolic link); run `blt check`\nblt-loop: unsafe document path for B1\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive --finish B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: warning: .blt/docs/100000000a/summary.md: must be a regular file or directory; run `blt check`\nblt-loop: unsafe document path for B1\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive B1 again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: warning: .blt/docs/100000000a/summary.md: must be a regular file or directory; run `blt check`\nblt-loop: unsafe document path for B1\nNo issues were archived in this run; issues left: B1\nNext: a person fixes the cause, then runs blt-loop archive --finish B1 again\n",
+    "stdout": ""
+  }
+]

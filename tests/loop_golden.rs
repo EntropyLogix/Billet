@@ -578,6 +578,27 @@ fn capture_value<'a>(bytes: &'a [u8], before: &[u8], after: &[u8]) -> Option<&'a
     Some(&rest[..end])
 }
 
+fn normalize_call(
+    out: &mut CallOut,
+    call: &recipe::Call,
+    names: &CommitNames,
+    roots: &normalize::Roots,
+    ctx: &str,
+) -> Result<(), String> {
+    let (stdout, stderr) = (out.stdout.clone(), out.stderr.clone());
+    if call.git_rebase_stderr {
+        out.stderr = normalize::git_rebase_stderr(&stderr);
+    }
+    normalize::normalize(out, &call.normalize, names, roots, ctx).map_err(|error| {
+        format!(
+            "{error}\nexit code: {}\nstdout: {:?}\nstderr: {:?}",
+            out.status,
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr),
+        )
+    })
+}
+
 fn run_case(
     sand: &Sandbox,
     recipe: &Recipe,
@@ -679,7 +700,7 @@ fn run_case(
         if watch_commits {
             scan_commits(sand, recipe, &mut names, i).map_err(|e| format!("{at}: {e}"))?;
         }
-        normalize::normalize(&mut out, &call.normalize, &names, &roots, &at)?;
+        normalize_call(&mut out, call, &names, &roots, &at)?;
         if let Some(bad) = stubs::violations(&sand.state.join("stub"))? {
             return Err(format!("{at}: unexpected tool call:\n{bad}"));
         }
@@ -939,6 +960,65 @@ fn loop_goldens() {
     assert!(matched, "no golden case matches the record prefix");
     if !failed.is_empty() {
         panic!("golden cases failed:\n{}", failed.join("\n"));
+    }
+}
+
+#[test]
+fn normalization_failure_shows_call_output() {
+    let recipe = recipe::parse(&serde_json::json!({
+        "source": "recorded",
+        "calls": [{
+            "args": ["close", "B1", "--rebase"],
+            "git_rebase_stderr": true,
+            "normalize": [{"target": "stdout", "before": "HEAD ", "after": "\n", "kind": "commit"}]
+        }]
+    }))
+    .unwrap();
+    let sand = Sandbox::new("normalize-output").unwrap();
+    let raw_stderr = b"Rebasing (1/1)\rblt-loop: test refusal\n";
+    let mut out = CallOut {
+        status: 2,
+        stdout: b"no commit here\n".to_vec(),
+        stderr: raw_stderr.to_vec(),
+        files: BTreeMap::new(),
+        days: Vec::new(),
+    };
+    let err = normalize_call(
+        &mut out,
+        &recipe.calls[0],
+        &CommitNames::default(),
+        &normalize::roots(&sand),
+        "close/branch [rust] call 0",
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        "close/branch [rust] call 0 normalize[0]: rule commit anchor not found\n\
+         exit code: 2\nstdout: \"no commit here\\n\"\n\
+         stderr: \"Rebasing (1/1)\\rblt-loop: test refusal\\n\""
+    );
+}
+
+#[test]
+fn git_rebase_stderr_keeps_loop_output_and_commit_names() {
+    let stderr = b"Rebasing (1/1)\rAuto-merging code.txt\n\
+                   hint: Disable this message with \"git config set advice.mergeConflict false\"\n\
+                   Could not apply abcdef1... # Add code\n\
+                   blt-loop: conflict.\nNext: check # result\n";
+    assert_eq!(
+        normalize::git_rebase_stderr(stderr),
+        b"Auto-merging code.txt\nCould not apply abcdef1... Add code\n\
+          blt-loop: conflict.\nNext: check # result\n"
+    );
+    for stderr in [
+        b"Rebasing (1/1)\r\r     \rSuccessfully rebased\n".as_slice(),
+        b"Rebasing (1/1)\r\r\x1b[KSuccessfully rebased\n",
+        b"Rebasing (1/1)\rSuccessfully rebased\n",
+    ] {
+        assert_eq!(
+            normalize::git_rebase_stderr(stderr),
+            b"Successfully rebased\n"
+        );
     }
 }
 
@@ -1229,7 +1309,7 @@ fn handoff_execs_ported_but_not_unported_commands() {
 
 #[cfg(unix)]
 #[test]
-fn handoff_routes_contract_and_review_but_not_archive_forms() {
+fn handoff_routes_contract_review_and_archive_forms() {
     let temp = sandbox::Temp::new("contract-route").unwrap();
     let stub = stubs::build(temp.path()).unwrap();
     let sand = Sandbox::new("contract-route").unwrap();
@@ -1252,9 +1332,11 @@ fn handoff_routes_contract_and_review_but_not_archive_forms() {
             "blt": [show("B1", "open", 1), show("B2", "review", 2),
                     show("B3", "closed", 3), show("B3", "closed", 3), show("B3", "closed", 3)],
             "claude": [handoff(&["design", "B1"]), handoff(&["arch", "B1"]), handoff(&["audit", "B1"]),
-                       handoff(&["audit", "B2"]), handoff(&["audit", "B1", "--extra", "1"]),
+                       handoff(&["audit", "B2"]), handoff(&["audit", "B3"]), handoff(&["audit", "B3", "B3"]),
+                       handoff(&["audit", "B1", "--extra", "1"]),
                        handoff(&["audit", "B2", "--extra"]), handoff(&["dev"]), handoff(&["dev", "B2"]),
-                       handoff(&["audit"])]
+                       handoff(&["audit"]), handoff(&["close", "B3"]), handoff(&["close", "B3", "B3"]),
+                       handoff(&["archive", "B3"]), handoff(&["archive", "--finish", "B3"])]
         },
         "calls": [
             {"args": ["design", "B1"], "cwd": "work/sub"},
@@ -1267,7 +1349,12 @@ fn handoff_routes_contract_and_review_but_not_archive_forms() {
             {"args": ["audit", "B2", "--extra"], "cwd": "work/sub"},
             {"args": ["dev"], "cwd": "work/sub"},
             {"args": ["dev", "B2"], "cwd": "work/sub"},
-            {"args": ["audit"], "cwd": "work/sub"}
+            {"args": ["audit"], "cwd": "work/sub"},
+            {"args": ["close", "B3"], "cwd": "work/sub"},
+            {"args": ["close", "B3", "B3"], "cwd": "work/sub"},
+            {"args": ["archive", "B3"], "cwd": "work/sub"},
+            {"args": ["archive", "--finish", "B3"], "cwd": "work/sub"},
+            {"args": ["session", "bogus"], "cwd": "work/sub"}
         ]
     })).unwrap();
     let mode = Mode::Handoff(
@@ -1275,23 +1362,17 @@ fn handoff_routes_contract_and_review_but_not_archive_forms() {
         "../../../bin/claude".into(),
     );
     let actual = run_case(&sand, &recipe, &mode, &stub, "contract-route").unwrap();
-    for out in &actual[..4] {
+    for out in &actual[..15] {
         assert_eq!(out["status"], 37);
         assert_eq!(out["stdout"], "handed off\n");
     }
-    for out in &actual[4..6] {
-        assert_eq!(out["status"], 2);
-        assert!(
-            out["stderr"]
-                .as_str()
-                .unwrap()
-                .starts_with("blt-loop: B3 is closed and has no uncommitted summary.md:")
-        );
-    }
-    for out in &actual[6..11] {
-        assert_eq!(out["status"], 37);
-        assert_eq!(out["stdout"], "handed off\n");
-    }
+    assert_eq!(actual[15]["status"], 2);
+    assert!(
+        actual[15]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("unknown session form")
+    );
 }
 
 #[cfg(unix)]

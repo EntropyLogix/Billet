@@ -1,0 +1,276 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "env": {
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "setup": [
+  {
+   "mkdir": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/code.txt",
+   "text": "a\n"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work"
+  },
+  {
+   "write": "work/.blt/closed/500000000e.md",
+   "text": "---\nid: \"500000000e\"\nnumber: 5\ntitle: \"Done\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n"
+  },
+  {
+   "write": "work/.blt/closed/600000000f.md",
+   "text": "---\nid: \"600000000f\"\nnumber: 6\ntitle: \"Done two\"\nstatus: closed\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: \"2026-01-02T00:00:00Z\"\nrelease: null\nclaim_id: null\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC closed\n\n## Notes\n\n"
+  },
+  {
+   "write": "work/.blt/docs/500000000e/old.md",
+   "text": "old bytes\n"
+  },
+  {
+   "write": "work/.blt/docs/500000000e/summary.md",
+   "text": "old summary\n"
+  },
+  {
+   "write": "work/.blt/docs/600000000f/old.md",
+   "text": "old two\n"
+  },
+  {
+   "write": "work/.blt/docs/600000000f/nested/note.md",
+   "text": "nested note\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "seed"
+   ],
+   "cwd": "work"
+  },
+  {
+   "pin": "seed",
+   "repo": ".",
+   "rev": "HEAD"
+  }
+ ],
+ "calls": [
+  {
+   "args": [
+    "archive",
+    "B5",
+    "B6",
+    "500000000e"
+   ],
+   "cwd": "work",
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "Full documents commit: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "git show '",
+     "after": ":",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "archive",
+    "--finish",
+    "B5",
+    "B6"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "write": "work/.blt/docs/500000000e/summary.md",
+     "text": "# Archive: B5\n\n## Work\n\nThe work of B5.\n\n## Decisions\n\nNone.\n\n## Rejected points\n\nNone.\n\n## Commits\n\nNo commits found.\n\n## Full documents\n\ngit show 'ae0be61053901e005721ddac401e491672c67497:.blt/docs/500000000e/old.md'\ngit show 'ae0be61053901e005721ddac401e491672c67497:.blt/docs/500000000e/summary.md'\n"
+    },
+    {
+     "write": "work/.blt/docs/600000000f/summary.md",
+     "text": "# Archive: B6\n\n## Work\n\nThe work of B6.\n\n## Decisions\n\nNone.\n\n## Rejected points\n\nNone.\n\n## Commits\n\nNo commits found.\n\n## Full documents\n\ngit show 'ae0be61053901e005721ddac401e491672c67497:.blt/docs/600000000f/nested/note.md'\ngit show 'ae0be61053901e005721ddac401e491672c67497:.blt/docs/600000000f/old.md'\n"
+    }
+   ],
+   "normalize": [
+    {
+     "target": "file:work/.blt/closed/500000000e.md",
+     "before": "updated_at: \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/.blt/closed/500000000e.md",
+     "before": "## Notes\n\n- ",
+     "after": " archivist: archive: summary written",
+     "kind": "utc"
+    },
+    {
+     "target": "file:work/.blt/closed/600000000f.md",
+     "before": "updated_at: \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/.blt/closed/600000000f.md",
+     "before": "## Notes\n\n- ",
+     "after": " archivist: archive: summary written",
+     "kind": "utc"
+    }
+   ]
+  },
+  {
+   "args": [
+    "archive",
+    "--finish",
+    "B5",
+    "B6"
+   ],
+   "cwd": "work",
+   "normalize": [
+    {
+     "target": "file:work/.blt/closed/500000000e.md",
+     "before": "updated_at: \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/.blt/closed/500000000e.md",
+     "before": "## Notes\n\n- ",
+     "after": " archivist: archive: summary written",
+     "kind": "utc"
+    },
+    {
+     "target": "file:work/.blt/closed/500000000e.md",
+     "before": "written\n- ",
+     "after": " archivist: archive: summary written",
+     "kind": "utc"
+    },
+    {
+     "target": "file:work/.blt/closed/600000000f.md",
+     "before": "updated_at: \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/.blt/closed/600000000f.md",
+     "before": "## Notes\n\n- ",
+     "after": " archivist: archive: summary written",
+     "kind": "utc"
+    },
+    {
+     "target": "file:work/.blt/closed/600000000f.md",
+     "before": "written\n- ",
+     "after": " archivist: archive: summary written",
+     "kind": "utc"
+    }
+   ]
+  },
+  {
+   "args": [
+    "audit",
+    "B5"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "audit",
+    "B6",
+    "B5"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B5",
+    "B6"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "write": "work/unrelated.txt",
+     "text": "staged\n"
+    },
+    {
+     "git": [
+      "add",
+      "--",
+      "unrelated.txt"
+     ],
+     "cwd": "work"
+    },
+    {
+     "blt": [
+      "note",
+      "B6",
+      "archive audit: changes needed",
+      "--by",
+      "archive-auditor"
+     ],
+     "cwd": "work"
+    }
+   ],
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "Archive commit: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/.git/refs/heads/main",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "status",
+    "B5"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "close",
+    "B5"
+   ],
+   "cwd": "work"
+  },
+  {
+   "args": [
+    "archive",
+    "B5",
+    "B6"
+   ],
+   "cwd": "work"
+  }
+ ],
+ "skip_git_internal": true
+}

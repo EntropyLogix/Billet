@@ -12,13 +12,13 @@
   {
     "files": {},
     "status": 2,
-    "stderr": "Rebasing (1/1)\rAuto-merging code.txt\nCONFLICT (content): Merge conflict in code.txt\nerror: could not apply <commit:b1>... Add code\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".\nCould not apply <commit:b1>... Add code\nConflict key: <commit:main>:33b5f334faf7f8c17578f6c4db84614d1c92085b\nblt-loop: the rebase of B1 stopped at a conflict and was aborted.\nNext: show this conflict and wait for a yes for it, then run cd <case>/work && blt-loop close B1 --approve-conflict <commit:main>:33b5f334faf7f8c17578f6c4db84614d1c92085b\n",
+    "stderr": "Auto-merging code.txt\nCONFLICT (content): Merge conflict in code.txt\nerror: could not apply <commit:b1>... Add code\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".\nCould not apply <commit:b1>... Add code\nConflict key: <commit:main>:33b5f334faf7f8c17578f6c4db84614d1c92085b\nblt-loop: the rebase of B1 stopped at a conflict and was aborted.\nNext: show this conflict and wait for a yes for it, then run cd <case>/work && blt-loop close B1 --approve-conflict <commit:main>:33b5f334faf7f8c17578f6c4db84614d1c92085b\n",
     "stdout": ""
   },
   {
     "files": {},
     "status": 2,
-    "stderr": "Rebasing (1/1)\rAuto-merging code.txt\nCONFLICT (content): Merge conflict in code.txt\nerror: could not apply <commit:b1>... Add code\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".\nCould not apply <commit:b1>... Add code\nConflict key: <commit:main>:33b5f334faf7f8c17578f6c4db84614d1c92085b\nblt-loop: the retry of B1 stopped at a different conflict; the rebase was aborted.\nNext: show this conflict and wait for a yes for it, then run cd <case>/work && blt-loop close B1 --approve-conflict <commit:main>:33b5f334faf7f8c17578f6c4db84614d1c92085b\n",
+    "stderr": "Auto-merging code.txt\nCONFLICT (content): Merge conflict in code.txt\nerror: could not apply <commit:b1>... Add code\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".\nCould not apply <commit:b1>... Add code\nConflict key: <commit:main>:33b5f334faf7f8c17578f6c4db84614d1c92085b\nblt-loop: the retry of B1 stopped at a different conflict; the rebase was aborted.\nNext: show this conflict and wait for a yes for it, then run cd <case>/work && blt-loop close B1 --approve-conflict <commit:main>:33b5f334faf7f8c17578f6c4db84614d1c92085b\n",
     "stdout": ""
   },
   {
@@ -31,7 +31,7 @@
       }
     },
     "status": 0,
-    "stderr": "Rebasing (1/1)\rAuto-merging code.txt\nCONFLICT (content): Merge conflict in code.txt\nerror: could not apply <commit:b1>... Add code\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".\nCould not apply <commit:b1>... Add code\n",
+    "stderr": "Auto-merging code.txt\nCONFLICT (content): Merge conflict in code.txt\nerror: could not apply <commit:b1>... Add code\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".\nCould not apply <commit:b1>... Add code\n",
     "stdout": "Conflict: approval saved\nNext: follow the conflict fix steps; after the rebase ends, run cd <case>/work && blt-loop close B1 --check-base to check the gates\n"
   },
   {

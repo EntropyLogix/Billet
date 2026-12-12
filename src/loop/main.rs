@@ -1,3 +1,4 @@
+mod archive;
 mod close;
 mod config;
 mod contract_role;
@@ -200,6 +201,7 @@ fn run() -> io::Result<u8> {
         b"dev" => review_role::dev(rest, &self_path),
         b"audit" => review_role::audit(rest, &self_path),
         b"close" => close::run(rest, &self_path),
+        b"archive" => archive::run(rest, &self_path),
         b"designer" => renamed(command, b"design", rest, &self_path),
         b"architect" => renamed(command, b"arch", rest, &self_path),
         b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),

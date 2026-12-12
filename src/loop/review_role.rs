@@ -1,3 +1,4 @@
+use crate::archive;
 use crate::contract_role::{self, Role};
 use crate::issue::{self, Issue};
 use crate::session_state::SessionState;
@@ -1290,9 +1291,31 @@ pub(crate) fn audit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         };
     }
     if args.len() != 1 {
-        return crate::unknown(OsStr::new("audit"));
+        let (root, blt_dir) = match issue::locate(&here) {
+            Ok(found) => found,
+            Err(code) => return Ok(code),
+        };
+        let loop_name = issue::loop_name(self_path);
+        return archive::audit(args, &root, blt_dir.as_deref(), &loop_name, self_path);
     }
     let id = args[0].as_os_str();
+    if env::var_os("BLT_LOOP_SCRIPT").is_some()
+        && let Some(root) = env::var_os("BLT_LOOP_ARCHIVE_AUDIT_ROOT")
+    {
+        let registry = env::var_os("BLT_DIR")
+            .filter(|value| !value.is_empty())
+            .map(OsString::into_encoded_bytes);
+        let loop_name = env::var_os("BLT_LOOP_ARCHIVE_AUDIT_NAME")
+            .map(|name| name.into_encoded_bytes())
+            .unwrap_or_else(|| issue::loop_name(self_path));
+        return archive::audit(
+            args,
+            &PathBuf::from(root),
+            registry.as_deref(),
+            &loop_name,
+            self_path,
+        );
+    }
     if env::var_os("BLT_LOOP_SCRIPT").is_some()
         && let Some(root) = env::var_os("BLT_LOOP_REVIEW_ROOT")
     {
@@ -1322,7 +1345,13 @@ pub(crate) fn audit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         );
     }
     if first.status == "closed" {
-        return crate::unknown(OsStr::new("audit"));
+        return archive::audit(
+            args,
+            &first.root,
+            first.blt_dir.as_deref(),
+            &loop_name,
+            self_path,
+        );
     }
     let issue = match contract_role::reload(&first, id) {
         Ok(issue) => issue,

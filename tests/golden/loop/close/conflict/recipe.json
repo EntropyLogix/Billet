@@ -150,6 +150,7 @@
     "B1",
     "--rebase"
    ],
+   "git_rebase_stderr": true,
    "cwd": "work",
    "normalize": [
     {
@@ -187,6 +188,7 @@
     "--approve-conflict",
     "288ad1abc87913ca183d8e2661cc1744927be16a:0000000000000000000000000000000000000000"
    ],
+   "git_rebase_stderr": true,
    "cwd": "work",
    "normalize": [
     {
@@ -216,6 +218,7 @@
     "--approve-conflict",
     "${CAPTURE:key}"
    ],
+   "git_rebase_stderr": true,
    "cwd": "work",
    "normalize": [
     {

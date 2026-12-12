@@ -62,13 +62,13 @@
   {
     "files": {},
     "status": 2,
-    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stderr": "blt: Git cannot resolve <case>/work/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <case>/work: fatal: invalid gitfile format: <case>/work/.git; blt does not use a registry past this .git file\n",
     "stdout": ""
   },
   {
     "files": {},
     "status": 2,
-    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stderr": "blt: Git cannot resolve <case>/work/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <case>/work: fatal: invalid gitfile format: <case>/work/.git; blt does not use a registry past this .git file\n",
     "stdout": ""
   },
   {
@@ -134,7 +134,7 @@
   {
     "files": {},
     "status": 2,
-    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stderr": "blt: Git cannot resolve <case>/work/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <case>/work: fatal: invalid gitfile format: <case>/work/.git; blt does not use a registry past this .git file\n",
     "stdout": ""
   },
   {
@@ -158,31 +158,31 @@
   {
     "files": {},
     "status": 2,
-    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stderr": "blt: Git cannot resolve <case>/work/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <case>/work: fatal: invalid gitfile format: <case>/work/.git; blt does not use a registry past this .git file\n",
     "stdout": ""
   },
   {
     "files": {},
     "status": 2,
-    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stderr": "blt: Git cannot resolve <case>/work/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <case>/work: fatal: invalid gitfile format: <case>/work/.git; blt does not use a registry past this .git file\n",
     "stdout": ""
   },
   {
     "files": {},
     "status": 2,
-    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stderr": "blt: Git cannot resolve <case>/work/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <case>/work: fatal: invalid gitfile format: <case>/work/.git; blt does not use a registry past this .git file\n",
     "stdout": ""
   },
   {
     "files": {},
     "status": 2,
-    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stderr": "blt: Git cannot resolve <case>/work/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <case>/work: fatal: invalid gitfile format: <case>/work/.git; blt does not use a registry past this .git file\n",
     "stdout": ""
   },
   {
     "files": {},
     "status": 2,
-    "stderr": "blt: Git cannot resolve <base>/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <base>: fatal: not a git repository: <base>/missing; blt does not use a registry past this .git file\n",
+    "stderr": "blt: Git cannot resolve <case>/work/.git: `git rev-parse --show-toplevel --git-dir --git-common-dir` failed in <case>/work: fatal: invalid gitfile format: <case>/work/.git; blt does not use a registry past this .git file\n",
     "stdout": ""
   }
 ]

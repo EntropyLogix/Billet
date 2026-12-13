@@ -34,6 +34,7 @@ pub struct StubReply {
     pub stderr: Vec<u8>,
     pub write_flag: Option<String>,
     pub git_checkout: Option<(String, String)>,
+    pub git_push: Option<(String, String, String, String)>,
 }
 
 pub struct Call {
@@ -466,6 +467,22 @@ fn kind(name: &str, ctx: &str) -> Result<Kind, String> {
     })
 }
 
+fn check_target_file(path: &str, ctx: &str) -> Result<(), String> {
+    let mut scrubbed = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(start) = rest.find("<commit:") {
+        scrubbed.push_str(&rest[..start]);
+        let after = &rest[start + 8..];
+        let Some(end) = after.find('>') else {
+            return Err(format!("{ctx}: bad path {path:?}"));
+        };
+        scrubbed.push_str("commit");
+        rest = &after[end + 1..];
+    }
+    scrubbed.push_str(rest);
+    check_rel(&scrubbed, ctx)
+}
+
 fn rule(value: &Value, ctx: &str) -> Result<Rule, String> {
     let map = keys(
         value,
@@ -482,7 +499,7 @@ fn rule(value: &Value, ctx: &str) -> Result<Rule, String> {
         "paths" => Target::Paths,
         file if file.starts_with("file:") => {
             let path = &file[5..];
-            check_rel(path, &format!("{ctx}.target"))?;
+            check_target_file(path, &format!("{ctx}.target"))?;
             Target::File(path.to_string())
         }
         _ => return Err(format!("{ctx}.target: unknown target {target:?}")),
@@ -531,6 +548,7 @@ fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
             "stderr",
             "write_flag",
             "git_checkout",
+            "git_push",
         ],
         ctx,
     )?;
@@ -585,6 +603,24 @@ fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
         }
         None => None,
     };
+    let git_push = match get(map, "git_push") {
+        Some(v) => {
+            let items = strings(v, &format!("{ctx}.git_push"))?;
+            if items.len() != 4 || items.iter().any(String::is_empty) {
+                return Err(format!(
+                    "{ctx}.git_push: must be [from_repo, to_repo, ref, rev]"
+                ));
+            }
+            let mut iter = items.into_iter();
+            Some((
+                iter.next().unwrap(),
+                iter.next().unwrap(),
+                iter.next().unwrap(),
+                iter.next().unwrap(),
+            ))
+        }
+        None => None,
+    };
     Ok(StubReply {
         args,
         status,
@@ -592,6 +628,7 @@ fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
         stderr,
         write_flag,
         git_checkout,
+        git_push,
     })
 }
 

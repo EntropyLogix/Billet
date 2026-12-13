@@ -145,7 +145,6 @@ pub(crate) enum ExtractedFinding {
     Bad(String),
 }
 
-#[allow(dead_code)]
 pub(crate) fn extract_findings(lead_out: &[u8]) -> Vec<ExtractedFinding> {
     let s = String::from_utf8_lossy(lead_out);
     let lines: Vec<String> = s
@@ -1156,7 +1155,7 @@ impl Receive {
                     && !r.starts_with("refs/bisect/")
                     && !r.starts_with("refs/rewritten/")
             });
-            if non_worktree_ref {
+            if !non_worktree_ref {
                 return false;
             }
         }

@@ -308,7 +308,11 @@ fn run_steps(
                 };
                 let out = checked(
                     Command::new(tool)
-                        .args(args.iter().map(|a| sand.expand_text(a)).collect::<Vec<_>>())
+                        .args(
+                            args.iter()
+                                .map(|a| expand_pins(&sand.expand_text(a), names))
+                                .collect::<Vec<_>>(),
+                        )
                         .current_dir(sand.place(cwd)?)
                         .env_clear()
                         .envs(env.iter().cloned()),
@@ -2342,6 +2346,7 @@ fn stub_dispatches_and_refuses() {
                 stderr: vec![0xff, 0x0a],
                 write_flag: None,
                 git_checkout: None,
+                git_push: None,
             },
             recipe::StubReply {
                 args: vec![b"a".to_vec(), b"b".to_vec()],
@@ -2350,6 +2355,7 @@ fn stub_dispatches_and_refuses() {
                 stderr: Vec::new(),
                 write_flag: None,
                 git_checkout: None,
+                git_push: None,
             },
             recipe::StubReply {
                 args: vec![arg.to_vec(), "ü".as_bytes().to_vec()],
@@ -2358,6 +2364,7 @@ fn stub_dispatches_and_refuses() {
                 stderr: Vec::new(),
                 write_flag: None,
                 git_checkout: None,
+                git_push: None,
             },
         ],
     );

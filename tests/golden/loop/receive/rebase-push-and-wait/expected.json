@@ -1,0 +1,168 @@
+[
+  {
+    "files": {
+      "work/fork/.git/refs/heads/work": {
+        "file": "<commit:cand1>\n"
+      },
+      "work/owner/.blt/open/2bbbbb.md": {
+        "file": "---\nid: \"2bbbbb\"\nnumber: 3\ntitle: \"Fork issue\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nContract fork.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n- <utc> number: B1 -> B3\n\n## Notes\n\n"
+      },
+      "work/owner/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c": {
+        "directory": true
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json": {
+        "file": "{\n  \"contract\": \"b9775a3bbb937e83fd660c15a4b6e9076d6f82b7\",\n  \"head\": \"<commit:fork_v1>\",\n  \"origin\": \"<commit:fork_v1>\",\n  \"base\": \"<commit:up2>\",\n  \"candidate\": \"<commit:cand1>\",\n  \"patch\": \"<temp>\",\n  \"date\": \"<iso>\",\n  \"lead\": \"All clear.\\n\\nVerdict: accepted\\n\"\n}\n"
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/merge.md": {
+        "file": "Pull request: #7\nCandidate: <commit:cand1>\nMerged: <commit:cand1>\nAudit: accepted\n"
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/pushed-<commit:cand1>": {
+        "file": "<commit:fork_v1>\n"
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/renumber-<commit:cand1>": {
+        "file": ""
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/renumber-patch-<temp>": {
+        "file": ""
+      },
+      "work/owner/.git/refs/heads/main": {
+        "file": "<commit:cand1>\n"
+      },
+      "work/owner/.git/refs/remotes/origin/main": {
+        "file": "<commit:cand1>\n"
+      },
+      "work/owner/feat.txt": {
+        "file": "f1\n"
+      },
+      "work/upstream/.git/refs/heads/main": {
+        "file": "<commit:cand1>\n"
+      },
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitattributes": {
+        "file": "* text eol=lf\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitignore": {
+        "file": "/.lock\n/.move\n.*.tmp-*\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.lock": {
+        "file": ""
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/config.json": {
+        "file": "{\n  \"prefix\": \"B\"\n}\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md": {
+        "file": "Pull request: #7\nContract source: .blt/open/2bbbbb.md\nBase: <commit:up2>\nCandidate: <commit:cand1>\n\nAll clear.\n\nVerdict: accepted\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/decision.md": {
+        "file": "Pull request: #7\nContract source: .blt/open/2bbbbb.md\nBase: <commit:up2>\nCandidate: <commit:cand1>\n\nVerdict: accepted\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/memory.md": {
+        "file": "# Project Memory\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/open": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/open/1aaaaa.md": {
+        "file": "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"Upstream one\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/open/2bbbbb.md": {
+        "file": "---\nid: \"2bbbbb\"\nnumber: 3\ntitle: \"Fork issue\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"<iso>\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nContract fork.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n- <utc> number: B1 -> B3\n\n## Notes\n\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/open/3ccccc.md": {
+        "file": "---\nid: \"3ccccc\"\nnumber: 2\ntitle: \"Upstream two\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.git": {
+        "file": "gitdir: <case>/work/owner/.git/worktrees/pr\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/AGENTS.md": {
+        "file": "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): if the `blt` workflow is not already in your context, run `blt start` and follow its rules; if `blt` is missing, ask a person to install it.\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/base.txt": {
+        "file": "base\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/base2.txt": {
+        "file": "upstream2\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/feat.txt": {
+        "file": "f1\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits": {
+        "file": "<commit:cand1>\n<commit:rebased1>\n<commit:up2>\n<commit:fork_v1>\n<commit:up2>\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner": {
+        "file": "github.com/OWNER/REPO#7\n<commit:cand1>\n<temp:b1> .blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md\n<temp:b2> .blt/docs/2bbbbb/receive/pr-7/round-01/decision.md\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: .blt/open/2bbbbb.md\nCandidate: <commit:cand1>\nIssue title and description:\n  Fork issue\n  \n  Contract fork.\nTake this issue as the contract? Type yes.\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01\nLead: accepted\nPushed: github.com/FORK/REPO work <commit:fork_v1> -> <commit:cand1>\nMerged: #7\nMerge record: <case>/work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/merge.md\nMain: fast-forwarded to <commit:cand1>\nVerdict: merged\nNext: none\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/32ebf7d4b58d4f58aaf19256f7a3f5c8f0354ccf": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the fork no longer lets maintainers edit the branch.\nVerdict: not merged\nNext: a person reviews pull request 8 by hand\n",
+    "stdout": "Pull request: #8 (FORK/REPO:work2 -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr\nContract: Pull request title and text\nCandidate: <commit:cand2>\nAudit: skipped by the person\n"
+  },
+  {
+    "files": {
+      "work/fork/.git/refs/heads/work3": {
+        "file": "<commit:cand3>\n"
+      },
+      "work/owner/.git/blt-loop-receive/11fcad050bcb79aade444590d6237408bf109067": {
+        "directory": true
+      },
+      "work/owner/.git/blt-loop-receive/11fcad050bcb79aade444590d6237408bf109067/pushed-<commit:cand3>": {
+        "file": "<commit:fork_v3>\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the head of pull request 9 moved outside this run.\nVerdict: not merged\nNext: run blt-loop receive 9 again\n",
+    "stdout": "Pull request: #9 (FORK/REPO:work3 -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-9-<temp>/pr\nContract: Pull request title and text\nCandidate: <commit:cand3>\nAudit: skipped by the person\nPushed: github.com/FORK/REPO work3 <commit:fork_v3> -> <commit:cand3>\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/9fdc9f2caed65d80fef9591003c19ae06600cb52": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the push to the fork failed; receive did not merge. remote: error: denying non-fast-forward refs/heads/work4 (you should pull first) error: failed to push some refs to '<case>/work/fork/.git'\nVerdict: not merged\nNext: fix the cause, then run blt-loop receive 10 again\n",
+    "stdout": "Pull request: #10 (FORK/REPO:work4 -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-10-<temp>/pr\nContract: Pull request title and text\nCandidate: <commit:cand4>\nAudit: skipped by the person\n"
+  }
+]

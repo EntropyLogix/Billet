@@ -106,6 +106,13 @@ impl J {
         }
     }
 
+    pub fn arr(&self) -> Option<&[J]> {
+        match self {
+            J::Arr(items) => Some(items),
+            _ => None,
+        }
+    }
+
     pub fn get(&self, key: &str) -> Option<&J> {
         self.fields()?
             .iter()

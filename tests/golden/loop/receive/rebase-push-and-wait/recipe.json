@@ -1,0 +1,1703 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "skip_git_internal": true,
+ "env": {
+  "APPDATA": "${CASE}/xdg/config",
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "contrib": "contrib",
+  "contrib2": "contrib2",
+  "contrib3": "contrib3",
+  "contrib4": "contrib4",
+  "fork": "fork/.git",
+  "owner": "owner",
+  "seed": "seed",
+  "upstream": "upstream/.git"
+ },
+ "setup": [
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "upstream/.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "fork/.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "seed"
+   ],
+   "cwd": "work"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "write": "work/seed/base.txt",
+   "text": "base\n"
+  },
+  {
+   "write": "work/seed/.blt/open/1aaaaa.md",
+   "text": "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"Upstream one\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Start the project"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream/.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream/.git",
+    "contrib"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "work"
+   ],
+   "cwd": "work/contrib"
+  },
+  {
+   "write": "work/contrib/feat.txt",
+   "text": "f1\n"
+  },
+  {
+   "write": "work/contrib/.blt/open/2bbbbb.md",
+   "text": "---\nid: \"2bbbbb\"\nnumber: 1\ntitle: \"Fork issue\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nContract fork.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/contrib"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Fork PR"
+   ],
+   "cwd": "work/contrib"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/fork/.git",
+    "HEAD:refs/heads/work"
+   ],
+   "cwd": "work/contrib"
+  },
+  {
+   "pin": "fork_v1",
+   "repo": "contrib"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream/.git",
+    "contrib2"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "work2"
+   ],
+   "cwd": "work/contrib2"
+  },
+  {
+   "write": "work/contrib2/feat2.txt",
+   "text": "f2\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/contrib2"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Fork PR 2"
+   ],
+   "cwd": "work/contrib2"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/fork/.git",
+    "HEAD:refs/heads/work2"
+   ],
+   "cwd": "work/contrib2"
+  },
+  {
+   "pin": "fork_v2",
+   "repo": "contrib2"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream/.git",
+    "contrib3"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "work3"
+   ],
+   "cwd": "work/contrib3"
+  },
+  {
+   "write": "work/contrib3/feat3.txt",
+   "text": "f3\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/contrib3"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Fork PR 3"
+   ],
+   "cwd": "work/contrib3"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/fork/.git",
+    "HEAD:refs/heads/work3"
+   ],
+   "cwd": "work/contrib3"
+  },
+  {
+   "pin": "fork_v3",
+   "repo": "contrib3"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream/.git",
+    "contrib4"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "work4"
+   ],
+   "cwd": "work/contrib4"
+  },
+  {
+   "write": "work/contrib4/feat4.txt",
+   "text": "f4\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/contrib4"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Fork PR 4"
+   ],
+   "cwd": "work/contrib4"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/fork/.git",
+    "HEAD:refs/heads/work4"
+   ],
+   "cwd": "work/contrib4"
+  },
+  {
+   "pin": "fork_v4",
+   "repo": "contrib4"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream/.git",
+    "owner"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "config",
+    "core.autocrlf",
+    "false"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "config",
+    "user.name",
+    "Maintainer"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "config",
+    "user.email",
+    "maintainer@example.com"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "remote",
+    "set-url",
+    "origin",
+    "https://github.com/OWNER/REPO.git"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "config",
+    "url.${CASE}/work/upstream/.git.insteadof",
+    "https://github.com/OWNER/REPO.git"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "config",
+    "url.${CASE}/work/fork/.git.insteadof",
+    "https://github.com/FORK/REPO.git"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "pin": "up1",
+   "repo": "owner"
+  },
+  {
+   "write": "work/owner/base2.txt",
+   "text": "upstream2\n"
+  },
+  {
+   "write": "work/owner/.blt/open/3ccccc.md",
+   "text": "---\nid: \"3ccccc\"\nnumber: 2\ntitle: \"Upstream two\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Upstream advance"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream/.git",
+    "main:main"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "fetch",
+    "-q",
+    "origin",
+    "main"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "pin": "up2",
+   "repo": "owner"
+  },
+  {
+   "write": "xdg/config/blt/loop.json",
+   "text": "{\"supervisor\":{\"default\":{\"*\":\"p\"},\"profiles\":{\"p\":{\"designer\":{\"agent\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"architect\":{\"agent\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"dev\":{\"agent\":\"claude\",\"model\":\"sonnet\",\"effort\":\"high\"},\"audit\":{\"lead\":{\"agent\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"extra\":[]},\"closer\":{\"agent\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}}}\n"
+  }
+ ],
+ "stubs": {
+  "gh": [
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth status [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "git-credential",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth git-credential [flags]\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "key=value",
+     "-F",
+     "number=1",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh api <endpoint> [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "--repo",
+     "owner/repo",
+     "--detach",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "comment",
+     "--repo",
+     "owner/repo",
+     "--body",
+     "text",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr comment [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "merge",
+     "--repo",
+     "owner/repo",
+     "--rebase",
+     "--match-head-commit",
+     "sha",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr merge [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:fork_v1}\"}}\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "7",
+     "--repo",
+     "github.com/OWNER/REPO",
+     "--detach"
+    ],
+    "git_checkout": [
+     "${CASE}/work/fork/.git",
+     "refs/heads/work"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=7",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:fork_v1}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:fork_v1}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=7",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:fork_v1}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:fork_v1}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:fork_v1}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--method",
+     "GET",
+     "-f",
+     "event=pull_request",
+     "-f",
+     "${ANY}",
+     "-f",
+     "per_page=100",
+     "repos/OWNER/REPO/actions/workflows/ci.yml/runs"
+    ],
+    "stdout": "{\"total_count\":0,\"workflow_runs\":[]}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--method",
+     "GET",
+     "-f",
+     "event=pull_request",
+     "-f",
+     "${ANY}",
+     "-f",
+     "per_page=100",
+     "repos/OWNER/REPO/actions/workflows/ci.yml/runs"
+    ],
+    "stdout": "{\"total_count\":1,\"workflow_runs\":[{\"id\":555,\"workflow_id\":42,\"path\":\".github/workflows/ci.yml\",\"event\":\"pull_request\",\"head_sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\",\"head_branch\":\"work\",\"head_repository\":{\"id\":77},\"repository\":{\"id\":66},\"status\":\"completed\",\"conclusion\":\"success\",\"pull_requests\":[{\"number\":7,\"head\":{\"sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\",\"ref\":\"work\",\"repo\":{\"id\":77}},\"base\":{\"ref\":\"main\",\"repo\":{\"id\":66}}}]}]}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "filter=latest",
+     "-f",
+     "per_page=100",
+     "${ANY}"
+    ],
+    "stdout": "{\"total_count\":1,\"check_runs\":[{\"head_sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\",\"status\":\"completed\",\"conclusion\":\"success\"}]}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "per_page=100",
+     "${ANY}"
+    ],
+    "stdout": "[]\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--method",
+     "GET",
+     "-f",
+     "event=pull_request",
+     "-f",
+     "${ANY}",
+     "-f",
+     "per_page=100",
+     "repos/OWNER/REPO/actions/workflows/ci.yml/runs"
+    ],
+    "stdout": "{\"total_count\":1,\"workflow_runs\":[{\"id\":555,\"workflow_id\":42,\"path\":\".github/workflows/ci.yml\",\"event\":\"pull_request\",\"head_sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\",\"head_branch\":\"work\",\"head_repository\":{\"id\":77},\"repository\":{\"id\":66},\"status\":\"completed\",\"conclusion\":\"success\",\"pull_requests\":[{\"number\":7,\"head\":{\"sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\",\"ref\":\"work\",\"repo\":{\"id\":77}},\"base\":{\"ref\":\"main\",\"repo\":{\"id\":66}}}]}]}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=7",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\"}}\n"
+   },
+   {
+    "args": [
+     "pr",
+     "merge",
+     "7",
+     "--repo",
+     "github.com/OWNER/REPO",
+     "--rebase",
+     "--match-head-commit",
+     "${ANY}"
+    ],
+    "git_push": [
+     "${CASE}/work/fork/.git",
+     "${CASE}/work/upstream/.git",
+     "refs/heads/main",
+     "${REF:${CASE}/work/fork/.git|refs/heads/work}"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"closed\",\"merged\":true,\"merge_commit_sha\":\"${REF:${CASE}/work/upstream/.git|refs/heads/main}\",\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${REF:${CASE}/work/fork/.git|refs/heads/work}\"}}\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth status [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "git-credential",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth git-credential [flags]\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "key=value",
+     "-F",
+     "number=1",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh api <endpoint> [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "--repo",
+     "owner/repo",
+     "--detach",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "comment",
+     "--repo",
+     "owner/repo",
+     "--body",
+     "text",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr comment [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "merge",
+     "--repo",
+     "owner/repo",
+     "--rebase",
+     "--match-head-commit",
+     "sha",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr merge [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/8"
+    ],
+    "stdout": "{\"number\":8,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 2\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work2\",\"sha\":\"${PIN:fork_v2}\"}}\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "8",
+     "--repo",
+     "github.com/OWNER/REPO",
+     "--detach"
+    ],
+    "git_checkout": [
+     "${CASE}/work/fork/.git",
+     "refs/heads/work2"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=8",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:fork_v2}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/8"
+    ],
+    "stdout": "{\"number\":8,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 2\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work2\",\"sha\":\"${PIN:fork_v2}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=8",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:fork_v2}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/8"
+    ],
+    "stdout": "{\"number\":8,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 2\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":false,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work2\",\"sha\":\"${PIN:fork_v2}\"}}\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth status [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "git-credential",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth git-credential [flags]\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "key=value",
+     "-F",
+     "number=1",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh api <endpoint> [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "--repo",
+     "owner/repo",
+     "--detach",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "comment",
+     "--repo",
+     "owner/repo",
+     "--body",
+     "text",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr comment [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "merge",
+     "--repo",
+     "owner/repo",
+     "--rebase",
+     "--match-head-commit",
+     "sha",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr merge [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/9"
+    ],
+    "stdout": "{\"number\":9,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 3\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work3\",\"sha\":\"${PIN:fork_v3}\"}}\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "9",
+     "--repo",
+     "github.com/OWNER/REPO",
+     "--detach"
+    ],
+    "git_checkout": [
+     "${CASE}/work/fork/.git",
+     "refs/heads/work3"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=9",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:fork_v3}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/9"
+    ],
+    "stdout": "{\"number\":9,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 3\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work3\",\"sha\":\"${PIN:fork_v3}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=9",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:fork_v3}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/9"
+    ],
+    "stdout": "{\"number\":9,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 3\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work3\",\"sha\":\"${PIN:fork_v3}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/9"
+    ],
+    "stdout": "{\"number\":9,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 3\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work3\",\"sha\":\"${PIN:up2}\"}}\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth status [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "git-credential",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth git-credential [flags]\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "key=value",
+     "-F",
+     "number=1",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh api <endpoint> [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "--repo",
+     "owner/repo",
+     "--detach",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "comment",
+     "--repo",
+     "owner/repo",
+     "--body",
+     "text",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr comment [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "merge",
+     "--repo",
+     "owner/repo",
+     "--rebase",
+     "--match-head-commit",
+     "sha",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr merge [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/10"
+    ],
+    "stdout": "{\"number\":10,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 4\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work4\",\"sha\":\"${PIN:fork_v4}\"}}\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "10",
+     "--repo",
+     "github.com/OWNER/REPO",
+     "--detach"
+    ],
+    "git_checkout": [
+     "${CASE}/work/fork/.git",
+     "refs/heads/work4"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=10",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:fork_v4}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/10"
+    ],
+    "stdout": "{\"number\":10,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 4\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work4\",\"sha\":\"${PIN:fork_v4}\"}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=10",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:fork_v4}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/10"
+    ],
+    "stdout": "{\"number\":10,\"state\":\"open\",\"merged\":false,\"title\":\"Fork PR 4\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work4\",\"sha\":\"${PIN:fork_v4}\"}}\n"
+   }
+  ],
+  "claude": [
+   {
+    "args": [
+     "-p",
+     "--safe-mode",
+     "--tools",
+     "",
+     "--strict-mcp-config",
+     "--setting-sources",
+     "",
+     "--disable-slash-commands",
+     "--no-session-persistence",
+     "--output-format",
+     "text",
+     "--model",
+     "opus",
+     "--effort",
+     "high"
+    ],
+    "stdout": "All clear.\n\nVerdict: accepted\n"
+   }
+  ]
+ },
+ "calls": [
+  {
+   "args": [
+    "receive",
+    "7"
+   ],
+   "cwd": "work/owner",
+   "stdin": "yes\n",
+   "pins": {
+    "cand1": {
+     "repo": "owner",
+     "from_stdout": {
+      "before": "\nCandidate: ",
+      "after": "\n"
+     }
+    },
+    "rebased1": {
+     "repo": "owner",
+     "rev": "${PIN:cand1}^"
+    }
+   },
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "blt-loop-pr-7-",
+     "after": "/pr",
+     "kind": "temp"
+    },
+    {
+     "target": "stdout",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "Pushed: github.com/FORK/REPO work ",
+     "after": " -> ",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "<commit:fork_v1> -> ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "Main: fast-forwarded to ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "paths",
+     "before": "blt-loop-pr-7-",
+     "after": "/",
+     "kind": "temp"
+    },
+    {
+     "target": "paths",
+     "before": "/renumber-",
+     "after": "",
+     "unless": "renumber-patch-",
+     "kind": "commit"
+    },
+    {
+     "target": "paths",
+     "before": "/renumber-patch-",
+     "after": "",
+     "kind": "temp"
+    },
+    {
+     "target": "paths",
+     "before": "/pushed-",
+     "after": "",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"head\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"origin\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"base\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"candidate\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"patch\": \"",
+     "after": "\"",
+     "kind": "temp"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"date\": \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/merge.md",
+     "before": "Candidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/merge.md",
+     "before": "Merged: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/pushed-<commit:cand1>",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner",
+     "before": "OWNER/REPO#7\n",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner",
+     "before": "<commit:cand1>\n",
+     "after": " .blt/",
+     "kind": "temp",
+     "name": "b1"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner",
+     "before": "audit-lead.md\n",
+     "after": " .blt/",
+     "kind": "temp",
+     "name": "b2"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "<commit:cand1>\n",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "<commit:rebased1>\n",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "<commit:up2>\n",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "<commit:fork_v1>\n",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/open/2bbbbb.md",
+     "before": "updated_at: \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/open/2bbbbb.md",
+     "before": "approved\n- ",
+     "after": " number:",
+     "kind": "utc"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/decision.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/decision.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.blt/open/2bbbbb.md",
+     "before": "updated_at: \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:work/owner/.blt/open/2bbbbb.md",
+     "before": "approved\n- ",
+     "after": " number:",
+     "kind": "utc"
+    },
+    {
+     "target": "file:work/owner/.git/refs/heads/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/refs/remotes/origin/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/upstream/.git/refs/heads/main",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/heads/work",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "receive",
+    "8",
+    "--no-audit"
+   ],
+   "cwd": "work/owner",
+   "pins": {
+    "cand2": {
+     "repo": "owner",
+     "from_stdout": {
+      "before": "\nCandidate: ",
+      "after": "\n"
+     }
+    }
+   },
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "blt-loop-pr-8-",
+     "after": "/pr",
+     "kind": "temp"
+    },
+    {
+     "target": "stdout",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "receive",
+    "9",
+    "--no-audit"
+   ],
+   "cwd": "work/owner",
+   "pins": {
+    "cand3": {
+     "repo": "owner",
+     "from_stdout": {
+      "before": "\nCandidate: ",
+      "after": "\n"
+     }
+    }
+   },
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "blt-loop-pr-9-",
+     "after": "/pr",
+     "kind": "temp"
+    },
+    {
+     "target": "stdout",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "Pushed: github.com/FORK/REPO work3 ",
+     "after": " -> ",
+     "kind": "commit"
+    },
+    {
+     "target": "stdout",
+     "before": "<commit:fork_v3> -> ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "paths",
+     "before": "/pushed-",
+     "after": "",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/11fcad050bcb79aade444590d6237408bf109067/pushed-<commit:cand3>",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/fork/.git/refs/heads/work3",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "receive",
+    "10",
+    "--no-audit"
+   ],
+   "cwd": "work/owner",
+   "setup": [
+    {
+     "git": [
+      "config",
+      "receive.denyNonFastForwards",
+      "true"
+     ],
+     "cwd": "work/fork/.git"
+    }
+   ],
+   "pins": {
+    "cand4": {
+     "repo": "owner",
+     "from_stdout": {
+      "before": "\nCandidate: ",
+      "after": "\n"
+     }
+    }
+   },
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "blt-loop-pr-10-",
+     "after": "/pr",
+     "kind": "temp"
+    },
+    {
+     "target": "stdout",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  }
+ ]
+}

@@ -146,6 +146,16 @@ pub fn write_cfg(
                 }
                 None => number(&mut out, 0),
             }
+            match &entry.git_push {
+                Some((from_repo, to_repo, ref_name, rev)) => {
+                    number(&mut out, 4);
+                    field(&mut out, expand(from_repo).as_bytes());
+                    field(&mut out, expand(to_repo).as_bytes());
+                    field(&mut out, expand(ref_name).as_bytes());
+                    field(&mut out, expand(rev).as_bytes());
+                }
+                None => number(&mut out, 0),
+            }
         }
     }
     fs::write(dir.join("cfg"), out).map_err(|e| format!("stub cfg: {e}"))

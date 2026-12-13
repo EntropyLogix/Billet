@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-fn check_whole_id(val: Option<&J>) -> Option<String> {
+pub(crate) fn check_whole_id(val: Option<&J>) -> Option<String> {
     let J::Num(raw) = val? else {
         return None;
     };
@@ -19,6 +19,10 @@ fn check_whole_id(val: Option<&J>) -> Option<String> {
         return None;
     }
     Some(format!("{}", n as u64))
+}
+
+fn path_same_or_inside(path: &Path, base: &Path) -> bool {
+    path == base || path.strip_prefix(base).is_ok()
 }
 
 fn state_home(rx: &Receive) -> Result<PathBuf, ReceiveErr> {
@@ -415,6 +419,11 @@ impl Receive {
         } else {
             return Ok(());
         };
+        if self.merged {
+            let mut next = format!("finish or stop the local {op}, then ").into_bytes();
+            next.extend_from_slice(&self.ff_line());
+            return Err(self.ff_stop(&format!("a local {op} is in progress."), Some(&next)));
+        }
         let retry = String::from_utf8_lossy(&self.retry);
         Err(self.stop(
             &format!("a local {op} is in progress."),
@@ -501,10 +510,16 @@ impl Receive {
         self.check_issue_blob(rel, blob)
     }
 
-    fn main_changes_stop(&self) -> ReceiveErr {
+    fn main_changes_stop(&self, ff: bool) -> ReceiveErr {
+        let msg = format!("{} has changes that are not committed.", self.base_name);
+        if ff {
+            let mut next = b"commit or stash them, then ".to_vec();
+            next.extend_from_slice(&self.ff_line());
+            return self.ff_stop(&msg, Some(&next));
+        }
         let retry = String::from_utf8_lossy(&self.retry);
         self.stop(
-            &format!("{} has changes that are not committed.", self.base_name),
+            &msg,
             &format!("commit or stash them, then run {retry} again"),
             None,
         )
@@ -515,6 +530,31 @@ impl Receive {
         pr_range: Option<(&str, &str)>,
         main_range: Option<(&str, &str)>,
     ) -> Result<(), ReceiveErr> {
+        self.check_main_changes_with(pr_range, main_range, false)
+    }
+
+    pub(crate) fn check_main_changes_with(
+        &self,
+        pr_range: Option<(&str, &str)>,
+        main_range: Option<(&str, &str)>,
+        ff: bool,
+    ) -> Result<(), ReceiveErr> {
+        let stop_msg = |what: &str| -> ReceiveErr {
+            if ff {
+                let mut next = b"commit or stash them, then ".to_vec();
+                next.extend_from_slice(&self.ff_line());
+                self.ff_stop(what, Some(&next))
+            } else {
+                self.stop(
+                    what,
+                    &format!(
+                        "commit or stash them, then run {} again",
+                        String::from_utf8_lossy(&self.retry)
+                    ),
+                    None,
+                )
+            }
+        };
         let status_out = self.git_run(
             &self.main,
             &[
@@ -531,14 +571,7 @@ impl Receive {
             return Err(self.timed_out("git"));
         }
         if status_out.code != 0 {
-            return Err(self.stop(
-                "git status failed.",
-                &format!(
-                    "commit or stash them, then run {} again",
-                    String::from_utf8_lossy(&self.retry)
-                ),
-                None,
-            ));
+            return Err(stop_msg("git status failed."));
         }
         if status_out.stdout.is_empty() {
             return Ok(());
@@ -566,14 +599,7 @@ impl Receive {
                 return Err(self.timed_out("git"));
             }
             if out.code != 0 {
-                return Err(self.stop(
-                    "git diff failed.",
-                    &format!(
-                        "commit or stash them, then run {} again",
-                        String::from_utf8_lossy(&self.retry)
-                    ),
-                    None,
-                ));
+                return Err(stop_msg("git diff failed."));
             }
             Ok(z_split(&out.stdout)
                 .into_iter()
@@ -587,18 +613,18 @@ impl Receive {
         let local = z_split(&status_out.stdout);
         for entry in &local {
             if entry.len() < 4 {
-                return Err(self.main_changes_stop());
+                return Err(self.main_changes_stop(ff));
             }
             let xy = &entry[..2];
             if matches!(xy, b"DD" | b"AU" | b"UD" | b"UA" | b"DU" | b"AA" | b"UU") {
-                return Err(self.main_changes_stop());
+                return Err(self.main_changes_stop(ff));
             }
             let path = &entry[3..];
             let Some(key) = path_issue_key(path) else {
-                return Err(self.main_changes_stop());
+                return Err(self.main_changes_stop(ff));
             };
             if pr_keys.contains(&key) || all_paths.iter().any(|p| paths_overlap(p, path)) {
-                return Err(self.main_changes_stop());
+                return Err(self.main_changes_stop(ff));
             }
         }
         let mut deleted_issues = std::collections::BTreeMap::new();
@@ -647,13 +673,13 @@ impl Receive {
                 self.show_local_issue(&self.main, &item)?
             };
             if !ok {
-                return Err(self.main_changes_stop());
+                return Err(self.main_changes_stop(ff));
             }
         }
         Ok(())
     }
 
-    pub(crate) fn check_main_sessions(&self) -> Result<(), ReceiveErr> {
+    pub(crate) fn find_running_session_key(&self) -> Result<Option<String>, ReceiveErr> {
         let out = self.git_run(
             &self.main,
             &["hash-object".into(), "--stdin".into()],
@@ -662,11 +688,11 @@ impl Receive {
         let hash_text = String::from_utf8_lossy(&out.stdout);
         let rs_hash = hash_text.trim().get(..16).unwrap_or("");
         if out.code != 0 || rs_hash.len() != 16 {
-            return Ok(());
+            return Ok(None);
         }
         let root = state_home(self)?.join("blt-loop").join(rs_hash);
         let Ok(keys) = fs::read_dir(&root) else {
-            return Ok(());
+            return Ok(None);
         };
         for kd in keys.flatten() {
             let kdir = kd.path();
@@ -702,15 +728,22 @@ impl Receive {
                 {
                     continue;
                 }
-                let retry = String::from_utf8_lossy(&self.retry);
-                return Err(self.stop(
-                    &format!(
-                        "a blt-loop session runs for {key_name}: the base must not move under it."
-                    ),
-                    &format!("wait for it, then run {retry} again"),
-                    None,
-                ));
+                return Ok(Some(key_name));
             }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn check_main_sessions(&self) -> Result<(), ReceiveErr> {
+        if let Some(key_name) = self.find_running_session_key()? {
+            let retry = String::from_utf8_lossy(&self.retry);
+            return Err(self.stop(
+                &format!(
+                    "a blt-loop session runs for {key_name}: the base must not move under it."
+                ),
+                &format!("wait for it, then run {retry} again"),
+                None,
+            ));
         }
         Ok(())
     }
@@ -845,19 +878,19 @@ impl Receive {
         let Some(title) = value.get("title").and_then(J::str) else {
             return Err(unexpected());
         };
-        if value.get("created_at").and_then(J::str).is_none() {
+        let Some(created_at) = value.get("created_at").and_then(J::str) else {
             return Err(unexpected());
-        }
+        };
         let body = match value.get("body") {
             Some(J::Null) => "",
             Some(J::Str(s)) => s.as_str(),
             _ => return Err(unexpected()),
         };
-        match value.get("merge_commit_sha") {
-            Some(J::Null) => {}
-            Some(J::Str(s)) if valid_sha(s) => {}
+        let merge_commit_sha = match value.get("merge_commit_sha") {
+            Some(J::Null) => String::new(),
+            Some(J::Str(s)) if valid_sha(s) => s.clone(),
             _ => return Err(unexpected()),
-        }
+        };
         self.now_base_id = base_id;
         self.now_fork_name = fork_name.to_string();
         self.now_fork_id = fork_id;
@@ -866,6 +899,8 @@ impl Receive {
         self.now_can_edit = can_edit;
         self.now_title = title.as_bytes().to_vec();
         self.now_body = body.as_bytes().to_vec();
+        self.now_created_at = created_at.to_string();
+        self.now_merge_commit_sha = merge_commit_sha;
         Ok(())
     }
 
@@ -953,7 +988,7 @@ impl Receive {
         Ok(())
     }
 
-    fn check_live_pr(&mut self, value: &J) -> Result<(), ReceiveErr> {
+    pub(crate) fn check_live_pr(&mut self, value: &J) -> Result<(), ReceiveErr> {
         self.check_pr(value)?;
         let retry = String::from_utf8_lossy(&self.retry);
         if self.now_base_id != self.base_id {
@@ -1249,7 +1284,7 @@ impl Receive {
         }
         let rw_real = crate::paths::canonical(&rw_root)
             .unwrap_or_else(|_| crate::paths::plain(&rw_root).into_owned());
-        if rw_real == self.main || rw_real.starts_with(&self.main) {
+        if path_same_or_inside(&rw_real, &self.main) {
             return Err(self.stop_bytes(
                 format!(
                     "the state directory {} is inside the checkout {}.",
@@ -1373,5 +1408,30 @@ impl Receive {
 
     pub(crate) fn command_in(&self, tool: &str, dir: &Path) -> Result<Command, ReceiveErr> {
         self.build_tool_cmd(tool, dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_same_or_inside;
+    use std::path::Path;
+
+    #[test]
+    fn path_same_or_inside_respects_component_boundaries() {
+        let main = Path::new("/work/repo");
+        assert!(path_same_or_inside(Path::new("/work/repo"), main));
+        assert!(path_same_or_inside(
+            Path::new("/work/repo/state/blt-loop/receive"),
+            main
+        ));
+        assert!(!path_same_or_inside(
+            Path::new("/work/repo-state/blt-loop/receive"),
+            main
+        ));
+        assert!(!path_same_or_inside(Path::new("/work/repo-state"), main));
+        assert!(!path_same_or_inside(
+            Path::new("/work/other/blt-loop/receive"),
+            main
+        ));
     }
 }

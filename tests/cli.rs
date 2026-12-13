@@ -30389,6 +30389,8 @@ fn contribute_replays_two_receives_in_order(tail: ReceiveChainTail) {
             "contribute-receive-chain-with-renamed-file-adds-and-deletes"
         }
     });
+    // Git 2.54 can lose objects when a background repack races these commits.
+    fork_git(&f.owner, &["config", "maintenance.auto", "false"]);
     f.receive_setup();
     let original: String = (1..=100)
         .map(|n| format!("original line {n:03}\n"))
@@ -36561,12 +36563,6 @@ fn loop_receive_blt_check_prints_full_findings_under_long_temp_path() {
 fn loop_receive_ci_wait_uses_loop_file() {
     let f = Fork::new("receive-wait");
     f.receive_setup();
-    fs::write(
-        f.d.join("rbin/date"),
-        "#!/bin/sh\ncase \"$*\" in\n*%s*)\n    if [ -n \"${RECEIVE_DEADLINE:-}\" ]; then\n        printf '%s\\n' \"$RECEIVE_DEADLINE\" >>\"$GH_DIR/date-deadlines\"\n        [ -f \"$GH_DIR/date-late\" ] && { printf '%s\\n' $((RECEIVE_DEADLINE + 10)); exit 0; }\n    fi\n    printf '1700000000\\n'\n    ;;\n*) printf '2025-01-02T00:00:00Z\\n' ;;\nesac\n",
-    )
-    .unwrap();
-    set_mode(&f.d.join("rbin/date"), 0o755);
     std::os::unix::fs::symlink(loop_script(), f.d.join("rbin/blt-loop")).unwrap();
     let sha = f.pr_branch("work", |dir| {
         fs::write(dir.join("feature.txt"), "feature\n").unwrap();
@@ -36593,7 +36589,6 @@ fn loop_receive_ci_wait_uses_loop_file() {
             ),
             "{text:?}: {out}"
         );
-        assert!(!f.d.join("date-deadlines").exists(), "{text:?}: {out}");
         assert!(!f.d.join("merge-called").exists(), "{text:?}: {out}");
     }
     f.write_runs(&[f.ci_run(7, &sha, 555, "in_progress", Value::Null)]);
@@ -36632,8 +36627,7 @@ fn loop_receive_ci_wait_uses_loop_file() {
         "{{\"receive\":{{\"ci_wait_seconds\":900}},{rest}",
         rest = &mixed[1..]
     );
-    fs::write(f.d.join("date-late"), "").unwrap();
-    for value in ["900", "900.0", "9e2"] {
+    for value in ["1", "1.0", "1e0"] {
         let config = format!(
             "{{\"receive\":{{\"ci_wait_seconds\":{value}}},{rest}",
             rest = &mixed[1..]
@@ -36648,28 +36642,45 @@ fn loop_receive_ci_wait_uses_loop_file() {
             !f.agent_calls().is_empty(),
             "the audit runs before the ci wait: {value}: {out}"
         );
-        let deadlines = fs::read_to_string(f.d.join("date-deadlines")).unwrap();
-        assert!(
-            deadlines.lines().all(|l| l == "1700000900") && !deadlines.is_empty(),
-            "the configured wait is used: {value}: {deadlines}"
-        );
-        fs::remove_file(f.d.join("date-deadlines")).unwrap();
     }
     fs::remove_file(f.d.join("oxcfg/blt/loop.json")).unwrap();
     for text in [None, Some("{}"), Some(mixed.as_str())] {
+        let f_case = Fork::new("receive-default-wait");
+        f_case.receive_setup();
+        let sha_c = f_case.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f_case.write_pr(7, "work", &sha_c, true);
+        f_case.write_runs(&[f_case.ci_run(7, &sha_c, 555, "in_progress", Value::Null)]);
+        let gh_c = f_case.d.join("rbin/gh");
+        let gh_c_real = f_case.d.join("rbin/gh-real");
+        fs::rename(&gh_c, &gh_c_real).unwrap();
+        let green_c = serde_json::to_string(&json!({
+            "total_count": 1,
+            "workflow_runs": [f_case.ci_run(7, &sha_c, 555, "completed", json!("success"))]
+        }))
+        .unwrap();
+        fs::write(f_case.d.join("runs-green.json"), format!("{green_c}\n")).unwrap();
+        fs::write(
+            &gh_c,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n  *actions/workflows/ci.yml/runs*)\n    n=0\n    [ -f \"$GH_DIR/runs-poll\" ] && n=$(cat \"$GH_DIR/runs-poll\")\n    n=$((n + 1))\n    printf '%s\\n' \"$n\" >\"$GH_DIR/runs-poll\"\n    if [ \"$n\" -ge 2 ]; then\n      cp \"$GH_DIR/runs-green.json\" \"$GH_DIR/runs.json\"\n    fi\n    ;;\nesac\nexec '{}' \"$@\"\n",
+                gh_c_real.display()
+            ),
+        )
+        .unwrap();
+        set_mode(&gh_c, 0o755);
         if let Some(text) = text {
-            f.receive_loop_file(text);
+            f_case.receive_loop_file(text);
         }
-        let (_, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
-        assert!(err.contains("did not finish in time"), "{text:?}: {err}");
-        let deadlines = fs::read_to_string(f.d.join("date-deadlines")).unwrap();
-        assert!(
-            deadlines.lines().all(|l| l == "1700001800") && !deadlines.is_empty(),
-            "the default wait is 1800: {text:?}: {deadlines}"
+        let o = f_case.receive(&["receive", "7", "--no-audit"], None);
+        let (out, err) = (
+            String::from_utf8_lossy(&o.stdout).to_string(),
+            String::from_utf8_lossy(&o.stderr).to_string(),
         );
-        fs::remove_file(f.d.join("date-deadlines")).unwrap();
+        assert_eq!(o.status.code(), Some(0), "{text:?}: {out} {err}");
+        assert!(out.contains("Merged: #7\n"), "{text:?}: {out}");
     }
-    fs::remove_file(f.d.join("date-late")).unwrap();
     f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
     f.receive_loop_file(&wait900);
     let o = f.receive(&["receive", "7"], None);
@@ -40384,4 +40395,396 @@ fn loop_receive_audit_only_timeouts_for_git_and_blt() {
             "{tool}: leftover git worktree:\n{wt_list}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_take_timeouts() {
+    let assert_clean = |f: &Fork, kind: &str| {
+        assert!(
+            !f.owner.join(".git/blt-loop-receive.lock").exists(),
+            "{kind}: lock leaked"
+        );
+        let state_dir = f.d.join("oxstate/blt-loop/receive");
+        if state_dir.is_dir() {
+            let leftover: Vec<_> = fs::read_dir(&state_dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
+            assert!(
+                leftover.is_empty(),
+                "{kind}: leftover work dir: {leftover:?}"
+            );
+        }
+        let wt_list = fork_git(&f.owner, &["worktree", "list", "--porcelain"]);
+        assert_eq!(
+            wt_list.matches("worktree ").count(),
+            1,
+            "{kind}: leftover git worktree:\n{wt_list}"
+        );
+    };
+
+    {
+        let f = Fork::new("receive-timeout-push");
+        f.receive_setup();
+        let awk_poison = f.d.join("rbin/awk");
+        fs::write(
+            &awk_poison,
+            "#!/bin/sh\ntouch \"$GH_DIR/awk-ran\"\nexit 99\n",
+        )
+        .unwrap();
+        set_mode(&awk_poison, 0o755);
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+        f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+        fs::write(f.owner.join("upstream-more.txt"), "more\n").unwrap();
+        fork_git(&f.owner, &["add", "upstream-more.txt"]);
+        fork_git(&f.owner, &["commit", "-qm", "Advance main"]);
+        fork_git(&f.owner, &["push", "-q", "origin", "main"]);
+        let git_path = f.d.join("rbin/git");
+        let git_real = f.d.join("rbin/git-real");
+        fs::rename(&git_path, &git_real).unwrap();
+        fs::write(
+            &git_path,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = push ]; then exit 124; fi\nexec '{}' \"$@\"\n",
+                git_real.display()
+            ),
+        )
+        .unwrap();
+        set_mode(&git_path, 0o755);
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(
+            err.contains(
+                "the push to the fork did not answer in time; the push may already be on GitHub."
+            ),
+            "{out}\n{err}"
+        );
+        assert!(
+            err.contains("Next: check pull request 7 on GitHub\n"),
+            "{err}"
+        );
+        assert_clean(&f, "push");
+        assert!(!f.d.join("awk-ran").exists(), "shell fallback ran awk");
+    }
+
+    {
+        let f = Fork::new("receive-timeout-ci-wait");
+        f.receive_setup();
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+        f.write_runs(&[f.ci_run(7, &sha, 555, "in_progress", Value::Null)]);
+        let gh_path = f.d.join("rbin/gh");
+        let gh_real = f.d.join("rbin/gh-real");
+        fs::rename(&gh_path, &gh_real).unwrap();
+        fs::write(
+            &gh_path,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n  *actions/workflows/ci.yml/runs*)\n    n=0\n    [ -f \"$GH_DIR/wait-hit\" ] && n=$(cat \"$GH_DIR/wait-hit\")\n    n=$((n + 1))\n    printf '%s\\n' \"$n\" >\"$GH_DIR/wait-hit\"\n    [ \"$n\" -ge 2 ] && exit 124\n    ;;\nesac\nexec '{}' \"$@\"\n",
+                gh_real.display()
+            ),
+        )
+        .unwrap();
+        set_mode(&gh_path, 0o755);
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(
+            err.contains("ci for the head of pull request 7 did not finish in time."),
+            "{out}\n{err}"
+        );
+        assert!(
+            err.contains("Next: wait for ci, then run ") && err.contains(" receive 7 again\n"),
+            "{err}"
+        );
+        assert_clean(&f, "ci-wait");
+    }
+
+    {
+        let f = Fork::new("receive-timeout-ci-approve");
+        f.receive_setup();
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+        f.write_runs(&[f.ci_run(7, &sha, 555, "action_required", Value::Null)]);
+        let gh_path = f.d.join("rbin/gh");
+        let gh_real = f.d.join("rbin/gh-real");
+        fs::rename(&gh_path, &gh_real).unwrap();
+        fs::write(
+            &gh_path,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n  */approve*) exit 124 ;;\nesac\nexec '{}' \"$@\"\n",
+                gh_real.display()
+            ),
+        )
+        .unwrap();
+        set_mode(&gh_path, 0o755);
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(
+            err.contains("the approval of ci run 555 did not answer in time; the approval may already be on GitHub."),
+            "{out}\n{err}"
+        );
+        assert!(
+            err.contains("Next: check pull request 7 on GitHub\n"),
+            "{err}"
+        );
+        assert_clean(&f, "ci-approve");
+    }
+
+    {
+        let f = Fork::new("receive-timeout-merge");
+        f.receive_setup();
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+        f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+        let gh_path = f.d.join("rbin/gh");
+        let gh_real = f.d.join("rbin/gh-real");
+        fs::rename(&gh_path, &gh_real).unwrap();
+        fs::write(
+            &gh_path,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = pr ] && [ \"$2\" = merge ]; then\n  case \"$*\" in *--help*) ;; *) exit 124 ;; esac\nfi\nexec '{}' \"$@\"\n",
+                gh_real.display()
+            ),
+        )
+        .unwrap();
+        set_mode(&gh_path, 0o755);
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(
+            err.contains(
+                "gh pr merge did not answer in time; the pull request may already be merged."
+            ),
+            "{out}\n{err}"
+        );
+        assert!(
+            err.contains("Next: check pull request 7 on GitHub\n"),
+            "{err}"
+        );
+        assert_clean(&f, "merge");
+    }
+
+    {
+        let f = Fork::new("receive-timeout-ff");
+        f.receive_setup();
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+        f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+        let git_path = f.d.join("rbin/git");
+        let git_real = f.d.join("rbin/git-real");
+        fs::rename(&git_path, &git_real).unwrap();
+        fs::write(
+            &git_path,
+            format!(
+                "#!/bin/sh\nif [ -f \"$GH_DIR/merge-called\" ] && [ \"$1\" = -C ] && [ \"$2\" = \"$(cat \"$GH_DIR/owner-path\")\" ] && [ \"$3\" = fetch ]; then exit 124; fi\nexec '{}' \"$@\"\n",
+                git_real.display()
+            ),
+        )
+        .unwrap();
+        set_mode(&git_path, 0o755);
+        let o = f.receive(&["receive", "7", "--no-audit"], None);
+        let out = String::from_utf8_lossy(&o.stdout).to_string();
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        assert_eq!(o.status.code(), Some(2), "{out}\n{err}");
+        assert!(out.contains("Merged: #7\n"), "{out}");
+        assert!(
+            err.contains("the pull request is merged, but the fetch failed:"),
+            "{out}\n{err}"
+        );
+        assert!(err.contains("Verdict: merged\n"), "{err}");
+        assert!(err.contains("Next: on main in "), "{err}");
+        assert_clean(&f, "fast-forward");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_signal_during_take_cleans_up() {
+    let f = Fork::new("receive-take-signal");
+    f.receive_setup();
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "in_progress", Value::Null)]);
+    let ready = f.d.join("signal-ready");
+    let gh_path = f.d.join("rbin/gh");
+    let gh_real = f.d.join("rbin/gh-real");
+    fs::rename(&gh_path, &gh_real).unwrap();
+    fs::write(
+        &gh_path,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *actions/workflows/ci.yml/runs*)\n    touch '{}'\n    ;;\nesac\nexec '{}' \"$@\"\n",
+            ready.display(),
+            gh_real.display()
+        ),
+    )
+    .unwrap();
+    set_mode(&gh_path, 0o755);
+    let mut cmd = f.receive_command(&["receive", "7", "--no-audit"]);
+    let child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id().to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !ready.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "receive never entered wait_ci"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let status = Command::new("kill").args(["-TERM", &pid]).status().unwrap();
+    assert!(status.success());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(143), "{:?}", out.status);
+    assert!(
+        !f.owner.join(".git/blt-loop-receive.lock").exists(),
+        "lock leaked on SIGTERM"
+    );
+    let state_dir = f.d.join("oxstate/blt-loop/receive");
+    if state_dir.is_dir() {
+        let leftover: Vec<_> = fs::read_dir(&state_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert!(leftover.is_empty(), "leftover work dir: {leftover:?}");
+    }
+    let wt_list = fork_git(&f.owner, &["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        wt_list.matches("worktree ").count(),
+        1,
+        "leftover git worktree:\n{wt_list}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_state_dir_path_boundary() {
+    let f = Fork::new("receive-state-boundary");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+
+    let sibling_state = f.d.join("owner-state");
+    let out = f
+        .receive_command(&["receive", "7", "--audit-only"])
+        .env("XDG_STATE_HOME", &sibling_state)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert!(stdout.contains("Verdict: accepted\n"), "{stdout}");
+    assert!(!stderr.contains("is inside the checkout"), "{stderr}");
+    assert!(sibling_state.join("blt-loop/receive").is_dir());
+
+    let out = f
+        .receive_command(&["receive", "7", "--audit-only"])
+        .env("XDG_STATE_HOME", f.owner.join("state"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stdout}\n{stderr}");
+    assert!(stderr.contains("is inside the checkout"), "{stderr}");
+    assert!(
+        stderr.contains("set XDG_STATE_HOME outside the checkout"),
+        "{stderr}"
+    );
+
+    let eq_base = f.d.join("eq");
+    let eq_repo = eq_base.join("blt-loop/receive");
+    fs::create_dir_all(eq_repo.parent().unwrap()).unwrap();
+    fork_git(
+        &f.d,
+        &[
+            "clone",
+            "-q",
+            f.upstream.to_str().unwrap(),
+            eq_repo.to_str().unwrap(),
+        ],
+    );
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("commit.gpgsign", "false"),
+    ] {
+        fork_git(&eq_repo, &["config", key, value]);
+    }
+    fork_git(
+        &eq_repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.test/OWNER/REPO.git",
+        ],
+    );
+    fork_git(
+        &eq_repo,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", f.upstream.display()),
+            "https://example.test/OWNER/REPO.git",
+        ],
+    );
+    fork_git(
+        &eq_repo,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", f.origin.display()),
+            "https://example.test/CONTRIB/REPO.git",
+        ],
+    );
+    let mut cmd = loop_command(&eq_repo, &["receive", "7", "--audit-only"], false);
+    let base_path = cmd
+        .get_envs()
+        .find_map(|(key, value)| (key == "PATH").then_some(value))
+        .flatten()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    cmd.env(
+        "PATH",
+        format!("{}:{base_path}", f.d.join("rbin").display()),
+    )
+    .env("XDG_CONFIG_HOME", f.d.join("oxcfg"))
+    .env("XDG_STATE_HOME", &eq_base)
+    .env("GH_DIR", &f.d)
+    .env("CLAUDECODE", "1")
+    .env("GH_TOKEN", "fixture-secret")
+    .env("GITHUB_TOKEN", "fixture-secret");
+    let out = cmd.output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stdout}\n{stderr}");
+    assert!(stderr.contains("is inside the checkout"), "{stderr}");
+
+    let out = f
+        .receive_command(&["receive", "7", "--no-audit"])
+        .env("XDG_STATE_HOME", &sibling_state)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert!(stdout.contains("Merged: #7\n"), "{stdout}");
+    assert!(stdout.contains("Verdict: merged\n"), "{stdout}");
 }

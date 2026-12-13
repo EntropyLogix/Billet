@@ -1,8 +1,10 @@
 use super::contract::issue_number_str;
+use super::take::read_trimmed_stdin_line;
 use super::{Mode, Receive, ReceiveErr, safe_line, valid_sha};
 use crate::json::{self, J};
 use crate::{os_from_bytes, path_bytes};
 use std::fs;
+use std::io::{self, Write};
 
 fn is_renumber_event(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("- ") else {
@@ -114,7 +116,47 @@ pub(crate) fn undo_renumber_blob(
 }
 
 impl Receive {
-    pub(crate) fn no_edit(&self, msg: &str) -> ReceiveErr {
+    pub(crate) fn author_comment(&mut self) -> ReceiveErr {
+        let retry = String::from_utf8_lossy(&self.retry).into_owned();
+        let comment = if !self.contract_key.is_empty() {
+            format!(
+                "Please run `blt-loop contribute {}` in your fork and send the change again. Issue key: `{}`.",
+                self.contract_issue_id, self.contract_key
+            )
+        } else {
+            "Please rebase this branch onto the base branch and push it again.".to_string()
+        };
+        {
+            let mut out = io::stdout().lock();
+            let _ = writeln!(out, "Comment: {comment}");
+            let _ = writeln!(out, "Post this comment? Type yes.");
+            let _ = out.flush();
+        }
+        if read_trimmed_stdin_line() != "yes" {
+            return self.stop(
+                "the comment was not posted (the answer was not yes).",
+                &format!("run {retry} in a terminal and answer yes to post the comment"),
+                Some("changes needed"),
+            );
+        }
+        let head = self.head.clone();
+        if let Err(err) = self.recheck(&head) {
+            return err;
+        }
+        if let Err(err) = self.fork_remote_ok(&head) {
+            return err;
+        }
+        if let Err(err) = self.post_pr_comment(&comment) {
+            return err;
+        }
+        self.stop(
+            "the pull request needs a change from its author.",
+            &format!("the author sends the change again, then run {retry} again"),
+            Some("changes needed"),
+        )
+    }
+
+    pub(crate) fn no_edit(&mut self, msg: &str) -> ReceiveErr {
         println!("Cannot prepare the candidate: {msg}.");
         if self.mode == Mode::AuditOnly {
             return self.stop(
@@ -126,14 +168,7 @@ impl Receive {
                 Some("changes needed"),
             );
         }
-        self.stop(
-            "the pull request needs a change from its author.",
-            &format!(
-                "the author sends the change again, then run {} again",
-                String::from_utf8_lossy(&self.retry)
-            ),
-            Some("changes needed"),
-        )
+        self.author_comment()
     }
 
     pub(crate) fn candidate_diff(

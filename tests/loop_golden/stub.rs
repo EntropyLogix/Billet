@@ -12,6 +12,7 @@ struct Entry {
     stderr: Vec<u8>,
     write_flag: Option<OsString>,
     git_checkout: Option<(OsString, OsString)>,
+    git_push: Option<(OsString, OsString, OsString, Vec<u8>)>,
 }
 
 fn os_from_bytes(bytes: Vec<u8>) -> OsString {
@@ -93,6 +94,17 @@ fn parse(buf: &[u8]) -> Result<(OsString, Vec<(String, Vec<Entry>)>), String> {
                 }
                 _ => return Err("config: bad git_checkout count".into()),
             };
+            let git_push = match number(buf, &mut pos, "git_push")? {
+                0 => None,
+                4 => {
+                    let from_repo = os_from_bytes(field(buf, &mut pos, "push_from_repo")?);
+                    let to_repo = os_from_bytes(field(buf, &mut pos, "push_to_repo")?);
+                    let ref_name = os_from_bytes(field(buf, &mut pos, "push_ref")?);
+                    let rev = field(buf, &mut pos, "push_rev")?;
+                    Some((from_repo, to_repo, ref_name, rev))
+                }
+                _ => return Err("config: bad git_push count".into()),
+            };
             list.push(Entry {
                 args,
                 status,
@@ -100,6 +112,7 @@ fn parse(buf: &[u8]) -> Result<(OsString, Vec<(String, Vec<Entry>)>), String> {
                 stderr,
                 write_flag,
                 git_checkout,
+                git_push,
             });
         }
         tools.push((name, list));
@@ -155,6 +168,79 @@ fn args_match(pattern: &[Vec<u8>], actual: &[Vec<u8>]) -> bool {
             .iter()
             .zip(actual)
             .all(|(pat, act)| pat == b"${ANY}" || pat == act)
+}
+
+fn expand_refs(real_git: &OsStr, raw: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.windows(6).position(|w| w == b"${REF:") {
+        out.extend_from_slice(&rest[..start]);
+        let after = &rest[start + 6..];
+        let Some(end) = after.iter().position(|b| *b == b'}') else {
+            out.extend_from_slice(b"${REF:");
+            rest = after;
+            continue;
+        };
+        let inner = &after[..end];
+        let Some(sep) = inner.iter().position(|b| *b == b'|') else {
+            return Err("bad ${REF:...} placeholder".into());
+        };
+        let repo = os_from_bytes(inner[..sep].to_vec());
+        let rev = os_from_bytes(inner[sep + 1..].to_vec());
+        let rev_out = Command::new(real_git)
+            .arg("-C")
+            .arg(&repo)
+            .arg("rev-parse")
+            .arg(&rev)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("git rev-parse: {e}"))?;
+        if !rev_out.status.success() {
+            return Err(format!(
+                "git rev-parse failed: {}",
+                String::from_utf8_lossy(&rev_out.stderr)
+            ));
+        }
+        let sha = String::from_utf8_lossy(&rev_out.stdout)
+            .trim()
+            .to_string();
+        out.extend_from_slice(sha.as_bytes());
+        rest = &after[end + 1..];
+    }
+    out.extend_from_slice(rest);
+    Ok(out)
+}
+
+fn run_git_push(
+    real_git: &OsStr,
+    from_repo: &OsStr,
+    to_repo: &OsStr,
+    ref_name: &OsStr,
+    rev: &[u8],
+) -> Result<(), i32> {
+    let expanded = expand_refs(real_git, rev).map_err(|e| {
+        eprintln!("stub: {e}");
+        1
+    })?;
+    let mut spec = expanded;
+    spec.push(b':');
+    spec.extend_from_slice(ref_name.as_encoded_bytes());
+    let spec_os = os_from_bytes(spec);
+    let status = Command::new(real_git)
+        .arg("-C")
+        .arg(from_repo)
+        .arg("push")
+        .arg("-q")
+        .arg("-f")
+        .arg(to_repo)
+        .arg(&spec_os)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|_| 1)?;
+    if !status.success() {
+        return Err(status.code().unwrap_or(1));
+    }
+    Ok(())
 }
 
 fn run_checkout(real_git: &OsStr, repo: &OsStr, rev: &OsStr) -> Result<(), i32> {
@@ -273,6 +359,16 @@ fn main() {
             let _ = io::stderr().write_all(&entry.stderr);
             exit(code);
         }
+        if let Some((from_repo, to_repo, ref_name, rev)) = &entry.git_push
+            && let Err(code) = run_git_push(&real_git, from_repo, to_repo, ref_name, rev)
+        {
+            let _ = io::stderr().write_all(&entry.stderr);
+            exit(code);
+        }
+        let stdout_bytes = match expand_refs(&real_git, &entry.stdout) {
+            Ok(bytes) => bytes,
+            Err(e) => fail(&e),
+        };
         if let Some(flag) = &entry.write_flag {
             let Some(pos) = raw_args.iter().position(|arg| arg == flag) else {
                 fail("missing write_flag argument");
@@ -280,11 +376,11 @@ fn main() {
             let Some(dest) = raw_args.get(pos + 1) else {
                 fail("missing write_flag path");
             };
-            if let Err(err) = fs::write(dest, &entry.stdout) {
+            if let Err(err) = fs::write(dest, &stdout_bytes) {
                 fail(&format!("cannot write {}: {err}", Path::new(dest).display()));
             }
         } else {
-            let _ = io::stdout().write_all(&entry.stdout);
+            let _ = io::stdout().write_all(&stdout_bytes);
         }
         let _ = io::stderr().write_all(&entry.stderr);
         exit(entry.status);

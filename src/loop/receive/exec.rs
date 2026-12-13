@@ -138,13 +138,21 @@ fn kill_group(child: &mut Child) {
     let _ = child.kill();
 }
 
-pub(crate) fn run_timed_cmd(
+pub(crate) fn run_timed_cmd_until(
     mut cmd: Command,
     timeout: Duration,
+    cap: Option<Instant>,
     stdin_bytes: Option<&[u8]>,
     tmp_dir: &Path,
     ignore_signals: bool,
 ) -> Result<TimedOut, ReceiveErr> {
+    if cap.is_some_and(|c| Instant::now() >= c) {
+        return Ok(TimedOut {
+            code: 124,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        });
+    }
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let in_path = tmp_dir.join(format!("cmd-{seq}.in"));
     let out_path = tmp_dir.join(format!("cmd-{seq}.out"));
@@ -188,7 +196,12 @@ pub(crate) fn run_timed_cmd(
             stderr: Vec::new(),
         });
     };
-    let deadline = Instant::now() + timeout;
+    let mut deadline = Instant::now() + timeout;
+    if let Some(cap_at) = cap
+        && cap_at < deadline
+    {
+        deadline = cap_at;
+    }
     let code = loop {
         if !ignore_signals && let Some(sig_code) = signal_code() {
             kill_group(&mut child);
@@ -224,6 +237,16 @@ pub(crate) fn run_timed_cmd(
         stdout,
         stderr,
     })
+}
+
+pub(crate) fn run_timed_cmd(
+    cmd: Command,
+    timeout: Duration,
+    stdin_bytes: Option<&[u8]>,
+    tmp_dir: &Path,
+    ignore_signals: bool,
+) -> Result<TimedOut, ReceiveErr> {
+    run_timed_cmd_until(cmd, timeout, None, stdin_bytes, tmp_dir, ignore_signals)
 }
 
 impl Receive {
@@ -290,9 +313,10 @@ impl Receive {
         cmd.arg("-C")
             .arg(crate::paths::plain(dir).as_ref())
             .args(args);
-        run_timed_cmd(
+        run_timed_cmd_until(
             cmd,
             Duration::from_secs(120),
+            self.deadline,
             stdin_bytes,
             &self.tmp,
             self.ignore_signals,
@@ -302,9 +326,10 @@ impl Receive {
     pub(crate) fn git_in_dir(&self, dir: &Path, args: &[OsString]) -> Result<TimedOut, ReceiveErr> {
         let mut cmd = self.build_tool_cmd("git", dir)?;
         cmd.args(args);
-        run_timed_cmd(
+        run_timed_cmd_until(
             cmd,
             Duration::from_secs(120),
+            self.deadline,
             None,
             &self.tmp,
             self.ignore_signals,
@@ -359,9 +384,10 @@ impl Receive {
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
-        run_timed_cmd(
+        run_timed_cmd_until(
             cmd,
             Duration::from_secs(120),
+            self.deadline,
             None,
             &self.tmp,
             self.ignore_signals,
@@ -419,6 +445,54 @@ impl Receive {
         Ok((out.stdout, values.remove(0)))
     }
 
+    pub(crate) fn gh_api_paginate(
+        &self,
+        endpoint: &str,
+        args: &[&str],
+    ) -> Result<Vec<u8>, ReceiveErr> {
+        let mut full = Vec::with_capacity(args.len() + 1);
+        full.push("--paginate");
+        full.extend_from_slice(args);
+        let out = self.gh_api_raw(endpoint, &full)?;
+        if out.code == 124 {
+            return Err(self.timed_out("gh"));
+        }
+        if out.code != 0 {
+            return Err(self.stop(
+                &format!(
+                    "the GitHub API call for {endpoint} failed: {}",
+                    safe_line(&out.stderr)
+                ),
+                &format!(
+                    "fix the cause, then run {} again",
+                    String::from_utf8_lossy(&self.retry)
+                ),
+                None,
+            ));
+        }
+        Ok(out.stdout)
+    }
+
+    pub(crate) fn gh_api_pages(&self, endpoint: &str, args: &[&str]) -> Result<Vec<J>, ReceiveErr> {
+        let raw = self.gh_api_paginate(endpoint, args)?;
+        parse_json_pages(&raw).map_err(|kind| {
+            let retry = String::from_utf8_lossy(&self.retry);
+            if kind == "json" {
+                self.stop(
+                    &format!("GitHub returned data that is not JSON for {endpoint}."),
+                    &format!("run {retry} again"),
+                    None,
+                )
+            } else {
+                self.stop(
+                    &format!("GitHub returned unexpected data for {endpoint}."),
+                    &format!("run {retry} again"),
+                    None,
+                )
+            }
+        })
+    }
+
     pub(crate) fn blt_in(
         &self,
         dir: &Path,
@@ -428,9 +502,10 @@ impl Receive {
         let mut cmd = self.build_tool_cmd("blt", dir)?;
         cmd.env("BLT_DIR", os_from_bytes(&path_bytes(blt_dir)))
             .args(args);
-        run_timed_cmd(
+        run_timed_cmd_until(
             cmd,
             Duration::from_secs(120),
+            self.deadline,
             None,
             &self.tmp,
             self.ignore_signals,
@@ -541,7 +616,7 @@ impl Receive {
         Ok(())
     }
 
-    pub(crate) fn check_origin(&self) -> Result<(), ReceiveErr> {
+    pub(crate) fn origin_unchanged(&self) -> Result<bool, ReceiveErr> {
         let out = self.git_run(
             &self.main,
             &["config".into(), "--get".into(), "remote.origin.url".into()],
@@ -553,7 +628,11 @@ impl Receive {
         let now = String::from_utf8_lossy(&out.stdout)
             .trim_end_matches('\n')
             .to_string();
-        if out.code != 0 || now != self.origin_url {
+        Ok(out.code == 0 && now == self.origin_url)
+    }
+
+    pub(crate) fn check_origin(&self) -> Result<(), ReceiveErr> {
+        if !self.origin_unchanged()? {
             return Err(self.stop(
                 "the url of origin changed during the run.",
                 &format!("run {} again", String::from_utf8_lossy(&self.retry)),
@@ -657,9 +736,25 @@ pub(crate) fn exact_clean_name(s: &str) -> bool {
     clean_name(s)
 }
 
+pub(crate) fn parse_json_pages(raw: &[u8]) -> Result<Vec<J>, &'static str> {
+    let Some(values) = json::stream(raw) else {
+        return Err("json");
+    };
+    if values.is_empty() || !values.iter().all(|v| v.arr().is_some()) {
+        return Err("unexpected");
+    }
+    let mut out = Vec::new();
+    for val in values {
+        if let J::Arr(items) = val {
+            out.extend(items);
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::base_temp_root;
+    use super::{base_temp_root, parse_json_pages};
 
     #[cfg(unix)]
     #[test]
@@ -800,5 +895,14 @@ mod tests {
         assert_eq!(get("GIT_CONFIG_KEY_17"), None);
         let _: PathBuf = found;
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_json_pages_rejects_empty_and_non_arrays() {
+        assert_eq!(parse_json_pages(b"not-json"), Err("json"));
+        assert_eq!(parse_json_pages(b""), Err("unexpected"));
+        assert_eq!(parse_json_pages(b"{}"), Err("unexpected"));
+        assert_eq!(parse_json_pages(b"[1]{}"), Err("unexpected"));
+        assert_eq!(parse_json_pages(b"[1][2]").unwrap().len(), 2);
     }
 }

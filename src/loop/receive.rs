@@ -3,6 +3,7 @@ mod candidate;
 mod contract;
 mod exec;
 mod preflight;
+mod take;
 
 use crate::issue;
 use crate::json::J;
@@ -15,6 +16,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 static RECEIVED_SIGNAL: AtomicU8 = AtomicU8::new(0);
@@ -138,6 +140,8 @@ pub(crate) struct Receive {
     pub(crate) now_can_edit: bool,
     pub(crate) now_title: Vec<u8>,
     pub(crate) now_body: Vec<u8>,
+    pub(crate) now_created_at: String,
+    pub(crate) now_merge_commit_sha: String,
     pub(crate) local: PathBuf,
     pub(crate) merge_base: String,
     pub(crate) audit_base: String,
@@ -171,6 +175,12 @@ pub(crate) struct Receive {
     pub(crate) report_owner_path: Option<PathBuf>,
     pub(crate) report_commits_path: Option<PathBuf>,
     pub(crate) agy_settings_path: Option<PathBuf>,
+    pub(crate) deadline: Option<Instant>,
+    pub(crate) ci_unclear: bool,
+    pub(crate) approved_runs: BTreeSet<String>,
+    pub(crate) merged: bool,
+    pub(crate) merge_sha: String,
+    pub(crate) audit_line: String,
 }
 
 impl Drop for Receive {
@@ -229,6 +239,8 @@ impl Receive {
             now_can_edit: false,
             now_title: Vec::new(),
             now_body: Vec::new(),
+            now_created_at: String::new(),
+            now_merge_commit_sha: String::new(),
             local: PathBuf::new(),
             merge_base: String::new(),
             audit_base: String::new(),
@@ -262,6 +274,12 @@ impl Receive {
             report_owner_path: None,
             report_commits_path: None,
             agy_settings_path: None,
+            deadline: None,
+            ci_unclear: false,
+            approved_runs: BTreeSet::new(),
+            merged: false,
+            merge_sha: String::new(),
+            audit_line: String::new(),
         };
         for (k, v) in [
             ("core.hooksPath", "/dev/null"),
@@ -322,6 +340,16 @@ impl Receive {
 
     pub(crate) fn timed_out(&self, tool: &str) -> ReceiveErr {
         let next = format!("run {} again", String::from_utf8_lossy(&self.retry));
+        if self.deadline.is_some() {
+            return self.stop(
+                &format!(
+                    "ci for the head of pull request {} did not finish in time.",
+                    self.number
+                ),
+                &format!("wait for ci, then {next}"),
+                None,
+            );
+        }
         self.stop(&format!("{tool} did not answer in time."), &next, None)
     }
 
@@ -334,6 +362,7 @@ impl Receive {
 
     pub(crate) fn cleanup(&mut self) {
         self.ignore_signals = true;
+        self.deadline = None;
         if self.lock.is_some() {
             let _ = self.prune_old_reports();
         }
@@ -393,6 +422,7 @@ impl Receive {
             );
             return Err(ReceiveErr::Stop(2));
         }
+        let ci_wait_secs = extract_ci_wait_seconds(lf.value.as_ref());
         self.read_pr()?;
         self.local_init()?;
         println!(
@@ -444,33 +474,55 @@ impl Receive {
         if !self.workflow_changed {
             self.check_sig()?;
         }
-        if self.audit_record.is_some() {
+        if self.mode != Mode::NoAudit && self.audit_record.is_some() {
             self.audit_input()?;
             if self.audit_recall() {
                 self.accepted = true;
-                println!("Audit: accepted in an earlier run ({})", self.cache_date);
+                self.audit_line =
+                    format!("Audit: accepted in an earlier run ({})", self.cache_date);
+                println!("{}", self.audit_line);
             }
         }
-        if !self.accepted {
-            if self.audit_record.is_none() {
-                self.audit_input()?;
-            }
-            self.run_audits()?;
-            if self.accepted {
-                self.audit_fresh = true;
-                if self.audit_store().is_err() {
-                    warn("the audit decision could not be stored; a later run audits again");
+        if !self.workflow_changed && self.candidate == self.head && self.mode != Mode::AuditOnly {
+            self.ci_inspect()?;
+        }
+        if self.mode == Mode::NoAudit {
+            self.accepted = true;
+            self.audit_line = "Audit: skipped by the person".to_string();
+            println!("{}", self.audit_line);
+        } else {
+            if !self.accepted {
+                if self.audit_record.is_none() {
+                    self.audit_input()?;
+                }
+                self.run_audits()?;
+                if self.accepted {
+                    self.audit_fresh = true;
+                    self.audit_line = "Audit: accepted".to_string();
+                    if self.audit_store().is_err() {
+                        warn("the audit decision could not be stored; a later run audits again");
+                    }
                 }
             }
+            if self.mode == Mode::AuditOnly {
+                self.print_audit_findings();
+            }
         }
-        self.print_audit_findings();
         if self.workflow_changed {
-            let v = if self.accepted {
-                "accepted"
-            } else {
-                "changes needed"
-            };
-            println!("Audit verdict: {v}");
+            if self.mode == Mode::Take && !self.accepted {
+                warn(
+                    "the pull request changes .github/workflows/; receive never pushes, approves or merges it.",
+                );
+                return Err(self.changes_needed_take()?);
+            }
+            if self.mode == Mode::AuditOnly {
+                let v = if self.accepted {
+                    "accepted"
+                } else {
+                    "changes needed"
+                };
+                println!("Audit verdict: {v}");
+            }
             return Err(self.stop(
                 "the pull request changes .github/workflows/; receive never pushes, approves or merges it.",
                 &format!("a person reviews pull request {} by hand", self.number),
@@ -478,18 +530,104 @@ impl Receive {
             ));
         }
         if !self.accepted {
-            return Err(self.changes_needed());
+            if self.mode == Mode::AuditOnly {
+                return Err(self.changes_needed());
+            }
+            return Err(self.changes_needed_take()?);
         }
         if self.audit_fresh {
             println!("Lead: accepted");
         }
-        println!("Verdict: accepted");
-        println!(
-            "Next: run {} receive {} to take the pull request",
-            String::from_utf8_lossy(&self.cmd),
-            self.number
+        if self.mode == Mode::AuditOnly {
+            println!("Verdict: accepted");
+            println!(
+                "Next: run {} receive {} to take the pull request",
+                String::from_utf8_lossy(&self.cmd),
+                self.number
+            );
+            return Ok(0);
+        }
+        let head = self.head.clone();
+        self.merge_settings(&head)?;
+        self.workflow_id()?;
+        self.recheck(&head)?;
+        self.fork_remote_ok(&head)?;
+        let mut pushed = false;
+        self.deadline = Some(Instant::now() + Duration::from_secs(ci_wait_secs));
+        if self.candidate != self.head {
+            if !self.now_can_edit {
+                return Err(self.stop(
+                    "the fork no longer lets maintainers edit the branch.",
+                    &format!("a person reviews pull request {} by hand", self.number),
+                    None,
+                ));
+            }
+            self.lease_push()?;
+            pushed = true;
+            if fs::write(
+                self.local.join(format!("pushed-{}", self.candidate)),
+                format!("{}\n", self.head_origin),
+            )
+            .is_err()
+            {
+                warn("the push record could not be written; a later run may audit again");
+            }
+        }
+        if pushed {
+            self.wait_own_pushed_head()?;
+        }
+        self.wait_ci(pushed)?;
+        self.pr_checks()?;
+        self.workflow_id()?;
+        self.ci_verify()?;
+        let cand = self.candidate.clone();
+        self.fork_remote_ok(&cand)?;
+        self.merge_settings(&cand)?;
+        self.fetch_base()?;
+        self.recheck(&cand)?;
+        self.merge_and_confirm()?;
+        self.deadline = None;
+        let merge_md = self.local.join("merge.md");
+        let record_body = format!(
+            "Pull request: #{}\nCandidate: {}\nMerged: {}\n{}\n",
+            self.number, self.candidate, self.merge_sha, self.audit_line
         );
+        if fs::write(&merge_md, record_body).is_ok() {
+            println!(
+                "Merge record: {}",
+                String::from_utf8_lossy(&path_bytes(&merge_md))
+            );
+        } else {
+            warn(&format!(
+                "the merge record could not be written in {}",
+                String::from_utf8_lossy(&path_bytes(&self.local))
+            ));
+        }
+        self.fast_forward_main()?;
+        println!("Verdict: merged");
+        println!("Next: none");
         Ok(0)
+    }
+}
+
+pub(crate) fn extract_ci_wait_seconds(val: Option<&J>) -> u64 {
+    let Some(v) = val else {
+        return 1800;
+    };
+    let Some(J::Num(raw)) = v
+        .fields()
+        .and_then(|_| v.get("receive"))
+        .and_then(|r| r.get("ci_wait_seconds"))
+    else {
+        return 1800;
+    };
+    let Ok(n) = raw.parse::<f64>() else {
+        return 1800;
+    };
+    if (1.0..=2_147_483_647.0).contains(&n) && n == n.floor() {
+        n as u64
+    } else {
+        1800
     }
 }
 
@@ -741,12 +879,6 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let Some(number) = parse_number(args[0].as_encoded_bytes()) else {
         return Ok(refuse_usage(&cmd, mode));
     };
-    if mode != Mode::AuditOnly {
-        return crate::refuse(
-            b"only blt-loop receive N --audit-only is available here",
-            None,
-        );
-    }
     let path_dirs = filter_path();
     let Ok(tmp) = exec::make_temp_dir("blt-loop-receive-") else {
         return Ok(2);
@@ -754,7 +886,9 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let mut retry = cmd.clone();
     retry.extend_from_slice(b" receive ");
     retry.extend_from_slice(number.as_bytes());
-    retry.extend_from_slice(b" --audit-only");
+    if mode == Mode::AuditOnly {
+        retry.extend_from_slice(b" --audit-only");
+    }
     let _signals = Signals::install();
     let mut rx = Receive::new(loop_name, cmd, retry, number, mode, path_dirs, tmp);
     let res = rx.execute();
@@ -768,8 +902,37 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::{
-        clean_name, parse_number, parse_url, safe_line, valid_iso8601_utc, valid_key, valid_sha,
+        clean_name, extract_ci_wait_seconds, parse_number, parse_url, safe_line, valid_iso8601_utc,
+        valid_key, valid_sha,
     };
+    use crate::json;
+
+    #[test]
+    fn extract_ci_wait_seconds_parses_valid_numbers_or_defaults() {
+        assert_eq!(extract_ci_wait_seconds(None), 1800);
+        let p = |s: &str| json::stream(s.as_bytes()).unwrap().remove(0);
+        assert_eq!(extract_ci_wait_seconds(Some(&p("{}"))), 1800);
+        assert_eq!(
+            extract_ci_wait_seconds(Some(&p("{\"receive\":{\"ci_wait_seconds\":900}}"))),
+            900
+        );
+        assert_eq!(
+            extract_ci_wait_seconds(Some(&p("{\"receive\":{\"ci_wait_seconds\":900.0}}"))),
+            900
+        );
+        assert_eq!(
+            extract_ci_wait_seconds(Some(&p("{\"receive\":{\"ci_wait_seconds\":9e2}}"))),
+            900
+        );
+        assert_eq!(
+            extract_ci_wait_seconds(Some(&p("{\"receive\":{\"ci_wait_seconds\":1.5}}"))),
+            1800
+        );
+        assert_eq!(
+            extract_ci_wait_seconds(Some(&p("{\"receive\":{\"ci_wait_seconds\":0}}"))),
+            1800
+        );
+    }
 
     #[test]
     fn parse_number_validates_positive_i32_range() {

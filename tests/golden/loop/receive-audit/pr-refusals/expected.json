@@ -1,0 +1,91 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the GitHub API call for repos/OWNER/REPO/pulls/7 failed: HTTP 404 Not Found\nVerdict: not merged\nNext: fix the cause, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: GitHub returned data that is not JSON for repos/OWNER/REPO/pulls/7.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: GitHub returned unexpected pull request data.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: pull request 7 is not an open pull request.\nVerdict: not merged\nNext: run blt-loop receive N --audit-only with an open pull request number\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: pull request 7 does not target OWNER/REPO.\nVerdict: not merged\nNext: run blt-loop receive N --audit-only with a pull request to this repository\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: pull request 7 targets dev, not main.\nVerdict: not merged\nNext: run blt-loop receive N --audit-only with a pull request to main\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: pull request 7 is not from a fork.\nVerdict: not merged\nNext: run blt-loop receive N --audit-only with a pull request from a fork\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the head branch of pull request 7 has a name that receive cannot use.\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c": {
+        "directory": true
+      },
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: gh pr checkout failed: checkout error\nVerdict: not merged\nNext: fix the cause, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the checkout shows <commit:base>, not the pull request head <commit:pr_head>.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\n"
+  },
+  {
+    "files": {
+      "work/owner/state": {
+        "directory": true
+      },
+      "work/owner/state/blt-loop": {
+        "directory": true
+      },
+      "work/owner/state/blt-loop/receive": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the state directory <case>/work/owner/state/blt-loop/receive is inside the checkout <case>/work/owner.\nVerdict: not merged\nNext: set XDG_STATE_HOME outside the checkout, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\n"
+  }
+]

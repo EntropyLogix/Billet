@@ -1,0 +1,175 @@
+[
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner/.git/blt-loop-receive/b1714684ec103af27e4f1494c27b6df1b3f13186": {
+        "directory": true
+      },
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .blt in a way receive cannot review: .blt/memory.md or .blt/config.json\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #7 (FORK/REPO:p-config -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/3ddaa81ddee6576dc7b8c56db7bd5dc2adf11add": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .blt in a way receive cannot review: .blt/memory.md or .blt/config.json\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #8 (FORK/REPO:p-memory -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/316c61969f4aa56f8979401c260b2be74b15fd13": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .blt in a way receive cannot review: files outside the issue file and its document tree\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #9 (FORK/REPO:p-extra -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-9-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/12e9f7a11b8c636e982f99b8fc7e4568e92a6c46": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .blt in a way receive cannot review: documents of another issue\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #10 (FORK/REPO:p-otherdoc -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-10-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/b65d5b2ccc8f3365014872e9daf8abbff824982a": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .blt in a way receive cannot review: more than one issue key\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #11 (FORK/REPO:p-twokeys -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-11-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/5abeb6a16d8e22d8dbd748aab90bdc31d0019483": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .blt in a way receive cannot review: the issue file does not survive at the head\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #12 (FORK/REPO:p-deleted -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-12-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/faab404cb28beb3039261f10f852fcde047c01ff": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: blt show 1aaaaa failed in the checkout: blt: .blt/open/1aaaaa.md: missing frontmatter fence\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #13 (FORK/REPO:p-badshow -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-13-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/6fa79a81142ec39add9cdac92fd13d1699a17f41": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: blt check fails on the final candidate:\n  .blt/open/1aaaaa.md: blocker 1dead0: missing issue 1dead0\n    hint: a person restores the issue file for 1dead0 or runs `blt dep rm B1 1dead0`\n  .blt/open/3ppppp.md: invalid issue key \"3ppppp\"\n    hint: fix the file or restore it from version control\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #14 (FORK/REPO:p-badcheck -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-14-<temp>/pr\nContract: .blt/open/1aaaaa.md\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/49d325dc2c9d0d29483b6003fac69c6eb1a5b505": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: blt update 4ccccc --number 3 failed: blt: number B3 is already used\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #15 (FORK/REPO:p-new -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-15-<temp>/pr\nContract: .blt/open/4ccccc.md\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/b2f879a84883c7da6baffd297519d82a8620039b": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .blt in a way receive cannot review: files outside the issue file and its document tree\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #16 (FORK/REPO:p-prop -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-16-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner_lock/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner_lock/.git/blt-loop-receive/d0baeb800160ee833dbaf62c4e41d524c42df9f1": {
+        "directory": true
+      },
+      "work/owner_lock/.git/refs/remotes/origin/main": {
+        "file": "<commit:base_lock>\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: <commit:s_lock> tracks blt lock or move state: .blt/.lock\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #17 (FORK/REPO:p-lock -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-17-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner_tmp/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner_tmp/.git/blt-loop-receive/a0c5ac4a66cff153c037260c469563c05561b91a": {
+        "directory": true
+      },
+      "work/owner_tmp/.git/refs/remotes/origin/main": {
+        "file": "<commit:base_tmp>\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: <commit:s_tmp> tracks a temporary registry file: .blt/.x.tmp-1\nVerdict: not merged\nNext: a person reviews the pull request by hand\n",
+    "stdout": "Pull request: #18 (FORK/REPO:p-tmp -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-18-<temp>/pr\n"
+  },
+  {
+    "files": {
+      "work/owner_nonum/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner_nonum/.git/blt-loop-receive/486302aa2b9746e535061a6686aade602217f4cc": {
+        "directory": true
+      },
+      "work/owner_nonum/.git/refs/remotes/origin/main": {
+        "file": "<commit:base_nonum>\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: .blt/open/1aaaaa.md in the base has no number header.\nVerdict: not merged\nNext: a person looks at the registry by hand\n",
+    "stdout": "Pull request: #20 (FORK/REPO:p-nonum -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-20-<temp>/pr\nContract: .blt/open/4ccccc.md\n"
+  },
+  {
+    "files": {
+      "work/owner_dupnum/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner_dupnum/.git/blt-loop-receive/d8976e36143ab9030ad6374c2d782d55acce160b": {
+        "directory": true
+      },
+      "work/owner_dupnum/.git/refs/remotes/origin/main": {
+        "file": "<commit:base_dupnum>\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the base registry has the number 1 twice.\nVerdict: not merged\nNext: a person looks at the registry by hand\n",
+    "stdout": "Pull request: #21 (FORK/REPO:p-dupnum -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-21-<temp>/pr\nContract: .blt/open/4ccccc.md\n"
+  }
+]

@@ -32,6 +32,8 @@ pub struct StubReply {
     pub status: i64,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub write_flag: Option<String>,
+    pub git_checkout: Option<(String, String)>,
 }
 
 pub struct Call {
@@ -39,6 +41,7 @@ pub struct Call {
     pub cwd: String,
     pub env: BTreeMap<String, String>,
     pub unset_env: Vec<String>,
+    pub stdin: Option<Vec<u8>>,
     pub setup: Vec<Step>,
     pub normalize: Vec<Rule>,
     pub git_rebase_stderr: bool,
@@ -56,6 +59,7 @@ pub struct Capture {
 pub enum PinTarget {
     Rev(String),
     Subject(String),
+    FromStdout { before: Vec<u8>, after: Vec<u8> },
 }
 
 pub struct Pin {
@@ -156,6 +160,7 @@ pub struct Rule {
     pub target: Target,
     pub before: Vec<u8>,
     pub after: Vec<u8>,
+    pub unless: Option<Vec<u8>>,
     pub kind: Kind,
     pub name: Option<String>,
 }
@@ -361,7 +366,7 @@ fn step(value: &Value, ctx: &str) -> Result<Step, String> {
         let map = keys(value, &["wrap_tool"], ctx)?;
         let map = keys(&map["wrap_tool"], &["tool", "dir"], ctx)?;
         let tool = string(&map["tool"], &format!("{ctx}.wrap_tool.tool"))?;
-        if !["git", "blt", "gh"].contains(&tool.as_str()) {
+        if !["git", "blt", "gh", "claude", "codex", "agy"].contains(&tool.as_str()) {
             return Err(format!("{ctx}.wrap_tool.tool: unknown tool {tool:?}"));
         }
         let dir = string(&map["dir"], &format!("{ctx}.wrap_tool.dir"))?;
@@ -462,7 +467,11 @@ fn kind(name: &str, ctx: &str) -> Result<Kind, String> {
 }
 
 fn rule(value: &Value, ctx: &str) -> Result<Rule, String> {
-    let map = keys(value, &["target", "before", "after", "kind", "name"], ctx)?;
+    let map = keys(
+        value,
+        &["target", "before", "after", "unless", "kind", "name"],
+        ctx,
+    )?;
     let target = match get(map, "target") {
         Some(v) => string(v, &format!("{ctx}.target"))?,
         None => return Err(format!("{ctx}.target: required")),
@@ -486,6 +495,10 @@ fn rule(value: &Value, ctx: &str) -> Result<Rule, String> {
         Some(v) => bytes(v, &format!("{ctx}.after"))?,
         None => Vec::new(),
     };
+    let unless = match get(map, "unless") {
+        Some(v) => Some(bytes(v, &format!("{ctx}.unless"))?),
+        None => None,
+    };
     let kind = match get(map, "kind") {
         Some(v) => kind(&string(v, &format!("{ctx}.kind"))?, &format!("{ctx}.kind"))?,
         None => return Err(format!("{ctx}.kind: required")),
@@ -502,13 +515,25 @@ fn rule(value: &Value, ctx: &str) -> Result<Rule, String> {
         target,
         before,
         after,
+        unless,
         kind,
         name,
     })
 }
 
 fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
-    let map = keys(value, &["args", "status", "stdout", "stderr"], ctx)?;
+    let map = keys(
+        value,
+        &[
+            "args",
+            "status",
+            "stdout",
+            "stderr",
+            "write_flag",
+            "git_checkout",
+        ],
+        ctx,
+    )?;
     let args = match get(map, "args") {
         Some(v) => v
             .as_array()
@@ -539,32 +564,80 @@ fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
         Some(v) => bytes(v, &format!("{ctx}.stderr"))?,
         None => Vec::new(),
     };
+    let write_flag = match get(map, "write_flag") {
+        Some(v) => {
+            let flag = string(v, &format!("{ctx}.write_flag"))?;
+            if flag.is_empty() {
+                return Err(format!("{ctx}.write_flag: must not be empty"));
+            }
+            Some(flag)
+        }
+        None => None,
+    };
+    let git_checkout = match get(map, "git_checkout") {
+        Some(v) => {
+            let items = strings(v, &format!("{ctx}.git_checkout"))?;
+            if items.len() != 2 || items[0].is_empty() || items[1].is_empty() {
+                return Err(format!("{ctx}.git_checkout: must be [repo, rev]"));
+            }
+            let mut iter = items.into_iter();
+            Some((iter.next().unwrap(), iter.next().unwrap()))
+        }
+        None => None,
+    };
     Ok(StubReply {
         args,
         status,
         stdout,
         stderr,
+        write_flag,
+        git_checkout,
     })
 }
 
 fn pin(value: &Value, ctx: &str) -> Result<Pin, String> {
-    let map = keys(value, &["repo", "rev", "subject"], ctx)?;
+    let map = keys(value, &["repo", "rev", "subject", "from_stdout"], ctx)?;
     let repo = match get(map, "repo") {
         Some(v) => string(v, &format!("{ctx}.repo"))?,
         None => ".".into(),
     };
     check_rel(&repo, &format!("{ctx}.repo"))?;
-    let target = match (get(map, "rev"), get(map, "subject")) {
-        (Some(_), Some(_)) => return Err(format!("{ctx}: pin takes rev or subject, not both")),
-        (Some(v), None) => PinTarget::Rev(string(v, &format!("{ctx}.rev"))?),
-        (None, Some(v)) => {
+    let target = match (
+        get(map, "rev"),
+        get(map, "subject"),
+        get(map, "from_stdout"),
+    ) {
+        (Some(v), None, None) => PinTarget::Rev(string(v, &format!("{ctx}.rev"))?),
+        (None, Some(v), None) => {
             let subject = string(v, &format!("{ctx}.subject"))?;
             if subject.is_empty() {
                 return Err(format!("{ctx}.subject: must not be empty"));
             }
             PinTarget::Subject(subject)
         }
-        (None, None) => PinTarget::Rev("HEAD".into()),
+        (None, None, Some(v)) => {
+            let m = keys(v, &["before", "after"], &format!("{ctx}.from_stdout"))?;
+            let before = bytes(
+                m.get("before")
+                    .ok_or_else(|| format!("{ctx}.from_stdout.before: required"))?,
+                &format!("{ctx}.from_stdout.before"),
+            )?;
+            let after = bytes(
+                m.get("after")
+                    .ok_or_else(|| format!("{ctx}.from_stdout.after: required"))?,
+                &format!("{ctx}.from_stdout.after"),
+            )?;
+            if before.is_empty() || after.is_empty() {
+                return Err(format!("{ctx}.from_stdout: empty anchor"));
+            }
+            PinTarget::FromStdout { before, after }
+        }
+        (None, None, None) => PinTarget::Rev("HEAD".into()),
+        _ => {
+            return Err(format!(
+                "{ctx}: pin takes at most one of rev, subject, or from_stdout"
+            ));
+        }
     };
     Ok(Pin { repo, target })
 }
@@ -615,6 +688,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
             "cwd",
             "env",
             "unset_env",
+            "stdin",
             "setup",
             "normalize",
             "git_rebase_stderr",
@@ -635,6 +709,10 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
     let unset_env = match get(map, "unset_env") {
         Some(v) => strings(v, &format!("{ctx}.unset_env"))?,
         None => Vec::new(),
+    };
+    let stdin = match get(map, "stdin") {
+        Some(v) => Some(bytes(v, &format!("{ctx}.stdin"))?),
+        None => None,
     };
     let setup = match get(map, "setup") {
         Some(v) => steps(v, &format!("{ctx}.setup"))?,
@@ -689,6 +767,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
         cwd,
         env,
         unset_env,
+        stdin,
         setup,
         normalize,
         git_rebase_stderr: boolean(map, "git_rebase_stderr", ctx)?,

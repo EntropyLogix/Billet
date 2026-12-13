@@ -50,6 +50,10 @@ impl CommitNames {
         self.by_id.contains_key(id)
     }
 
+    pub fn by_name(&self, name: &str) -> Option<&str> {
+        self.by_name.get(name).map(String::as_str)
+    }
+
     fn name(&mut self, id: &str, name: &str, call: usize) -> Result<(), String> {
         if self.contains(id) {
             return Ok(());

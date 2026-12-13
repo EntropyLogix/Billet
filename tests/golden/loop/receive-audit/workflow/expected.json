@@ -1,0 +1,202 @@
+[
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c": {
+        "directory": true
+      },
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitattributes": {
+        "file": "* text eol=lf\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitignore": {
+        "file": "/.lock\n/.move\n.*.tmp-*\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/config.json": {
+        "file": "{\n  \"prefix\": \"B\"\n}\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01/audit-lead.md": {
+        "file": "Pull request: #7\nContract source: Pull request title and text\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nNeeds fix.\n\nVerdict: changes needed\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01/decision.md": {
+        "file": "Pull request: #7\nContract source: Pull request title and text\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nVerdict: changes needed\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/memory.md": {
+        "file": "# Project Memory\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/open": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/open/1aaaaa.md": {
+        "file": "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"Upstream one\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.git": {
+        "file": "gitdir: <case>/work/owner/.git/worktrees/pr\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.github": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.github/workflows": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.github/workflows/ci.yml": {
+        "file": "on: push\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/AGENTS.md": {
+        "file": "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): if the `blt` workflow is not already in your context, run `blt start` and follow its rules; if `blt` is missing, ask a person to install it.\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/code.txt": {
+        "file": "a\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits": {
+        "file": "<commit:pr_head>\n<commit:base>\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner": {
+        "file": "github.com/OWNER/REPO#7\n<commit:pr_head>\nb10934a00f23fad36a0cad3122748c0d8a5612f3 .blt/docs/pr-7/receive/round-01/audit-lead.md\ndf62f2e830c3b6762f3444a9c207c0c119597edb .blt/docs/pr-7/receive/round-01/decision.md\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nVerdict: not merged\nNext: a person reviews pull request 7 by hand\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01\nFindings:\n  Needs fix.\nAudit verdict: changes needed\n"
+  },
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive/becc833c3bae66b7e7ccb2304c3ed059e72a6348": {
+        "directory": true
+      },
+      "work/owner/.git/blt-loop-receive/becc833c3bae66b7e7ccb2304c3ed059e72a6348/accepted.json": {
+        "file": "{\n  \"contract\": \"bb15fe8512933396d3b2a4d55ff9cfa998b95c55\",\n  \"head\": \"<commit:pr_head>\",\n  \"origin\": \"<commit:pr_head>\",\n  \"base\": \"<commit:base>\",\n  \"candidate\": \"<commit:pr_head>\",\n  \"patch\": \"609f2236f6902ccfc3ab7eeeec08b42034e11340\",\n  \"date\": \"<iso>\",\n  \"lead\": \"Looks safe.\\n\\nVerdict: accepted\\n\"\n}\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/.gitattributes": {
+        "file": "* text eol=lf\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/.gitignore": {
+        "file": "/.lock\n/.move\n.*.tmp-*\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/config.json": {
+        "file": "{\n  \"prefix\": \"B\"\n}\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01/audit-lead.md": {
+        "file": "Pull request: #8\nContract source: Pull request title and text\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nLooks safe.\n\nVerdict: accepted\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01/decision.md": {
+        "file": "Pull request: #8\nContract source: Pull request title and text\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nVerdict: accepted\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/memory.md": {
+        "file": "# Project Memory\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/open": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/open/1aaaaa.md": {
+        "file": "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"Upstream one\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.git": {
+        "file": "gitdir: <case>/work/owner/.git/worktrees/pr1\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.github": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.github/workflows": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.github/workflows/ci.yml": {
+        "file": "on: push\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/AGENTS.md": {
+        "file": "This project tracks work with `blt` (https://github.com/EntropyLogix/Billet): if the `blt` workflow is not already in your context, run `blt start` and follow its rules; if `blt` is missing, ask a person to install it.\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/code.txt": {
+        "file": "a\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/report-commits": {
+        "file": "<commit:pr_head>\n<commit:base>\n"
+      },
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/report-owner": {
+        "file": "github.com/OWNER/REPO#8\n<commit:pr_head>\nec684415e21eb4397c52a987201fdd7ae85cee75 .blt/docs/pr-8/receive/round-01/audit-lead.md\n8f6142172e28e1ef2b1de47fd5303f4592399a9b .blt/docs/pr-8/receive/round-01/decision.md\n"
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nVerdict: not merged\nNext: a person reviews pull request 8 by hand\n",
+    "stdout": "Pull request: #8 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr\nContract: Pull request title and text\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01\nFindings:\n  Looks safe.\nAudit verdict: accepted\n"
+  },
+  {
+    "files": {
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/.gitattributes": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/.gitignore": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/config.json": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01/audit-lead.md": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01/decision.md": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/memory.md": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/open": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/open/1aaaaa.md": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.git": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.github": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.github/workflows": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.github/workflows/ci.yml": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/AGENTS.md": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/code.txt": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/report-commits": null,
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/report-owner": null
+    },
+    "status": 2,
+    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nVerdict: not merged\nNext: a person reviews pull request 8 by hand\n",
+    "stdout": "Pull request: #8 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr\nContract: Pull request title and text\nAudit: accepted in an earlier run (<iso>)\nFindings:\n  Looks safe.\nAudit verdict: accepted\n"
+  }
+]

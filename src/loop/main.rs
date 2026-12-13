@@ -8,6 +8,7 @@ mod jq_text;
 mod json;
 mod navigate;
 mod paths;
+mod receive;
 mod report;
 mod review_role;
 mod session_state;
@@ -206,6 +207,7 @@ fn run() -> io::Result<u8> {
         b"sync" => sync::run(rest, &self_path),
         b"contribute" => sync::run_contribute(rest, &self_path),
         b"archive" => archive::run(rest, &self_path),
+        b"receive" => receive::run(rest, &self_path),
         b"designer" => renamed(command, b"design", rest, &self_path),
         b"architect" => renamed(command, b"arch", rest, &self_path),
         b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),

@@ -1,0 +1,58 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "skip_git_internal": true,
+ "env": {
+  "APPDATA": "${CASE}/xdg/config",
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "owner": "owner",
+  "seed": "seed",
+  "upstream": "upstream.git"
+ },
+ "stubs": {
+  "gh": [
+   {"args": ["auth", "status", "--hostname", "github.com", "--help"], "stdout": "USAGE\n  gh auth status [flags]\n"},
+   {"args": ["auth", "git-credential", "--help"], "stdout": "USAGE\n  gh auth git-credential [flags]\n"},
+   {"args": ["api", "--hostname", "github.com", "--paginate", "--method", "GET", "-f", "key=value", "-F", "number=1", "--help"], "stdout": "USAGE\n  gh api <endpoint> [flags]\n"},
+   {"args": ["pr", "checkout", "--repo", "owner/repo", "--detach", "--help"], "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"},
+   {"args": ["pr", "comment", "--repo", "owner/repo", "--body", "text", "--help"], "stdout": "USAGE\n  gh pr comment [flags]\n"},
+   {"args": ["pr", "merge", "--repo", "owner/repo", "--rebase", "--match-head-commit", "sha", "--help"], "status": 1, "stderr": "unknown flag: --match-head-commit\n"},
+   {"args": ["--version"], "stdout": "gh version 2.45.0\nhttps://cli.github.com/\n"},
+
+   {"args": ["auth", "status", "--hostname", "github.com", "--help"], "stdout": "USAGE\n  gh auth status [flags]\n"},
+   {"args": ["auth", "git-credential", "--help"], "stdout": "USAGE\n  gh auth git-credential [flags]\n"},
+   {"args": ["api", "--hostname", "github.com", "--paginate", "--method", "GET", "-f", "key=value", "-F", "number=1", "--help"], "stdout": "USAGE\n  gh api <endpoint> [flags]\n"},
+   {"args": ["pr", "checkout", "--repo", "owner/repo", "--detach", "--help"], "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"},
+   {"args": ["pr", "comment", "--repo", "owner/repo", "--body", "text", "--help"], "stdout": "USAGE\n  gh pr comment [flags]\n"},
+   {"args": ["pr", "merge", "--repo", "owner/repo", "--rebase", "--match-head-commit", "sha", "--help"], "stdout": "USAGE\n  gh pr merge [flags]\n"},
+   {"args": ["auth", "status", "--hostname", "github.com"], "status": 1, "stderr": "not logged in\n"},
+
+   {"args": ["auth", "status", "--hostname", "github.com", "--help"], "stdout": "USAGE\n  gh auth status [flags]\n"},
+   {"args": ["auth", "git-credential", "--help"], "stdout": "USAGE\n  gh auth git-credential [flags]\n"},
+   {"args": ["api", "--hostname", "github.com", "--paginate", "--method", "GET", "-f", "key=value", "-F", "number=1", "--help"], "stdout": "USAGE\n  gh api <endpoint> [flags]\n"},
+   {"args": ["pr", "checkout", "--repo", "owner/repo", "--detach", "--help"], "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"},
+   {"args": ["pr", "comment", "--repo", "owner/repo", "--body", "text", "--help"], "stdout": "USAGE\n  gh pr comment [flags]\n"},
+   {"args": ["pr", "merge", "--repo", "owner/repo", "--rebase", "--match-head-commit", "sha", "--help"], "stdout": "USAGE\n  gh pr merge [flags]\n"},
+   {"args": ["auth", "status", "--hostname", "github.com"], "status": 124}
+  ]
+ },
+ "setup": [
+  {"git": ["init", "-q", "--bare", "-b", "main", "upstream.git"], "cwd": "work"},
+  {"git": ["init", "-q", "-b", "main", "seed"], "cwd": "work"},
+  {"blt": ["init", "--no-hooks"], "cwd": "work/seed"},
+  {"write": "work/seed/code.txt", "text": "a\n"},
+  {"git": ["add", "-A"], "cwd": "work/seed"},
+  {"git": ["commit", "-qm", "Start the project"], "cwd": "work/seed"},
+  {"git": ["push", "-q", "${CASE}/work/upstream.git", "main:main"], "cwd": "work/seed"},
+  {"git": ["clone", "-q", "${CASE}/work/upstream.git", "owner"], "cwd": "work"},
+  {"git": ["remote", "set-url", "origin", "https://github.com/OWNER/REPO.git"], "cwd": "work/owner"},
+  {"git": ["config", "url.${CASE}/work/upstream.git.insteadof", "https://github.com/OWNER/REPO.git"], "cwd": "work/owner"}
+ ],
+ "calls": [
+  {"args": ["receive", "7", "--audit-only"], "cwd": "work/owner"},
+  {"args": ["receive", "7", "--audit-only"], "cwd": "work/owner"},
+  {"args": ["receive", "7", "--audit-only"], "cwd": "work/owner"}
+ ]
+}

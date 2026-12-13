@@ -458,10 +458,32 @@ pub fn normalize(
                 let mut next: BTreeMap<String, Option<Entry>> = BTreeMap::new();
                 let mut count = 0usize;
                 for (key, entry) in std::mem::take(&mut out.files) {
-                    let touched =
-                        rule.before.is_empty() || find(key.as_bytes(), &rule.before, 0).is_some();
+                    let skipped = rule
+                        .unless
+                        .as_deref()
+                        .is_some_and(|pat| find(key.as_bytes(), pat, 0).is_some());
+                    let touched = !skipped
+                        && (rule.before.is_empty()
+                            || find(key.as_bytes(), &rule.before, 0).is_some());
                     let new_key = if touched {
                         count += 1;
+                        let adjusted;
+                        let rule = if rule.after == b"/"
+                            && let Some(pos) = find(key.as_bytes(), &rule.before, 0)
+                            && !key.as_bytes()[pos + rule.before.len()..].contains(&b'/')
+                        {
+                            adjusted = Rule {
+                                target: Target::Paths,
+                                before: rule.before.clone(),
+                                after: Vec::new(),
+                                unless: None,
+                                kind: rule.kind,
+                                name: rule.name.clone(),
+                            };
+                            &adjusted
+                        } else {
+                            rule
+                        };
                         String::from_utf8(apply(key.as_bytes(), rule, names, &out.days, &at)?)
                             .map_err(|_| format!("{at}: path rule made non-UTF-8 key"))?
                     } else {

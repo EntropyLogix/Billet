@@ -375,7 +375,16 @@ fn git_snapshot_entry(key: &str, is_dir: bool) -> (bool, bool) {
         {
             (true, is_dir)
         }
-        (Some("blt-loop-fork" | "blt-loop-fork-replay"), _, _) => (true, is_dir),
+        (
+            Some(
+                "blt-loop-fork"
+                | "blt-loop-fork-replay"
+                | "blt-loop-receive"
+                | "blt-loop-receive.lock",
+            ),
+            _,
+            _,
+        ) => (true, is_dir),
         _ => (false, false),
     }
 }

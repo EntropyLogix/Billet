@@ -1,0 +1,50 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: git rev-parse --show-toplevel failed: fatal: invalid gitfile format: <case>/work/outside/.git\nVerdict: not merged\nNext: fix the cause, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: receive runs in the main checkout, not in a linked worktree.\nVerdict: not merged\nNext: cd to the main checkout, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: there is no remote origin.\nVerdict: not merged\nNext: point origin at the upstream repository, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: origin is not a GitHub URL that receive can use.\nVerdict: not merged\nNext: use https://HOST/OWNER/REPO, git@HOST:OWNER/REPO or ssh://git@HOST/OWNER/REPO as the url of origin\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: receive runs on main, the default branch of origin; this checkout is on other.\nVerdict: not merged\nNext: git switch main, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: receive runs on main, the default branch of origin; this checkout is on other.\nVerdict: not merged\nNext: git switch main, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: git ls-remote origin failed: blt: unknown command bad; try `blt --help` fatal: Could not read from remote repository. Please make sure you have the correct access rights and the repository exists.\nVerdict: not merged\nNext: fix the cause (access to origin), then run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: receive runs on main, the default branch of origin; this checkout is on topic.\nVerdict: not merged\nNext: git switch main, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": ""
+  }
+]

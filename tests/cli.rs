@@ -13205,11 +13205,22 @@ fn loop_session_does_not_start_a_gone_role_again() {
         .and_then(|l| l.rsplit(' ').next())
         .unwrap()
         .to_string();
+    let pids_file = s.root.join("pids");
+    for _ in 0..200 {
+        if fs::read_to_string(&pids_file).is_ok_and(|text| text.split_whitespace().count() == 2) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        fs::read_to_string(&pids_file).is_ok_and(|text| text.split_whitespace().count() == 2),
+        "sleep session did not record its pids: {out}"
+    );
     let killed = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pid}")])
         .status()
         .unwrap();
-    assert!(killed.success(), "{out}");
+    assert!(killed.success() || gone(&pid), "{out}");
     assert_eq!(
         s.wait_for(&id, &[]).lines().next(),
         Some("01-dev: ended, the process is gone without an exit code")
@@ -35559,6 +35570,158 @@ fn loop_receive_audit_only_shows_workflow_verdict() {
 
 #[cfg(unix)]
 #[test]
+fn loop_receive_audit_only_signal_cleans_up_worktree_and_lock() {
+    for (sig, code) in [("TERM", 143), ("INT", 130)] {
+        let f = Fork::new(&format!("receive-audit-sig-{sig}"));
+        f.receive_setup();
+        f.receive_loop_file(
+            r#"{"supervisor":{"default":{"*":"p"},"profiles":{"p":{"designer":{"agent":"claude","model":"opus","effort":"high"},"architect":{"agent":"claude","model":"opus","effort":"high"},"dev":{"agent":"claude","model":"sonnet","effort":"high"},"audit":{"lead":{"agent":"claude","model":"opus","effort":"high"},"extra":[]},"closer":{"agent":"claude","model":"opus","effort":"high"}}}}}"#,
+        );
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+        let started = f.d.join("agent-started");
+        let agent_pid_file = f.d.join("agent.pid");
+        let script = format!(
+            "#!/bin/sh\nsleep 30 &\necho $! > '{}'\ntouch '{}'\nwait\n",
+            agent_pid_file.display(),
+            started.display()
+        );
+        fs::write(f.d.join("rbin/claude"), script).unwrap();
+        set_mode(&f.d.join("rbin/claude"), 0o755);
+
+        let child = f
+            .receive_command(&["receive", "7", "--audit-only"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..300 {
+            if started.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(started.exists(), "{sig}: agent never started");
+        let agent_pid: String = fs::read_to_string(&agent_pid_file)
+            .unwrap()
+            .trim()
+            .to_string();
+        assert!(
+            f.owner.join(".git/blt-loop-receive.lock").is_dir(),
+            "{sig}: lock should exist before signal"
+        );
+
+        let kill = Command::new("sh")
+            .args(["-c", &format!("kill -{sig} {}", child.id())])
+            .output()
+            .unwrap();
+        assert!(kill.status.success(), "{sig}: kill failed");
+
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(code),
+            "{sig}: {}\n{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        for _ in 0..40 {
+            let alive = Command::new("sh")
+                .args(["-c", &format!("kill -0 {agent_pid} 2>/dev/null")])
+                .status()
+                .unwrap()
+                .success();
+            if !alive {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            !Command::new("sh")
+                .args(["-c", &format!("kill -0 {agent_pid} 2>/dev/null")])
+                .status()
+                .unwrap()
+                .success(),
+            "{sig}: agent grandchild {agent_pid} still alive"
+        );
+        assert!(
+            !f.owner.join(".git/blt-loop-receive.lock").exists(),
+            "{sig}: lock leaked after signal"
+        );
+        let state_dir = f.d.join("oxstate/blt-loop/receive");
+        if state_dir.is_dir() {
+            let leftover: Vec<_> = fs::read_dir(&state_dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
+            assert!(
+                leftover.is_empty(),
+                "{sig}: leftover work dir: {leftover:?}"
+            );
+        }
+        let wt_list = fork_git(&f.owner, &["worktree", "list", "--porcelain"]);
+        assert_eq!(
+            wt_list.matches("worktree ").count(),
+            1,
+            "{sig}: leftover git worktree:\n{wt_list}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_audit_only_refuses_when_fork_tool_lock_is_live() {
+    let f = Fork::new("receive-audit-fork-lock");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    let fork_dir = f.owner.join(".git/blt-loop-fork");
+    fs::create_dir_all(&fork_dir).unwrap();
+    let mut sleeper = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = sleeper.id();
+    fs::write(fork_dir.join(".pid"), format!("{pid}\n")).unwrap();
+
+    let (out, err) = f.receive_fail(&["receive", "7", "--audit-only"]);
+    assert!(
+        err.contains(&format!(
+            "a fork tool runs in this repository (process {pid}); the base must not move under it."
+        )),
+        "{out}\n{err}"
+    );
+    assert!(err.contains("Verdict: not merged\n"), "{err}");
+    assert!(
+        err.lines()
+            .any(|line| line.starts_with("Next: wait for it, then run ")
+                && line.ends_with(" receive 7 --audit-only again")),
+        "{err}"
+    );
+    assert!(!f.owner.join(".git/blt-loop-receive.lock").exists());
+    assert!(!f.d.join("oxstate/blt-loop/receive").exists());
+
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    fs::remove_dir_all(&fork_dir).unwrap();
+    let o2 = f
+        .receive_command(&["receive", "7", "--audit-only"])
+        .env("GIT_DIR", f.d.join("bogus-git-dir"))
+        .env("GIT_WORK_TREE", f.d.join("bogus-wt"))
+        .output()
+        .unwrap();
+    let out2 = String::from_utf8_lossy(&o2.stdout);
+    let err2 = String::from_utf8_lossy(&o2.stderr);
+    assert_eq!(o2.status.code(), Some(0), "{out2}\n{err2}");
+    assert!(out2.contains("Verdict: accepted\n"), "{out2}");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_receive_reaudits_after_author_or_contract_change() {
     let f = Fork::new("receive-reaudit");
     f.receive_setup();
@@ -40031,4 +40194,194 @@ fn loop_navigator_place_matches_the_shell_on_a_named_pipe() {
     assert!(fs::metadata(&fifo).unwrap().is_file());
     assert_eq!(fs::read(&fifo).unwrap(), shell_loop);
     assert!(nav_journals(&[&n.main, fifo.parent().unwrap()]).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_audit_only_cleans_agent_env() {
+    const AGENT_ENV_NAMES: &[&str] = &[
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_MESSAGES",
+        "LC_COLLATE",
+        "TZ",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "PATHEXT",
+        "OS",
+        "WINDIR",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ];
+    let f = Fork::new("receive-audit-env");
+    f.receive_setup();
+    f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+
+    let rel_dir = f.owner.parent().unwrap().join("rel-bin");
+    fs::create_dir_all(&rel_dir).unwrap();
+    let bad_claude = rel_dir.join("claude");
+    fs::write(
+        &bad_claude,
+        "#!/bin/sh\necho RELATIVE_CLAUDE >&2\nexit 99\n",
+    )
+    .unwrap();
+    set_mode(&bad_claude, 0o755);
+
+    let env_dump = f.d.join("agent-env-dump.txt");
+    let path_dump = f.d.join("agent-path-dump.txt");
+    let claude = f.d.join("rbin/claude");
+    fs::write(
+        &claude,
+        format!(
+            "#!/bin/sh\nenv > '{}'\nprintf '%s' \"$PATH\" > '{}'\nprintf 'All clear.\\n\\nVerdict: accepted\\n'\n",
+            env_dump.display(),
+            path_dump.display(),
+        ),
+    )
+    .unwrap();
+    set_mode(&claude, 0o755);
+
+    let mut cmd = f.receive_command(&["receive", "7", "--audit-only"]);
+    let base_path = cmd
+        .get_envs()
+        .find_map(|(k, v)| (k == "PATH").then_some(v))
+        .flatten()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let expected_path: String = std::env::split_paths(&base_path)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(":");
+    cmd.env("PATH", format!("../rel-bin:{base_path}"))
+        .env("RECEIVE_SECRET_TEST", "should-not-leak")
+        .env("LANG", "C");
+    let out = cmd.output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert!(stdout.contains("Verdict: accepted\n"), "{stdout}");
+
+    let agent_path = fs::read_to_string(&path_dump).unwrap();
+    assert_eq!(agent_path, expected_path);
+    let dumped = fs::read_to_string(&env_dump).unwrap();
+    for leaked in [
+        "RECEIVE_SECRET_TEST",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "CLAUDECODE",
+        "GH_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "BLT_LOOP_RUST",
+    ] {
+        assert!(
+            !dumped
+                .lines()
+                .any(|line| line.starts_with(&format!("{leaked}="))),
+            "agent env leaked {leaked}:\n{dumped}"
+        );
+    }
+    for line in dumped.lines() {
+        let Some((name, _)) = line.split_once('=') else {
+            continue;
+        };
+        if matches!(name, "PWD" | "SHLVL" | "_") {
+            continue;
+        }
+        assert!(
+            AGENT_ENV_NAMES.contains(&name),
+            "unexpected agent env variable {name}:\n{dumped}"
+        );
+    }
+    fs::remove_dir_all(&rel_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_audit_only_timeouts_for_git_and_blt() {
+    for (tool, match_arg, expected_msg) in [
+        ("git", "merge-base", "blt-loop: git did not answer in time."),
+        ("blt", "check", "blt-loop: blt did not answer in time."),
+    ] {
+        let f = Fork::new(&format!("receive-audit-timeout-{tool}"));
+        f.receive_setup();
+        f.receive_loop_file(&mixed_loop_file(&profile_json("", "claude")));
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+
+        let tool_path = f.d.join("rbin").join(tool);
+        let real_copy = f.d.join("rbin").join(format!("{tool}-real"));
+        fs::rename(&tool_path, &real_copy).unwrap();
+        fs::write(
+            &tool_path,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"{match_arg}\" ]; then\n    exit 124\n  fi\ndone\nexec '{}' \"$@\"\n",
+                real_copy.display()
+            ),
+        )
+        .unwrap();
+        set_mode(&tool_path, 0o755);
+
+        let (out, err) = f.receive_fail(&["receive", "7", "--audit-only"]);
+        assert!(
+            err.contains(&format!("{expected_msg}\nVerdict: not merged\n")),
+            "{tool}: {out}\n{err}"
+        );
+        assert!(
+            err.lines().any(|line| line.starts_with("Next: run ")
+                && line.ends_with(" receive 7 --audit-only again")),
+            "{tool}: {err}"
+        );
+        assert!(
+            !f.owner.join(".git/blt-loop-receive.lock").exists(),
+            "{tool}: lock leaked"
+        );
+        let state_dir = f.d.join("oxstate/blt-loop/receive");
+        if state_dir.is_dir() {
+            let leftover: Vec<_> = fs::read_dir(&state_dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect();
+            assert!(
+                leftover.is_empty(),
+                "{tool}: leftover work dir: {leftover:?}"
+            );
+        }
+        let wt_list = fork_git(&f.owner, &["worktree", "list", "--porcelain"]);
+        assert_eq!(
+            wt_list.matches("worktree ").count(),
+            1,
+            "{tool}: leftover git worktree:\n{wt_list}"
+        );
+    }
 }

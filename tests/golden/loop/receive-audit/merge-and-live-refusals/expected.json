@@ -1,0 +1,105 @@
+[
+  {
+    "files": {
+      "work/owner/.git/blt-loop-receive": {
+        "directory": true
+      },
+      "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c": {
+        "directory": true
+      },
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "blt-loop: the repository OWNER/REPO does not allow rebase merges.\nVerdict: not merged\nNext: turn on rebase merges on GitHub, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: you cannot merge pull requests on OWNER/REPO.\nVerdict: not merged\nNext: get write access to OWNER/REPO, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the head of pull request 7 moved during the run.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: pull request 7 is a draft.\nVerdict: not merged\nNext: mark it ready for review, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: pull request 7 uses a merge queue; receive never merges into it.\nVerdict: not merged\nNext: a person merges the pull request by hand\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: pull request 7 is in the merge queue; receive never merges it.\nVerdict: not merged\nNext: a person merges the pull request by hand\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: auto-merge is set on pull request 7; receive never merges it.\nVerdict: not merged\nNext: turn off auto-merge, then run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: GitHub returned unexpected merge settings data.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the ci.yml workflow of OWNER/REPO is not what receive expects.\nVerdict: not merged\nNext: a person checks the ci setup of the repository\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the ci.yml workflow of OWNER/REPO is not what receive expects.\nVerdict: not merged\nNext: a person checks the ci setup of the repository\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the ci.yml workflow of OWNER/REPO is not what receive expects.\nVerdict: not merged\nNext: a person checks the ci setup of the repository\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the head of pull request 7 moved during the run.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the title or text of pull request 7 changed during the run.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the fork branch moved to <commit:pr_moved> outside this run.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: gh did not answer in time.\nVerdict: not merged\nNext: run blt-loop receive 7 --audit-only again\n",
+    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\n"
+  }
+]

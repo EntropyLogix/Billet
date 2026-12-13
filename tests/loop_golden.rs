@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
@@ -130,7 +131,9 @@ impl Mode {
 
 fn expand_env(sand: &Sandbox, env: &BTreeMap<String, String>, out: &mut Vec<(OsString, OsString)>) {
     for (key, value) in env {
-        let value = value.replace("${BIN}", &sand.bin.to_string_lossy());
+        let value = value
+            .replace("${BIN}", &sand.bin.to_string_lossy())
+            .replace("${PATH_SEP}", if cfg!(windows) { ";" } else { ":" });
         #[cfg(windows)]
         let value = value.replace("${GIT_CMD}", &git_cmd().to_string_lossy());
         out.push((key.clone().into(), sand.expand(&value).into()));
@@ -286,7 +289,7 @@ fn run_steps(
                 let target = match tool.as_str() {
                     "git" => Some(real_git()?),
                     "blt" => Some(real_blt().to_path_buf()),
-                    "gh" => None,
+                    "gh" | "claude" | "codex" | "agy" => None,
                     _ => unreachable!(),
                 };
                 stubs::install_wrapper(
@@ -511,6 +514,7 @@ fn exec_call(
     args: &[String],
     cwd: &Path,
     env: &[(OsString, OsString)],
+    stdin: Option<&[u8]>,
 ) -> Result<Output, String> {
     let mut cmd = match (entry, mode) {
         (Some(entry), _) => Command::new(entry),
@@ -520,8 +524,7 @@ fn exec_call(
     cmd.args(args.iter().map(|a| sand.expand(a)).collect::<Vec<_>>())
         .current_dir(cwd)
         .env_clear()
-        .envs(env.iter().cloned())
-        .stdin(Stdio::null());
+        .envs(env.iter().cloned());
     if let Mode::Handoff(_, exe) = mode {
         cmd.env("BLT_LOOP_RUST", exe);
     }
@@ -532,7 +535,43 @@ fn exec_call(
     {
         cmd.env("LD_PRELOAD", nav_fault(sand)?);
     }
-    checked(&mut cmd, "call")
+    let Some(bytes) = stdin else {
+        return checked(&mut cmd, "call");
+    };
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("call: spawn: {e}"))?;
+    {
+        let mut pipe = child.stdin.take().ok_or("call: no stdin")?;
+        let _ = pipe.write_all(bytes);
+    }
+    child
+        .wait_with_output()
+        .map_err(|e| format!("call: wait: {e}"))
+}
+
+fn expand_pins(text: &str, names: &CommitNames) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("${PIN:") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 6..];
+        if let Some(end) = after.find('}') {
+            let name = &after[..end];
+            if let Some(id) = names.by_name(name) {
+                out.push_str(id);
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+        out.push_str("${PIN:");
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(unix)]
@@ -710,17 +749,22 @@ fn run_case(
     ctx: &str,
 ) -> Result<Vec<Value>, String> {
     stubs::install(&sand.bin, stub, &recipe.stubs)?;
-    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs, &|s| {
-        sand.expand_text(s)
-    })?;
+    let git_bin = real_git()?;
+    let write_stubs = |names: &CommitNames| {
+        stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs, &git_bin, &|s| {
+            expand_pins(&sand.expand_text(s), names)
+        })
+    };
+    let mut names = CommitNames::default();
+    write_stubs(&names)?;
     let entry = recipe
         .entry
         .as_ref()
         .map(|name| sand.home.join("loop/bin").join(name));
     set_up_mode(sand, mode, entry.as_deref(), stub)?;
     let env = step_env(sand, &recipe.env, None)?;
-    let mut names = CommitNames::default();
     run_steps(sand, &recipe.setup, &env, stub, &mut names, ctx)?;
+    write_stubs(&names)?;
     let roots = normalize::roots(sand);
     let watch_commits = needs_commits(recipe);
     let mut results = Vec::new();
@@ -729,6 +773,7 @@ fn run_case(
         let at = format!("{ctx} call {i}");
         let mut env = step_env(sand, &recipe.env, Some(&call.env))?;
         run_steps(sand, &call.setup, &env, stub, &mut names, &at)?;
+        write_stubs(&names)?;
         env.retain(|(key, _)| !call.unset_env.iter().any(|name| key == name.as_str()));
         let args = call
             .args
@@ -746,6 +791,7 @@ fn run_case(
             &args,
             &sand.place(&call.cwd)?,
             &env,
+            call.stdin.as_deref(),
         )
         .map_err(|e| format!("{at}: {e}"))?;
         for (name, cap) in &call.captures {
@@ -796,14 +842,38 @@ fn run_case(
             files: sandbox::delta(&before, &after),
             days: vec![first_day, normalize::days_now()],
         };
-        for (name, pin) in &call.pins {
-            let dir = sand.work(&pin.repo);
-            let id = match &pin.target {
-                recipe::PinTarget::Rev(rev) => commits_id(sand, &dir, rev),
-                recipe::PinTarget::Subject(subject) => commit_by_subject(sand, &dir, subject),
+        let mut pending: Vec<(&String, &recipe::Pin)> = call.pins.iter().collect();
+        while !pending.is_empty() {
+            let mut next = Vec::new();
+            let before_len = pending.len();
+            for (name, pin) in pending {
+                let dir = sand.work(&pin.repo);
+                let id = match &pin.target {
+                    recipe::PinTarget::Rev(rev) => {
+                        let expanded = expand_pins(rev, &names);
+                        if expanded.contains("${PIN:") {
+                            next.push((name, pin));
+                            continue;
+                        }
+                        commits_id(sand, &dir, &expanded)
+                    }
+                    recipe::PinTarget::Subject(subject) => commit_by_subject(sand, &dir, subject),
+                    recipe::PinTarget::FromStdout { before, after } => {
+                        let raw = capture_value(&out.stdout, before, after)
+                            .ok_or_else(|| format!("{at}: pin {name}: stdout anchor not found"))?;
+                        let sha = std::str::from_utf8(raw)
+                            .map_err(|_| format!("{at}: pin {name}: commit id is not UTF-8"))?;
+                        commits_id(sand, &dir, sha)
+                    }
+                }
+                .map_err(|e| format!("{at}: pin {name}: {e}"))?;
+                names.pin(&id, name).map_err(|e| format!("{at}: {e}"))?;
             }
-            .map_err(|e| format!("{at}: pin {name}: {e}"))?;
-            names.pin(&id, name).map_err(|e| format!("{at}: {e}"))?;
+            if next.len() == before_len {
+                let (name, _) = next[0];
+                return Err(format!("{at}: pin {name}: unresolved pin reference"));
+            }
+            pending = next;
         }
         if watch_commits {
             scan_commits(sand, recipe, &mut names, i).map_err(|e| format!("{at}: {e}"))?;
@@ -1263,9 +1333,12 @@ fn rust_version_warning_quotes_reinstall_commands() {
     }))
     .unwrap();
     stubs::install(&sand.bin, &stub, &recipe.stubs).unwrap();
-    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs, &|s| {
-        sand.expand_text(s)
-    })
+    stubs::write_cfg(
+        &sand.state.join("stub"),
+        &recipe.stubs,
+        &real_git().unwrap(),
+        &|s| sand.expand_text(s),
+    )
     .unwrap();
     let env = step_env(&sand, &recipe.env, None).unwrap();
     let check = |command: &str| {
@@ -1276,6 +1349,7 @@ fn rust_version_warning_quotes_reinstall_commands() {
             &recipe.calls[0].args,
             &sand.work,
             &env,
+            None,
         )
         .unwrap();
         assert!(out.status.success(), "{out:?}");
@@ -1356,6 +1430,7 @@ fn rust_renamed_command_prints_real_path_when_called_through_link() {
         &["nav".into(), "open".into(), "a b".into()],
         &sand.work,
         &env,
+        None,
     )
     .unwrap();
     let home = sand.home.display().to_string().replace('\'', "'\\''");
@@ -1588,9 +1663,12 @@ fn handoff_execs_the_checked_file_for_a_bare_name() {
         "calls": [{"args": ["help", "a b"]}]
     }))
     .unwrap();
-    stubs::write_cfg(&sand.state.join("stub"), &recipe.stubs, &|s| {
-        sand.expand_text(s)
-    })
+    stubs::write_cfg(
+        &sand.state.join("stub"),
+        &recipe.stubs,
+        &real_git().unwrap(),
+        &|s| sand.expand_text(s),
+    )
     .unwrap();
     std::os::unix::fs::symlink(stub, sand.work.join("claude")).unwrap();
     std::os::unix::fs::symlink(real_blt(), sand.bin.join("claude")).unwrap();
@@ -1869,6 +1947,7 @@ fn rule(target: recipe::Target, before: &str, after: &str, kind: Kind) -> recipe
         target,
         before: before.as_bytes().to_vec(),
         after: after.as_bytes().to_vec(),
+        unless: None,
         kind,
         name: None,
     }
@@ -2261,22 +2340,28 @@ fn stub_dispatches_and_refuses() {
                 status: 7,
                 stdout: b"out\r\n".to_vec(),
                 stderr: vec![0xff, 0x0a],
+                write_flag: None,
+                git_checkout: None,
             },
             recipe::StubReply {
                 args: vec![b"a".to_vec(), b"b".to_vec()],
                 status: 9,
                 stdout: b"next\n".to_vec(),
                 stderr: Vec::new(),
+                write_flag: None,
+                git_checkout: None,
             },
             recipe::StubReply {
                 args: vec![arg.to_vec(), "ü".as_bytes().to_vec()],
                 status: 0,
                 stdout: "uni ü".as_bytes().to_vec(),
                 stderr: Vec::new(),
+                write_flag: None,
+                git_checkout: None,
             },
         ],
     );
-    stubs::write_cfg(&state, &map, &|s| s.to_string()).unwrap();
+    stubs::write_cfg(&state, &map, &real_git().unwrap(), &|s| s.to_string()).unwrap();
     let t1 = sand.bin.join(tool);
     fs::hard_link(&exe, &t1)
         .or_else(|_| fs::copy(&exe, &t1).map(|_| ()))
@@ -2314,7 +2399,7 @@ fn stub_dispatches_and_refuses() {
     assert!(stubs::violations(&state).unwrap().is_some());
     let other = Sandbox::new("stub2").unwrap();
     let state2 = other.state.join("stub");
-    stubs::write_cfg(&state2, &map, &|s| s.to_string()).unwrap();
+    stubs::write_cfg(&state2, &map, &real_git().unwrap(), &|s| s.to_string()).unwrap();
     let t2 = other.bin.join(tool);
     fs::hard_link(&exe, &t2)
         .or_else(|_| fs::copy(&exe, &t2).map(|_| ()))
@@ -2409,4 +2494,205 @@ fn pin_by_subject_names_dangling_commit_and_rejects_ambiguous() {
     let _dup = commit(&repo, &env, "Close Mine");
     git_at(&repo, &env, &["checkout", "-q", "main"]);
     assert!(commit_by_subject(&sand, &repo, "Close Mine").is_err());
+}
+
+#[test]
+fn stub_supports_any_pin_write_flag_checkout_stdin_and_clean_env() {
+    let sand = Sandbox::new("stub-receive-features").unwrap();
+    let stub = stubs::build(&sand.store).unwrap();
+    let env = step_env(&sand, &BTreeMap::new(), None).unwrap();
+    let repo = sand.work.join("src");
+    fs::create_dir_all(&repo).unwrap();
+    git_at(&repo, &env, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("f.txt"), "one\n").unwrap();
+    git_at(&repo, &env, &["add", "f.txt"]);
+    let head = commit(&repo, &env, "One");
+
+    let wt = sand.work.join("wt");
+    fs::create_dir_all(&wt).unwrap();
+    git_at(&wt, &env, &["init", "-q", "-b", "empty"]);
+
+    let mut names = CommitNames::default();
+    names.pin(&head, "pr_head").unwrap();
+
+    let recipe = recipe::parse(&serde_json::json!({
+        "source": "written",
+        "env": {"BLT_LOOP_INTERNAL": "1"},
+        "stubs": {
+            "codex": [{
+                "args": ["--output-last-message", "${ANY}", "-"],
+                "stdout": "head=${PIN:pr_head}\n",
+                "write_flag": "--output-last-message"
+            }],
+            "gh": [{
+                "args": ["pr", "checkout", "7", "--detach"],
+                "git_checkout": ["${CASE}/work/src", "${PIN:pr_head}"]
+            }]
+        },
+        "calls": [{
+            "args": ["flow"],
+            "stdin": "yes\n"
+        }]
+    }))
+    .unwrap();
+    assert_eq!(recipe.calls[0].stdin.as_deref(), Some(&b"yes\n"[..]));
+    let mode = Mode::Rust(rust_loop().unwrap().to_string());
+    set_up_mode(&sand, &mode, None, &stub).unwrap();
+    stubs::install(&sand.bin, &stub, &recipe.stubs).unwrap();
+    stubs::write_cfg(
+        &sand.state.join("stub"),
+        &recipe.stubs,
+        &real_git().unwrap(),
+        &|s| expand_pins(&sand.expand_text(s), &names),
+    )
+    .unwrap();
+
+    let dest = sand.tmp.join("last-message.txt");
+    let codex_bin = sand
+        .bin
+        .join(if cfg!(windows) { "codex.exe" } else { "codex" });
+    let out = Command::new(&codex_bin)
+        .args(["--output-last-message"])
+        .arg(&dest)
+        .arg("-")
+        .current_dir(&sand.work)
+        .env_clear()
+        .env("PATH", &sand.bin)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert_eq!(fs::read_to_string(&dest).unwrap(), format!("head={head}\n"));
+
+    let gh_bin = sand.bin.join(if cfg!(windows) { "gh.exe" } else { "gh" });
+    let out = Command::new(&gh_bin)
+        .args(["pr", "checkout", "7", "--detach"])
+        .current_dir(&wt)
+        .env_clear()
+        .envs(env.iter().cloned())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(git_at(&wt, &env, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read_to_string(wt.join("f.txt")).unwrap(), "one\n");
+
+    let call_env = step_env(&sand, &recipe.env, None).unwrap();
+    let out = exec_call(
+        &sand,
+        &mode,
+        None,
+        &["flow".into()],
+        &sand.work,
+        &call_env,
+        Some(b"yes\n"),
+    )
+    .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn target_paths_normalizes_temp_directory_and_children_together() {
+    let sand = Sandbox::new("norm-paths").unwrap();
+    let roots = normalize::roots(&sand);
+    let mut out = CallOut {
+        days: Vec::new(),
+        status: 0,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        files: BTreeMap::from([
+            (
+                "xdg/state/blt-loop/receive/blt-loop-pr-7-aBc123".to_string(),
+                Some(Entry::Dir),
+            ),
+            (
+                "xdg/state/blt-loop/receive/blt-loop-pr-7-aBc123/pr".to_string(),
+                Some(Entry::Dir),
+            ),
+            (
+                "xdg/state/blt-loop/receive/blt-loop-pr-7-aBc123/report-owner".to_string(),
+                Some(Entry::File(b"x\n".to_vec())),
+            ),
+        ]),
+    };
+    let rule_paths = rule(
+        recipe::Target::Paths,
+        "xdg/state/blt-loop/receive/blt-loop-pr-7-",
+        "/",
+        Kind::Temp,
+    );
+    normalize::normalize(
+        &mut out,
+        &[rule_paths],
+        &CommitNames::default(),
+        &roots,
+        "test",
+    )
+    .unwrap();
+    assert!(
+        out.files
+            .contains_key("xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>")
+    );
+    assert!(
+        out.files
+            .contains_key("xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr")
+    );
+    assert!(
+        out.files
+            .contains_key("xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner")
+    );
+}
+
+#[test]
+fn pin_from_stdout_and_parent_expansion() {
+    let sand = Sandbox::new("pin-stdout").unwrap();
+    let env = step_env(&sand, &BTreeMap::new(), None).unwrap();
+    let repo = sand.work.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_at(&repo, &env, &["init", "-q", "-b", "main"]);
+    let p1 = commit(&repo, &env, "First");
+    git_at(&repo, &env, &["checkout", "-q", "--detach", "HEAD"]);
+    let c2 = commit(&repo, &env, "Dangling");
+    git_at(&repo, &env, &["checkout", "-q", "main"]);
+
+    let recipe = recipe::parse(&serde_json::json!({
+        "source": "written",
+        "calls": [{
+            "args": ["flow"],
+            "pins": {
+                "parent": {"repo": "repo", "rev": "${PIN:cand}^"},
+                "cand": {"repo": "repo", "from_stdout": {"before": "Candidate: ", "after": "\n"}}
+            }
+        }]
+    }))
+    .unwrap();
+    let mut names = CommitNames::default();
+    let stdout = format!("Candidate: {c2}\n").into_bytes();
+    let mut pending: Vec<(&String, &recipe::Pin)> = recipe.calls[0].pins.iter().collect();
+    while !pending.is_empty() {
+        let mut next = Vec::new();
+        for (name, pin) in pending {
+            let dir = sand.work(&pin.repo);
+            let id = match &pin.target {
+                recipe::PinTarget::Rev(rev) => {
+                    let expanded = expand_pins(rev, &names);
+                    if expanded.contains("${PIN:") {
+                        next.push((name, pin));
+                        continue;
+                    }
+                    commits_id(&sand, &dir, &expanded).unwrap()
+                }
+                recipe::PinTarget::FromStdout { before, after } => {
+                    let raw = capture_value(&stdout, before, after).unwrap();
+                    commits_id(&sand, &dir, std::str::from_utf8(raw).unwrap()).unwrap()
+                }
+                recipe::PinTarget::Subject(_) => unreachable!(),
+            };
+            names.pin(&id, name).unwrap();
+        }
+        pending = next;
+    }
+    assert_eq!(names.token(&c2).as_deref(), Ok("cand"));
+    assert_eq!(names.token(&p1).as_deref(), Ok("parent"));
 }

@@ -113,24 +113,39 @@ fn number(out: &mut Vec<u8>, n: i64) {
 pub fn write_cfg(
     dir: &Path,
     stubs: &BTreeMap<String, Vec<StubReply>>,
+    real_git: &Path,
     expand: &dyn Fn(&str) -> String,
 ) -> Result<(), String> {
-    let mut out = b"BLTSTUB1\n".to_vec();
+    let mut out = b"BLTSTUB2\n".to_vec();
+    field(&mut out, real_git.as_os_str().as_encoded_bytes());
     number(&mut out, stubs.len() as i64);
+    let expand_bytes = |bytes: &[u8]| match std::str::from_utf8(bytes) {
+        Ok(text) => expand(text).into_bytes(),
+        Err(_) => bytes.to_vec(),
+    };
     for (tool, entries) in stubs {
         field(&mut out, tool.as_bytes());
         number(&mut out, entries.len() as i64);
         for entry in entries {
             number(&mut out, entry.args.len() as i64);
             for arg in &entry.args {
-                match std::str::from_utf8(arg) {
-                    Ok(text) => field(&mut out, expand(text).as_bytes()),
-                    Err(_) => field(&mut out, arg),
-                }
+                field(&mut out, &expand_bytes(arg));
             }
             number(&mut out, entry.status);
-            field(&mut out, &entry.stdout);
-            field(&mut out, &entry.stderr);
+            field(&mut out, &expand_bytes(&entry.stdout));
+            field(&mut out, &expand_bytes(&entry.stderr));
+            field(
+                &mut out,
+                entry.write_flag.as_deref().unwrap_or("").as_bytes(),
+            );
+            match &entry.git_checkout {
+                Some((repo, rev)) => {
+                    number(&mut out, 2);
+                    field(&mut out, expand(repo).as_bytes());
+                    field(&mut out, expand(rev).as_bytes());
+                }
+                None => number(&mut out, 0),
+            }
         }
     }
     fs::write(dir.join("cfg"), out).map_err(|e| format!("stub cfg: {e}"))

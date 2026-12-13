@@ -11434,6 +11434,17 @@ case $command in
         fork_sync
         ;;
     receive)
+        if [ -n "$loop_entry" ]; then
+            receive_audit_only=no
+            for arg do
+                case $arg in
+                    --audit-only) receive_audit_only=yes; break ;;
+                esac
+            done
+            if [ "$receive_audit_only" = yes ]; then
+                BLT_LOOP_SCRIPT=$SELF BLT_LOOP_SCRIPT_ARG0=$SELF exec "$loop_entry" receive "$@"
+            fi
+        fi
         role_receive "$@"
         ;;
     status)

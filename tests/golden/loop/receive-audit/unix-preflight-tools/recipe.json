@@ -1,0 +1,51 @@
+{
+ "source": "recorded",
+ "ported": true,
+ "unix_only": true,
+ "skip_git_internal": true,
+ "env": {
+  "APPDATA": "${CASE}/xdg/config",
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "stubs": {
+  "blt": []
+ },
+ "setup": [
+  {"mkdir": "work"},
+  {"mkdir": "posix"},
+  {"write": "posix/mktemp", "text": "#!/bin/sh\nPATH=/bin:/usr/bin exec mktemp \"$@\"\n"},
+  {"chmod": "posix/mktemp", "mode": "0755"},
+  {"write": "posix/env", "text": "#!/bin/sh\nPATH=/bin:/usr/bin exec env \"$@\"\n"},
+  {"chmod": "posix/env", "mode": "0755"},
+  {"write": "posix/sed", "text": "#!/bin/sh\nPATH=/bin:/usr/bin exec sed \"$@\"\n"},
+  {"chmod": "posix/sed", "mode": "0755"},
+  {"write": "posix/sort", "text": "#!/bin/sh\nPATH=/bin:/usr/bin exec sort \"$@\"\n"},
+  {"chmod": "posix/sort", "mode": "0755"},
+  {"write": "posix/rm", "text": "#!/bin/sh\nPATH=/bin:/usr/bin exec rm \"$@\"\n"},
+  {"chmod": "posix/rm", "mode": "0755"},
+  {"write": "posix/readlink", "text": "#!/bin/sh\nPATH=/bin:/usr/bin exec readlink \"$@\"\n"},
+  {"chmod": "posix/readlink", "mode": "0755"},
+  {"mkdir": "only-git-blt"},
+  {"link_git": "only-git-blt/git"},
+  {"wrap_tool": {"tool": "blt", "dir": "only-git-blt"}},
+  {"mkdir": "only-git"},
+  {"link_git": "only-git/git"}
+ ],
+ "calls": [
+  {
+   "args": ["receive", "7", "--audit-only"],
+   "cwd": "work",
+   "env": {"PATH": "${CASE}/only-git-blt:${CASE}/posix"}
+  },
+  {
+   "args": ["receive", "7", "--audit-only"],
+   "cwd": "work",
+   "env": {"PATH": "${CASE}/only-git:${CASE}/posix"}
+  },
+  {
+   "args": ["receive", "7", "--audit-only"],
+   "cwd": "work",
+   "env": {"PATH": "${CASE}/posix"}
+  }
+ ]
+}

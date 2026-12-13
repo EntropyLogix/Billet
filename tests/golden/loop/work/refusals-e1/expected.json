@@ -1,0 +1,12 @@
+[
+  {
+    "files": {
+      "xdg/state/blt-loop/1111111111111111/c00000000008/roles": {
+        "file": "designer\tclaude\t\t\narchitect\tclaude\t\t\ndev\tclaude\t\t\nlead\tclaude\t\t\naudit-2\tclaude\t\t\ncloser\tclaude\t\t\n"
+      }
+    },
+    "status": 2,
+    "stderr": "<base>/bin/blt-loop: 7470: cannot create <case>/xdg/state/blt-loop/1111111111111111/c00000000008/run: Is a directory\n",
+    "stdout": ""
+  }
+]

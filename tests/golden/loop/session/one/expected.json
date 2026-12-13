@@ -1,0 +1,32 @@
+[
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: session one needs \"invoke\" set to \"here\" or \"session\" in the loop file <case>/xdg/config/blt/loop.json; the value is off.\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: session one needs \"invoke\" set to \"here\" or \"session\" in the loop file <case>/xdg/config/blt/loop.json; the value is off.\nNext: the person runs blt-loop config\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the loop file <case>/xdg/config/blt/loop.json is not valid:\n- the file is not valid JSON\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the loop file <case>/xdg/config/blt/loop.json has no default profile for the agent claude: \"supervisor.default\" has no entry for it and no \"*\" entry.\nNext: the person runs blt-loop config to map the agent to a profile or to add a \"*\" entry\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the loop file <case>/xdg/config/blt/loop.json has no default profile for the agent claude: \"supervisor.default\" has no entry for it and no \"*\" entry.\nNext: the person runs blt-loop config to map the agent to a profile or to add a \"*\" entry\n",
+    "stdout": ""
+  }
+]

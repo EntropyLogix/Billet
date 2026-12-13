@@ -1,0 +1,42 @@
+[
+  {
+    "files": {
+      "work/.blt/docs/c00000000001/questions": {
+        "directory": true
+      },
+      "work/.blt/docs/c00000000001/sessions.jsonl": {
+        "file": "{\"role\":\"designer\",\"round\":\"00\",\"auditor\":\"\",\"agent\":\"codex\",\"model\":\"\",\"effort\":\"\",\"session\":\"fixed-codex-session\",\"started\":\"<iso>\",\"part_started\":\"<iso>\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"0\",\"question\":\".blt/docs/c00000000001/questions/01-designer.md\"}\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/c00000000001/sessions": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/exit": {
+        "file": "0\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/info": {
+        "file": "id=B1\nroot=<case>/work\ndocs=.blt/docs/c00000000001\nstate=<case>/xdg/state/blt-loop/1111111111111111/c00000000001\nrole=designer\nround=00\nauditor=\nagent=codex\nmodel=\neffort=\nquestion=.blt/docs/c00000000001/questions/01-designer.md\ntmp=<tmp>/<temp>\nworktree=<case>/work\nstarted=<iso>\npart=<iso>\nrun=2026-01-02T03:00:00Z\ncall=$blt-loop design B1\nsid=fixed-codex-session\nended=<iso>\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/log": {
+        "file": "{\"thread_id\":\"fixed-codex-session\"}\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/pid": {
+        "file": "<pid>\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/supervised": {
+        "file": "# Supervised session\n\nAn agent started this session for B1 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000001/questions/01-designer.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message.\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "Started: 00-designer (codex, default model, default effort), process group <pid>\nQuestion file: .blt/docs/c00000000001/questions/01-designer.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/log\nNext: blt-loop session wait B1\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: B1 has no running supervisor run.\nNext: the person runs blt-loop work B1\n",
+    "stdout": ""
+  }
+]

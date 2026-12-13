@@ -787,6 +787,16 @@ fn run_case(
             .map_err(|e| format!("{at}: {e}"))?;
         let before = sandbox::snapshot(&sand.root, recipe.skip_git_internal)
             .map_err(|e| format!("{at}: {e}"))?;
+        let completion = call
+            .wait_for_file
+            .as_ref()
+            .map(|path| sand.place(path))
+            .transpose()?;
+        if let Some(path) = &completion
+            && path.exists()
+        {
+            return Err(format!("{at}: {} already exists", path.display()));
+        }
         let first_day = normalize::days_now();
         let output = exec_call(
             sand,
@@ -798,6 +808,22 @@ fn run_case(
             call.stdin.as_deref(),
         )
         .map_err(|e| format!("{at}: {e}"))?;
+        if let Some(path) = &completion {
+            if !output.status.success() {
+                return Err(format!(
+                    "{at}: call failed before it could write {}: {}",
+                    path.display(),
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while !path.is_file() {
+                if std::time::Instant::now() >= deadline {
+                    return Err(format!("{at}: {} was not written", path.display()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         for (name, cap) in &call.captures {
             let bytes = if cap.stderr {
                 &output.stderr
@@ -1467,7 +1493,8 @@ fn handoff_execs_ported_but_not_unported_commands() {
                 {"args": ["report", "B9"], "stdout": "handed off\n", "status": 37},
                 {"args": ["navigate", "bogus"], "stdout": "handed off\n", "status": 37},
                 {"args": ["config", "--show"], "stdout": "handed off\n", "status": 37},
-                {"args": ["invoke", "x"], "stdout": "handed off\n", "status": 37}
+                {"args": ["invoke", "x"], "stdout": "handed off\n", "status": 37},
+                {"args": ["session", "bogus"], "stdout": "handed off\n", "status": 37}
             ]
         },
         "calls": [
@@ -1495,7 +1522,7 @@ fn handoff_execs_ported_but_not_unported_commands() {
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
             serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
-            serde_json::json!({"status": 2, "stdout": "", "stderr": "blt-loop: unknown session form \"bogus\"; use start, one, wait, answer, stop, or probe\n", "files": {}}),
+            serde_json::json!({"status": 37, "stdout": "handed off\n", "stderr": "", "files": {}}),
         ]
     );
 }
@@ -1529,7 +1556,8 @@ fn handoff_routes_contract_review_and_archive_forms() {
                        handoff(&["audit", "B1", "--extra", "1"]),
                        handoff(&["audit", "B2", "--extra"]), handoff(&["dev"]), handoff(&["dev", "B2"]),
                        handoff(&["audit"]), handoff(&["close", "B3"]), handoff(&["close", "B3", "B3"]),
-                       handoff(&["archive", "B3"]), handoff(&["archive", "--finish", "B3"])]
+                       handoff(&["archive", "B3"]), handoff(&["archive", "--finish", "B3"]),
+                       handoff(&["session", "bogus"])]
         },
         "calls": [
             {"args": ["design", "B1"], "cwd": "work/sub"},
@@ -1555,17 +1583,10 @@ fn handoff_routes_contract_review_and_archive_forms() {
         "../../../bin/claude".into(),
     );
     let actual = run_case(&sand, &recipe, &mode, &stub, "contract-route").unwrap();
-    for out in &actual[..15] {
+    for out in &actual {
         assert_eq!(out["status"], 37);
         assert_eq!(out["stdout"], "handed off\n");
     }
-    assert_eq!(actual[15]["status"], 2);
-    assert!(
-        actual[15]["stderr"]
-            .as_str()
-            .unwrap()
-            .contains("unknown session form")
-    );
 }
 
 #[cfg(unix)]

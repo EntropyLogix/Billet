@@ -2,7 +2,7 @@ use crate::issue::{Issue, command, note_fields, value, verdict};
 use serde_json::value::RawValue;
 use std::env;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -72,7 +72,11 @@ pub(crate) fn root_hash(root: &Path) -> Option<String> {
         .ok()?;
     {
         let mut stdin = child.stdin.take()?;
-        stdin.write_all(&crate::path_bytes(&root)).ok()?;
+        match stdin.write_all(&crate::path_bytes(&root)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
+            Err(_) => return None,
+        }
     }
     let out = child.wait_with_output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
@@ -106,6 +110,107 @@ pub enum StartBlock {
     ReportExists,
     AlreadyRan,
     AuditLimit,
+}
+
+pub(crate) fn set_value(path: &Path, key: &str, value_str: &str) -> io::Result<()> {
+    let text = fs::read(path)?;
+    let prefix = format!("{key}=");
+    let mut out = Vec::new();
+    for line in crate::text::lines(&text) {
+        if !line.starts_with(prefix.as_bytes()) {
+            out.extend_from_slice(line);
+            out.push(b'\n');
+        }
+    }
+    out.extend_from_slice(prefix.as_bytes());
+    out.extend_from_slice(value_str.as_bytes());
+    out.push(b'\n');
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".loop-tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, &out)?;
+    fs::rename(&tmp, path)
+}
+
+pub(crate) fn cksum(data: &[u8]) -> String {
+    let mut c: u32 = 0;
+    let step = |byte: u8, c: &mut u32| {
+        *c ^= u32::from(byte) << 24;
+        for _ in 0..8 {
+            *c = (*c << 1)
+                ^ if *c & 0x8000_0000 != 0 {
+                    0x04c1_1db7
+                } else {
+                    0
+                };
+        }
+    };
+    for &byte in data {
+        step(byte, &mut c);
+    }
+    let mut length = data.len();
+    while length != 0 {
+        step((length & 0xff) as u8, &mut c);
+        length >>= 8;
+    }
+    format!("{} {}", !c, data.len())
+}
+
+pub(crate) fn sessions_line(fields: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = b"{".to_vec();
+    for (index, (key, text)) in fields.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(serde_json::to_string(key).unwrap_or_default().as_bytes());
+        out.push(b':');
+        out.extend_from_slice(serde_json::to_string(text).unwrap_or_default().as_bytes());
+    }
+    out.extend_from_slice(b"}\n");
+    out
+}
+
+pub(crate) fn record_session(
+    root: &Path,
+    docs: &str,
+    dir: &Path,
+    exit_code: Option<&str>,
+) -> io::Result<()> {
+    let info = dir.join("info");
+    let get = |key: &str| value(&info, key).unwrap_or_default();
+    let exit = exit_code.map(String::from).unwrap_or_else(|| {
+        fs::read(dir.join("exit"))
+            .map(|bytes| {
+                String::from_utf8_lossy(&bytes)
+                    .trim_end_matches('\n')
+                    .to_string()
+            })
+            .unwrap_or_default()
+    });
+    let line = sessions_line(&[
+        ("role", &get("role")),
+        ("round", &get("round")),
+        ("auditor", &get("auditor")),
+        ("agent", &get("agent")),
+        ("model", &get("model")),
+        ("effort", &get("effort")),
+        ("session", &get("sid")),
+        ("started", &get("started")),
+        ("part_started", &get("part")),
+        ("run", &get("run")),
+        ("ended", &get("ended")),
+        ("exit", &exit),
+        ("question", &get("question")),
+    ]);
+    let file = root.join(docs).join("sessions.jsonl");
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)?;
+    out.write_all(&line)
 }
 
 pub struct SessionState {
@@ -198,7 +303,9 @@ impl SessionState {
     }
 
     pub fn run_kind(&self) -> String {
-        value(&self.run_file, "kind").unwrap_or_else(|| "work".to_string())
+        value(&self.run_file, "kind")
+            .filter(|kind| !kind.is_empty())
+            .unwrap_or_else(|| "work".to_string())
     }
 
     pub fn run_limit(&self) -> i64 {
@@ -395,8 +502,32 @@ impl SessionState {
         self.start_block(issue, &round, key, None).is_none()
     }
 
-    pub fn closer_session_running(&self) -> bool {
-        let own = env::var_os("OWN_SESSION").map(PathBuf::from);
+    pub(crate) fn question_pending(&self, root: &Path, dir: &Path) -> bool {
+        let info = dir.join("info");
+        let Some(question) = value(&info, "question") else {
+            return false;
+        };
+        let path = root.join(&question);
+        let Ok(data) = fs::read(&path) else {
+            return false;
+        };
+        let answered = fs::read(dir.join("answered")).unwrap_or_default();
+        let mut end = answered.len();
+        while end > 0 && answered[end - 1] == b'\n' {
+            end -= 1;
+        }
+        cksum(&data).as_bytes() != &answered[..end]
+    }
+
+    pub(crate) fn run_rounds(&self, issue: &Issue) -> Option<i64> {
+        let base = value(&self.run_file, "base").filter(|base| !base.is_empty())?;
+        Some(issue.rounds - base.parse::<i64>().unwrap_or_default())
+    }
+
+    pub(crate) fn closer_session_running_except(&self, own: Option<&Path>) -> bool {
+        let own = own
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("OWN_SESSION").map(PathBuf::from));
         for dir in self.session_dirs() {
             if Some(dir.as_path()) == own.as_deref() {
                 continue;
@@ -409,6 +540,10 @@ impl SessionState {
             }
         }
         false
+    }
+
+    pub fn closer_session_running(&self) -> bool {
+        self.closer_session_running_except(None)
     }
 }
 

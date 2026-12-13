@@ -1,0 +1,942 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\"loop\":{\"mode\":\"checkout\"}}\n"
+    },
+    {
+      "write_expanded": "work/za/info",
+      "text": "id=B1\nroot=${CASE}/work\ndocs=.blt/docs/ka1\nstate=${CASE}/xdg/state/blt-loop/1111111111111111/ka1\nrole=dev\nround=01\nauditor=\nagent=claude\nmodel=cm\neffort=ce\nsid=sa-1\nquestion=.blt/docs/ka1/questions/01-dev.md\ntmp=${CASE}/tmp/t-za\nworktree=${CASE}/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\n"
+    },
+    {
+      "write": "work/za/supervised",
+      "text": "SUPERVISED ZA"
+    },
+    {
+      "mkdir": "tmp/t-za"
+    },
+    {
+      "mkdir": "work/.blt/docs/ka1"
+    },
+    {
+      "write_expanded": "work/zb/info",
+      "text": "id=B1\nroot=${CASE}/work\ndocs=.blt/docs/kb1\nstate=${CASE}/xdg/state/blt-loop/1111111111111111/kb1\nrole=dev\nround=01\nauditor=\nagent=claude\nmodel=cm\neffort=ce\nsid=zb-1\nquestion=.blt/docs/kb1/questions/01-dev.md\ntmp=${CASE}/tmp/t-zb\nworktree=${CASE}/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\n"
+    },
+    {
+      "write": "work/zb/supervised",
+      "text": "SUPERVISED ZB"
+    },
+    {
+      "mkdir": "tmp/t-zb"
+    },
+    {
+      "mkdir": "work/.blt/docs/kb1"
+    },
+    {
+      "write_expanded": "work/zc/info",
+      "text": "id=B1\nroot=${CASE}/work\ndocs=.blt/docs/kc1\nstate=${CASE}/xdg/state/blt-loop/1111111111111111/kc1\nrole=dev\nround=01\nauditor=\nagent=claude\nmodel=cm\neffort=ce\nsid=zc-1\nquestion=.blt/docs/kc1/questions/03-dev.md\ntmp=${CASE}/tmp/t-zc\nworktree=${CASE}/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\n"
+    },
+    {
+      "write": "work/zc/supervised",
+      "text": "SUPERVISED ZC"
+    },
+    {
+      "mkdir": "tmp/t-zc"
+    },
+    {
+      "mkdir": "work/.blt/docs/kc1"
+    },
+    {
+      "write": "work/.blt/docs/kc1/questions/03-dev.md",
+      "text": "# Question\n\nWhat next?\n"
+    },
+    {
+      "write_expanded": "work/zd/info",
+      "text": "id=B1\nroot=${CASE}/work\ndocs=.blt/docs/kd1\nstate=${CASE}/xdg/state/blt-loop/1111111111111111/kd1\nrole=dev\nround=01\nauditor=\nagent=codex\nmodel=cm\neffort=ce\nsid=\nquestion=.blt/docs/kd1/questions/01-dev.md\ntmp=${CASE}/tmp/t-zd\nworktree=${CASE}/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=$blt-loop dev B1\n"
+    },
+    {
+      "write": "work/zd/supervised",
+      "text": "SUPERVISED ZD"
+    },
+    {
+      "mkdir": "tmp/t-zd"
+    },
+    {
+      "mkdir": "work/.blt/docs/kd1"
+    },
+    {
+      "write_expanded": "work/ze/info",
+      "text": "id=B1\nroot=${CASE}/work\ndocs=.blt/docs/ke1\nstate=${CASE}/xdg/state/blt-loop/1111111111111111/ke1\nrole=dev\nround=01\nauditor=\nagent=agy\nmodel=am\neffort=ae\nsid=\nquestion=.blt/docs/ke1/questions/01-dev.md\ntmp=${CASE}/tmp/t-ze\nworktree=${CASE}/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\n"
+    },
+    {
+      "write": "work/ze/supervised",
+      "text": "SUPERVISED ZE"
+    },
+    {
+      "mkdir": "tmp/t-ze"
+    },
+    {
+      "mkdir": "work/.blt/docs/ke1"
+    },
+    {
+      "write_expanded": "work/zf/info",
+      "text": "id=B1\nroot=${CASE}/work\ndocs=.blt/docs/kf1\nstate=${CASE}/xdg/state/blt-loop/1111111111111111/kf1\nrole=dev\nround=01\nauditor=\nagent=claude\nmodel=cm\neffort=ce\nsid=zf-1\nquestion=.blt/docs/kf1/questions/01-dev.md\ntmp=${CASE}/tmp/t-zf\nworktree=${CASE}/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\n"
+    },
+    {
+      "write": "work/zf/supervised",
+      "text": "SUPERVISED ZF"
+    },
+    {
+      "write": "work/zf/exit",
+      "text": "stopped\n"
+    },
+    {
+      "mkdir": "tmp/t-zf"
+    },
+    {
+      "mkdir": "work/.blt/docs/kf1"
+    },
+    {
+      "mkdir": "work/.blt/docs/k2"
+    },
+    {
+      "write": "work/.blt/docs/k2/questions/05-des.md",
+      "text": "# Q\n\nPick one.\n"
+    },
+    {
+      "write": "work/.blt/docs/k2/questions/06-arc.md",
+      "text": "# Q\n\nConfirm.\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/run",
+      "text": "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/roles",
+      "text": "designer\tclaude\tm-designer\te-designer\narchitect\tclaude\tm-architect\te-architect\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-lead\te-lead\naudit-2\tclaude\tm-audit-2\te-audit-2\naudit-3\tclaude\tm-audit-3\te-audit-3\ncloser\tclaude\tm-closer\te-closer\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/01/info",
+      "text": "round=01\nrole=dev\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/02/info",
+      "text": "round=01\nrole=lead\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/02/exit",
+      "text": "stopped\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/03/info",
+      "text": "round=01\nrole=audit-2\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=\nauditor=2\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/03/pid",
+      "text": "999999999\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/04/info",
+      "text": "round=01\nrole=audit-3\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=\nauditor=3\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/04/exit",
+      "text": "7\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/04/log",
+      "text": "log line 01\nlog line 02\nlog line 03\nlog line 04\nlog line 05\nlog line 06\nlog line 07\nlog line 08\nlog line 09\nlog line 10\nlog line 11\nlog line 12\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/05/info",
+      "text": "round=01\nrole=designer\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=.blt/docs/k2/questions/05-des.md\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/05/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/06/info",
+      "text": "round=01\nrole=architect\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=.blt/docs/k2/questions/06-arc.md\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/06/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k2/sessions/06/answered",
+      "text": "328007425 14\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/k3"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k3/run",
+      "text": "state=running\nkind=one\nprofile=\nwhy=\nfile=\nlimit=1\nbase=0\naudits=\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k3/sessions/01/info",
+      "text": "round=01\nrole=dev\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k3/sessions/01/exit",
+      "text": "0\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/k4"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k4/run",
+      "text": "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/k5"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k5/run",
+      "text": "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k5/sessions/01/info",
+      "text": "round=01\nrole=dev\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=.blt/docs/k5/questions/01-a.md\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k5/sessions/02/info",
+      "text": "round=01\nrole=dev\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=.blt/docs/k5/questions/02-b.md\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k5/sessions/02/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k5/sessions/03/info",
+      "text": "round=01\nrole=dev\nagent=codex\nmodel=m1\neffort=e1\nsid=\nquestion=.blt/docs/k5/questions/03-c.md\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k5/sessions/03/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "work/.blt/docs/k5/questions/03-c.md",
+      "text": "# Q\n\n?\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k5/sessions/04/info",
+      "text": "round=01\nrole=dev\nagent=claude\nmodel=m1\neffort=e1\nsid=s-4\nquestion=.blt/docs/k5/questions/04-d.md\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k5/sessions/04/exit",
+      "text": "0\n"
+    },
+    {
+      "write": "work/.blt/docs/k5/questions/04-d.md",
+      "text": "# Q\n\n?\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/k6"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k6/run",
+      "text": "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/k7"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k7/run",
+      "text": "state=running\nkind=one\nprofile=\nwhy=\nfile=\nlimit=1\nbase=0\naudits=\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/k7/sessions/01/info",
+      "text": "round=01\nrole=dev\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/k8"
+    },
+    {
+      "mkdir": "work/.blt/docs/k9"
+    }
+  ],
+  "stubs": {
+    "git": [
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      }
+    ],
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"k2\", \"status\": \"open\", \"title\": \"Task B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k2/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"k3\", \"status\": \"open\", \"title\": \"Task B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k3/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"k4\", \"status\": \"open\", \"title\": \"Task B4\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k4/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"k5\", \"status\": \"open\", \"title\": \"Task B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k5/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"k5\", \"status\": \"open\", \"title\": \"Task B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k5/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"k5\", \"status\": \"open\", \"title\": \"Task B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k5/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"k5\", \"status\": \"open\", \"title\": \"Task B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k5/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"k5\", \"status\": \"open\", \"title\": \"Task B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k5/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B6",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B6\", \"key\": \"k6\", \"status\": \"open\", \"title\": \"Task B6\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k6/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"k7\", \"status\": \"open\", \"title\": \"Task B7\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k7/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B8",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B8\", \"key\": \"k8\", \"status\": \"open\", \"title\": \"Task B8\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/k8/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "status": 1,
+        "stderr": "blt: cannot read issue B9\n"
+      }
+    ],
+    "claude": [
+      {
+        "args": [
+          "-p",
+          "--session-id",
+          "sa-1",
+          "--model",
+          "cm",
+          "--effort",
+          "ce",
+          "--permission-mode",
+          "auto",
+          "--add-dir",
+          "${CASE}/work",
+          "--add-dir",
+          "${CASE}/tmp/t-za",
+          "--append-system-prompt",
+          "SUPERVISED ZA",
+          "--",
+          "/blt-loop dev B1"
+        ],
+        "stdout": "za worked\n"
+      },
+      {
+        "args": [
+          "-p",
+          "--session-id",
+          "zb-1",
+          "--model",
+          "cm",
+          "--effort",
+          "ce",
+          "--permission-mode",
+          "auto",
+          "--add-dir",
+          "${CASE}/work",
+          "--add-dir",
+          "${CASE}/tmp/t-zb",
+          "--append-system-prompt",
+          "SUPERVISED ZB",
+          "--",
+          "/blt-loop dev B1"
+        ],
+        "status": 7,
+        "stdout": "zb failed\nsecond line\n"
+      },
+      {
+        "args": [
+          "-p",
+          "-r",
+          "zc-1",
+          "--model",
+          "cm",
+          "--effort",
+          "ce",
+          "--permission-mode",
+          "auto",
+          "--add-dir",
+          "${CASE}/work",
+          "--add-dir",
+          "${CASE}/tmp/t-zc",
+          "--append-system-prompt",
+          "SUPERVISED ZC",
+          "--",
+          "The person answered your question. Read the answer at the end of .blt/docs/kc1/questions/03-dev.md, then go on with your role."
+        ],
+        "stdout": "zc resumed\n"
+      },
+      {
+        "args": [
+          "-p",
+          "--session-id",
+          "zf-1",
+          "--model",
+          "cm",
+          "--effort",
+          "ce",
+          "--permission-mode",
+          "auto",
+          "--add-dir",
+          "${CASE}/work",
+          "--add-dir",
+          "${CASE}/tmp/t-zf",
+          "--append-system-prompt",
+          "SUPERVISED ZF",
+          "--",
+          "/blt-loop dev B1"
+        ],
+        "stdout": "zf ran\n"
+      }
+    ],
+    "codex": [
+      {
+        "args": [
+          "exec",
+          "--json",
+          "--skip-git-repo-check",
+          "-m",
+          "cm",
+          "-c",
+          "model_reasoning_effort=ce",
+          "--approve-for-me",
+          "--add-dir",
+          "${CASE}/work",
+          "--add-dir",
+          "${CASE}/tmp/t-zd",
+          "$blt-loop dev B1\n\nSUPERVISED ZD"
+        ],
+        "stdout": "{\"thread_id\":\"t-fixed\"}\n"
+      }
+    ],
+    "agy": [
+      {
+        "args": [
+          "--output-format",
+          "stream-json",
+          "--dangerously-skip-permissions",
+          "--model",
+          "am",
+          "--effort",
+          "ae",
+          "--add-dir",
+          "${CASE}/work",
+          "--add-dir",
+          "${CASE}/tmp/t-ze",
+          "-p",
+          "/blt-loop dev B1\n\nSUPERVISED ZE"
+        ],
+        "stdout": "{\"conversation_id\":\"a-fixed\"}\n"
+      }
+    ]
+  },
+  "calls": [
+    {
+      "args": [
+        "session",
+        "_run",
+        "${CASE}/work/za",
+        "start"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/za/info",
+          "before": "ended=",
+          "after": "\n",
+          "kind": "iso"
+        },
+        {
+          "target": "file:work/za/pid",
+          "after": "\n",
+          "kind": "pid"
+        },
+        {
+          "target": "file:work/.blt/docs/ka1/sessions.jsonl",
+          "before": "\"ended\":\"",
+          "after": "\"",
+          "kind": "iso"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "_run",
+        "${CASE}/work/zb",
+        "start"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/zb/info",
+          "before": "ended=",
+          "after": "\n",
+          "kind": "iso"
+        },
+        {
+          "target": "file:work/zb/pid",
+          "after": "\n",
+          "kind": "pid"
+        },
+        {
+          "target": "file:work/.blt/docs/kb1/sessions.jsonl",
+          "before": "\"ended\":\"",
+          "after": "\"",
+          "kind": "iso"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "_run",
+        "${CASE}/work/zc",
+        "resume"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/zc/info",
+          "before": "ended=",
+          "after": "\n",
+          "kind": "iso"
+        },
+        {
+          "target": "file:work/zc/pid",
+          "after": "\n",
+          "kind": "pid"
+        },
+        {
+          "target": "file:work/.blt/docs/kc1/sessions.jsonl",
+          "before": "\"ended\":\"",
+          "after": "\"",
+          "kind": "iso"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "_run",
+        "${CASE}/work/zd",
+        "start"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/zd/info",
+          "before": "ended=",
+          "after": "\n",
+          "kind": "iso"
+        },
+        {
+          "target": "file:work/zd/pid",
+          "after": "\n",
+          "kind": "pid"
+        },
+        {
+          "target": "file:work/.blt/docs/kd1/sessions.jsonl",
+          "before": "\"ended\":\"",
+          "after": "\"",
+          "kind": "iso"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "_run",
+        "${CASE}/work/ze",
+        "start"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/ze/info",
+          "before": "ended=",
+          "after": "\n",
+          "kind": "iso"
+        },
+        {
+          "target": "file:work/ze/pid",
+          "after": "\n",
+          "kind": "pid"
+        },
+        {
+          "target": "file:work/.blt/docs/ke1/sessions.jsonl",
+          "before": "\"ended\":\"",
+          "after": "\"",
+          "kind": "iso"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "_run",
+        "${CASE}/work/zf",
+        "start"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/zf/pid",
+          "after": "\n",
+          "kind": "pid"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "wait",
+        "B2",
+        "--timeout",
+        "0"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:xdg/state/blt-loop/1111111111111111/k2/sessions/03/info",
+          "before": "ended=",
+          "after": "\n",
+          "kind": "iso"
+        },
+        {
+          "target": "file:work/.blt/docs/k2/sessions.jsonl",
+          "before": "\"ended\":\"",
+          "after": "\"",
+          "kind": "iso"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "wait",
+        "B3",
+        "--timeout",
+        "0"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "wait",
+        "B4",
+        "--timeout",
+        "0"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "answer",
+        "B5",
+        ".blt/docs/k5/questions/xx-none.md"
+      ],
+      "cwd": "work",
+      "stdin": "yes\n"
+    },
+    {
+      "args": [
+        "session",
+        "answer",
+        "B5",
+        ".blt/docs/k5/questions/01-a.md"
+      ],
+      "cwd": "work",
+      "stdin": "yes\n"
+    },
+    {
+      "args": [
+        "session",
+        "answer",
+        "B5",
+        ".blt/docs/k5/questions/02-b.md"
+      ],
+      "cwd": "work",
+      "stdin": "yes\n"
+    },
+    {
+      "args": [
+        "session",
+        "answer",
+        "B5",
+        ".blt/docs/k5/questions/03-c.md"
+      ],
+      "cwd": "work",
+      "stdin": "yes\n"
+    },
+    {
+      "args": [
+        "session",
+        "answer",
+        "B5",
+        ".blt/docs/k5/questions/04-d.md"
+      ],
+      "cwd": "work",
+      "stdin": "   \n"
+    },
+    {
+      "args": [
+        "session",
+        "stop",
+        "B6"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "stop",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "_commit",
+        "B8",
+        "${CASE}/work/zq"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "_commit",
+        "B9",
+        "${CASE}/work/zq"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

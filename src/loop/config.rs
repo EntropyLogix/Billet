@@ -469,7 +469,7 @@ pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
 }
 
 impl LoopFile {
-    fn invoke_value(&self) -> Option<&str> {
+    pub(crate) fn invoke_value(&self) -> Option<&str> {
         self.value.as_ref()?.get("invoke")?.str()
     }
 }
@@ -490,7 +490,11 @@ fn indented(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn mode_block(out: &mut impl Write, project: &ProjectConfig, loop_name: &[u8]) -> io::Result<()> {
+pub(crate) fn mode_block(
+    out: &mut impl Write,
+    project: &ProjectConfig,
+    loop_name: &[u8],
+) -> io::Result<()> {
     if !project.problems.is_empty() {
         parts_line(
             out,
@@ -520,7 +524,12 @@ fn mode_block(out: &mut impl Write, project: &ProjectConfig, loop_name: &[u8]) -
     }
 }
 
-fn role_row<'a>(table: &mut String, agents: &mut BTreeSet<&'a str>, role: &str, item: &'a J) {
+pub(crate) fn role_row<'a>(
+    table: &mut String,
+    agents: &mut BTreeSet<&'a str>,
+    role: &str,
+    item: &'a J,
+) {
     let agent = item.get("agent").and_then(J::str).unwrap_or_default();
     let model = item.get("model").and_then(J::str).unwrap_or_default();
     let effort = item.get("effort").and_then(J::str).unwrap_or_default();
@@ -528,7 +537,7 @@ fn role_row<'a>(table: &mut String, agents: &mut BTreeSet<&'a str>, role: &str, 
     let _ = writeln!(table, "{role}\t{agent}\t{model}\t{effort}");
 }
 
-fn role_rows(out: &mut impl Write, table: &[u8]) -> io::Result<()> {
+pub(crate) fn role_rows(out: &mut impl Write, table: &[u8]) -> io::Result<()> {
     for line in loop_text::lines(table) {
         let mut fields = line.split(|b| *b == b'\t');
         let role = fields.next().unwrap_or_default();
@@ -604,7 +613,7 @@ fn skill_file(agent: &str, root: &Path) -> Option<Vec<u8>> {
     })
 }
 
-fn agent_problems(agents: &BTreeSet<&str>, root: &Path) -> Vec<u8> {
+pub(crate) fn agent_problems(agents: &BTreeSet<&str>, root: &Path) -> Vec<u8> {
     let mut out = Vec::new();
     for agent in agents {
         if on_path(agent, Some(root)).is_none() {
@@ -623,6 +632,53 @@ fn agent_problems(agents: &BTreeSet<&str>, root: &Path) -> Vec<u8> {
         }
     }
     out
+}
+
+pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
+    let mut table = String::new();
+    let mut agents = BTreeSet::new();
+    role_row(
+        &mut table,
+        &mut agents,
+        "designer",
+        item.get("designer").unwrap_or(&J::Null),
+    );
+    role_row(
+        &mut table,
+        &mut agents,
+        "architect",
+        item.get("architect").unwrap_or(&J::Null),
+    );
+    role_row(
+        &mut table,
+        &mut agents,
+        "dev",
+        item.get("dev").unwrap_or(&J::Null),
+    );
+    let audit = item.get("audit").unwrap_or(&J::Null);
+    role_row(
+        &mut table,
+        &mut agents,
+        "lead",
+        audit.get("lead").unwrap_or(&J::Null),
+    );
+    if let Some(J::Arr(extras)) = audit.get("extra") {
+        for (index, extra) in extras.iter().enumerate() {
+            role_row(
+                &mut table,
+                &mut agents,
+                &format!("audit-{}", index + 2),
+                extra,
+            );
+        }
+    }
+    role_row(
+        &mut table,
+        &mut agents,
+        "closer",
+        item.get("closer").unwrap_or(&J::Null),
+    );
+    (table, agents)
 }
 
 fn profile_rows<'a>(out: &mut impl Write, supervisor: &'a J) -> io::Result<BTreeSet<&'a str>> {
@@ -658,47 +714,9 @@ fn profile_rows<'a>(out: &mut impl Write, supervisor: &'a J) -> io::Result<BTree
         };
         let rounds = item.get("rounds").and_then(J::num).unwrap_or(3.0).floor();
         let _ = writeln!(table, "profile\tProfile {name}{mark}, rounds: {rounds}");
-        role_row(
-            &mut table,
-            &mut agents,
-            "designer",
-            item.get("designer").unwrap_or(&J::Null),
-        );
-        role_row(
-            &mut table,
-            &mut agents,
-            "architect",
-            item.get("architect").unwrap_or(&J::Null),
-        );
-        role_row(
-            &mut table,
-            &mut agents,
-            "dev",
-            item.get("dev").unwrap_or(&J::Null),
-        );
-        let audit = item.get("audit").unwrap_or(&J::Null);
-        role_row(
-            &mut table,
-            &mut agents,
-            "lead",
-            audit.get("lead").unwrap_or(&J::Null),
-        );
-        if let Some(J::Arr(extras)) = audit.get("extra") {
-            for (index, extra) in extras.iter().enumerate() {
-                role_row(
-                    &mut table,
-                    &mut agents,
-                    &format!("audit-{}", index + 2),
-                    extra,
-                );
-            }
-        }
-        role_row(
-            &mut table,
-            &mut agents,
-            "closer",
-            item.get("closer").unwrap_or(&J::Null),
-        );
+        let (rows, more) = profile_table(item);
+        table.push_str(&rows);
+        agents.extend(more);
     }
     role_rows(out, table.as_bytes())?;
     Ok(agents)

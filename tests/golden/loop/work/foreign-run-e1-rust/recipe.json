@@ -1,0 +1,185 @@
+{
+  "source": "written",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config",
+    "BLT_LOOP_INTERNAL": "1",
+    "CLAUDECODE": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000001"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\"loop\":{\"mode\":\"checkout\"}}\n"
+    },
+    {
+      "write": "home/.claude/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/c00000000001/run",
+      "text": "garbage\nstate=running\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/c00000000001/roles",
+      "text": "designer\tclaude\t\t\n"
+    }
+  ],
+  "stubs": {
+    "git": [
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      }
+    ],
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"c00000000001\", \"status\": \"open\", \"title\": \"Task B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"c00000000001\", \"status\": \"open\", \"title\": \"Task B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"c00000000001\", \"status\": \"open\", \"title\": \"Task B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "calls": [
+    {
+      "args": [
+        "status",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "work",
+        "B1"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:work/.blt/docs/c00000000001/sessions.jsonl",
+          "before": "\"started\":\"",
+          "after": "\"",
+          "kind": "iso"
+        },
+        {
+          "target": "file:work/.blt/docs/c00000000001/sessions.jsonl",
+          "before": "\"part_started\":\"",
+          "after": "\"",
+          "kind": "iso"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "stop",
+        "B1"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

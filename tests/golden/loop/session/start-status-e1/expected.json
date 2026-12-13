@@ -1,0 +1,110 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B8 (open)\n\nContract audit: .blt/docs/c00000000008/contract-audit.md [by hand]\n  verdict: changes needed\nNo review rounds yet.\n\nNext: blt-loop dev B8, optionally after blt-loop design B8, blt-loop arch B8 and blt-loop audit B8\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "mkdir: cannot create directory '<case>/xdg/state/blt-loop/1111111111111111/c00000000008/sessions': File exists\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B11 (review)\nCode:  WARNING: .blt/docs/c00000000011/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000011/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B11 (the lead; extra auditors in parallel: blt-loop audit B11 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "cat: <case>/xdg/state/blt-loop/1111111111111111/c00000000011/roles: No such file or directory\nblt-loop: the run of B11 has no extra auditor 2: it has 0, numbered from 2.\nNext: blt-loop audit B11 (the lead; extra auditors in parallel: blt-loop audit B11 --extra)\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B13 (review)\nCode:  WARNING: .blt/docs/c00000000013/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000013/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B13 (the lead; extra auditors in parallel: blt-loop audit B13 --extra)\n"
+  },
+  {
+    "files": {
+      "work/.blt/docs/c00000000013/review": {
+        "directory": true
+      },
+      "work/.blt/docs/c00000000013/review/round-01": {
+        "directory": true
+      },
+      "work/.blt/docs/c00000000013/review/round-01/audit-2.md": {
+        "file": "# Audit: B13, round 01 (2)\n\n## Verdict\n\n## Code state\n\n## Findings\n\n### 2-1 (P?) Title\n\n- Kind: normal use | forced failure | rare system\n- Where:\n- Problem:\n- Reproduce:\n- Expected:\n\n## Verified claims\n\n## Not verified\n"
+      }
+    },
+    "status": 2,
+    "stderr": "mkdir: cannot create directory '<case>/xdg/state/blt-loop/1111111111111111/c00000000013/sessions': File exists\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B16 (review)\nCode:  WARNING: .blt/docs/c00000000016/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000016/review/round-01\n  handoff: missing\n  report 2: changes needed [by hand]\n  decision: none\n\nNext: blt-loop audit B16 (the lead; reports: 2)\n"
+  },
+  {
+    "files": {
+      "xdg/state/blt-loop/1111111111111111/c00000000016/sessions/02": {
+        "directory": true
+      }
+    },
+    "status": 2,
+    "stderr": "mkdir: cannot create directory '<case>/work/.blt/docs/c00000000016/questions': File exists\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B17 (review)\nCode:  WARNING: .blt/docs/c00000000017/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000017/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B17 (the lead; extra auditors in parallel: blt-loop audit B17 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "mkdir: cannot create directory '<case>/xdg/state/blt-loop/1111111111111111/c00000000017/sessions': File exists\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B18 (review)\nCode:  WARNING: .blt/docs/c00000000018/review/round-01/handoff.md is missing; the developer did not hand over this round.\n\nRound 01: .blt/docs/c00000000018/review/round-01\n  handoff: missing\n  reports: none\n  decision: none\n\nNext: blt-loop audit B18 (the lead; extra auditors in parallel: blt-loop audit B18 --extra)\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "mkdir: cannot create directory '<case>/xdg/state/blt-loop/1111111111111111/c00000000018/sessions': File exists\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "Issue: B19 (open)\nNo review rounds yet.\n\nNext: blt-loop dev B19, optionally after blt-loop design B19, blt-loop arch B19 and blt-loop audit B19\n"
+  },
+  {
+    "files": {
+      "work/.blt/docs/c00000000019/review": {
+        "directory": true
+      },
+      "work/.blt/docs/c00000000019/review/round-01": {
+        "directory": true
+      },
+      "work/.blt/docs/c00000000019/review/round-01/handoff.md": {
+        "file": "# Handoff: B19, round 01\n\n## Summary\n\n## Changes\n\n## Evidence\n\n| Item | Evidence (test file:line, or command and result) |\n| --- | --- |\n\n## Contract notes\n\n## Checks run\n\n## Disputed\n\n## Unrelated problems recorded\n\nFingerprint: as the last step, run `blt-loop fingerprint` in the worktree above and put its output here\n"
+      }
+    },
+    "status": 2,
+    "stderr": "mkdir: cannot create directory '<case>/xdg/state/blt-loop/1111111111111111/c00000000019/sessions': File exists\n",
+    "stdout": ""
+  }
+]

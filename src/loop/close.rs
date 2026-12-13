@@ -130,6 +130,7 @@ pub(super) struct Close {
     conflict_approval: Vec<u8>,
     conflict_pending: Vec<u8>,
     conflict_passed: Vec<u8>,
+    pub(crate) own_session: Option<PathBuf>,
 }
 
 impl Close {
@@ -178,6 +179,7 @@ impl Close {
             conflict_approval: Vec::new(),
             conflict_pending: Vec::new(),
             conflict_passed: Vec::new(),
+            own_session: None,
         }
     }
 
@@ -265,7 +267,7 @@ impl Close {
     }
 
     fn session_running(&self) -> bool {
-        SessionState::new(&self.issue).closer_session_running()
+        SessionState::new(&self.issue).closer_session_running_except(self.own_session.as_deref())
     }
 
     fn check_registry(&self) -> CloseResult<()> {
@@ -1159,7 +1161,7 @@ fn commit_issue_files(ctx: &Close) -> CloseResult<Vec<u8>> {
     Ok(committed)
 }
 
-fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>) -> CloseResult<()> {
+fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>, from_session: bool) -> CloseResult<()> {
     if ctx.issue.status == "closed" {
         match status::archive_state(&ctx.issue) {
             "committed" | "uncommitted" => return Err(finish_archived(ctx)),
@@ -1279,6 +1281,23 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>) -> CloseResult<()> {
                 ],
             )
             .is_some_and(|out| out.status.success());
+        }
+        if from_session && (remove_worktree.is_some() || delete_branch) {
+            let flag = if ctx.conflict_active {
+                "--finish-conflict"
+            } else {
+                "--finish"
+            };
+            let mut out = io::stdout().lock();
+            let _ = writeln!(
+                out,
+                "Not committed: {} has closer steps left: {} close {} {}",
+                ctx.issue.id,
+                String::from_utf8_lossy(&ctx.loop_command()),
+                ctx.issue.id,
+                flag
+            );
+            return Ok(());
         }
     } else if ctx.conflict_mode == Some(ConflictMode::Finish) {
         return Err(conflict::conflict_refusal(
@@ -1450,6 +1469,15 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>) -> CloseResult<()> {
         }
     }
     let mut out = io::stdout().lock();
+    if from_session {
+        for line in &lines {
+            if line.starts_with(b"Commit: ") {
+                let _ = out.write_all(line);
+                let _ = out.write_all(b"\n");
+            }
+        }
+        return Ok(());
+    }
     let _ = out.write_all(format!("{}: finished\n", ctx.issue.id).as_bytes());
     for line in &lines {
         let _ = out.write_all(line);
@@ -1482,6 +1510,29 @@ fn load_close(id: &OsStr, self_path: &Path) -> Result<(Issue, Vec<u8>), u8> {
     let here = issue::working_dir_and_tools()?;
     let issue = issue::load(id, &here)?;
     Ok((issue, loop_name))
+}
+
+pub(crate) fn session_commit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    let id = args.first().map(|arg| arg.as_os_str()).unwrap_or_default();
+    let own = args.get(1).map(PathBuf::from);
+    let here = match issue::working_dir_and_tools() {
+        Ok(here) => here,
+        Err(code) => return Ok(code),
+    };
+    let issue = match issue::load(id, &here) {
+        Ok(issue) => issue,
+        Err(code) => return Ok(code),
+    };
+    if !status::new_case(&issue) {
+        return Ok(0);
+    }
+    let loop_name = issue::loop_name(self_path);
+    let mut ctx = Close::new(issue, loop_name, self_path);
+    ctx.own_session = own;
+    match finish_run(&mut ctx, None, true) {
+        Ok(()) => Ok(0),
+        Err(code) => Ok(code),
+    }
 }
 
 fn close_finish(args: &[OsString], self_path: &Path) -> io::Result<u8> {
@@ -1529,7 +1580,7 @@ fn close_finish(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     if finish_flag == Some(b"--finish-conflict") {
         ctx.conflict_mode = Some(ConflictMode::Finish);
     }
-    match finish_run(&mut ctx, finish_summary) {
+    match finish_run(&mut ctx, finish_summary, false) {
         Ok(()) => Ok(0),
         Err(code) => Ok(code),
     }

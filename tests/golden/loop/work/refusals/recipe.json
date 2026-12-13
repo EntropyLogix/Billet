@@ -1,0 +1,315 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config",
+    "BLT_LOOP_INTERNAL": "1",
+    "CLAUDECODE": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "home/.claude/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    }
+  ],
+  "stubs": {
+    "git": [
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "-C",
+          "${CASE}/work",
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "-C",
+          "${CASE}/work",
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      }
+    ],
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"c00000000001\", \"status\": \"open\", \"title\": \"Task B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000001/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"c00000000002\", \"status\": \"open\", \"title\": \"Task B2\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000002/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"c00000000003\", \"status\": \"closed\", \"title\": \"Task B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000003/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B4",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B4\", \"key\": \"c00000000004\", \"status\": \"open\", \"title\": \"Task B4\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000004/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"c00000000005\", \"status\": \"open\", \"title\": \"Task B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000005/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B6",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B6\", \"key\": \"c00000000006\", \"status\": \"open\", \"title\": \"Task B6\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000006/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "status": 1,
+        "stderr": "blt: cannot read issue B7\n"
+      },
+      {
+        "args": [
+          "show",
+          "B9",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B9\", \"key\": \"c00000000009\", \"status\": \"open\", \"title\": \"Task B9\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000009/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "calls": [
+    {
+      "args": [
+        "work",
+        "B1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "work",
+        "B2"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\":{\"mode\":\"bogus\"}}\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "work",
+        "B3"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/config.json",
+          "text": "{\"loop\":{\"mode\":\"checkout\"}}\n"
+        },
+        {
+          "mkdir": "work/.blt/docs/c00000000003"
+        },
+        {
+          "write": "work/.blt/docs/c00000000003/summary.md",
+          "text": "# Summary\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "work",
+        "B4"
+      ],
+      "cwd": "work",
+      "unset_env": [
+        "CLAUDECODE"
+      ]
+    },
+    {
+      "args": [
+        "work",
+        "B5"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"invoke\":\"here\"}\n"
+        }
+      ],
+      "unset_env": [
+        "CLAUDECODE"
+      ]
+    },
+    {
+      "args": [
+        "work",
+        "B6"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "junk\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "work",
+        "B7"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "work",
+        "B9"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/state/blt-loop/1111111111111111/c00000000009/run",
+          "text": "state=running\nkind=one\nprofile=\nwhy=\nfile=\nlimit=1\nbase=0\naudits=\nstarted=2026-01-02T03:00:00Z\n"
+        }
+      ]
+    },
+    {
+      "args": [
+        "work",
+        "B10",
+        "--rounds",
+        "0"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "stubs": {
+    "claude": [
+      {
+        "args": [
+          "-p",
+          "--session-id",
+          "${ANY}",
+          "--model",
+          "m1",
+          "--effort",
+          "e1",
+          "--permission-mode",
+          "auto",
+          "--add-dir",
+          "${ANY}",
+          "--",
+          "Run this shell command: printf '%s-%s' blt-loop probe-ok\nThen reply with its output only."
+        ],
+        "stdout": "blt-loop-probe-ok\n"
+      }
+    ],
+    "agy": [
+      {
+        "args": [
+          "--output-format",
+          "stream-json",
+          "--dangerously-skip-permissions",
+          "--model",
+          "m2",
+          "--effort",
+          "e2",
+          "--add-dir",
+          "${ANY}",
+          "-p",
+          "Run this shell command: printf '%s-%s' blt-loop probe-ok\nThen reply with its output only."
+        ],
+        "status": 1,
+        "stdout": "agy line 1\nagy line 2\nagy line 3\nagy line 4\nagy line 5\nagy line 6\nagy line 7\nagy line 8\nagy line 9\nagy line 10\nagy line 11\nagy line 12\n"
+      }
+    ]
+  },
+  "calls": [
+    {
+      "args": [
+        "session",
+        "probe",
+        "claude",
+        "m1",
+        "e1"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "probe",
+        "agy",
+        "m2",
+        "e2"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "probe",
+        "codex",
+        "m3",
+        "e3"
+      ],
+      "cwd": "work",
+      "env": {
+        "PATH": "/usr/bin:/bin"
+      }
+    },
+    {
+      "args": [
+        "session",
+        "probe",
+        "zed",
+        "m",
+        "e"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

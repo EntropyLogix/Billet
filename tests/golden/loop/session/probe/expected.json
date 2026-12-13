@@ -1,0 +1,26 @@
+[
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "probe claude, m1, e1: ok\n"
+  },
+  {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "probe agy, m2, e2: failed (exit code 1), the end of its output:\n  agy line 3\n  agy line 4\n  agy line 5\n  agy line 6\n  agy line 7\n  agy line 8\n  agy line 9\n  agy line 10\n  agy line 11\n  agy line 12\n"
+  },
+  {
+    "files": {},
+    "status": 1,
+    "stderr": "",
+    "stdout": "probe codex, m3, e3: failed: codex is not on PATH\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: unsupported agent \"zed\"; use claude, codex or agy\n",
+    "stdout": ""
+  }
+]

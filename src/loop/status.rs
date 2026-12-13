@@ -134,7 +134,7 @@ pub(crate) fn contract_authors(issue: &Issue) -> &'static str {
     }
 }
 
-fn finding_owners(issue: &Issue) -> &'static str {
+pub(crate) fn finding_owners(issue: &Issue) -> &'static str {
     let section = section(&issue.path("contract-audit.md"), "Findings");
     let mut designer = false;
     let mut architect = false;

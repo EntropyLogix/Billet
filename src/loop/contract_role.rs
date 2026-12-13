@@ -148,7 +148,11 @@ pub(crate) fn run_loaded(
     show_role(&issue, role, &claim, loop_name, self_path)
 }
 
-fn gate(issue: &Issue, role: Role, loop_name: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+pub(crate) fn gate(
+    issue: &Issue,
+    role: Role,
+    loop_name: &[u8],
+) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
     let id = &issue.id;
     let label = role.label();
     if matches!(issue.status.as_str(), "open" | "claimed") && !issue.deferred.is_empty() {

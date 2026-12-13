@@ -1,0 +1,241 @@
+[
+  {
+    "files": {
+      "tmp/t-za": null,
+      "work/.blt/docs/ka1/sessions.jsonl": {
+        "file": "{\"role\":\"dev\",\"round\":\"01\",\"auditor\":\"\",\"agent\":\"claude\",\"model\":\"cm\",\"effort\":\"ce\",\"session\":\"sa-1\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"0\",\"question\":\".blt/docs/ka1/questions/01-dev.md\"}\n"
+      },
+      "work/za/exit": {
+        "file": "0\n"
+      },
+      "work/za/info": {
+        "file": "id=B1\nroot=<case>/work\ndocs=.blt/docs/ka1\nstate=<case>/xdg/state/blt-loop/1111111111111111/ka1\nrole=dev\nround=01\nauditor=\nagent=claude\nmodel=cm\neffort=ce\nsid=sa-1\nquestion=.blt/docs/ka1/questions/01-dev.md\ntmp=<tmp>/t-za\nworktree=<case>/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\nended=<iso>\n"
+      },
+      "work/za/log": {
+        "file": "za worked\n"
+      },
+      "work/za/pid": {
+        "file": "<pid>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "tmp/t-zb": null,
+      "work/.blt/docs/kb1/sessions.jsonl": {
+        "file": "{\"role\":\"dev\",\"round\":\"01\",\"auditor\":\"\",\"agent\":\"claude\",\"model\":\"cm\",\"effort\":\"ce\",\"session\":\"zb-1\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"7\",\"question\":\".blt/docs/kb1/questions/01-dev.md\"}\n"
+      },
+      "work/zb/exit": {
+        "file": "7\n"
+      },
+      "work/zb/info": {
+        "file": "id=B1\nroot=<case>/work\ndocs=.blt/docs/kb1\nstate=<case>/xdg/state/blt-loop/1111111111111111/kb1\nrole=dev\nround=01\nauditor=\nagent=claude\nmodel=cm\neffort=ce\nsid=zb-1\nquestion=.blt/docs/kb1/questions/01-dev.md\ntmp=<tmp>/t-zb\nworktree=<case>/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\nended=<iso>\n"
+      },
+      "work/zb/log": {
+        "file": "zb failed\nsecond line\n"
+      },
+      "work/zb/pid": {
+        "file": "<pid>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.blt/docs/kc1/sessions.jsonl": {
+        "file": "{\"role\":\"dev\",\"round\":\"01\",\"auditor\":\"\",\"agent\":\"claude\",\"model\":\"cm\",\"effort\":\"ce\",\"session\":\"zc-1\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"0\",\"question\":\".blt/docs/kc1/questions/03-dev.md\"}\n"
+      },
+      "work/zc/exit": {
+        "file": "0\n"
+      },
+      "work/zc/info": {
+        "file": "id=B1\nroot=<case>/work\ndocs=.blt/docs/kc1\nstate=<case>/xdg/state/blt-loop/1111111111111111/kc1\nrole=dev\nround=01\nauditor=\nagent=claude\nmodel=cm\neffort=ce\nsid=zc-1\nquestion=.blt/docs/kc1/questions/03-dev.md\ntmp=<tmp>/t-zc\nworktree=<case>/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\nended=<iso>\n"
+      },
+      "work/zc/log": {
+        "file": "zc resumed\n"
+      },
+      "work/zc/pid": {
+        "file": "<pid>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "tmp/t-zd": null,
+      "work/.blt/docs/kd1/sessions.jsonl": {
+        "file": "{\"role\":\"dev\",\"round\":\"01\",\"auditor\":\"\",\"agent\":\"codex\",\"model\":\"cm\",\"effort\":\"ce\",\"session\":\"t-fixed\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"0\",\"question\":\".blt/docs/kd1/questions/01-dev.md\"}\n"
+      },
+      "work/zd/exit": {
+        "file": "0\n"
+      },
+      "work/zd/info": {
+        "file": "id=B1\nroot=<case>/work\ndocs=.blt/docs/kd1\nstate=<case>/xdg/state/blt-loop/1111111111111111/kd1\nrole=dev\nround=01\nauditor=\nagent=codex\nmodel=cm\neffort=ce\nquestion=.blt/docs/kd1/questions/01-dev.md\ntmp=<tmp>/t-zd\nworktree=<case>/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=$blt-loop dev B1\nsid=t-fixed\nended=<iso>\n"
+      },
+      "work/zd/log": {
+        "file": "{\"thread_id\":\"t-fixed\"}\n"
+      },
+      "work/zd/pid": {
+        "file": "<pid>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "tmp/t-ze": null,
+      "work/.blt/docs/ke1/sessions.jsonl": {
+        "file": "{\"role\":\"dev\",\"round\":\"01\",\"auditor\":\"\",\"agent\":\"agy\",\"model\":\"am\",\"effort\":\"ae\",\"session\":\"a-fixed\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"0\",\"question\":\".blt/docs/ke1/questions/01-dev.md\"}\n"
+      },
+      "work/ze/exit": {
+        "file": "0\n"
+      },
+      "work/ze/info": {
+        "file": "id=B1\nroot=<case>/work\ndocs=.blt/docs/ke1\nstate=<case>/xdg/state/blt-loop/1111111111111111/ke1\nrole=dev\nround=01\nauditor=\nagent=agy\nmodel=am\neffort=ae\nquestion=.blt/docs/ke1/questions/01-dev.md\ntmp=<tmp>/t-ze\nworktree=<case>/work\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\ncall=/blt-loop dev B1\nsid=a-fixed\nended=<iso>\n"
+      },
+      "work/ze/log": {
+        "file": "{\"conversation_id\":\"a-fixed\"}\n"
+      },
+      "work/ze/pid": {
+        "file": "<pid>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/zf/log": {
+        "file": "zf ran\n"
+      },
+      "work/zf/pid": {
+        "file": "<pid>\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "work/.blt/docs/k2/sessions.jsonl": {
+        "file": "{\"role\":\"audit-2\",\"round\":\"01\",\"auditor\":\"2\",\"agent\":\"claude\",\"model\":\"m1\",\"effort\":\"e1\",\"session\":\"\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"gone\",\"question\":\"\"}\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/02/reported": {
+        "file": "ended\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/03/exit": {
+        "file": "gone\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/03/info": {
+        "file": "round=01\nrole=audit-2\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=\nauditor=2\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\nended=<iso>\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/03/reported": {
+        "file": "ended\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/04/reported": {
+        "file": "ended\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/05/reported": {
+        "file": "question 3763051511 15\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/06/reported": {
+        "file": "ended\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "01-dev: running\n01-lead: ended, stopped by blt-loop session stop\n01-audit-2: ended, the process is gone without an exit code\n  log: <case>/xdg/state/blt-loop/1111111111111111/k2/sessions/03/log, its end:\n01-audit-3: ended, exit code 7\n  log: <case>/xdg/state/blt-loop/1111111111111111/k2/sessions/04/log, its end:\n    log line 03\n    log line 04\n    log line 05\n    log line 06\n    log line 07\n    log line 08\n    log line 09\n    log line 10\n    log line 11\n    log line 12\n01-designer: question for the person in .blt/docs/k2/questions/05-des.md\n01-architect: ended, exit code 0\n"
+  },
+  {
+    "files": {
+      "xdg/state/blt-loop/1111111111111111/k3/run": {
+        "file": "kind=one\nprofile=\nwhy=\nfile=\nlimit=1\nbase=0\naudits=\nstarted=2026-01-02T03:00:00Z\nstate=ended\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k3/sessions/01/reported": {
+        "file": "ended\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "01-dev: ended, exit code 0\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": "No session of B4 is running or waiting to be reported.\n"
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: no session of B5 has the question file .blt/docs/k5/questions/xx-none.md.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the session 01-dev still runs; wait for it with blt-loop session wait B5\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: .blt/docs/k5/questions/02-b.md has no question without an answer.\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the codex session id of 01-dev is not in its log, so blt-loop cannot resume it.\nNext: show the log <case>/xdg/state/blt-loop/1111111111111111/k5/sessions/03/log to the person\n",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt-loop: the answer on standard input is empty.\n",
+    "stdout": ""
+  },
+  {
+    "files": {
+      "xdg/state/blt-loop/1111111111111111/k6/run": {
+        "file": "kind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-02T03:00:00Z\nstate=stopped\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "No session of B6 was running.\nThe run of B6 is stopped; a new run starts with blt-loop work B6\n"
+  },
+  {
+    "files": {
+      "xdg/state/blt-loop/1111111111111111/k7/run": {
+        "file": "kind=one\nprofile=\nwhy=\nfile=\nlimit=1\nbase=0\naudits=\nstarted=2026-01-02T03:00:00Z\nstate=stopped\n"
+      }
+    },
+    "status": 0,
+    "stderr": "",
+    "stdout": "No session of B7 was running.\nThe run of B7 is stopped.\n"
+  },
+  {
+    "files": {},
+    "status": 0,
+    "stderr": "",
+    "stdout": ""
+  },
+  {
+    "files": {},
+    "status": 2,
+    "stderr": "blt: cannot read issue B9\n",
+    "stdout": ""
+  }
+]

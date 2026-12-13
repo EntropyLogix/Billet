@@ -1,0 +1,128 @@
+{
+  "source": "written",
+  "ported": true,
+  "env": {
+    "APPDATA": "${CASE}/xdg/config",
+    "BLT_LOOP_INTERNAL": "1",
+    "CLAUDECODE": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\"loop\":{\"mode\":\"checkout\"}}\n"
+    },
+    {
+      "write": "home/.claude/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000005"
+    },
+    {
+      "write": "work/.blt/docs/c00000000005/questions",
+      "text": "not a dir\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000007"
+    },
+    {
+      "write": "work/.blt/docs/c00000000007/questions",
+      "text": "not a dir\n"
+    }
+  ],
+  "stubs": {
+    "git": [
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      }
+    ],
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B5",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B5\", \"key\": \"c00000000005\", \"status\": \"open\", \"title\": \"Task B5\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000005/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B7",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B7\", \"key\": \"c00000000007\", \"status\": \"open\", \"title\": \"Task B7\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000007/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "calls": [
+    {
+      "args": [
+        "session",
+        "one",
+        "B5",
+        "design"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "xdg/config/blt/loop.json",
+          "text": "{\"invoke\":\"here\"}\n"
+        }
+      ],
+      "normalize": [
+        {
+          "target": "file:xdg/state/blt-loop/1111111111111111/c00000000005/run",
+          "before": "started=",
+          "after": "\n",
+          "kind": "iso"
+        }
+      ]
+    },
+    {
+      "args": [
+        "session",
+        "one",
+        "B7",
+        "audit"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "file:xdg/state/blt-loop/1111111111111111/c00000000007/run",
+          "before": "started=",
+          "after": "\n",
+          "kind": "iso"
+        }
+      ]
+    }
+  ]
+}

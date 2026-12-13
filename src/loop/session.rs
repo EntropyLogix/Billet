@@ -1,0 +1,1493 @@
+mod process;
+mod worker;
+
+use crate::issue::{self, Issue, value};
+use crate::session_state::{self, SessionState, StartBlock, record_session, set_value};
+use crate::{close, config, contract_role, os_from_bytes, path_bytes, review_role, status, text};
+use std::collections::BTreeSet;
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub(crate) struct Run<'a> {
+    pub issue: Issue,
+    state: std::cell::OnceCell<SessionState>,
+    pub loop_name: Vec<u8>,
+    pub self_path: &'a Path,
+}
+
+impl<'a> Run<'a> {
+    pub(crate) fn load(id: &OsStr, here: &Path, self_path: &'a Path) -> Result<Run<'a>, u8> {
+        let issue = issue::load(id, here)?;
+        Ok(Run {
+            issue,
+            state: std::cell::OnceCell::new(),
+            loop_name: issue::loop_name(self_path),
+            self_path,
+        })
+    }
+
+    pub(crate) fn state(&self) -> &SessionState {
+        self.state.get_or_init(|| SessionState::new(&self.issue))
+    }
+}
+
+pub(crate) struct Setting {
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
+}
+
+struct RoleCall {
+    key: String,
+    round: String,
+    number: String,
+    call: String,
+    report: Option<String>,
+    setting: Setting,
+}
+
+pub(crate) struct Roles {
+    pub table: Vec<u8>,
+    pub chosen: String,
+    pub why: String,
+    pub file: Vec<u8>,
+    pub rounds: Option<String>,
+}
+
+pub(crate) enum Form {
+    Work,
+    One,
+}
+
+fn deny(message: &[u8], lines: &[Vec<u8>]) -> u8 {
+    close::refuse_lines(message, lines)
+}
+
+fn refuse_next(run: &Run, message: &[u8]) -> u8 {
+    let step = status::next_step(&run.issue, &run.loop_name);
+    if step == b"none" {
+        deny(message, &[])
+    } else {
+        deny(message, &[[b"Next: ".as_slice(), &step].concat()])
+    }
+}
+
+pub(crate) fn wait_or_stop(run: &Run) -> Vec<u8> {
+    let mut line = b"Next: wait for it with ".to_vec();
+    line.extend_from_slice(&run.loop_name);
+    line.extend_from_slice(b" session wait ");
+    line.extend_from_slice(run.issue.id.as_bytes());
+    line.extend_from_slice(b", or stop it with ");
+    line.extend_from_slice(&run.loop_name);
+    line.extend_from_slice(b" session stop ");
+    line.extend_from_slice(run.issue.id.as_bytes());
+    line
+}
+
+fn need_run(run: &Run) -> Result<(), u8> {
+    if run.state().run_state() != "running" {
+        let mut next = b"Next: the person runs ".to_vec();
+        next.extend_from_slice(&run.loop_name);
+        next.extend_from_slice(b" work ");
+        next.extend_from_slice(run.issue.id.as_bytes());
+        return Err(deny(
+            format!("{} has no running supervisor run.", run.issue.id).as_bytes(),
+            &[next],
+        ));
+    }
+    if run.state().run_kind() == "one" {
+        return Err(deny(
+            format!(
+                "{} has a run of one role, not a supervisor run; session start starts no role in it.",
+                run.issue.id
+            )
+            .as_bytes(),
+            &[wait_or_stop(run)],
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn own_agent() -> String {
+    if env::var_os("CLAUDECODE").as_deref() == Some(OsStr::new("1")) {
+        "claude".to_string()
+    } else if env::var_os("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty()) {
+        "codex".to_string()
+    } else if env::var_os("ANTIGRAVITY_AGENT").as_deref() == Some(OsStr::new("1")) {
+        "agy".to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn loop_file_refusal(file: &config::LoopFile, problems: &[u8], loop_name: &[u8]) -> u8 {
+    let mut message = b"the loop file ".to_vec();
+    message.extend_from_slice(&file.path);
+    message.extend_from_slice(b" is not valid:");
+    let mut lines: Vec<Vec<u8>> = text::lines(problems).map(|line| line.to_vec()).collect();
+    let mut next = b"Next: the person runs ".to_vec();
+    next.extend_from_slice(loop_name);
+    next.extend_from_slice(b" config, or corrects the file by hand");
+    lines.push(next);
+    deny(&message, &lines)
+}
+
+fn default_profile(value: &crate::json::J, agent: &str) -> Option<(String, String)> {
+    let d = value.get("supervisor")?.get("default")?;
+    if let Some(name) = d.str() {
+        return Some((name.to_string(), "default".to_string()));
+    }
+    if !agent.is_empty()
+        && let Some(name) = d.get(agent).and_then(crate::json::J::str)
+    {
+        return Some((name.to_string(), format!("default for {agent}")));
+    }
+    if let Some(name) = d.get("*").and_then(crate::json::J::str) {
+        return Some((name.to_string(), "default for *".to_string()));
+    }
+    None
+}
+
+pub(crate) fn choose_roles(
+    run: &Run,
+    file: &config::LoopFile,
+    profile: Option<&str>,
+    extra_next: &[u8],
+    form: Form,
+) -> Result<Roles, u8> {
+    let mut roles = Roles {
+        table: Vec::new(),
+        chosen: String::new(),
+        why: String::new(),
+        file: file.path.clone(),
+        rounds: None,
+    };
+    let has_supervisor = file
+        .value
+        .as_ref()
+        .is_some_and(|value| value.get("supervisor").is_some());
+    if !file.present || (file.problems.is_empty() && !has_supervisor) {
+        if profile.is_some() {
+            let mut next = b"Next: the person runs ".to_vec();
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" config");
+            if !file.present {
+                let mut message = b"--profile needs the loop file ".to_vec();
+                message.extend_from_slice(&file.path);
+                message.extend_from_slice(b", and it does not exist.");
+                return Err(deny(&message, &[next]));
+            }
+            let mut message = b"--profile needs profiles in the loop file ".to_vec();
+            message.extend_from_slice(&file.path);
+            message.extend_from_slice(b"; it has no \"supervisor\" key.");
+            return Err(deny(&message, &[next]));
+        }
+        let agent = own_agent();
+        if agent.is_empty() {
+            let mut message = if file.present {
+                let mut out = b"the loop file ".to_vec();
+                out.extend_from_slice(&file.path);
+                out.extend_from_slice(b" has no \"supervisor\" key,".as_slice());
+                out
+            } else {
+                let mut out = b"there is no loop file (".to_vec();
+                out.extend_from_slice(&file.path);
+                out.extend_from_slice(b"),".as_slice());
+                out
+            };
+            message.extend_from_slice(b" and blt-loop cannot tell which agent runs this session.");
+            let mut next = b"Next: the person runs ".to_vec();
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" config to choose the agent and model of each role");
+            return Err(deny(&message, &[next]));
+        }
+        let mut agents = BTreeSet::new();
+        agents.insert(agent.as_str());
+        let problems = config::agent_problems(&agents, &run.issue.root);
+        if !problems.is_empty() {
+            let mut lines: Vec<Vec<u8>> =
+                text::lines(&problems).map(|line| line.to_vec()).collect();
+            lines.push(extra_next.to_vec());
+            return Err(deny(
+                b"the agent of this session cannot run the roles:",
+                &lines,
+            ));
+        }
+        let mut table = String::new();
+        for role in ["designer", "architect", "dev", "lead", "audit-2", "closer"] {
+            table.push_str(&format!("{role}\t{agent}\t\t\n"));
+        }
+        roles.table = table.into_bytes();
+        return Ok(roles);
+    }
+    if file.problems.is_empty() {
+        let (name, why) = match profile {
+            Some(name) => (name.to_string(), "--profile".to_string()),
+            None => {
+                let agent = own_agent();
+                let Some(value) = &file.value else {
+                    return Err(loop_file_refusal(file, &file.problems, &run.loop_name));
+                };
+                let resolved = default_profile(value, &agent);
+                let Some((name, why)) = resolved else {
+                    let (who, mut next_part) = if agent.is_empty() {
+                        (
+                            "an agent that blt-loop cannot tell".to_string(),
+                            "to add a \"*\" entry".to_string(),
+                        )
+                    } else {
+                        let part = match form {
+                            Form::One => "to map the agent to a profile or to add a \"*\" entry",
+                            Form::Work => "to map the agent to a profile",
+                        };
+                        (format!("the agent {agent}"), part.to_string())
+                    };
+                    let mut next = b"Next: the person runs ".to_vec();
+                    next.extend_from_slice(&run.loop_name);
+                    next.extend_from_slice(b" config ");
+                    next.extend_from_slice(next_part.as_bytes());
+                    if let Form::Work = form {
+                        next.extend_from_slice(b", or runs ");
+                        next.extend_from_slice(&run.loop_name);
+                        next.extend_from_slice(b" work ");
+                        next.extend_from_slice(run.issue.id.as_bytes());
+                        next.extend_from_slice(b" --profile NAME");
+                    }
+                    let _ = &mut next_part;
+                    let mut message = b"the loop file ".to_vec();
+                    message.extend_from_slice(&file.path);
+                    message.extend_from_slice(b" has no default profile for ");
+                    message.extend_from_slice(who.as_bytes());
+                    message.extend_from_slice(
+                        b": \"supervisor.default\" has no entry for it and no \"*\" entry.",
+                    );
+                    return Err(deny(&message, &[next]));
+                };
+                (name, why)
+            }
+        };
+        let item = file
+            .value
+            .as_ref()
+            .and_then(|value| value.get("supervisor"))
+            .and_then(|s| s.get("profiles"))
+            .and_then(|p| p.get(&name));
+        let (table, agents) = match item {
+            Some(item) => config::profile_table(item),
+            None => (String::new(), BTreeSet::new()),
+        };
+        roles.chosen = name.clone();
+        roles.why = why;
+        roles.rounds = item
+            .and_then(|item| item.get("rounds"))
+            .and_then(crate::json::J::num)
+            .map(|n| format!("{}", n.floor()));
+        let problems = config::agent_problems(&agents, &run.issue.root);
+        roles.table = table.into_bytes();
+        if !problems.is_empty() {
+            return Err(loop_file_refusal(file, &problems, &run.loop_name));
+        }
+        return Ok(roles);
+    }
+    Err(loop_file_refusal(file, &file.problems, &run.loop_name))
+}
+
+pub(crate) fn new_run(run: &Run, roles: &Roles, kind: &str, limit: &str) -> io::Result<()> {
+    let audits = if kind == "work" {
+        limit.to_string()
+    } else {
+        run.state().run_limit().to_string()
+    };
+    fs::create_dir_all(&run.state().dir)?;
+    fs::write(&run.state().roles_file, &roles.table)?;
+    let sessions = run.state().dir.join("sessions");
+    match fs::symlink_metadata(&sessions) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(&sessions),
+        Ok(_) => fs::remove_file(&sessions),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }?;
+    let mut text_out = Vec::new();
+    text_out.extend_from_slice(b"state=running\nkind=");
+    text_out.extend_from_slice(kind.as_bytes());
+    text_out.extend_from_slice(b"\nprofile=");
+    text_out.extend_from_slice(roles.chosen.as_bytes());
+    text_out.extend_from_slice(b"\nwhy=");
+    text_out.extend_from_slice(roles.why.as_bytes());
+    text_out.extend_from_slice(b"\nfile=");
+    text_out.extend_from_slice(&roles.file);
+    text_out.extend_from_slice(b"\nlimit=");
+    text_out.extend_from_slice(limit.as_bytes());
+    text_out.extend_from_slice(b"\nbase=");
+    text_out.extend_from_slice(run.issue.rounds.to_string().as_bytes());
+    text_out.extend_from_slice(b"\naudits=");
+    text_out.extend_from_slice(audits.as_bytes());
+    text_out.extend_from_slice(b"\nstarted=");
+    text_out.extend_from_slice(billet::clock::now_iso().as_bytes());
+    text_out.push(b'\n');
+    fs::write(&run.state().run_file, text_out)
+}
+
+fn table_setting(table: &[u8], role: &str) -> Option<Setting> {
+    for line in text::lines(table) {
+        let mut fields = line.split(|b| *b == b'\t');
+        if fields.next() == Some(role.as_bytes()) {
+            return Some(Setting {
+                agent: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
+                model: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
+                effort: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
+            });
+        }
+    }
+    None
+}
+
+fn recorded_failure(issue: &Issue, role: &str, round: &str) -> bool {
+    issue
+        .sessions()
+        .iter()
+        .rfind(|row| {
+            row.get("role").and_then(|v| v.as_str()) == Some(role)
+                && row.get("round").and_then(|v| v.as_str()) == Some(round)
+        })
+        .is_some_and(|row| {
+            let exit = match row.get("exit") {
+                Some(serde_json::Value::String(text)) => text.clone(),
+                Some(serde_json::Value::Number(n)) => n.to_string(),
+                _ => String::new(),
+            };
+            !exit.is_empty() && exit != "0" && exit.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+fn free_auditor(issue: &Issue, round: &str) -> String {
+    let mut n = 2u32;
+    while issue
+        .path(&format!("review/round-{round}/audit-{n}.md"))
+        .exists()
+        && !recorded_failure(issue, &format!("audit-{n}"), round)
+    {
+        n += 1;
+    }
+    n.to_string()
+}
+
+fn extra_number(number: &OsStr, usage: &[u8]) -> Result<(), u8> {
+    let text = number.as_encoded_bytes();
+    let bad = text.is_empty()
+        || text == b"1"
+        || text.starts_with(b"0")
+        || !text.iter().all(|b| b.is_ascii_digit());
+    if bad {
+        return Err(deny(
+            usage,
+            &[b"Extra auditors are numbered from 2.".to_vec()],
+        ));
+    }
+    Ok(())
+}
+
+fn role_checks(
+    run: &mut Run,
+    form: &str,
+    role: &str,
+    extra: bool,
+    number: Option<&OsStr>,
+    table: &[u8],
+) -> Result<RoleCall, u8> {
+    let id = run.issue.id.clone();
+    let mut number = number.map(|n| String::from_utf8_lossy(n.as_encoded_bytes()).into_owned());
+    let (key, round, call) = match role {
+        "design" | "arch" => {
+            let key = if role == "design" {
+                "designer".to_string()
+            } else {
+                "architect".to_string()
+            };
+            let gate_role = if role == "design" {
+                contract_role::Role::Design
+            } else {
+                contract_role::Role::Arch
+            };
+            if let Some((message, next)) =
+                contract_role::gate(&run.issue, gate_role, &run.loop_name)
+            {
+                return Err(crate::refuse(&message, next.as_deref()).unwrap_or(2));
+            }
+            (
+                key,
+                format!("{:02}", run.issue.rounds),
+                format!("{role} {id}"),
+            )
+        }
+        "dev" => {
+            if !matches!(run.issue.status.as_str(), "open" | "claimed") {
+                return Err(refuse_next(
+                    run,
+                    format!(
+                        "{id} is {}: the developer works on an open or claimed issue.",
+                        run.issue.status
+                    )
+                    .as_bytes(),
+                ));
+            }
+            if form == "start" {
+                let limit = value(&run.state().run_file, "limit")
+                    .and_then(|text| text.parse::<i64>().ok())
+                    .unwrap_or(i64::MAX);
+                if run
+                    .state()
+                    .run_rounds(&run.issue)
+                    .is_some_and(|rounds| rounds >= limit)
+                {
+                    set_value(&run.state().run_file, "state", "stopped").map_err(|_| 2u8)?;
+                    let mut next = b"Next: show ".to_vec();
+                    next.extend_from_slice(&run.loop_name);
+                    next.extend_from_slice(b" status ");
+                    next.extend_from_slice(id.as_bytes());
+                    next.extend_from_slice(
+                        b" to the person and ask what to do; a new run starts with ",
+                    );
+                    next.extend_from_slice(&run.loop_name);
+                    next.extend_from_slice(b" work ");
+                    next.extend_from_slice(id.as_bytes());
+                    return Err(deny(
+                        format!(
+                            "the run of {id} reached its limit of {} review rounds; the run is stopped.",
+                            value(&run.state().run_file, "limit").unwrap_or_default()
+                        )
+                        .as_bytes(),
+                        &[next],
+                    ));
+                }
+            }
+            (
+                "dev".to_string(),
+                format!("{:02}", run.issue.rounds + 1),
+                format!("dev {id}"),
+            )
+        }
+        "audit" => {
+            let round = format!("{:02}", run.issue.rounds);
+            if run.issue.status != "review" {
+                if extra {
+                    return Err(refuse_next(
+                        run,
+                        format!(
+                            "{id} is {}: an extra auditor works on an issue in review.",
+                            run.issue.status
+                        )
+                        .as_bytes(),
+                    ));
+                }
+                match (run.issue.status.as_str(), run.issue.assignee.as_str()) {
+                    ("proposed", _)
+                    | ("open", _)
+                    | ("claimed", "designer")
+                    | ("claimed", "architect")
+                    | ("claimed", "contract-auditor") => {
+                        if let Some((message, next)) = contract_role::gate(
+                            &run.issue,
+                            contract_role::Role::Audit,
+                            &run.loop_name,
+                        ) {
+                            return Err(crate::refuse(&message, next.as_deref()).unwrap_or(2));
+                        }
+                    }
+                    ("claimed", _) => {
+                        return Err(refuse_next(
+                            run,
+                            format!(
+                                "{id} is claimed: complete the developer handoff before audit."
+                            )
+                            .as_bytes(),
+                        ));
+                    }
+                    _ => {
+                        return Err(refuse_next(
+                            run,
+                            format!(
+                                "{id} is {}: an issue is audited while it is in review.",
+                                run.issue.status
+                            )
+                            .as_bytes(),
+                        ));
+                    }
+                }
+                ("contract-audit".to_string(), round, format!("audit {id}"))
+            } else if extra {
+                if number.is_none() {
+                    number = Some(free_auditor(&run.issue, &round));
+                }
+                let n = number.clone().unwrap_or_default();
+                (
+                    format!("audit-{n}"),
+                    round,
+                    format!("audit {id} --extra {n}"),
+                )
+            } else {
+                ("lead".to_string(), round, format!("audit {id}"))
+            }
+        }
+        "close" => {
+            if run.issue.status != "review" {
+                return Err(refuse_next(
+                    run,
+                    format!(
+                        "{id} is {}: the closer works on an issue in review.",
+                        run.issue.status
+                    )
+                    .as_bytes(),
+                ));
+            }
+            (
+                "closer".to_string(),
+                format!("{:02}", run.issue.rounds),
+                format!("close {id}"),
+            )
+        }
+        _ => {
+            return Err(refuse_next(
+                run,
+                format!("unknown role \"{role}\"; use design, arch, dev, audit, or close")
+                    .as_bytes(),
+            ));
+        }
+    };
+    let lookup = if key == "contract-audit" {
+        "lead"
+    } else {
+        key.as_str()
+    };
+    let setting = table_setting(table, lookup);
+    let Some(setting) = setting else {
+        let count = text::lines(table)
+            .filter(|line| line.starts_with(b"audit-"))
+            .count();
+        return Err(refuse_next(
+            run,
+            format!(
+                "the run of {id} has no extra auditor {}: it has {count}, numbered from 2.",
+                number.clone().unwrap_or_default()
+            )
+            .as_bytes(),
+        ));
+    };
+    let report = number
+        .as_ref()
+        .filter(|n| !n.is_empty())
+        .map(|n| format!("{}/review/round-{round}/audit-{n}.md", run.issue.docs));
+    Ok(RoleCall {
+        key,
+        round,
+        number: number.clone().unwrap_or_default(),
+        call,
+        report,
+        setting,
+    })
+}
+
+fn prepare_dev(run: &mut Run, key: &str) -> Result<(), u8> {
+    if key != "dev" {
+        return Ok(());
+    }
+    let program = env::current_exe().map_err(|_| 2u8)?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg("dev")
+        .arg(&run.issue.id)
+        .current_dir(crate::paths::plain(&run.issue.root).as_ref())
+        .env("BLT_LOOP_INTERNAL", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    if let Some(dir) = &run.issue.blt_dir {
+        cmd.env("BLT_DIR", os_from_bytes(dir));
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(_) => return Err(2),
+    };
+    let mut captured = Vec::new();
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_end(&mut captured);
+    }
+    let ok = child.wait().map(|status| status.success()).unwrap_or(false);
+    if !ok {
+        let lines: Vec<Vec<u8>> = text::lines(&captured).map(|line| line.to_vec()).collect();
+        return Err(deny(
+            b"blt-loop could not prepare the developer session:",
+            &lines,
+        ));
+    }
+    run.issue = contract_role::reload(&run.issue, OsStr::new(&run.issue.id))?;
+    Ok(())
+}
+
+fn question_file_taken(run: &Run, name: &str) -> bool {
+    let Ok(list) = fs::read_dir(run.issue.path("questions")) else {
+        return false;
+    };
+    let prefix = format!("{name}-");
+    list.filter_map(|entry| entry.ok()).any(|entry| {
+        let file = entry.file_name();
+        let bytes = file.as_encoded_bytes();
+        bytes.starts_with(prefix.as_bytes()) && bytes.ends_with(b".md")
+    })
+}
+
+fn new_session_dir(run: &Run) -> io::Result<PathBuf> {
+    let sessions = run.state().dir.join("sessions");
+    fs::create_dir_all(&sessions)?;
+    for n in 1..=999u32 {
+        let name = format!("{n:02}");
+        if question_file_taken(run, &name) {
+            continue;
+        }
+        let dir = sessions.join(&name);
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    let mut message = b"cannot make a session directory in ".to_vec();
+    message.extend_from_slice(&path_bytes(&sessions));
+    let _ = deny(&message, &[]);
+    Err(io::Error::other("no session directory left"))
+}
+
+fn info_field(out: &mut Vec<u8>, key: &str, value_bytes: &[u8]) {
+    out.extend_from_slice(key.as_bytes());
+    out.push(b'=');
+    out.extend_from_slice(value_bytes);
+    out.push(b'\n');
+}
+
+fn described(setting: &Setting) -> String {
+    format!(
+        "{}, {}, {}",
+        setting.agent,
+        if setting.model.is_empty() {
+            "default model"
+        } else {
+            &setting.model
+        },
+        if setting.effort.is_empty() {
+            "default effort"
+        } else {
+            &setting.effort
+        }
+    )
+}
+
+const AUDIT_TEMPLATE: &str = include_str!("../../loop/templates/audit.md");
+const SUPERVISED_TEMPLATE: &str = include_str!("../../loop/roles/supervised.md");
+
+fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
+    if let Some(report) = &role.report {
+        let path = run.issue.root.join(report);
+        if !path.exists() {
+            fs::create_dir_all(run.issue.path(&format!("review/round-{}", role.round)))?;
+            let mut file = fs::File::create(&path)?;
+            text::write_rendered(
+                &mut file,
+                AUDIT_TEMPLATE,
+                &[
+                    (b"AUDITOR".as_slice(), role.number.as_bytes()),
+                    (b"ROUND".as_slice(), role.round.as_bytes()),
+                    (b"ID".as_slice(), run.issue.id.as_bytes()),
+                ],
+            )?;
+        }
+    }
+    let mut worktree = run.issue.root.clone();
+    if let Some((kept, _, _)) = review_role::kept_place(&run.issue) {
+        let candidate = run.issue.root.join(os_from_bytes(&kept));
+        if candidate.is_dir() {
+            worktree = candidate;
+        }
+    }
+    let dir = new_session_dir(run)?;
+    let sequence = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let question = format!("{}/questions/{sequence}-{}.md", run.issue.docs, role.key);
+    fs::create_dir_all(run.issue.path("questions"))?;
+    let tmp = match process::make_tmp() {
+        Ok(dir) => dir,
+        Err(_) => return crate::refuse(b"cannot make a temporary directory", None),
+    };
+    let sid = if role.setting.agent == "claude" {
+        process::new_uuid()?
+    } else {
+        String::new()
+    };
+    let began = billet::clock::now_iso();
+    let mut info = Vec::new();
+    info_field(&mut info, "id", run.issue.id.as_bytes());
+    info_field(&mut info, "root", &path_bytes(&run.issue.root));
+    info_field(&mut info, "docs", run.issue.docs.as_bytes());
+    info_field(&mut info, "state", &path_bytes(&run.state().dir));
+    info_field(&mut info, "role", role.key.as_bytes());
+    info_field(&mut info, "round", role.round.as_bytes());
+    info_field(&mut info, "auditor", role.number.as_bytes());
+    info_field(&mut info, "agent", role.setting.agent.as_bytes());
+    info_field(&mut info, "model", role.setting.model.as_bytes());
+    info_field(&mut info, "effort", role.setting.effort.as_bytes());
+    info_field(&mut info, "sid", sid.as_bytes());
+    info_field(&mut info, "question", question.as_bytes());
+    info_field(&mut info, "tmp", &path_bytes(&tmp));
+    info_field(&mut info, "worktree", &path_bytes(&worktree));
+    info_field(&mut info, "started", began.as_bytes());
+    info_field(&mut info, "part", began.as_bytes());
+    info_field(
+        &mut info,
+        "run",
+        value(&run.state().run_file, "started")
+            .unwrap_or_default()
+            .as_bytes(),
+    );
+    match role.setting.agent.as_str() {
+        "claude" | "agy" => info_field(
+            &mut info,
+            "call",
+            format!("/blt-loop {}", role.call).as_bytes(),
+        ),
+        _ => info_field(
+            &mut info,
+            "call",
+            format!("$blt-loop {}", role.call).as_bytes(),
+        ),
+    }
+    fs::write(dir.join("info"), info)?;
+    let mut supervised = fs::File::create(dir.join("supervised"))?;
+    text::write_rendered(
+        &mut supervised,
+        SUPERVISED_TEMPLATE,
+        &[
+            (b"DOCUMENT".as_slice(), question.as_bytes()),
+            (b"ID".as_slice(), run.issue.id.as_bytes()),
+            (b"BLT".as_slice(), &issue::blt_command(&run.issue)),
+            (
+                b"LOOP".as_slice(),
+                &text::render_loop_name(
+                    run.self_path,
+                    &run.loop_name,
+                    run.issue.blt_dir.as_deref(),
+                ),
+            ),
+        ],
+    )?;
+    let pid_file = dir.join("pid");
+    let pid = process::detach(
+        &[
+            OsString::from("session"),
+            OsString::from("_run"),
+            dir.clone().into_os_string(),
+            OsString::from("start"),
+        ],
+        &run.issue.root,
+        &pid_file,
+        run.issue.blt_dir.as_deref(),
+    )?;
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
+        "Started: {}-{} ({}), process group {pid}",
+        role.round,
+        role.key,
+        described(&role.setting)
+    )?;
+    writeln!(out, "Question file: {question}")?;
+    out.write_all(b"Log: ")?;
+    out.write_all(&path_bytes(&dir.join("log")))?;
+    out.write_all(b"\n")?;
+    let mut next = Vec::new();
+    next.extend_from_slice(&run.loop_name);
+    next.extend_from_slice(b" session wait ");
+    next.extend_from_slice(run.issue.id.as_bytes());
+    out.write_all(b"Next: ")?;
+    out.write_all(&next)?;
+    out.write_all(b"\n")?;
+    out.flush()?;
+    Ok(0)
+}
+
+fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
+    let usage = b"usage: blt-loop session start ID ROLE [--extra N]";
+    let (id, role, extra, number) = match rest.len() {
+        2 => (&rest[0], &rest[1], false, None),
+        4 if rest[1].as_encoded_bytes() == b"audit" && rest[2].as_encoded_bytes() == b"--extra" => {
+            (&rest[0], &rest[1], true, Some(&rest[3]))
+        }
+        _ => return Ok(deny(usage, &[])),
+    };
+    if let Some(number) = number
+        && let Err(code) = extra_number(number, usage)
+    {
+        return Ok(code);
+    }
+    let mut run = match Run::load(id.as_os_str(), here, self_path) {
+        Ok(run) => run,
+        Err(code) => return Ok(code),
+    };
+    if let Err(code) = need_run(&run) {
+        return Ok(code);
+    }
+    let table = fs::read(&run.state().roles_file).unwrap_or_default();
+    let role_text = String::from_utf8_lossy(role.as_encoded_bytes()).into_owned();
+    let role_call = match role_checks(
+        &mut run,
+        "start",
+        &role_text,
+        extra,
+        number.map(|n| &**n),
+        &table,
+    ) {
+        Ok(call) => call,
+        Err(code) => return Ok(code),
+    };
+    let report_path = role_call
+        .report
+        .as_ref()
+        .map(|report| run.issue.root.join(report));
+    match run.state().start_block(
+        &run.issue,
+        &role_call.round,
+        &role_call.key,
+        report_path.as_deref(),
+    ) {
+        Some(StartBlock::Running) => {
+            let mut next = b"Next: wait for it with ".to_vec();
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" session wait ");
+            next.extend_from_slice(run.issue.id.as_bytes());
+            return Ok(deny(
+                format!(
+                    "a session of {} in round {} of {} is already running.",
+                    role_call.key, role_call.round, run.issue.id
+                )
+                .as_bytes(),
+                &[next],
+            ));
+        }
+        Some(StartBlock::ReportExists) => {
+            return Ok(refuse_next(
+                &run,
+                format!(
+                    "{} already exists; blt-loop does not start a second auditor {}.",
+                    role_call.report.clone().unwrap_or_default(),
+                    role_call.number
+                )
+                .as_bytes(),
+            ));
+        }
+        Some(StartBlock::AlreadyRan) => {
+            let mut message = format!(
+                "a session of {} in round {} of {} already exists; ",
+                role_call.key, role_call.round, run.issue.id
+            )
+            .into_bytes();
+            message.extend_from_slice(&run.loop_name);
+            message.extend_from_slice(b" does not start it again.");
+            return Ok(refuse_next(&run, &message));
+        }
+        Some(StartBlock::AuditLimit) => {
+            let limit = run.state().contract_audit_limit(&run.issue);
+            let blt = issue::blt_command(&run.issue);
+            let mut next = b"Next: ask the person: one more audit (".to_vec();
+            next.extend_from_slice(&blt);
+            next.extend_from_slice(b" note ");
+            next.extend_from_slice(run.issue.id.as_bytes());
+            next.extend_from_slice(
+                b" --by supervisor \"contract audit: one more audit\"), or go to the developer with the open findings as contract notes (",
+            );
+            next.extend_from_slice(&blt);
+            next.extend_from_slice(b" note ");
+            next.extend_from_slice(run.issue.id.as_bytes());
+            next.extend_from_slice(b" --by supervisor \"contract audit: go to dev\", then ");
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" session start ");
+            next.extend_from_slice(run.issue.id.as_bytes());
+            next.extend_from_slice(b" dev)");
+            return Ok(deny(
+                format!(
+                    "{} reached the limit of {limit} contract audits; a new audit needs the person's answer.",
+                    run.issue.id
+                )
+                .as_bytes(),
+                &[next],
+            ));
+        }
+        None => {}
+    }
+    if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+        return Ok(code);
+    }
+    session_launch(&run, &role_call)
+}
+
+fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
+    let usage = b"usage: blt-loop session one ID ROLE [--extra [N]]";
+    if rest.len() < 2 || rest.len() > 4 {
+        return Ok(deny(usage, &[]));
+    }
+    let role = &rest[1];
+    let mut extra = false;
+    let mut number = None;
+    if rest.len() >= 3 {
+        if role.as_encoded_bytes() != b"audit" || rest[2].as_encoded_bytes() != b"--extra" {
+            return Ok(deny(usage, &[]));
+        }
+        extra = true;
+        if rest.len() == 4 {
+            if let Err(code) = extra_number(&rest[3], usage) {
+                return Ok(code);
+            }
+            number = Some(&rest[3]);
+        }
+    }
+    let mut run = match Run::load(rest[0].as_os_str(), here, self_path) {
+        Ok(run) => run,
+        Err(code) => return Ok(code),
+    };
+    let file = config::read_loop_file(&run.issue.root, "");
+    if !file.problems.is_empty() {
+        return Ok(loop_file_refusal(&file, &file.problems, &run.loop_name));
+    }
+    match file.invoke_value() {
+        Some("here") | Some("session") => {}
+        _ => {
+            let mut message =
+                b"session one needs \"invoke\" set to \"here\" or \"session\" in the loop file "
+                    .to_vec();
+            message.extend_from_slice(&file.path);
+            message.extend_from_slice(b"; the value is off.");
+            let mut next = b"Next: the person runs ".to_vec();
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" config");
+            return Ok(deny(&message, &[next]));
+        }
+    }
+    let roles = match choose_roles(
+        &run,
+        &file,
+        None,
+        b"Next: install what is missing, then ask for the role again",
+        Form::One,
+    ) {
+        Ok(roles) => roles,
+        Err(code) => return Ok(code),
+    };
+    if run.state().run_state() == "running" {
+        return Ok(deny(
+            format!(
+                "{} has a running run; session one starts no second run.",
+                run.issue.id
+            )
+            .as_bytes(),
+            &[wait_or_stop(&run)],
+        ));
+    }
+    let role_text = String::from_utf8_lossy(role.as_encoded_bytes()).into_owned();
+    let role_call = match role_checks(
+        &mut run,
+        "one",
+        &role_text,
+        extra,
+        number.map(|n| &**n),
+        &roles.table,
+    ) {
+        Ok(call) => call,
+        Err(code) => return Ok(code),
+    };
+    if let Some(report) = &role_call.report
+        && run.issue.root.join(report).exists()
+        && !recorded_failure(&run.issue, &role_call.key, &role_call.round)
+    {
+        return Ok(refuse_next(
+            &run,
+            format!(
+                "{report} already exists; blt-loop does not start a second auditor {}.",
+                role_call.number
+            )
+            .as_bytes(),
+        ));
+    }
+    if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+        return Ok(code);
+    }
+    new_run(&run, &roles, "one", "1")?;
+    match session_launch(&run, &role_call) {
+        Ok(0) => Ok(0),
+        _ => {
+            let _ = set_value(&run.state().run_file, "state", "ended");
+            Ok(2)
+        }
+    }
+}
+
+fn last_lines(data: &[u8], count: usize) -> Vec<Vec<u8>> {
+    let all: Vec<Vec<u8>> = text::lines(data).map(|line| line.to_vec()).collect();
+    all.into_iter().rev().take(count).rev().collect()
+}
+
+fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8) {
+    let name = run.state().session_name(dir);
+    if run.state().session_running(dir) {
+        return (format!("{name}: running\n").into_bytes(), 1);
+    }
+    let exit_file = dir.join("exit");
+    if !exit_file.is_file()
+        && (fs::write(&exit_file, b"gone\n").is_err()
+            || set_value(&dir.join("info"), "ended", &billet::clock::now_iso()).is_err()
+            || record_session(&run.issue.root, &run.issue.docs, dir, None).is_err())
+    {
+        return (Vec::new(), 2);
+    }
+    let code = fs::read(&exit_file).unwrap_or_default();
+    let code = String::from_utf8_lossy(&code)
+        .trim_end_matches('\n')
+        .to_string();
+    if run.state().question_pending(&run.issue.root, dir) {
+        let question = value(&dir.join("info"), "question").unwrap_or_default();
+        let data = fs::read(run.issue.root.join(&question)).unwrap_or_default();
+        let mark = format!("question {}", session_state::cksum(&data));
+        let reported = fs::read(dir.join("reported")).unwrap_or_default();
+        if String::from_utf8_lossy(&reported).trim_end_matches('\n') == mark {
+            return (Vec::new(), 2);
+        }
+        if fs::write(dir.join("reported"), format!("{mark}\n")).is_err() {
+            return (Vec::new(), 2);
+        }
+        return (
+            format!("{name}: question for the person in {question}\n").into_bytes(),
+            0,
+        );
+    }
+    let reported = fs::read(dir.join("reported")).unwrap_or_default();
+    if String::from_utf8_lossy(&reported).trim_end_matches('\n') == "ended" {
+        return (Vec::new(), 2);
+    }
+    if fs::write(dir.join("reported"), b"ended\n").is_err() {
+        return (Vec::new(), 2);
+    }
+    let mut out = Vec::new();
+    match code.as_str() {
+        "stopped" => {
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(b": ended, stopped by ");
+            out.extend_from_slice(&run.loop_name);
+            out.extend_from_slice(b" session stop\n");
+        }
+        "gone" => out.extend_from_slice(
+            format!("{name}: ended, the process is gone without an exit code\n").as_bytes(),
+        ),
+        _ => out.extend_from_slice(format!("{name}: ended, exit code {code}\n").as_bytes()),
+    }
+    if let Ok(result) = fs::read(dir.join("result")) {
+        let mut result = result.as_slice();
+        while result.last() == Some(&b'\n') {
+            result = &result[..result.len() - 1];
+        }
+        out.extend_from_slice(b"  ");
+        out.extend_from_slice(result);
+        out.push(b'\n');
+    }
+    if code != "0" && code != "stopped" {
+        out.extend_from_slice(b"  log: ");
+        out.extend_from_slice(&path_bytes(&dir.join("log")));
+        out.extend_from_slice(b", its end:\n");
+        if let Ok(log) = fs::read(dir.join("log")) {
+            for line in last_lines(&log, 10) {
+                out.extend_from_slice(b"    ");
+                out.extend_from_slice(&line);
+                out.push(b'\n');
+            }
+        }
+    }
+    if value(&dir.join("info"), "role").as_deref() == Some("closer") && code == "0" {
+        if let Ok(fresh) = contract_role::reload(&run.issue, OsStr::new(&run.issue.id)) {
+            run.issue = fresh;
+        }
+        if run.issue.status == "closed"
+            && set_value(&run.state().run_file, "state", "ended").is_err()
+        {
+            return (out, 2);
+        }
+    }
+    if run.state().run_kind() == "one"
+        && run.state().run_state() == "running"
+        && set_value(&run.state().run_file, "state", "ended").is_err()
+    {
+        return (out, 2);
+    }
+    (out, 0)
+}
+
+fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
+    let usage = b"usage: blt-loop session wait ID [--timeout SECONDS]";
+    let good = rest.len() == 1 || (rest.len() == 3 && rest[1].as_encoded_bytes() == b"--timeout");
+    if !good {
+        return Ok(deny(usage, &[]));
+    }
+    let limit_text = rest
+        .get(2)
+        .map(|arg| String::from_utf8_lossy(arg.as_encoded_bytes()).into_owned())
+        .filter(|arg| !arg.is_empty())
+        .unwrap_or_else(|| "540".to_string());
+    if limit_text.bytes().any(|byte| !byte.is_ascii_digit()) {
+        return Ok(deny(usage, &[]));
+    }
+    let Ok(limit) = limit_text.parse::<u64>() else {
+        return Ok(deny(usage, &[]));
+    };
+    let mut run = match Run::load(rest[0].as_os_str(), here, self_path) {
+        Ok(run) => run,
+        Err(code) => return Ok(code),
+    };
+    let started = Instant::now();
+    loop {
+        let mut news = false;
+        let mut running = false;
+        let mut lines = Vec::new();
+        for dir in run.state().session_dirs() {
+            let (out, state) = session_report(&mut run, &dir);
+            match state {
+                0 => news = true,
+                1 => running = true,
+                _ => {}
+            }
+            if !out.is_empty() {
+                lines.extend_from_slice(&out);
+            }
+        }
+        if news || !running || started.elapsed() >= std::time::Duration::from_secs(limit) {
+            let mut out = io::stdout().lock();
+            if lines.is_empty() {
+                writeln!(
+                    out,
+                    "No session of {} is running or waiting to be reported.",
+                    run.issue.id
+                )?;
+            } else {
+                out.write_all(&lines)?;
+            }
+            if running && !news {
+                let mut next = b"Next: ".to_vec();
+                next.extend_from_slice(&run.loop_name);
+                next.extend_from_slice(b" session wait ");
+                next.extend_from_slice(run.issue.id.as_bytes());
+                next.extend_from_slice(b" (the sessions still run)");
+                out.write_all(&next)?;
+                out.write_all(b"\n")?;
+            }
+            return out.flush().map(|_| 0);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+}
+
+fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
+    let usage = b"usage: blt-loop session answer ID QUESTION-FILE (the answer on standard input)";
+    if rest.len() != 2 {
+        return Ok(deny(usage, &[]));
+    }
+    let run = match Run::load(rest[0].as_os_str(), here, self_path) {
+        Ok(run) => run,
+        Err(code) => return Ok(code),
+    };
+    let arg = rest[1].as_encoded_bytes();
+    let wanted = PathBuf::from(&rest[1])
+        .strip_prefix(&run.issue.root)
+        .map(|rel| path_bytes(rel).into_owned())
+        .unwrap_or_else(|_| arg.to_vec());
+    let mut found: Option<PathBuf> = None;
+    for dir in run.state().session_dirs() {
+        if value(&dir.join("info"), "question")
+            .map(|q| q.into_bytes() == wanted)
+            .unwrap_or(false)
+        {
+            found = Some(dir);
+        }
+    }
+    let Some(found) = found else {
+        return crate::refuse(
+            format!(
+                "no session of {} has the question file {}.",
+                run.issue.id,
+                String::from_utf8_lossy(arg)
+            )
+            .as_bytes(),
+            None,
+        );
+    };
+    let info = found.join("info");
+    if run.state().session_running(&found) {
+        let mut message = b"the session ".to_vec();
+        message.extend_from_slice(run.state().session_name(&found).as_bytes());
+        message.extend_from_slice(b" still runs; wait for it with ");
+        message.extend_from_slice(&run.loop_name);
+        message.extend_from_slice(b" session wait ");
+        message.extend_from_slice(run.issue.id.as_bytes());
+        return crate::refuse(&message, None);
+    }
+    if !run.state().question_pending(&run.issue.root, &found) {
+        return crate::refuse(
+            format!(
+                "{} has no question without an answer.",
+                String::from_utf8_lossy(&wanted)
+            )
+            .as_bytes(),
+            None,
+        );
+    }
+    let agent = value(&info, "agent").unwrap_or_default();
+    let needs_sid = matches!(agent.as_str(), "codex" | "agy");
+    if needs_sid && value(&info, "sid").unwrap_or_default().is_empty() {
+        let message = format!(
+            "the {agent} session id of {} is not in its log, so blt-loop cannot resume it.",
+            run.state().session_name(&found)
+        )
+        .into_bytes();
+        let mut next = b"show the log ".to_vec();
+        next.extend_from_slice(&path_bytes(&found.join("log")));
+        next.extend_from_slice(b" to the person");
+        return crate::refuse(&message, Some(&next));
+    }
+    let mut answer = Vec::new();
+    io::stdin().read_to_end(&mut answer)?;
+    while answer.last() == Some(&b'\n') {
+        answer.pop();
+    }
+    if answer.iter().all(|b| matches!(b, b' ' | b'\n' | b'\t')) {
+        return crate::refuse(b"the answer on standard input is empty.", None);
+    }
+    let question_path = run.issue.root.join(os_from_bytes(&wanted));
+    let mut file = fs::OpenOptions::new().append(true).open(&question_path)?;
+    file.write_all(b"\n## Answer\n\n")?;
+    file.write_all(&answer)?;
+    file.write_all(b"\n")?;
+    let data = fs::read(&question_path).unwrap_or_default();
+    fs::write(
+        found.join("answered"),
+        format!("{}\n", session_state::cksum(&data)),
+    )?;
+    let tmp = value(&info, "tmp").unwrap_or_default();
+    if !tmp.is_empty() {
+        let _ = fs::create_dir_all(os_from_bytes(tmp.as_bytes()));
+    }
+    for name in ["exit", "reported", "result"] {
+        let _ = fs::remove_file(found.join(name));
+    }
+    set_value(&info, "ended", "")?;
+    set_value(&info, "part", &billet::clock::now_iso())?;
+    let pid_file = found.join("pid");
+    let pid = process::detach(
+        &[
+            OsString::from("session"),
+            OsString::from("_run"),
+            found.clone().into_os_string(),
+            OsString::from("resume"),
+        ],
+        &run.issue.root,
+        &pid_file,
+        run.issue.blt_dir.as_deref(),
+    )?;
+    let setting = Setting {
+        agent: agent.clone(),
+        model: value(&info, "model").unwrap_or_default(),
+        effort: value(&info, "effort").unwrap_or_default(),
+    };
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
+        "Resumed: {} ({}), process group {pid}",
+        run.state().session_name(&found),
+        described(&setting)
+    )?;
+    out.write_all(b"Next: ")?;
+    out.write_all(&run.loop_name)?;
+    writeln!(out, " session wait {}", run.issue.id)?;
+    out.flush()?;
+    Ok(0)
+}
+
+fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
+    if rest.len() != 1 {
+        return Ok(deny(b"usage: blt-loop session stop ID", &[]));
+    }
+    let run = match Run::load(rest[0].as_os_str(), here, self_path) {
+        Ok(run) => run,
+        Err(code) => return Ok(code),
+    };
+    let mut stopped = String::new();
+    for dir in run.state().session_dirs() {
+        if !run.state().session_running(&dir) {
+            continue;
+        }
+        let pid_text = match fs::read(dir.join("pid")) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes)
+                .trim_end_matches('\n')
+                .to_string(),
+            Err(_) => continue,
+        };
+        if let Ok(pid) = pid_text.parse::<u32>()
+            && pid > 1
+        {
+            process::stop_group(pid);
+        }
+        fs::write(dir.join("exit"), b"stopped\n")?;
+        set_value(&dir.join("info"), "ended", &billet::clock::now_iso())?;
+        record_session(&run.issue.root, &run.issue.docs, &dir, None)?;
+        let tmp = value(&dir.join("info"), "tmp").unwrap_or_default();
+        if !tmp.is_empty() {
+            let _ = fs::remove_dir_all(os_from_bytes(tmp.as_bytes()));
+        }
+        stopped.push(' ');
+        stopped.push_str(&run.state().session_name(&dir));
+    }
+    if run.state().run_file.is_file() && run.state().run_state() == "running" {
+        set_value(&run.state().run_file, "state", "stopped")?;
+    }
+    let mut out = io::stdout().lock();
+    if !stopped.is_empty() {
+        writeln!(out, "Stopped:{stopped}")?;
+    } else {
+        writeln!(out, "No session of {} was running.", run.issue.id)?;
+    }
+    if run.state().run_kind() == "one" {
+        writeln!(out, "The run of {} is stopped.", run.issue.id)?;
+    } else {
+        let mut line = format!(
+            "The run of {} is stopped; a new run starts with ",
+            run.issue.id
+        )
+        .into_bytes();
+        line.extend_from_slice(&run.loop_name);
+        line.extend_from_slice(b" work ");
+        line.extend_from_slice(run.issue.id.as_bytes());
+        out.write_all(&line)?;
+        out.write_all(b"\n")?;
+    }
+    out.flush()?;
+    Ok(0)
+}
+
+fn session_probe(rest: &[OsString]) -> io::Result<u8> {
+    if rest.len() != 3 {
+        return Ok(deny(
+            b"usage: blt-loop session probe AGENT MODEL EFFORT",
+            &[],
+        ));
+    }
+    let agent = String::from_utf8_lossy(rest[0].as_encoded_bytes()).into_owned();
+    let setting = Setting {
+        agent: agent.clone(),
+        model: String::from_utf8_lossy(rest[1].as_encoded_bytes()).into_owned(),
+        effort: String::from_utf8_lossy(rest[2].as_encoded_bytes()).into_owned(),
+    };
+    if !matches!(agent.as_str(), "claude" | "codex" | "agy") {
+        return crate::refuse(
+            format!("unsupported agent \"{agent}\"; use claude, codex or agy").as_bytes(),
+            None,
+        );
+    }
+    let described = described(&setting);
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if crate::on_path(&agent, Some(&cwd)).is_none() {
+        println!("probe {described}: failed: {agent} is not on PATH");
+        return Ok(1);
+    }
+    let tmp = match process::make_tmp() {
+        Ok(dir) => dir,
+        Err(_) => return crate::refuse(b"cannot make a temporary directory", None),
+    };
+    let sid = if agent == "claude" {
+        process::new_uuid()?
+    } else {
+        String::new()
+    };
+    let dirs = vec![path_bytes(&tmp).into_owned()];
+    let prompt =
+        b"Run this shell command: printf '%s-%s' blt-loop probe-ok\nThen reply with its output only.";
+    let args = process::agent_args(&setting, false, sid.as_bytes(), &dirs, b"", prompt);
+    let result = process::launch_captured(&args, &tmp, &tmp);
+    let _ = fs::remove_dir_all(&tmp);
+    let result = result?;
+    const OK: &[u8] = b"blt-loop-probe-ok";
+    if result.code == 0 && result.output.windows(OK.len()).any(|part| part == OK) {
+        println!("probe {described}: ok");
+        return Ok(0);
+    }
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
+        "probe {described}: failed (exit code {}), the end of its output:",
+        result.code
+    )?;
+    let mut output = result.output.as_slice();
+    while output.last() == Some(&b'\n') {
+        output = &output[..output.len() - 1];
+    }
+    if output.is_empty() {
+        out.write_all(b"  \n")?;
+    } else {
+        for line in last_lines(output, 10) {
+            out.write_all(b"  ")?;
+            out.write_all(&line)?;
+            out.write_all(b"\n")?;
+        }
+    }
+    out.flush()?;
+    Ok(1)
+}
+
+pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    let Some((form, rest)) = args.split_first() else {
+        return Ok(deny(
+            b"usage: blt-loop session start|one|wait|answer|stop|probe ...",
+            &[],
+        ));
+    };
+    let form_bytes = form.as_encoded_bytes();
+    if matches!(form_bytes, b"start" | b"one")
+        && rest.len() >= 2
+        && matches!(rest[1].as_encoded_bytes(), b"designer" | b"architect")
+    {
+        let old = String::from_utf8_lossy(rest[1].as_encoded_bytes()).into_owned();
+        let mapped = issue::role_command(&old);
+        let mut new_args = vec![form.clone(), rest[0].clone(), OsString::from(mapped)];
+        new_args.extend(rest[2..].iter().cloned());
+        return crate::renamed(&rest[1], b"session", &new_args, self_path);
+    }
+    match form_bytes {
+        b"probe" => session_probe(rest),
+        b"_run" => worker::session_run(rest),
+        b"_commit" => close::session_commit(rest, self_path),
+        b"start" | b"one" | b"wait" | b"answer" | b"stop" => {
+            let here = match issue::working_dir_and_tools() {
+                Ok(here) => here,
+                Err(code) => return Ok(code),
+            };
+            match form_bytes {
+                b"start" => session_start(rest, &here, self_path),
+                b"one" => session_one(rest, &here, self_path),
+                b"wait" => session_wait(rest, &here, self_path),
+                b"answer" => session_answer(rest, &here, self_path),
+                _ => session_stop(rest, &here, self_path),
+            }
+        }
+        _ => {
+            let mut message = b"unknown session form \"".to_vec();
+            message.extend_from_slice(form_bytes);
+            message.extend_from_slice(b"\"; use start, one, wait, answer, stop, or probe");
+            crate::refuse(&message, None)
+        }
+    }
+}

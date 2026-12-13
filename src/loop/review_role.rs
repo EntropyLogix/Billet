@@ -85,7 +85,7 @@ fn last_event(issue: &Issue) -> &str {
         .unwrap_or("")
 }
 
-fn kept_place(issue: &Issue) -> Option<(Vec<u8>, Vec<u8>, String)> {
+pub(crate) fn kept_place(issue: &Issue) -> Option<(Vec<u8>, Vec<u8>, String)> {
     let mut n = issue.rounds + 1;
     while n > issue.reopen_rounds {
         let file = format!("{}/review/{}/handoff.md", issue.docs, status::round_name(n));
@@ -411,7 +411,7 @@ fn contract_notes_ids(issue: &Issue) -> String {
         .join(", ")
 }
 
-fn prepared_for(role: &str, prepared: &str) -> &'static str {
+pub(crate) fn prepared_for(role: &str, prepared: &str) -> &'static str {
     if prepared.contains(&format!("{role} not needed")) {
         "not needed"
     } else if prepared.contains(&format!("{role} done by hand")) {
@@ -530,7 +530,7 @@ fn worktree_add(
     Some((status.success(), out))
 }
 
-fn lineage(issue: &Issue) -> (Vec<String>, Option<String>, Option<String>) {
+pub(crate) fn lineage(issue: &Issue) -> (Vec<String>, Option<String>, Option<String>) {
     let mut documents = Vec::new();
     for &(file, kind) in contract_role::DOCS {
         if issue.path(file).is_file() {

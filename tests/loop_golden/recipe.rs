@@ -44,6 +44,7 @@ pub struct Call {
     pub unset_env: Vec<String>,
     pub stdin: Option<Vec<u8>>,
     pub setup: Vec<Step>,
+    pub wait_for_file: Option<String>,
     pub normalize: Vec<Rule>,
     pub git_rebase_stderr: bool,
     pub pins: BTreeMap<String, Pin>,
@@ -727,6 +728,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
             "unset_env",
             "stdin",
             "setup",
+            "wait_for_file",
             "normalize",
             "git_rebase_stderr",
             "pins",
@@ -755,6 +757,14 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
         Some(v) => steps(v, &format!("{ctx}.setup"))?,
         None => Vec::new(),
     };
+    let wait_for_file = get(map, "wait_for_file")
+        .map(|v| {
+            let at = format!("{ctx}.wait_for_file");
+            let path = string(v, &at)?;
+            check_rel(&path, &at)?;
+            Ok::<_, String>(path)
+        })
+        .transpose()?;
     let normalize = match get(map, "normalize") {
         Some(v) => {
             let items = v
@@ -806,6 +816,7 @@ fn call(value: &Value, ctx: &str) -> Result<Call, String> {
         unset_env,
         stdin,
         setup,
+        wait_for_file,
         normalize,
         git_rebase_stderr: boolean(map, "git_rebase_stderr", ctx)?,
         pins,

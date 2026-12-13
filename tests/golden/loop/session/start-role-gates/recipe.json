@@ -1,0 +1,250 @@
+{
+  "source": "recorded",
+  "ported": true,
+  "env": {
+    "BLT_LOOP_INTERNAL": "1"
+  },
+  "setup": [
+    {
+      "mkdir": "work/.blt"
+    },
+    {
+      "write": "work/.blt/config.json",
+      "text": "{\"loop\":{\"mode\":\"checkout\"}}\n"
+    },
+    {
+      "write": "home/.claude/skills/blt-loop/SKILL.md",
+      "text": "# blt-loop\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000001"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/c00000000001/run",
+      "text": "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/c00000000001/roles",
+      "text": "designer\tclaude\tm-designer\te-designer\narchitect\tclaude\tm-architect\te-architect\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-lead\te-lead\naudit-2\tclaude\tm-audit-2\te-audit-2\naudit-3\tclaude\tm-audit-3\te-audit-3\ncloser\tclaude\tm-closer\te-closer\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000002"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/c00000000002/run",
+      "text": "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/c00000000002/roles",
+      "text": "designer\tclaude\tm-designer\te-designer\narchitect\tclaude\tm-architect\te-architect\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-lead\te-lead\naudit-2\tclaude\tm-audit-2\te-audit-2\naudit-3\tclaude\tm-audit-3\te-audit-3\ncloser\tclaude\tm-closer\te-closer\n"
+    },
+    {
+      "mkdir": "work/.blt/docs/c00000000003"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/c00000000003/run",
+      "text": "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-02T03:00:00Z\n"
+    },
+    {
+      "write": "xdg/state/blt-loop/1111111111111111/c00000000003/roles",
+      "text": "designer\tclaude\tm-designer\te-designer\narchitect\tclaude\tm-architect\te-architect\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-lead\te-lead\naudit-2\tclaude\tm-audit-2\te-audit-2\naudit-3\tclaude\tm-audit-3\te-audit-3\ncloser\tclaude\tm-closer\te-closer\n"
+    }
+  ],
+  "stubs": {
+    "git": [
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "rev-parse",
+          "--show-toplevel"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "hash-object",
+          "--stdin"
+        ],
+        "stdout": "1111111111111111222222222222222222222222\n"
+      },
+      {
+        "args": [
+          "--no-optional-locks",
+          "-C",
+          "${CASE}/work",
+          "status",
+          "--porcelain",
+          "--untracked-files=all",
+          "--",
+          ".blt/docs/c00000000003/summary.md"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "--no-optional-locks",
+          "-C",
+          "${CASE}/work",
+          "status",
+          "--porcelain",
+          "-z",
+          "--untracked-files=all",
+          "--no-renames",
+          "--",
+          ":(glob).blt/*/c00000000003.md",
+          ".blt/docs/c00000000003"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "--no-optional-locks",
+          "status",
+          "--porcelain",
+          "--untracked-files=all",
+          "--",
+          ".blt/docs/c00000000003/summary.md"
+        ],
+        "status": 128
+      },
+      {
+        "args": [
+          "--no-optional-locks",
+          "status",
+          "--porcelain",
+          "-z",
+          "--untracked-files=all",
+          "--no-renames",
+          "--",
+          ":(glob).blt/*/c00000000003.md",
+          ".blt/docs/c00000000003"
+        ],
+        "status": 128
+      }
+    ],
+    "blt": [
+      {
+        "args": [
+          "show",
+          "B1",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B1\", \"key\": \"c00000000001\", \"status\": \"review\", \"title\": \"Task B1\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000001/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B2",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B2\", \"key\": \"c00000000002\", \"status\": \"claimed\", \"title\": \"Task B2\", \"assignee\": \"dev\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000002/\", \"notes\": \"\", \"history\": \"\", \"readiness\": {\"deferred_until\": null}}\n"
+      },
+      {
+        "args": [
+          "show",
+          "B3",
+          "--json"
+        ],
+        "stdout": "{\"id\": \"B3\", \"key\": \"c00000000003\", \"status\": \"closed\", \"title\": \"Task B3\", \"assignee\": \"\", \"defer_until\": null, \"docs_dir\": \".blt/docs/c00000000003/\", \"notes\": \"\", \"history\": \"- 2026-01-01 10:00:00 UTC submitted for review\\n\", \"readiness\": {\"deferred_until\": null}}\n"
+      }
+    ]
+  },
+  "calls": [
+    {
+      "args": [
+        "session",
+        "start",
+        "B1",
+        "dev"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "start",
+        "B2",
+        "audit"
+      ],
+      "cwd": "work"
+    },
+    {
+      "args": [
+        "session",
+        "start",
+        "B3",
+        "audit"
+      ],
+      "cwd": "work"
+    }
+  ]
+}

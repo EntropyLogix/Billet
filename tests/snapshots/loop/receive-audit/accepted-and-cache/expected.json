@@ -38,7 +38,7 @@
         "directory": true
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitattributes": {
-        "file": "* text eol=lf\n"
+        "file": "* text=auto eol=lf\n"
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitignore": {
         "file": "/.lock\n/.move\n.*.tmp-*\n"
@@ -101,7 +101,7 @@
         "file": "<commit:pr_head>\n<commit:base>\n"
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner": {
-        "file": "github.com/OWNER/REPO#7\n<commit:pr_head>\n1be2ceab9f3ca3c09f7a36a4ea917e729241c1e3 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md\ne21f9204c7ef010896990f1724521ed30fdd9e04 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md\ne18f0c656a87d8f2074333753c824a73c6eeca55 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md\ne72257c86912bcd88a20284319c0337d559cd72c .blt/docs/2bbbbb/receive/pr-7/round-01/decision.md\n"
+        "file": "github.com/OWNER/REPO#7\n<commit:pr_head>\na185c6474d02f3837976a1269a21195ea9162546 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md\n3de36ef88801a6482fc78e238811a995322cf1c8 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md\n04bc205dcf423600dbf7859a1457d516a7e6efb8 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md\n86123da86a1069325d68b222ebdd4876c24064d9 .blt/docs/2bbbbb/receive/pr-7/round-01/decision.md\n"
       }
     },
     "status": 0,
@@ -157,7 +157,7 @@
         "directory": true
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitattributes": {
-        "file": "* text eol=lf\n"
+        "file": "* text=auto eol=lf\n"
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitignore": {
         "file": "/.lock\n/.move\n.*.tmp-*\n"
@@ -220,7 +220,7 @@
         "file": "<commit:pr_head>\n<commit:base>\n"
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner": {
-        "file": "github.com/OWNER/REPO#7\n<commit:pr_head>\n1be2ceab9f3ca3c09f7a36a4ea917e729241c1e3 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md\ne21f9204c7ef010896990f1724521ed30fdd9e04 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md\n91a6b52664ec840e73c69483ec575b9f4206d207 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md\ne72257c86912bcd88a20284319c0337d559cd72c .blt/docs/2bbbbb/receive/pr-7/round-01/decision.md\n"
+        "file": "github.com/OWNER/REPO#7\n<commit:pr_head>\na185c6474d02f3837976a1269a21195ea9162546 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md\n3de36ef88801a6482fc78e238811a995322cf1c8 .blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md\nf494f7125f24814e45b0b75007321d286fa22f9a .blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md\n86123da86a1069325d68b222ebdd4876c24064d9 .blt/docs/2bbbbb/receive/pr-7/round-01/decision.md\n"
       }
     },
     "status": 0,

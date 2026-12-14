@@ -223,6 +223,13 @@ fn init_and_nested_discovery() {
 fn crlf_and_gitattributes_are_reported_and_repaired() {
     let d = dir("line-endings");
     ok(&d, &["init", "--no-hooks"]);
+    let attributes = d.join(".blt/.gitattributes");
+    assert_eq!(
+        fs::read_to_string(&attributes).unwrap(),
+        "* text=auto eol=lf\n"
+    );
+    assert_eq!(check_json(&d), (0, Vec::new()));
+
     let id = add(&d, "crlf issue");
     let key = key_of(&d, &id);
     let issue = d.join(format!(".blt/open/{key}.md"));
@@ -295,20 +302,213 @@ fn crlf_and_gitattributes_are_reported_and_repaired() {
     }));
     fs::write(&memory, b"# Project Memory\n").unwrap();
 
-    let attributes = d.join(".blt/.gitattributes");
-    fs::write(&attributes, "*.bin binary\n* text\n").unwrap();
+    fs::remove_file(&attributes).unwrap();
     let output = run(&d, &["--json", "check"]);
+    assert!(!output.status.success());
     let problems = check_problems(&d, &output);
     assert!(problems.iter().any(|problem| {
         problem["path"] == ".blt/.gitattributes"
-            && problem["hint"] == "run `blt init` to repair .blt/.gitattributes"
+            && problem["problem"] == ".gitattributes is missing"
+            && problem["hint"] == "run `blt init` to write `* text=auto eol=lf`"
     }));
-    ok(&d, &["init", "--no-hooks"]);
+    assert_eq!(ok(&d, &["init", "--no-hooks"]), "initialized .blt/\n");
     assert_eq!(
         fs::read_to_string(&attributes).unwrap(),
-        "*.bin binary\n* text\n* text eol=lf\n"
+        "* text=auto eol=lf\n"
     );
     assert_eq!(check_json(&d), (0, Vec::new()));
+
+    fs::write(&attributes, "*.png binary\n* text eol=lf\n*.svg text\n").unwrap();
+    let output = run(&d, &["--json", "check"]);
+    assert!(!output.status.success());
+    let problems = check_problems(&d, &output);
+    assert!(problems.iter().any(|problem| {
+        problem["path"] == ".blt/.gitattributes"
+            && problem["problem"] == "old line `* text eol=lf` marks binary files as text"
+            && problem["hint"] == "run `blt init` to repair .blt/.gitattributes"
+    }));
+    assert_eq!(ok(&d, &["init", "--no-hooks"]), "initialized .blt/\n");
+    assert_eq!(
+        fs::read_to_string(&attributes).unwrap(),
+        "*.png binary\n* text=auto eol=lf\n*.svg text\n"
+    );
+    assert_eq!(check_json(&d), (0, Vec::new()));
+    assert_eq!(
+        ok(&d, &["init", "--no-hooks"]),
+        ".blt/ already initialized\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&attributes).unwrap(),
+        "*.png binary\n* text=auto eol=lf\n*.svg text\n"
+    );
+
+    fs::write(&attributes, "*.bin binary\n* text\n").unwrap();
+    let output = run(&d, &["--json", "check"]);
+    assert!(!output.status.success());
+    let problems = check_problems(&d, &output);
+    assert!(problems.iter().any(|problem| {
+        problem["path"] == ".blt/.gitattributes"
+            && problem["problem"] == "required line `* text=auto eol=lf` is missing"
+            && problem["hint"] == "run `blt init` to repair .blt/.gitattributes"
+    }));
+    assert_eq!(ok(&d, &["init", "--no-hooks"]), "initialized .blt/\n");
+    assert_eq!(
+        fs::read_to_string(&attributes).unwrap(),
+        "*.bin binary\n* text\n* text=auto eol=lf\n"
+    );
+    assert_eq!(check_json(&d), (0, Vec::new()));
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(ok(&d, &["help", "init"]).contains("* text=auto eol=lf"));
+    assert!(
+        fs::read_to_string(root.join("SPEC.md"))
+            .unwrap()
+            .contains("* text=auto eol=lf")
+    );
+    assert!(
+        fs::read_to_string(root.join("README.md"))
+            .unwrap()
+            .contains("* text=auto eol=lf")
+    );
+}
+
+#[test]
+fn gitattributes_repair_preserves_non_utf8_bytes() {
+    let d = dir("gitattributes-non-utf8");
+    ok(&d, &["init", "--no-hooks"]);
+    let attributes = d.join(".blt/.gitattributes");
+    fs::write(&attributes, b"# caf\xe9\n* text eol=lf\n*.png -text\n").unwrap();
+
+    let output = run(&d, &["--json", "check"]);
+    assert_eq!(output.status.code(), Some(1));
+    let problems = check_problems(&d, &output);
+    assert!(problems.iter().any(|problem| {
+        problem["path"] == ".blt/.gitattributes"
+            && problem["problem"] == "old line `* text eol=lf` marks binary files as text"
+            && problem["hint"] == "run `blt init` to repair .blt/.gitattributes"
+    }));
+
+    assert_eq!(ok(&d, &["init", "--no-hooks"]), "initialized .blt/\n");
+    assert_eq!(
+        fs::read(&attributes).unwrap(),
+        b"# caf\xe9\n* text=auto eol=lf\n*.png -text\n"
+    );
+    assert_eq!(check_json(&d), (0, Vec::new()));
+}
+
+#[test]
+fn gitattributes_preserves_binary_docs_and_normalizes_text() {
+    let base = dir("binary-docs");
+    let cfg = base.join("gitconfig");
+    fs::write(&cfg, "").unwrap();
+    let repo = base.join("repo");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| -> Vec<u8> {
+        let mut cmd = Command::new("git");
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        let output = cmd
+            .env("GIT_CONFIG_GLOBAL", &cfg)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "-c",
+                "user.name=Billet Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+
+    git(&["init", "-q"]);
+    git(&["config", "core.autocrlf", "true"]);
+    ok(&repo, &["init", "--no-hooks"]);
+    let id = add(&repo, "binary doc");
+    let key = key_of(&repo, &id);
+    let docs = repo.join(format!(".blt/docs/{key}"));
+    fs::create_dir_all(&docs).unwrap();
+    let binary = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\r\n\x00line\nend\r\n\x00\xff\xd9";
+    let bin_path = docs.join("shot.jpg");
+    let text_path = docs.join("note.txt");
+    let issue_path = repo.join(format!(".blt/open/{key}.md"));
+    fs::write(&bin_path, binary).unwrap();
+    fs::write(&text_path, b"first\r\nsecond\r\n").unwrap();
+
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "add binary and text docs"]);
+    assert_eq!(
+        git(&["cat-file", "-p", &format!("HEAD:.blt/docs/{key}/shot.jpg")]),
+        binary
+    );
+    let expected_issue = fs::read(&issue_path).unwrap();
+
+    fs::remove_file(&bin_path).unwrap();
+    fs::remove_file(&text_path).unwrap();
+    fs::remove_file(&issue_path).unwrap();
+    git(&["checkout", "HEAD", "--", ".blt"]);
+
+    assert_eq!(fs::read(&bin_path).unwrap(), binary);
+    assert_eq!(fs::read(&text_path).unwrap(), b"first\nsecond\n");
+    assert_eq!(fs::read(&issue_path).unwrap(), expected_issue);
+    assert_eq!(check_json(&repo), (0, Vec::new()));
+
+    let attributes = repo.join(".blt/.gitattributes");
+    fs::write(
+        &attributes,
+        "* text=auto eol=lf\n*.jpg text\n* text eol=lf\n",
+    )
+    .unwrap();
+    let output = run(&repo, &["--json", "check"]);
+    assert!(!output.status.success());
+    let problems = check_problems(&repo, &output);
+    assert!(problems.iter().any(|problem| {
+        problem["path"] == ".blt/.gitattributes"
+            && problem["problem"] == "old line `* text eol=lf` marks binary files as text"
+            && problem["hint"] == "run `blt init` to repair .blt/.gitattributes"
+    }));
+    assert_eq!(ok(&repo, &["init", "--no-hooks"]), "initialized .blt/\n");
+    assert_eq!(
+        fs::read_to_string(&attributes).unwrap(),
+        "* text=auto eol=lf\n*.jpg text\n* text=auto eol=lf\n"
+    );
+    assert_eq!(check_json(&repo), (0, Vec::new()));
+    let mixed_path = docs.join("mixed.jpg");
+    let mixed_git_path = format!(".blt/docs/{key}/mixed.jpg");
+    fs::write(&mixed_path, binary).unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "add binary doc after repair"]);
+    assert_eq!(
+        git(&["cat-file", "-p", &format!("HEAD:{mixed_git_path}")]),
+        binary
+    );
+    fs::remove_file(&mixed_path).unwrap();
+    git(&["checkout", "HEAD", "--", &mixed_git_path]);
+    assert_eq!(fs::read(&mixed_path).unwrap(), binary);
+
+    fs::write(repo.join(".blt/.gitattributes"), "* text eol=lf\n").unwrap();
+    let legacy_path = docs.join("legacy.jpg");
+    fs::write(&legacy_path, binary).unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "legacy rule"]);
+    fs::remove_file(&legacy_path).unwrap();
+    git(&[
+        "checkout",
+        "HEAD",
+        "--",
+        &format!(".blt/docs/{key}/legacy.jpg"),
+    ]);
+    assert_ne!(fs::read(&legacy_path).unwrap(), binary);
 }
 
 #[cfg(unix)]

@@ -429,9 +429,12 @@ duplicate IDs, a gap in the issue numbers (a number that skips one or more
 unused numbers; give the issue the first unused number with
 `blt update KEY --number N`), conflict markers, missing blockers, dependency
 cycles, inconsistent fields, a pending or mismatched `.blt/.move` journal, an
-unreadable `memory.md`, unexpected files, and a leftover legacy `/.*.tmp-*` rule
-in `.blt/.gitignore` (the anchored form never ignored nested temporary
-files). Each problem prints as `path: problem` with a `hint:` line in text;
+unreadable `memory.md`, unexpected files, a leftover legacy `/.*.tmp-*` rule in
+`.blt/.gitignore` (the anchored form never ignored nested temporary files), and
+a missing `* text=auto eol=lf` rule or an old `* text eol=lf` rule in
+`.blt/.gitattributes` (`blt init` writes the new rule and replaces the old rule
+in place, so Git uses LF for text files under `.blt/` and leaves binary files
+unchanged). Each problem prints as `path: problem` with a `hint:` line in text;
 `check --json` prints `{"registry": PATH, "problems": [{path,problem,hint}]}`,
 where `registry` is the absolute path of the `.blt` directory it read. Exit is
 1 when problems exist, 0 when clean. `check` only reports — it never modifies

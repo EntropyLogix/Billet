@@ -643,8 +643,14 @@ contract and acceptance checks for v1.
   in the body, and sort unknown dates after known ones. An importer sets a
   missing or unrecognized priority to 2.
 - **Platform and dependencies.** Billet builds and runs natively on macOS,
-  Linux, and Windows. `.blt/.gitattributes` contains `* text eol=lf`, so Git
-  checkouts use LF for registry files. `blt check` reports CRLF in issue files,
+  Linux, and Windows. `.blt/.gitattributes` contains `* text=auto eol=lf`, so
+  Git checkouts use LF for text files under `.blt/` and leave binary files
+  unchanged. `blt init` writes `* text=auto eol=lf`; when the file has the old
+  exact line `* text eol=lf`, `blt init` puts `* text=auto eol=lf` in its place
+  even if the new line is already there. It keeps all other lines. `blt check`
+  accepts `* text=auto eol=lf` and reports the old line `* text eol=lf` or a
+  missing rule with a hint to run `blt init`.
+  `blt check` reports CRLF in issue files,
   `config.json`, or `memory.md` and tolerant scans skip those files. Registry
   paths in text and JSON output always use `/` separators. Use Rust's standard
   file locking, with no extra locking dependency. Choose and

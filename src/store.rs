@@ -56,7 +56,48 @@ pub fn hash_of(text: &str) -> String {
 const MOVE_MAGIC: &str = "BLT-MOVE-1";
 const GITIGNORE: &str = "/.lock\n/.move\n.*.tmp-*\n";
 const MEMORY_INIT: &str = "# Project Memory\n";
-const GITATTRIBUTES: &str = "* text eol=lf\n";
+pub(crate) const GITATTRIBUTES_RULE: &str = "* text=auto eol=lf";
+pub(crate) const GITATTRIBUTES_LEGACY_RULE: &str = "* text eol=lf";
+const GITATTRIBUTES: &str = "* text=auto eol=lf\n";
+
+fn split_line_ending(line: &[u8]) -> (&[u8], &[u8]) {
+    let body = line
+        .strip_suffix(b"\r\n")
+        .or_else(|| line.strip_suffix(b"\n"))
+        .unwrap_or(line);
+    (body, &line[body.len()..])
+}
+
+pub(crate) fn gitattributes_has(bytes: &[u8], rule: &str) -> bool {
+    bytes
+        .split_inclusive(|&byte| byte == b'\n')
+        .any(|line| split_line_ending(line).0 == rule.as_bytes())
+}
+
+fn update_gitattributes(bytes: &[u8]) -> Option<Vec<u8>> {
+    if gitattributes_has(bytes, GITATTRIBUTES_LEGACY_RULE) {
+        let mut repaired = Vec::with_capacity(bytes.len());
+        for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+            let (body, ending) = split_line_ending(line);
+            if body == GITATTRIBUTES_LEGACY_RULE.as_bytes() {
+                repaired.extend_from_slice(GITATTRIBUTES_RULE.as_bytes());
+                repaired.extend_from_slice(ending);
+            } else {
+                repaired.extend_from_slice(line);
+            }
+        }
+        return Some(repaired);
+    }
+    if gitattributes_has(bytes, GITATTRIBUTES_RULE) {
+        return None;
+    }
+    let mut repaired = bytes.to_vec();
+    if !repaired.is_empty() && !repaired.ends_with(b"\n") {
+        repaired.push(b'\n');
+    }
+    repaired.extend_from_slice(GITATTRIBUTES.as_bytes());
+    Some(repaired)
+}
 
 pub(crate) fn diagnostic_path(path: &Path) -> &Path {
     path.ancestors()
@@ -593,15 +634,10 @@ pub fn init(cwd: &Path, prefix: Option<&str>) -> Result<bool, String> {
         atomic_write(&gitattributes, GITATTRIBUTES.as_bytes())?;
         created = true;
     } else {
-        let text = fs::read_to_string(&gitattributes)
-            .map_err(|e| format!("read .blt/.gitattributes: {e}"))?;
-        if !text.lines().any(|line| line == "* text eol=lf") {
-            let mut repaired = text;
-            if !repaired.ends_with('\n') {
-                repaired.push('\n');
-            }
-            repaired.push_str(GITATTRIBUTES);
-            atomic_write(&gitattributes, repaired.as_bytes())?;
+        let bytes =
+            fs::read(&gitattributes).map_err(|e| format!("read .blt/.gitattributes: {e}"))?;
+        if let Some(repaired) = update_gitattributes(&bytes) {
+            atomic_write(&gitattributes, &repaired)?;
             created = true;
         }
     }
@@ -1195,5 +1231,83 @@ mod tests {
         assert!(billet.join("closed/1aaaaa.md").is_file());
         assert!(!billet.join("open/1aaaaa.md").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gitattributes_update_and_matching_rules() {
+        for (input, want_new, want_old, want_update) in [
+            ("* text=auto eol=lf\n", true, false, None),
+            ("* text=auto eol=lf\r\n", true, false, None),
+            ("* text=auto eol=lf", true, false, None),
+            (
+                "*.png binary\n* text=auto eol=lf\n*.svg text\n",
+                true,
+                false,
+                None,
+            ),
+            ("* text eol=lf\n", false, true, Some("* text=auto eol=lf\n")),
+            (
+                "* text eol=lf\r\n",
+                false,
+                true,
+                Some("* text=auto eol=lf\r\n"),
+            ),
+            ("* text eol=lf", false, true, Some("* text=auto eol=lf")),
+            (
+                "# head\n*.png binary\n* text eol=lf\n*.svg text\n",
+                false,
+                true,
+                Some("# head\n*.png binary\n* text=auto eol=lf\n*.svg text\n"),
+            ),
+            (
+                "*.png binary\n* text eol=lf\n# mid\n* text eol=lf\r\n",
+                false,
+                true,
+                Some("*.png binary\n* text=auto eol=lf\n# mid\n* text=auto eol=lf\r\n"),
+            ),
+            (
+                "*.png binary\n* text=auto eol=lf\n* text eol=lf\n*.svg text\n",
+                true,
+                true,
+                Some("*.png binary\n* text=auto eol=lf\n* text=auto eol=lf\n*.svg text\n"),
+            ),
+            (
+                "*.png binary\n* text eol=lf\n* text=auto eol=lf\n*.svg text\n",
+                true,
+                true,
+                Some("*.png binary\n* text=auto eol=lf\n* text=auto eol=lf\n*.svg text\n"),
+            ),
+            (
+                "* text eol=lf \n# * text eol=lf\n*.md text eol=lf\n* text\n",
+                false,
+                false,
+                Some(
+                    "* text eol=lf \n# * text eol=lf\n*.md text eol=lf\n* text\n* text=auto eol=lf\n",
+                ),
+            ),
+            ("", false, false, Some("* text=auto eol=lf\n")),
+            (
+                "*.bin binary",
+                false,
+                false,
+                Some("*.bin binary\n* text=auto eol=lf\n"),
+            ),
+        ] {
+            assert_eq!(
+                gitattributes_has(input.as_bytes(), GITATTRIBUTES_RULE),
+                want_new,
+                "new rule match for {input:?}"
+            );
+            assert_eq!(
+                gitattributes_has(input.as_bytes(), GITATTRIBUTES_LEGACY_RULE),
+                want_old,
+                "old rule match for {input:?}"
+            );
+            assert_eq!(
+                update_gitattributes(input.as_bytes()).as_deref(),
+                want_update.map(str::as_bytes),
+                "update for {input:?}"
+            );
+        }
     }
 }

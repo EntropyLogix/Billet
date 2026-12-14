@@ -743,24 +743,35 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
             ProblemKind::GitignoreMissing,
             rel_ga.clone(),
             ".gitattributes is missing",
-            "run `blt init` to write `* text eol=lf`",
+            format!("run `blt init` to write `{}`", store::GITATTRIBUTES_RULE),
         )),
-        Ok(Some(_)) => match fs::read_to_string(billet.join(".gitattributes")) {
+        Ok(Some(_)) => match fs::read(billet.join(".gitattributes")) {
             Err(e) => problems.push(Problem::at(
                 ProblemKind::GitignoreUnreadable,
                 rel_ga.clone(),
                 format!("cannot read: {e}"),
                 "fix file permissions or restore .blt/.gitattributes",
             )),
-            Ok(text) if !text.lines().any(|line| line == "* text eol=lf") => {
-                problems.push(Problem::at(
-                    ProblemKind::GitignoreLegacyRule,
-                    rel_ga,
-                    "required line `* text eol=lf` is missing",
-                    "run `blt init` to repair .blt/.gitattributes",
-                ));
+            Ok(bytes) => {
+                if store::gitattributes_has(&bytes, store::GITATTRIBUTES_LEGACY_RULE) {
+                    problems.push(Problem::at(
+                        ProblemKind::GitignoreLegacyRule,
+                        rel_ga,
+                        format!(
+                            "old line `{}` marks binary files as text",
+                            store::GITATTRIBUTES_LEGACY_RULE
+                        ),
+                        "run `blt init` to repair .blt/.gitattributes",
+                    ));
+                } else if !store::gitattributes_has(&bytes, store::GITATTRIBUTES_RULE) {
+                    problems.push(Problem::at(
+                        ProblemKind::GitignoreLegacyRule,
+                        rel_ga,
+                        format!("required line `{}` is missing", store::GITATTRIBUTES_RULE),
+                        "run `blt init` to repair .blt/.gitattributes",
+                    ));
+                }
             }
-            Ok(_) => {}
         },
     }
 

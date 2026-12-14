@@ -26,7 +26,7 @@
         "directory": true
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitattributes": {
-        "file": "* text eol=lf\n"
+        "file": "* text=auto eol=lf\n"
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/.gitignore": {
         "file": "/.lock\n/.move\n.*.tmp-*\n"
@@ -83,7 +83,7 @@
         "file": "<commit:pr_head>\n<commit:base>\n"
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner": {
-        "file": "github.com/OWNER/REPO#7\n<commit:pr_head>\nb10934a00f23fad36a0cad3122748c0d8a5612f3 .blt/docs/pr-7/receive/round-01/audit-lead.md\ndf62f2e830c3b6762f3444a9c207c0c119597edb .blt/docs/pr-7/receive/round-01/decision.md\n"
+        "file": "github.com/OWNER/REPO#7\n<commit:pr_head>\n4828e7c00db2e1131dcadc98fc31f4031f4a39ce .blt/docs/pr-7/receive/round-01/audit-lead.md\naeb2d92cf00a792f66c40be2ccc5c5c9248b23d6 .blt/docs/pr-7/receive/round-01/decision.md\n"
       }
     },
     "status": 2,
@@ -108,7 +108,7 @@
         "directory": true
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/.gitattributes": {
-        "file": "* text eol=lf\n"
+        "file": "* text=auto eol=lf\n"
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/.gitignore": {
         "file": "/.lock\n/.move\n.*.tmp-*\n"
@@ -165,7 +165,7 @@
         "file": "<commit:pr_head>\n<commit:base>\n"
       },
       "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/report-owner": {
-        "file": "github.com/OWNER/REPO#8\n<commit:pr_head>\nec684415e21eb4397c52a987201fdd7ae85cee75 .blt/docs/pr-8/receive/round-01/audit-lead.md\n8f6142172e28e1ef2b1de47fd5303f4592399a9b .blt/docs/pr-8/receive/round-01/decision.md\n"
+        "file": "github.com/OWNER/REPO#8\n<commit:pr_head>\n45c478f9c34a4ff1854736e3cd63beaba3419941 .blt/docs/pr-8/receive/round-01/audit-lead.md\n7064bc044726a782f08db336b08d17bc9d642ab9 .blt/docs/pr-8/receive/round-01/decision.md\n"
       }
     },
     "status": 2,

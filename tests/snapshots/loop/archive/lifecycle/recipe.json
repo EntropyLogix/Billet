@@ -106,11 +106,11 @@
    "setup": [
     {
      "write": "work/.blt/docs/500000000e/summary.md",
-     "text": "# Archive: B5\n\n## Work\n\nThe work of B5.\n\n## Decisions\n\nNone.\n\n## Rejected points\n\nNone.\n\n## Commits\n\nNo commits found.\n\n## Full documents\n\ngit show 'ae0be61053901e005721ddac401e491672c67497:.blt/docs/500000000e/old.md'\ngit show 'ae0be61053901e005721ddac401e491672c67497:.blt/docs/500000000e/summary.md'\n"
+     "text": "# Archive: B5\n\n## Work\n\nThe work of B5.\n\n## Decisions\n\nNone.\n\n## Rejected points\n\nNone.\n\n## Commits\n\nNo commits found.\n\n## Full documents\n\ngit show '0594e2fc6f504f0e703f1336f411525944488a98:.blt/docs/500000000e/old.md'\ngit show '0594e2fc6f504f0e703f1336f411525944488a98:.blt/docs/500000000e/summary.md'\n"
     },
     {
      "write": "work/.blt/docs/600000000f/summary.md",
-     "text": "# Archive: B6\n\n## Work\n\nThe work of B6.\n\n## Decisions\n\nNone.\n\n## Rejected points\n\nNone.\n\n## Commits\n\nNo commits found.\n\n## Full documents\n\ngit show 'ae0be61053901e005721ddac401e491672c67497:.blt/docs/600000000f/nested/note.md'\ngit show 'ae0be61053901e005721ddac401e491672c67497:.blt/docs/600000000f/old.md'\n"
+     "text": "# Archive: B6\n\n## Work\n\nThe work of B6.\n\n## Decisions\n\nNone.\n\n## Rejected points\n\nNone.\n\n## Commits\n\nNo commits found.\n\n## Full documents\n\ngit show '0594e2fc6f504f0e703f1336f411525944488a98:.blt/docs/600000000f/nested/note.md'\ngit show '0594e2fc6f504f0e703f1336f411525944488a98:.blt/docs/600000000f/old.md'\n"
     }
    ],
    "normalize": [

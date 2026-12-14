@@ -93,7 +93,7 @@
   },
   {
    "write_expanded": "work/.blt/docs/100000000a/review/round-01/handoff.md",
-   "text": "# Handoff: B1, round 01\n\nWorktree: ${CASE}/code\nBranch: b1\n\nFingerprint: HEAD 763a6c8d5ace93552c0a784bdb89505d3f4487de diff e69de29bb2d1 untracked e69de29bb2d1\n"
+   "text": "# Handoff: B1, round 01\n\nWorktree: ${CASE}/code\nBranch: b1\n\nFingerprint: HEAD b8269a50e4713ccc05b054ab12adf93d5eac71d0 diff e69de29bb2d1 untracked e69de29bb2d1\n"
   },
   {
    "write": "work/.blt/open/200000000b.md",

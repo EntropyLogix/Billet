@@ -15,6 +15,8 @@ mod session;
 mod session_state;
 mod status;
 mod sync;
+#[cfg(test)]
+mod test_git;
 mod text;
 #[cfg(unix)]
 mod unix;

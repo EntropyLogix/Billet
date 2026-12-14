@@ -539,6 +539,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(init.status.success());
+        crate::test_git::disable_git_maintenance(&repo, || Command::new("git")).unwrap();
         let taken = repo
             .join(".git")
             .join(format!("loop-report-index.{}.0", std::process::id()));

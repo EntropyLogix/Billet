@@ -767,6 +767,7 @@ mod tests {
         let main = sand.0.join("main\n");
         fs::create_dir(&main).unwrap();
         git(&main, &["init", "-q"]);
+        crate::test_git::disable_git_maintenance(&main, || Command::new("git")).unwrap();
         fs::create_dir(main.join(".blt")).unwrap();
         git(
             &main,

@@ -10,6 +10,8 @@ mod recipe;
 mod sandbox;
 #[path = "loop_prompts/stubs.rs"]
 mod stubs;
+#[path = "../src/loop/test_git.rs"]
+mod test_git;
 
 use commits::CommitNames;
 use normalize::CallOut;
@@ -199,14 +201,15 @@ fn run_steps(
                     Step::Git { .. } => (real_git()?, "git"),
                     _ => (real_blt().to_path_buf(), "blt"),
                 };
+                let argv: Vec<_> = args
+                    .iter()
+                    .map(|a| expand_pins(&sand.expand_text(a), names))
+                    .collect();
+                let dir = sand.place(cwd)?;
                 let out = checked(
                     Command::new(tool)
-                        .args(
-                            args.iter()
-                                .map(|a| expand_pins(&sand.expand_text(a), names))
-                                .collect::<Vec<_>>(),
-                        )
-                        .current_dir(sand.place(cwd)?)
+                        .args(&argv)
+                        .current_dir(&dir)
                         .env_clear()
                         .envs(env.iter().cloned()),
                     &at,
@@ -217,6 +220,31 @@ fn run_steps(
                         args.join(" "),
                         String::from_utf8_lossy(&out.stderr)
                     ));
+                }
+                if matches!(step, Step::Git { .. }) {
+                    let target = match argv.first().map(String::as_str) {
+                        Some("init") => {
+                            let mut args = argv[1..].iter().map(String::as_str);
+                            let mut target = dir.clone();
+                            while let Some(arg) = args.next() {
+                                match arg {
+                                    "-b" | "--initial-branch" | "--separate-git-dir" => {
+                                        args.next();
+                                    }
+                                    _ if arg.starts_with('-') => {}
+                                    _ => target = dir.join(arg),
+                                }
+                            }
+                            Some(target)
+                        }
+                        Some("clone") => {
+                            Some(dir.join(argv.last().expect("clone needs a destination")))
+                        }
+                        _ => None,
+                    };
+                    if let Some(target) = target {
+                        configure_fixture_repo(&target, env).map_err(|e| format!("{at}: {e}"))?;
+                    }
                 }
             }
             Step::Pin { name, repo, rev } => {
@@ -1501,6 +1529,17 @@ fn normalizer_matches_canonical_nonverbatim_spelling() {
     assert_eq!(out, b"<case>/work/f <case>/work/g <case>\\work\\h");
 }
 
+fn configure_fixture_repo(dir: &Path, env: &[(OsString, OsString)]) -> Result<(), String> {
+    let git = real_git()?;
+    test_git::disable_git_maintenance(dir, || {
+        let mut cmd = Command::new(&git);
+        cmd.env_clear()
+            .envs(env.iter().cloned())
+            .stdin(Stdio::null());
+        cmd
+    })
+}
+
 fn git_at(dir: &Path, env: &[(OsString, OsString)], args: &[&str]) -> String {
     let out = Command::new(real_git().unwrap())
         .arg("-C")
@@ -1517,6 +1556,9 @@ fn git_at(dir: &Path, env: &[(OsString, OsString)], args: &[&str]) -> String {
         args.join(" "),
         String::from_utf8_lossy(&out.stderr)
     );
+    if args.first() == Some(&"init") {
+        configure_fixture_repo(dir, env).unwrap();
+    }
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 

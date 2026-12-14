@@ -753,6 +753,7 @@ mod tests {
         init.args(["init", "-q"]).current_dir(&dir);
         let init_out = run_timed_cmd(init, Duration::from_secs(10), None, &dir, true).unwrap();
         assert_eq!(init_out.code, 0);
+        crate::test_git::disable_git_maintenance(&dir, || Command::new("git")).unwrap();
 
         let mut rx = Receive::new(
             b"blt-loop".to_vec(),

@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+#[path = "../src/loop/test_git.rs"]
+mod test_git;
+
 static N: AtomicUsize = AtomicUsize::new(0);
 
 struct TestDir(PathBuf, PathBuf);
@@ -557,6 +560,10 @@ fn git_boundary_stops_discovery() {
     assert_eq!(ok(&repo, &["init"]), "initialized .blt/\n");
 }
 
+fn disable_git_maintenance(dir: &Path) {
+    test_git::disable_git_maintenance(dir, || Command::new("git")).unwrap();
+}
+
 #[cfg(unix)]
 fn git_repo(dir: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -575,6 +582,9 @@ fn git_repo(dir: &Path, args: &[&str]) {
         "git {args:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    if args.first() == Some(&"init") && !args.contains(&"--separate-git-dir") {
+        disable_git_maintenance(dir);
+    }
 }
 
 #[cfg(unix)]
@@ -864,6 +874,7 @@ fn linked_worktree_ignores_submodule_only_in_main_checkout() {
             "lib",
         ],
     );
+    disable_git_maintenance(&main.join("lib"));
     git_repo(&main, &["add", "-A"]);
     git_repo(&main, &["commit", "-qm", "registry and submodule"]);
     let wt = d.join("wt");
@@ -1000,6 +1011,7 @@ fn linked_worktree_of_bare_repository_is_refused() {
             bare.to_str().unwrap(),
         ],
     );
+    disable_git_maintenance(&bare);
     let wt = d.join("bare-wt");
     git_repo(
         &bare,
@@ -1116,6 +1128,7 @@ fn separate_git_dir_and_submodule_keep_plain_discovery() {
             sep.to_str().unwrap(),
         ],
     );
+    disable_git_maintenance(&sep);
     assert_eq!(ok(&sep, &["init", "--no-hooks"]), "initialized .blt/\n");
     let id = add(&sep, "separate");
     assert!(ok(&sep, &["ready"]).contains(&id));
@@ -1141,6 +1154,7 @@ fn separate_git_dir_and_submodule_keep_plain_discovery() {
             "sub",
         ],
     );
+    disable_git_maintenance(&sup.join("sub"));
     let sub = sup.join("sub");
     assert!(sub.join(".git").is_file());
     assert_eq!(ok(&sub, &["init", "--no-hooks"]), "initialized .blt/\n");
@@ -1544,6 +1558,7 @@ fn blt_dir_precedes_linked_worktree_redirection() {
             sep.to_str().unwrap(),
         ],
     );
+    disable_git_maintenance(&sep);
     ok(&sep, &["init", "--no-hooks"]);
     add(&sep, "separate registry");
     git_repo(&sep, &["add", "-A"]);
@@ -2553,6 +2568,7 @@ fn tmp_ignore_rule_covers_nested_files() {
         .output()
         .unwrap();
     assert!(init.status.success(), "git init must succeed for this test");
+    disable_git_maintenance(&d);
     fs::write(billet.join("open/.10000a.md.tmp-42-1"), "x").unwrap();
     let tmp = ".blt/open/.10000a.md.tmp-42-1";
     let ignored = || {
@@ -8036,6 +8052,7 @@ fn loop_review_loop() {
         assert!(o.status.success(), "git {args:?}");
     };
     git(&["init", "-q"]);
+    disable_git_maintenance(&d);
     fs::write(d.join("code.txt"), "a\n").unwrap();
     git(&["add", "code.txt"]);
     git(&["commit", "-qm", "init"]);
@@ -9139,6 +9156,7 @@ fn loop_status_reads_rounds_past_07() {
         .output()
         .unwrap();
     assert!(o.status.success());
+    disable_git_maintenance(&d);
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "Many rounds");
     let key = key_of(&d, &id);
@@ -9655,6 +9673,7 @@ fn loop_follows_blt_dir_from_bare_repository_worktree() {
             bare.to_str().unwrap(),
         ],
     );
+    disable_git_maintenance(&bare);
     let wt = s.join("bare-wt");
     git_repo(
         &bare,
@@ -9726,6 +9745,7 @@ fn loop_linked_worktree() {
         );
     };
     git(&main, &["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&main);
     fs::write(main.join("code.txt"), "a\n").unwrap();
     ok(&main, &["init", "--no-hooks"]);
     let id = add(&main, "Worktree issue");
@@ -9925,6 +9945,7 @@ fn loop_linked_worktree() {
 
     let bare = dir("unregistered-main");
     git(&bare, &["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&bare);
     git(&bare, &["commit", "-q", "--allow-empty", "-m", "init"]);
     let linked = bare.join("linked");
     git(&bare, &["worktree", "add", "-q", "-b", "b2-x", "linked"]);
@@ -9941,6 +9962,7 @@ fn loop_linked_worktree() {
 
     let source = dir("bare-main");
     git(&source, &["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&source);
     fs::write(source.join("code.txt"), "a\n").unwrap();
     git(&source, &["add", "code.txt"]);
     git(&source, &["commit", "-qm", "init"]);
@@ -9949,6 +9971,7 @@ fn loop_linked_worktree() {
         &source,
         &["clone", "-q", "--bare", ".", repository.to_str().unwrap()],
     );
+    disable_git_maintenance(&repository);
     let linked = source.join("linked");
     git(
         &repository,
@@ -9989,6 +10012,7 @@ fn closer_git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&o.stderr)
     );
     if args.first() == Some(&"init") {
+        disable_git_maintenance(dir);
         for (key, value) in [
             ("user.name", "t"),
             ("user.email", "t@t"),
@@ -10597,6 +10621,7 @@ fn mode_project(name: &str) -> (PathBuf, impl Fn(&Path, &[&str]) -> String) {
         String::from_utf8(o.stdout).unwrap()
     };
     git(&main, &["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&main);
     fs::write(main.join("code.txt"), "a\n").unwrap();
     ok(&main, &["init", "--no-hooks"]);
     git(&main, &["add", "-A"]);
@@ -16120,6 +16145,7 @@ fn closer_add_submodule(c: &Closer, module: &str) {
             module,
         ],
     );
+    disable_git_maintenance(&c.main.join(module));
     closer_git(&c.main, &["commit", "-qm", "Add submodule"]);
 }
 
@@ -23549,6 +23575,7 @@ fn release_script_refuses_before_network() {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     };
     git(&["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&repo);
     git(&["config", "user.name", "Test"]);
     git(&["config", "user.email", "test@example.com"]);
     git(&["add", "."]);
@@ -23560,6 +23587,7 @@ fn release_script_refuses_before_network() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    disable_git_maintenance(&origin);
     git(&["remote", "add", "origin", origin.to_str().unwrap()]);
     git(&["push", "-q", "origin", "main"]);
 
@@ -23741,13 +23769,18 @@ fn release_script_refuses_before_network() {
     );
 
     let other = d.join("other");
-    for args in [
-        vec![
+    let o = Command::new("git")
+        .args([
             "clone",
             "-q",
             origin.to_str().unwrap(),
             other.to_str().unwrap(),
-        ],
+        ])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    disable_git_maintenance(&other);
+    for args in [
         vec![
             "-C",
             other.to_str().unwrap(),
@@ -23891,6 +23924,7 @@ fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     };
     git(&["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&repo);
     git(&["config", "user.name", "Test"]);
     git(&["config", "user.email", "test@example.com"]);
     git(&["add", "."]);
@@ -23902,6 +23936,7 @@ fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    disable_git_maintenance(&origin);
     git(&["remote", "add", "origin", origin.to_str().unwrap()]);
     git(&["push", "-q", "origin", "main"]);
 
@@ -28423,6 +28458,10 @@ fn loop_fixture_json() {
     let file = std::env::var("BILLET_FJ_FILE").unwrap();
     let a = std::env::var("BILLET_FJ_A").unwrap();
     let b = std::env::var("BILLET_FJ_B").unwrap();
+    if op == "setup-git" {
+        disable_git_maintenance(Path::new(&file));
+        return;
+    }
     let mut value: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     let text = match op.as_str() {
         "status" => value["status"].as_str().expect("issue status").to_owned(),
@@ -28578,6 +28617,7 @@ impl Fork {
                     bare.to_str().unwrap(),
                 ],
             );
+            disable_git_maintenance(bare);
         }
         let seed = d.join("seed");
         fs::create_dir(&seed).unwrap();
@@ -28609,6 +28649,7 @@ impl Fork {
                     clone.to_str().unwrap(),
                 ],
             );
+            disable_git_maintenance(clone);
             for (key, value) in [
                 ("user.name", "t"),
                 ("user.email", "t@t"),
@@ -30634,8 +30675,6 @@ fn contribute_replays_two_receives_in_order(tail: ReceiveChainTail) {
             "contribute-receive-chain-with-renamed-file-adds-and-deletes"
         }
     });
-    // Git 2.54 can lose objects when a background repack races these commits.
-    fork_git(&f.owner, &["config", "maintenance.auto", "false"]);
     f.receive_setup();
     let original: String = (1..=100)
         .map(|n| format!("original line {n:03}\n"))
@@ -32329,6 +32368,7 @@ case "$1 $2" in
         rm -rf "$tmp"
         ref=$(fixture-json head-ref "$GH_DIR/pr-$n.json")
         git clone -q "$(cat "$GH_DIR/up-path")" "$tmp" || exit 1
+        fixture-json setup-git "$tmp" || exit 1
         git -C "$tmp" fetch -q "$(cat "$GH_DIR/fork-path")" "refs/heads/$ref" || exit 1
         git -C "$tmp" checkout -q -b work FETCH_HEAD || exit 1
         git -C "$tmp" -c user.email=t@t -c user.name=t rebase -q main || exit 1
@@ -32359,7 +32399,7 @@ case "$1 $2" in
             sh "$GH_DIR/start-headless-operation" || exit 1
         fi
         if [ -f "$GH_DIR/nested-checkout-on-merge" ]; then
-            sh "$GH_DIR/start-nested-checkout" "$(cat "$GH_DIR/owner-path")" || exit 1
+            sh "$GH_DIR/start-nested-checkout" "$(cat "$GH_DIR/owner-path")" "$GH_DIR/rbin/fixture-json" || exit 1
         fi
         if [ -f "$GH_DIR/tracked-deletions-on-merge" ]; then
             sh "$GH_DIR/stage-tracked-deletions" "$(cat "$GH_DIR/owner-path")" || exit 1
@@ -32503,9 +32543,10 @@ fi
 if [ -f "$GH_DIR/shift-base" ]; then
     rm -f "$GH_DIR/shift-base"
     tmp=$(mktemp -d "$GH_DIR/shift-base.XXXXXX")
-    git clone -q "$(cat "$GH_DIR/up-path")" "$tmp" &&
-        git -C "$tmp" -c user.email=t@t -c user.name=t \
-            commit -q --allow-empty -m shift &&
+    git clone -q "$(cat "$GH_DIR/up-path")" "$tmp" || exit 1
+    fixture-json setup-git "$tmp" || exit 1
+    git -C "$tmp" -c user.email=t@t -c user.name=t \
+        commit -q --allow-empty -m shift &&
         git -C "$tmp" push -q origin main
 fi
 exit 0
@@ -34272,6 +34313,7 @@ owner=$1
 nested='{nested}'
 mkdir -p "$owner/$nested/deep"
 git -C "$owner/$nested" init -q
+"$2" setup-git "$owner/$nested"
 printf 'nested base\n' >"$owner/$nested/deep/local.md"
 git -C "$owner/$nested" add -- deep/local.md
 git -C "$owner/$nested" -c user.name=Test -c user.email=t@t -c commit.gpgsign=false commit -qm 'Add local document'
@@ -34289,6 +34331,7 @@ git -C "$owner" check-ignore -q -- "$nested/deep/local.md"
         let o = Command::new("sh")
             .arg(&setup)
             .arg(&f.owner)
+            .arg(f.d.join("rbin/fixture-json"))
             .output()
             .unwrap();
         assert!(o.status.success(), "{o:?}");
@@ -40875,6 +40918,7 @@ fn loop_receive_state_dir_path_boundary() {
             eq_repo.to_str().unwrap(),
         ],
     );
+    disable_git_maintenance(&eq_repo);
     for (key, value) in [
         ("user.name", "t"),
         ("user.email", "t@t"),

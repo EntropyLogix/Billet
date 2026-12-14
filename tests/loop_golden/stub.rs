@@ -1,7 +1,7 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio, exit};
 
@@ -13,6 +13,7 @@ struct Entry {
     write_flag: Option<OsString>,
     git_checkout: Option<(OsString, OsString)>,
     git_push: Option<(OsString, OsString, OsString, Vec<u8>)>,
+    capture: Option<(OsString, Vec<u8>)>,
 }
 
 fn os_from_bytes(bytes: Vec<u8>) -> OsString {
@@ -58,7 +59,7 @@ fn field(buf: &[u8], pos: &mut usize, what: &str) -> Result<Vec<u8>, String> {
 }
 
 fn parse(buf: &[u8]) -> Result<(OsString, Vec<(String, Vec<Entry>)>), String> {
-    if !buf.starts_with(b"BLTSTUB2\n") {
+    if !buf.starts_with(b"BLTSTUB3\n") {
         return Err("config: bad magic".into());
     }
     let mut pos = 9;
@@ -105,6 +106,13 @@ fn parse(buf: &[u8]) -> Result<(OsString, Vec<(String, Vec<Entry>)>), String> {
                 }
                 _ => return Err("config: bad git_push count".into()),
             };
+            let capture_path = field(buf, &mut pos, "capture_path")?;
+            let capture_input = field(buf, &mut pos, "capture_input")?;
+            let capture = if capture_path.is_empty() {
+                None
+            } else {
+                Some((os_from_bytes(capture_path), capture_input))
+            };
             list.push(Entry {
                 args,
                 status,
@@ -113,6 +121,7 @@ fn parse(buf: &[u8]) -> Result<(OsString, Vec<(String, Vec<Entry>)>), String> {
                 write_flag,
                 git_checkout,
                 git_push,
+                capture,
             });
         }
         tools.push((name, list));
@@ -286,8 +295,27 @@ fn main() {
     let dir = stub_dir(&zero, &name);
     if let Ok(target_bytes) = fs::read(dir.join(format!("wrap-{name}"))) {
         let target = os_from_bytes(target_bytes);
-        match Command::new(&target).args(&raw_args).status() {
+        let mut cmd = Command::new(&target);
+        cmd.args(&raw_args);
+        let file_collision = match raw_args.as_slice() {
+            [flag, path] if name == "mkdir" && flag == "-p" && Path::new(path).is_file() => {
+                Some(Path::new(path))
+            }
+            _ => None,
+        };
+        if file_collision.is_some() {
+            cmd.stderr(Stdio::null());
+        }
+        match cmd.status() {
             Ok(status) => {
+                if let Some(path) =
+                    file_collision.filter(|_| status.code().is_some_and(|code| code != 0))
+                {
+                    eprintln!(
+                        "mkdir: cannot create directory '{}': File exists",
+                        path.display()
+                    );
+                }
                 if let Some(code) = status.code() {
                     exit(code);
                 }
@@ -364,6 +392,29 @@ fn main() {
         {
             let _ = io::stderr().write_all(&entry.stderr);
             exit(code);
+        }
+        if let Some((path, input)) = &entry.capture {
+            let bytes = match input.as_slice() {
+                b"stdin" => {
+                    let mut bytes = Vec::new();
+                    io::stdin()
+                        .read_to_end(&mut bytes)
+                        .unwrap_or_else(|e| fail(&format!("cannot read stdin: {e}")));
+                    bytes
+                }
+                b"last" => args
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| fail("no last argument")),
+                flag => args
+                    .iter()
+                    .position(|arg| arg == flag)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+                    .unwrap_or_else(|| fail("no argument after capture flag")),
+            };
+            fs::write(path, bytes)
+                .unwrap_or_else(|e| fail(&format!("cannot write capture: {e}")));
         }
         let stdout_bytes = match expand_refs(&real_git, &entry.stdout) {
             Ok(bytes) => bytes,

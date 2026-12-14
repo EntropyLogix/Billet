@@ -7,6 +7,7 @@
     "CLAUDECODE": "1"
   },
   "setup": [
+    { "wrap_tool": { "tool": "mkdir", "dir": "${BIN}" } },
     {
       "mkdir": "work/.blt"
     },

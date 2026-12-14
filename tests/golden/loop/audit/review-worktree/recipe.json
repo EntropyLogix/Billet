@@ -202,6 +202,48 @@
           "after": " diff"
         }
       ]
+    },
+    {
+      "args": [
+        "audit",
+        "B1",
+        "--extra",
+        "2"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "audit",
+        "B2",
+        "--extra",
+        "2"
+      ],
+      "cwd": "work",
+      "normalize": [
+        {
+          "target": "stdout",
+          "kind": "commit",
+          "before": "HEAD ",
+          "after": " diff"
+        }
+      ]
+    },
+    {
+      "args": [
+        "status",
+        "B1",
+        "01"
+      ],
+      "cwd": "work"
     }
   ]
 }

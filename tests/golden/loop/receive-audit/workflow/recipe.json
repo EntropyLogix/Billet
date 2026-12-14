@@ -75,6 +75,7 @@
   "claude": [
    {
     "args": ["-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--output-format", "text", "--model", "opus", "--effort", "high"],
+    "capture": {"path": "${CASE}/receive-lead.prompt", "input": "stdin"},
     "stdout": "Needs fix.\n\nVerdict: changes needed\n"
    },
    {
@@ -90,6 +91,8 @@
    "normalize": [
     {"target": "stdout", "before": "blt-loop-pr-7-", "after": "/pr", "kind": "temp"},
     {"target": "paths", "before": "blt-loop-pr-7-", "after": "/", "kind": "temp"},
+    {"target": "file:receive-lead.prompt", "before": "\nBase: ", "after": "\n", "kind": "commit"},
+    {"target": "file:receive-lead.prompt", "before": "\nCandidate: ", "after": "\n", "kind": "commit"},
     {"target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01/audit-lead.md", "before": "\nBase: ", "after": "\n", "kind": "commit"},
     {"target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01/audit-lead.md", "before": "\nCandidate: ", "after": "\n", "kind": "commit"},
     {"target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01/decision.md", "before": "\nBase: ", "after": "\n", "kind": "commit"},

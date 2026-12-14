@@ -2,6 +2,8 @@
 mod commits;
 #[path = "loop_golden/normalize.rs"]
 mod normalize;
+#[path = "loop_golden/prompts.rs"]
+mod prompts;
 #[path = "loop_golden/recipe.rs"]
 mod recipe;
 #[path = "loop_golden/sandbox.rs"]
@@ -289,11 +291,17 @@ fn run_steps(
                 let target = match tool.as_str() {
                     "git" => Some(real_git()?),
                     "blt" => Some(real_blt().to_path_buf()),
+                    "mkdir" => Some(find_on_path("mkdir")?),
                     "gh" | "claude" | "codex" | "agy" => None,
                     _ => unreachable!(),
                 };
+                let dir = if dir == "${BIN}" {
+                    sand.bin.clone()
+                } else {
+                    sand.place(dir)?
+                };
                 stubs::install_wrapper(
-                    &sand.place(dir)?,
+                    &dir,
                     stub,
                     tool,
                     &sand.state.join("stub"),
@@ -2368,6 +2376,7 @@ fn stub_dispatches_and_refuses() {
                 write_flag: None,
                 git_checkout: None,
                 git_push: None,
+                capture: None,
             },
             recipe::StubReply {
                 args: vec![b"a".to_vec(), b"b".to_vec()],
@@ -2377,6 +2386,7 @@ fn stub_dispatches_and_refuses() {
                 write_flag: None,
                 git_checkout: None,
                 git_push: None,
+                capture: None,
             },
             recipe::StubReply {
                 args: vec![arg.to_vec(), "ü".as_bytes().to_vec()],
@@ -2386,6 +2396,7 @@ fn stub_dispatches_and_refuses() {
                 write_flag: None,
                 git_checkout: None,
                 git_push: None,
+                capture: None,
             },
         ],
     );

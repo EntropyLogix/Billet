@@ -86,6 +86,7 @@
    {
     "args": ["-a", "never", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "hooks", "-c", "web_search=\"disabled\"", "-c", "mcp_servers={}", "-m", "gpt-5", "-c", "model_reasoning_effort=high", "--output-last-message", "${ANY}", "-"],
     "write_flag": "--output-last-message",
+    "capture": {"path": "${CASE}/receive-codex.prompt", "input": "stdin"},
     "stdout": "Extra codex notes.\n"
    },
    {
@@ -97,6 +98,7 @@
   "agy": [
    {
     "args": ["--mode", "plan", "--disable-slash-commands", "--settings", "${ANY}", "--output-format", "text", "--model", "gemini", "--print", "${ANY}"],
+    "capture": {"path": "${CASE}/receive-agy.prompt", "input": "last"},
     "stdout": "Extra agy notes.\n"
    },
    {
@@ -107,6 +109,7 @@
   "claude": [
    {
     "args": ["-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--output-format", "text", "--model", "opus", "--effort", "high"],
+    "capture": {"path": "${CASE}/receive-lead.prompt", "input": "stdin"},
     "stdout": "All clear.\n\nVerdict: accepted\n"
    },
    {
@@ -128,6 +131,12 @@
     {"target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json", "before": "\"base\": \"", "after": "\"", "kind": "commit"},
     {"target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json", "before": "\"candidate\": \"", "after": "\"", "kind": "commit"},
     {"target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json", "before": "\"date\": \"", "after": "\"", "kind": "iso"},
+    {"target": "file:receive-codex.prompt", "before": "\nBase: ", "after": "\n", "kind": "commit"},
+    {"target": "file:receive-codex.prompt", "before": "\nCandidate: ", "after": "\n", "kind": "commit"},
+    {"target": "file:receive-agy.prompt", "before": "\nBase: ", "after": "\n", "kind": "commit"},
+    {"target": "file:receive-agy.prompt", "before": "\nCandidate: ", "after": "\n", "kind": "commit"},
+    {"target": "file:receive-lead.prompt", "before": "\nBase: ", "after": "\n", "kind": "commit"},
+    {"target": "file:receive-lead.prompt", "before": "\nCandidate: ", "after": "\n", "kind": "commit"},
     {"target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md", "before": "\nBase: ", "after": "\n", "kind": "commit"},
     {"target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md", "before": "\nCandidate: ", "after": "\n", "kind": "commit"},
     {"target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md", "before": "\nBase: ", "after": "\n", "kind": "commit"},

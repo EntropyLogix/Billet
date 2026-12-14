@@ -116,7 +116,7 @@ pub fn write_cfg(
     real_git: &Path,
     expand: &dyn Fn(&str) -> String,
 ) -> Result<(), String> {
-    let mut out = b"BLTSTUB2\n".to_vec();
+    let mut out = b"BLTSTUB3\n".to_vec();
     field(&mut out, real_git.as_os_str().as_encoded_bytes());
     number(&mut out, stubs.len() as i64);
     let expand_bytes = |bytes: &[u8]| match std::str::from_utf8(bytes) {
@@ -155,6 +155,13 @@ pub fn write_cfg(
                     field(&mut out, expand(rev).as_bytes());
                 }
                 None => number(&mut out, 0),
+            }
+            if let Some((path, input)) = &entry.capture {
+                field(&mut out, expand(path).as_bytes());
+                field(&mut out, input.as_bytes());
+            } else {
+                field(&mut out, b"");
+                field(&mut out, b"");
             }
         }
     }

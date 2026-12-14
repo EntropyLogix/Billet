@@ -40628,26 +40628,38 @@ fn loop_receive_signal_during_take_cleans_up() {
     )
     .unwrap();
     set_mode(&gh_path, 0o755);
-    let mut cmd = f.receive_command(&["receive", "7", "--no-audit"]);
-    let child = cmd
+    let stdout_path = f.d.join("receive-stdout");
+    let stderr_path = f.d.join("receive-stderr");
+    let output = || {
+        let stdout = fs::read(&stdout_path).unwrap();
+        let stderr = fs::read(&stderr_path).unwrap();
+        format!(
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr),
+        )
+    };
+    let mut child = f
+        .receive_command(&["receive", "7", "--no-audit"])
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(fs::File::create(&stdout_path).unwrap())
+        .stderr(fs::File::create(&stderr_path).unwrap())
         .spawn()
         .unwrap();
     let pid = child.id().to_string();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while !ready.exists() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "receive never entered wait_ci"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("receive exited before wait_ci: {status}\n{}", output());
+        }
+        if ready.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
     let status = Command::new("kill").args(["-TERM", &pid]).status().unwrap();
     assert!(status.success());
-    let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(143), "{:?}", out.status);
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(143), "{}", output());
     assert!(
         !f.owner.join(".git/blt-loop-receive.lock").exists(),
         "lock leaked on SIGTERM"

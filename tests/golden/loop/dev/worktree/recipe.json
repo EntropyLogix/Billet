@@ -597,6 +597,50 @@
           "kind": "commit"
         }
       ]
+    },
+    {
+      "args": [
+        "dev",
+        "B16"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/open/16000000c0.md",
+          "text": "---\nid: \"16000000c0\"\nnumber: 16\ntitle: \"Fix second round\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000010\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC rework requested: round 01\n\n## Notes\n\n"
+        },
+        {
+          "write": "work/.blt/docs/16000000c0/review/round-02/handoff.md",
+          "text": "# Handoff: B16, round 02\n\nWorktree: ../work-b16\nBranch: b16-x\n"
+        },
+        {
+          "write": "work/.blt/docs/16000000c0/review/round-01/decision.md",
+          "text": "# Decision: B16, round 01\n"
+        },
+        {
+          "mkdir": "work-b16"
+        }
+      ]
+    },
+    {
+      "args": [
+        "dev",
+        "B17"
+      ],
+      "cwd": "work",
+      "setup": [
+        {
+          "write": "work/.blt/open/17000000c1.md",
+          "text": "---\nid: \"17000000c1\"\nnumber: 17\ntitle: \"Fix third round\"\nstatus: claimed\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000011\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n- 2026-01-02 00:00:00 UTC rework requested: round 01\n\n## Notes\n\n"
+        },
+        {
+          "write": "work/.blt/docs/17000000c1/review/round-02/handoff.md",
+          "text": "# Handoff: B17, round 02\n\nWorktree: ../work-b17\nBranch: b17-x\n"
+        },
+        {
+          "mkdir": "work-b17"
+        }
+      ]
     }
   ],
   "skip_git_internal": true

@@ -35,6 +35,7 @@ pub struct StubReply {
     pub write_flag: Option<String>,
     pub git_checkout: Option<(String, String)>,
     pub git_push: Option<(String, String, String, String)>,
+    pub capture: Option<(String, String)>,
 }
 
 pub struct Call {
@@ -368,11 +369,13 @@ fn step(value: &Value, ctx: &str) -> Result<Step, String> {
         let map = keys(value, &["wrap_tool"], ctx)?;
         let map = keys(&map["wrap_tool"], &["tool", "dir"], ctx)?;
         let tool = string(&map["tool"], &format!("{ctx}.wrap_tool.tool"))?;
-        if !["git", "blt", "gh", "claude", "codex", "agy"].contains(&tool.as_str()) {
+        if !TOOLS.contains(&tool.as_str()) && tool != "mkdir" {
             return Err(format!("{ctx}.wrap_tool.tool: unknown tool {tool:?}"));
         }
         let dir = string(&map["dir"], &format!("{ctx}.wrap_tool.dir"))?;
-        check_rel_or_root(&dir, &format!("{ctx}.wrap_tool.dir"))?;
+        if dir != "${BIN}" {
+            check_rel_or_root(&dir, &format!("{ctx}.wrap_tool.dir"))?;
+        }
         return Ok(Step::WrapTool { tool, dir });
     }
     if map.contains_key("git") {
@@ -550,6 +553,7 @@ fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
             "write_flag",
             "git_checkout",
             "git_push",
+            "capture",
         ],
         ctx,
     )?;
@@ -622,6 +626,29 @@ fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
         }
         None => None,
     };
+    let capture = match get(map, "capture") {
+        Some(v) => {
+            let map = keys(v, &["path", "input"], &format!("{ctx}.capture"))?;
+            let path = match get(map, "path") {
+                Some(v) => string(v, &format!("{ctx}.capture.path"))?,
+                None => return Err(format!("{ctx}.capture.path: required")),
+            };
+            let input = match get(map, "input") {
+                Some(v) => string(v, &format!("{ctx}.capture.input"))?,
+                None => return Err(format!("{ctx}.capture.input: required")),
+            };
+            if path.is_empty() {
+                return Err(format!("{ctx}.capture.path: must not be empty"));
+            }
+            if !(input == "stdin" || input == "last" || input.starts_with("--")) {
+                return Err(format!(
+                    "{ctx}.capture.input: must be \"stdin\", \"last\" or a --flag"
+                ));
+            }
+            Some((path, input))
+        }
+        None => None,
+    };
     Ok(StubReply {
         args,
         status,
@@ -630,6 +657,7 @@ fn stub_reply(value: &Value, ctx: &str) -> Result<StubReply, String> {
         write_flag,
         git_checkout,
         git_push,
+        capture,
     })
 }
 

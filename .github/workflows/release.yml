@@ -43,8 +43,6 @@ jobs:
         run: |
           version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
           packaging/check-release.sh "$version"
-      - run: sudo apt-get install -y jq
-        if: runner.os == 'Linux'
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -90,6 +88,8 @@ jobs:
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/blt" LICENSE "dist/$name/"
           cp -R licenses loop "dist/$name/"
+          mkdir -p "dist/$name/loop/bin"
+          cp "target/${{ matrix.target }}/release/blt-loop" "dist/$name/loop/bin/loop"
           printf '%s\n' '${{ steps.version.outputs.version }}' >"dist/$name/loop/VERSION"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - name: Package Windows archive
@@ -105,6 +105,8 @@ jobs:
           [IO.File]::WriteAllText("dist/$name/loop/VERSION", "${{ steps.version.outputs.version }}`n")
           $crlf = Get-ChildItem "dist/$name/loop" -Recurse -File | Where-Object { [IO.File]::ReadAllBytes($_.FullName) -contains 13 }
           if ($crlf) { $crlf | ForEach-Object { Write-Error "CR in $($_.FullName)" }; exit 1 }
+          New-Item -ItemType Directory -Force "dist/$name/loop/bin" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/blt-loop.exe" "dist/$name/loop/bin/loop.exe"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
       - uses: actions/upload-artifact@v7
         with:

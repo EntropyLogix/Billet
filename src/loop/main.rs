@@ -89,13 +89,6 @@ fn on_path(name: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn self_path() -> io::Result<PathBuf> {
-    if let Some(script) = env::var_os("BLT_LOOP_SCRIPT")
-        && !script.is_empty()
-    {
-        return Ok(env::var_os("BLT_LOOP_SCRIPT_ARG0")
-            .and_then(|invoked| paths::canonical(invoked).ok())
-            .unwrap_or_else(|| PathBuf::from(script)));
-    }
     env::current_exe().and_then(paths::canonical)
 }
 
@@ -171,13 +164,20 @@ fn renamed(old: &OsStr, new: &[u8], args: &[OsString], path: &Path) -> io::Resul
 
 fn run() -> io::Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    let internal = env::var_os("BLT_LOOP_INTERNAL").as_deref() == Some(OsStr::new("1"));
+    if internal && args == [OsStr::new("--version")] {
+        writeln!(
+            io::stdout().lock(),
+            "blt-loop {}",
+            env!("CARGO_PKG_VERSION")
+        )?;
+        return Ok(0);
+    }
     let self_path = match self_path() {
         Ok(path) => path,
         Err(_) => return Ok(2),
     };
-    if env::var_os("BLT_LOOP_SCRIPT").is_none()
-        && env::var_os("BLT_LOOP_INTERNAL").as_deref() != Some(OsStr::new("1"))
-    {
+    if !internal {
         version::warn(&self_path)?;
     }
     let Some((command, rest)) = args.split_first() else {

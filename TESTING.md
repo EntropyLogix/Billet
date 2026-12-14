@@ -13,6 +13,7 @@ protects, not the code it touches or the round in which a bug was found.
 | 2. Command contract | `tests/` through the binary | What a command does to a registry and what it prints: lifecycle, readiness, dependencies, text fields, damaged registries, `init`, memory, documents. |
 | 3. Process | `tests/` through the binary | Behavior that needs a real process: exit codes, stdout/stderr split, closed pipes, stdin, `.lock`, concurrent claims, permissions, symlinks, discovery boundaries. |
 | 4. Interface parity | `tests/` through the binary | MCP and CLI give the same result for every tool (`blt mcp` against `blt`), and the MCP transport follows the protocol. |
+| 5. Prompt snapshots | `tests/loop_prompts.rs` | The exact text blt-loop prints for each role and command: the full output of every call is compared byte for byte with `tests/snapshots/loop/` after normalizing only variable values (paths, IDs, hashes, times). |
 
 Put each check at the lowest level that can express it. A rule that holds
 for any input belongs at level 1. Levels 2 to 4 run the real binary,

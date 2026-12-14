@@ -16,12 +16,12 @@ Report a security problem in private. See [SECURITY.md](SECURITY.md).
 
    ```sh
    cargo fmt --all -- --check
-   cargo test --locked --lib --test cli
+   cargo test --locked
    cargo +1.89 test --locked
    cargo clippy --locked --all-targets -- -D warnings
    ```
 
-   The tests need `git` and `jq` on `PATH`.
+   The tests need `git` on `PATH`.
 4. Open a pull request to `main`. The `ci` checks must pass before it is
    merged. Pull requests are merged with rebase, so history stays linear.
 

@@ -1,0 +1,1088 @@
+{
+ "skip_git_internal": true,
+ "env": {
+  "APPDATA": "${CASE}/xdg/config",
+  "BLT_LOOP_INTERNAL": "1"
+ },
+ "repos": {
+  "contrib": "contrib",
+  "fork": "fork.git",
+  "owner": "owner",
+  "seed": "seed",
+  "upstream": "upstream.git"
+ },
+ "setup": [
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "upstream.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "--bare",
+    "-b",
+    "main",
+    "fork.git"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "seed"
+   ],
+   "cwd": "work"
+  },
+  {
+   "blt": [
+    "init",
+    "--no-hooks"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "write": "work/seed/code.txt",
+   "text": "a\n"
+  },
+  {
+   "write": "work/seed/.blt/open/1aaaaa.md",
+   "text": "---\nid: \"1aaaaa\"\nnumber: 1\ntitle: \"Upstream one\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nBody one.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Start the project"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "main:main"
+   ],
+   "cwd": "work/seed"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "owner"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "config",
+    "core.autocrlf",
+    "false"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "config",
+    "user.name",
+    "Maintainer"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "config",
+    "user.email",
+    "maintainer@example.com"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "remote",
+    "set-url",
+    "origin",
+    "https://github.com/OWNER/REPO.git"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "config",
+    "url.${CASE}/work/upstream.git.insteadof",
+    "https://github.com/OWNER/REPO.git"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "git": [
+    "config",
+    "url.${CASE}/work/fork.git.insteadof",
+    "https://github.com/FORK/REPO.git"
+   ],
+   "cwd": "work/owner"
+  },
+  {
+   "pin": "base",
+   "repo": "owner"
+  },
+  {
+   "git": [
+    "clone",
+    "-q",
+    "${CASE}/work/upstream.git",
+    "contrib"
+   ],
+   "cwd": "work"
+  },
+  {
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "work"
+   ],
+   "cwd": "work/contrib"
+  },
+  {
+   "write": "work/contrib/feat.txt",
+   "text": "feat\n"
+  },
+  {
+   "write": "work/contrib/.blt/open/2bbbbb.md",
+   "text": "---\nid: \"2bbbbb\"\nnumber: 2\ntitle: \"PR two\"\nstatus: open\npriority: 2\ndepends_on: []\nassignee: null\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: null\n---\n\nContract two.\n\n## History\n\n- 2026-01-01 00:00:00 UTC approved\n\n## Notes\n"
+  },
+  {
+   "git": [
+    "add",
+    "-A"
+   ],
+   "cwd": "work/contrib"
+  },
+  {
+   "git": [
+    "commit",
+    "-qm",
+    "Add feature"
+   ],
+   "cwd": "work/contrib"
+  },
+  {
+   "git": [
+    "push",
+    "-q",
+    "${CASE}/work/fork.git",
+    "HEAD:refs/heads/work"
+   ],
+   "cwd": "work/contrib"
+  },
+  {
+   "pin": "pr_head",
+   "repo": "contrib"
+  },
+  {
+   "write": "xdg/config/blt/loop.json",
+   "text": "{\"supervisor\":{\"default\":{\"*\":\"p\"},\"profiles\":{\"p\":{\"designer\":{\"agent\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"architect\":{\"agent\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"dev\":{\"agent\":\"claude\",\"model\":\"sonnet\",\"effort\":\"high\"},\"audit\":{\"lead\":{\"agent\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"},\"extra\":[{\"agent\":\"codex\",\"model\":\"gpt-5\",\"effort\":\"high\"},{\"agent\":\"agy\",\"model\":\"gemini\",\"effort\":\"\"}]},\"closer\":{\"agent\":\"claude\",\"model\":\"opus\",\"effort\":\"high\"}}}}}\n"
+  }
+ ],
+ "stubs": {
+  "gh": [
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth status [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "git-credential",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth git-credential [flags]\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "key=value",
+     "-F",
+     "number=1",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh api <endpoint> [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "--repo",
+     "owner/repo",
+     "--detach",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "comment",
+     "--repo",
+     "owner/repo",
+     "--body",
+     "text",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr comment [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "merge",
+     "--repo",
+     "owner/repo",
+     "--rebase",
+     "--match-head-commit",
+     "sha",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr merge [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"PR two\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:pr_head}\"}}\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "7",
+     "--repo",
+     "github.com/OWNER/REPO",
+     "--detach"
+    ],
+    "git_checkout": [
+     "${CASE}/work/fork.git",
+     "refs/heads/work"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=7",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:pr_head}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"PR two\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:pr_head}\"}}\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth status [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "git-credential",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth git-credential [flags]\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "key=value",
+     "-F",
+     "number=1",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh api <endpoint> [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "--repo",
+     "owner/repo",
+     "--detach",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "comment",
+     "--repo",
+     "owner/repo",
+     "--body",
+     "text",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr comment [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "merge",
+     "--repo",
+     "owner/repo",
+     "--rebase",
+     "--match-head-commit",
+     "sha",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr merge [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"PR two\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:pr_head}\"}}\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "7",
+     "--repo",
+     "github.com/OWNER/REPO",
+     "--detach"
+    ],
+    "git_checkout": [
+     "${CASE}/work/fork.git",
+     "refs/heads/work"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=7",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:pr_head}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"PR two\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:pr_head}\"}}\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth status [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "git-credential",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh auth git-credential [flags]\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "--paginate",
+     "--method",
+     "GET",
+     "-f",
+     "key=value",
+     "-F",
+     "number=1",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh api <endpoint> [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "--repo",
+     "owner/repo",
+     "--detach",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr checkout {<number>} [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "comment",
+     "--repo",
+     "owner/repo",
+     "--body",
+     "text",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr comment [flags]\n"
+   },
+   {
+    "args": [
+     "pr",
+     "merge",
+     "--repo",
+     "owner/repo",
+     "--rebase",
+     "--match-head-commit",
+     "sha",
+     "--help"
+    ],
+    "stdout": "USAGE\n  gh pr merge [flags]\n"
+   },
+   {
+    "args": [
+     "auth",
+     "status",
+     "--hostname",
+     "github.com"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"PR two\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:pr_head}\"}}\n"
+   },
+   {
+    "args": [
+     "pr",
+     "checkout",
+     "7",
+     "--repo",
+     "github.com/OWNER/REPO",
+     "--detach"
+    ],
+    "git_checkout": [
+     "${CASE}/work/fork.git",
+     "refs/heads/work"
+    ]
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "-f",
+     "${ANY}",
+     "-f",
+     "owner=OWNER",
+     "-f",
+     "repo=REPO",
+     "-F",
+     "number=7",
+     "graphql"
+    ],
+    "stdout": "{\"data\":{\"repository\":{\"rebaseMergeAllowed\":true,\"viewerPermission\":\"ADMIN\",\"pullRequest\":{\"headRefOid\":\"${PIN:pr_head}\",\"isDraft\":false,\"isMergeQueueEnabled\":false,\"isInMergeQueue\":false,\"autoMergeRequest\":null}}}}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/actions/workflows/ci.yml"
+    ],
+    "stdout": "{\"id\":42,\"path\":\".github/workflows/ci.yml\",\"state\":\"active\"}\n"
+   },
+   {
+    "args": [
+     "api",
+     "--hostname",
+     "github.com",
+     "repos/OWNER/REPO/pulls/7"
+    ],
+    "stdout": "{\"number\":7,\"state\":\"open\",\"merged\":false,\"title\":\"PR two\",\"body\":\"\",\"created_at\":\"2026-01-01T00:00:00Z\",\"maintainer_can_modify\":true,\"merge_commit_sha\":null,\"base\":{\"repo\":{\"full_name\":\"OWNER/REPO\",\"id\":66},\"ref\":\"main\"},\"head\":{\"repo\":{\"fork\":true,\"full_name\":\"FORK/REPO\",\"id\":77},\"ref\":\"work\",\"sha\":\"${PIN:pr_head}\"}}\n"
+   }
+  ],
+  "codex": [
+   {
+    "args": [
+     "-a",
+     "never",
+     "exec",
+     "--sandbox",
+     "read-only",
+     "--skip-git-repo-check",
+     "--ephemeral",
+     "--ignore-user-config",
+     "--ignore-rules",
+     "--disable",
+     "shell_tool",
+     "--disable",
+     "unified_exec",
+     "--disable",
+     "apps",
+     "--disable",
+     "hooks",
+     "-c",
+     "web_search=\"disabled\"",
+     "-c",
+     "mcp_servers={}",
+     "-m",
+     "gpt-5",
+     "-c",
+     "model_reasoning_effort=high",
+     "--output-last-message",
+     "${ANY}",
+     "-"
+    ],
+    "write_flag": "--output-last-message",
+    "capture": {
+     "path": "${CASE}/receive-codex.prompt",
+     "input": "stdin"
+    },
+    "stdout": "Extra codex notes.\n"
+   },
+   {
+    "args": [
+     "-a",
+     "never",
+     "exec",
+     "--sandbox",
+     "read-only",
+     "--skip-git-repo-check",
+     "--ephemeral",
+     "--ignore-user-config",
+     "--ignore-rules",
+     "--disable",
+     "shell_tool",
+     "--disable",
+     "unified_exec",
+     "--disable",
+     "apps",
+     "--disable",
+     "hooks",
+     "-c",
+     "web_search=\"disabled\"",
+     "-c",
+     "mcp_servers={}",
+     "-m",
+     "gpt-5",
+     "-c",
+     "model_reasoning_effort=high",
+     "--output-last-message",
+     "${ANY}",
+     "-"
+    ],
+    "write_flag": "--output-last-message",
+    "stdout": "Extra codex notes.\n"
+   }
+  ],
+  "agy": [
+   {
+    "args": [
+     "--mode",
+     "plan",
+     "--disable-slash-commands",
+     "--settings",
+     "${ANY}",
+     "--output-format",
+     "text",
+     "--model",
+     "gemini",
+     "--print",
+     "${ANY}"
+    ],
+    "capture": {
+     "path": "${CASE}/receive-agy.prompt",
+     "input": "last"
+    },
+    "stdout": "Extra agy notes.\n"
+   },
+   {
+    "args": [
+     "--mode",
+     "plan",
+     "--disable-slash-commands",
+     "--settings",
+     "${ANY}",
+     "--output-format",
+     "text",
+     "--model",
+     "gemini",
+     "--print",
+     "${ANY}"
+    ],
+    "stdout": "Extra agy notes.\n"
+   }
+  ],
+  "claude": [
+   {
+    "args": [
+     "-p",
+     "--safe-mode",
+     "--tools",
+     "",
+     "--strict-mcp-config",
+     "--setting-sources",
+     "",
+     "--disable-slash-commands",
+     "--no-session-persistence",
+     "--output-format",
+     "text",
+     "--model",
+     "opus",
+     "--effort",
+     "high"
+    ],
+    "capture": {
+     "path": "${CASE}/receive-lead.prompt",
+     "input": "stdin"
+    },
+    "stdout": "All clear.\n\nVerdict: accepted\n"
+   },
+   {
+    "args": [
+     "-p",
+     "--safe-mode",
+     "--tools",
+     "",
+     "--strict-mcp-config",
+     "--setting-sources",
+     "",
+     "--disable-slash-commands",
+     "--no-session-persistence",
+     "--output-format",
+     "text",
+     "--model",
+     "opus",
+     "--effort",
+     "high"
+    ],
+    "stdout": "All clear again.\n\nVerdict: accepted\n"
+   }
+  ]
+ },
+ "calls": [
+  {
+   "args": [
+    "receive",
+    "7",
+    "--audit-only"
+   ],
+   "cwd": "work/owner",
+   "stdin": "yes\n",
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "blt-loop-pr-7-",
+     "after": "/pr",
+     "kind": "temp"
+    },
+    {
+     "target": "paths",
+     "before": "blt-loop-pr-7-",
+     "after": "/",
+     "kind": "temp"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"head\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"origin\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"base\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"candidate\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"date\": \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:receive-codex.prompt",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:receive-codex.prompt",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:receive-agy.prompt",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:receive-agy.prompt",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:receive-lead.prompt",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:receive-lead.prompt",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/decision.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/decision.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner",
+     "before": "OWNER/REPO#7\n",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "<commit:pr_head>\n",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "receive",
+    "7",
+    "--audit-only"
+   ],
+   "cwd": "work/owner",
+   "stdin": "yes\n",
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "blt-loop-pr-7-",
+     "after": "/pr",
+     "kind": "temp"
+    },
+    {
+     "target": "stdout",
+     "before": "earlier run (",
+     "after": ")",
+     "kind": "iso"
+    },
+    {
+     "target": "paths",
+     "before": "blt-loop-pr-7-",
+     "after": "/",
+     "kind": "temp"
+    }
+   ]
+  },
+  {
+   "args": [
+    "receive",
+    "7",
+    "--audit-only"
+   ],
+   "cwd": "work/owner",
+   "stdin": "yes\n",
+   "setup": [
+    {
+     "write": "work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "text": "{\"corrupt\":true}\n"
+    }
+   ],
+   "normalize": [
+    {
+     "target": "stdout",
+     "before": "blt-loop-pr-7-",
+     "after": "/pr",
+     "kind": "temp"
+    },
+    {
+     "target": "paths",
+     "before": "blt-loop-pr-7-",
+     "after": "/",
+     "kind": "temp"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"head\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"origin\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"base\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"candidate\": \"",
+     "after": "\"",
+     "kind": "commit"
+    },
+    {
+     "target": "file:work/owner/.git/blt-loop-receive/a8b3f87a4e75aa80b2a743033468ec724db5a49c/accepted.json",
+     "before": "\"date\": \"",
+     "after": "\"",
+     "kind": "iso"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-2.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-3.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/audit-lead.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/decision.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01/decision.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner",
+     "before": "OWNER/REPO#7\n",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits",
+     "before": "<commit:pr_head>\n",
+     "after": "\n",
+     "kind": "commit"
+    }
+   ]
+  }
+ ]
+}

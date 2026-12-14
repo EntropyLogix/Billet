@@ -85,7 +85,7 @@ try {
             if (Test-Path -LiteralPath $loopDir) { Remove-Item -LiteralPath $loopDir -Recurse -Force }
             Move-Item -LiteralPath $staged -Destination $loopDir
             $script = (Join-Path $loopDir 'install.sh').Replace('\', '/').Replace("'", "'\''")
-            Write-Output 'blt-loop needs Git Bash or WSL. To install it, run this in Git Bash:'
+            Write-Output 'To install blt-loop, run this in Git Bash:'
             Write-Output "Next: sh '$script'"
         }
     }

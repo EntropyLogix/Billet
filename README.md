@@ -28,7 +28,7 @@ Billet runs natively on macOS, Linux, and Windows.
 Billet is `blt` and [blt-loop](#blt-loop), its review loop for coding agents.
 
 With the shell installer, on macOS or Linux (also WSL): it installs `blt` and
-blt-loop. blt-loop needs `git` and `jq`. The receive command also needs
+blt-loop. blt-loop needs `git`. The receive command also needs
 `gh`, logged in. Add `--no-loop` after `sh -s --` to install only `blt`.
 
 ```sh
@@ -47,7 +47,7 @@ sh "$(brew --prefix)/share/blt/loop/install.sh"
 With PowerShell, on Windows: it installs `blt.exe` and puts the blt-loop files
 in `$Dir\loop` (by default `%LOCALAPPDATA%\Programs\blt\loop`). Then run the
 `Next:` command that it prints, in Git Bash (add `-NoLoop` to skip blt-loop).
-Git Bash needs `jq`. If `loop/install.sh` stops with `refusing to replace …: it
+If `loop/install.sh` stops with `refusing to replace …: it
 is not a blt-loop link`, remove `~/.local/bin/blt-loop` and run it again. WSL
 has no such limit: in WSL, use the shell installer.
 
@@ -55,8 +55,8 @@ has no such limit: in WSL, use the shell installer.
 irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
 ```
 
-With Cargo, from crates.io, on any platform (`blt` only; for blt-loop, see
-[blt-loop](#blt-loop)):
+With Cargo, on any platform: it installs `blt` and `blt-loop`. To install the
+[agent skill](#blt-loop), run `loop/install.sh`.
 
 ```sh
 cargo install --locked blt
@@ -122,7 +122,7 @@ latest release for the platform, checks it against the release's `SHA256SUMS`,
 and installs `blt` into `~/.local/bin`. Then it copies the archive's `loop/` to
 `~/.local/share/blt/loop/` and runs its `install.sh`, which installs the
 blt-loop skill for all agents and the `blt-loop` command next to `blt`. If that
-fails (for example no `jq`), `blt` stays, and the last line is
+fails, `blt` stays, and the last line is
 `Next: ~/.local/share/blt/loop/install.sh`. A release without `loop/` prints
 `blt X.Y.Z has no blt-loop`. Pass `--version X.Y.Z` or `--dir DIR` after
 `sh -s --` to choose another release or directory, and `--no-loop` to skip
@@ -135,13 +135,18 @@ writes `blt.exe` and adds the directory to the user `PATH` when needed. The
 `licenses/`, and `loop/`. The installer puts `loop` in `$Dir\loop` and prints
 the Git Bash command that installs blt-loop; `-NoLoop` skips both.
 
-From source, with Rust 1.89 or newer:
+With Cargo and Rust 1.89 or newer, each of these commands installs `blt` and
+`blt-loop`:
 
 ```sh
 cargo install --locked blt         # from crates.io
 cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.5.0
 cargo install --path . --locked    # from a checkout
 ```
+
+To install the agent skill from a checkout, run `loop/install.sh`. It uses
+`blt-loop` next to `blt` on `PATH`. Both programs must match the checkout's
+version. If they do not, run `cargo install --path . --locked` first.
 
 Every release on GitHub carries `blt` for macOS (arm64 and x86_64), Linux
 (x86_64 and arm64, statically linked), and Windows (x86_64 and arm64) with a
@@ -743,11 +748,11 @@ byte-for-byte.
 
 ## Development
 
-The tests need `git` and `jq` on `PATH` (the `blt-loop` test uses them).
+The tests need `git` on `PATH`.
 
 ```sh
 cargo fmt --all -- --check
-cargo test --locked --lib --test cli
+cargo test --locked
 cargo +1.89 test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```

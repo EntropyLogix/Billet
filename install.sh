@@ -12,7 +12,7 @@ Usage: install.sh [--version X.Y.Z] [--dir DIR] [--no-loop]
   --no-loop         install only blt, not blt-loop
 
 By default it also installs blt-loop: the skill for your agents, and the
-blt-loop command in DIR. It needs jq and git. The receive command also
+blt-loop command in DIR. It needs git. The receive command also
 needs gh, logged in.
 
 BLT_RELEASES_URL replaces https://github.com/EntropyLogix/Billet/releases,

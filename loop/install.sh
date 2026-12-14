@@ -34,7 +34,7 @@ remove_skill() {
             echo "refusing to remove $1: it is the source checkout"
             exit 1
         fi
-        if [ ! -f "$1/bin/loop" ]; then
+        if [ ! -f "$1/bin/loop" ] && [ ! -f "$1/bin/loop.exe" ]; then
             echo "refusing to remove $1: it is not a blt-loop skill"
             exit 1
         fi
@@ -44,14 +44,8 @@ remove_skill() {
 
 install_skill() {
     remove_skill "$1"
-    mkdir -p "$1/bin" "$1/roles" "$1/templates" "$1/agents"
-    install -m 0755 "$SRC/bin/loop" "$1/bin/loop"
-    for file in "$SRC"/roles/*.md; do
-        install -m 0644 "$file" "$1/roles/"
-    done
-    for file in "$SRC"/templates/*.md; do
-        install -m 0644 "$file" "$1/templates/"
-    done
+    mkdir -p "$1/bin" "$1/agents"
+    install -m 0755 "$binary" "$1/bin/$name"
     install -m 0644 "$SRC/agents/openai.yaml" "$1/agents/openai.yaml"
     install -m 0644 "$SRC/README.md" "$1/README.md"
     printf '%s\n' "${version:-unknown}" >"$1/VERSION"
@@ -67,7 +61,7 @@ install_skill() {
 ours() {
     [ -L "$1" ] || return 1
     case $(readlink "$1") in
-        */skills/blt-loop/bin/loop) return 0 ;;
+        */skills/blt-loop/bin/loop | */skills/blt-loop/bin/loop.exe) return 0 ;;
     esac
     return 1
 }
@@ -91,15 +85,14 @@ link_command() {
         return 0
     fi
     target=
-    if [ -f "$CLAUDE_SKILL/bin/loop" ]; then
-        target="$CLAUDE_SKILL/bin/loop"
-    elif [ -f "$CODEX_SKILL/bin/loop" ]; then
-        target="$CODEX_SKILL/bin/loop"
-    elif [ -f "$ANTIGRAVITY_CLI_SKILL/bin/loop" ]; then
-        target="$ANTIGRAVITY_CLI_SKILL/bin/loop"
-    elif [ -f "$ANTIGRAVITY_CONFIG_SKILL/bin/loop" ]; then
-        target="$ANTIGRAVITY_CONFIG_SKILL/bin/loop"
-    fi
+    for dir in "$CLAUDE_SKILL" "$CODEX_SKILL" "$ANTIGRAVITY_CLI_SKILL" "$ANTIGRAVITY_CONFIG_SKILL"; do
+        for candidate in "$dir/bin/loop.exe" "$dir/bin/loop"; do
+            if [ -f "$candidate" ]; then
+                target="$candidate"
+                break 2
+            fi
+        done
+    done
     if [ -z "$target" ]; then
         [ "$linked" = yes ] && echo "removed the blt-loop command: $link"
         return 0
@@ -143,7 +136,7 @@ if [ "$mode" = uninstall ]; then
 fi
 
 missing=
-for tool in blt jq git; do
+for tool in blt git; do
     command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
 done
 if [ -n "$missing" ]; then
@@ -151,7 +144,6 @@ if [ -n "$missing" ]; then
     for tool in $missing; do
         case $tool in
             blt) echo "  blt: brew install entropylogix/tap/blt, or see https://github.com/EntropyLogix/Billet#install" ;;
-            jq) echo "  jq: recent macOS ships /usr/bin/jq; otherwise brew install jq or apt install jq" ;;
             git) echo "  git: install it with your system's package manager" ;;
         esac
     done
@@ -164,6 +156,40 @@ if [ -f "$SRC/VERSION" ]; then
     version=$(cat "$SRC/VERSION")
 elif [ -f "$SRC/../Cargo.toml" ]; then
     version=$(tr -d '\r' <"$SRC/../Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
+fi
+binary=
+name=loop
+if [ -f "$SRC/bin/loop.exe" ]; then
+    binary="$SRC/bin/loop.exe"
+    name=loop.exe
+elif [ -f "$SRC/bin/loop" ]; then
+    binary="$SRC/bin/loop"
+elif [ -f "$SRC/../Cargo.toml" ]; then
+    blt_path=$(command -v blt)
+    sibling=$(dirname "$blt_path")/blt-loop
+    if [ -x "$sibling.exe" ]; then
+        binary="$sibling.exe"
+        name=loop.exe
+    elif [ -x "$sibling" ]; then
+        binary="$sibling"
+    fi
+    matched=no
+    if [ -n "$binary" ] && [ -n "$version" ] \
+        && blt_version=$("$blt_path" --version 2>/dev/null) \
+        && loop_version=$(BLT_LOOP_INTERNAL=1 "$binary" --version 2>/dev/null) \
+        && [ "$blt_version" = "blt $version" ] \
+        && [ "$loop_version" = "blt-loop $version" ]; then
+        matched=yes
+    fi
+    if [ "$matched" != yes ]; then
+        echo "blt-loop: the blt-loop next to $blt_path is missing or has another version"
+        echo "install it first: cargo install --path . --locked"
+        exit 1
+    fi
+fi
+if [ -z "$binary" ]; then
+    echo "blt-loop: $SRC has no bin/loop or bin/loop.exe to install"
+    exit 1
 fi
 [ "$claude" = yes ] && install_skill "$CLAUDE_SKILL" "Claude Code"
 [ "$codex" = yes ] && install_skill "$CODEX_SKILL" "Codex and Devin"

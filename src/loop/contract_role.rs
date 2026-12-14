@@ -1,10 +1,9 @@
 use crate::issue::{self, Issue};
 use crate::{os_from_bytes, path_bytes, refuse, status, text};
-use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Output, Stdio};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,63 +68,19 @@ pub(crate) fn reload(issue: &Issue, id: &OsStr) -> Result<Issue, u8> {
 }
 
 pub(crate) fn run(role: Role, args: &[OsString], self_path: &Path) -> io::Result<u8> {
-    let dispatched = role == Role::Audit
-        && env::var_os("BLT_LOOP_SCRIPT").is_some()
-        && env::var_os("BLT_LOOP_CONTRACT_DISPATCH").as_deref() == Some(OsStr::new("1"));
-    let here = if dispatched {
-        match env::var_os("BLT_LOOP_CONTRACT_ROOT") {
-            Some(root) => PathBuf::from(root),
-            None => return Ok(2),
-        }
-    } else {
-        match issue::working_dir_and_tools() {
-            Ok(here) => here,
-            Err(code) => return Ok(code),
-        }
+    let here = match issue::working_dir_and_tools() {
+        Ok(here) => here,
+        Err(code) => return Ok(code),
     };
-    if role == Role::Audit {
-        if args.is_empty() {
-            return refuse(
-                b"usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]",
-                None,
-            );
-        }
-        if args.len() != 1 || args[0].as_encoded_bytes().starts_with(b"-") {
-            return crate::unknown(OsStr::new("audit"));
-        }
-    } else if args.len() != 1 {
+    if args.len() != 1 {
         return refuse(
             format!("usage: blt-loop {} ID", issue::role_command(role.name())).as_bytes(),
             None,
         );
     }
     let id = args[0].as_os_str();
-    let loop_name = if dispatched {
-        env::var_os("BLT_LOOP_CONTRACT_NAME")
-            .map(|name| name.into_encoded_bytes())
-            .unwrap_or_else(|| issue::loop_name(self_path))
-    } else {
-        issue::loop_name(self_path)
-    };
-    let loaded = if dispatched {
-        let registry = env::var_os("BLT_DIR")
-            .filter(|value| !value.is_empty())
-            .map(OsString::into_encoded_bytes);
-        issue::load_at(id, here, registry)
-    } else {
-        let first = match issue::load(id, &here) {
-            Ok(issue) => issue,
-            Err(code) => return Ok(code),
-        };
-        if role == Role::Audit {
-            if !routes_to_contract_audit(&first) {
-                return crate::unknown(OsStr::new("audit"));
-            }
-            reload(&first, id)
-        } else {
-            Ok(first)
-        }
-    };
+    let loop_name = issue::loop_name(self_path);
+    let loaded = issue::load(id, &here);
     run_loaded(role, loaded, &loop_name, self_path)
 }
 

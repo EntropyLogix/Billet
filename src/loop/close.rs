@@ -8,7 +8,6 @@ pub(crate) use git::change_of;
 use crate::issue::{self, Issue};
 use crate::session_state::SessionState;
 use crate::{config, contract_role, os_from_bytes, path_bytes, quote, status, text};
-use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
@@ -1490,26 +1489,9 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>, from_session: bool) -> 
 }
 
 fn load_close(id: &OsStr, self_path: &Path) -> Result<(Issue, Vec<u8>), u8> {
-    let handed = env::var_os("BLT_LOOP_SCRIPT")
-        .is_some()
-        .then(|| env::var_os("BLT_LOOP_CLOSE_ROOT"))
-        .flatten();
-    let loop_name = if handed.is_some() {
-        env::var_os("BLT_LOOP_CLOSE_NAME").map(OsString::into_encoded_bytes)
-    } else {
-        None
-    }
-    .unwrap_or_else(|| issue::loop_name(self_path));
-    if let Some(root) = handed {
-        let registry = env::var_os("BLT_DIR")
-            .filter(|value| !value.is_empty())
-            .map(OsString::into_encoded_bytes);
-        let issue = issue::load_at(id, PathBuf::from(root), registry)?;
-        return Ok((issue, loop_name));
-    }
     let here = issue::working_dir_and_tools()?;
     let issue = issue::load(id, &here)?;
-    Ok((issue, loop_name))
+    Ok((issue, issue::loop_name(self_path)))
 }
 
 pub(crate) fn session_commit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
@@ -1896,9 +1878,7 @@ fn show(ctx: &mut Close) -> CloseResult<()> {
 }
 
 pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
-    if env::var_os("BLT_LOOP_SCRIPT").is_none()
-        && let Err(code) = issue::working_dir_and_tools()
-    {
+    if let Err(code) = issue::working_dir_and_tools() {
         return Ok(code);
     }
     let mut mode = Mode::Show;
@@ -1950,18 +1930,6 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         if bytes.is_empty() || bytes.starts_with(b"-") || bytes.iter().copied().any(text::c_space) {
             return Ok(refuse_lines(b"invalid issue ID", &[]));
         }
-    }
-    if env::var_os("BLT_LOOP_SCRIPT").is_some()
-        && env::var_os("BLT_LOOP_CLOSE_ARCHIVE").as_deref() == Some(OsStr::new("1"))
-        && let Some(root) = env::var_os("BLT_LOOP_CLOSE_ROOT")
-    {
-        let registry = env::var_os("BLT_DIR")
-            .filter(|value| !value.is_empty())
-            .map(OsString::into_encoded_bytes);
-        let loop_name = env::var_os("BLT_LOOP_CLOSE_NAME")
-            .map(OsString::into_encoded_bytes)
-            .unwrap_or_else(|| issue::loop_name(self_path));
-        return crate::archive::close(args, &PathBuf::from(root), registry.as_deref(), &loop_name);
     }
     if args.len() != 1 {
         let mut first: Option<(Issue, Vec<u8>)> = None;

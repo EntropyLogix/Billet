@@ -4,7 +4,6 @@ use crate::issue::{self, Issue};
 use crate::session_state::SessionState;
 use crate::status;
 use crate::{config, os_from_bytes, path_bytes, quote, refuse, text};
-use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -1242,11 +1241,6 @@ fn allocate(root: &Path, dir: &str) -> Result<String, u8> {
 }
 
 pub(crate) fn audit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
-    if env::var_os("BLT_LOOP_SCRIPT").is_some()
-        && env::var_os("BLT_LOOP_CONTRACT_DISPATCH").as_deref() == Some(OsStr::new("1"))
-    {
-        return contract_role::run(Role::Audit, args, self_path);
-    }
     let here = match issue::working_dir_and_tools() {
         Ok(here) => here,
         Err(code) => return Ok(code),
@@ -1299,38 +1293,6 @@ pub(crate) fn audit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         return archive::audit(args, &root, blt_dir.as_deref(), &loop_name, self_path);
     }
     let id = args[0].as_os_str();
-    if env::var_os("BLT_LOOP_SCRIPT").is_some()
-        && let Some(root) = env::var_os("BLT_LOOP_ARCHIVE_AUDIT_ROOT")
-    {
-        let registry = env::var_os("BLT_DIR")
-            .filter(|value| !value.is_empty())
-            .map(OsString::into_encoded_bytes);
-        let loop_name = env::var_os("BLT_LOOP_ARCHIVE_AUDIT_NAME")
-            .map(|name| name.into_encoded_bytes())
-            .unwrap_or_else(|| issue::loop_name(self_path));
-        return archive::audit(
-            args,
-            &PathBuf::from(root),
-            registry.as_deref(),
-            &loop_name,
-            self_path,
-        );
-    }
-    if env::var_os("BLT_LOOP_SCRIPT").is_some()
-        && let Some(root) = env::var_os("BLT_LOOP_REVIEW_ROOT")
-    {
-        let registry = env::var_os("BLT_DIR")
-            .filter(|value| !value.is_empty())
-            .map(OsString::into_encoded_bytes);
-        let issue = match issue::load_at(id, PathBuf::from(root), registry) {
-            Ok(issue) => issue,
-            Err(code) => return Ok(code),
-        };
-        let loop_name = env::var_os("BLT_LOOP_REVIEW_NAME")
-            .map(|name| name.into_encoded_bytes())
-            .unwrap_or_else(|| issue::loop_name(self_path));
-        return role_lead(&issue, &loop_name, self_path);
-    }
     let first = match issue::load(id, &here) {
         Ok(issue) => issue,
         Err(code) => return Ok(code),

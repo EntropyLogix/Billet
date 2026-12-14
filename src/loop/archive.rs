@@ -1,6 +1,5 @@
 use crate::issue::{self, Issue};
 use crate::{os_from_bytes, path_bytes, quote, status, text};
-use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
@@ -163,27 +162,6 @@ impl Registry<'_> {
     }
 }
 
-fn template_path(self_path: &Path) -> PathBuf {
-    self_path
-        .parent()
-        .and_then(Path::parent)
-        .unwrap_or(self_path)
-        .join("templates")
-        .join("summary.md")
-}
-
-fn template_text(self_path: &Path) -> Result<Vec<u8>, Vec<u8>> {
-    if env::var_os("BLT_LOOP_SCRIPT").is_some() {
-        let path = template_path(self_path);
-        return fs::read(&path).map_err(|_| {
-            let mut out = b"the summary template is missing: ".to_vec();
-            out.extend_from_slice(&path_bytes(&path));
-            out
-        });
-    }
-    Ok(SUMMARY_TEMPLATE.as_bytes().to_vec())
-}
-
 fn heading(line: &[u8]) -> bool {
     let level = line.iter().take_while(|b| **b == b'#').count();
     level > 0 && line.get(level).is_none_or(|b| matches!(*b, b' ' | b'\t'))
@@ -276,13 +254,11 @@ fn summary_problem(
     summary: &Path,
     issue: &Issue,
     docs: &str,
-    self_path: &Path,
 ) -> Result<(), Vec<u8>> {
-    let template = template_text(self_path)?;
     let mut rendered = Vec::new();
     let _ = text::write_rendered(
         &mut rendered,
-        &String::from_utf8_lossy(&template),
+        SUMMARY_TEMPLATE,
         &[(b"ID", issue.id.as_bytes())],
     );
     let want: Vec<&[u8]> = text::lines(&rendered)
@@ -535,7 +511,7 @@ impl Run<'_> {
         self.refuse(b"")
     }
 
-    fn one(&mut self, candidate: &OsStr, self_path: &Path) -> Result<(), u8> {
+    fn one(&mut self, candidate: &OsStr) -> Result<(), u8> {
         let raw = candidate.as_encoded_bytes().to_vec();
         self.current = Some(raw.clone());
         let issue = match self.registry.load(candidate) {
@@ -604,7 +580,6 @@ impl Run<'_> {
                 &issue.docs_path().join("summary.md"),
                 &issue,
                 &issue.docs,
-                self_path,
             )
         {
             return Err(self.refuse(&message));
@@ -708,7 +683,7 @@ fn finish_cleanup(root: &Path, tmp: &Path, swapped: &[String], committed: bool, 
     result
 }
 
-fn finish_apply(run: &mut Run, self_path: &Path) -> u8 {
+fn finish_apply(run: &mut Run) -> u8 {
     let root = run.registry.root;
     let signals = ArchiveSignals::install();
     let mut committed = false;
@@ -744,7 +719,7 @@ fn finish_apply(run: &mut Run, self_path: &Path) -> u8 {
             let bytes = fs::read(&summary).map_err(|_| Vec::new())?;
             let planned = tmp.join("new").join(&issue.key).join("summary.md");
             fs::write(&planned, &bytes).map_err(|_| Vec::new())?;
-            summary_problem(&run.archive, &planned, &issue, &issue.docs, self_path)?;
+            summary_problem(&run.archive, &planned, &issue, &issue.docs)?;
             signals.check()?;
             docs_paths.push(issue.docs);
         }
@@ -803,8 +778,7 @@ fn run_issue(run: &Run, id: &str) -> Result<Issue, Vec<u8>> {
     })
 }
 
-fn role_archive(run: &Run, self_path: &Path) -> Result<(), Vec<u8>> {
-    template_text(self_path)?;
+fn role_archive(run: &Run) -> Result<(), Vec<u8>> {
     let mut list = Vec::new();
     for id in &run.ids {
         list.push(b' ');
@@ -837,9 +811,7 @@ fn role_archive(run: &Run, self_path: &Path) -> Result<(), Vec<u8>> {
             put(&mut out, b")\n")?;
         }
     }
-    put(&mut out, b"       ")?;
-    put(&mut out, &path_bytes(&template_path(self_path)))?;
-    put(&mut out, b" (template)\n")?;
+    put(&mut out, SUMMARY_TEMPLATE.as_bytes())?;
     let mut label: &[u8] = b"Write:";
     for id in &run.ids {
         let issue = run_issue(run, id)?;
@@ -973,7 +945,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             return Ok(run.refuse(b"invalid issue ID"));
         }
         run.dropped = false;
-        if let Err(code) = run.one(arg.as_os_str(), self_path) {
+        if let Err(code) = run.one(arg.as_os_str()) {
             return Ok(code);
         }
         if !run.dropped {
@@ -991,12 +963,12 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         return Ok(0);
     }
     if !skip {
-        match role_archive(&run, self_path) {
+        match role_archive(&run) {
             Ok(()) => return Ok(0),
             Err(message) => return Ok(run.refuse(&message)),
         }
     }
-    let code = finish_apply(&mut run, self_path);
+    let code = finish_apply(&mut run);
     if code != 0 {
         return Ok(run.refuse(b""));
     }
@@ -1559,7 +1531,6 @@ pub(crate) fn close(
     again.extend_from_slice(b" close");
     again.extend_from_slice(&list);
     again.extend_from_slice(b" again");
-    let self_path = crate::self_path().unwrap_or_default();
     let mut docs: Vec<String> = Vec::new();
     let mut issue_files: Vec<Vec<u8>> = Vec::new();
     let mut paths: Vec<Vec<u8>> = Vec::new();
@@ -1668,7 +1639,6 @@ pub(crate) fn close(
             &issue.docs_path().join("summary.md"),
             &issue,
             &issue.docs,
-            &self_path,
         ) {
             let mut next = b"fix ".to_vec();
             next.extend_from_slice(issue.docs.as_bytes());

@@ -1,8 +1,0 @@
-[
-  {
-    "files": {},
-    "status": 2,
-    "stderr": "blt-loop: the old name \"designer\" is no longer used.\nNext: env -u BLT_DIR <home>/loop/bin/loop.exe session start B1 design\n",
-    "stdout": ""
-  }
-]

@@ -1,2 +1,2 @@
 loop/** text eol=lf
-tests/golden/** -text
+tests/snapshots/** -text

@@ -1,8 +1,0 @@
-{
-  "source": "recorded",
-  "ported": true,
-  "unix_only": true,
-  "entry": "loop",
-  "env": {"PATH": "${CASE}/absent"},
-  "calls": [{"args": ["fingerprint"]}]
-}

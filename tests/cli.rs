@@ -15737,6 +15737,62 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
 
 #[cfg(unix)]
 #[test]
+fn loop_closer_refuses_a_handoff_with_head_none() {
+    let d = dir("closer-head-none");
+    let root = fs::canonicalize(&*d).unwrap();
+    closer_git(&root, &["init", "-q", "-b", "main"]);
+    ok(&root, &["init", "--no-hooks"]);
+    let id = add(&root, "No commit");
+    let key = key_of(&root, &id);
+    ok(&root, &["claim", &id, "--by", "dev"]);
+    ok(&root, &["review", &id, "--summary", "round 01: done"]);
+    let docs = root.join(format!(".blt/docs/{key}/review/round-01"));
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(
+        docs.join("decision.md"),
+        "# Decision: B1, round 01\n\n## Verdict\n\naccepted\n\n## Changes\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\n## Sources\n",
+    )
+    .unwrap();
+    let handoff = docs.join("handoff.md");
+    fs::write(
+        &handoff,
+        format!(
+            "# Handoff: {id}, round 01\n\nWorktree: {}\nBranch: main\n\nFingerprint: HEAD none diff e69de29bb2d1 untracked e69de29bb2d1\n",
+            root.display()
+        ),
+    )
+    .unwrap();
+    let before = closer_git(&root, &["status", "--porcelain", "--untracked-files=all"]);
+    let handoff_before = fs::read(&handoff).unwrap();
+    let o = blt_loop(&root, &["close", &id]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(2), "{err}");
+    assert!(
+        o.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the repository of {id} had no commit when the code was handed off.\nNext: a person makes the first commit and hands off again, or closes {id} by hand: blt close {id} --reason TEXT\n"
+        )
+    );
+    assert!(!err.contains("fatal: Not a valid object name"), "{err}");
+    assert_eq!(
+        closer_git(&root, &["status", "--porcelain", "--untracked-files=all"]),
+        before,
+        "the refusal must not change the repository"
+    );
+    assert_eq!(
+        fs::read(&handoff).unwrap(),
+        handoff_before,
+        "the refusal must not change the handoff"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_closer() {
     let c = Closer::new("closer", "main", false, true, false);
     let (m, w) = (c.main.display(), c.code.display());
@@ -26982,6 +27038,13 @@ type Times = (u64, u64, u64);
 #[cfg(unix)]
 impl Report {
     fn new(name: &str) -> Report {
+        let r = Self::without_commit(name);
+        closer_git(&r.main, &["add", "-A"]);
+        closer_git(&r.main, &["commit", "-qm", "init"]);
+        r
+    }
+
+    fn without_commit(name: &str) -> Report {
         let dir = dir(name);
         let d = fs::canonicalize(&*dir).unwrap();
         let main = d.join("main");
@@ -26991,8 +27054,6 @@ impl Report {
         ok(&main, &["init", "--no-hooks"]);
         let id = add(&main, "Report issue");
         let key = key_of(&main, &id);
-        closer_git(&main, &["add", "-A"]);
-        closer_git(&main, &["commit", "-qm", "init"]);
         let r = Report {
             _dir: dir,
             d,
@@ -27966,6 +28027,41 @@ fn loop_report_names_the_verdicts_questions_and_commits() {
         "{}",
         r.text()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_does_not_pass_handoff_head_none_to_git() {
+    let r = Report::without_commit("report-head-none");
+    r.write_sessions(&[r.claude_row("dev", "01", "claude-sonnet-5-5", "high", "dev1", (0, 0, 10))]);
+    r.handoff("01", "none", None);
+    r.decision("01", "accepted", &[]);
+    closer_git(&r.main, &["add", "a.txt"]);
+    closer_git(&r.main, &["commit", "-qm", "First commit"]);
+
+    let trace = r.d.join("git-trace.jsonl");
+    let o = r
+        .command(&["report", &r.id])
+        .env("GIT_TRACE2_EVENT", &trace)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(out.ends_with("\ncommit: none\n"), "{out}");
+
+    let trace = fs::read_to_string(trace).unwrap();
+    let mut starts = 0;
+    for line in trace.lines() {
+        let event: Value = serde_json::from_str(line).unwrap();
+        if event["event"] == "start" {
+            starts += 1;
+            let argv = event["argv"].as_array().unwrap();
+            assert!(!argv.iter().any(|arg| arg == "none"), "{argv:?}");
+        }
+    }
+    assert!(starts > 0, "Git trace has no start events");
 }
 
 #[cfg(unix)]

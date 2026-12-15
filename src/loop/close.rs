@@ -419,6 +419,20 @@ impl Close {
             .next()
             .unwrap_or_default()
             .to_vec();
+        if self.head0 == b"none" {
+            return Err(refuse_lines(
+                &format!(
+                    "the repository of {} had no commit when the code was handed off.",
+                    self.issue.id
+                )
+                .into_bytes(),
+                &[format!(
+                    "Next: a person makes the first commit and hands off again, or closes {} by hand: blt close {} --reason TEXT",
+                    self.issue.id, self.issue.id
+                )
+                .into_bytes()],
+            ));
+        }
         self.worktree_path = self.issue.root.join(os_from_bytes(&self.worktree));
         self.main = PathBuf::new();
         let list;

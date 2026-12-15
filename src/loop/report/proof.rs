@@ -360,7 +360,7 @@ pub fn code_commits(issue: &Issue) -> Option<String> {
         .next()
         .map(|part| String::from_utf8_lossy(part).into_owned())
         .unwrap_or_default();
-    if head0.is_empty() {
+    if head0.is_empty() || head0 == "none" {
         return None;
     }
     let (main, _) = crate::issue::worktree_main(&issue.root)?;

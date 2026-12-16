@@ -10734,7 +10734,7 @@ fn loop_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
     git(&main, &["commit", "-qam", "trunk"]);
     let trunk = git(&main, &["rev-parse", "HEAD"]);
     let wt = main.with_file_name("Proj-b1");
-    let branch = "b1-make-w-s-api-v2";
+    let branch = "b1-make-zolw-s-api-v2";
     let sub = main.join("sub");
     fs::create_dir(&sub).unwrap();
 
@@ -10820,6 +10820,61 @@ fn loop_project_mode_worktree_makes_and_keeps_the_issue_worktree() {
         1,
         "blt-loop made exactly one worktree"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_project_mode_worktree_keeps_a_recorded_old_branch_name() {
+    let (main, git) = mode_project("pmode-old-name");
+    set_loop(&main, "{\"mode\": \"worktree\"}");
+    let id = add(&main, "Kolumna heksów w rozwiniętym wierszu");
+    let wt = main.with_file_name("Proj-b1");
+    let branch = "b1-kolumna-heks-w-w-rozwini-tym-wierszu";
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", branch, wt.to_str().unwrap()],
+    );
+    let handoff = round_handoff(&main, &id, 1);
+    fs::create_dir_all(handoff.parent().unwrap()).unwrap();
+    fs::write(
+        &handoff,
+        format!(
+            "# Handoff: {id}, round 01\n\nWorktree: {}\nBranch: {branch}\nFingerprint: old\n",
+            wt.display()
+        ),
+    )
+    .unwrap();
+
+    let out = loop_ok(&main, &["dev", &id]);
+    assert!(
+        out.contains(&format!(
+            "\nWorktree: {} (branch {branch}), recorded in the handoff; work there, not in {} where blt-loop was started\n",
+            wt.display(),
+            main.display()
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&main, &id)["status"], "claimed");
+    assert_eq!(
+        git(&wt, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        branch
+    );
+    assert_eq!(
+        git(
+            &main,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads/b1-*"
+            ]
+        )
+        .trim(),
+        branch
+    );
+    assert!(fs::read_to_string(&handoff).unwrap().contains(&format!(
+        "\nWorktree: {}\nBranch: {branch}\nFingerprint: ",
+        wt.display()
+    )));
 }
 
 #[cfg(unix)]

@@ -271,7 +271,7 @@
      "after": "\""
     },
     {
-     "target": "file:work/.git/refs/heads/b2-n-cod-stuff-x-y",
+     "target": "file:work/.git/refs/heads/b2-unicode-stuff-x-y",
      "before": "",
      "after": "\n",
      "kind": "commit"

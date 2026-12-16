@@ -27590,6 +27590,7 @@ fn powershell_install_script_validates_alias_before_writes() {
         while !server_stop.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
                     stream
                         .set_read_timeout(Some(Duration::from_secs(5)))
                         .unwrap();
@@ -27615,17 +27616,21 @@ fn powershell_install_script_validates_alias_before_writes() {
                     } else if let Some(index) = archive_urls.iter().position(|url| path == url) {
                         &archives[index]
                     } else {
-                        let _ = stream.write_all(
-                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                        );
+                        stream
+                            .write_all(
+                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            )
+                            .expect("write 404 response");
                         continue;
                     };
                     let header = format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         body.len()
                     );
-                    let _ = stream.write_all(header.as_bytes());
-                    let _ = stream.write_all(body);
+                    stream
+                        .write_all(header.as_bytes())
+                        .expect("write response header");
+                    stream.write_all(body).expect("write response body");
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(5));

@@ -27545,36 +27545,42 @@ fn powershell_install_script_validates_alias_before_writes() {
     let d = dir("ps1alias");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let version = "9.9.9";
-    let target = "x86_64-pc-windows-msvc";
-    let name = format!("blt-{version}-{target}");
-    let staged = d.join("stage").join(&name);
-    fs::create_dir_all(staged.join("loop/bin")).unwrap();
-    fs::write(staged.join("blt.exe"), "blt exe\n").unwrap();
-    copy_tree(&root.join("loop"), &staged.join("loop"));
-    fs::copy(loop_binary(), staged.join("loop/bin/loop")).unwrap();
-    set_mode(&staged.join("loop/bin/loop"), 0o755);
-    fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
+    let targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"];
     let download = d.join(format!("releases/download/v{version}"));
     fs::create_dir_all(&download).unwrap();
-    let archive = download.join(format!("{name}.zip"));
-    let o = Command::new("zip")
-        .current_dir(d.join("stage"))
-        .arg("-q")
-        .arg("-r")
-        .arg(&archive)
-        .arg(&name)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    fs::write(
-        download.join("SHA256SUMS"),
-        format!("{}  {}.zip\n", sha256_of(&archive), name),
-    )
-    .unwrap();
+    let mut sums = String::new();
+    for target in targets {
+        let name = format!("blt-{version}-{target}");
+        let staged = d.join("stage").join(&name);
+        fs::create_dir_all(staged.join("loop/bin")).unwrap();
+        fs::write(staged.join("blt.exe"), "blt exe\n").unwrap();
+        copy_tree(&root.join("loop"), &staged.join("loop"));
+        fs::copy(loop_binary(), staged.join("loop/bin/loop")).unwrap();
+        set_mode(&staged.join("loop/bin/loop"), 0o755);
+        fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
+        let archive = download.join(format!("{name}.zip"));
+        let o = Command::new("zip")
+            .current_dir(d.join("stage"))
+            .arg("-q")
+            .arg("-r")
+            .arg(&archive)
+            .arg(&name)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        sums.push_str(&format!("{}  {}.zip\n", sha256_of(&archive), name));
+    }
+    fs::write(download.join("SHA256SUMS"), sums).unwrap();
     let sums_bytes = fs::read(download.join("SHA256SUMS")).unwrap();
-    let archive_bytes = fs::read(&archive).unwrap();
+    let archives: Vec<Vec<u8>> = targets
+        .iter()
+        .map(|target| fs::read(download.join(format!("blt-{version}-{target}.zip"))).unwrap())
+        .collect();
     let sums_url = format!("/download/v{version}/SHA256SUMS");
-    let archive_url = format!("/download/v{version}/{name}.zip");
+    let archive_urls: Vec<String> = targets
+        .iter()
+        .map(|target| format!("/download/v{version}/blt-{version}-{target}.zip"))
+        .collect();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -27606,8 +27612,8 @@ fn powershell_install_script_validates_alias_before_writes() {
                         .unwrap_or("");
                     let body: &[u8] = if path == sums_url {
                         &sums_bytes
-                    } else if path == archive_url {
-                        &archive_bytes
+                    } else if let Some(index) = archive_urls.iter().position(|url| path == url) {
+                        &archives[index]
                     } else {
                         let _ = stream.write_all(
                             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -44956,7 +44962,11 @@ fn loop_accept_refuses_git_operations() {
     closer_git(&c.code, &["reset", "-q", "--hard"]);
 
     let editor = c.d.join("seq-editor.sh");
-    fs::write(&editor, "#!/bin/sh\nsed -i s/^pick/edit/ \"$1\"\n").unwrap();
+    fs::write(
+        &editor,
+        "#!/bin/sh\nset -e\nsed 's/^pick/edit/' \"$1\" > \"$1.tmp\"\nmv \"$1.tmp\" \"$1\"\n",
+    )
+    .unwrap();
     fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
     let o = closer_git_env(
         &c.code,
@@ -45104,8 +45114,15 @@ fn loop_fingerprint_escapes_untracked_names() {
     fs::write(repo.join("code.txt"), "a\n").unwrap();
     closer_git(&repo, &["add", "-A"]);
     closer_git(&repo, &["commit", "-qm", "init"]);
-    fs::write(repo.join(OsStr::from_bytes(b"same\xff.txt")), "x\n").unwrap();
-    fs::write(repo.join(OsStr::from_bytes(b"same\xfe.txt")), "y\n").unwrap();
+    let names: [(&[u8], &str); 2] = [(b"same\xff.txt", "x\n"), (b"same\xfe.txt", "y\n")];
+    for (name, body) in names {
+        if let Err(error) = fs::write(repo.join(OsStr::from_bytes(name)), body) {
+            eprintln!(
+                "the file system refuses names that are not UTF-8 ({error}); skipping the untracked name escape check"
+            );
+            return;
+        }
+    }
     let o = blt_loop(&repo, &["fingerprint"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let err = String::from_utf8_lossy(&o.stderr);

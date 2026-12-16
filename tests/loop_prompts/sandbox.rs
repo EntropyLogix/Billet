@@ -99,7 +99,8 @@ pub struct Sandbox {
 impl Sandbox {
     pub fn new(tag: &str) -> Result<Sandbox, String> {
         let parent = Temp::new(tag)?;
-        let base = parent.path();
+        let outer = parent.path();
+        let base = outer.join("base");
         let root = base.join("case");
         let home = root.join("home");
         let work = root.join("work");
@@ -120,6 +121,10 @@ impl Sandbox {
         ] {
             fs::create_dir_all(dir).map_err(|e| format!("sandbox {}: {e}", dir.display()))?;
         }
+        fs::write(outer.join(".git"), "gitdir: missing\n")
+            .map_err(|e| format!("sandbox {}: {e}", outer.join(".git").display()))?;
+        fs::create_dir(base.join(".git"))
+            .map_err(|e| format!("sandbox {}: {e}", base.join(".git").display()))?;
         #[cfg(windows)]
         for dir in [home.join("AppData/Roaming"), home.join("AppData/Local")] {
             fs::create_dir_all(&dir).map_err(|e| format!("sandbox {}: {e}", dir.display()))?;
@@ -189,7 +194,7 @@ impl Sandbox {
             .args(["hash-object", "--stdin"])
             .current_dir(&canonical)
             .env_clear()
-            .envs(self.env(self.bin.as_os_str()))
+            .envs(self.env(crate::test_paths::path_entry(&self.bin).as_os_str()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -262,6 +267,7 @@ impl Sandbox {
             ),
             ("GIT_TERMINAL_PROMPT".into(), "0".into()),
             ("GIT_ALLOW_PROTOCOL".into(), "file".into()),
+            #[cfg(not(unix))]
             (
                 "GIT_CEILING_DIRECTORIES".into(),
                 self.parent.path().as_os_str().to_os_string(),

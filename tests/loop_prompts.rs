@@ -12,6 +12,8 @@ mod sandbox;
 mod stubs;
 #[path = "../src/loop/test_git.rs"]
 mod test_git;
+#[path = "test_paths.rs"]
+mod test_paths;
 
 use commits::CommitNames;
 use normalize::CallOut;
@@ -78,7 +80,10 @@ fn rust_entry(sand: &Sandbox) -> PathBuf {
 }
 
 fn child_path(sand: &Sandbox) -> Result<OsString, String> {
-    let mut parts: Vec<PathBuf> = vec![sand.bin.clone(), sand.home.join("loop/bin")];
+    let mut parts: Vec<PathBuf> = vec![
+        test_paths::path_entry(&sand.bin),
+        test_paths::path_entry(&sand.home.join("loop/bin")),
+    ];
     if let Some(dir) = real_blt().parent() {
         parts.push(dir.to_path_buf());
     }
@@ -88,12 +93,28 @@ fn child_path(sand: &Sandbox) -> Result<OsString, String> {
 
 fn expand_env(sand: &Sandbox, env: &BTreeMap<String, String>, out: &mut Vec<(OsString, OsString)>) {
     for (key, value) in env {
-        let value = value
-            .replace("${BIN}", &sand.bin.to_string_lossy())
-            .replace("${PATH_SEP}", if cfg!(windows) { ";" } else { ":" });
-        #[cfg(windows)]
-        let value = value.replace("${GIT_CMD}", &git_cmd().to_string_lossy());
-        out.push((key.clone().into(), sand.expand(&value).into()));
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let value = if key == "PATH" {
+            value
+                .split(sep)
+                .map(|part| {
+                    let expanded =
+                        sand.expand(&part.replace("${BIN}", &sand.bin.to_string_lossy()));
+                    test_paths::path_entry(Path::new(&expanded))
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect::<Vec<_>>()
+                .join(sep)
+        } else {
+            let value = value
+                .replace("${BIN}", &sand.bin.to_string_lossy())
+                .replace("${PATH_SEP}", sep);
+            #[cfg(windows)]
+            let value = value.replace("${GIT_CMD}", &git_cmd().to_string_lossy());
+            sand.expand(&value)
+        };
+        out.push((key.clone().into(), value.into()));
     }
 }
 
@@ -1338,7 +1359,7 @@ fn invoke_needs_no_tools_and_config_needs_only_blt_and_git() {
         .arg("invoke")
         .current_dir(&sand.work)
         .env_clear()
-        .envs(sand.env(bare.as_os_str()))
+        .envs(sand.env(test_paths::path_entry(&bare).as_os_str()))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -1356,7 +1377,7 @@ fn invoke_needs_no_tools_and_config_needs_only_blt_and_git() {
         .args(["config", "--show"])
         .current_dir(&sand.work)
         .env_clear()
-        .envs(sand.env(tools.as_os_str()))
+        .envs(sand.env(test_paths::path_entry(&tools).as_os_str()))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -1419,7 +1440,7 @@ fn fingerprint_uses_the_default_path_only_when_unset() {
             .envs(env.iter().cloned())
             .env("BLT_LOOP_INTERNAL", "1");
         if missing {
-            cmd.env("PATH", sand.root.join("absent"));
+            cmd.env("PATH", test_paths::path_entry(&sand.root.join("absent")));
         } else {
             cmd.env_remove("PATH");
         }
@@ -2145,7 +2166,7 @@ fn stub_supports_any_pin_write_flag_checkout_stdin_and_clean_env() {
         .arg("-")
         .current_dir(&sand.work)
         .env_clear()
-        .env("PATH", &sand.bin)
+        .env("PATH", test_paths::path_entry(&sand.bin))
         .stdin(Stdio::null())
         .output()
         .unwrap();

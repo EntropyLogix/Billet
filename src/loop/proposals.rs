@@ -18,7 +18,7 @@ fn git_repo_above(root: &Path) -> bool {
             continue;
         };
         if meta.is_dir() {
-            return true;
+            return dot.join("HEAD").is_file();
         }
         if meta.is_file() {
             let Ok(text) = fs::read_to_string(&dot) else {

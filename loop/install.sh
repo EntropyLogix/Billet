@@ -276,6 +276,9 @@ fi
 
 missing=
 for tool in blt git; do
+    if [ "$tool" = blt ] && [ -n "${BLT_INSTALLED:-}" ] && [ -x "$BLT_INSTALLED" ]; then
+        continue
+    fi
     command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
 done
 if [ -n "$missing" ]; then

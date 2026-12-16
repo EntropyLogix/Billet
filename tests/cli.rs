@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 #[path = "../src/loop/test_git.rs"]
 mod test_git;
+#[path = "test_paths.rs"]
+mod test_paths;
 
 static N: AtomicUsize = AtomicUsize::new(0);
 
@@ -1358,7 +1360,7 @@ fn unresolvable_git_is_refused() {
         let output = blt_command()
             .args(args)
             .current_dir(&wt)
-            .env("PATH", d.join("missing-bin"))
+            .env("PATH", test_paths::path_entry(&d.join("missing-bin")))
             .env("XDG_STATE_HOME", d.join("xdg"))
             .output()
             .unwrap();
@@ -1501,7 +1503,7 @@ fn plain_checkout_does_not_run_git_for_discovery() {
     let output = blt_command()
         .args(["ready"])
         .current_dir(&d)
-        .env("PATH", d.join("missing-bin"))
+        .env("PATH", test_paths::path_entry(&d.join("missing-bin")))
         .env("XDG_STATE_HOME", d.join("xdg"))
         .output()
         .unwrap();
@@ -1845,7 +1847,7 @@ fn blt_dir_precedes_linked_worktree_redirection() {
         .args(["ready"])
         .current_dir(&sub)
         .env("BLT_DIR", &value)
-        .env("PATH", d.join("missing-bin"))
+        .env("PATH", test_paths::path_entry(&d.join("missing-bin")))
         .env("XDG_STATE_HOME", d.join("xdg"))
         .output()
         .unwrap();
@@ -8192,16 +8194,16 @@ fn loop_command(dir: &Path, args: &[&str], command_on_path: bool) -> Command {
 
 #[cfg(unix)]
 fn loop_command_at(program: &Path, dir: &Path, args: &[&str], command_on_path: bool) -> Command {
-    let system: Vec<String> = std::env::var("PATH")
-        .unwrap()
-        .split(':')
-        .filter(|entry| !Path::new(entry).join("blt-loop").exists())
-        .map(str::to_string)
-        .collect();
-    let mut path = format!("{}:{}", loop_blt_dir().display(), system.join(":"));
+    let mut entries: Vec<PathBuf> = Vec::new();
     if command_on_path {
-        path = format!("{}:{path}", loop_shim_dir().display());
+        entries.push(loop_shim_dir().to_path_buf());
     }
+    entries.push(loop_blt_dir().to_path_buf());
+    entries.extend(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|entry| !entry.join("blt-loop").exists()),
+    );
+    let path = test_paths::join(entries);
     let mut command = Command::new(program);
     command
         .env_remove("BLT_DIR")
@@ -10084,7 +10086,7 @@ fn loop_prints_commands_for_relative_blt_dir() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(read.ends_with(&format!("blt show {id}")), "{read}");
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let path = test_paths::prepend(&[bin]);
     let shown = Command::new("sh")
         .args(["-c", read])
         .current_dir(&s)
@@ -11033,25 +11035,17 @@ impl Closer {
     }
 
     fn shell(&self, dir: &Path, command: &str) -> Output {
-        let system: Vec<String> = std::env::var("PATH")
-            .unwrap()
-            .split(':')
-            .filter(|entry| !Path::new(entry).join("blt-loop").exists())
-            .map(str::to_string)
-            .collect();
+        let mut entries: Vec<PathBuf> =
+            vec![loop_shim_dir().to_path_buf(), loop_blt_dir().to_path_buf()];
+        entries.extend(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .filter(|entry| !entry.join("blt-loop").exists()),
+        );
         Command::new("sh")
             .arg("-c")
             .arg(command)
             .env_remove("BLT_DIR")
-            .env(
-                "PATH",
-                format!(
-                    "{}:{}:{}",
-                    loop_shim_dir().display(),
-                    loop_blt_dir().display(),
-                    system.join(":")
-                ),
-            )
+            .env("PATH", test_paths::join(entries))
             .env("XDG_STATE_HOME", self.d.join("xdg"))
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@t")
@@ -11200,20 +11194,16 @@ impl Closer {
             .get_envs()
             .find_map(|(key, value)| (key == "PATH").then_some(value))
             .flatten()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .split(':')
-            .filter(|entry| {
-                !Path::new(entry).join("claude").exists()
-                    && !Path::new(entry).join("codex").exists()
-                    && !Path::new(entry).join("agy").exists()
-                    && !Path::new(entry).join("opencode").exists()
-            })
-            .collect::<Vec<_>>()
-            .join(":");
+            .unwrap();
+        let mut entries: Vec<PathBuf> = vec![self.d.join("bin")];
+        entries.extend(std::env::split_paths(path).filter(|entry| {
+            !entry.join("claude").exists()
+                && !entry.join("codex").exists()
+                && !entry.join("agy").exists()
+                && !entry.join("opencode").exists()
+        }));
         command
-            .env("PATH", format!("{}:{path}", self.d.join("bin").display()))
+            .env("PATH", test_paths::join(entries))
             .env("HOME", self.d.join("home"))
             .env("XDG_CONFIG_HOME", self.d.join("config"))
             .env("XDG_STATE_HOME", self.d.join("xdg"))
@@ -11959,23 +11949,16 @@ impl Supervised {
             .get_envs()
             .find_map(|(key, value)| (key == "PATH").then_some(value))
             .flatten()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .split(':')
-            .filter(|entry| {
-                !Path::new(entry).join("claude").exists()
-                    && !Path::new(entry).join("codex").exists()
-                    && !Path::new(entry).join("agy").exists()
-                    && !Path::new(entry).join("opencode").exists()
-            })
-            .collect::<Vec<_>>()
-            .join(":");
+            .unwrap();
+        let mut entries: Vec<PathBuf> = vec![self.root.join("bin")];
+        entries.extend(std::env::split_paths(path).filter(|entry| {
+            !entry.join("claude").exists()
+                && !entry.join("codex").exists()
+                && !entry.join("agy").exists()
+                && !entry.join("opencode").exists()
+        }));
         command
-            .env(
-                "PATH",
-                format!("{}:{path}", self.root.join("bin").display()),
-            )
+            .env("PATH", test_paths::join(entries))
             .env("HOME", self.root.join("home"))
             .env("CLAUDE_CONFIG_DIR", self.root.join("home/.claude"))
             .env("CODEX_HOME", self.root.join("home/.codex"))
@@ -13719,10 +13702,7 @@ fn loop_renamed_command_next_quotes_script_and_args() {
                 .get_envs()
                 .find_map(|(key, value)| (key == "PATH").then(|| value.unwrap()))
                 .unwrap();
-            let path =
-                std::env::join_paths(std::iter::once(shim).chain(std::env::split_paths(path)))
-                    .unwrap();
-            old.env("PATH", path);
+            old.env("PATH", test_paths::prepend_to(path, &[&shim]));
         }
         let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
         assert_eq!(tree_bytes_b23(&notes), before);
@@ -13964,23 +13944,16 @@ fn loop_renamed_command_next_uses_same_script() {
             .get_envs()
             .find_map(|(key, value)| (key == "PATH").then(|| value.unwrap()))
             .unwrap();
-        let caller_path = std::env::join_paths(
-            std::iter::once(d.to_path_buf()).chain(std::env::split_paths(path)),
-        )
-        .unwrap();
+        let caller_path = test_paths::prepend_to(path, &[&d]);
         if temporary {
-            let temporary_path = std::env::join_paths(
-                std::iter::once(fresh.clone()).chain(std::env::split_paths(&caller_path)),
-            )
-            .unwrap();
-            old.env("PATH", temporary_path);
+            old.env("PATH", test_paths::prepend_to(&caller_path, &[&fresh]));
         } else {
             old.env("PATH", &caller_path);
         }
         let err = loop_checked_refused(old.output().unwrap(), &args, "is no longer used");
         assert_eq!(tree_bytes_b23(&d.join(".blt")), before);
 
-        old.env("PATH", caller_path);
+        old.env("PATH", &caller_path);
         let result = loop_run_renamed_next(&old, &err, None);
         assert!(result.status.success(), "{err}: {result:?}");
         assert!(String::from_utf8_lossy(&result.stdout).starts_with("Role:  designer\n"));
@@ -23135,7 +23108,7 @@ fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
     let path = command
         .get_envs()
         .find(|(key, _)| key.to_string_lossy() == "PATH")
-        .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        .and_then(|(_, value)| value.map(|v| v.to_os_string()))
         .unwrap();
     let shim = dir.join("shim");
     fs::create_dir(&shim).unwrap();
@@ -23147,7 +23120,7 @@ fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
     .unwrap();
     fs::set_permissions(&blt, fs::Permissions::from_mode(0o755)).unwrap();
     command.env("BILLET_REAL_BLT", env!("CARGO_BIN_EXE_blt"));
-    command.env("PATH", format!("{}:{path}", shim.display()));
+    command.env("PATH", test_paths::prepend_to(&path, &[&shim]));
     command
 }
 
@@ -23163,7 +23136,7 @@ fn add_archive_git_shim(command: &mut Command, shim: &Path, script: &str) {
     let path = command
         .get_envs()
         .find(|(key, _)| key.to_string_lossy() == "PATH")
-        .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        .and_then(|(_, value)| value.map(|v| v.to_os_string()))
         .unwrap();
     fs::create_dir_all(shim).unwrap();
     fs::write(
@@ -23181,7 +23154,7 @@ fn add_archive_git_shim(command: &mut Command, shim: &Path, script: &str) {
             .find(|path| path.is_file())
             .expect("no git on test PATH"),
     );
-    command.env("PATH", format!("{}:{path}", shim.display()));
+    command.env("PATH", test_paths::prepend_to(&path, &[shim]));
 }
 
 #[cfg(unix)]
@@ -25840,7 +25813,7 @@ fn release_script_refuses_before_network() {
             .arg("packaging/release.sh")
             .arg(ver)
             .current_dir(&repo)
-            .env("PATH", std::env::join_paths(search).unwrap())
+            .env("PATH", test_paths::join(search))
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("HOME", &home)
             .env_remove("CARGO_HOME")
@@ -26187,7 +26160,7 @@ impl ReleaseRun {
     fn command(&self, program: &str) -> Command {
         let mut c = Command::new(self.tools.join(program));
         c.current_dir(&self.repo)
-            .env("PATH", &self.tools)
+            .env("PATH", test_paths::path_entry(&self.tools))
             .env("SHELL", self.tools.join("sh"))
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("HOME", self.repo.parent().unwrap().join("home"))
@@ -26584,7 +26557,7 @@ fn release_scripts_trust_only_published_checksums() {
     let install = |args: &[&str]| {
         Command::new(root.join("install.sh"))
             .args(args)
-            .env("PATH", &tools)
+            .env("PATH", test_paths::path_entry(&tools))
             .env(
                 "BLT_RELEASES_URL",
                 format!("file://{}", d.join("releases").display()),
@@ -27016,7 +26989,7 @@ fn release_install_alias_late_refusal_keeps_old_state() {
     let install = |args: &[&str]| {
         Command::new(root.join("install.sh"))
             .args(args)
-            .env("PATH", &tools)
+            .env("PATH", test_paths::path_entry(&tools))
             .env(
                 "BLT_RELEASES_URL",
                 format!("file://{}", d.join("releases").display()),
@@ -27459,14 +27432,12 @@ fn loop_warns_when_the_versions_of_the_skill_and_blt_differ() {
         "#!/bin/sh\n[ \"$*\" = --version ] || exit 4\nprintf 'blt %s\\n' \"$CURRENT_BLT\"\n",
     )
     .unwrap();
-    let blt_path = blt.to_string_lossy().into_owned();
+    let blt_path = test_paths::path_entry(&tools)
+        .join("blt")
+        .to_string_lossy()
+        .into_owned();
     fs::set_permissions(&blt, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!(
-        "{}:{}:{}",
-        home.join(".local/bin").display(),
-        tools.display(),
-        std::env::var("PATH").unwrap()
-    );
+    let path = test_paths::prepend(&[&home.join(".local/bin"), &tools]);
     fs::create_dir_all(share.join("bin")).unwrap();
     fs::copy(loop_binary(), share.join("bin/loop")).unwrap();
     fs::write(
@@ -27645,7 +27616,7 @@ fn loop_warning_write_failure_keeps_the_command() {
     )
     .unwrap();
     fs::set_permissions(&blt, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+    let path = test_paths::prepend(&[&tools]);
     let run = |version: &str, stderr: Option<fs::File>| {
         let mut command = Command::new(loop_binary());
         command
@@ -27958,15 +27929,7 @@ fn loop_install_checks_the_blt_loop_next_to_blt() {
         Command::new(source.join("install.sh"))
             .arg("--codex")
             .env("HOME", &home)
-            .env(
-                "PATH",
-                format!(
-                    "{}:{}:{}",
-                    first.display(),
-                    later.display(),
-                    std::env::var("PATH").unwrap()
-                ),
-            )
+            .env("PATH", test_paths::prepend(&[&first, &later]))
             .env_remove("CLAUDE_CONFIG_DIR")
             .output()
             .unwrap()
@@ -28811,8 +28774,10 @@ fn loop_install_uninstall_without_blt_on_path_from_checkout() {
         }
     }
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let tools_path = tools.display().to_string();
+    let path = test_paths::prepend(&[bin]).to_string_lossy().into_owned();
+    let tools_path = test_paths::path_entry(&tools)
+        .to_string_lossy()
+        .into_owned();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
     let run = |search: &str, args: &[&str]| {
         Command::new(source.join("install.sh"))
@@ -32323,19 +32288,14 @@ impl Fork {
     fn command(&self, dir: &Path, args: &[&str], gh: bool) -> Command {
         let mut command = loop_command(dir, args, true);
         let path = if gh {
-            format!(
-                "{}:{}",
-                self.d.join("bin").display(),
-                command
-                    .get_envs()
-                    .find_map(|(key, value)| (key == "PATH").then_some(value))
-                    .flatten()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-            )
+            let base = command
+                .get_envs()
+                .find_map(|(key, value)| (key == "PATH").then_some(value))
+                .flatten()
+                .unwrap();
+            test_paths::prepend_to(base, &[&self.d.join("bin")])
         } else {
-            fork_tools_dir().display().to_string()
+            test_paths::path_entry(fork_tools_dir()).into_os_string()
         };
         command
             .env("PATH", path)
@@ -33526,7 +33486,7 @@ fn loop_contribute_stops_when_a_code_commit_does_not_apply_upstream() {
 fn loop_install_warns_when_gh_is_missing() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
     let warning = "blt-loop contribute and receive need gh: see https://cli.github.com, then run gh auth login\n";
-    let install = |path: String, name: &str| {
+    let install = |path: std::ffi::OsString, name: &str| {
         let home = dir(name);
         let o = Command::new(source.join("install.sh"))
             .arg("--claude")
@@ -33537,17 +33497,17 @@ fn loop_install_warns_when_gh_is_missing() {
             .unwrap();
         (o.status.code(), String::from_utf8(o.stdout).unwrap())
     };
-    let (code, out) = install(fork_tools_dir().display().to_string(), "installnogh");
+    let (code, out) = install(
+        test_paths::path_entry(fork_tools_dir()).into_os_string(),
+        "installnogh",
+    );
     assert_eq!(code, Some(0), "{out}");
     assert!(out.ends_with(warning), "{out}");
     assert_eq!(out.matches("need gh").count(), 1, "{out}");
     let shim = dir_path("installgh");
     fs::write(shim.join("gh"), "#!/bin/sh\n").unwrap();
     set_mode(&shim.join("gh"), 0o755);
-    let (code, out) = install(
-        format!("{}:{}", shim.display(), fork_tools_dir().display()),
-        "installgh",
-    );
+    let (code, out) = install(test_paths::prepend(&[&shim, fork_tools_dir()]), "installgh");
     assert_eq!(code, Some(0), "{out}");
     assert!(!out.contains("need gh"), "{out}");
 }
@@ -33611,11 +33571,9 @@ fn loop_closer_second_finish_adds_no_second_code_commits_note() {
             .find_map(|(key, value)| (key == "PATH").then_some(value))
             .flatten()
             .unwrap()
-            .to_str()
-            .unwrap()
-            .to_string();
+            .to_os_string();
         command
-            .env("PATH", format!("{}:{path}", shim.display()))
+            .env("PATH", test_paths::prepend_to(&path, &[&shim]))
             .output()
             .unwrap()
     };
@@ -34575,7 +34533,7 @@ fn contribute_shim(f: &Fork, tag: &str, tool: &str, script: &str) -> Command {
     let path = command
         .get_envs()
         .find(|(key, _)| key.to_string_lossy() == "PATH")
-        .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        .and_then(|(_, value)| value.map(|v| v.to_os_string()))
         .unwrap();
     let shim = f.d.join(format!("shim-{tag}"));
     fs::create_dir(&shim).unwrap();
@@ -34587,7 +34545,7 @@ fn contribute_shim(f: &Fork, tag: &str, tool: &str, script: &str) -> Command {
     set_mode(&shim.join(tool), 0o755);
     command
         .env("BILLET_REAL_TOOL", real)
-        .env("PATH", format!("{}:{path}", shim.display()));
+        .env("PATH", test_paths::prepend_to(&path, &[&shim]));
     command
 }
 
@@ -35184,7 +35142,7 @@ fn sync_shim(f: &Fork, tag: &str, tool: &str, script: &str) -> Command {
     let path = command
         .get_envs()
         .find(|(key, _)| key.to_string_lossy() == "PATH")
-        .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        .and_then(|(_, value)| value.map(|v| v.to_os_string()))
         .unwrap();
     let shim = f.d.join(format!("shim-{tag}"));
     fs::create_dir(&shim).unwrap();
@@ -35196,7 +35154,7 @@ fn sync_shim(f: &Fork, tag: &str, tool: &str, script: &str) -> Command {
     set_mode(&shim.join(tool), 0o755);
     command
         .env("BILLET_REAL_TOOL", real_tool(tool))
-        .env("PATH", format!("{}:{path}", shim.display()));
+        .env("PATH", test_paths::prepend_to(&path, &[&shim]));
     command
 }
 
@@ -36097,7 +36055,7 @@ while :; do
     if [ -x "$candidate" ] && [ ! -d "$candidate" ]; then
         if [ "$candidate" -ef "$0" ]; then
             self=1
-        elif [ "$d" != "$own" ]; then
+        elif [ ! "$d" -ef "$own" ]; then
             real="$candidate"
             break
         fi
@@ -36304,10 +36262,9 @@ impl Fork {
             .find_map(|(key, value)| (key == "PATH").then_some(value))
             .flatten()
             .unwrap()
-            .to_str()
-            .unwrap();
+            .to_os_string();
         command
-            .env("PATH", format!("{}:{path}", bindir.display()))
+            .env("PATH", test_paths::prepend_to(&path, &[bindir]))
             .env("XDG_CONFIG_HOME", self.d.join("oxcfg"))
             .env("XDG_STATE_HOME", self.d.join("oxstate"))
             .env("GH_DIR", &self.d)
@@ -36584,13 +36541,12 @@ fn receive_git_wrapper_runs_real_git_without_dirname() {
     let dir_entry = f.d.join("dir-bin");
     fs::create_dir(&dir_entry).unwrap();
     fs::create_dir(dir_entry.join("git")).unwrap();
-    let path = format!(
-        "{}:{}:{}:{}",
-        f.d.join("rbin").display(),
-        blocked_dir.display(),
-        dir_entry.display(),
-        real_dir.display()
-    );
+    let path = test_paths::join([
+        f.d.join("rbin"),
+        blocked_dir.clone(),
+        dir_entry.clone(),
+        real_dir.clone(),
+    ]);
     let output = output_with_limit(
         {
             let mut command = Command::new(f.d.join("rbin/git"));
@@ -36627,7 +36583,7 @@ fn receive_git_wrapper_refuses_to_run_itself() {
             let mut command = Command::new(f.d.join("rbin/git"));
             command
                 .arg("--version")
-                .env("PATH", f.d.join("rbin"))
+                .env("PATH", test_paths::path_entry(&f.d.join("rbin")))
                 .env("GH_DIR", &f.d);
             command
         },
@@ -36660,7 +36616,8 @@ fn receive_git_wrapper_searches_current_dir_for_empty_path_entries() {
     fs::create_dir(&cwd).unwrap();
     std::os::unix::fs::symlink(&real, cwd.join("git")).unwrap();
     let rbin = f.d.join("rbin");
-    for path in [format!("{}:", rbin.display()), String::new()] {
+    let rbin_path = test_paths::path_entry(&rbin);
+    for path in [format!("{}:", rbin_path.display()), String::new()] {
         let _ = fs::remove_file(f.d.join("real-git-args"));
         let output = output_with_limit(
             {
@@ -37950,14 +37907,14 @@ fn loop_receive_stops_for_safety() {
             .flatten()
             .unwrap()
             .to_str()
-            .unwrap()
-            .split(':')
+            .unwrap();
+        let nbin_text = test_paths::path_entry(&nbin).to_string_lossy().into_owned();
+        let kept = std::env::split_paths(std::ffi::OsStr::new(path))
             .filter(|entry| {
-                *entry == nbin.to_str().unwrap() || !Path::new(entry).join("gh").exists()
+                entry.as_os_str() == std::ffi::OsStr::new(&nbin_text) || !entry.join("gh").exists()
             })
-            .collect::<Vec<_>>()
-            .join(":");
-        command.env("PATH", path);
+            .collect::<Vec<_>>();
+        command.env("PATH", test_paths::join(kept));
         output_with_limit(command, None, RECEIVE_TEST_LIMIT, "receive")
     };
     let err = String::from_utf8_lossy(&o.stderr).to_string();
@@ -40865,13 +40822,15 @@ fn run_receive_comment_blt(fork: &Path, cmds: &str) {
     .unwrap();
     set_mode(&jq, 0o755);
     let blt_bin_dir = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
-    let path_env = format!(
-        "{}:{}:{}:{}",
-        tools.display(),
-        fork_tools_dir().display(),
-        blt_bin_dir.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    let mut entries = vec![
+        test_paths::path_entry(&tools),
+        test_paths::path_entry(fork_tools_dir()),
+        blt_bin_dir.to_path_buf(),
+    ];
+    entries.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path_env = test_paths::join(entries);
     let run_out = Command::new("sh")
         .args(["-eu", "-c", cmds])
         .current_dir(fork)
@@ -44375,7 +44334,7 @@ fn loop_navigator_serializes_calls_on_one_notes_path() {
 
     let mut alpha = NavChild::spawn(
         n.command(&n.main, &["topic", "alpha"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &index),
     );
     alpha.wait_line(b"nav-paused\n");
@@ -44383,14 +44342,14 @@ fn loop_navigator_serializes_calls_on_one_notes_path() {
 
     let mut beta = NavChild::spawn(
         n.command(&n.main, &["topic", "beta"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_OBSERVE_LOCK", "1")
             .env("TMPDIR", n.temp.join("missing-beta")),
     );
     beta.wait_line(b"nav-blocked\n");
     let mut show = NavChild::spawn(
         n.command(&n.main, &["show", "alpha"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_OBSERVE_LOCK", "1"),
     );
     show.wait_line(b"nav-blocked\n");
@@ -44440,7 +44399,7 @@ fn loop_navigator_lock_covers_two_projects_sharing_one_home() {
 
     let mut pa = NavChild::spawn(
         a.command(&a.main, &["place", "notes"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
     );
     pa.wait_line(b"nav-paused\n");
@@ -44448,7 +44407,7 @@ fn loop_navigator_lock_covers_two_projects_sharing_one_home() {
 
     let mut pb = NavChild::spawn(
         b.command(&b.main, &["place", "notes"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_OBSERVE_LOCK", "1"),
     );
     pb.wait_line(b"nav-blocked\n");
@@ -44486,7 +44445,7 @@ fn loop_navigator_recovers_after_the_caller_stops() {
 
     let mut child = NavChild::spawn(
         n.command(&n.main, &["topic", "new"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &index),
     );
     child.wait_line(b"nav-paused\n");
@@ -44545,7 +44504,7 @@ fn loop_navigator_reports_a_failed_undo_without_blocking_other_notes() {
     let (_dir, so) = nav_fault_lib("undofail");
     let mut child = NavChild::spawn(
         a.command(&a.main, &["topic", "new"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &index),
     );
     child.wait_line(b"nav-paused\n");
@@ -44595,7 +44554,7 @@ fn loop_navigator_recovers_a_stopped_place_before_reading_the_loop_file() {
 
     let mut child = NavChild::spawn(
         a.command(&a.main, &["place", "notes"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
     );
     child.wait_line(b"nav-paused\n");
@@ -44658,7 +44617,7 @@ fn loop_navigator_recovers_a_stopped_place_from_the_notes() {
 
     let mut child = NavChild::spawn(
         a.command(&a.main, &["place", "notes"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
     );
     child.wait_line(b"nav-paused\n");
@@ -44695,7 +44654,7 @@ fn stopped_bootstrap_with_missing_parents(name: &str, destination: &str) {
 
     let mut child = NavChild::spawn(
         n.command(&n.main, &["place", destination])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
     );
     child.wait_line(b"nav-paused\n");
@@ -44748,7 +44707,7 @@ fn loop_navigator_refuses_a_busy_interrupted_place() {
 
     let mut child = NavChild::spawn(
         a.command(&a.main, &["place", "notes"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
     );
     child.wait_line(b"nav-paused\n");
@@ -44826,7 +44785,7 @@ fn loop_navigator_recovers_a_journal_under_a_read_only_notes_root() {
     let ((code, out, err), db_bytes) = nav_locked(&notes, || {
         let mut child = NavChild::spawn(
             n.command(&n.main, &["topic", "v2.db"])
-                .env("LD_PRELOAD", &so)
+                .env("LD_PRELOAD", test_paths::path_entry(&so))
                 .env("BLT_TEST_NAV_PAUSE_AT", &index),
         );
         child.wait_line(b"nav-paused\n");
@@ -44878,7 +44837,7 @@ fn loop_navigator_late_write_failure_keeps_the_old_inode() {
 
     let mut child = NavChild::spawn(
         n.command(&n.main, &["decide", "api", "Keep v2"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_FAIL_AFTER", &api)
             .env("BLT_TEST_NAV_FAIL_AT", &index),
     );
@@ -45532,12 +45491,10 @@ fn loop_receive_state_dir_path_boundary() {
         .find_map(|(key, value)| (key == "PATH").then_some(value))
         .flatten()
         .unwrap()
-        .to_str()
-        .unwrap()
-        .to_string();
+        .to_os_string();
     cmd.env(
         "PATH",
-        format!("{}:{base_path}", f.d.join("rbin").display()),
+        test_paths::prepend_to(&base_path, &[&f.d.join("rbin")]),
     )
     .env("XDG_CONFIG_HOME", f.d.join("oxcfg"))
     .env("XDG_STATE_HOME", &eq_base)
@@ -47027,19 +46984,16 @@ fn loop_accept_refuses_when_checked_fingerprint_fails() {
     )
     .unwrap();
     fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
-    let system: Vec<String> = std::env::var("PATH")
-        .unwrap()
-        .split(':')
-        .filter(|entry| !Path::new(entry).join("blt-loop").exists())
-        .map(str::to_string)
-        .collect();
-    let path = format!(
-        "{}:{}:{}:{}",
-        shim.display(),
-        loop_shim_dir().display(),
-        loop_blt_dir().display(),
-        system.join(":")
+    let mut entries: Vec<PathBuf> = vec![
+        shim.clone(),
+        loop_shim_dir().to_path_buf(),
+        loop_blt_dir().to_path_buf(),
+    ];
+    entries.extend(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|entry| !entry.join("blt-loop").exists()),
     );
+    let path = test_paths::join(entries);
     let o = c
         .loop_cmd(&["fingerprint"])
         .env("PATH", &path)
@@ -47103,13 +47057,15 @@ exec "$BLT_TEST_REAL_GIT" "$@"
     )
     .unwrap();
     fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::join_paths(
-        [shim.as_path(), loop_shim_dir(), loop_blt_dir()]
-            .into_iter()
-            .map(Path::to_path_buf)
-            .chain(std::env::split_paths(&system).filter(|entry| !entry.join("blt-loop").exists())),
-    )
-    .unwrap();
+    let path = test_paths::join(
+        [
+            shim.clone(),
+            loop_shim_dir().to_path_buf(),
+            loop_blt_dir().to_path_buf(),
+        ]
+        .into_iter()
+        .chain(std::env::split_paths(&system).filter(|entry| !entry.join("blt-loop").exists())),
+    );
     let before = accept_state(&c);
     let o = c
         .loop_cmd(&["accept", &c.id, "--reason", "x", "--no-audit"])
@@ -47153,7 +47109,9 @@ fn accept_fault_lib(tag: &str) -> (TestDir, PathBuf) {
 #[cfg(target_os = "linux")]
 fn accept_fault(c: &Closer, target: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = c.loop_cmd(args);
-    command.env("LD_PRELOAD", target).envs(env.iter().copied());
+    command
+        .env("LD_PRELOAD", test_paths::path_entry(target))
+        .envs(env.iter().copied());
     command.output().unwrap()
 }
 
@@ -47988,7 +47946,7 @@ fn loop_navigator_remove_chapter_keeps_files_added_during_read() {
 
     let mut child = NavChild::spawn(
         n.command(&n.main, &["remove", "chapter", "zed"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_READ_PAUSE_AT", topics.join("api.md")),
     );
     child.wait_line(b"nav-read-paused\n");
@@ -48045,7 +48003,7 @@ fn loop_navigator_remove_keeps_replacements_at_checked_topic_paths() {
         };
         let mut child = NavChild::spawn(
             n.command(&n.main, &args)
-                .env("LD_PRELOAD", &so)
+                .env("LD_PRELOAD", test_paths::path_entry(&so))
                 .env("BLT_TEST_NAV_READ_PAUSE_AT", &topic),
         );
         child.wait_line(b"nav-read-paused\n");
@@ -48100,7 +48058,7 @@ fn loop_navigator_remove_does_not_replace_unread_history() {
         }
         let mut child = NavChild::spawn(
             n.command(&n.main, &args)
-                .env("LD_PRELOAD", &so)
+                .env("LD_PRELOAD", test_paths::path_entry(&so))
                 .env("BLT_TEST_NAV_READ_PAUSE_AT", &topic),
         );
         child.wait_line(b"nav-read-paused\n");
@@ -48164,7 +48122,7 @@ fn loop_navigator_remove_keeps_files_added_after_planning() {
         let history = chapter.join("history.md");
         let mut expected = nav_files(&notes);
         let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
-        cmd.env("LD_PRELOAD", &so)
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_NO_LINKS", "1")
             .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
             .env("BLT_TEST_NAV_PAUSE_CHECK_AT", &late);
@@ -48305,7 +48263,7 @@ fn loop_navigator_recovers_stops_around_new_note_files() {
             &state
         };
         let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
-        cmd.env("LD_PRELOAD", &so)
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_NO_LINKS", "1")
             .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
             .env("BLT_TEST_NAV_AFTER_RENAME_AT", target);
@@ -48326,7 +48284,7 @@ fn loop_navigator_recovers_stops_around_new_note_files() {
         let (n, notes, history, state) = fresh_legacy_remove("navslotnew");
         let before = nav_files(&notes);
         let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
-        cmd.env("LD_PRELOAD", &so)
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_NO_LINKS", "1")
             .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
             .env("BLT_TEST_NAV_PAUSE_ACTIVE", slot);
@@ -48359,7 +48317,7 @@ fn loop_navigator_recovers_stops_around_new_note_files() {
         let mut expected = before.clone();
         expected.insert(target.clone(), Vec::new());
         let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
-        cmd.env("LD_PRELOAD", &so)
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_NO_LINKS", "1")
             .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
             .env("BLT_TEST_NAV_PAUSE_CHECK_AT", target);
@@ -48426,7 +48384,7 @@ fn loop_navigator_keeps_late_files_when_rollback_stops() {
             };
             let remove_command = || {
                 let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
-                cmd.env("LD_PRELOAD", &so)
+                cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
                     .env("BLT_TEST_NAV_NO_LINKS", "1")
                     .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
                     .env("BLT_TEST_NAV_PAUSE_CHECK_AT", target);
@@ -48448,7 +48406,7 @@ fn loop_navigator_keeps_late_files_when_rollback_stops() {
                     "{target_name}"
                 );
                 let mut read = n.command(&n.main, &["show", "chapter", "general"]);
-                read.env("LD_PRELOAD", &so)
+                read.env("LD_PRELOAD", test_paths::path_entry(&so))
                     .env("BLT_TEST_NAV_PAUSE_UNLINK_AT", target);
                 let mut child = NavChild::spawn(&mut read);
                 child.wait_line(b"nav-paused\n");
@@ -48520,7 +48478,7 @@ fn loop_navigator_keeps_journal_when_id_read_fails() {
         };
         let before = nav_files(&notes);
         let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
-        cmd.env("LD_PRELOAD", &so)
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_NO_LINKS", "1")
             .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
             .env("BLT_TEST_NAV_AFTER_RENAME_AT", target);
@@ -48541,7 +48499,7 @@ fn loop_navigator_keeps_journal_when_id_read_fails() {
 
         let mut failing = n.command(&n.main, &["show", "chapter", "general"]);
         failing
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_STATX_FAIL_AT", target);
         let (code, out, err) = n.output(failing);
         assert_eq!(code, Some(2), "{target_name}: {out}{err}");
@@ -48587,7 +48545,7 @@ fn loop_navigator_recovers_staged_journal_with_late_foreign_file() {
         };
         let mut expected = nav_files(&notes);
         let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
-        cmd.env("LD_PRELOAD", &so)
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_NO_LINKS", "1")
             .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
             .env("BLT_TEST_NAV_AFTER_ACTIVE", "1");
@@ -48652,7 +48610,7 @@ fn loop_navigator_recovers_old_marked_journal() {
     let (_dir, so) = nav_fault_lib("marked-recover");
     let mut child = NavChild::spawn(
         n.command(&n.main, &["remove", "thread", "zed.T10"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", &state),
     );
     child.wait_line(b"nav-paused\n");
@@ -48719,7 +48677,7 @@ fn loop_navigator_publishes_new_files_without_links() {
         let before = nav_files(&notes);
         let run = |args: &[&str]| {
             let mut cmd = n.command(&n.main, args);
-            cmd.env("LD_PRELOAD", &so)
+            cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
                 .env("BLT_TEST_NAV_NO_LINKS", "1")
                 .env("BLT_TEST_NAV_NO_NOREPLACE", "1");
             let (code, out, err) = n.output(cmd);
@@ -48957,10 +48915,8 @@ fn loop_navigator_remove_from_a_linked_checkout() {
             .1
             .unwrap()
             .to_os_string();
-        let path =
-            std::env::join_paths(std::iter::once(shim.clone()).chain(std::env::split_paths(&path)))
-                .unwrap();
-        cmd.env("PATH", path).env("BLT_TEST_GIT_CALLS", &calls);
+        cmd.env("PATH", test_paths::prepend_to(&path, &[&shim]))
+            .env("BLT_TEST_GIT_CALLS", &calls);
         if let Some(blt_dir) = blt_dir {
             cmd.env("BLT_DIR", blt_dir);
         }
@@ -49832,7 +49788,7 @@ fn loop_navigator_chapter_edits_require_a_readable_current_marker() {
                 n.ok(&["use", "zed"]);
                 let before = nav_files(&notes);
                 let mut cmd = n.command(&n.main, args);
-                cmd.env("LD_PRELOAD", &so)
+                cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
                     .env("BLT_TEST_NAV_READ_FAIL_AT", &marker);
                 let (code, out, err) = n.output(cmd);
                 assert_eq!(code, Some(2), "{args:?}: {out}{err}");
@@ -49891,7 +49847,7 @@ fn loop_navigator_reports_committed_remove_and_rolls_back_rename() {
 
     let (code, out, err) = n.output({
         let mut cmd = n.command(&n.main, &["remove", "chapter", "zed"]);
-        cmd.env("LD_PRELOAD", &so)
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
             .env(
                 "BLT_TEST_NAV_FAIL_IF_MISSING",
                 notes.join("chapters/zed/topics/db.md"),
@@ -49914,7 +49870,7 @@ fn loop_navigator_reports_committed_remove_and_rolls_back_rename() {
 
     let (code, out, err) = n.output({
         let mut cmd = n.command(&n.main, &["remove", "chapter", "zed"]);
-        cmd.env("LD_PRELOAD", &so).env(
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so)).env(
             "BLT_TEST_NAV_PRUNE_FAIL_AT",
             notes.join("chapters/zed/topics"),
         );
@@ -49982,7 +49938,7 @@ fn loop_navigator_reports_committed_remove_and_rolls_back_rename() {
     let before = nav_files(&notes);
     let (code, out, err) = n.output({
         let mut cmd = n.command(&n.main, &["rename", "chapter", "beta", "gamma"]);
-        cmd.env("LD_PRELOAD", &so)
+        cmd.env("LD_PRELOAD", test_paths::path_entry(&so))
             .env(
                 "BLT_TEST_NAV_FAIL_AFTER",
                 notes.join("chapters/gamma/history.md"),
@@ -50007,7 +49963,7 @@ fn loop_navigator_reports_committed_remove_and_rolls_back_rename() {
 
     let mut child = NavChild::spawn(
         n.command(&n.main, &["rename", "chapter", "beta", "gamma"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_PAUSE_AT", notes.join("current.md")),
     );
     child.wait_line(b"nav-paused\n");
@@ -50068,7 +50024,7 @@ fn loop_navigator_recovers_interrupted_rename_and_remove() {
     ] {
         let mut child = NavChild::spawn(
             n.command(&n.main, &args)
-                .env("LD_PRELOAD", &so)
+                .env("LD_PRELOAD", test_paths::path_entry(&so))
                 .env("BLT_TEST_NAV_PAUSE_AT", &index),
         );
         child.wait_line(b"nav-paused\n");
@@ -50090,7 +50046,7 @@ fn loop_navigator_recovers_interrupted_rename_and_remove() {
 
     let mut child = NavChild::spawn(
         n.command(&n.main, &["rename", "topic", "api", "core"])
-            .env("LD_PRELOAD", &so)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
             .env("BLT_TEST_NAV_FAIL_AFTER", notes.join("topics/core.md"))
             .env("BLT_TEST_NAV_FAIL_AT", &index),
     );

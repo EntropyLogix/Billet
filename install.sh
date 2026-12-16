@@ -273,9 +273,9 @@ cp -R "$work/blt-$version-$target/loop" "$share/.loop.$$"
 rm -rf "$share/loop"
 mv "$share/.loop.$$" "$share/loop"
 if [ "$alias_given" = yes ]; then
-    PATH="$dir:$PATH" "$share/loop/install.sh" "--bin=$dir" "--alias=$alias_name" || loop_failed=yes
+    BLT_INSTALLED="$dir/blt" PATH="$dir:$PATH" "$share/loop/install.sh" "--bin=$dir" "--alias=$alias_name" || loop_failed=yes
 else
-    PATH="$dir:$PATH" "$share/loop/install.sh" "--bin=$dir" || loop_failed=yes
+    BLT_INSTALLED="$dir/blt" PATH="$dir:$PATH" "$share/loop/install.sh" "--bin=$dir" || loop_failed=yes
 fi
 if [ "${loop_failed:-no}" = yes ]; then
     if [ "$alias_given" = yes ]; then

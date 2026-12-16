@@ -542,6 +542,12 @@ main checkout, on the main branch of upstream.
 - Both commands stop while a blt-loop session runs, while another sync or
   contribute runs, while a linked worktree or a branch with work not on
   `main` exists, and while `main` has changes that are not committed.
+- While `blt-loop receive N`, `blt-loop sync` or `blt-loop contribute ID`
+  runs, it holds the issue numbers with a hold file in the registry.
+  `blt add` and `blt update --number` refuse and name the command and start
+  time, with `Next: wait for it to end`; other `blt` commands work. The hold
+  is removed at the end and after a stop. When its process is gone, `blt` and
+  `blt check` report it as left behind with a `Next:` line to remove it.
 
 If `blt-loop receive N` asks for changes, run the commands from the
 comment in the fork's main checkout. The commands use the issue key,
@@ -608,6 +614,9 @@ Fresh reports stay untracked in the kept worktree that `Reports:` names.
 The next run of `receive N` for the same pull request removes the old
 reports when that run ends, even if the pull request is closed.
 It keeps other local work and leaves worktrees it did not mark.
+At start, `receive` finds a temporary worktree left by an earlier run that
+was stopped. It removes it when it is safe, or stops with a `Next:` line to
+remove it.
 
 ## Issue numbers in a fork
 

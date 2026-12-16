@@ -5,6 +5,7 @@ pub mod commands;
 pub mod completion;
 mod config;
 mod domain;
+pub mod hold;
 pub mod ident;
 mod instructions;
 mod integration;

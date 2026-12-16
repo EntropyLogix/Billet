@@ -97,6 +97,29 @@ fn check_cntrl(s: &str) -> bool {
 }
 
 impl Receive {
+    fn acquire_hold(&mut self) -> Result<(), ReceiveErr> {
+        let billet = self.main.join(".blt");
+        let command = String::from_utf8_lossy(&self.retry).into_owned();
+        match billet::hold::acquire(&billet, &command) {
+            Ok(guard) => {
+                self.hold = Some(guard);
+                Ok(())
+            }
+            Err(e) => {
+                let retry = String::from_utf8_lossy(&self.retry);
+                Err(self.stop_bytes(
+                    format!(
+                        "cannot make the number hold file in {}: {e}",
+                        String::from_utf8_lossy(&path_bytes(&billet))
+                    )
+                    .as_bytes(),
+                    format!("fix the cause, then run {retry} again").as_bytes(),
+                    None,
+                ))
+            }
+        }
+    }
+
     pub(crate) fn preflight(&mut self) -> Result<(), ReceiveErr> {
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let retry = String::from_utf8_lossy(&self.retry).into_owned();
@@ -144,6 +167,7 @@ impl Receive {
                 None,
             ));
         }
+        self.acquire_hold()?;
         let url_out = self.git_run(
             &main_dir,
             &["config".into(), "--get".into(), "remote.origin.url".into()],
@@ -309,16 +333,49 @@ impl Receive {
             ));
         }
         let lock = self.common.join("blt-loop-receive.lock");
-        match fs::create_dir(&lock) {
-            Ok(()) => self.lock = Some(lock),
-            Err(_) if lock.is_dir() => {
-                return Err(self.stop(
-                    "another blt-loop receive runs in this repository.",
-                    &format!("wait for it, then run {retry} again"),
-                    None,
-                ));
+        let mut create_lock = true;
+        if lock.is_dir() {
+            let pid_file = lock.join(".pid");
+            let stale = fs::symlink_metadata(&pid_file)
+                .is_ok_and(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+                && fs::read(&pid_file).is_ok_and(|data| {
+                    let pid = data.split(|b| *b == b'\n').next().unwrap_or(&[]);
+                    let pid = pid.strip_suffix(b"\r").unwrap_or(pid);
+                    !pid.is_empty() && pid.iter().all(u8::is_ascii_digit) && !pid_running(pid)
+                })
+                && fs::read_dir(&lock).is_ok_and(|entries| {
+                    entries.flatten().all(|entry| entry.file_name() == ".pid")
+                });
+            if stale {
+                let _ = fs::remove_dir_all(&lock);
+            } else {
+                create_lock = false;
             }
-            Err(_) => {
+        }
+        if create_lock {
+            match fs::create_dir(&lock) {
+                Ok(()) => {}
+                Err(_) if lock.is_dir() => {
+                    return Err(self.stop(
+                        "another blt-loop receive runs in this repository.",
+                        &format!("wait for it, then run {retry} again"),
+                        None,
+                    ));
+                }
+                Err(_) => {
+                    return Err(self.stop_bytes(
+                        format!(
+                            "cannot make the lock {}",
+                            String::from_utf8_lossy(&path_bytes(&lock))
+                        )
+                        .as_bytes(),
+                        format!("fix the cause, then run {retry} again").as_bytes(),
+                        None,
+                    ));
+                }
+            }
+            if fs::write(lock.join(".pid"), std::process::id().to_string()).is_err() {
+                let _ = fs::remove_dir_all(&lock);
                 return Err(self.stop_bytes(
                     format!(
                         "cannot make the lock {}",
@@ -329,7 +386,15 @@ impl Receive {
                     None,
                 ));
             }
+            self.lock = Some(lock);
+        } else {
+            return Err(self.stop(
+                "another blt-loop receive runs in this repository.",
+                &format!("wait for it, then run {retry} again"),
+                None,
+            ));
         }
+        self.cleanup_stale_worktrees()?;
         let fetch = self.git_run(
             &main_dir,
             &[
@@ -610,7 +675,15 @@ impl Receive {
         let main_paths = diff_paths(main_range)?;
         let pr_keys: BTreeSet<String> = pr_paths.iter().filter_map(|p| path_issue_key(p)).collect();
         let all_paths: Vec<Vec<u8>> = pr_paths.into_iter().chain(main_paths).collect();
-        let local = z_split(&status_out.stdout);
+        let hold_rel = format!(".blt/{}", billet::hold::FILE);
+        let local: Vec<Vec<u8>> = z_split(&status_out.stdout)
+            .into_iter()
+            .filter(|entry| entry.get(3..) != Some(hold_rel.as_bytes()))
+            .map(<[u8]>::to_vec)
+            .collect();
+        if local.is_empty() {
+            return Ok(());
+        }
         for entry in &local {
             if entry.len() < 4 {
                 return Err(self.main_changes_stop(ff));
@@ -629,7 +702,7 @@ impl Receive {
         }
         let mut deleted_issues = std::collections::BTreeMap::new();
         for entry in &local {
-            let xy = &entry[..2];
+            let xy = entry.get(..2).unwrap_or_default();
             let path = &entry[3..];
             if matches!(xy, b"D " | b" D" | b"MD" | b"TD")
                 && (path.starts_with(b".blt/open/") || path.starts_with(b".blt/closed/"))
@@ -641,7 +714,7 @@ impl Receive {
         }
         let mut checks: BTreeSet<String> = BTreeSet::new();
         for entry in &local {
-            let xy = &entry[..2];
+            let xy = entry.get(..2).unwrap_or_default();
             let path = &entry[3..];
             if (xy.starts_with(b"A")
                 || xy.starts_with(b" A")
@@ -1309,6 +1382,17 @@ impl Receive {
                 None,
             )
         })?;
+        if fs::write(work.join(".receive"), b"").is_err() {
+            return Err(self.stop_bytes(
+                format!(
+                    "cannot mark the workspace {}.",
+                    String::from_utf8_lossy(&path_bytes(&work))
+                )
+                .as_bytes(),
+                format!("fix the cause, then run {retry} again").as_bytes(),
+                None,
+            ));
+        }
         self.wt = Some(work.join("pr"));
         self.work = Some(work);
         Ok(())

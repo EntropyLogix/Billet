@@ -4,13 +4,13 @@ use super::{
 };
 use crate::config;
 use crate::json::{self, J};
-use crate::{os_from_bytes, path_bytes};
+use crate::{os_from_bytes, path_bytes, quote};
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -1166,6 +1166,249 @@ impl Receive {
         true
     }
 
+    fn leftover_worktree_next(wt: &Path) -> Vec<u8> {
+        let mut next = b"git worktree remove --force ".to_vec();
+        next.extend_from_slice(&quote(&path_bytes(wt), false));
+        next
+    }
+
+    fn leftover_worktree_stop(&self, wt: &Path) -> ReceiveErr {
+        let mut msg = b"a temporary worktree from an earlier receive run is left behind: ".to_vec();
+        msg.extend_from_slice(&path_bytes(wt));
+        self.stop_bytes(&msg, &Self::leftover_worktree_next(wt), None)
+    }
+
+    fn warn_leftover_worktree(&self, wt: &Path) {
+        let mut err = io::stderr().lock();
+        let _ = err.write_all(b"blt-loop: ");
+        let _ = err.write_all(b"a temporary worktree from an earlier receive run is left behind: ");
+        let _ = err.write_all(&path_bytes(wt));
+        let _ = err.write_all(b"\nNext: ");
+        let _ = err.write_all(&Self::leftover_worktree_next(wt));
+        let _ = err.write_all(b"\n");
+    }
+
+    fn oid_on_ref(&self, wt: &Path, oid: &str) -> Result<bool, ReceiveErr> {
+        let out = self.git_run(
+            wt,
+            &[
+                "for-each-ref".into(),
+                "--contains".into(),
+                oid.into(),
+                "--format=%(refname)".into(),
+            ],
+            None,
+        )?;
+        if out.code != 0 {
+            return Ok(false);
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).lines().any(|r| {
+            !r.starts_with("refs/worktree/")
+                && !r.starts_with("refs/bisect/")
+                && !r.starts_with("refs/rewritten/")
+        }))
+    }
+
+    fn oid_in_fetch_head(&self, wt: &Path, oid: &str) -> Result<bool, ReceiveErr> {
+        let out = self.git_run(wt, &["rev-parse".into(), "--absolute-git-dir".into()], None)?;
+        if out.code != 0 {
+            return Ok(false);
+        }
+        let dir = String::from_utf8_lossy(&out.stdout)
+            .trim_end_matches('\n')
+            .to_string();
+        let Ok(text) = fs::read_to_string(Path::new(&dir).join("FETCH_HEAD")) else {
+            return Ok(false);
+        };
+        Ok(text
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .any(|hash| hash == oid))
+    }
+
+    fn oid_safe_to_drop(&self, wt: &Path, oid: &str) -> Result<bool, ReceiveErr> {
+        Ok(self.oid_on_ref(wt, oid)? || self.oid_in_fetch_head(wt, oid)?)
+    }
+
+    fn stale_worktree_removable(&self, wt: &Path) -> Result<bool, ReceiveErr> {
+        if self.git_ok(wt, &["symbolic-ref".into(), "-q".into(), "HEAD".into()])? {
+            return Ok(false);
+        }
+        let head_out = self.git_run(wt, &["rev-parse".into(), "HEAD".into()], None)?;
+        let head = String::from_utf8_lossy(&head_out.stdout)
+            .trim_end_matches('\n')
+            .to_string();
+        if head_out.code != 0 || !valid_sha(&head) || !self.oid_safe_to_drop(wt, &head)? {
+            return Ok(false);
+        }
+        let reflog = self.git_run(
+            wt,
+            &[
+                "reflog".into(),
+                "show".into(),
+                "--format=%H".into(),
+                "HEAD".into(),
+            ],
+            None,
+        )?;
+        if reflog.code != 0 {
+            return Ok(false);
+        }
+        for oid in String::from_utf8_lossy(&reflog.stdout).lines() {
+            if !valid_sha(oid) || !self.oid_safe_to_drop(wt, oid)? {
+                return Ok(false);
+            }
+        }
+        let status = self.git_run(
+            wt,
+            &[
+                "status".into(),
+                "--porcelain=v1".into(),
+                "--ignore-submodules=none".into(),
+                "--untracked-files=all".into(),
+            ],
+            None,
+        )?;
+        if status.code != 0 || !status.stdout.is_empty() {
+            return Ok(false);
+        }
+        let ls = self.git_run(wt, &["ls-files".into(), "-v".into()], None)?;
+        if ls.code != 0 {
+            return Ok(false);
+        }
+        let flagged = String::from_utf8_lossy(&ls.stdout).lines().any(|l| {
+            let b = l.as_bytes();
+            b.len() >= 2 && b[1] == b' ' && (b[0].is_ascii_lowercase() || b[0] == b'S')
+        });
+        if flagged {
+            return Ok(false);
+        }
+        let gd_out = self.git_run(wt, &["rev-parse".into(), "--absolute-git-dir".into()], None)?;
+        if gd_out.code != 0 {
+            return Ok(false);
+        }
+        let pr_gitdir = PathBuf::from(os_from_bytes(
+            String::from_utf8_lossy(&gd_out.stdout)
+                .trim_end_matches('\n')
+                .as_bytes(),
+        ));
+        let in_progress = [
+            "rebase-merge",
+            "rebase-apply",
+            "sequencer",
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "BISECT_START",
+        ]
+        .iter()
+        .any(|s| fs::symlink_metadata(pr_gitdir.join(s)).is_ok());
+        Ok(!in_progress)
+    }
+
+    pub(crate) fn cleanup_stale_worktrees(&mut self) -> Result<(), ReceiveErr> {
+        let _ = self.prune_old_reports();
+        let Some(root) = state_home_for_prune().map(|p| p.join("blt-loop/receive")) else {
+            return Ok(());
+        };
+        let Ok(entries) = fs::read_dir(&root) else {
+            return Ok(());
+        };
+        let prefix = format!("blt-loop-pr-{}-", self.number);
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&prefix))
+            })
+            .collect();
+        dirs.sort();
+        for pr_dir in dirs {
+            if self.work.as_ref() == Some(&pr_dir) {
+                continue;
+            }
+            let Ok(d_meta) = fs::symlink_metadata(&pr_dir) else {
+                continue;
+            };
+            if d_meta.file_type().is_symlink() || !d_meta.file_type().is_dir() {
+                continue;
+            }
+            let pr_wt = pr_dir.join("pr");
+            let Ok(w_meta) = fs::symlink_metadata(&pr_wt) else {
+                continue;
+            };
+            if w_meta.file_type().is_symlink() || !w_meta.file_type().is_dir() {
+                continue;
+            }
+            let Ok(g_meta) = fs::symlink_metadata(pr_wt.join(".git")) else {
+                continue;
+            };
+            if g_meta.file_type().is_symlink() || !g_meta.file_type().is_file() {
+                continue;
+            }
+            let common_out = self.git_run(
+                &pr_wt,
+                &["rev-parse".into(), "--git-common-dir".into()],
+                None,
+            )?;
+            if common_out.code != 0 {
+                continue;
+            }
+            let common_str = String::from_utf8_lossy(&common_out.stdout)
+                .trim_end_matches('\n')
+                .to_string();
+            if crate::paths::canonical(pr_wt.join(common_str))
+                .ok()
+                .as_ref()
+                != Some(&self.common)
+            {
+                continue;
+            }
+            let marker = pr_dir.join("report-owner");
+            if let Ok(m_meta) = fs::symlink_metadata(&marker) {
+                let ours = !m_meta.file_type().is_symlink()
+                    && m_meta.file_type().is_file()
+                    && fs::read_to_string(&marker)
+                        .ok()
+                        .and_then(|text| text.lines().next().map(str::to_string))
+                        .as_deref()
+                        == Some(self.report_owner_header().as_str());
+                if ours {
+                    self.warn_leftover_worktree(&pr_wt);
+                }
+                continue;
+            }
+            let run_marker = pr_dir.join(".receive");
+            let Ok(m_meta) = fs::symlink_metadata(&run_marker) else {
+                continue;
+            };
+            if m_meta.file_type().is_symlink() || !m_meta.file_type().is_file() {
+                continue;
+            }
+            if !self.stale_worktree_removable(&pr_wt)? {
+                return Err(self.leftover_worktree_stop(&pr_wt));
+            }
+            let removed = self
+                .git_run(
+                    &self.main,
+                    &[
+                        "worktree".into(),
+                        "remove".into(),
+                        os_from_bytes(&path_bytes(&pr_wt)),
+                    ],
+                    None,
+                )
+                .is_ok_and(|o| o.code == 0);
+            if !removed {
+                return Err(self.leftover_worktree_stop(&pr_wt));
+            }
+            let _ = fs::remove_dir_all(&pr_dir);
+        }
+        Ok(())
+    }
+
     pub(crate) fn prune_old_reports(&self) -> Result<(), ReceiveErr> {
         let Some(root) = state_home_for_prune().map(|p| p.join("blt-loop/receive")) else {
             return Ok(());
@@ -1343,6 +1586,7 @@ impl Receive {
             if removed {
                 let _ = fs::remove_file(&marker);
                 let _ = fs::remove_file(&commits_file);
+                let _ = fs::remove_file(pr_dir.join(".receive"));
                 let _ = fs::remove_dir(&pr_dir);
             }
         }

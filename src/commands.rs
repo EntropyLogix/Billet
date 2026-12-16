@@ -742,6 +742,46 @@ fn registry(cwd: &Path) -> R<store::Lock> {
     store::lock(&billet).map_err(fail)
 }
 
+fn refuse_number_hold(billet: &Path, allow_owner: bool) -> R<()> {
+    let Some(state) = crate::hold::state(billet).map_err(fail)? else {
+        return Ok(());
+    };
+    let record = state.record();
+    if allow_owner
+        && state.active()
+        && !record.pid.is_empty()
+        && std::env::var_os(crate::hold::OWNER_ENV)
+            .and_then(|value| value.into_string().ok())
+            .as_deref()
+            == Some(record.pid.as_str())
+    {
+        return Ok(());
+    }
+    let msg = if state.active() {
+        format!(
+            "a number hold is active: {} since {} (process {})\nNext: wait for it to end",
+            record.command, record.started, record.pid
+        )
+    } else {
+        format!(
+            "a number hold is left behind: {} since {} (process {})\nNext: remove {}",
+            record.command,
+            record.started,
+            record.pid,
+            crate::hold::display_path(billet)
+        )
+    };
+    Err(fail(msg))
+}
+
+fn registry_for_numbers(cwd: &Path, allow_owner: bool) -> R<store::Lock> {
+    let billet = store::discover(cwd).map_err(fail)?;
+    refuse_number_hold(&billet, allow_owner)?;
+    let lock = store::lock(&billet).map_err(fail)?;
+    refuse_number_hold(&lock.billet, allow_owner)?;
+    Ok(lock)
+}
+
 fn with_registry<T>(cwd: &Path, mut read: impl FnMut(&Path) -> R<T>) -> R<T> {
     let billet = store::discover(cwd).map_err(fail)?;
     store::with_read(&billet, store::Recovery::Allow, || read(&billet)).map_err(fail)?
@@ -1886,7 +1926,7 @@ fn cmd_add(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         .transpose()?
         .unwrap_or(2);
     let body = body_arg(&p, allow_stdin)?.unwrap_or_default();
-    let lock = registry(cwd)?;
+    let lock = registry_for_numbers(cwd, false)?;
     let billet = lock.billet.clone();
     let names = names(&billet)?;
     let mut depends_on = Vec::new();
@@ -2064,6 +2104,9 @@ fn cmd_check(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
                 p.problem,
                 p.hint
             ));
+            if p.kind == ProblemKind::HoldLeftBehind {
+                out.push_str(&format!("Next: {}\n", p.hint));
+            }
         }
         out
     };
@@ -2773,7 +2816,11 @@ fn cmd_update(args: &[String], cwd: &Path, allow_stdin: bool) -> R<String> {
         return Err(usage("update requires at least one change"));
     }
     let body = body_arg(&p, allow_stdin)?;
-    let lock = registry(cwd)?;
+    let lock = if opt(&p, "number").is_some() {
+        registry_for_numbers(cwd, true)?
+    } else {
+        registry(cwd)?
+    };
     let names = names(&lock.billet)?;
     let l = load(&lock.billet, &names, &p.pos[0])?;
     if opt(&p, "release").is_some() && l.issue.status != Status::Closed {

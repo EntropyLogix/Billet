@@ -113,6 +113,7 @@ pub(crate) struct Receive {
     pub(crate) main: PathBuf,
     pub(crate) common: PathBuf,
     pub(crate) lock: Option<PathBuf>,
+    pub(crate) hold: Option<billet::hold::Guard>,
     pub(crate) work: Option<PathBuf>,
     pub(crate) wt: Option<PathBuf>,
     pub(crate) wt_made: bool,
@@ -212,6 +213,7 @@ impl Receive {
             main: PathBuf::new(),
             common: PathBuf::new(),
             lock: None,
+            hold: None,
             work: None,
             wt: None,
             wt_made: false,
@@ -391,6 +393,11 @@ impl Receive {
                 self.wt_made = false;
             }
         }
+        if (self.reports || !self.wt_made)
+            && let Some(work) = self.work.clone()
+        {
+            let _ = fs::remove_file(work.join(".receive"));
+        }
         if !self.reports
             && !self.wt_made
             && let Some(work) = self.work.take()
@@ -401,7 +408,10 @@ impl Receive {
             let _ = fs::remove_dir_all(&self.tmp);
         }
         if let Some(lock) = self.lock.take() {
-            let _ = fs::remove_dir(lock);
+            let _ = fs::remove_dir_all(lock);
+        }
+        if let Some(hold) = self.hold.take() {
+            drop(hold);
         }
     }
 

@@ -49,10 +49,11 @@ pub enum ProblemKind {
     ConfigInvalid,
     DuplicateNumber,
     NumberGap,
+    HoldLeftBehind,
 }
 
 impl ProblemKind {
-    pub const ALL: [ProblemKind; 38] = [
+    pub const ALL: [ProblemKind; 39] = [
         ProblemKind::IssueDirectory,
         ProblemKind::IssueDirectoryUnlistable,
         ProblemKind::IssueEntryUnlistable,
@@ -91,6 +92,7 @@ impl ProblemKind {
         ProblemKind::ConfigInvalid,
         ProblemKind::DuplicateNumber,
         ProblemKind::NumberGap,
+        ProblemKind::HoldLeftBehind,
     ];
 }
 
@@ -818,6 +820,26 @@ pub(crate) fn collect(billet: &Path) -> Vec<Problem> {
             problem,
             hint,
         ));
+    }
+
+    let hold_path = crate::hold::display_path(billet);
+    match crate::hold::state(billet) {
+        Ok(Some(crate::hold::State::LeftBehind(record))) => problems.push(Problem::at(
+            ProblemKind::HoldLeftBehind,
+            PathBuf::from(&hold_path),
+            format!(
+                "a number hold is left behind: {} since {} (process {})",
+                record.command, record.started, record.pid
+            ),
+            format!("remove {hold_path}"),
+        )),
+        Ok(_) => {}
+        Err(e) => problems.push(Problem::at(
+            ProblemKind::HoldLeftBehind,
+            PathBuf::from(&hold_path),
+            format!("cannot read the number hold: {e}"),
+            format!("remove {hold_path}"),
+        )),
     }
 
     match store::inspect_move(billet) {

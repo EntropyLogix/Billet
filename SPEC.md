@@ -150,6 +150,14 @@ contract and acceptance checks for v1.
   to the numbers after the largest upstream number, each change in the
   history. `check` also reports a gap: a number after one or more unused
   numbers, or a first number above 1.
+- `blt-loop receive`, `sync` and `contribute` write a number hold file in the
+  registry while they run: the command, the start time and the process ID.
+  They remove it at the end and after a stop. Git ignores the file, as it
+  ignores `.blt/.lock`. While the process runs, `add` and `update --number`
+  refuse and name the command and start time, with `Next: wait for it to
+  end`; other commands work. `blt` reads the hold from its registry and asks
+  no Git for it. When the process is gone, `blt` and `check` report the hold
+  as left behind with a `Next:` line to remove it.
 - The prefix is the project setting `prefix` in `.blt/config.json`
   (`{"prefix": "B"}`), written by `blt init [--prefix P]` with default `B`:
   1 to 8 uppercase ASCII letters, optionally followed by `-` (`B`, `AN`,
@@ -458,7 +466,8 @@ contract and acceptance checks for v1.
   a missing or invalid `.blt/config.json`, a number used by two issues,
   unexpected files in `open/` or `closed/`, an entry in `.blt/docs/` that
   is not a directory or is not named after an existing issue key (hint:
-  rename it to the issue key or remove it), and the legacy
+  rename it to the issue key or remove it), a left-behind number hold
+  (text output adds a `Next:` line to remove it), and the legacy
   `/.*.tmp-*` rule in `.blt/.gitignore`.
 - Unknown legacy metadata is not a problem: a `closed` issue may have
   `closed_at: null`, and an issue in `review` may have no `assignee` or
@@ -687,6 +696,13 @@ contract and acceptance checks for v1.
   `BLT_DIR` set; and MCP calls with `BLT_DIR`.
 - Race two real `claim` processes against one registry and verify exactly
   one winner. Verify that forced claims bypass only the agreed blockers.
+- Hold the numbers with `blt-loop sync`, `contribute` or `receive`: verify
+  that `add` and `update --number` refuse with the command, the start time
+  and `Next: wait for it to end`, also without Git on `PATH`; that `note` and
+  `show` work; that a hold whose process is gone is reported by `blt` and
+  `blt check` with a `Next:` line; that a stop removes the hold; and that
+  `receive` finds a temporary worktree left by a stopped run and removes it
+  or gives a `Next:` line.
 - Exercise multiple review rounds, closure without a code change, reopening,
   and recovery after interruption. Verify that neither content nor history
   is lost and that dependencies still control readiness.

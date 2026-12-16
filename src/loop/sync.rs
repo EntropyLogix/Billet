@@ -95,6 +95,7 @@ struct Sync {
     work: PathBuf,
     up: Upstream,
     signals: Option<Signals>,
+    hold: Option<billet::hold::Guard>,
     contribution: Option<Vec<u8>>,
 }
 
@@ -513,6 +514,43 @@ impl Sync {
         }
     }
 
+    fn registry_dir(&self) -> PathBuf {
+        match &self.registry {
+            Some(dir) => PathBuf::from(os_from_bytes(dir)),
+            None => self.main.join(&self.reg_rel),
+        }
+    }
+
+    fn acquire_hold(&mut self) -> Result<(), u8> {
+        if self.hold.is_some() {
+            return Ok(());
+        }
+        let billet = self.registry_dir();
+        let command = String::from_utf8_lossy(&self.again()).into_owned();
+        match billet::hold::acquire(&billet, &command) {
+            Ok(guard) => {
+                self.hold = Some(guard);
+                Ok(())
+            }
+            Err(e) => {
+                let message = cat(&[
+                    b"cannot make the number hold file in ",
+                    &path_bytes(&billet),
+                    b": ",
+                    e.as_bytes(),
+                ]);
+                let next = cat(&[b"fix the cause, then run ", &self.again(), b" again"]);
+                Err(self.stop(&message, &next))
+            }
+        }
+    }
+
+    fn status_has_changes(&self, data: &[u8]) -> bool {
+        let hold_rel = cat(&[self.reg_rel.as_bytes(), b"/", billet::hold::FILE.as_bytes()]);
+        data.split(|b| *b == b'\n')
+            .any(|line| !line.is_empty() && line.get(3..) != Some(hold_rel.as_slice()))
+    }
+
     fn stop(&self, message: &[u8], next: &[u8]) -> u8 {
         refuse_lines(message, &[cat(&[b"Next: ", next])])
     }
@@ -602,7 +640,7 @@ impl Sync {
         let dirty = Self::out(&mut self.git(&main, &[b"status", b"--porcelain"]))
             .map(|(data, _)| data)
             .unwrap_or_default();
-        if !dirty.is_empty() {
+        if self.status_has_changes(&dirty) {
             return Err(self.run_again(
                 &cat(&[&self.mb, b" has changes that are not committed."]),
                 b"commit or stash them",
@@ -942,6 +980,7 @@ impl Sync {
                         .arg(os_from_bytes(&key))
                         .arg("--number")
                         .arg(target.to_string())
+                        .env(billet::hold::OWNER_ENV, std::process::id().to_string())
                         .stdout(Stdio::null())
                         .stderr(Stdio::inherit())
                         .status()
@@ -1640,6 +1679,7 @@ impl Sync {
 
     fn go(&mut self) -> Result<(), u8> {
         let lock = ForkLock::acquire(self)?;
+        self.acquire_hold()?;
         let _ = self.checks()?;
         self.sync_run(&lock)?;
         drop(lock);
@@ -1725,6 +1765,7 @@ fn open(
         work,
         up: Upstream::default(),
         signals: None,
+        hold: None,
         contribution: None,
     })
 }

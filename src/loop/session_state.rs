@@ -6,47 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-#[cfg(unix)]
-pub(crate) fn pid_running(pid: &[u8]) -> bool {
-    use std::ffi::CString;
-    use std::os::raw::c_int;
-    unsafe extern "C" {
-        fn kill(pid: c_int, sig: c_int) -> c_int;
-    }
-    let Ok(text) = CString::new(pid) else {
-        return false;
-    };
-    let Ok(text) = text.to_str() else {
-        return false;
-    };
-    let Ok(pid) = text.parse::<c_int>() else {
-        return false;
-    };
-    unsafe { kill(pid, 0) == 0 }
-}
-
-#[cfg(windows)]
-pub(crate) fn pid_running(pid: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(pid) else {
-        return false;
-    };
-    let Ok(pid) = text.parse::<u32>() else {
-        return false;
-    };
-    unsafe extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
-        fn WaitForSingleObject(handle: *mut core::ffi::c_void, ms: u32) -> u32;
-        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
-    }
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
-    if handle.is_null() {
-        return false;
-    }
-    let waited = unsafe { WaitForSingleObject(handle, 0) };
-    unsafe { CloseHandle(handle) };
-    waited == 0x102
-}
+pub(crate) use billet::hold::pid_running;
 
 pub(crate) fn state_root() -> PathBuf {
     match env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {

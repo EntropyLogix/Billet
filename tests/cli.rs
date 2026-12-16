@@ -2900,6 +2900,189 @@ fn tmp_ignore_rule_covers_nested_files() {
         !ignored(),
         "legacy anchored `/.*.tmp-*` must not ignore nested tmp files"
     );
+    let hold = Command::new("git")
+        .args(["check-ignore", "--no-index", ".blt/.hold.tmp-hold"])
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    assert!(
+        hold.status.success(),
+        "the temporary number hold file must be ignored by Git"
+    );
+}
+
+#[test]
+fn number_hold_refuses_add_and_update_number_only() {
+    let d = dir("number-hold");
+    ok(&d, &["init", "--no-hooks"]);
+    let one = add(&d, "One");
+    let billet = d.join(".blt");
+    let hold_path = billet::hold::path(&billet);
+    let guard = billet::hold::acquire(&billet, "blt-loop sync").unwrap();
+    let record = billet::hold::read(&billet).unwrap().unwrap();
+    assert_eq!(record.command, "blt-loop sync");
+    assert_eq!(record.pid, std::process::id().to_string());
+    assert!(billet::clock::valid_timestamp(&record.started));
+    assert_eq!(
+        fs::read_to_string(&hold_path).unwrap(),
+        format!(
+            "command: blt-loop sync\nstarted: {}\npid: {}\n",
+            record.started, record.pid
+        )
+    );
+    let active_err = format!(
+        "blt: a number hold is active: blt-loop sync since {} (process {})\nNext: wait for it to end\n",
+        record.started, record.pid
+    );
+    let open_before: Vec<_> = fs::read_dir(d.join(".blt/open")).unwrap().collect();
+    assert_eq!(bad(&d, &["add", "Blocked"]), active_err);
+    assert_eq!(bad(&d, &["update", &one, "--number", "5"]), active_err);
+    assert_eq!(
+        fs::read_dir(d.join(".blt/open")).unwrap().count(),
+        open_before.len(),
+        "a refused add must write nothing"
+    );
+    ok(&d, &["note", &one, "--by", "test", "during hold"]);
+    let shown = ok(&d, &["show", &one]);
+    assert!(shown.contains("during hold"), "{shown}");
+    ok(&d, &["update", &one, "--title", "One renamed"]);
+    assert_eq!(ok(&d, &["check"]), "registry is clean\n");
+    #[cfg(unix)]
+    {
+        let lock = d.join(".blt/.lock");
+        fs::remove_file(&lock).unwrap();
+        let o = blt_command()
+            .args(["add", "No git"])
+            .current_dir(&d)
+            .env("PATH", d.join("missing-bin"))
+            .env("XDG_STATE_HOME", d.join("xdg"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&o.stderr), active_err);
+        assert!(!lock.exists(), "a refused add must not create .lock");
+    }
+    drop(guard);
+    assert!(!hold_path.exists());
+    assert_eq!(add(&d, "After hold"), "B2");
+}
+
+#[cfg(unix)]
+#[test]
+fn number_hold_with_a_live_process_of_another_user_is_active() {
+    let d = dir("number-hold-other-user");
+    ok(&d, &["init", "--no-hooks"]);
+    add(&d, "One");
+    let billet = d.join(".blt");
+    let hold_path = billet::hold::path(&billet);
+    let record = "command: blt-loop receive 7\nstarted: 2026-01-02T03:04:05Z\npid: 1\n";
+    fs::write(&hold_path, record).unwrap();
+    assert!(matches!(
+        billet::hold::state(&billet).unwrap(),
+        Some(billet::hold::State::Active(_))
+    ));
+    assert_eq!(ok(&d, &["check"]), "registry is clean\n");
+    assert_eq!(
+        bad(&d, &["add", "Blocked"]),
+        "blt: a number hold is active: blt-loop receive 7 since 2026-01-02T03:04:05Z (process 1)\nNext: wait for it to end\n"
+    );
+    assert_eq!(fs::read_to_string(&hold_path).unwrap(), record);
+    fs::remove_file(&hold_path).unwrap();
+    assert_eq!(add(&d, "After hold"), "B2");
+}
+
+#[test]
+fn check_reports_a_left_behind_number_hold_with_next() {
+    let d = dir("number-hold-stale");
+    ok(&d, &["init", "--no-hooks"]);
+    let one = add(&d, "One");
+    let billet = d.join(".blt");
+    let hold_path = billet::hold::path(&billet);
+    fs::write(
+        &hold_path,
+        "command: blt-loop receive 7\nstarted: 2026-01-02T03:04:05Z\npid: 999999999\n",
+    )
+    .unwrap();
+    let o = run(&d, &["check"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        ".blt/.hold.tmp-hold: a number hold is left behind: blt-loop receive 7 since 2026-01-02T03:04:05Z (process 999999999)\n  hint: remove .blt/.hold.tmp-hold\nNext: remove .blt/.hold.tmp-hold\n"
+    );
+    let o = run(&d, &["--json", "check"]);
+    assert_eq!(o.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let problems = report["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{report}");
+    assert_eq!(problems[0]["path"], ".blt/.hold.tmp-hold");
+    assert_eq!(
+        problems[0]["problem"],
+        "a number hold is left behind: blt-loop receive 7 since 2026-01-02T03:04:05Z (process 999999999)"
+    );
+    assert_eq!(problems[0]["hint"], "remove .blt/.hold.tmp-hold");
+    assert!(hold_path.exists(), "check must not remove the hold");
+    let left_err = "blt: a number hold is left behind: blt-loop receive 7 since 2026-01-02T03:04:05Z (process 999999999)\nNext: remove .blt/.hold.tmp-hold\n";
+    assert_eq!(bad(&d, &["add", "Blocked"]), left_err);
+    assert_eq!(bad(&d, &["update", &one, "--number", "5"]), left_err);
+    assert!(hold_path.exists());
+    ok(&d, &["show", &one]);
+    fs::remove_file(&hold_path).unwrap();
+    assert_eq!(ok(&d, &["check"]), "registry is clean\n");
+    assert_eq!(add(&d, "After stale hold"), "B2");
+}
+
+#[cfg(unix)]
+#[test]
+fn number_hold_refuses_a_second_sync_receive_and_contribute() {
+    let f = Fork::new("number-hold-second");
+    let made = f.make("Mine", "mine.txt", "m\n");
+    write_handoff(&f, &made.key, "Adds mine.txt.");
+    let billet = f.fork.join(".blt");
+    let hold_path = billet::hold::path(&billet);
+    let pid = std::process::id();
+    let record = format!("command: blt-loop sync\nstarted: 2026-01-02T03:04:05Z\npid: {pid}\n");
+    fs::write(&hold_path, &record).unwrap();
+    let active = format!(
+        "a number hold is active: blt-loop sync since 2026-01-02T03:04:05Z (process {pid})"
+    );
+    let err = billet::hold::acquire(&billet, "blt-loop sync")
+        .err()
+        .unwrap();
+    assert_eq!(err, active);
+    let refused = format!(
+        "cannot make the number hold file in {}: {active}",
+        billet.display()
+    );
+    f.stopped(
+        &["sync"],
+        &refused,
+        "fix the cause, then run blt-loop sync again",
+    );
+    f.stopped(
+        &["contribute", &made.id],
+        &refused,
+        &format!(
+            "fix the cause, then run blt-loop contribute {} again",
+            made.id
+        ),
+    );
+    let o = f
+        .command(&f.fork, &["receive", "7"], true)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        format!(
+            "blt-loop: {refused}\nVerdict: not merged\nNext: fix the cause, then run blt-loop receive 7 again\n"
+        )
+    );
+    assert_eq!(fs::read_to_string(&hold_path).unwrap(), record);
+    assert_sync_lock_clean(&f);
+    fs::remove_file(&hold_path).unwrap();
+    assert_eq!(ok(&f.fork, &["check"]), "registry is clean\n");
 }
 
 #[cfg(unix)]
@@ -6529,6 +6712,20 @@ fn damages(kind: billet::ProblemKind, v: &'static str) -> Result<Vec<Damage>, &'
                 .unwrap()
             },
         )],
+        K::HoldLeftBehind => vec![damage(
+            "number hold left behind",
+            ".blt/.hold.tmp-hold",
+            "a number hold is left behind: blt-loop sync since 2026-01-01T00:00:00Z (process 999999999)",
+            "remove .blt/.hold.tmp-hold",
+            Reaction::Unaffected,
+            move |d: &Path| {
+                fs::write(
+                    d.join(".blt/.hold.tmp-hold"),
+                    "command: blt-loop sync\nstarted: 2026-01-01T00:00:00Z\npid: 999999999\n",
+                )
+                .unwrap()
+            },
+        )],
     })
 }
 
@@ -7218,7 +7415,13 @@ fn check_all_damages_at_once(base: &Path, root: &Path) {
     );
     let text: String = entries
         .iter()
-        .map(|(path, problem, hint)| format!("{path}: {problem}\n  hint: {hint}\n"))
+        .map(|(path, problem, hint)| {
+            let mut line = format!("{path}: {problem}\n  hint: {hint}\n");
+            if path == ".blt/.hold.tmp-hold" {
+                line.push_str(&format!("Next: {hint}\n"));
+            }
+            line
+        })
         .collect();
     let o = run(&d, &["check"]);
     assert_eq!(o.status.code(), Some(1));
@@ -34788,12 +34991,17 @@ fn loop_contribute_ends_on_term_and_the_next_run_works() {
     let output = command.output().unwrap();
     let err = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(output.status.code(), Some(143), "{at}: {err}");
+    assert!(
+        !billet::hold::path(&f.fork.join(".blt")).exists(),
+        "{at}: the hold must be removed after TERM"
+    );
     let out = String::from_utf8_lossy(&output.stdout);
     assert!(out.ends_with("Gates: running\n"), "{at}: {out}");
     assert_nothing_sent(&f, &made.key, &main, at);
     fs::remove_file(f.d.join("kill")).unwrap();
     let out = f.ok(&["contribute", &made.id]);
     assert!(out.contains("Pull request: "), "{at}: {out}");
+    assert!(!billet::hold::path(&f.fork.join(".blt")).exists());
 }
 
 #[cfg(unix)]
@@ -35218,6 +35426,14 @@ fn loop_sync_and_contribute_do_not_remove_the_worktree_of_a_run_that_goes_on() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     assert!(f.d.join("started").exists(), "the gate did not start");
+    let hold = billet::hold::path(&f.fork.join(".blt"));
+    assert!(hold.exists(), "the hold must exist while contribute runs");
+    assert!(
+        fs::read_to_string(&hold)
+            .unwrap()
+            .starts_with(&format!("command: blt-loop contribute {}\n", made.id)),
+        "the hold must name the command"
+    );
     let pid = child.id();
     f.stopped(
         &["sync"],
@@ -35248,7 +35464,9 @@ fn loop_sync_and_contribute_do_not_remove_the_worktree_of_a_run_that_goes_on() {
     assert_eq!(o.status.code(), Some(0), "{err}");
     assert!(out.contains("Gates: passed\nPushed: "), "{out}");
     assert!(!f.fork.join(".git/blt-loop-fork").exists());
+    assert!(!hold.exists(), "the hold must be removed after contribute");
     f.ok(&["sync"]);
+    assert!(!hold.exists());
 }
 
 #[cfg(unix)]
@@ -35565,6 +35783,14 @@ fn loop_sync_ends_on_term_and_the_next_run_works() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     assert!(started.exists(), "rust: the fetch did not start");
+    let hold = billet::hold::path(&f.fork.join(".blt"));
+    assert!(hold.exists(), "rust: the hold must exist while sync runs");
+    assert!(
+        fs::read_to_string(&hold)
+            .unwrap()
+            .starts_with("command: blt-loop sync\n"),
+        "rust: hold must name the command"
+    );
     let kill = Command::new("sh")
         .arg("-c")
         .arg(format!("kill -TERM {}", child.id()))
@@ -35580,8 +35806,10 @@ fn loop_sync_ends_on_term_and_the_next_run_works() {
         String::from_utf8_lossy(&o.stderr)
     );
     assert_eq!(fork_git(&f.fork, &["rev-parse", "HEAD"]).trim(), main0);
+    assert!(!hold.exists(), "rust: the hold must be removed after TERM");
     assert_sync_lock_clean(&f);
     let out = f.ok(&["sync"]);
+    assert!(!hold.exists(), "rust: the hold must be removed after sync");
     assert!(
         out.contains("Main: rebased on upstream/main (no local commits on top)"),
         "rust: {out}"
@@ -39792,6 +40020,18 @@ fn loop_receive_audit_only_signal_cleans_up_worktree_and_lock() {
             f.owner.join(".git/blt-loop-receive.lock").is_dir(),
             "{sig}: lock should exist before signal"
         );
+        let hold = billet::hold::path(&f.owner.join(".blt"));
+        assert!(hold.exists(), "{sig}: hold should exist before signal");
+        let hold_text = fs::read_to_string(&hold).unwrap();
+        assert!(
+            hold_text.starts_with("command: ")
+                && hold_text
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .ends_with(" receive 7 --audit-only"),
+            "{sig}: hold must name the command: {hold_text}"
+        );
 
         let kill = Command::new("sh")
             .args(["-c", &format!("kill -{sig} {}", child.id())])
@@ -39826,6 +40066,7 @@ fn loop_receive_audit_only_signal_cleans_up_worktree_and_lock() {
             !f.owner.join(".git/blt-loop-receive.lock").exists(),
             "{sig}: lock leaked after signal"
         );
+        assert!(!hold.exists(), "{sig}: hold leaked after signal");
         let state_dir = f.d.join("oxstate/blt-loop/receive");
         if state_dir.is_dir() {
             let leftover: Vec<_> = fs::read_dir(&state_dir)
@@ -41688,6 +41929,88 @@ fn receive_close_pr(f: &Fork, number: u32) {
 }
 
 #[cfg(unix)]
+#[test]
+fn loop_receive_removes_a_leftover_worktree_at_start() {
+    let lead = format!(
+        "{}\nVerdict: changes needed\n",
+        receive_finding("feature.txt:1", "wrong text", "fix it.")
+    );
+    let f = receive_changes_fork("receive-leftover-clean", &lead);
+    let leftover = f.d.join("oxstate/blt-loop/receive/blt-loop-pr-7-leftover");
+    fs::create_dir_all(&leftover).unwrap();
+    let wt = leftover.join("pr");
+    fork_git(
+        &f.owner,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    fs::write(leftover.join(".receive"), "").unwrap();
+    let (_out, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("the comment was not posted"), "{err}");
+    assert!(!wt.exists(), "the leftover worktree must be removed");
+    assert!(!leftover.exists());
+    assert!(
+        !fork_git(&f.owner, &["worktree", "list", "--porcelain"])
+            .contains("blt-loop-pr-7-leftover"),
+        "the worktree must be removed from Git"
+    );
+    assert!(!billet::hold::path(&f.owner.join(".blt")).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_gives_next_for_a_leftover_worktree_it_cannot_remove() {
+    let lead = format!(
+        "{}\nVerdict: changes needed\n",
+        receive_finding("feature.txt:1", "wrong text", "fix it.")
+    );
+    let f = receive_changes_fork("receive-leftover-dirty", &lead);
+    let leftover = f.d.join("oxstate/blt-loop/receive/blt-loop-pr-7-leftover");
+    fs::create_dir_all(&leftover).unwrap();
+    let wt = leftover.join("pr");
+    fork_git(
+        &f.owner,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    fs::write(leftover.join(".receive"), "").unwrap();
+    fs::write(wt.join("keep.txt"), "manual work\n").unwrap();
+    let (_out, err) = f.receive_fail(&["receive", "7"]);
+    assert!(
+        err.contains(&format!(
+            "a temporary worktree from an earlier receive run is left behind: {}\n",
+            wt.display()
+        )),
+        "{err}"
+    );
+    assert!(
+        err.lines().any(
+            |line| line.starts_with("Next: git worktree remove --force ")
+                && line.contains(&wt.display().to_string())
+        ),
+        "{err}"
+    );
+    assert!(
+        wt.exists(),
+        "receive must keep the worktree it cannot remove"
+    );
+    assert!(!f.owner.join(".git/blt-loop-receive.lock").exists());
+    assert!(!billet::hold::path(&f.owner.join(".blt")).exists());
+}
+
+#[cfg(unix)]
 fn files_named(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -41800,6 +42123,20 @@ fn loop_receive_keeps_a_worktree_whose_reflog_holds_local_commits() {
     receive_close_pr(&f, 7);
     let (_, err) = f.receive_fail(&["receive", "7"]);
     assert!(err.contains("not an open pull request"), "{err}");
+    assert!(
+        err.contains(&format!(
+            "a temporary worktree from an earlier receive run is left behind: {}\n",
+            wt.display()
+        )),
+        "{err}"
+    );
+    assert!(
+        err.lines().any(
+            |line| line.starts_with("Next: git worktree remove --force ")
+                && line.contains(&wt.display().to_string())
+        ),
+        "{err}"
+    );
     assert!(!reports.join("audit-lead.md").exists(), "{reports:?}");
     assert!(!reports.join("decision.md").exists(), "{reports:?}");
     assert!(wt.join(".git").is_file(), "{wt:?}");

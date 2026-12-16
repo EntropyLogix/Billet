@@ -388,6 +388,7 @@ impl Sync {
 
     pub(super) fn contribute(&mut self, item: issue::Issue, force: bool) -> Result<(), u8> {
         let lock = ForkLock::acquire(self)?;
+        self.acquire_hold()?;
         let (up_url, origin_url) = self.checks()?;
         self.sync_run(&lock)?;
         let item = issue::load_at(

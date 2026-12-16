@@ -606,49 +606,95 @@ set (`general` in the root directory) or split into chapters under
   notes` when its `about.md` is not there).
 - `index.md`: the topics, with the number of decisions and open threads of
   each. blt-loop makes it again after each change; do not edit it.
-- `open.md`: the threads, `- [ ] T3 2026-12-06 TOPIC: TEXT`. A done thread
-  stays, marked `- [x] … (done DATE)`, or `- [x] … (moved to CHAPTER.TN
-  DATE)` when moved.
+- `open.md`: the open threads, `- [ ] T3 2026-12-06 TOPIC: TEXT`.
+- `history.md`: the closed threads, `- [x] T3 2026-12-06 TOPIC: TEXT`,
+  each with tag lines under it for its close date, an optional result, a
+  `moved to CHAPTER.TN` link and an `orphan` mark for a thread whose
+  topic is gone.
 - `topics/NAME.md`: one file for each topic. Its decisions are lines
-  `- DATE: TEXT` under `## Decisions`.
+  `- N (DATE; closed DATE; replaced by decision M): TEXT` under
+  `## Decisions`. A topic may have a `Summary:` line and a
+  `Closed DATE: SUMMARY` line. A closed decision or thread stays in
+  the notes with its original number, date and text.
+- `.state.json`: counters, replacement links and the pause state, one
+  JSON object made by blt-loop; do not edit it.
 
 When chapters exist, `current.md` in the notes root keeps the current
-chapter. Only the start reads `current.md` (it uses `general` when the
-file is not there). Only `use CHAPTER` writes it: `use` puts in the new
+chapter. The start uses `general` when `current.md` is not there. It shows
+the chapter list (`general` first, then chapters in name order), the
+current index and the current open threads. `use CHAPTER` writes the new
 name without reading the old one, so `use general` also fixes a bad
-`current.md`. At start, the navigator reads the chapter list (`general`
-first, then chapters sorted in C locale order, with descriptions and open
-thread counts from each `index.md`) and only the index and open threads of
-the current chapter; it does not read topics or threads of other chapters.
-No other command reads `current.md`. Once chapters exist, `topic`,
-`decide`, `open`, `done` and `show` need the chapter prefix
-(`CHAPTER.TOPIC` or `CHAPTER.T3`, even for `general`), and `move` takes
-`FROM.TOPIC` and a chapter name `TO`. The start, `use`, `chapter`, `make`
-and `place` take no prefix. Every output line names the chapter, and every
-printed thread ID uses `CHAPTER.TN`.
+`current.md`. Closing or removing the current chapter selects `general`;
+renaming it writes the new name. `show chapter CHAPTER` reads a chapter
+without switching. When the notes have chapters,
+use a chapter prefix for each topic and thread (`CHAPTER.TOPIC` or
+`CHAPTER.T3`, even for `general`); `move FROM.TOPIC TO` takes a chapter
+name `TO`. The start, `use`, `chapter`, `make` and `place` take no
+prefix. In notes with chapters, a thread ID has the form `CHAPTER.TN`.
 
 The navigator makes a topic when none fits. The person can ask for any
 topic. It records results without being asked, with tool commands that ask
-nothing (`blt-loop navigate` prints them in its rules: `make`, `place
-DIR`, `chapter NAME TEXT`, `use CHAPTER`, `topic [CHAPTER.]NAME`, `decide
-[CHAPTER.]TOPIC TEXT`, `open [CHAPTER.]TOPIC TEXT`, `done
-[CHAPTER.]THREAD`, `show [CHAPTER.]TOPIC`, `move FROM.TOPIC TO`).
+nothing (`blt-loop navigate` prints them in its rules):
+
+    make
+    place DIR
+    chapter NAME TEXT
+    use CHAPTER
+    topic [CHAPTER.]TOPIC [TEXT]
+    decide [CHAPTER.]TOPIC TEXT [--replaces N]
+    open [CHAPTER.]TOPIC TEXT
+    done [CHAPTER.]THREAD
+    show [CHAPTER.]TOPIC [--history]
+    show chapter CHAPTER [--history]
+    find TEXT
+    close chapter CHAPTER SUMMARY
+    close topic [CHAPTER.]TOPIC SUMMARY
+    close decision [CHAPTER.]TOPIC N
+    close thread [CHAPTER.]THREAD [RESULT]
+    reopen chapter CHAPTER
+    reopen topic [CHAPTER.]TOPIC
+    reopen decision [CHAPTER.]TOPIC N
+    reopen thread [CHAPTER.]THREAD
+    remove chapter CHAPTER
+    remove topic [CHAPTER.]TOPIC
+    remove decision [CHAPTER.]TOPIC N
+    remove thread [CHAPTER.]THREAD
+    move FROM.TOPIC TO
+    move decision [FROM.]TOPIC N [TO.]TOPIC
+    move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC
+    rename chapter CHAPTER NEW
+    rename topic [CHAPTER.]TOPIC NEW
+    pause
+    resume
+
+TOPIC is a topic name, THREAD is `TN` with its number, CHAPTER is a
+chapter name. In `decide TOPIC -- TEXT`, text after `--` is literal,
+even `--replaces`.
 
 `move FROM.TOPIC TO` moves `topics/TOPIC.md` whole between any two
-chapters (`general` included), marks each open thread of `TOPIC` in `FROM`
-as `(moved to CHAPTER.TN DATE)` (keeping already-done threads unchanged),
-opens those threads in `TO` with their original open dates and the next
-free numbers, and makes both `index.md` files again. If a write fails, or
-an index cannot be made, `move` puts the notes back as they were and
-refuses. If it cannot put a file back, it keeps the backup of that file
-and names it.
+chapters (`general` included), closes each open thread of `TOPIC` in
+`FROM` with a `moved to CHAPTER.TN` link in `history.md` (keeping
+already-closed threads unchanged), opens those threads in `TO` with their
+original open dates and the next free numbers, and makes both `index.md`
+files again. `move decision FROM.TOPIC N TO.TOPIC` moves one decision,
+`move thread THREAD TOPIC` gives one thread another topic in the same
+chapter, and `rename` changes a chapter or topic name; numbers, dates,
+states and text stay. `close KIND TARGET` and `reopen KIND TARGET` mark a
+chapter, topic, decision or thread not in force and back; a chapter or
+topic close needs a one-line summary, a thread close may take a one-line
+result, and `decide TOPIC TEXT --replaces N` closes decision N and adds
+its replacement in one step. `remove KIND TARGET` deletes a note, and its
+notes for a topic or chapter. While paused, only reads,
+`remove`, `pause` and `resume` work.
 
-A command that makes `index.md` again (`topic`, `decide`, `open`, `done`,
-`move`) first reads every topic file and `open.md` of the chapter. If it
-cannot read one, it refuses and changes nothing. If a read fails only after
-its write, it refuses and keeps the old `index.md`: `topic` removes the new
-topic file, `move` puts the notes back, and `decide`, `open` and `done` keep
-their write. The next command that writes makes the index again.
+Each edit changes all its files in one step or none. A command that makes
+`index.md` again (`topic`, `decide`, `open`, `done`, `close`, `reopen`,
+`move`, `rename`) first reads every topic file, `open.md` and
+`history.md` of the chapter. If it cannot read one, it refuses and
+changes nothing. A write that fails before its commit puts every old
+file back and refuses. If it cannot put a file back, it keeps the
+backup and names it. A stop after the commit leaves the new files; the
+next run clears the old copies and keeps the change.
 
 Where the notes are, in this order:
 
@@ -667,12 +713,17 @@ Use an empty or new directory, or notes made by blt-loop. blt-loop will
 not take over other files. Keep the format mark at the top of each note.
 
 blt-loop does not commit the notes. When the notes directory is in Git,
-the start and each change end with a `Not committed:` line that names the
-notes files with changes (covering root `about.md`, `current.md`,
-`index.md`, `open.md`, `topics/*.md`, and chapter files under
-`chapters/*/`); outside Git, and when Git ignores the notes, there is no
-such line. The navigator commits only when the person asks. The
-configurator keeps the `navigator` keys as they are.
+the start and each change other than `remove` end with a `Not committed:`
+line that names the notes files with changes (covering root `about.md`,
+`current.md`, `index.md`, `open.md`, `history.md`, `.state.json`,
+`topics/*.md`, and chapter files under `chapters/*/`); outside Git, and
+when Git ignores the notes, there is no such line. `remove` uses the same
+project lookup as other navigator commands. `remove` uses Git only to
+find the project. It does not check commits, change the Git index or print
+a `Not committed:` line. Its last line on success is:
+`If these notes are kept in Git or another tool, older copies may still have this text.`
+The navigator commits only when the person asks.
+The configurator keeps the `navigator` keys as they are.
 
 ## Install
 

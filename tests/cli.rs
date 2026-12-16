@@ -20177,6 +20177,13 @@ fn loop_shows_people_only_the_usage_forms() {
         .map(|line| line.split("  ").next().unwrap().trim().to_string())
         .collect();
     assert!(forms.len() > 1, "{usage}");
+    for line in [
+        "When the notes have chapters, give the chapter for each topic and thread.",
+        "While paused, only reads, remove, pause and resume work.",
+        "Each edit changes all its files in one step or none.",
+    ] {
+        assert!(usage.contains(line), "{line}: {usage}");
+    }
     let internal_forms: Vec<String> = internal
         .lines()
         .take_while(|line| !line.is_empty())
@@ -20203,12 +20210,32 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate place DIR",
             "navigate chapter NAME TEXT",
             "navigate use CHAPTER",
-            "navigate topic [CHAPTER.]NAME",
-            "navigate decide [CHAPTER.]TOPIC TEXT",
+            "navigate topic [CHAPTER.]TOPIC [TEXT]",
+            "navigate decide [CHAPTER.]TOPIC TEXT [--replaces N]",
             "navigate open [CHAPTER.]TOPIC TEXT",
             "navigate done [CHAPTER.]THREAD",
-            "navigate show [CHAPTER.]TOPIC",
+            "navigate show [CHAPTER.]TOPIC [--history]",
+            "navigate show chapter CHAPTER [--history]",
+            "navigate find TEXT",
+            "navigate close chapter CHAPTER SUMMARY",
+            "navigate close topic [CHAPTER.]TOPIC SUMMARY",
+            "navigate close decision [CHAPTER.]TOPIC N",
+            "navigate close thread [CHAPTER.]THREAD [RESULT]",
+            "navigate reopen chapter CHAPTER",
+            "navigate reopen topic [CHAPTER.]TOPIC",
+            "navigate reopen decision [CHAPTER.]TOPIC N",
+            "navigate reopen thread [CHAPTER.]THREAD",
+            "navigate remove chapter CHAPTER",
+            "navigate remove topic [CHAPTER.]TOPIC",
+            "navigate remove decision [CHAPTER.]TOPIC N",
+            "navigate remove thread [CHAPTER.]THREAD",
             "navigate move FROM.TOPIC TO",
+            "navigate move decision [FROM.]TOPIC N [TO.]TOPIC",
+            "navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC",
+            "navigate rename chapter CHAPTER NEW",
+            "navigate rename topic [CHAPTER.]TOPIC NEW",
+            "navigate pause",
+            "navigate resume",
         ]
     );
     fn expand(form: &str) -> Vec<String> {
@@ -20264,16 +20291,26 @@ fn loop_shows_people_only_the_usage_forms() {
         "session one ID ROLE --extra N",
         "work ID --profile NAME --rounds N",
         "work ID --rounds N",
-        "navigate topic NAME",
-        "navigate topic CHAPTER.NAME",
+        "navigate topic TOPIC",
+        "navigate topic TOPIC TEXT",
         "navigate decide TOPIC TEXT",
-        "navigate decide CHAPTER.TOPIC TEXT",
+        "navigate decide TOPIC TEXT --replaces N",
         "navigate open TOPIC TEXT",
-        "navigate open CHAPTER.TOPIC TEXT",
         "navigate done THREAD",
-        "navigate done CHAPTER.THREAD",
         "navigate show TOPIC",
-        "navigate show CHAPTER.TOPIC",
+        "navigate show TOPIC --history",
+        "navigate show chapter CHAPTER",
+        "navigate show chapter CHAPTER --history",
+        "navigate move FROM.TOPIC TO",
+        "navigate move decision FROM.TOPIC N TO.TOPIC",
+        "navigate move thread THREAD TOPIC",
+        "navigate close decision TOPIC N",
+        "navigate close decision CHAPTER.TOPIC N",
+        "navigate reopen thread CHAPTER.THREAD",
+        "navigate remove chapter CHAPTER",
+        "navigate remove decision CHAPTER.TOPIC N",
+        "navigate move decision TOPIC N TO.TOPIC",
+        "navigate move thread CHAPTER.THREAD TOPIC",
     ] {
         assert!(
             spellings.iter().any(|s| s == spelling),
@@ -38356,7 +38393,7 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
     );
     assert!(
         n.ok(&["decide", "api", "Keep", "v1", "(B12)"])
-            .starts_with("Noted in api: Keep v1 (B12)\n")
+            .starts_with("Noted in api (decision 1): Keep v1 (B12)\n")
     );
     assert!(
         n.ok(&["open", "api", "Check", "v2"])
@@ -38376,7 +38413,7 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
     let index = fs::read_to_string(notes.join("index.md")).unwrap();
     assert_eq!(
         index,
-        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 2\n\nOpen threads: 2 (open.md)\n"
+        "<!-- blt-loop navigator v2 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 2\n\nOpen threads: 2 (open.md)\n"
     );
     let topic_path = notes.join("topics/api.md");
     let topic = fs::read_to_string(&topic_path).unwrap();
@@ -38384,17 +38421,17 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
     fs::write(&topic_path, &topic).unwrap();
     let lines: Vec<&str> = topic.lines().collect();
     assert_eq!(
-        lines[..5],
+        lines[..4],
         [
-            "<!-- blt-loop navigator v1 -->",
+            "<!-- blt-loop navigator v2 -->",
             "# api",
             "",
-            "## Decisions",
-            ""
+            "## Decisions"
         ],
         "{topic}"
     );
-    assert_eq!(dated(lines[5], "- "), ": Keep v1 (B12)", "{topic}");
+    let decision = dated(lines[4], "- 1 (");
+    assert_eq!(decision, "): Keep v1 (B12)", "{topic}");
     assert!(n.ok(&["done", "t1"]).starts_with("T1 is done\n"));
     assert_eq!(
         n.refused(&["done", "T1"]),
@@ -38408,21 +38445,35 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
     let lines: Vec<&str> = open.lines().collect();
     assert_eq!(
         lines[..3],
-        ["<!-- blt-loop navigator v1 -->", "# Open threads", ""],
+        ["<!-- blt-loop navigator v2 -->", "# Open threads", ""],
         "{open}"
     );
-    let done = dated(lines[3], "- [x] T1 ");
-    assert!(done.starts_with(" api: Check v2 (done "), "{open}");
-    assert_eq!(dated(&done, " api: Check v2 (done "), ")");
-    assert_eq!(dated(lines[4], "- [ ] T2 "), " api: Ask about v3", "{open}");
-    assert_eq!(lines.len(), 5, "{open}");
+    assert_eq!(dated(lines[3], "- [ ] T2 "), " api: Ask about v3", "{open}");
+    assert_eq!(lines.len(), 4, "{open}");
+    let history = fs::read_to_string(notes.join("history.md")).unwrap();
+    let lines: Vec<&str> = history.lines().collect();
+    assert_eq!(
+        lines[..3],
+        ["<!-- blt-loop navigator v2 -->", "# Closed threads", ""],
+        "{history}"
+    );
+    assert_eq!(dated(lines[3], "- [x] T1 "), " api: Check v2", "{history}");
+    assert_eq!(dated(lines[4], "  closed "), "", "{history}");
+    assert_eq!(lines.len(), 5, "{history}");
     let index = fs::read_to_string(notes.join("index.md")).unwrap();
     assert!(
         index.contains("- api: decisions 1, open threads 1\n\nOpen threads: 1 (open.md)\n"),
         "{index}"
     );
     let out = n.ok(&["show", "api"]);
-    assert!(out.starts_with(&topic), "{out}");
+    assert!(
+        out.starts_with("<!-- blt-loop navigator v2 -->\n# api\n\n## Decisions\n\n- 1 ("),
+        "{out}"
+    );
+    assert!(
+        out.contains("): Keep v1 (B12)\n\n## References\n\n- 2026-01-01: reference only\n"),
+        "{out}"
+    );
     assert!(out.contains("Open threads of api:\n- [ ] T2 "), "{out}");
     assert!(!out.contains("T1"), "{out}");
     let index = index.replace("decisions 1", "decisions 9");
@@ -38435,10 +38486,8 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
         "{out}"
     );
     assert!(!out.contains("Not committed"), "{out}");
-    assert!(
-        out.contains(&format!("\n--- index ---\n\n{index}")),
-        "{out}"
-    );
+    let live = index.replace("decisions 9", "decisions 1");
+    assert!(out.contains(&format!("\n--- index ---\n\n{live}")), "{out}");
     let threads = out.split("\n--- open threads ---\n\n").nth(1).unwrap();
     assert!(threads.starts_with("- [ ] T2 "), "{out}");
     assert!(!threads.contains("T1 "), "{out}");
@@ -38467,7 +38516,7 @@ fn loop_navigator_writes_new_items_on_their_own_line() {
     );
     assert!(
         n.ok(&["decide", "plan", "Second decision"])
-            .starts_with("Noted in plan: Second decision\n")
+            .starts_with("Noted in plan (decision 2): Second decision\n")
     );
     let open = fs::read_to_string(notes.join("open.md")).unwrap();
     let lines: Vec<&str> = open.lines().collect();
@@ -38485,9 +38534,9 @@ fn loop_navigator_writes_new_items_on_their_own_line() {
     assert!(open.ends_with("plan: Second thread\n"), "{open}");
     let topic = fs::read_to_string(notes.join("topics/plan.md")).unwrap();
     let lines: Vec<&str> = topic.lines().collect();
-    assert_eq!(dated(lines[5], "- "), ": First decision", "{topic}");
-    assert_eq!(dated(lines[6], "- "), ": Second decision", "{topic}");
-    assert_eq!(lines.len(), 7, "{topic}");
+    assert_eq!(dated(lines[4], "- 1 ("), "): First decision", "{topic}");
+    assert_eq!(dated(lines[5], "- 2 ("), "): Second decision", "{topic}");
+    assert_eq!(lines.len(), 6, "{topic}");
     assert!(topic.ends_with(": Second decision\n"), "{topic}");
     let index = fs::read_to_string(notes.join("index.md")).unwrap();
     assert!(
@@ -38647,7 +38696,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO"
+            "blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
         ),
         "{err}"
     );
@@ -38923,7 +38972,7 @@ fn loop_navigator_chapters_start_chapter_and_use() {
     );
     assert!(
         n.ok(&["decide", "general.api", "Root decision"])
-            .starts_with("Noted in api: Root decision\n")
+            .starts_with("Noted in api (decision 1): Root decision\n")
     );
     assert!(
         n.ok(&["open", "general.api", "Root thread"])
@@ -39123,11 +39172,11 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
     );
     assert_eq!(
         n.refused(&["decide", "tokens", "Keep v1"]),
-        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate decide CHAPTER.tokens TEXT\n"
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate decide CHAPTER.tokens 'Keep v1'\n"
     );
     assert_eq!(
         n.refused(&["open", "tokens", "Check v2"]),
-        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate open CHAPTER.tokens TEXT\n"
+        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate open CHAPTER.tokens 'Check v2'\n"
     );
     assert_eq!(
         n.refused(&["show", "tokens"]),
@@ -39174,7 +39223,7 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
     assert!(out.starts_with("Topic general.core exists\n"), "{out}");
     let out = n.ok(&["decide", "general.core", "Keep root clean"]);
     assert!(
-        out.starts_with("Noted in general.core: Keep root clean\n"),
+        out.starts_with("Noted in general.core (decision 1): Keep root clean\n"),
         "{out}"
     );
     let out = n.ok(&["open", "general.core", "Review layout"]);
@@ -39184,7 +39233,7 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
     );
     let show = n.ok(&["show", "general.core"]);
     assert!(
-        show.starts_with("Chapter: general\n\n<!-- blt-loop navigator v1 -->\n# core\n"),
+        show.starts_with("Chapter: general\n\n<!-- blt-loop navigator v2 -->\n# core\n"),
         "{show}"
     );
     assert!(
@@ -39205,6 +39254,53 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
         "{show}"
     );
 
+    let files = nav_files(&notes);
+    for (args, want) in [
+        (
+            &["remove", "thread", "T1"][..],
+            "blt-loop: these notes have chapters; give the full thread ID, not T1.\nNext: blt-loop navigate remove thread CHAPTER.T1\n",
+        ),
+        (
+            &["close", "thread", "T1", "Some result"][..],
+            "blt-loop: these notes have chapters; give the full thread ID, not T1.\nNext: blt-loop navigate close thread CHAPTER.T1 'Some result'\n",
+        ),
+        (
+            &["close", "decision", "api", "1"][..],
+            "blt-loop: these notes have chapters; name the chapter for topic api.\nNext: blt-loop navigate close decision CHAPTER.api 1\n",
+        ),
+        (
+            &["reopen", "topic", "api"][..],
+            "blt-loop: these notes have chapters; name the chapter for topic api.\nNext: blt-loop navigate reopen topic CHAPTER.api\n",
+        ),
+        (
+            &["show", "api", "--history"][..],
+            "blt-loop: these notes have chapters; name the chapter for topic api.\nNext: blt-loop navigate show CHAPTER.api --history\n",
+        ),
+        (
+            &["move", "decision", "general.core", "1", "tokens"][..],
+            "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate move decision general.core 1 CHAPTER.tokens\n",
+        ),
+        (
+            &["move", "decision", "core", "1", "tokens"][..],
+            "blt-loop: these notes have chapters; name the chapter for topic core.\nNext: blt-loop navigate move decision CHAPTER.core 1 CHAPTER.tokens\n",
+        ),
+        (
+            &["open", "core", "~"][..],
+            "blt-loop: these notes have chapters; name the chapter for topic core.\nNext: blt-loop navigate open CHAPTER.core '~'\n",
+        ),
+        (
+            &["decide", "core", "--", "--replaces"][..],
+            "blt-loop: these notes have chapters; name the chapter for topic core.\nNext: blt-loop navigate decide CHAPTER.core -- --replaces\n",
+        ),
+        (
+            &["decide", "core", "Keep v3", "--replaces", "1"][..],
+            "blt-loop: these notes have chapters; name the chapter for topic core.\nNext: blt-loop navigate decide CHAPTER.core 'Keep v3' --replaces 1\n",
+        ),
+    ] {
+        assert_eq!(n.refused(args), want, "{args:?}");
+        assert_eq!(nav_files(&notes), files, "{args:?} wrote notes");
+    }
+
     assert!(
         n.ok(&["topic", "auth.tokens"])
             .starts_with("Topic auth.tokens added\n")
@@ -39217,12 +39313,26 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
     assert_eq!(
         fs::read_to_string(notes.join("open.md"))
             .unwrap()
+            .matches("- [x] ")
+            .count(),
+        0
+    );
+    assert_eq!(
+        fs::read_to_string(notes.join("history.md"))
+            .unwrap()
             .matches("- [x] T1 ")
             .count(),
         1
     );
     assert_eq!(
         fs::read_to_string(notes.join("chapters/auth/open.md"))
+            .unwrap()
+            .matches("- [x] ")
+            .count(),
+        0
+    );
+    assert_eq!(
+        fs::read_to_string(notes.join("chapters/auth/history.md"))
             .unwrap()
             .matches("- [x] T1 ")
             .count(),
@@ -39277,7 +39387,7 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
 
     assert_eq!(
         n.refused(&["move", "api", "backend"]),
-        "blt-loop: name the source chapter and topic as FROM.TOPIC.\nNext: blt-loop navigate move FROM.TOPIC TO\n"
+        "blt-loop: name the source chapter and topic as FROM.TOPIC.\nNext: blt-loop navigate move CHAPTER.api backend\n"
     );
     assert_eq!(
         n.refused(&["move", "general.api", "general"]),
@@ -39320,28 +39430,34 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
     let from_open = fs::read_to_string(notes.join("open.md")).unwrap();
     let from_lines: Vec<&str> = from_open.lines().collect();
     assert!(
-        from_lines[3].starts_with("- [x] T1 ")
-            && from_lines[3].contains(" api: Old done thread (done ")
+        from_lines[3].starts_with("- [ ] T3 ") && from_lines[3].ends_with(" misc: Keep in general")
     );
+    assert_eq!(from_lines.len(), 4, "{from_open}");
+
+    let from_history = fs::read_to_string(notes.join("history.md")).unwrap();
+    let history_lines: Vec<&str> = from_history.lines().collect();
     assert_eq!(
-        dated(
-            from_lines[4],
-            "- [x] T2 2025-11-01 api: Check v2 (moved to backend.T2 "
-        ),
-        ")",
-        "{from_open}"
+        dated(history_lines[3], "- [x] T1 "),
+        " api: Old done thread",
+        "{from_history}"
     );
-    assert!(
-        from_lines[5].starts_with("- [ ] T3 ") && from_lines[5].ends_with(" misc: Keep in general")
-    );
+    assert_eq!(dated(history_lines[4], "  closed "), "", "{from_history}");
+    assert_eq!(history_lines[5], "  orphan", "{from_history}");
     assert_eq!(
-        dated(
-            from_lines[6],
-            "- [x] T4 2025-11-02 api: Ask v3 (moved to backend.T3 "
-        ),
-        ")",
-        "{from_open}"
+        history_lines[6], "- [x] T2 2025-11-01 api: Check v2",
+        "{from_history}"
     );
+    assert_eq!(dated(history_lines[7], "  closed "), "", "{from_history}");
+    assert_eq!(history_lines[8], "  moved to backend.T2", "{from_history}");
+    assert_eq!(history_lines[9], "  orphan", "{from_history}");
+    assert_eq!(
+        history_lines[10], "- [x] T4 2025-11-02 api: Ask v3",
+        "{from_history}"
+    );
+    assert_eq!(dated(history_lines[11], "  closed "), "", "{from_history}");
+    assert_eq!(history_lines[12], "  moved to backend.T3", "{from_history}");
+    assert_eq!(history_lines[13], "  orphan", "{from_history}");
+    assert_eq!(history_lines.len(), 14, "{from_history}");
 
     let to_open = fs::read_to_string(notes.join("chapters/backend/open.md")).unwrap();
     let to_lines: Vec<&str> = to_open.lines().collect();
@@ -39425,6 +39541,26 @@ fn nav_shim(dir: &Path, tool: &str, body: &str) {
     )
     .unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+fn nav_git_index(dir: &Path) -> PathBuf {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--git-path", "index"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    dir.join(Path::new(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .strip_suffix('\n')
+            .unwrap(),
+    ))
 }
 
 #[cfg(unix)]
@@ -39569,7 +39705,7 @@ fn loop_navigator_writes_all_files_or_none() {
     assert!(nav_leftovers(&notes).is_empty());
     assert!(
         n.ok(&["decide", "general.api", "Keep v2"])
-            .starts_with("Noted in general.api: Keep v2\n")
+            .starts_with("Noted in general.api (decision 1): Keep v2\n")
     );
 }
 
@@ -39654,9 +39790,10 @@ fn loop_navigator_refuses_when_the_thread_count_fails() {
 
     let before = nav_files(&notes);
     let cases: [(PathBuf, &[&str]); 2] = [
-        (zed.join("open.md"), &["move", "general.api", "zed"]),
+        (notes.join("open.md"), &["move", "general.api", "zed"]),
         (notes.join("open.md"), &["open", "general.api", "Check v3"]),
     ];
+    let _ = &zed;
     for (file, args) in cases {
         let (code, out, err) = n.run_in(&n.main, args);
         assert_eq!(code, Some(2), "{args:?}: {out}{err}");
@@ -39664,7 +39801,7 @@ fn loop_navigator_refuses_when_the_thread_count_fails() {
         assert_eq!(
             err,
             format!(
-                "blt-loop: cannot read {}; the notes did not change.\n",
+                "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
                 file.display()
             ),
             "{args:?}"
@@ -39916,6 +40053,14 @@ fn loop_navigator_role_text_and_docs() {
         flat_role.contains("If the person starts a loop role in this navigator session, warn first: role work fills the navigator's context; propose another session; go on only if the person says so."),
         "{role}"
     );
+    assert!(
+        flat_role.contains("Use `{{LOOP}} navigate close thread THREAD [RESULT]` to give a one-line result when it helps the next session."),
+        "{role}"
+    );
+    assert!(
+        flat_role.contains("Each edit changes all its files in one step or none."),
+        "{role}"
+    );
     assert!(!role.to_lowercase().contains("language"), "{role}");
     for banned in [
         "auth", "billing", "backend", "frontend", "mobile", "web", "infra", "api",
@@ -39941,25 +40086,47 @@ fn loop_navigator_role_text_and_docs() {
         "chapters/NAME/",
         "`about.md`",
         "`current.md`",
-        "`chapter NAME TEXT`",
+        "`history.md`",
+        "`.state.json`",
+        "chapter NAME TEXT",
         "`use CHAPTER`",
+        "topic [CHAPTER.]TOPIC [TEXT]",
+        "decide [CHAPTER.]TOPIC TEXT [--replaces N]",
+        "open [CHAPTER.]TOPIC TEXT",
+        "done [CHAPTER.]THREAD",
+        "show [CHAPTER.]TOPIC [--history]",
+        "show chapter CHAPTER [--history]",
+        "find TEXT",
+        "close thread [CHAPTER.]THREAD [RESULT]",
+        "reopen thread [CHAPTER.]THREAD",
+        "remove thread [CHAPTER.]THREAD",
         "`move FROM.TOPIC TO`",
-        "`topic [CHAPTER.]NAME`",
-        "`decide [CHAPTER.]TOPIC TEXT`",
-        "`open [CHAPTER.]TOPIC TEXT`",
-        "`done [CHAPTER.]THREAD`",
-        "`show [CHAPTER.]TOPIC`",
+        "move decision [FROM.]TOPIC N [TO.]TOPIC",
+        "move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC",
+        "`rename`",
+        "`pause`",
+        "`resume`",
+        "TOPIC is a topic name, THREAD is `TN` with its number, CHAPTER is a chapter name",
+        "In `decide TOPIC -- TEXT`, text after `--` is literal, even `--replaces`.",
         "CHAPTER.TOPIC",
         "CHAPTER.T3",
         "warns first that role work fills the navigator's context",
-        "Only the start reads `current.md`",
         "`use general` also fixes a bad `current.md`",
-        "No other command reads `current.md`",
-        "If a write fails, or an index cannot be made, `move` puts the notes back as they were and refuses.",
-        "it keeps the backup of that file and names it",
-        "`topic`, `decide`, `open`, `done` and `show` need the chapter prefix (`CHAPTER.TOPIC` or `CHAPTER.T3`, even for `general`), and `move` takes `FROM.TOPIC` and a chapter name `TO`.",
+        "Closing or removing the current chapter selects `general`",
+        "renaming it writes the new name",
+        "`show chapter CHAPTER` reads a chapter without switching",
+        "When the notes have chapters, use a chapter prefix for each topic and thread",
+        "Each edit changes all its files in one step or none.",
+        "A write that fails before its commit puts every old file back and refuses.",
+        "If it cannot put a file back, it keeps the backup and names it.",
+        "A stop after the commit leaves the new files; the next run clears the old copies and keeps the change.",
+        "While paused, only reads, `remove`, `pause` and `resume` work",
+        "The start uses `general` when `current.md` is not there",
+        "In notes with chapters, a thread ID has the form `CHAPTER.TN`.",
         "The start, `use`, `chapter`, `make` and `place` take no prefix.",
         "If it cannot read one, it refuses and changes nothing.",
+        "`remove` uses Git only to find the project.",
+        "It does not check commits, change the Git index or print a `Not committed:` line.",
     ] {
         assert!(
             flat_doc.contains(needle),
@@ -40670,7 +40837,7 @@ fn loop_navigator_late_write_failure_keeps_the_old_inode() {
     assert!(nav_journals(&[&notes]).is_empty());
     assert!(
         n.ok(&["decide", "api", "Keep v2"])
-            .starts_with("Noted in api: Keep v2\n")
+            .starts_with("Noted in api (decision 2): Keep v2\n")
     );
 }
 
@@ -43099,4 +43266,3228 @@ fn loop_accept_recovers_a_stopped_or_failed_save() {
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(c.root.join(".blt/.accept.tmp-transaction").is_file());
     accept_saved(&c, "01");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_close_and_reopen_each_kind() {
+    let (n, _git) = Navigator::new("navclose");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api", "API choices"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["decide", "api", "Add v2"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["topic", "misc"]);
+
+    let out = n.ok(&["close", "decision", "api", "1"]);
+    assert!(out.starts_with("Closed decision api 1\n"), "{out}");
+    let show = n.ok(&["show", "api"]);
+    assert!(!show.contains("Keep v1"), "{show}");
+    assert!(show.contains("- 2 ("), "{show}");
+    let history = n.ok(&["show", "api", "--history"]);
+    assert!(history.contains("- decision general.api 1 ("), "{history}");
+    assert!(history.contains("; closed "), "{history}");
+    assert_eq!(
+        n.refused(&["close", "decision", "api", "1"]),
+        "blt-loop: decision api 1 is already closed.\n"
+    );
+    assert!(
+        n.ok(&["reopen", "decision", "api", "1"])
+            .starts_with("Reopened decision api 1\n")
+    );
+    assert!(n.ok(&["show", "api"]).contains("Keep v1"));
+
+    let files = nav_files(&notes);
+    for (args, want) in [
+        (
+            &["close", "thread", "T1", "   "][..],
+            "blt-loop: RESULT is empty.\nusage: blt-loop navigate",
+        ),
+        (
+            &["close", "thread", "T1", "\u{a0}\u{a0}"][..],
+            "blt-loop: RESULT is empty.\nusage: blt-loop navigate",
+        ),
+        (
+            &["close", "thread", "T1", "one\u{85}two"][..],
+            "blt-loop: RESULT has a line break or another control character; give one line.\n",
+        ),
+        (
+            &["close", "thread", "T1", "one\u{2028}two"][..],
+            "blt-loop: RESULT has a line break or another control character; give one line.\n",
+        ),
+        (
+            &["close", "thread", "T1", "one\ntwo"][..],
+            "blt-loop: RESULT has a line break or another control character; give one line.\n",
+        ),
+    ] {
+        let err = n.refused(args);
+        assert!(err.starts_with(want), "{args:?}: {err}");
+    }
+    assert_eq!(nav_files(&notes), files, "bad results changed notes files");
+
+    let out = n.ok(&["close", "thread", "T1", "All checked"]);
+    assert!(out.starts_with("Closed thread T1\n"), "{out}");
+    let history = fs::read_to_string(notes.join("history.md")).unwrap();
+    assert!(history.contains("  result All checked\n"), "{history}");
+    assert!(history.contains("  closed "), "{history}");
+    assert_eq!(
+        n.refused(&["done", "T1"]),
+        "blt-loop: T1 is already done.\n"
+    );
+    assert_eq!(
+        n.refused(&["close", "thread", "T1"]),
+        "blt-loop: thread T1 is already closed.\n"
+    );
+    assert!(
+        n.ok(&["reopen", "thread", "T1"])
+            .starts_with("Reopened thread T1\n")
+    );
+    let open = fs::read_to_string(notes.join("open.md")).unwrap();
+    assert!(open.contains("- [ ] T1 "), "{open}");
+
+    assert_eq!(
+        n.refused(&["close", "topic", "api", "API frozen"]),
+        "blt-loop: topic api has open threads.\nNext: blt-loop navigate show api\n"
+    );
+    assert!(n.ok(&["done", "T1"]).starts_with("T1 is done\n"));
+    let out = n.ok(&["close", "topic", "api", "API frozen"]);
+    assert!(out.starts_with("Closed topic api\n"), "{out}");
+    let show = n.ok(&["show", "api"]);
+    assert_eq!(
+        show,
+        format!(
+            "- api: closed {}: API frozen\nNext: blt-loop navigate show api --history\n",
+            &show[14..24]
+        ),
+        "{show}"
+    );
+    assert_eq!(
+        n.refused(&["decide", "api", "x"]),
+        "blt-loop: topic api is closed.\nNext: blt-loop navigate reopen topic api\n"
+    );
+    assert_eq!(
+        n.refused(&["open", "api", "x"]),
+        "blt-loop: topic api is closed.\nNext: blt-loop navigate reopen topic api\n"
+    );
+    assert_eq!(
+        n.refused(&["close", "decision", "api", "2"]),
+        "blt-loop: topic api is closed.\nNext: blt-loop navigate reopen topic api\n"
+    );
+    let history = n.ok(&["show", "api", "--history"]);
+    assert!(history.contains("- topic api (closed "), "{history}");
+    assert!(
+        history.contains("- decision general.api 2 (") && history.contains("closed by topic"),
+        "{history}"
+    );
+    assert!(
+        history.contains("- thread general.T1 in general.api (") && history.contains("; closed "),
+        "{history}"
+    );
+    assert!(
+        n.ok(&["reopen", "topic", "api"])
+            .starts_with("Reopened topic api\n")
+    );
+    assert!(n.ok(&["show", "api"]).contains("- 2 ("));
+
+    let files = nav_files(&notes);
+    for (args, want) in [
+        (&["close", "topic", "api"][..], "give a one-line summary"),
+        (
+            &["close", "topic", "api", "   "][..],
+            "give a one-line summary",
+        ),
+        (
+            &["close", "topic", "api", "\u{a0}\u{a0}"][..],
+            "give a one-line summary",
+        ),
+        (
+            &["close", "topic", "api", "one\nline"][..],
+            "give a one-line summary",
+        ),
+        (
+            &["close", "topic", "api", "one\u{2029}line"][..],
+            "give a one-line summary",
+        ),
+        (
+            &["close", "topic", "api", &"x".repeat(151)][..],
+            "give a one-line summary",
+        ),
+    ] {
+        let err = n.refused(args);
+        assert!(err.contains(want), "{args:?}: {err}");
+    }
+    assert_eq!(
+        nav_files(&notes),
+        files,
+        "bad summaries changed notes files"
+    );
+    assert_eq!(
+        n.refused(&["close", "chapter", "general", "x"]),
+        "blt-loop: chapter general cannot be closed.\n"
+    );
+    assert_eq!(
+        n.refused(&["remove", "chapter", "general"]),
+        "blt-loop: chapter general cannot be removed.\n"
+    );
+    assert_eq!(
+        n.refused(&["rename", "chapter", "general", "root"]),
+        "blt-loop: chapter general cannot be renamed.\n"
+    );
+    assert_eq!(
+        n.refused(&["close", "decision", "api", "9"]),
+        "blt-loop: there is no decision 9 in api.\nNext: blt-loop navigate show api, or blt-loop navigate show api --history\n"
+    );
+
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["decide", "zed.db", "Pick a default"]);
+    n.ok(&["open", "zed.db", "Pick a store"]);
+    assert_eq!(
+        n.refused(&["close", "chapter", "zed", "done"]),
+        "blt-loop: chapter zed has open threads.\nNext: blt-loop navigate show chapter zed\n"
+    );
+    n.ok(&["done", "zed.t1"]);
+    assert!(n.ok(&["use", "zed"]).starts_with("Chapter: zed"));
+    let show = n.ok(&["show", "zed.db"]);
+    assert!(
+        show.contains("- 3 (") && show.contains("Pick a default"),
+        "{show}"
+    );
+    let out = n.ok(&["close", "chapter", "zed", "Phase done"]);
+    assert!(out.starts_with("Closed chapter zed\n"), "{out}");
+    assert!(out.contains("Current chapter is now general\n"), "{out}");
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\ngeneral\n"
+    );
+    let out = n.ok(&["show", "chapter", "zed"]);
+    assert!(out.contains("- zed: closed "), "{out}");
+    assert!(out.contains(": Phase done\n"), "{out}");
+    let show = n.ok(&["show", "zed.db"]);
+    assert!(!show.contains("- 3 ("), "{show}");
+    assert!(!show.contains("Pick a default"), "{show}");
+    let topic = fs::read_to_string(notes.join("chapters/zed/topics/db.md")).unwrap();
+    assert!(topic.contains("- 3 ("), "{topic}");
+    assert!(topic.contains("): Pick a default\n"), "{topic}");
+    assert!(!topic.contains("closed"), "{topic}");
+    let start = n.ok(&[]);
+    assert!(start.contains("- zed: closed"), "{start}");
+    assert_eq!(
+        n.refused(&["use", "zed"]),
+        "blt-loop: chapter zed is closed.\nNext: blt-loop navigate reopen chapter zed\n"
+    );
+    assert_eq!(
+        n.refused(&["topic", "zed.new"]),
+        "blt-loop: chapter zed is closed.\nNext: blt-loop navigate reopen chapter zed\n"
+    );
+    let history = n.ok(&["show", "chapter", "zed", "--history"]);
+    assert!(history.contains("- chapter zed (closed "), "{history}");
+    assert!(
+        history.contains("- topic db (closed by chapter zed)"),
+        "{history}"
+    );
+    assert!(
+        history.contains("- decision zed.db 3 (")
+            && history.contains("; closed by chapter zed): Pick a default"),
+        "{history}"
+    );
+    assert!(
+        history.contains("- thread zed.T1 in zed.db (") && history.contains("; closed "),
+        "{history}"
+    );
+    assert!(
+        n.ok(&["reopen", "chapter", "zed"])
+            .starts_with("Reopened chapter zed\n")
+    );
+    let show = n.ok(&["show", "zed.db"]);
+    assert!(
+        show.contains("- 3 (") && show.contains("Pick a default"),
+        "{show}"
+    );
+    assert!(n.ok(&["use", "zed"]).starts_with("Chapter: zed"));
+    let files = nav_files(&notes);
+    let out = n.ok(&["show", "zed.db"]);
+    assert!(out.contains("Open threads of zed.db:\n- none"), "{out}");
+    assert_eq!(nav_files(&notes), files, "reads changed notes files");
+    let out = n.ok(&["find", "store"]);
+    assert!(
+        out.contains("- thread zed.T1 in zed.db (closed): Pick a store"),
+        "{out}"
+    );
+    assert_eq!(nav_files(&notes), files, "find changed notes files");
+
+    n.ok(&["chapter", "alpha", "Parallel work"]);
+    n.ok(&["topic", "alpha.api"]);
+    n.ok(&["topic", "alpha.other"]);
+    n.ok(&["open", "alpha.api", "Thread one"]);
+    n.ok(&["done", "alpha.t1"]);
+    n.ok(&["close", "topic", "alpha.api", "Frozen"]);
+    let files = nav_files(&notes);
+    for args in [
+        &["close", "thread", "alpha.T1"][..],
+        &["reopen", "thread", "alpha.T1"][..],
+        &["move", "thread", "alpha.T1", "alpha.other"][..],
+    ] {
+        assert_eq!(
+            n.refused(args),
+            "blt-loop: topic alpha.api is closed.\nNext: blt-loop navigate reopen topic alpha.api\n",
+            "{args:?}"
+        );
+    }
+    assert_eq!(nav_files(&notes), files, "closed-scope calls wrote notes");
+    let show = n.ok(&["show", "alpha.api"]);
+    assert_eq!(
+        show,
+        format!(
+            "- api: closed {}: Frozen\nNext: blt-loop navigate show alpha.api --history\n",
+            &show[14..24]
+        ),
+        "{show}"
+    );
+    let show = n.ok(&["show", "chapter", "alpha"]);
+    assert!(
+        show.contains("--- open threads (alpha) ---\n\n- none\n"),
+        "{show}"
+    );
+    n.ok(&["close", "chapter", "alpha", "Done"]);
+    let files = nav_files(&notes);
+    for args in [
+        &["close", "thread", "alpha.T1"][..],
+        &["reopen", "thread", "alpha.T1"][..],
+        &["move", "thread", "alpha.T1", "alpha.other"][..],
+    ] {
+        assert_eq!(
+            n.refused(args),
+            "blt-loop: chapter alpha is closed.\nNext: blt-loop navigate reopen chapter alpha\n",
+            "{args:?}"
+        );
+    }
+    assert_eq!(nav_files(&notes), files, "closed-scope calls wrote notes");
+    n.ok(&["reopen", "chapter", "alpha"]);
+    n.ok(&["reopen", "topic", "alpha.api"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_replaces_chains_and_find() {
+    let (n, _git) = Navigator::new("navchain");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api", "First summary"]);
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(
+        index.contains("- api: decisions 0, open threads 0; First summary\n"),
+        "{index}"
+    );
+    n.ok(&["topic", "api", "Second summary"]);
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(index.contains("; Second summary\n"), "{index}");
+    n.ok(&["topic", "api"]);
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(index.contains("; Second summary\n"), "{index}");
+
+    for bad in ["\u{2028}", "\u{85}", "\u{2029}"] {
+        let text = format!("One{bad} line");
+        for args in [
+            &["topic", "new", text.as_str()][..],
+            &["topic", "api", text.as_str()][..],
+        ] {
+            let files = nav_files(&notes);
+            assert_eq!(
+                n.refused(args),
+                "blt-loop: TEXT has a line break or another control character; give one line.\n",
+                "{args:?}"
+            );
+            assert_eq!(nav_files(&notes), files, "{args:?} wrote notes");
+        }
+    }
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(index.contains("; Second summary\n"), "{index}");
+
+    assert!(
+        n.ok(&["decide", "api", "Keep v1"])
+            .starts_with("Noted in api (decision 1): Keep v1\n")
+    );
+    assert!(
+        n.ok(&["decide", "api", "Keep v2", "--replaces", "1"])
+            .starts_with("Noted in api (decision 2, replaces 1): Keep v2\n")
+    );
+    assert!(
+        n.ok(&["decide", "api", "Keep v3", "--replaces", "2"])
+            .starts_with("Noted in api (decision 3, replaces 2): Keep v3\n")
+    );
+    let topic = fs::read_to_string(notes.join("topics/api.md")).unwrap();
+    assert!(
+        topic.contains("- 1 (") && topic.contains("; replaced by decision 2"),
+        "{topic}"
+    );
+    assert!(
+        topic.contains("- 2 (") && topic.contains("; replaced by decision 3"),
+        "{topic}"
+    );
+    let show = n.ok(&["show", "api"]);
+    assert!(
+        show.contains("- 3 (") && !show.contains("Keep v1") && !show.contains("Keep v2"),
+        "{show}"
+    );
+    assert!(
+        n.ok(&["decide", "api", "literal --replaces 9 words"])
+            .starts_with("Noted in api (decision 4): literal --replaces 9 words\n")
+    );
+    assert!(
+        n.ok(&["decide", "api", "--", "--replaces", "1"])
+            .starts_with("Noted in api (decision 5): --replaces 1\n")
+    );
+    let show = n.ok(&["show", "api"]);
+    assert!(show.contains("- 3 (") && show.contains("- 5 ("), "{show}");
+    assert_eq!(
+        n.refused(&["decide", "api", "x", "--replaces", "1"]),
+        "blt-loop: decision api 1 is closed.\nNext: blt-loop navigate show api\n"
+    );
+    assert_eq!(
+        n.refused(&["decide", "api", "x", "--replaces", "9"]),
+        "blt-loop: there is no decision 9 in api.\nNext: blt-loop navigate show api\n"
+    );
+
+    let history = n.ok(&["show", "api", "--history"]);
+    assert!(history.contains("- decision general.api 1 ("), "{history}");
+    assert!(history.contains("replaced by decision 2"), "{history}");
+    assert!(history.contains("- decision general.api 2 ("), "{history}");
+
+    let found = n.ok(&["find", "Keep"]);
+    assert!(
+        found.contains("- decision general.api 3 (open): Keep v3"),
+        "{found}"
+    );
+    assert!(
+        found.contains("- decision general.api 1 (closed): Keep v1"),
+        "{found}"
+    );
+    assert!(
+        found.contains("- decision general.api 2 (closed): Keep v2"),
+        "{found}"
+    );
+    let found = n.ok(&["find", "v1"]);
+    assert!(
+        found.contains("- decision general.api 1 (") && found.contains("closed"),
+        "{found}"
+    );
+    assert_eq!(n.ok(&["find", "nothing-matches"]), "No notes match.\n");
+    assert_eq!(
+        n.refused(&["find"]),
+        "blt-loop: give text to find.\nNext: blt-loop navigate find TEXT\n"
+    );
+    let found_case = n.ok(&["find", "KEEP"]);
+    assert_eq!(found_case, "No notes match.\n", "{found_case}");
+
+    assert_eq!(
+        n.refused(&["reopen", "decision", "api", "1"]),
+        "blt-loop: decision api 3 is open in the same chain.\nNext: blt-loop navigate close decision api 3\n"
+    );
+    assert_eq!(
+        n.refused(&["reopen", "decision", "api", "2"]),
+        "blt-loop: decision api 3 is open in the same chain.\nNext: blt-loop navigate close decision api 3\n"
+    );
+
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.more"]);
+    let out = n.ok(&["move", "decision", "general.api", "3", "zed.more"]);
+    assert!(
+        out.starts_with("Moved decision general.api 3 to zed.more 3\n"),
+        "{out}"
+    );
+    let moved = fs::read_to_string(notes.join("chapters/zed/topics/more.md")).unwrap();
+    assert!(
+        moved.contains("- 3 (") && moved.contains("Keep v3"),
+        "{moved}"
+    );
+    assert_eq!(
+        n.refused(&["reopen", "decision", "general.api", "1"]),
+        "blt-loop: decision zed.more 3 is open in the same chain.\nNext: blt-loop navigate close decision zed.more 3\n"
+    );
+
+    n.ok(&["remove", "decision", "general.api", "2"]);
+    let hint = "blt-loop: decision zed.more 3 is open in the same chain.\nNext: blt-loop navigate close decision zed.more 3\n";
+    assert_eq!(n.refused(&["reopen", "decision", "general.api", "1"]), hint);
+    n.ok(&["close", "topic", "zed.more", "Parked"]);
+    n.ok(&["close", "chapter", "zed", "Done"]);
+    let files = nav_files(&notes);
+    assert_eq!(n.refused(&["reopen", "decision", "general.api", "1"]), hint);
+    assert_eq!(nav_files(&notes), files, "refused reopen wrote notes");
+    n.ok(&["reopen", "chapter", "zed"]);
+    n.ok(&["reopen", "topic", "zed.more"]);
+    n.ok(&["close", "decision", "zed.more", "3"]);
+    assert!(
+        n.ok(&["reopen", "decision", "general.api", "1"])
+            .starts_with("Reopened decision general.api 1\n")
+    );
+    let history = n.ok(&["show", "zed.more", "--history"]);
+    assert!(
+        history.contains("- decision zed.more 3 (") && history.contains("closed"),
+        "{history}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_show_reopened_decision_without_close_label() {
+    let (n, _) = Navigator::new("navreopenedchoice");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Original choice"]);
+    let original = n.ok(&["show", "api"]);
+    let original_row = original
+        .lines()
+        .find(|line| line.starts_with("- 1 ("))
+        .unwrap();
+    assert_eq!(dated(original_row, "- 1 ("), "): Original choice");
+    n.ok(&["decide", "api", "New choice", "--replaces", "1"]);
+    n.ok(&["close", "decision", "api", "2"]);
+    n.ok(&["reopen", "decision", "api", "1"]);
+
+    let notes = n.main.join(".navigator");
+    let files = nav_files(&notes);
+    let shown = n.ok(&["show", "api"]);
+    assert_eq!(
+        shown
+            .lines()
+            .filter(|line| line.starts_with("- 1 ("))
+            .collect::<Vec<_>>(),
+        [original_row],
+        "{shown}"
+    );
+    assert!(!shown.contains("replaced by decision"), "{shown}");
+    assert_eq!(nav_files(&notes), files);
+
+    n.ok(&["close", "decision", "api", "1"]);
+    let history = n.ok(&["show", "api", "--history"]);
+    let row = history
+        .lines()
+        .find(|line| line.starts_with("- decision general.api 1 ("))
+        .unwrap();
+    assert!(
+        row.contains("; closed ") && row.ends_with("; replaced by decision 2): Original choice"),
+        "{history}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_remove_each_kind() {
+    let (n, git) = Navigator::new("navremove");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api", "API choices"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["decide", "api", "Add v2"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["open", "api", "Other work"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["decide", "zed.db", "Use files"]);
+    n.ok(&["open", "zed.db", "Pick a store"]);
+
+    let out = n.ok(&["remove", "thread", "general.T2"]);
+    assert_eq!(
+        out,
+        "Removed thread general.T2.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n",
+        "{out}"
+    );
+    assert!(!out.contains("Other work"), "{out}");
+    assert!(!out.contains("Not committed"), "{out}");
+    let open = fs::read_to_string(notes.join("open.md")).unwrap();
+    assert!(!open.contains("T2"), "{open}");
+    assert_eq!(
+        n.refused(&["done", "general.T2"]),
+        "blt-loop: there is no thread general.T2 in chapter general.\n"
+    );
+
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let out = n.ok(&["remove", "decision", "general.api", "1"]);
+    assert_eq!(
+        out,
+        "Removed decision general.api 1.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n",
+        "{out}"
+    );
+    let topic = fs::read_to_string(notes.join("topics/api.md")).unwrap();
+    assert!(!topic.contains("Keep v1"), "{topic}");
+    assert!(topic.contains("- 2 ("), "{topic}");
+
+    let out = n.ok(&["remove", "topic", "general.api"]);
+    assert_eq!(
+        out,
+        "Removed topic general.api.\nRemoved decision general.api 2.\nRemoved thread general.T1.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n",
+        "{out}"
+    );
+    assert!(!notes.join("topics/api.md").exists());
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(!index.contains("- api:"), "{index}");
+    assert_eq!(n.ok(&["find", "Add v2"]), "No notes match.\n");
+    assert_eq!(
+        n.refused(&["show", "general.api", "--history"]),
+        format!(
+            "blt-loop: there is no topic api in chapter general of {}.\nNext: blt-loop navigate topic general.api\n",
+            notes.display()
+        )
+    );
+
+    fs::write(notes.join("chapters/zed/topics/stray.txt"), "foreign\n").unwrap();
+    n.ok(&["use", "zed"]);
+    let out = n.ok(&["remove", "chapter", "zed"]);
+    assert_eq!(
+        out,
+        "Removed chapter zed.\nRemoved topic zed.db.\nRemoved decision zed.db 3.\nRemoved thread zed.T1.\nCurrent chapter is now general\nIf these notes are kept in Git or another tool, older copies may still have this text.\n",
+        "{out}"
+    );
+    assert!(notes.join("chapters/zed/topics/stray.txt").is_file());
+    assert!(!notes.join("chapters/zed/topics/db.md").exists());
+    assert!(!notes.join("chapters/zed/index.md").exists());
+    assert!(!notes.join("chapters/zed/history.md").exists());
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\ngeneral\n"
+    );
+    let out = n.ok(&[]);
+    assert!(out.contains("Topics:"), "{out}");
+    assert!(!out.contains("Chapter:"), "{out}");
+    assert!(!out.contains("- zed:"), "{out}");
+
+    n.ok(&["chapter", "zed", "Again"]);
+    n.ok(&["topic", "zed.db"]);
+    assert!(
+        n.ok(&["open", "zed.db", "New work"])
+            .starts_with("Opened zed.T2 in zed.db: New work\n")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_remove_chapter_keeps_files_added_during_read() {
+    let (n, _git) = Navigator::new("navremovewhilereading");
+    let notes = n.main.join(".navigator");
+    let chapter = notes.join("chapters/zed");
+    let topics = chapter.join("topics");
+    let foreign = topics.join("foreign.md");
+    let history = chapter.join("history.md");
+    n.ok(&["make"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.api"]);
+    n.ok(&["decide", "zed.api", "Known choice"]);
+    n.ok(&["use", "zed"]);
+    let (_dir, so) = nav_fault_lib("remove-while-reading");
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["remove", "chapter", "zed"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_READ_PAUSE_AT", topics.join("api.md")),
+    );
+    child.wait_line(b"nav-read-paused\n");
+    assert!(!foreign.exists());
+    assert!(!history.exists());
+    fs::write(&foreign, b"not a topic\n").unwrap();
+    fs::write(&history, b"not a history file\n").unwrap();
+    child.resume();
+    let (code, out, err) = child.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(
+        out,
+        concat!(
+            "Removed chapter zed.\n",
+            "Removed topic zed.api.\n",
+            "Removed decision zed.api 1.\n",
+            "Current chapter is now general\n",
+            "If these notes are kept in Git or another tool, older copies may still have this text.\n",
+        )
+    );
+    assert_eq!(
+        nav_files(&chapter),
+        [
+            (topics, Vec::new()),
+            (foreign, b"not a topic\n".to_vec()),
+            (history, b"not a history file\n".to_vec()),
+        ]
+        .into()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_remove_keeps_replacements_at_checked_topic_paths() {
+    let (_dir, so) = nav_fault_lib("remove-replaced-topic");
+    for (args, same_bytes) in [
+        (["remove", "chapter", "zed"], false),
+        (["remove", "topic", "zed.api"], true),
+    ] {
+        let (n, _git) = Navigator::new("navremovereplacedtopic");
+        let notes = n.main.join(".navigator");
+        let topic = notes.join("chapters/zed/topics/api.md");
+        let moved = n.main.join("moved-topic.md");
+        n.ok(&["make"]);
+        n.ok(&["chapter", "zed", "Later work"]);
+        n.ok(&["topic", "zed.api"]);
+        n.ok(&["decide", "zed.api", "Known choice"]);
+        n.ok(&["use", "zed"]);
+        let original = fs::read(&topic).unwrap();
+        let replacement = if same_bytes {
+            original.as_slice()
+        } else {
+            b"foreign bytes\n"
+        };
+        let mut child = NavChild::spawn(
+            n.command(&n.main, &args)
+                .env("LD_PRELOAD", &so)
+                .env("BLT_TEST_NAV_READ_PAUSE_AT", &topic),
+        );
+        child.wait_line(b"nav-read-paused\n");
+        fs::rename(&topic, &moved).unwrap();
+        fs::write(&topic, replacement).unwrap();
+        let before = nav_files(&notes);
+        child.resume();
+        let (code, out, err) = child.finish();
+        assert_eq!(code, Some(2), "{args:?}: {out}{err}");
+        assert!(out.is_empty(), "{out}");
+        assert_eq!(
+            err,
+            format!(
+                "nav-read-paused\nblt-loop: cannot write {}\n",
+                topic.display()
+            )
+        );
+        assert_eq!(nav_files(&notes), before);
+        assert_eq!(fs::read(&moved).unwrap(), original);
+        assert!(nav_journals(&[&notes]).is_empty());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_remove_does_not_replace_unread_history() {
+    let (_dir, so) = nav_fault_lib("remove-unread-history");
+    for (args, legacy) in [
+        (["remove", "topic", "zed.api"], false),
+        (["remove", "thread", "zed.T1"], false),
+        (["remove", "thread", "zed.T10"], true),
+    ] {
+        let (n, _git) = Navigator::new("navremoveunreadhistory");
+        let notes = n.main.join(".navigator");
+        let chapter = notes.join("chapters/zed");
+        let topic = chapter.join("topics/api.md");
+        let history = chapter.join("history.md");
+        n.ok(&["make"]);
+        if legacy {
+            legacy_done_thread(&chapter, Some("Later work"));
+            let open = chapter.join("open.md");
+            let mut bytes = fs::read(&open).unwrap();
+            bytes.extend_from_slice(b"- [ ] T10 2026-01-03 api: Still open\n");
+            fs::write(open, bytes).unwrap();
+            n.ok(&["pause"]);
+            assert!(n.ok(&["show", "zed.api", "--history"]).contains("Old done"));
+        } else {
+            n.ok(&["chapter", "zed", "Later work"]);
+            n.ok(&["topic", "zed.api"]);
+            n.ok(&["decide", "zed.api", "Known choice"]);
+            n.ok(&["open", "zed.api", "Still open"]);
+        }
+        let mut child = NavChild::spawn(
+            n.command(&n.main, &args)
+                .env("LD_PRELOAD", &so)
+                .env("BLT_TEST_NAV_READ_PAUSE_AT", &topic),
+        );
+        child.wait_line(b"nav-read-paused\n");
+        assert!(!history.exists());
+        fs::write(&history, b"foreign history\n").unwrap();
+        let before = nav_files(&notes);
+        child.resume();
+        let (code, out, err) = child.finish();
+        if legacy {
+            assert_eq!(code, Some(2), "{out}{err}");
+            assert!(out.is_empty(), "{out}");
+            assert_eq!(
+                err,
+                format!(
+                    "nav-read-paused\nblt-loop: cannot write {}\n",
+                    history.display()
+                )
+            );
+            assert_eq!(nav_files(&notes), before);
+        } else {
+            assert_eq!(code, Some(0), "{args:?}: {out}{err}");
+            assert!(out.contains("Removed thread zed.T1.\n"), "{out}");
+            assert_eq!(topic.exists(), args[1] == "thread");
+        }
+        assert_eq!(fs::read(&history).unwrap(), b"foreign history\n");
+        assert!(nav_journals(&[&notes]).is_empty());
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_remove_keeps_files_added_after_planning() {
+    let (_dir, so) = nav_fault_lib("remove-after-plan");
+    for (name, fail, stop, inject_foreign, legacy) in [
+        ("history.md", false, false, true, false),
+        ("history.md", true, false, true, false),
+        ("history.md", false, true, true, false),
+        (".state.json", false, false, true, false),
+        (".state.json", false, true, true, false),
+        (".state.json", true, false, false, false),
+        (".state.json", false, true, false, false),
+        (".state.json", false, true, true, true),
+    ] {
+        let (n, _git) = Navigator::new("navremoveafterplan");
+        let notes = n.main.join(".navigator");
+        let chapter = notes.join("chapters/zed");
+        n.ok(&["make"]);
+        legacy_done_thread(&chapter, Some("Later work"));
+        let open = chapter.join("open.md");
+        let mut bytes = fs::read(&open).unwrap();
+        bytes.extend_from_slice(b"- [ ] T10 2026-01-03 api: Still open\n");
+        fs::write(open, bytes).unwrap();
+        let path = |name: &str| {
+            if name == ".state.json" {
+                notes.join(name)
+            } else {
+                chapter.join(name)
+            }
+        };
+        let late = path(name);
+        let history = chapter.join("history.md");
+        let mut expected = nav_files(&notes);
+        let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
+        cmd.env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_NO_LINKS", "1")
+            .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
+            .env("BLT_TEST_NAV_PAUSE_CHECK_AT", &late);
+        if fail {
+            cmd.env("BLT_TEST_NAV_FAIL_AT", &late).env(
+                "BLT_TEST_NAV_FAIL_AFTER",
+                if inject_foreign { &late } else { &history },
+            );
+        }
+        let mut child = NavChild::spawn(&mut cmd);
+        child.wait_line(b"nav-paused\n");
+        assert_eq!(nav_journals(&[&notes]).len(), 1);
+        assert!(!late.exists());
+        if late != history {
+            assert!(fs::read_to_string(&history).unwrap().contains("Old done"));
+        }
+        if inject_foreign {
+            let foreign = b"foreign bytes\n";
+            fs::write(&late, foreign).unwrap();
+            expected.insert(late.clone(), foreign.to_vec());
+        }
+        if stop {
+            child.kill();
+            let (code, out, err) = child.finish();
+            assert_eq!(code, None, "{out}{err}");
+            assert!(out.is_empty(), "{out}");
+            assert_eq!(err, "nav-paused\n");
+            if legacy {
+                use std::os::unix::ffi::OsStringExt;
+
+                let journal = &nav_journals(&[&notes])[0];
+                let mut manifest: serde_json::Value =
+                    serde_json::from_slice(&fs::read(journal).unwrap()).unwrap();
+                let writes = manifest[1].as_array().unwrap();
+                for path in [&history, &late] {
+                    let target = serde_json::to_value(path.as_os_str().as_encoded_bytes()).unwrap();
+                    let write = writes.iter().find(|write| write[0] == target).unwrap();
+                    let staged: Vec<u8> = serde_json::from_value(write[1].clone()).unwrap();
+                    let staged = PathBuf::from(std::ffi::OsString::from_vec(staged));
+                    if path == &history {
+                        fs::hard_link(path, &staged).unwrap();
+                    }
+                }
+                manifest[7] = manifest[7][0].clone();
+                fs::write(journal, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            }
+            for _ in 0..2 {
+                if inject_foreign && name == ".state.json" {
+                    let err = n.refused(&["show", "chapter", "general"]);
+                    assert!(err.contains("was not made by blt-loop"), "{err}");
+                } else {
+                    assert!(n.ok(&["show", "chapter", "general"]).contains("Topics:"));
+                }
+                assert_eq!(nav_files(&notes), expected);
+                assert!(nav_leftovers(&notes).is_empty());
+            }
+        } else {
+            child.resume();
+            let (code, out, err) = child.finish();
+            assert_eq!(code, Some(2), "{out}{err}");
+            assert!(out.is_empty(), "{out}");
+            assert_eq!(
+                err,
+                format!("nav-paused\nblt-loop: cannot write {}\n", late.display())
+            );
+        }
+        assert_eq!(
+            nav_files(&notes),
+            expected,
+            "{}; fail={fail}, stop={stop}",
+            late.display()
+        );
+        assert!(nav_leftovers(&notes).is_empty());
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn fresh_legacy_remove(name: &str) -> (Navigator, PathBuf, PathBuf, PathBuf) {
+    let (n, _git) = Navigator::new(name);
+    let notes = n.main.join(".navigator");
+    let chapter = notes.join("chapters/zed");
+    n.ok(&["make"]);
+    legacy_done_thread(&chapter, Some("Later work"));
+    let open = chapter.join("open.md");
+    let mut bytes = fs::read(&open).unwrap();
+    bytes.extend_from_slice(b"- [ ] T10 2026-01-03 api: Still open\n");
+    fs::write(&open, bytes).unwrap();
+    let history = chapter.join("history.md");
+    let state = notes.join(".state.json");
+    (n, notes, history, state)
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_recovers_stops_around_new_note_files() {
+    let (_dir, so) = nav_fault_lib("new-stop");
+    let check = |n: &Navigator,
+                 notes: &Path,
+                 before: &std::collections::BTreeMap<PathBuf, Vec<u8>>| {
+        for _ in 0..2 {
+            let out = n.ok(&["show", "chapter", "general"]);
+            assert!(out.contains("Topics:"), "{out}");
+            assert_eq!(&nav_files(notes), before);
+            assert!(
+                nav_leftovers(notes).is_empty(),
+                "{:?}",
+                nav_leftovers(notes)
+            );
+            assert!(
+                nav_journals(&[notes]).is_empty(),
+                "{:?}",
+                nav_journals(&[notes])
+            );
+        }
+        let out = n.ok(&["remove", "thread", "zed.T10"]);
+        assert_eq!(
+            out,
+            "Removed thread zed.T10.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n"
+        );
+        assert!(
+            nav_leftovers(notes).is_empty(),
+            "{:?}",
+            nav_leftovers(notes)
+        );
+        assert!(
+            nav_journals(&[notes]).is_empty(),
+            "{:?}",
+            nav_journals(&[notes])
+        );
+    };
+
+    for after in ["history.md", ".state.json"] {
+        let (n, notes, history, state) = fresh_legacy_remove("navstopnew");
+        let before = nav_files(&notes);
+        let target = if after == "history.md" {
+            &history
+        } else {
+            &state
+        };
+        let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
+        cmd.env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_NO_LINKS", "1")
+            .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
+            .env("BLT_TEST_NAV_AFTER_RENAME_AT", target);
+        let mut child = NavChild::spawn(&mut cmd);
+        child.wait_line(b"nav-paused\n");
+        assert!(target.is_file(), "{after}");
+        child.kill();
+        let (code, out, err) = child.finish();
+        assert_eq!(code, None, "{after}: {out}{err}");
+        assert!(out.is_empty(), "{after}: {out}");
+        assert_eq!(err, "nav-paused\n");
+        check(&n, &notes, &before);
+        assert!(history.is_file(), "{after}");
+        assert!(state.is_file(), "{after}");
+    }
+
+    for slot in ["1", "2"] {
+        let (n, notes, history, state) = fresh_legacy_remove("navslotnew");
+        let before = nav_files(&notes);
+        let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
+        cmd.env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_NO_LINKS", "1")
+            .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
+            .env("BLT_TEST_NAV_PAUSE_ACTIVE", slot);
+        let mut child = NavChild::spawn(&mut cmd);
+        child.wait_line(b"nav-paused\n");
+        assert!(!history.exists(), "{slot}");
+        assert!(!state.exists(), "{slot}");
+        let journals = nav_journals(&[&notes]);
+        assert_eq!(
+            journals.len(),
+            if slot == "1" { 1 } else { 2 },
+            "{journals:?}"
+        );
+        child.kill();
+        let (code, out, err) = child.finish();
+        assert_eq!(code, None, "{slot}: {out}{err}");
+        assert!(out.is_empty(), "{slot}: {out}");
+        assert_eq!(err, "nav-paused\n");
+        check(&n, &notes, &before);
+    }
+
+    for foreign in ["history.md", ".state.json"] {
+        let (n, notes, history, state) = fresh_legacy_remove("navforeignnew");
+        let before = nav_files(&notes);
+        let target = if foreign == "history.md" {
+            &history
+        } else {
+            &state
+        };
+        let mut expected = before.clone();
+        expected.insert(target.clone(), Vec::new());
+        let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
+        cmd.env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_NO_LINKS", "1")
+            .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
+            .env("BLT_TEST_NAV_PAUSE_CHECK_AT", target);
+        let mut child = NavChild::spawn(&mut cmd);
+        child.wait_line(b"nav-paused\n");
+        assert!(!target.exists(), "{foreign}");
+        fs::write(target, b"").unwrap();
+        child.kill();
+        let (code, out, err) = child.finish();
+        assert_eq!(code, None, "{foreign}: {out}{err}");
+        assert!(out.is_empty(), "{foreign}: {out}");
+        assert_eq!(err, "nav-paused\n");
+        for _ in 0..2 {
+            if foreign == ".state.json" {
+                let err = n.refused(&["show", "chapter", "general"]);
+                assert!(err.contains("was not made by blt-loop"), "{err}");
+            } else {
+                assert!(n.ok(&["show", "chapter", "general"]).contains("Topics:"));
+            }
+            assert_eq!(nav_files(&notes), expected, "{foreign}");
+            assert!(
+                nav_leftovers(&notes).is_empty(),
+                "{foreign}: {:?}",
+                nav_leftovers(&notes)
+            );
+            assert!(
+                nav_journals(&[&notes]).is_empty(),
+                "{foreign}: {:?}",
+                nav_journals(&[&notes])
+            );
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_keeps_late_files_when_rollback_stops() {
+    let (_dir, so) = nav_fault_lib("rollback-stop");
+    for target_name in ["history.md", ".state.json"] {
+        for (recovery_stop, late) in [
+            (false, Some(b"foreign bytes\n".as_slice())),
+            (false, Some(b"".as_slice())),
+            (false, None),
+            (true, Some(b"foreign bytes\n".as_slice())),
+            (true, Some(b"".as_slice())),
+            (true, None),
+        ] {
+            let (n, notes, history, state) = fresh_legacy_remove("navrollbackstop");
+            let target = if target_name == "history.md" {
+                &history
+            } else {
+                &state
+            };
+            let mut expected = nav_files(&notes);
+            let inject = |expected: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>| match late {
+                Some(bytes) => {
+                    fs::write(target, bytes).unwrap();
+                    expected.insert(target.clone(), bytes.to_vec());
+                }
+                None => {
+                    fs::create_dir(target).unwrap();
+                    expected.insert(target.clone(), Vec::new());
+                }
+            };
+            let remove_command = || {
+                let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
+                cmd.env("LD_PRELOAD", &so)
+                    .env("BLT_TEST_NAV_NO_LINKS", "1")
+                    .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
+                    .env("BLT_TEST_NAV_PAUSE_CHECK_AT", target);
+                cmd
+            };
+            if recovery_stop {
+                let mut child = NavChild::spawn(&mut remove_command());
+                child.wait_line(b"nav-paused\n");
+                inject(&mut expected);
+                child.kill();
+                let (code, out, err) = child.finish();
+                assert_eq!(code, None, "{target_name}: {out}{err}");
+                assert!(out.is_empty(), "{target_name}: {out}");
+                assert_eq!(err, "nav-paused\n", "{target_name}");
+                assert!(
+                    nav_journals(&[&notes])
+                        .iter()
+                        .any(|path| path.to_string_lossy().ends_with(".tmp.active")),
+                    "{target_name}"
+                );
+                let mut read = n.command(&n.main, &["show", "chapter", "general"]);
+                read.env("LD_PRELOAD", &so)
+                    .env("BLT_TEST_NAV_PAUSE_UNLINK_AT", target);
+                let mut child = NavChild::spawn(&mut read);
+                child.wait_line(b"nav-paused\n");
+                child.kill();
+                let (code, out, err) = child.finish();
+                assert_eq!(code, None, "{target_name}: {out}{err}");
+                assert!(out.is_empty(), "{target_name}: {out}");
+                assert_eq!(err, "nav-paused\n", "{target_name}");
+                assert!(
+                    nav_journals(&[&notes])
+                        .iter()
+                        .any(|path| path.to_string_lossy().ends_with(".tmp.active")),
+                    "{target_name}"
+                );
+            } else {
+                let mut cmd = remove_command();
+                cmd.env("BLT_TEST_NAV_PAUSE_UNLINK_AT", target);
+                let mut child = NavChild::spawn(&mut cmd);
+                child.wait_line(b"nav-paused\n");
+                inject(&mut expected);
+                child.resume();
+                child.wait_line(b"nav-paused\n");
+                child.kill();
+                let (code, out, err) = child.finish();
+                assert_eq!(code, None, "{target_name}: {out}{err}");
+                assert!(out.is_empty(), "{target_name}: {out}");
+                assert_eq!(err, "nav-paused\nnav-paused\n", "{target_name}");
+                assert!(
+                    nav_journals(&[&notes])
+                        .iter()
+                        .any(|path| path.to_string_lossy().ends_with(".tmp.active")),
+                    "{target_name}"
+                );
+            }
+            for _ in 0..2 {
+                if target_name == ".state.json" {
+                    let err = n.refused(&["show", "chapter", "general"]);
+                    assert!(err.contains("was not made by blt-loop"), "{err}");
+                } else {
+                    let out = n.ok(&["show", "chapter", "general"]);
+                    assert!(out.contains("Topics:"), "{out}");
+                }
+                assert_eq!(nav_files(&notes), expected, "{target_name}");
+                assert!(
+                    nav_leftovers(&notes).is_empty(),
+                    "{target_name}: {:?}",
+                    nav_leftovers(&notes)
+                );
+                assert!(
+                    nav_journals(&[&notes]).is_empty(),
+                    "{target_name}: {:?}",
+                    nav_journals(&[&notes])
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_keeps_journal_when_id_read_fails() {
+    let (_dir, so) = nav_fault_lib("id-read-fail");
+    for target_name in ["history.md", ".state.json"] {
+        let (n, notes, history, state) = fresh_legacy_remove("navidfail");
+        let target = if target_name == "history.md" {
+            &history
+        } else {
+            &state
+        };
+        let before = nav_files(&notes);
+        let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
+        cmd.env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_NO_LINKS", "1")
+            .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
+            .env("BLT_TEST_NAV_AFTER_RENAME_AT", target);
+        let mut child = NavChild::spawn(&mut cmd);
+        child.wait_line(b"nav-paused\n");
+        assert!(target.is_file(), "{target_name}");
+        child.kill();
+        let (code, out, err) = child.finish();
+        assert_eq!(code, None, "{target_name}: {out}{err}");
+        assert!(out.is_empty(), "{target_name}: {out}");
+        assert_eq!(err, "nav-paused\n", "{target_name}");
+        let journals = nav_journals(&[&notes]);
+        assert_eq!(journals.len(), 1, "{target_name}: {journals:?}");
+        assert!(
+            journals[0].to_string_lossy().ends_with(".tmp.active"),
+            "{target_name}: {journals:?}"
+        );
+
+        let mut failing = n.command(&n.main, &["show", "chapter", "general"]);
+        failing
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_STATX_FAIL_AT", target);
+        let (code, out, err) = n.output(failing);
+        assert_eq!(code, Some(2), "{target_name}: {out}{err}");
+        assert!(out.is_empty(), "{target_name}: {out}");
+        assert!(
+            err.starts_with(&format!(
+                "blt-loop: cannot recover {} (journal {}): ",
+                target.display(),
+                journals[0].display()
+            )),
+            "{target_name}: {err}"
+        );
+        assert_eq!(nav_journals(&[&notes]), journals, "{target_name}");
+
+        for _ in 0..2 {
+            let out = n.ok(&["show", "chapter", "general"]);
+            assert!(out.contains("Topics:"), "{target_name}: {out}");
+            assert_eq!(nav_files(&notes), before, "{target_name}");
+            assert!(
+                nav_leftovers(&notes).is_empty(),
+                "{target_name}: {:?}",
+                nav_leftovers(&notes)
+            );
+            assert!(
+                nav_journals(&[&notes]).is_empty(),
+                "{target_name}: {:?}",
+                nav_journals(&[&notes])
+            );
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_recovers_staged_journal_with_late_foreign_file() {
+    let (_dir, so) = nav_fault_lib("staged-foreign");
+    for target_name in ["history.md", ".state.json"] {
+        let (n, notes, history, state) = fresh_legacy_remove("navstagedforeign");
+        let target = if target_name == "history.md" {
+            &history
+        } else {
+            &state
+        };
+        let mut expected = nav_files(&notes);
+        let mut cmd = n.command(&n.main, &["remove", "thread", "zed.T10"]);
+        cmd.env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_NO_LINKS", "1")
+            .env("BLT_TEST_NAV_NO_NOREPLACE", "1")
+            .env("BLT_TEST_NAV_AFTER_ACTIVE", "1");
+        let mut child = NavChild::spawn(&mut cmd);
+        child.wait_line(b"nav-paused\n");
+        let journals = nav_journals(&[&notes]);
+        assert_eq!(journals.len(), 1, "{target_name}: {journals:?}");
+        assert!(
+            journals[0].to_string_lossy().ends_with(".tmp.active"),
+            "{target_name}: {journals:?}"
+        );
+        assert_eq!(nav_leftovers(&notes), journals, "{target_name}");
+        assert!(!target.exists(), "{target_name}");
+        let foreign = b"foreign bytes\n";
+        fs::write(target, foreign).unwrap();
+        expected.insert(target.clone(), foreign.to_vec());
+        child.kill();
+        let (code, out, err) = child.finish();
+        assert_eq!(code, None, "{target_name}: {out}{err}");
+        assert!(out.is_empty(), "{target_name}: {out}");
+        assert_eq!(err, "nav-paused\n", "{target_name}");
+        for _ in 0..2 {
+            if target_name == ".state.json" {
+                let err = n.refused(&["show", "chapter", "general"]);
+                assert!(err.contains("was not made by blt-loop"), "{err}");
+            } else {
+                let out = n.ok(&["show", "chapter", "general"]);
+                assert!(out.contains("Topics:"), "{out}");
+            }
+            assert_eq!(nav_files(&notes), expected, "{target_name}");
+            assert!(
+                nav_leftovers(&notes).is_empty(),
+                "{target_name}: {:?}",
+                nav_leftovers(&notes)
+            );
+            assert!(
+                nav_journals(&[&notes]).is_empty(),
+                "{target_name}: {:?}",
+                nav_journals(&[&notes])
+            );
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_recovers_old_marked_journal() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let (n, _git) = Navigator::new("navmarkedrecover");
+    let notes = n.main.join(".navigator");
+    let chapter = notes.join("chapters/zed");
+    let state = notes.join(".state.json");
+    let history = chapter.join("history.md");
+    n.ok(&["make"]);
+    legacy_done_thread(&chapter, Some("Later work"));
+    let open = chapter.join("open.md");
+    let mut bytes = fs::read(&open).unwrap();
+    bytes.extend_from_slice(b"- [ ] T10 2026-01-03 api: Still open\n");
+    fs::write(open, bytes).unwrap();
+    let before = nav_files(&notes);
+    let (_dir, so) = nav_fault_lib("marked-recover");
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["remove", "thread", "zed.T10"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", &state),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(history.is_file());
+    child.kill();
+    let (_code, out, _err) = child.finish();
+    assert!(out.is_empty(), "{out}");
+
+    let journal = &nav_journals(&[&notes])[0];
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(journal).unwrap()).unwrap();
+    let writes = manifest[1].as_array().unwrap();
+    let staged = |path: &Path| {
+        let target = serde_json::to_value(path.as_os_str().as_encoded_bytes()).unwrap();
+        let write = writes.iter().find(|write| write[0] == target).unwrap();
+        let bytes: Vec<u8> = serde_json::from_value(write[1].clone()).unwrap();
+        PathBuf::from(std::ffi::OsString::from_vec(bytes))
+    };
+    let marker = |path: &Path| {
+        path.with_file_name(format!(
+            "{}.old",
+            path.file_name().unwrap().to_string_lossy()
+        ))
+    };
+    let history_staged = staged(&history);
+    assert!(!history_staged.exists());
+    fs::write(marker(&history_staged), b"").unwrap();
+    let state_staged = staged(&state);
+    fs::write(&state_staged, b"old state bytes").unwrap();
+    fs::write(marker(&state_staged), b"").unwrap();
+    fs::write(&state, b"foreign bytes\n").unwrap();
+    let mut expected = before;
+    expected.insert(state.clone(), b"foreign bytes\n".to_vec());
+    manifest[7] = serde_json::json!([manifest[7][0].clone()]);
+    fs::write(journal, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+    let err = n.refused(&["show", "chapter", "general"]);
+    assert!(err.contains("was not made by blt-loop"), "{err}");
+    assert_eq!(nav_files(&notes), expected);
+    assert!(nav_leftovers(&notes).is_empty());
+    assert!(nav_journals(&[&notes]).is_empty());
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_publishes_new_files_without_links() {
+    let (_dir, so) = nav_fault_lib("fresh-no-links");
+    for args in [
+        &["decide", "zed.api", "New choice"][..],
+        &["pause"][..],
+        &["remove", "thread", "zed.T10"][..],
+    ] {
+        let (n, _git) = Navigator::new("navnolinks");
+        let notes = n.main.join(".navigator");
+        let chapter = notes.join("chapters/zed");
+        let state = notes.join(".state.json");
+        let history = chapter.join("history.md");
+        n.ok(&["make"]);
+        legacy_done_thread(&chapter, Some("Later work"));
+        let open = chapter.join("open.md");
+        let mut bytes = fs::read(&open).unwrap();
+        bytes.extend_from_slice(b"- [ ] T10 2026-01-03 api: Still open\n");
+        fs::write(open, bytes).unwrap();
+        let before = nav_files(&notes);
+        let run = |args: &[&str]| {
+            let mut cmd = n.command(&n.main, args);
+            cmd.env("LD_PRELOAD", &so)
+                .env("BLT_TEST_NAV_NO_LINKS", "1")
+                .env("BLT_TEST_NAV_NO_NOREPLACE", "1");
+            let (code, out, err) = n.output(cmd);
+            assert_eq!(code, Some(0), "{args:?}: {out}{err}");
+            out
+        };
+
+        let out = run(&["show", "zed.api"]);
+        assert!(out.contains("- 1 (2026-02-01): Old choice"), "{out}");
+        assert!(out.contains("zed.T10"), "{out}");
+        assert_eq!(nav_files(&notes), before);
+        assert!(!state.exists());
+        assert!(!history.exists());
+
+        let out = run(args);
+        let prefix = match args[0] {
+            "decide" => "Noted in zed.api (decision 2): New choice\n",
+            "pause" => "Notes paused since ",
+            _ => "Removed thread zed.T10.\n",
+        };
+        assert!(out.starts_with(prefix), "{args:?}: {out}");
+        assert!(state.is_file(), "{args:?}");
+        let removed = args[0] == "remove";
+        assert_eq!(history.is_file(), removed, "{args:?}");
+
+        let out = run(&["show", "zed.api"]);
+        assert!(out.contains("- 1 (2026-02-01): Old choice"), "{out}");
+        assert_eq!(out.contains("zed.T10"), !removed, "{out}");
+        if args[0] == "decide" {
+            let second = out
+                .lines()
+                .find(|line| line.starts_with("- 2 ("))
+                .unwrap_or_else(|| panic!("{out}"));
+            assert_eq!(dated(second, "- 2 ("), "): New choice");
+        }
+        if args[0] == "pause" {
+            let out = run(&[]);
+            assert!(out.contains("Paused: since "), "{out}");
+        }
+
+        let out = run(&["show", "zed.api", "--history"]);
+        assert!(
+            out.contains("- thread zed.T9 in zed.api (2026-01-01; closed 2026-01-02): Old done"),
+            "{out}"
+        );
+        assert!(!out.contains("T10"), "{out}");
+        if removed {
+            assert!(
+                fs::read_to_string(&history)
+                    .unwrap()
+                    .contains("- [x] T9 2026-01-01 api: Old done")
+            );
+        }
+        assert!(nav_leftovers(&notes).is_empty());
+        assert!(nav_journals(&[&notes]).is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_remove_closed_notes_in_committed_and_uncommitted_copies() {
+    let outputs = [false, true].map(|committed| {
+        let name = if committed { "navremovecommitted" } else { "navremoveuncommitted" };
+        let (n, git) = Navigator::new(name);
+        n.ok(&["make"]);
+        n.ok(&["topic", "api"]);
+        n.ok(&["decide", "api", "Old choice"]);
+        n.ok(&["open", "api", "Old task"]);
+        n.ok(&["close", "decision", "api", "1"]);
+        n.ok(&["close", "thread", "T1", "Old result"]);
+        n.ok(&["topic", "docs"]);
+        n.ok(&["decide", "docs", "Hidden topic choice"]);
+        n.ok(&["open", "docs", "Archived topic task"]);
+        n.ok(&["close", "thread", "T2"]);
+        n.ok(&["close", "topic", "docs", "Docs frozen"]);
+        n.ok(&["chapter", "zed", "Later work"]);
+        n.ok(&["topic", "zed.db", "Hidden topic summary"]);
+        n.ok(&["decide", "zed.db", "Hidden chapter choice"]);
+        n.ok(&["open", "zed.db", "Archived chapter task"]);
+        n.ok(&["close", "thread", "zed.T1"]);
+        n.ok(&["close", "chapter", "zed", "Phase done"]);
+        if committed {
+            git(&n.main, &["add", ".navigator"]);
+            git(&n.main, &["commit", "-qm", "notes"]);
+        }
+
+        let checked_remove = |args: &[&str], rows: &str| {
+            let out = n.ok(args);
+            assert_eq!(
+                out,
+                format!("{rows}If these notes are kept in Git or another tool, older copies may still have this text.\n")
+            );
+            out
+        };
+        let find_removed = |texts: &[&str]| {
+            for text in texts {
+                assert_eq!(n.ok(&["find", text]), "No notes match.\n", "{text}");
+            }
+        };
+        for text in [
+            "Old choice", "Old task", "Old result", "Docs frozen", "Hidden topic choice",
+            "Archived topic task", "Phase done", "Hidden topic summary", "Hidden chapter choice",
+            "Archived chapter task",
+        ] {
+            let out = n.ok(&["find", text]);
+            assert!(out.contains(text), "{text}: {out}");
+        }
+        let out = n.ok(&["show", "general.api", "--history"]);
+        assert!(out.contains("- decision general.api 1 (") && out.contains("- thread general.T1 in general.api ("), "{out}");
+        let decision = checked_remove(&["remove", "decision", "general.api", "1"], "Removed decision general.api 1.\n");
+        let out = n.ok(&["show", "general.api", "--history"]);
+        assert!(!out.contains("- decision general.api 1 (") && out.contains("- thread general.T1 in general.api ("), "{out}");
+        let out = n.ok(&["show", "general.api"]);
+        assert!(!out.contains("- 1 (") && !out.contains("Old choice"), "{out}");
+        find_removed(&["Old choice"]);
+
+        let thread = checked_remove(&["remove", "thread", "general.T1"], "Removed thread general.T1.\n");
+        assert_eq!(n.ok(&["show", "general.api", "--history"]), "History of general.api:\n- none\n");
+        let out = n.ok(&["show", "general.api"]);
+        assert!(out.contains("Open threads of general.api:\n- none\n"), "{out}");
+        find_removed(&["Old task", "Old result"]);
+
+        let out = n.ok(&["show", "chapter", "general", "--history"]);
+        for row in ["- topic docs (closed ", "; closed by topic general.docs): Hidden topic choice", "- thread general.T2 in general.docs ("] {
+            assert!(out.contains(row), "{out}");
+        }
+        let topic = checked_remove(
+            &["remove", "topic", "general.docs"],
+            "Removed topic general.docs.\nRemoved decision general.docs 2.\nRemoved thread general.T2.\n",
+        );
+        assert_eq!(n.ok(&["show", "chapter", "general", "--history"]), "History of general:\n- none\n");
+        let out = n.ok(&["show", "chapter", "general"]);
+        assert!(!out.contains("- docs:"), "{out}");
+        for args in [&["show", "general.docs"][..], &["show", "general.docs", "--history"][..]] {
+            let err = n.refused(args);
+            assert!(err.contains("there is no topic docs in chapter general"), "{err}");
+        }
+        find_removed(&["Docs frozen", "Hidden topic choice", "Archived topic task"]);
+
+        let out = n.ok(&["show", "chapter", "zed", "--history"]);
+        for row in ["- chapter zed (closed ", "- topic db (closed by chapter zed)", "; closed by chapter zed): Hidden chapter choice", "- thread zed.T1 in zed.db ("] {
+            assert!(out.contains(row), "{out}");
+        }
+        let chapter = checked_remove(
+            &["remove", "chapter", "zed"],
+            "Removed chapter zed.\nRemoved topic zed.db.\nRemoved decision zed.db 3.\nRemoved thread zed.T1.\n",
+        );
+        let out = n.ok(&[]);
+        assert!(!out.contains("- zed:"), "{out}");
+        for args in [&["show", "chapter", "zed"][..], &["show", "chapter", "zed", "--history"][..]] {
+            let err = n.refused(args);
+            assert!(err.contains("there is no chapter zed"), "{err}");
+        }
+        find_removed(&["Phase done", "Hidden topic summary", "Hidden chapter choice", "Archived chapter task"]);
+        [decision, thread, topic, chapter]
+    });
+    assert_eq!(outputs[0], outputs[1]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_remove_outside_git() {
+    let (n, _git) = Navigator::new("navoutsidegit");
+    let outside = dir("navoutsidegitrepo");
+    assert!(
+        !Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .current_dir(&*outside)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    ok(&outside, &["init", "--no-hooks"]);
+    for args in [
+        &["make"][..],
+        &["topic", "api"][..],
+        &["decide", "api", "Keep v1"][..],
+        &["open", "api", "Check v2"][..],
+    ] {
+        let (code, out, err) = n.run_in(&outside, args);
+        assert_eq!(code, Some(0), "{args:?}: {out}{err}");
+    }
+    let registry = nav_files(&outside.join(".blt"));
+    let (code, out, err) = n.run_in(&outside, &["remove", "topic", "api"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(
+        out,
+        "Removed topic api.\nRemoved decision api 1.\nRemoved thread T1.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n"
+    );
+    assert!(err.is_empty(), "{err}");
+    assert!(!outside.join(".navigator/topics/api.md").exists());
+    assert_eq!(nav_files(&outside.join(".blt")), registry);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_remove_from_a_linked_checkout() {
+    let (mut n, git) = Navigator::new("navlinked");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "On the main checkout"]);
+    let main = n.main.with_file_name("Proj with\nline");
+    fs::rename(&n.main, &main).unwrap();
+    n.main = main;
+    let linked = n.main.with_file_name("linked");
+    git(
+        &n.main,
+        &["worktree", "add", "-q", linked.to_str().unwrap(), "HEAD"],
+    );
+    for args in [
+        &["make"][..],
+        &["topic", "api"][..],
+        &["decide", "api", "On the branch"][..],
+    ] {
+        let mut cmd = n.command(&linked, args);
+        cmd.env("BLT_DIR", ".blt");
+        let (code, out, err) = n.output(cmd);
+        assert_eq!(code, Some(0), "{args:?}: {out}{err}");
+    }
+    let calls = n.temp.join("git-calls");
+    let shim = n.temp.join("git-shim");
+    nav_shim(
+        &shim,
+        "git",
+        "printf '%s\\n' \"$*\" >> \"$BLT_TEST_GIT_CALLS\"",
+    );
+    let run = |blt_dir: Option<&str>, args: &[&str]| {
+        fs::write(&calls, b"").unwrap();
+        let mut cmd = n.command(&linked, args);
+        let path = cmd
+            .get_envs()
+            .find(|(key, _)| *key == "PATH")
+            .unwrap()
+            .1
+            .unwrap()
+            .to_os_string();
+        let path =
+            std::env::join_paths(std::iter::once(shim.clone()).chain(std::env::split_paths(&path)))
+                .unwrap();
+        cmd.env("PATH", path).env("BLT_TEST_GIT_CALLS", &calls);
+        if let Some(blt_dir) = blt_dir {
+            cmd.env("BLT_DIR", blt_dir);
+        }
+        let (code, out, err) = n.output(cmd);
+        assert_eq!(code, Some(0), "{args:?}: {out}{err}");
+        assert!(err.is_empty(), "{err}");
+        (out, fs::read_to_string(&calls).unwrap())
+    };
+    let main_notes = n.main.join(".navigator");
+    let branch_notes = linked.join(".navigator");
+    let registries = [n.main.join(".blt"), linked.join(".blt")];
+    let registry_bytes = registries.each_ref().map(|dir| nav_files(dir));
+    let indexes = [nav_git_index(&n.main), nav_git_index(&linked)];
+    let index_bytes = indexes.each_ref().map(|p| fs::read(p).unwrap());
+    let expected = "Removed decision api 1.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n";
+    let lookup = "rev-parse --show-toplevel\nsymbolic-ref -q --short HEAD\nrev-parse --git-dir\nrev-parse --git-common-dir\n";
+    for (override_dir, selected, other, text) in [
+        (None, &main_notes, &branch_notes, "On the main checkout"),
+        (Some(".blt"), &branch_notes, &main_notes, "On the branch"),
+    ] {
+        let (found, read_calls) = run(override_dir, &["find", "On the"]);
+        assert!(found.contains(text), "{found}");
+        let other_before = nav_files(other);
+        let (out, remove_calls) = run(override_dir, &["remove", "decision", "api", "1"]);
+        assert_eq!(out, expected);
+        assert_eq!(remove_calls, read_calls);
+        if override_dir.is_some() {
+            assert_eq!(remove_calls, lookup);
+        } else {
+            assert_eq!(
+                remove_calls,
+                format!("{lookup}worktree list --porcelain -z\n")
+            );
+        }
+        assert!(
+            !fs::read_to_string(selected.join("topics/api.md"))
+                .unwrap()
+                .contains(text)
+        );
+        assert_eq!(nav_files(other), other_before);
+        assert_eq!(
+            registries.each_ref().map(|dir| nav_files(dir)),
+            registry_bytes
+        );
+        assert_eq!(
+            indexes.each_ref().map(|p| fs::read(p).unwrap()),
+            index_bytes
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_remove_in_submodule_and_separate_git_dir() {
+    let (n, git) = Navigator::new("navgitdirs");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+
+    let parent = n.main.parent().unwrap();
+    let sep = parent.join("sep");
+    let out = Command::new("git")
+        .args(["init", "-q", "-b", "main", "--separate-git-dir"])
+        .arg(parent.join("sep-admin"))
+        .arg(&sep)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(sep.join(".git").is_file());
+    ok(&sep, &["init", "--no-hooks"]);
+    git(&sep, &["add", "-A"]);
+    git(&sep, &["commit", "-qm", "init"]);
+    let (code, out, err) = n.run_in(&sep, &["make"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let (code, _out, err) = n.run_in(&sep, &["topic", "api"]);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, _out, err) = n.run_in(&sep, &["decide", "api", "Keep v1"]);
+    assert_eq!(code, Some(0), "{err}");
+
+    let sub_src = parent.join("subsrc");
+    fs::create_dir(&sub_src).unwrap();
+    git(&sub_src, &["init", "-q", "-b", "main"]);
+    fs::write(sub_src.join("f.txt"), "x\n").unwrap();
+    git(&sub_src, &["add", "-A"]);
+    git(&sub_src, &["commit", "-qm", "init"]);
+    let out = Command::new("git")
+        .args(["-c", "protocol.file.allow=always", "submodule", "add", "-q"])
+        .arg(&sub_src)
+        .arg("sub")
+        .current_dir(&n.main)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let sub = n.main.join("sub");
+    assert!(sub.join(".git").is_file());
+    ok(&sub, &["init", "--no-hooks"]);
+    let (code, _out, err) = n.run_in(&sub, &["make"]);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, _out, err) = n.run_in(&sub, &["topic", "api"]);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, _out, err) = n.run_in(&sub, &["decide", "api", "Keep v1"]);
+    assert_eq!(code, Some(0), "{err}");
+
+    for dir in [&sep, &sub] {
+        let (code, out, err) = n.output(n.command(dir, &["show", "api"]));
+        assert_eq!(code, Some(0), "{err}");
+        assert!(out.contains("Keep v1"), "{out}");
+        let registry = nav_files(&dir.join(".blt"));
+        let index = nav_git_index(dir);
+        let index_bytes = fs::read(&index).unwrap();
+        let (code, out, err) = n.run_in(dir, &["remove", "decision", "api", "1"]);
+        assert_eq!(code, Some(0), "{out}{err}");
+        assert_eq!(
+            out,
+            "Removed decision api 1.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n",
+            "{out}"
+        );
+        assert!(err.is_empty(), "{err}");
+        let topic = fs::read_to_string(dir.join(".navigator/topics/api.md")).unwrap();
+        assert!(!topic.contains("Keep v1"), "{topic}");
+        assert_eq!(nav_files(&dir.join(".blt")), registry);
+        assert_eq!(fs::read(&index).unwrap(), index_bytes);
+    }
+    let topic = fs::read_to_string(notes.join("topics/api.md")).unwrap();
+    assert!(topic.contains("Keep v1"), "{topic}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_move_and_rename() {
+    let (n, _git) = Navigator::new("navrename");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["topic", "other"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.more"]);
+
+    assert_eq!(
+        n.refused(&["rename", "topic", "general.api", "other"]),
+        "blt-loop: topic general.other already exists.\n"
+    );
+    assert_eq!(
+        n.refused(&["rename", "topic", "general.none", "x"]),
+        format!(
+            "blt-loop: there is no topic none in chapter general of {}.\nNext: blt-loop navigate topic general.none\n",
+            notes.display()
+        )
+    );
+    let out = n.ok(&["rename", "topic", "general.api", "core"]);
+    assert!(
+        out.starts_with("Renamed topic general.api to general.core\n"),
+        "{out}"
+    );
+    assert!(notes.join("topics/core.md").is_file());
+    assert!(!notes.join("topics/api.md").exists());
+    let show = n.ok(&["show", "general.core"]);
+    assert!(show.contains("- 1 (") && show.contains("Keep v1"), "{show}");
+    assert!(show.contains("- [ ] general.T1 "), "{show}");
+
+    let out = n.ok(&["move", "thread", "general.T1", "general.other"]);
+    assert!(
+        out.starts_with("Moved thread general.T1 to general.other\n"),
+        "{out}"
+    );
+    let open = fs::read_to_string(notes.join("open.md")).unwrap();
+    assert!(open.contains(" other: Check v2"), "{open}");
+    assert_eq!(
+        n.refused(&["move", "thread", "general.T1", "zed.more"]),
+        "blt-loop: the new topic for general.T1 must be in chapter general.\n"
+    );
+    assert_eq!(
+        n.refused(&["move", "thread", "general.T1", "general.none"]),
+        format!(
+            "blt-loop: there is no topic none in chapter general of {}.\nNext: blt-loop navigate topic general.none\n",
+            notes.display()
+        )
+    );
+
+    assert_eq!(
+        n.refused(&["rename", "chapter", "zed", "general"]),
+        "blt-loop: chapter general already exists.\n"
+    );
+    assert_eq!(
+        n.refused(&["rename", "chapter", "missing", "x"]),
+        format!(
+            "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigate chapter missing TEXT\n",
+            notes.display()
+        )
+    );
+    n.ok(&["use", "zed"]);
+    let out = n.ok(&["rename", "chapter", "zed", "later"]);
+    assert!(out.starts_with("Renamed chapter zed to later\n"), "{out}");
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\nlater\n"
+    );
+    assert!(notes.join("chapters/later/topics/more.md").is_file());
+    let show = n.ok(&["show", "chapter", "later"]);
+    assert!(show.contains("Chapter: later (Later work)"), "{show}");
+
+    n.ok(&["done", "general.t1"]);
+    n.ok(&["open", "general.other", "Carry over"]);
+    let out = n.ok(&["move", "general.other", "later"]);
+    assert!(
+        out.contains("Moved thread general.T2 to later.T1\n"),
+        "{out}"
+    );
+    let files = nav_files(&notes);
+    assert_eq!(
+        n.refused(&["close", "thread", "general.T2", "Result to keep"]),
+        "blt-loop: general.T2 was moved to later.T1.\nNext: blt-loop navigate close thread later.T1 'Result to keep'\n"
+    );
+    assert_eq!(
+        n.refused(&["done", "general.T2"]),
+        "blt-loop: general.T2 was moved to later.T1.\nNext: blt-loop navigate done later.T1\n"
+    );
+    assert_eq!(
+        n.refused(&["move", "thread", "general.T2", "general.core"]),
+        "blt-loop: general.T2 was moved to later.T1.\nNext: blt-loop navigate move thread later.T1 later.TOPIC\n"
+    );
+    assert_eq!(
+        n.refused(&["move", "thread", "general.T2", "later.more"]),
+        "blt-loop: general.T2 was moved to later.T1.\nNext: blt-loop navigate move thread later.T1 later.more\n"
+    );
+    assert_eq!(nav_files(&notes), files, "moved-ID hints wrote notes");
+    let out = n.ok(&["close", "thread", "later.T1", "Result to keep"]);
+    assert!(out.starts_with("Closed thread later.T1\n"), "{out}");
+    let history = n.ok(&["show", "chapter", "later", "--history"]);
+    assert!(
+        history.contains("- thread later.T1 in later.other (")
+            && history.contains("result: Result to keep"),
+        "{history}"
+    );
+
+    assert_eq!(
+        n.refused(&["reopen", "thread", "general.T1"]),
+        "blt-loop: there is no topic other for thread general.T1.\nNext: blt-loop navigate move thread general.T1 general.TOPIC\n"
+    );
+    n.ok(&["topic", "general.other"]);
+    assert_eq!(
+        n.ok(&["show", "general.other", "--history"]),
+        "History of general.other:\n- none\n"
+    );
+    let history = n.ok(&["show", "chapter", "general", "--history"]);
+    assert!(
+        history.contains("- thread general.T1 in general.other ("),
+        "{history}"
+    );
+    let found = n.ok(&["find", "Check v2"]);
+    assert!(
+        found.contains("- thread general.T1 in general.other (closed): Check v2"),
+        "{found}"
+    );
+    let files = nav_files(&notes);
+    assert_eq!(
+        n.refused(&["move", "thread", "general.T1", "core"]),
+        "blt-loop: these notes have chapters; name the chapter for topic core.\nNext: blt-loop navigate move thread general.T1 general.core\n"
+    );
+    assert_eq!(nav_files(&notes), files, "bare move wrote notes");
+    assert!(
+        n.ok(&["move", "thread", "general.T1", "general.core"])
+            .starts_with("Moved thread general.T1 to general.core\n")
+    );
+    let history = n.ok(&["show", "general.core", "--history"]);
+    assert!(
+        history.contains("- thread general.T1 in general.core ("),
+        "{history}"
+    );
+    assert!(
+        n.ok(&["reopen", "thread", "general.T1"])
+            .starts_with("Reopened thread general.T1\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_pause_blocks_writes_across_sessions() {
+    let (n, _git) = Navigator::new("navpause");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["decide", "api", "Keep v2"]);
+    n.ok(&["open", "api", "Check v2"]);
+    n.ok(&["open", "api", "Spare thread"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["decide", "zed.db", "Use files"]);
+    n.ok(&["open", "zed.db", "Pick a store"]);
+
+    let out = n.ok(&["pause"]);
+    assert!(out.starts_with("Notes paused since 20"), "{out}");
+    let since = out.lines().next().unwrap()["Notes paused since ".len()..].to_string();
+    let out = n.ok(&["pause"]);
+    assert_eq!(out, format!("Notes are already paused since {since}\n"));
+
+    let start = n.ok(&[]);
+    assert!(
+        start.contains(&format!(
+            "Paused: since {since} (end with blt-loop navigate resume)\n"
+        )),
+        "{start}"
+    );
+    let start2 = n.ok(&[]);
+    assert!(start2.contains("Paused: since"), "{start2}");
+
+    let files = nav_files(&notes);
+    let loop_file = n.loop_file();
+    let loop_bytes = fs::read(&loop_file).ok();
+    let paused = format!(
+        "blt-loop: notes in {} are paused since {since}.\nNext: blt-loop navigate resume\n",
+        notes.display()
+    );
+    for args in [
+        &["make"][..],
+        &["chapter", "new", "x"][..],
+        &["use", "general"][..],
+        &["topic", "zed.new"][..],
+        &["decide", "general.api", "x"][..],
+        &["open", "general.api", "x"][..],
+        &["done", "general.T9"][..],
+        &["close", "chapter", "zed", "x"][..],
+        &["close", "topic", "general.api", "x"][..],
+        &["close", "decision", "general.api", "1"][..],
+        &["close", "thread", "general.T1"][..],
+        &["reopen", "chapter", "missing"][..],
+        &["reopen", "topic", "general.missing"][..],
+        &["reopen", "decision", "general.api", "9"][..],
+        &["reopen", "thread", "general.T9"][..],
+        &["move", "general.api", "zed"][..],
+        &["move", "decision", "general.api", "1", "zed.db"][..],
+        &["move", "thread", "general.T1", "zed.db"][..],
+        &["rename", "chapter", "zed", "x"][..],
+        &["rename", "topic", "general.api", "x"][..],
+        &["place", "bad\npath"][..],
+        &["place", "missing-nowhere"][..],
+        &["place", "../elsewhere"][..],
+    ] {
+        assert_eq!(n.refused(args), paused, "{args:?}");
+        assert_eq!(nav_files(&notes), files, "paused calls changed notes");
+        assert_eq!(
+            fs::read(&loop_file).ok(),
+            loop_bytes,
+            "paused calls changed the loop file"
+        );
+    }
+    let fresh = n.temp.join("fresh-place");
+    assert_eq!(n.refused(&["place", fresh.to_str().unwrap()]), paused);
+    assert!(!fresh.exists());
+    assert_eq!(nav_files(&notes), files, "paused place changed notes");
+    assert_eq!(
+        fs::read(&loop_file).ok(),
+        loop_bytes,
+        "paused place changed the loop file"
+    );
+
+    assert!(n.ok(&["show", "general.api"]).contains("Keep v1"));
+    assert_eq!(
+        n.ok(&["show", "general.api", "--history"]),
+        "History of general.api:\n- none\n"
+    );
+    assert!(n.ok(&["show", "chapter", "zed"]).contains("Chapter: zed"));
+    assert!(
+        n.ok(&["show", "chapter", "zed", "--history"])
+            .starts_with("History of zed:")
+    );
+    assert!(n.ok(&["find", "Keep"]).contains("Keep v1"));
+    assert_eq!(nav_files(&notes), files, "reads changed notes");
+
+    let out = n.ok(&["remove", "thread", "general.T2"]);
+    assert!(out.starts_with("Removed thread general.T2.\n"), "{out}");
+    let out = n.ok(&["remove", "decision", "general.api", "2"]);
+    assert!(
+        out.starts_with("Removed decision general.api 2.\n"),
+        "{out}"
+    );
+    let out = n.ok(&["remove", "topic", "zed.db"]);
+    assert!(out.starts_with("Removed topic zed.db.\n"), "{out}");
+    let out = n.ok(&["remove", "chapter", "zed"]);
+    assert!(out.starts_with("Removed chapter zed.\n"), "{out}");
+
+    let out = n.ok(&["resume"]);
+    assert!(out.starts_with("Notes resumed\n"), "{out}");
+    assert!(n.ok(&["resume"]).starts_with("Notes are not paused\n"));
+    let out = n.ok(&[]);
+    assert!(!out.contains("Paused:"), "{out}");
+    assert!(
+        n.ok(&["decide", "general.api", "Keep v3"])
+            .starts_with("Noted in api (decision 4): Keep v3\n")
+    );
+    n.ok(&["chapter", "zed", "Again"]);
+    n.ok(&["topic", "zed.db"]);
+    assert!(
+        n.ok(&["open", "zed.db", "New work"])
+            .starts_with("Opened zed.T2 in zed.db: New work\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_reads_1_5_notes_without_a_write() {
+    let (n, _git) = Navigator::new("navlegacy");
+    let notes = n.main.join(".navigator");
+    fs::create_dir_all(notes.join("topics")).unwrap();
+    fs::write(
+        notes.join("index.md"),
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 9, open threads 2\n- empty: decisions 0, open threads 0\n\nOpen threads: 2 (open.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("open.md"),
+        "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T1 2026-01-01 api: Old done (moved to later) (done 2026-01-02)\n- [x] T2 2026-01-03 api: Keep (done later) (moved to zed.T7 2026-01-04)\n- [x] T3 2026-01-05 api: No date\n- [ ] T4 2026-01-06 api: Live thread",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("topics/api.md"),
+        "<!-- blt-loop navigator v1 -->\n# api\n\nSummary: Free legacy heading\nClosed 2020-03-04: Not a real close\nFree text between the head and the decisions.\n\n## Decisions\n\n- 2026-02-01: First choice\n- 2026-02-02: Second choice\n- 17 (free text outside the 1.5.x decision format)\n- 18 (2026-01-01): Not a decision\n\n## Notes\n\n- anything: kept verbatim",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("topics/empty.md"),
+        "<!-- blt-loop navigator v1 -->\n# empty\n\n## Decisions\n",
+    )
+    .unwrap();
+
+    let before = nav_files(&notes);
+    let show = n.ok(&["show", "api"]);
+    assert!(show.contains("- 1 (2026-02-01): First choice"), "{show}");
+    assert!(show.contains("- 2 (2026-02-02): Second choice"), "{show}");
+    assert!(
+        show.contains("- 17 (free text outside the 1.5.x decision format)"),
+        "{show}"
+    );
+    assert!(show.contains("- 18 (2026-01-01): Not a decision"), "{show}");
+    assert!(show.contains("Summary: Free legacy heading"), "{show}");
+    assert!(
+        show.contains("Closed 2020-03-04: Not a real close"),
+        "{show}"
+    );
+    assert!(
+        show.contains("## Notes\n\n- anything: kept verbatim"),
+        "{show}"
+    );
+    assert!(show.contains("Free text between the head"), "{show}");
+    assert!(
+        show.contains("- [ ] T4 2026-01-06 api: Live thread"),
+        "{show}"
+    );
+    let show = n.ok(&["show", "empty"]);
+    assert!(show.contains("## Decisions\n\n- none\n"), "{show}");
+    assert!(show.contains("Open threads of empty:\n- none"), "{show}");
+    assert_eq!(n.ok(&["find", "Not a decision"]), "No notes match.\n");
+    assert_eq!(n.ok(&["find", "free text outside"]), "No notes match.\n");
+    let index = fs::read_to_string(notes.join("index.md")).unwrap();
+    assert!(index.contains("decisions 9"), "{index}");
+    assert_eq!(nav_files(&notes), before, "a read changed the notes");
+
+    let start = n.ok(&[]);
+    assert!(
+        start.contains("- api: decisions 2, open threads 1"),
+        "{start}"
+    );
+    assert_eq!(nav_files(&notes), before, "start changed the notes");
+
+    let history = n.ok(&["show", "api", "--history"]);
+    assert_eq!(
+        history,
+        "History of api:\n- thread general.T1 in general.api (2026-01-01; closed 2026-01-02): Old done (moved to later)\n- thread general.T3 in general.api (2026-01-05; closed): No date\n"
+    );
+    let chapter_history = n.ok(&["show", "chapter", "general", "--history"]);
+    assert_eq!(
+        chapter_history,
+        "History of general:\n- thread general.T1 in general.api (2026-01-01; closed 2026-01-02): Old done (moved to later)\n- thread general.T2 in general.api (2026-01-03; closed 2026-01-04; moved to zed.T7): Keep (done later)\n- thread general.T3 in general.api (2026-01-05; closed): No date\n"
+    );
+    assert_eq!(
+        nav_files(&notes),
+        before,
+        "a history read changed the notes"
+    );
+
+    n.ok(&["pause"]);
+    let show = n.ok(&["show", "empty"]);
+    assert!(show.contains("## Decisions\n\n- none\n"), "{show}");
+    n.ok(&["resume"]);
+
+    assert!(
+        n.ok(&["decide", "api", "Third choice"])
+            .starts_with("Noted in api (decision 3): Third choice\n")
+    );
+    assert_eq!(
+        n.ok(&["show", "chapter", "general", "--history"]),
+        chapter_history,
+        "a decision changed the chapter history"
+    );
+    let topic = fs::read_to_string(notes.join("topics/api.md")).unwrap();
+    assert!(topic.contains("- 1 (2026-02-01): First choice"), "{topic}");
+    assert!(topic.contains("- 2 (2026-02-02): Second choice"), "{topic}");
+    assert!(topic.contains("- 3 ("), "{topic}");
+    assert!(topic.contains("Third choice"), "{topic}");
+    assert!(topic.contains("kept verbatim"), "{topic}");
+    let check = |n: &Navigator| {
+        let show = n.ok(&["show", "api"]);
+        for line in [
+            "- 1 (2026-02-01): First choice",
+            "- 17 (free text outside the 1.5.x decision format)",
+            "- 18 (2026-01-01): Not a decision",
+        ] {
+            assert!(show.contains(line), "{line}: {show}");
+        }
+        assert!(!show.contains("free line"), "{show}");
+        assert_eq!(n.ok(&["find", "Not a decision"]), "No notes match.\n");
+        assert_eq!(n.ok(&["find", "free text outside"]), "No notes match.\n");
+        show
+    };
+    let show = check(&n);
+    assert!(show.contains("- 2 (2026-02-02): Second choice"), "{show}");
+    assert!(
+        n.ok(&["show", "empty"])
+            .contains("## Decisions\n\n- none\n"),
+        "empty legacy topic after a write"
+    );
+    assert!(
+        n.ok(&["decide", "api", "Fifth", "--replaces", "2"])
+            .starts_with("Noted in api (decision 4, replaces 2): Fifth\n")
+    );
+    let topic = fs::read_to_string(notes.join("topics/api.md")).unwrap();
+    assert!(topic.contains("kept verbatim"), "{topic}");
+    let show = check(&n);
+    assert!(!show.contains("Second choice"), "{show}");
+    let history = n.ok(&["show", "api", "--history"]);
+    assert!(
+        history.contains("- decision general.api 2 (")
+            && history.contains("replaced by decision 4"),
+        "{history}"
+    );
+    assert!(
+        n.ok(&["open", "api", "Next thread"])
+            .starts_with("Opened T5 in api: Next thread\n")
+    );
+    check(&n);
+    let open = fs::read_to_string(notes.join("open.md")).unwrap();
+    assert!(
+        open.contains("- [ ] T4 2026-01-06 api: Live thread"),
+        "{open}"
+    );
+    assert!(!open.contains("[x]"), "{open}");
+    let history = fs::read_to_string(notes.join("history.md")).unwrap();
+    assert!(
+        history
+            .contains("- [x] T1 2026-01-01 api: Old done (moved to later)\n  closed 2026-01-02\n"),
+        "{history}"
+    );
+    assert!(
+        history.contains(
+            "- [x] T2 2026-01-03 api: Keep (done later)\n  closed 2026-01-04\n  moved to zed.T7\n  orphan\n"
+        ),
+        "{history}"
+    );
+    assert!(
+        history.contains("- [x] T3 2026-01-05 api: No date\n  closed\n"),
+        "{history}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_legacy_orphan_stays_out_of_recreated_topic() {
+    let (n, _git) = Navigator::new("navorphan");
+    let notes = n.main.join(".navigator");
+    fs::create_dir_all(notes.join("topics")).unwrap();
+    fs::write(
+        notes.join("index.md"),
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("open.md"),
+        "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T1 2026-01-01 api: Old orphan (done 2026-01-02)\n",
+    )
+    .unwrap();
+
+    let history = n.ok(&["show", "chapter", "general", "--history"]);
+    assert_eq!(
+        history,
+        "History of general:\n- thread general.T1 in general.api (2026-01-01; closed 2026-01-02): Old orphan\n"
+    );
+
+    let out = n.ok(&["topic", "api", "Unrelated work"]);
+    assert!(
+        out.starts_with("Topic api added: Unrelated work\n"),
+        "{out}"
+    );
+    assert_eq!(
+        n.ok(&["show", "api", "--history"]),
+        "History of api:\n- none\n"
+    );
+    let show = n.ok(&["show", "api"]);
+    assert!(!show.contains("Old orphan"), "{show}");
+    assert_eq!(
+        n.ok(&["show", "chapter", "general", "--history"]),
+        history,
+        "recreating the topic changed the chapter history"
+    );
+    assert_eq!(
+        n.ok(&["find", "Old orphan"]),
+        "- thread general.T1 in general.api (closed): Old orphan\n"
+    );
+
+    let files = nav_files(&notes);
+    assert_eq!(
+        n.refused(&["reopen", "thread", "T1"]),
+        "blt-loop: there is no topic api for thread T1.\nNext: blt-loop navigate move thread T1 TOPIC\n"
+    );
+    assert_eq!(nav_files(&notes), files, "refused reopen wrote notes");
+
+    let out = n.ok(&["move", "thread", "T1", "api"]);
+    assert!(out.starts_with("Moved thread T1 to api\n"), "{out}");
+    assert_eq!(
+        n.ok(&["show", "api", "--history"]),
+        "History of api:\n- thread general.T1 in general.api (2026-01-01; closed 2026-01-02): Old orphan\n"
+    );
+    assert!(
+        n.ok(&["reopen", "thread", "T1"])
+            .starts_with("Reopened thread T1\n")
+    );
+}
+
+#[cfg(unix)]
+fn legacy_done_thread(dir: &Path, about: Option<&str>) {
+    fs::create_dir_all(dir.join("topics")).unwrap();
+    if let Some(about) = about {
+        fs::write(
+            dir.join("about.md"),
+            format!("<!-- blt-loop navigator v1 -->\n{about}\n"),
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.join("index.md"),
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 0\n\nOpen threads: 0 (open.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("open.md"),
+        "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T9 2026-01-01 api: Old done (done 2026-01-02)\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("topics/api.md"),
+        "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n\n- 2026-02-01: Old choice\n",
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_legacy_numbers_survive_removals() {
+    let (n, _git) = Navigator::new("navlegnums");
+    let notes = n.main.join(".navigator");
+
+    for remove in [
+        &["remove", "thread", "T9"][..],
+        &["remove", "topic", "api"][..],
+    ] {
+        if notes.exists() {
+            fs::remove_dir_all(&notes).unwrap();
+        }
+        legacy_done_thread(&notes, None);
+        let out = n.ok(remove);
+        assert!(out.starts_with("Removed"), "{out}");
+        if remove[1] == "topic" {
+            n.ok(&["topic", "api"]);
+        }
+        assert!(
+            n.ok(&["open", "api", "Fresh work"])
+                .starts_with("Opened T10 in api: Fresh work\n"),
+            "{remove:?}"
+        );
+    }
+
+    fs::remove_dir_all(&notes).unwrap();
+    legacy_done_thread(&notes, None);
+    let zed = notes.join("chapters/zed");
+    legacy_done_thread(&zed, Some("Later work"));
+    let out = n.ok(&["remove", "chapter", "zed"]);
+    assert!(out.starts_with("Removed chapter zed.\n"), "{out}");
+    n.ok(&["chapter", "zed", "Again"]);
+    n.ok(&["topic", "zed.api"]);
+    assert!(
+        n.ok(&["open", "zed.api", "Fresh work"])
+            .starts_with("Opened zed.T10 in zed.api: Fresh work\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_legacy_numbers_survive_rename() {
+    let (n2, _git2) = Navigator::new("navlegfirst");
+    let notes2 = n2.main.join(".navigator");
+    legacy_done_thread(&notes2, None);
+    legacy_done_thread(&notes2.join("chapters/alpha"), Some("First"));
+    let out = n2.ok(&["rename", "chapter", "alpha", "gamma"]);
+    assert!(out.starts_with("Renamed chapter alpha to gamma\n"), "{out}");
+    n2.ok(&["topic", "gamma.api"]);
+    assert!(
+        n2.ok(&["open", "gamma.api", "Fresh work"])
+            .starts_with("Opened gamma.T10 in gamma.api: Fresh work\n")
+    );
+    n2.ok(&["chapter", "alpha", "First again"]);
+    n2.ok(&["topic", "alpha.api"]);
+    assert!(
+        n2.ok(&["open", "alpha.api", "Fresh work"])
+            .starts_with("Opened alpha.T10 in alpha.api: Fresh work\n")
+    );
+
+    let (n, _git) = Navigator::new("navlegrename");
+    let notes = n.main.join(".navigator");
+    legacy_done_thread(&notes, None);
+    legacy_done_thread(&notes.join("chapters/alpha"), Some("First"));
+    legacy_done_thread(&notes.join("chapters/beta"), Some("Second"));
+    let beta_open = notes.join("chapters/beta/open.md");
+    fs::write(
+        &beta_open,
+        "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T12 2026-01-01 api: Old done (done 2026-01-02)\n",
+    )
+    .unwrap();
+
+    n.ok(&["remove", "thread", "beta.T12"]);
+    n.ok(&["remove", "chapter", "beta"]);
+    let out = n.ok(&["rename", "chapter", "alpha", "beta"]);
+    assert!(out.starts_with("Renamed chapter alpha to beta\n"), "{out}");
+    n.ok(&["topic", "beta.api"]);
+    assert!(
+        n.ok(&["open", "beta.api", "Fresh work"])
+            .starts_with("Opened beta.T13 in beta.api: Fresh work\n")
+    );
+    n.ok(&["chapter", "alpha", "First again"]);
+    n.ok(&["topic", "alpha.api"]);
+    assert!(
+        n.ok(&["open", "alpha.api", "Fresh work"])
+            .starts_with("Opened alpha.T10 in alpha.api: Fresh work\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_stale_open_row_is_not_in_force() {
+    let (n, _git) = Navigator::new("navstale");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["open", "api", "Stuck work"]);
+    n.ok(&["done", "T1"]);
+    n.ok(&["close", "topic", "api", "Frozen"]);
+
+    fs::write(
+        notes.join("open.md"),
+        "<!-- blt-loop navigator v2 -->\n# Open threads\n\n- [ ] T1 2026-01-01 api: Stuck work\n",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("history.md"),
+        "<!-- blt-loop navigator v2 -->\n# Closed threads\n\n",
+    )
+    .unwrap();
+
+    let before = nav_files(&notes);
+    let start = n.ok(&[]);
+    assert!(start.contains("Open threads: 0 (open.md)"), "{start}");
+    assert!(
+        start.contains("--- open threads ---\n\n- none\n"),
+        "{start}"
+    );
+    let out = n.ok(&["show", "chapter", "general"]);
+    assert!(out.contains("- api: closed "), "{out}");
+    assert!(out.contains(": Frozen\n"), "{out}");
+    assert!(out.contains("--- open threads ---\n\n- none\n"), "{out}");
+    let found = n.ok(&["find", "Stuck"]);
+    assert_eq!(
+        found, "- thread general.T1 in general.api (closed by topic general.api): Stuck work\n",
+        "{found}"
+    );
+    assert_eq!(nav_files(&notes), before, "reads changed notes files");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_numbers_are_not_reused() {
+    let (n, _git) = Navigator::new("navnumbers");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "One"]);
+    n.ok(&["decide", "api", "Two"]);
+    n.ok(&["remove", "decision", "api", "2"]);
+    assert!(
+        n.ok(&["decide", "api", "Three"])
+            .starts_with("Noted in api (decision 3): Three\n")
+    );
+
+    n.ok(&["open", "api", "First"]);
+    n.ok(&["open", "api", "Second"]);
+    n.ok(&["remove", "thread", "T2"]);
+    assert!(
+        n.ok(&["open", "api", "Third"])
+            .starts_with("Opened T3 in api: Third\n")
+    );
+
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["open", "zed.db", "Chapter thread"]);
+    n.ok(&["rename", "chapter", "zed", "renamed"]);
+    assert!(
+        n.ok(&["open", "renamed.db", "After rename"])
+            .starts_with("Opened renamed.T2 in renamed.db: After rename\n")
+    );
+    n.ok(&["remove", "chapter", "renamed"]);
+    n.ok(&["chapter", "renamed", "Made again"]);
+    n.ok(&["topic", "renamed.db"]);
+    assert!(
+        n.ok(&["open", "renamed.db", "Recreated chapter thread"])
+            .starts_with("Opened renamed.T3 in renamed.db: Recreated chapter thread\n")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_chapter_edits_require_a_readable_current_marker() {
+    let (_dir, so) = nav_fault_lib("current");
+    for (args, success, new_current) in [
+        (
+            &["close", "chapter", "zed", "Done"][..],
+            "Closed chapter zed\n",
+            "general",
+        ),
+        (
+            &["remove", "chapter", "zed"][..],
+            "Removed chapter zed.\n",
+            "general",
+        ),
+        (
+            &["rename", "chapter", "zed", "renamed"][..],
+            "Renamed chapter zed to renamed\n",
+            "renamed",
+        ),
+    ] {
+        for has_marker in [true, false] {
+            let name = format!("navcurrent-{}-{has_marker}", args[0]);
+            let (n, _git) = Navigator::new(&name);
+            let notes = n.main.join(".navigator");
+            let marker = notes.join("current.md");
+            n.ok(&["make"]);
+            n.ok(&["chapter", "other", "Other work"]);
+            n.ok(&["chapter", "zed", "Later work"]);
+            n.ok(&["topic", "zed.db"]);
+            n.ok(&["decide", "zed.db", "Use files"]);
+            if has_marker {
+                n.ok(&["use", "zed"]);
+                let before = nav_files(&notes);
+                let mut cmd = n.command(&n.main, args);
+                cmd.env("LD_PRELOAD", &so)
+                    .env("BLT_TEST_NAV_READ_FAIL_AT", &marker);
+                let (code, out, err) = n.output(cmd);
+                assert_eq!(code, Some(2), "{args:?}: {out}{err}");
+                assert!(out.is_empty(), "{args:?}: {out}");
+                assert_eq!(
+                    err,
+                    format!(
+                        "blt-loop: cannot read {}; the notes did not change.\n",
+                        marker.display()
+                    )
+                );
+                assert_eq!(nav_files(&notes), before, "{args:?}");
+                let start = n.ok(&[]);
+                assert!(
+                    start.contains("\n- zed (current): Later work (open threads: 0)\n"),
+                    "{start}"
+                );
+            } else {
+                assert!(!marker.exists());
+            }
+            let out = n.ok(args);
+            assert!(out.starts_with(success), "{args:?}: {out}");
+            let current = if has_marker {
+                assert_eq!(
+                    fs::read_to_string(&marker).unwrap(),
+                    format!("<!-- blt-loop navigator v1 -->\n{new_current}\n")
+                );
+                new_current
+            } else {
+                assert!(!marker.exists());
+                "general"
+            };
+            let start = n.ok(&[]);
+            assert!(
+                start.contains(&format!("\n- {current} (current): ")),
+                "{start}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_reports_committed_remove_and_rolls_back_rename() {
+    let (n, _git) = Navigator::new("navcommit");
+    let notes = n.main.join(".navigator");
+    let (_dir, so) = nav_fault_lib("commit");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["chapter", "zed", "Later work"]);
+    n.ok(&["topic", "zed.db"]);
+    n.ok(&["decide", "zed.db", "Use files"]);
+    n.ok(&["open", "zed.db", "Pick a store"]);
+    n.ok(&["use", "zed"]);
+    let before = nav_files(&notes);
+
+    let (code, out, err) = n.output({
+        let mut cmd = n.command(&n.main, &["remove", "chapter", "zed"]);
+        cmd.env("LD_PRELOAD", &so)
+            .env(
+                "BLT_TEST_NAV_FAIL_IF_MISSING",
+                notes.join("chapters/zed/topics/db.md"),
+            )
+            .env("BLT_TEST_NAV_FAIL_AT", notes.join("current.md"));
+        cmd
+    });
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: cannot write {}\n",
+            notes.join("current.md").display()
+        )
+    );
+    assert_eq!(nav_files(&notes), before);
+    assert!(nav_journals(&[&notes]).is_empty());
+    assert!(nav_leftovers(&notes).is_empty());
+
+    let (code, out, err) = n.output({
+        let mut cmd = n.command(&n.main, &["remove", "chapter", "zed"]);
+        cmd.env("LD_PRELOAD", &so).env(
+            "BLT_TEST_NAV_PRUNE_FAIL_AT",
+            notes.join("chapters/zed/topics"),
+        );
+        cmd
+    });
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(
+        out,
+        "Removed chapter zed.\nRemoved topic zed.db.\nRemoved decision zed.db 1.\nRemoved thread zed.T1.\nCurrent chapter is now general\nIf these notes are kept in Git or another tool, older copies may still have this text.\n",
+        "{out}"
+    );
+    assert!(err.is_empty(), "{err}");
+    assert!(
+        notes.join("chapters/zed").is_dir(),
+        "pruned dirs remain after the injected rmdir failure"
+    );
+    assert!(!notes.join("chapters/zed/topics/db.md").exists());
+    let left = nav_journals(&[&notes]);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(
+        left[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(".done"),
+        "{left:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\ngeneral\n"
+    );
+    let out = n.ok(&[]);
+    assert!(!out.contains("zed"), "{out}");
+    assert!(nav_journals(&[&notes]).is_empty(), "journal not cleared");
+    assert!(nav_leftovers(&notes).is_empty());
+    assert!(!notes.join("chapters/zed").exists());
+    assert_eq!(
+        n.refused(&["use", "zed"]),
+        format!(
+            "blt-loop: there is no chapter zed in {}.\nNext: blt-loop navigate chapter zed TEXT\n",
+            notes.display()
+        )
+    );
+
+    n.ok(&["chapter", "alpha", "Parallel work"]);
+    n.ok(&["topic", "alpha.api"]);
+    n.ok(&["open", "alpha.api", "Carry over"]);
+    n.ok(&["chapter", "beta", "Other work"]);
+    let out = n.ok(&["move", "alpha.api", "beta"]);
+    assert!(
+        out.starts_with("Moved topic alpha.api to beta.api\nMoved thread alpha.T1 to beta.T1\n"),
+        "{out}"
+    );
+    n.ok(&["remove", "chapter", "beta"]);
+    n.ok(&["use", "alpha"]);
+    let out = n.ok(&["rename", "chapter", "alpha", "beta"]);
+    assert!(out.starts_with("Renamed chapter alpha to beta\n"), "{out}");
+    let beta_history = n.ok(&["show", "chapter", "beta", "--history"]);
+    assert!(
+        beta_history.contains("- thread beta.T1 in beta.api (")
+            && beta_history.contains("moved to beta.T1"),
+        "{beta_history}"
+    );
+
+    let before = nav_files(&notes);
+    let (code, out, err) = n.output({
+        let mut cmd = n.command(&n.main, &["rename", "chapter", "beta", "gamma"]);
+        cmd.env("LD_PRELOAD", &so)
+            .env(
+                "BLT_TEST_NAV_FAIL_AFTER",
+                notes.join("chapters/gamma/history.md"),
+            )
+            .env("BLT_TEST_NAV_FAIL_AT", notes.join("current.md"));
+        cmd
+    });
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: cannot write {}\n",
+            notes.join("current.md").display()
+        )
+    );
+    assert_eq!(nav_files(&notes), before);
+    assert!(nav_journals(&[&notes]).is_empty());
+    assert!(nav_leftovers(&notes).is_empty());
+    assert!(!notes.join("chapters/gamma").exists());
+    assert!(notes.join("chapters/beta/history.md").is_file());
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["rename", "chapter", "beta", "gamma"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_PAUSE_AT", notes.join("current.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    let moved = fs::read_to_string(notes.join("chapters/gamma/history.md")).unwrap();
+    assert!(moved.contains("moved to gamma.T1"), "{moved}");
+    assert!(!notes.join("chapters/beta").exists());
+    child.kill();
+    let (_code, out, _err) = child.finish();
+    assert!(out.is_empty(), "{out}");
+    let history = n.ok(&["show", "chapter", "beta", "--history"]);
+    assert_eq!(history, beta_history, "{history}");
+    assert_eq!(nav_files(&notes), before);
+    assert!(nav_journals(&[&notes]).is_empty());
+    assert!(
+        nav_leftovers(&notes).is_empty(),
+        "{:?}",
+        nav_leftovers(&notes)
+    );
+
+    let out = n.ok(&["rename", "chapter", "beta", "gamma"]);
+    assert!(out.starts_with("Renamed chapter beta to gamma\n"), "{out}");
+    let history = n.ok(&["show", "chapter", "gamma", "--history"]);
+    assert_eq!(
+        history,
+        beta_history
+            .replace("History of beta:", "History of gamma:")
+            .replace("beta.", "gamma."),
+        "{history}"
+    );
+    let out = n.ok(&["show", "chapter", "gamma"]);
+    assert!(
+        out.contains("--- open threads (gamma) ---\n\n- none\n"),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(notes.join("current.md")).unwrap(),
+        "<!-- blt-loop navigator v1 -->\ngamma\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_recovers_interrupted_rename_and_remove() {
+    let (n, _git) = Navigator::new("navintr");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    n.ok(&["open", "api", "Live thread"]);
+    let api = notes.join("topics/api.md");
+    let index = notes.join("index.md");
+    let (_dir, so) = nav_fault_lib("intr");
+    let before = nav_files(&notes);
+
+    for args in [
+        vec!["rename", "topic", "api", "core"],
+        vec!["remove", "topic", "api"],
+    ] {
+        let mut child = NavChild::spawn(
+            n.command(&n.main, &args)
+                .env("LD_PRELOAD", &so)
+                .env("BLT_TEST_NAV_PAUSE_AT", &index),
+        );
+        child.wait_line(b"nav-paused\n");
+        assert!(!api.exists(), "{args:?}");
+        child.kill();
+        let (_code, out, _err) = child.finish();
+        assert!(out.is_empty(), "{args:?}: {out}");
+
+        let out = n.ok(&["show", "api"]);
+        assert!(out.contains("Keep v1"), "{args:?}: {out}");
+        assert_eq!(nav_files(&notes), before, "{args:?}");
+        assert!(nav_journals(&[&notes]).is_empty(), "{args:?}");
+        assert!(
+            nav_leftovers(&notes).is_empty(),
+            "{args:?}: {:?}",
+            nav_leftovers(&notes)
+        );
+    }
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["rename", "topic", "api", "core"])
+            .env("LD_PRELOAD", &so)
+            .env("BLT_TEST_NAV_FAIL_AFTER", notes.join("topics/core.md"))
+            .env("BLT_TEST_NAV_FAIL_AT", &index),
+    );
+    let (code, out, err) = child.finish();
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(err, format!("blt-loop: cannot write {}\n", index.display()));
+    assert_eq!(nav_files(&notes), before);
+    assert!(nav_journals(&[&notes]).is_empty());
+    assert!(
+        nav_leftovers(&notes).is_empty(),
+        "{:?}",
+        nav_leftovers(&notes)
+    );
+    assert!(
+        n.ok(&["rename", "topic", "api", "core"])
+            .starts_with("Renamed topic api to core\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_remove_refuses_bare_repository() {
+    let (n, git) = Navigator::new("navrealbare");
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+
+    let parent = n.main.parent().unwrap().join("bareparent");
+    fs::create_dir(&parent).unwrap();
+    let out = Command::new("git")
+        .args(["clone", "--bare"])
+        .arg(&n.main)
+        .arg(parent.join(".git"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    copy_tree(&n.main.join(".blt"), &parent.join(".blt"));
+    copy_tree(&n.main.join(".navigator"), &parent.join(".navigator"));
+
+    let linked = n.main.parent().unwrap().join("linked");
+    git(
+        &parent,
+        &[
+            "--git-dir=.git",
+            "worktree",
+            "add",
+            "-qb",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let registry = linked.join(".blt");
+    let branch_notes = linked.join(".navigator");
+    for args in [
+        ["make"].as_slice(),
+        ["topic", "api"].as_slice(),
+        ["decide", "api", "On the branch"].as_slice(),
+    ] {
+        let mut cmd = n.command(&linked, args);
+        cmd.env("BLT_DIR", &registry);
+        let (code, out, err) = n.output(cmd);
+        assert_eq!(code, Some(0), "{args:?} {out}{err}");
+    }
+
+    let main_registry = nav_files(&parent.join(".blt"));
+    let main_notes = nav_files(&parent.join(".navigator"));
+    let linked_registry = nav_files(&registry);
+    let linked_notes = nav_files(&branch_notes);
+    let bare_index = fs::read(parent.join(".git").join("index")).ok();
+    let linked_index = fs::read(nav_git_index(&linked)).unwrap();
+    let unchanged = || {
+        assert_eq!(nav_files(&parent.join(".blt")), main_registry);
+        assert_eq!(nav_files(&parent.join(".navigator")), main_notes);
+        assert_eq!(nav_files(&registry), linked_registry);
+        assert_eq!(nav_files(&branch_notes), linked_notes);
+        assert_eq!(fs::read(parent.join(".git").join("index")).ok(), bare_index);
+        assert_eq!(fs::read(nav_git_index(&linked)).unwrap(), linked_index);
+    };
+
+    let (code, out, err) = n.run_in(&linked, &["remove", "decision", "api", "1"]);
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: {} is a linked worktree of a bare repository: there is no main checkout with the registry.\n",
+            linked.display()
+        )
+    );
+    assert_eq!(n.run_in(&linked, &["find", "Keep v1"]), (code, out, err));
+    unchanged();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_chapter_rename_does_not_reuse_thread_ids() {
+    let (n, _git) = Navigator::new("navrenameids");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "db"]);
+    n.ok(&["open", "db", "First"]);
+
+    n.ok(&["chapter", "alpha", "Alpha work"]);
+    n.ok(&["move", "general.db", "alpha"]);
+    n.ok(&["remove", "chapter", "alpha"]);
+    n.ok(&["chapter", "beta", "Beta work"]);
+    n.ok(&["topic", "beta.db"]);
+    n.ok(&["open", "beta.db", "Unrelated"]);
+
+    let files = nav_files(&notes);
+    let (code, out, err) = n.run_in(&n.main, &["rename", "chapter", "beta", "alpha"]);
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(err, "blt-loop: thread alpha.T1 was already used.\n");
+    assert_eq!(nav_files(&notes), files);
+    assert_eq!(
+        n.refused(&["done", "general.T1"]),
+        "blt-loop: general.T1 was moved to alpha.T1.\nNext: blt-loop navigate done alpha.T1\n"
+    );
+    assert_eq!(
+        n.ok(&["find", "beta.T1"]),
+        "- thread beta.T1 in beta.db (open): Unrelated\n"
+    );
+    assert_eq!(n.ok(&["find", "alpha.T1"]), "No notes match.\n");
+
+    assert!(
+        n.ok(&["rename", "chapter", "beta", "gamma"])
+            .starts_with("Renamed chapter beta to gamma\n")
+    );
+    assert!(
+        n.ok(&["rename", "chapter", "gamma", "beta"])
+            .starts_with("Renamed chapter gamma to beta\n")
+    );
+    assert!(n.ok(&["show", "beta.db"]).contains("beta.T1"));
+
+    n.ok(&["topic", "general.misc"]);
+    n.ok(&["open", "general.misc", "Carry"]);
+    n.ok(&["chapter", "zed", "Zed work"]);
+    n.ok(&["move", "general.misc", "zed"]);
+    assert!(
+        n.ok(&["rename", "chapter", "zed", "omega"])
+            .starts_with("Renamed chapter zed to omega\n")
+    );
+    assert_eq!(
+        n.refused(&["done", "general.T2"]),
+        "blt-loop: general.T2 was moved to omega.T1.\nNext: blt-loop navigate done omega.T1\n"
+    );
+
+    n.ok(&["topic", "general.spare"]);
+    n.ok(&["open", "general.spare", "Gone"]);
+    n.ok(&["chapter", "xray", "Xray work"]);
+    n.ok(&["move", "general.spare", "xray"]);
+    n.ok(&["remove", "thread", "xray.T1"]);
+    assert!(
+        n.ok(&["rename", "chapter", "xray", "why"])
+            .starts_with("Renamed chapter xray to why\n")
+    );
+    assert_eq!(
+        n.refused(&["done", "general.T3"]),
+        "blt-loop: general.T3 was moved to xray.T1.\nNext: blt-loop navigate done xray.T1\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_place_refuses_unreadable_pause_state() {
+    let (n, _git) = Navigator::new("navplacestate");
+    let notes = n.main.parent().unwrap().join("placed-notes");
+    n.ok(&["place", "../placed-notes"]);
+    n.ok(&["pause"]);
+    let state = notes.join(".state.json");
+    let files = nav_files(&notes);
+    let loop_bytes = fs::read(n.loop_file()).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o000)).unwrap();
+    let fallback = fs::read(&state).is_ok();
+    if fallback {
+        fs::write(&state, b"not a state file\n").unwrap();
+    }
+    let target = n.main.parent().unwrap().join("new-place");
+    for arg in [target.to_str().unwrap(), "bad\npath"] {
+        let (code, out, err) = n.run_in(&n.main, &["place", arg]);
+        assert_eq!(code, Some(2), "{arg:?} {out}");
+        assert!(out.is_empty(), "{out}");
+        assert_eq!(
+            err,
+            format!(
+                "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+                state.display()
+            )
+        );
+        assert!(!target.exists(), "target dir was made");
+    }
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o644)).unwrap();
+    if fallback {
+        assert_eq!(fs::read(&state).unwrap(), b"not a state file\n");
+        fs::write(&state, &files[&state]).unwrap();
+    }
+    assert_eq!(nav_files(&notes), files);
+    assert_eq!(fs::read(n.loop_file()).unwrap(), loop_bytes);
+    assert!(n.ok(&[]).contains("Paused"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_start_counts_stale_legacy_chapter_threads() {
+    let (n, _git) = Navigator::new("navstalestart");
+    let notes = n.main.join(".navigator");
+    legacy_done_thread(&notes, None);
+    let alpha = notes.join("chapters").join("alpha");
+    legacy_done_thread(&alpha, Some("First"));
+    fs::write(
+        alpha.join("index.md"),
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 1\n\nOpen threads: 1 (open.md)\n",
+    )
+    .unwrap();
+
+    let before = nav_files(&notes);
+    let out = n.ok(&[]);
+    assert!(out.contains("- alpha: First (open threads: 0)\n"), "{out}");
+    let show = n.ok(&["show", "chapter", "alpha"]);
+    assert!(
+        show.contains("- api: decisions 1, open threads 0"),
+        "{show}"
+    );
+    assert!(show.contains("Open threads: 0 (open.md)"), "{show}");
+    assert_eq!(
+        n.ok(&["find", "alpha.T9"]),
+        "- thread alpha.T9 in alpha.api (closed): Old done\n"
+    );
+    assert_eq!(nav_files(&notes), before, "reads changed notes");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_rename_reserves_dangling_legacy_thread_id() {
+    let (n, _git) = Navigator::new("navrenamelegacy");
+    let notes = n.main.join(".navigator");
+    fs::create_dir_all(notes.join("topics")).unwrap();
+    fs::write(
+        notes.join("index.md"),
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 0\n\nOpen threads: 0 (open.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("open.md"),
+        "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T9 2026-01-01 api: Old done (moved to alpha.T12 2026-01-02)\n",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("topics/api.md"),
+        "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n\n- 2026-02-01: Old choice\n",
+    )
+    .unwrap();
+    let beta = notes.join("chapters").join("beta");
+    fs::create_dir_all(beta.join("topics")).unwrap();
+    fs::write(
+        beta.join("about.md"),
+        "<!-- blt-loop navigator v1 -->\nBeta work\n",
+    )
+    .unwrap();
+    fs::write(
+        beta.join("index.md"),
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 0\n\nOpen threads: 0 (open.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        beta.join("open.md"),
+        "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T9 2026-01-01 api: Beta done (done 2026-01-03)\n",
+    )
+    .unwrap();
+    fs::write(
+        beta.join("topics/api.md"),
+        "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n\n- 2026-02-01: Beta choice\n",
+    )
+    .unwrap();
+
+    assert!(
+        n.ok(&["rename", "chapter", "beta", "alpha"])
+            .starts_with("Renamed chapter beta to alpha\n")
+    );
+    assert!(
+        n.ok(&["open", "alpha.api", "Fresh"])
+            .starts_with("Opened alpha.T13 in alpha.api: Fresh\n")
+    );
+    assert_eq!(
+        n.refused(&["done", "general.T9"]),
+        "blt-loop: general.T9 was moved to alpha.T12.\nNext: blt-loop navigate done alpha.T12\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_legacy_move_row_stays_out_of_recreated_topic() {
+    let (n, _git) = Navigator::new("navlegacymove");
+    let notes = n.main.join(".navigator");
+    fs::create_dir_all(notes.join("topics")).unwrap();
+    fs::write(
+        notes.join("index.md"),
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 0\n\nOpen threads: 0 (open.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("open.md"),
+        "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T1 2026-01-01 api: Old thread (moved to alpha.T1 2026-01-02)\n",
+    )
+    .unwrap();
+    fs::write(
+        notes.join("topics/api.md"),
+        "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n",
+    )
+    .unwrap();
+    let alpha = notes.join("chapters").join("alpha");
+    fs::create_dir_all(alpha.join("topics")).unwrap();
+    fs::write(
+        alpha.join("about.md"),
+        "<!-- blt-loop navigator v1 -->\nAlpha work\n",
+    )
+    .unwrap();
+    fs::write(
+        alpha.join("index.md"),
+        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        alpha.join("open.md"),
+        "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [ ] T1 2026-01-01 api: Old thread\n",
+    )
+    .unwrap();
+    fs::write(
+        alpha.join("topics/api.md"),
+        "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n",
+    )
+    .unwrap();
+
+    let before = nav_files(&notes);
+    let alpha_before = nav_files(&alpha);
+    assert_eq!(
+        n.ok(&["show", "general.api", "--history"]),
+        "History of general.api:\n- none\n"
+    );
+    let chapter_history = "History of general:\n- thread general.T1 in general.api (2026-01-01; closed 2026-01-02; moved to alpha.T1): Old thread\n";
+    assert_eq!(
+        n.ok(&["show", "chapter", "general", "--history"]),
+        chapter_history
+    );
+    let show_api = n.ok(&["show", "general.api"]);
+    assert!(
+        !show_api.contains("Old thread") && !show_api.contains("T1"),
+        "{show_api}"
+    );
+    assert_eq!(
+        n.ok(&["find", "general.T1"]),
+        "- thread general.T1 in general.api (closed): Old thread\n"
+    );
+    assert_eq!(nav_files(&notes), before, "reads changed notes");
+
+    assert_eq!(
+        n.ok(&["remove", "topic", "general.api"]),
+        "Removed topic general.api.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n"
+    );
+    assert_eq!(
+        n.ok(&["show", "chapter", "general", "--history"]),
+        chapter_history
+    );
+    assert_eq!(
+        n.refused(&["done", "general.T1"]),
+        "blt-loop: general.T1 was moved to alpha.T1.\nNext: blt-loop navigate done alpha.T1\n"
+    );
+    assert_eq!(nav_files(&alpha), alpha_before);
+
+    n.ok(&["topic", "general.api"]);
+    n.ok(&["rename", "topic", "general.api", "web"]);
+    assert_eq!(
+        n.ok(&["show", "general.web", "--history"]),
+        "History of general.web:\n- none\n"
+    );
+    assert_eq!(
+        n.ok(&["show", "chapter", "general", "--history"]),
+        chapter_history
+    );
+    assert_eq!(nav_files(&alpha), alpha_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_dangling_legacy_move_id_reserved_for_open_and_move() {
+    {
+        let (n, _git) = Navigator::new("navdanglingopen");
+        let notes = n.main.join(".navigator");
+        fs::create_dir_all(notes.join("topics")).unwrap();
+        fs::write(
+            notes.join("index.md"),
+            "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n",
+        )
+        .unwrap();
+        fs::write(
+            notes.join("open.md"),
+            "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T9 2026-01-01 api: Old work (moved to gamma.T1 2026-01-02)\n",
+        )
+        .unwrap();
+
+        n.ok(&["chapter", "gamma", "New"]);
+        n.ok(&["topic", "gamma.db"]);
+        let out = n.ok(&["open", "gamma.db", "Unrelated new work"]);
+        assert!(
+            out.starts_with("Opened gamma.T2 in gamma.db: Unrelated new work\n"),
+            "{out}"
+        );
+        assert_eq!(
+            n.refused(&["done", "general.T9"]),
+            "blt-loop: general.T9 was moved to gamma.T1.\nNext: blt-loop navigate done gamma.T1\n"
+        );
+        assert_eq!(n.ok(&["find", "gamma.T1"]), "No notes match.\n");
+        assert_eq!(
+            n.ok(&["find", "gamma.T2"]),
+            "- thread gamma.T2 in gamma.db (open): Unrelated new work\n"
+        );
+        let out = n.ok(&["open", "gamma.db", "Second new work"]);
+        assert!(
+            out.starts_with("Opened gamma.T3 in gamma.db: Second new work\n"),
+            "{out}"
+        );
+
+        n.ok(&["remove", "thread", "general.T9"]);
+        n.ok(&["remove", "chapter", "gamma"]);
+        n.ok(&["chapter", "gamma", "Again"]);
+        n.ok(&["topic", "gamma.db"]);
+        let out = n.ok(&["open", "gamma.db", "After remove"]);
+        assert!(
+            out.starts_with("Opened gamma.T4 in gamma.db: After remove\n"),
+            "{out}"
+        );
+    }
+
+    {
+        let (n, _git) = Navigator::new("navdanglingmove");
+        let notes = n.main.join(".navigator");
+        fs::create_dir_all(notes.join("topics")).unwrap();
+        fs::write(
+            notes.join("index.md"),
+            "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n",
+        )
+        .unwrap();
+        fs::write(
+            notes.join("open.md"),
+            "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T9 2026-01-01 api: Old work (moved to gamma.T1 2026-01-02)\n- [ ] T10 2026-01-01 api: Live work\n",
+        )
+        .unwrap();
+        fs::write(
+            notes.join("topics/api.md"),
+            "<!-- blt-loop navigator v1 -->\n# api\n\n## Decisions\n",
+        )
+        .unwrap();
+
+        n.ok(&["chapter", "gamma", "New"]);
+        let out = n.ok(&["move", "general.api", "gamma"]);
+        assert!(
+            out.starts_with(
+                "Moved topic general.api to gamma.api\nMoved thread general.T10 to gamma.T2\n"
+            ),
+            "{out}"
+        );
+        assert_eq!(
+            n.refused(&["done", "general.T9"]),
+            "blt-loop: general.T9 was moved to gamma.T1.\nNext: blt-loop navigate done gamma.T1\n"
+        );
+        assert_eq!(n.ok(&["find", "gamma.T1"]), "No notes match.\n");
+        assert_eq!(
+            n.ok(&["find", "gamma.T2"]),
+            "- thread gamma.T2 in gamma.api (open): Live work\n"
+        );
+        let out = n.ok(&["open", "gamma.api", "Next work"]);
+        assert!(
+            out.starts_with("Opened gamma.T3 in gamma.api: Next work\n"),
+            "{out}"
+        );
+    }
+
+    {
+        let (n, _git) = Navigator::new("navdanglingrem");
+        let notes = n.main.join(".navigator");
+        fs::create_dir_all(notes.join("topics")).unwrap();
+        fs::write(
+            notes.join("index.md"),
+            "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- none\n\nOpen threads: 0 (open.md)\n",
+        )
+        .unwrap();
+        fs::write(
+            notes.join("open.md"),
+            "<!-- blt-loop navigator v1 -->\n# Open threads\n\n- [x] T9 2026-01-01 api: Old work (moved to gamma.T1 2026-01-02)\n",
+        )
+        .unwrap();
+
+        n.ok(&["remove", "thread", "T9"]);
+        n.ok(&["chapter", "gamma", "New"]);
+        n.ok(&["topic", "gamma.db"]);
+        let out = n.ok(&["open", "gamma.db", "Fresh"]);
+        assert!(
+            out.starts_with("Opened gamma.T2 in gamma.db: Fresh\n"),
+            "{out}"
+        );
+    }
 }

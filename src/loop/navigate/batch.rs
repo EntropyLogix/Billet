@@ -1,10 +1,10 @@
 use super::{R, cat, deny_lines, dirname, exists, fsp, is_dir, name_ok, temp_name};
 use crate::path_bytes;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-
 pub(super) enum Failed {
     At(Vec<u8>),
     Make(Vec<Vec<u8>>),
@@ -13,6 +13,7 @@ pub(super) enum Failed {
 }
 
 type PathBytes = Vec<u8>;
+type FileIdentity = (u64, Vec<u8>);
 type WritePlan = (PathBytes, PathBytes, Option<PathBytes>);
 type Manifest = (
     PathBytes,
@@ -20,6 +21,25 @@ type Manifest = (
     Vec<(PathBytes, PathBytes)>,
     Vec<PathBytes>,
     Option<PathBytes>,
+);
+type ExtendedManifest = (
+    PathBytes,
+    Vec<WritePlan>,
+    Vec<(PathBytes, PathBytes)>,
+    Vec<PathBytes>,
+    Option<PathBytes>,
+    Vec<(PathBytes, PathBytes)>,
+    Vec<PathBytes>,
+);
+type NewManifest<T> = (
+    PathBytes,
+    Vec<WritePlan>,
+    Vec<(PathBytes, PathBytes)>,
+    Vec<PathBytes>,
+    Option<PathBytes>,
+    Vec<(PathBytes, PathBytes)>,
+    Vec<PathBytes>,
+    T,
 );
 
 pub(super) struct AtPath {
@@ -50,12 +70,73 @@ fn journal_at(path: &Path) -> impl FnOnce(io::Error) -> Failed + '_ {
     |error| Failed::Journal(at_path(path)(error))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NewFiles {
+    Staged,
+    Sealed,
+    Created,
+    Marked,
+    Linked,
+    None,
+}
+
 struct Plan {
     notes: PathBytes,
     writes: Vec<WritePlan>,
     moves: Vec<(PathBytes, PathBytes)>,
     dirs: Vec<PathBytes>,
+    removals: Vec<(PathBytes, PathBytes)>,
+    prune: Vec<PathBytes>,
     loop_file: Option<PathBytes>,
+    new_writes: BTreeSet<PathBytes>,
+    new_ids: BTreeMap<PathBytes, FileIdentity>,
+    made: BTreeSet<PathBytes>,
+    new_files: NewFiles,
+}
+
+fn manifest_bytes(plan: &Plan) -> Vec<u8> {
+    if !plan.new_writes.is_empty() {
+        let phase = match plan.new_files {
+            NewFiles::Sealed => "sealed",
+            _ => "staged",
+        };
+        let ids = plan
+            .new_ids
+            .iter()
+            .map(|(target, id)| (target.clone(), id.clone()))
+            .collect::<Vec<_>>();
+        serde_json::to_vec(&(
+            &plan.notes,
+            &plan.writes,
+            &plan.moves,
+            &plan.dirs,
+            &plan.loop_file,
+            &plan.removals,
+            &plan.prune,
+            (&plan.new_writes, phase, ids),
+        ))
+        .expect("manifest is serializable")
+    } else if plan.removals.is_empty() && plan.prune.is_empty() {
+        serde_json::to_vec(&(
+            &plan.notes,
+            &plan.writes,
+            &plan.moves,
+            &plan.dirs,
+            &plan.loop_file,
+        ))
+        .expect("manifest is serializable")
+    } else {
+        serde_json::to_vec(&(
+            &plan.notes,
+            &plan.writes,
+            &plan.moves,
+            &plan.dirs,
+            &plan.loop_file,
+            &plan.removals,
+            &plan.prune,
+        ))
+        .expect("manifest is serializable")
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -249,6 +330,34 @@ impl Scope {
         Self::open(Kind::Notes, path, held, held.is_none())
     }
 
+    pub(super) fn place_notes(
+        path: &[u8],
+        settings: &Scope,
+        source: Option<&Scope>,
+    ) -> Result<Scope, AtPath> {
+        let resource = fsp(path);
+        let dir = Self::select(Kind::Notes, &resource, path).ok_or_else(|| {
+            at_path(&resource)(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no existing directory above the resource",
+            ))
+        })?;
+        let held = if same_dir(&settings.dir, &dir) {
+            Some(settings)
+        } else {
+            source.filter(|scope| same_dir(&scope.dir, &dir))
+        };
+        match held {
+            Some(held) => Ok(Scope {
+                kind: Kind::Notes,
+                resource,
+                dir,
+                lock: held.lock.clone(),
+            }),
+            None => Self::open(Kind::Notes, path, None, false),
+        }
+    }
+
     pub(super) fn loop_file(path: &[u8]) -> Result<Scope, AtPath> {
         Self::open(Kind::LoopFile, path, None, true)
     }
@@ -367,15 +476,7 @@ impl Scope {
     fn prepare_in(&self, plan: &Plan, dir: &Path) -> Result<Txn, AtPath> {
         let res = self.res_bytes();
         let new = slot_path(dir, Kind::Notes, &res, "new");
-        let bytes = serde_json::to_vec(&(
-            &plan.notes,
-            &plan.writes,
-            &plan.moves,
-            &plan.dirs,
-            &plan.loop_file,
-        ))
-        .expect("manifest is serializable");
-        write_slot(&new, &bytes).map_err(at_path(&new))?;
+        write_slot(&new, &manifest_bytes(plan)).map_err(at_path(&new))?;
         Ok(Txn {
             active: slot_path(dir, Kind::Notes, &res, "active"),
             done: slot_path(dir, Kind::Notes, &res, "done"),
@@ -501,16 +602,198 @@ impl Scope {
     }
 
     fn manifest(&self, path: &Path) -> io::Result<Plan> {
-        let (notes, writes, moves, dirs, loop_file): Manifest =
-            serde_json::from_slice(&slot_bytes(path)?)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if notes != self.res_bytes() {
+        let bytes = slot_bytes(path)?;
+        let invalid = |e: serde_json::Error| io::Error::new(io::ErrorKind::InvalidData, e);
+        let staged = serde_json::from_slice::<
+            NewManifest<(BTreeSet<PathBytes>, String, Vec<(PathBytes, FileIdentity)>)>,
+        >(&bytes)
+        .ok()
+        .and_then(|(n, w, m, d, l, r, p, (a, phase, ids))| {
+            let new_ids = ids.into_iter().collect();
+            match phase.as_str() {
+                "staged" => Some((
+                    n,
+                    w,
+                    m,
+                    d,
+                    l,
+                    r,
+                    p,
+                    a,
+                    new_ids,
+                    BTreeSet::new(),
+                    NewFiles::Staged,
+                )),
+                "sealed" => Some((
+                    n,
+                    w,
+                    m,
+                    d,
+                    l,
+                    r,
+                    p,
+                    a,
+                    new_ids,
+                    BTreeSet::new(),
+                    NewFiles::Sealed,
+                )),
+                _ => None,
+            }
+        })
+        .or_else(|| {
+            serde_json::from_slice::<NewManifest<(BTreeSet<PathBytes>, String)>>(&bytes)
+                .ok()
+                .and_then(|(n, w, m, d, l, r, p, (a, phase))| match phase.as_str() {
+                    "staged" => Some((
+                        n,
+                        w,
+                        m,
+                        d,
+                        l,
+                        r,
+                        p,
+                        a,
+                        BTreeMap::new(),
+                        BTreeSet::new(),
+                        NewFiles::Staged,
+                    )),
+                    "sealed" => Some((
+                        n,
+                        w,
+                        m,
+                        d,
+                        l,
+                        r,
+                        p,
+                        a,
+                        BTreeMap::new(),
+                        BTreeSet::new(),
+                        NewFiles::Sealed,
+                    )),
+                    _ => None,
+                })
+        });
+        let (
+            notes,
+            writes,
+            moves,
+            dirs,
+            loop_file,
+            removals,
+            prune,
+            new_writes,
+            new_ids,
+            made,
+            new_files,
+        ) =
+            match staged {
+                Some(parsed) => parsed,
+                None => serde_json::from_slice::<
+                    NewManifest<(BTreeSet<PathBytes>, BTreeSet<PathBytes>)>,
+                >(&bytes)
+                .map(|(n, w, m, d, l, r, p, (a, b))| {
+                    (
+                        n,
+                        w,
+                        m,
+                        d,
+                        l,
+                        r,
+                        p,
+                        a,
+                        BTreeMap::new(),
+                        b,
+                        NewFiles::Created,
+                    )
+                })
+                .or_else(|_: serde_json::Error| {
+                    let (n, w, m, d, l, r, p, (a,)): NewManifest<(BTreeSet<PathBytes>,)> =
+                        serde_json::from_slice(&bytes)?;
+                    Ok((
+                        n,
+                        w,
+                        m,
+                        d,
+                        l,
+                        r,
+                        p,
+                        a,
+                        BTreeMap::new(),
+                        BTreeSet::new(),
+                        NewFiles::Marked,
+                    ))
+                })
+                .or_else(|_: serde_json::Error| {
+                    let (n, w, m, d, l, r, p, a): NewManifest<BTreeSet<PathBytes>> =
+                        serde_json::from_slice(&bytes)?;
+                    Ok((
+                        n,
+                        w,
+                        m,
+                        d,
+                        l,
+                        r,
+                        p,
+                        a,
+                        BTreeMap::new(),
+                        BTreeSet::new(),
+                        NewFiles::Linked,
+                    ))
+                })
+                .or_else(|_: serde_json::Error| {
+                    let (n, w, m, d, l, r, p): ExtendedManifest = serde_json::from_slice(&bytes)?;
+                    Ok((
+                        n,
+                        w,
+                        m,
+                        d,
+                        l,
+                        r,
+                        p,
+                        BTreeSet::new(),
+                        BTreeMap::new(),
+                        BTreeSet::new(),
+                        NewFiles::None,
+                    ))
+                })
+                .or_else(|_: serde_json::Error| {
+                    let (n, w, m, d, l): Manifest = serde_json::from_slice(&bytes)?;
+                    Ok((
+                        n,
+                        w,
+                        m,
+                        d,
+                        l,
+                        Vec::new(),
+                        Vec::new(),
+                        BTreeSet::new(),
+                        BTreeMap::new(),
+                        BTreeSet::new(),
+                        NewFiles::None,
+                    ))
+                })
+                .map_err(invalid)?,
+            };
+        let plan = Plan {
+            notes,
+            writes,
+            moves,
+            dirs,
+            loop_file,
+            removals,
+            prune,
+            new_writes,
+            new_ids,
+            made,
+            new_files,
+        };
+        if plan.notes != self.res_bytes() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "names different notes",
             ));
         }
-        if let Some(res) = &loop_file
+        if let Some(res) = &plan.loop_file
             && !clean(res)
         {
             return Err(io::Error::new(
@@ -518,13 +801,7 @@ impl Scope {
                 "names an invalid settings resource",
             ));
         }
-        Ok(Plan {
-            notes,
-            writes,
-            moves,
-            dirs,
-            loop_file,
-        })
+        Ok(plan)
     }
 
     fn check(&self, plan: &Plan, settings: Option<&Path>) -> io::Result<()> {
@@ -558,9 +835,59 @@ impl Scope {
                 return Err(bad(backup));
             }
         }
+        for target in &plan.new_writes {
+            if !plan
+                .writes
+                .iter()
+                .any(|(path, _, backup)| path == target && backup.is_none())
+            {
+                return Err(bad(target));
+            }
+        }
+        for target in &plan.made {
+            if !plan.new_writes.contains(target) {
+                return Err(bad(target));
+            }
+        }
+        for target in plan.new_ids.keys() {
+            if !plan.new_writes.contains(target) {
+                return Err(bad(target));
+            }
+        }
         for (from, to) in &plan.moves {
             if !(clean(from) && clean(to) && inside(&root, from) && inside(&root, to)) {
                 return Err(bad(from));
+            }
+        }
+        for (target, backup) in &plan.removals {
+            if !clean(target) || !inside(&root, target) {
+                return Err(bad(target));
+            }
+            let prefix = cat(&[target, b".tmp."]);
+            let suffix = backup.strip_prefix(prefix.as_slice()).unwrap_or_default();
+            if !clean(backup)
+                || !suffix.ends_with(b".old")
+                || suffix.len() != 10
+                || !suffix[..6].iter().all(u8::is_ascii_alphanumeric)
+            {
+                return Err(bad(backup));
+            }
+            if fs::symlink_metadata(fsp(target)).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                return Err(link(&fsp(target)));
+            }
+        }
+        let chapters = cat(&[&root, b"/chapters"]);
+        for dir in &plan.prune {
+            let path = fsp(dir);
+            let owned = below(&fsp(&chapters), &path)
+                && (path.parent() == Some(&fsp(&chapters))
+                    || (path.file_name().is_some_and(|name| name == "topics")
+                        && path
+                            .parent()
+                            .and_then(|p| p.parent())
+                            .is_some_and(|p| p == fsp(&chapters))));
+            if !clean(dir) || !owned {
+                return Err(bad(dir));
             }
         }
         let notes_paths = plan
@@ -606,6 +933,11 @@ impl Scope {
                 plan.moves
                     .iter()
                     .flat_map(|(from, to)| [from.as_slice(), to.as_slice()]),
+            )
+            .chain(
+                plan.removals
+                    .iter()
+                    .flat_map(|(target, backup)| [target.as_slice(), backup.as_slice()]),
             );
         for path in paths {
             if inside(&root, path)
@@ -699,16 +1031,26 @@ fn read_reference(path: &Path, resource: &[u8]) -> io::Result<Vec<u8>> {
 mod sys {
     use crate::path_bytes;
     use std::ffi::OsStr;
+    use std::fs::File;
     use std::io;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
     use std::path::Path;
 
     const WAIT_OBJECT_0: u32 = 0;
     const WAIT_ABANDONED: u32 = 0x80;
     const WAIT_TIMEOUT: u32 = 0x102;
     const INFINITE: u32 = 0xffff_ffff;
+    const FILE_ID_INFO_CLASS: i32 = 18;
 
     type Handle = *mut core::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(PartialEq, Eq)]
+    pub(super) struct FileId {
+        pub(super) volume: u64,
+        pub(super) id: [u8; 16],
+    }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -716,6 +1058,32 @@ mod sys {
         fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
         fn ReleaseMutex(handle: Handle) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
+        fn GetFileInformationByHandleEx(
+            handle: Handle,
+            class: i32,
+            info: *mut FileId,
+            size: u32,
+        ) -> i32;
+    }
+
+    pub(super) fn file_id(file: &File) -> io::Result<FileId> {
+        let mut id = FileId {
+            volume: 0,
+            id: [0; 16],
+        };
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FILE_ID_INFO_CLASS,
+                &mut id,
+                size_of::<FileId>() as u32,
+            )
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(id)
+        }
     }
 
     pub(super) struct Mutex(Handle);
@@ -767,6 +1135,10 @@ pub(super) struct Batch {
     writes: Vec<(PathBytes, Vec<u8>)>,
     pub(super) moves: Vec<(PathBytes, PathBytes)>,
     dirs: Vec<(PathBytes, Vec<Vec<u8>>)>,
+    removals: Vec<PathBytes>,
+    prune: Vec<PathBytes>,
+    checked_removals: BTreeMap<PathBytes, fs::File>,
+    new_writes: BTreeSet<PathBytes>,
 }
 
 impl Batch {
@@ -775,11 +1147,35 @@ impl Batch {
             writes: Vec::new(),
             moves: Vec::new(),
             dirs: Vec::new(),
+            removals: Vec::new(),
+            prune: Vec::new(),
+            checked_removals: Default::default(),
+            new_writes: Default::default(),
+        }
+    }
+
+    pub(super) fn remove(&mut self, target: PathBytes) {
+        self.removals.push(target);
+    }
+
+    pub(super) fn remove_checked(&mut self, target: PathBytes, file: fs::File) {
+        self.checked_removals.insert(target.clone(), file);
+        self.remove(target);
+    }
+
+    pub(super) fn prune(&mut self, dir: PathBytes) {
+        if !self.prune.contains(&dir) {
+            self.prune.push(dir);
         }
     }
 
     pub(super) fn write(&mut self, target: PathBytes, data: Vec<u8>) {
         self.writes.push((target, data));
+    }
+
+    pub(super) fn write_new(&mut self, target: PathBytes, data: Vec<u8>) {
+        self.new_writes.insert(target.clone());
+        self.write(target, data);
     }
 
     pub(super) fn mkdir_p(&mut self, path: &[u8], on_error: Vec<Vec<u8>>) -> R<()> {
@@ -812,10 +1208,14 @@ impl Batch {
     }
 
     pub(super) fn commit(&self, notes: &Scope, settings: Option<&Scope>) -> Result<(), Failed> {
-        if self.writes.is_empty() && self.moves.is_empty() && self.dirs.is_empty() {
+        if self.writes.is_empty()
+            && self.moves.is_empty()
+            && self.dirs.is_empty()
+            && self.removals.is_empty()
+        {
             return Ok(());
         }
-        let plan = self.plan(notes.res_bytes(), settings.map(Scope::res_bytes))?;
+        let mut plan = self.plan(notes.res_bytes(), settings.map(Scope::res_bytes))?;
         let txn = self.prepare(notes, &plan)?;
         let reference = if let Some(settings) = settings {
             match settings.publish_ref(&plan.notes) {
@@ -857,15 +1257,16 @@ impl Batch {
             return Err(journal_at(&txn.new)(error));
         }
         let result = self
-            .apply(&plan)
+            .apply(&mut plan, &txn)
             .and_then(|()| fs::rename(&txn.active, &txn.done).map_err(journal_at(&txn.done)));
         if let Err(err) = result {
             recover_one(&txn.active, &plan, true).map_err(Failed::Undo)?;
             self.drop_ref(&reference)?;
             return Err(err);
         }
-        recover_one(&txn.done, &plan, false).map_err(Failed::Undo)?;
-        self.drop_ref(&reference)?;
+        if recover_one(&txn.done, &plan, false).is_ok() {
+            let _ = self.drop_ref(&reference);
+        }
         Ok(())
     }
 
@@ -927,6 +1328,11 @@ impl Batch {
                 }
             }
         }
+        for target in &self.removals {
+            if fsp(target).parent() == Some(anchor) {
+                return Some(Failed::At(target.clone()));
+            }
+        }
         None
     }
 
@@ -934,8 +1340,13 @@ impl Batch {
         let root = path_bytes(resource);
         let mut out: Vec<PathBuf> = Vec::new();
         let mut push = |dir: &[u8]| {
-            if inside(&root, dir) && is_dir(dir) && !out.iter().any(|at| at == &fsp(dir)) {
-                out.push(fsp(dir));
+            let dir = fsp(dir);
+            let moved = plan
+                .moves
+                .iter()
+                .any(|(from, to)| dir.starts_with(fsp(from)) || dir.starts_with(fsp(to)));
+            if !moved && inside(&root, &path_bytes(&dir)) && dir.is_dir() && !out.contains(&dir) {
+                out.push(dir);
             }
         };
         for (target, _, _) in &plan.writes {
@@ -945,16 +1356,35 @@ impl Batch {
             push(&dirname(from));
             push(&dirname(to));
         }
+        for (target, _) in &plan.removals {
+            push(&dirname(target));
+        }
         out
     }
 
     fn plan(&self, notes: PathBytes, loop_file: Option<PathBytes>) -> Result<Plan, Failed> {
+        for (from, to) in &self.moves {
+            if present(&fsp(to)).map_err(|_| Failed::At(from.clone()))? {
+                return Err(Failed::At(from.clone()));
+            }
+        }
+        let before_move = |path: &[u8]| {
+            let path = fsp(path);
+            for (from, to) in &self.moves {
+                if let Ok(rel) = path.strip_prefix(fsp(to))
+                    && !rel.as_os_str().is_empty()
+                {
+                    return fsp(from).join(rel);
+                }
+            }
+            path
+        };
         let mut writes = Vec::with_capacity(self.writes.len());
         for (target, _) in &self.writes {
             if is_dir(target) {
                 return Err(Failed::At(target.clone()));
             }
-            let existed = match fs::symlink_metadata(fsp(target)) {
+            let existed = match fs::symlink_metadata(before_move(target)) {
                 Ok(meta) => {
                     if meta.is_dir() {
                         return Err(Failed::At(target.clone()));
@@ -967,11 +1397,18 @@ impl Batch {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => false,
                 Err(_) => return Err(Failed::At(target.clone())),
             };
+            if existed && self.new_writes.contains(target) {
+                return Err(Failed::At(target.clone()));
+            }
             let mut picked = None;
             for n in 0..100 {
                 let staged = temp_name(target, n);
                 let backup = cat(&[&staged, b".old"]);
-                if !exists(&staged) && !exists(&backup) {
+                if !exists(&staged)
+                    && !exists(&backup)
+                    && fs::symlink_metadata(before_move(&staged)).is_err()
+                    && fs::symlink_metadata(before_move(&backup)).is_err()
+                {
                     picked = Some((staged, backup));
                     break;
                 }
@@ -981,21 +1418,66 @@ impl Batch {
             };
             writes.push((target.clone(), staged, existed.then_some(backup)));
         }
+        let mut removals = Vec::with_capacity(self.removals.len());
+        for target in &self.removals {
+            match fs::symlink_metadata(fsp(target)) {
+                Ok(meta) if meta.is_dir() => return Err(Failed::At(target.clone())),
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(Failed::At(target.clone()));
+                }
+                Ok(_) => {}
+                Err(e)
+                    if e.kind() == io::ErrorKind::NotFound
+                        && !self.checked_removals.contains_key(target) =>
+                {
+                    continue;
+                }
+                Err(_) => return Err(Failed::At(target.clone())),
+            }
+            let mut picked = None;
+            for n in 0..100 {
+                let staged = temp_name(target, n + 1000);
+                let backup = cat(&[&staged, b".old"]);
+                if !exists(&staged) && !exists(&backup) {
+                    picked = Some(backup);
+                    break;
+                }
+            }
+            let Some(backup) = picked else {
+                return Err(Failed::At(target.clone()));
+            };
+            removals.push((target.clone(), backup));
+        }
         Ok(Plan {
             notes,
             writes,
             moves: self.moves.clone(),
             dirs: self.dirs.iter().map(|(dir, _)| dir.clone()).collect(),
+            removals,
+            prune: self.prune.clone(),
             loop_file,
+            new_writes: self.new_writes.clone(),
+            new_ids: BTreeMap::new(),
+            made: BTreeSet::new(),
+            new_files: if self.new_writes.is_empty() {
+                NewFiles::None
+            } else {
+                NewFiles::Staged
+            },
         })
     }
 
-    fn apply(&self, plan: &Plan) -> Result<(), Failed> {
+    fn apply(&self, plan: &mut Plan, txn: &Txn) -> Result<(), Failed> {
         for (dir, lines) in &self.dirs {
             match fs::create_dir(fsp(dir)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists && is_dir(dir) => {}
                 Err(_) => return Err(Failed::Make(lines.clone())),
+            }
+        }
+        for (from, to) in &self.moves {
+            if exists(to) || fs::rename(fsp(from), fsp(to)).is_err() {
+                return Err(Failed::At(from.clone()));
             }
         }
         for ((_, data), (target, staged, _)) in self.writes.iter().zip(&plan.writes) {
@@ -1014,9 +1496,34 @@ impl Batch {
                 return Err(Failed::At(target.clone()));
             }
         }
-        for (from, to) in &self.moves {
-            if exists(to) || fs::rename(fsp(from), fsp(to)).is_err() {
-                return Err(Failed::At(from.clone()));
+        for (target, backup) in &plan.removals {
+            let checked = self.checked_removals.get(target);
+            if let Some(file) = checked
+                && !same_note(file, &fsp(target))
+            {
+                return Err(Failed::At(target.clone()));
+            }
+            match fs::rename(fsp(target), fsp(backup)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound && checked.is_none() => {}
+                Err(_) => return Err(Failed::At(target.clone())),
+            }
+        }
+        if plan.new_files == NewFiles::Staged && !plan.new_writes.is_empty() {
+            let mut ids = BTreeMap::new();
+            for (target, staged, _) in &plan.writes {
+                if plan.new_writes.contains(target) {
+                    let id = match path_identity(&fsp(staged)) {
+                        Ok(Some(id)) => id,
+                        _ => return Err(Failed::At(target.clone())),
+                    };
+                    ids.insert(target.clone(), id);
+                }
+            }
+            plan.new_ids = ids;
+            plan.new_files = NewFiles::Sealed;
+            if let Err(error) = replace_journal(txn, plan) {
+                return Err(Failed::Journal(at_path(&txn.new)(error)));
             }
         }
         for (target, staged, backup) in &plan.writes {
@@ -1025,12 +1532,31 @@ impl Batch {
             {
                 return Err(Failed::At(target.clone()));
             }
+            if plan.new_writes.contains(target) {
+                match fs::symlink_metadata(fsp(target)) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    _ => return Err(Failed::At(target.clone())),
+                }
+            }
             if fs::rename(fsp(staged), fsp(target)).is_err() {
                 return Err(Failed::At(target.clone()));
             }
         }
         Ok(())
     }
+}
+
+fn replace_journal(txn: &Txn, plan: &Plan) -> io::Result<()> {
+    write_slot(&txn.new, &manifest_bytes(plan))?;
+    if let Err(error) = fs::rename(&txn.new, &txn.active) {
+        let _ = remove_file_if(&txn.new);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn publish_marker(staged: &[u8]) -> PathBuf {
+    fsp(&cat(&[staged, b".old"]))
 }
 
 fn recover_one(path: &Path, plan: &Plan, active: bool) -> Result<(), Recovery> {
@@ -1048,7 +1574,7 @@ fn recover_one(path: &Path, plan: &Plan, active: bool) -> Result<(), Recovery> {
 }
 
 fn rollback(plan: &Plan) -> Result<(), AtPath> {
-    for (target, _, backup) in plan.writes.iter().rev() {
+    for (target, staged, backup) in plan.writes.iter().rev() {
         match backup {
             Some(back) => {
                 if present(&fsp(back)).map_err(at_path(&fsp(back)))? {
@@ -1056,11 +1582,62 @@ fn rollback(plan: &Plan) -> Result<(), AtPath> {
                     fs::rename(fsp(back), &target).map_err(at_path(&target))?;
                 }
             }
+            None if plan.new_writes.contains(target) => match plan.new_files {
+                NewFiles::Staged => {}
+                NewFiles::Sealed => {
+                    if !present(&fsp(staged)).map_err(at_path(&fsp(staged)))? {
+                        let path = fsp(target);
+                        match plan.new_ids.get(target) {
+                            Some(id) => {
+                                if path_identity(&path).map_err(at_path(&path))?.as_ref()
+                                    == Some(id)
+                                {
+                                    remove_file_if(&path).map_err(at_path(&path))?;
+                                }
+                            }
+                            None => match fs::symlink_metadata(&path) {
+                                Ok(meta) if meta.file_type().is_file() => {
+                                    remove_file_if(&path).map_err(at_path(&path))?;
+                                }
+                                Ok(_) => {}
+                                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                                Err(e) => return Err(at_path(&path)(e)),
+                            },
+                        }
+                    }
+                }
+                NewFiles::Created => {
+                    if plan.made.contains(target) {
+                        let target = fsp(target);
+                        remove_file_if(&target).map_err(at_path(&target))?;
+                    }
+                }
+                NewFiles::Marked => undo_publish(target, staged)?,
+                NewFiles::Linked => {
+                    let target = fsp(target);
+                    undo_linked(&target, &fsp(staged)).map_err(at_path(&target))?;
+                }
+                NewFiles::None => {}
+            },
             None => {
                 let target = fsp(target);
                 remove_file_if(&target).map_err(at_path(&target))?;
             }
         }
+    }
+    for (target, backup) in plan.removals.iter().rev() {
+        if present(&fsp(backup)).map_err(at_path(&fsp(backup)))? {
+            if present(&fsp(target)).map_err(at_path(&fsp(target)))? {
+                return Err(at_path(&fsp(target))(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "removed path exists again",
+                )));
+            }
+            fs::rename(fsp(backup), fsp(target)).map_err(at_path(&fsp(target)))?;
+        }
+    }
+    for (_, staged, _) in &plan.writes {
+        remove_file_if(&fsp(staged)).map_err(at_path(&fsp(staged)))?;
     }
     for (from, to) in plan.moves.iter().rev() {
         if !present(&fsp(from)).map_err(at_path(&fsp(from)))?
@@ -1069,23 +1646,127 @@ fn rollback(plan: &Plan) -> Result<(), AtPath> {
             fs::rename(fsp(to), fsp(from)).map_err(at_path(&fsp(from)))?;
         }
     }
-    for (_, staged, _) in &plan.writes {
-        remove_file_if(&fsp(staged)).map_err(at_path(&fsp(staged)))?;
-    }
     for dir in plan.dirs.iter().rev() {
         remove_dir_if(&fsp(dir)).map_err(at_path(&fsp(dir)))?;
     }
     Ok(())
 }
 
+fn undo_linked(target: &Path, staged: &Path) -> io::Result<()> {
+    let regular = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.is_file().then_some(meta)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    let (Some(a), Some(b)) = (regular(target)?, regular(staged)?) else {
+        return Ok(());
+    };
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        (a.dev(), a.ino()) == (b.dev(), b.ino())
+    };
+    #[cfg(windows)]
+    let same = {
+        let _ = (a, b);
+        sys::file_id(&fs::File::open(target)?)? == sys::file_id(&fs::File::open(staged)?)?
+    };
+    if same {
+        remove_file_if(target)?;
+    }
+    Ok(())
+}
+
+fn undo_publish(target: &[u8], staged: &[u8]) -> Result<(), AtPath> {
+    let marker = publish_marker(staged);
+    let target = fsp(target);
+    let staged = fsp(staged);
+    if present(&marker).map_err(at_path(&marker))? {
+        // A marked stage is consumed only by a successful exclusive rename.
+        if !present(&staged).map_err(at_path(&staged))? {
+            match fs::rename(&target, &staged) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(at_path(&target)(e)),
+            }
+        }
+        remove_file_if(&marker).map_err(at_path(&marker))?;
+    }
+    Ok(())
+}
+
 fn cleanup(plan: &Plan) -> Result<(), AtPath> {
-    for (_, staged, backup) in &plan.writes {
+    for (target, staged, backup) in &plan.writes {
         remove_file_if(&fsp(staged)).map_err(at_path(&fsp(staged)))?;
+        if plan.new_files == NewFiles::Marked && plan.new_writes.contains(target) {
+            let marker = publish_marker(staged);
+            remove_file_if(&marker).map_err(at_path(&marker))?;
+        }
         if let Some(back) = backup {
             remove_file_if(&fsp(back)).map_err(at_path(&fsp(back)))?;
         }
     }
+    for (_, backup) in &plan.removals {
+        remove_file_if(&fsp(backup)).map_err(at_path(&fsp(backup)))?;
+    }
+    for dir in &plan.prune {
+        match fs::remove_dir(fsp(dir)) {
+            Ok(()) => {}
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    || e.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+            Err(e) => return Err(at_path(&fsp(dir))(e)),
+        }
+    }
     Ok(())
+}
+
+#[cfg(unix)]
+fn path_identity(path: &Path) -> io::Result<Option<FileIdentity>> {
+    use std::os::unix::fs::MetadataExt;
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(Some((meta.dev(), meta.ino().to_le_bytes().to_vec()))),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(windows)]
+fn path_identity(path: &Path) -> io::Result<Option<FileIdentity>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let file = fs::File::open(path)?;
+            let id = sys::file_id(&file)?;
+            Ok(Some((id.volume, id.id.to_vec())))
+        }
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn same_note(file: &fs::File, path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata()
+            .is_ok_and(|read| (read.dev(), read.ino()) == (meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        sys::file_id(file).is_ok_and(|read| {
+            fs::File::open(path)
+                .and_then(|other| sys::file_id(&other))
+                .is_ok_and(|current| current == read)
+        })
+    }
 }
 
 fn present(path: &Path) -> io::Result<bool> {

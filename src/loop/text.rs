@@ -63,12 +63,36 @@ Internal forms, for agents, not for people:
     blt-loop navigate place DIR
     blt-loop navigate chapter NAME TEXT
     blt-loop navigate use CHAPTER
-    blt-loop navigate topic [CHAPTER.]NAME
-    blt-loop navigate decide [CHAPTER.]TOPIC TEXT
+    blt-loop navigate topic [CHAPTER.]TOPIC [TEXT]
+    blt-loop navigate decide [CHAPTER.]TOPIC TEXT [--replaces N]
     blt-loop navigate open [CHAPTER.]TOPIC TEXT
     blt-loop navigate done [CHAPTER.]THREAD
-    blt-loop navigate show [CHAPTER.]TOPIC
+    blt-loop navigate show [CHAPTER.]TOPIC [--history]
+    blt-loop navigate show chapter CHAPTER [--history]
+    blt-loop navigate find TEXT
+    blt-loop navigate close chapter CHAPTER SUMMARY
+    blt-loop navigate close topic [CHAPTER.]TOPIC SUMMARY
+    blt-loop navigate close decision [CHAPTER.]TOPIC N
+    blt-loop navigate close thread [CHAPTER.]THREAD [RESULT]
+    blt-loop navigate reopen chapter CHAPTER
+    blt-loop navigate reopen topic [CHAPTER.]TOPIC
+    blt-loop navigate reopen decision [CHAPTER.]TOPIC N
+    blt-loop navigate reopen thread [CHAPTER.]THREAD
+    blt-loop navigate remove chapter CHAPTER
+    blt-loop navigate remove topic [CHAPTER.]TOPIC
+    blt-loop navigate remove decision [CHAPTER.]TOPIC N
+    blt-loop navigate remove thread [CHAPTER.]THREAD
     blt-loop navigate move FROM.TOPIC TO
+    blt-loop navigate move decision [FROM.]TOPIC N [TO.]TOPIC
+    blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC
+    blt-loop navigate rename chapter CHAPTER NEW
+    blt-loop navigate rename topic [CHAPTER.]TOPIC NEW
+    blt-loop navigate pause
+    blt-loop navigate resume
+
+When the notes have chapters, give the chapter for each topic and thread.
+While paused, only reads, remove, pause and resume work.
+Each edit changes all its files in one step or none.
 
 Run blt-loop inside the project that holds the Billet registry. In a linked
 git worktree it uses the main checkout's registry and records the worktree

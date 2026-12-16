@@ -1,10 +1,14 @@
 mod batch;
+mod edits;
+mod model;
+mod views;
 
 use crate::config::{self, LoopFile, ProjectConfig};
 use crate::issue;
 use crate::json::J;
 use crate::{os_from_bytes, path_bytes, quote};
 use batch::{AtPath, Batch, Failed, Scope};
+use model::{Chapter, Meta};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -13,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 const MARK: &[u8] = b"<!-- blt-loop navigator v1 -->";
-const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO";
+const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume";
 const GENERAL: &[u8] = b"general";
+type ChapterState = (Vec<u8>, Option<(Vec<u8>, Vec<u8>)>);
 const ROLE: &str = include_str!("../../loop/roles/navigator.md");
 
 type R<T> = Result<T, u8>;
@@ -84,6 +89,18 @@ fn has_cntrl(bytes: &[u8]) -> bool {
     bytes.iter().any(|b| *b < 0x20 || *b == 0x7f)
 }
 
+fn has_unicode_line_break(bytes: &[u8]) -> bool {
+    String::from_utf8_lossy(bytes).contains(['\u{85}', '\u{2028}', '\u{2029}'])
+}
+
+fn hint_arg(value: &[u8], placeholder: &[u8]) -> Vec<u8> {
+    if value.is_empty() || has_cntrl(value) || has_unicode_line_break(value) {
+        cat(&[b" ", placeholder])
+    } else {
+        cat(&[b" ", &quote(value, true)])
+    }
+}
+
 fn name_ok(name: &[u8]) -> bool {
     !name.is_empty()
         && name.len() <= 40
@@ -96,28 +113,6 @@ fn name_ok(name: &[u8]) -> bool {
 fn split_dot(text: &[u8]) -> Option<(&[u8], &[u8])> {
     let at = text.iter().position(|b| *b == b'.')?;
     Some((&text[..at], &text[at + 1..]))
-}
-
-fn strip_newlines(mut bytes: Vec<u8>) -> Vec<u8> {
-    while bytes.last() == Some(&b'\n') {
-        bytes.pop();
-    }
-    bytes
-}
-
-fn lines_out(lines: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for line in lines {
-        out.extend_from_slice(line);
-        out.push(b'\n');
-    }
-    out
-}
-
-fn substituted(lines: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = strip_newlines(lines_out(lines));
-    out.push(b'\n');
-    out
 }
 
 fn dirname(path: &[u8]) -> Vec<u8> {
@@ -272,70 +267,6 @@ fn about_line(bytes: &[u8]) -> Option<Vec<u8>> {
         .then(|| lines[1].to_vec())
 }
 
-fn row_name(line: &[u8]) -> Option<&[u8]> {
-    let rest = line.strip_prefix(b"- ")?;
-    let colon = rest.iter().position(|b| *b == b':')?;
-    let name = &rest[..colon];
-    if name.is_empty()
-        || !(name[0].is_ascii_lowercase() || name[0].is_ascii_digit())
-        || !name
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-    {
-        return None;
-    }
-    let rest = rest[colon..].strip_prefix(b": decisions ")?;
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 {
-        return None;
-    }
-    let rest = rest[digits..].strip_prefix(b", open threads ")?;
-    (!rest.is_empty() && rest.iter().all(u8::is_ascii_digit)).then_some(name)
-}
-
-fn total_line(line: &[u8]) -> bool {
-    line.strip_prefix(b"Open threads: ")
-        .and_then(|rest| rest.strip_suffix(b" (open.md)"))
-        .is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit))
-}
-
-fn index_topics(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
-    let lines = records(bytes);
-    let head: [&[u8]; 6] = [
-        MARK,
-        b"# Notes index",
-        b"",
-        b"Made by blt-loop navigator. Do not edit.",
-        b"",
-        b"Topics:",
-    ];
-    if lines.len() < 6 || lines[..6] != head {
-        return None;
-    }
-    let (mut rows, mut none, mut gap, mut total) = (false, false, false, false);
-    let mut names: Vec<Vec<u8>> = Vec::new();
-    for line in &lines[6..] {
-        if !rows && *line == b"- none" {
-            rows = true;
-            none = true;
-        } else if !none && !gap && row_name(line).is_some() {
-            let name = row_name(line)?.to_vec();
-            if names.contains(&name) {
-                return None;
-            }
-            names.push(name);
-            rows = true;
-        } else if rows && !gap && line.is_empty() {
-            gap = true;
-        } else if gap && !total && total_line(line) {
-            total = true;
-        } else {
-            return None;
-        }
-    }
-    total.then_some(names)
-}
-
 fn day_ok(bytes: &[u8]) -> bool {
     bytes.len() == 10
         && bytes.iter().enumerate().all(|(i, b)| {
@@ -347,151 +278,8 @@ fn day_ok(bytes: &[u8]) -> bool {
         })
 }
 
-fn thread_line(line: &[u8]) -> bool {
-    let Some(rest) = line
-        .strip_prefix(b"- [ ] T")
-        .or_else(|| line.strip_prefix(b"- [x] T"))
-    else {
-        return false;
-    };
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || rest.get(digits) != Some(&b' ') {
-        return false;
-    }
-    let rest = &rest[digits + 1..];
-    if rest.len() < 11 || !day_ok(&rest[..10]) || rest[10] != b' ' {
-        return false;
-    }
-    let rest = &rest[11..];
-    let name = rest
-        .iter()
-        .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || **b == b'-')
-        .count();
-    if name == 0 || !(rest[0].is_ascii_lowercase() || rest[0].is_ascii_digit()) {
-        return false;
-    }
-    rest[name..].len() >= 3 && rest[name..].starts_with(b": ")
-}
-
-fn open_format(bytes: &[u8]) -> bool {
-    let lines = records(bytes);
-    lines.len() >= 3
-        && lines[0] == MARK
-        && lines[1] == b"# Open threads"
-        && lines[2].is_empty()
-        && lines[3..]
-            .iter()
-            .all(|line| line.is_empty() || thread_line(line))
-}
-
-fn topic_header(bytes: &[u8], name: &[u8]) -> bool {
-    let mut head = Vec::new();
-    for (i, line) in bytes.split_inclusive(|b| *b == b'\n').enumerate() {
-        if i == 4 {
-            break;
-        }
-        head.extend_from_slice(line);
-    }
-    strip_newlines(head) == cat(&[MARK, b"\n# ", name, b"\n\n## Decisions"])
-}
-
-fn open_of(line: &[u8], topic: Option<&[u8]>) -> bool {
-    let Some(rest) = line.strip_prefix(b"- [ ] T") else {
-        return false;
-    };
-    let Some(topic) = topic else {
-        return true;
-    };
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    let Some(rest) = rest[digits..].strip_prefix(b" ") else {
-        return false;
-    };
-    let day = rest
-        .iter()
-        .take_while(|b| b.is_ascii_digit() || **b == b'-')
-        .count();
-    let Some(rest) = rest[day..].strip_prefix(b" ") else {
-        return false;
-    };
-    rest.starts_with(&cat(&[topic, b": "]))
-}
-
-fn decisions(bytes: &[u8]) -> usize {
-    let mut part = false;
-    let mut count = 0;
-    for line in records(bytes) {
-        if line == b"## Decisions" && !part {
-            part = true;
-            continue;
-        }
-        if part && (line.starts_with(b"# ") || line.starts_with(b"## ")) {
-            break;
-        }
-        if part
-            && line.len() >= 14
-            && line.starts_with(b"- ")
-            && day_ok(&line[2..12])
-            && &line[12..14] == b": "
-        {
-            count += 1;
-        }
-    }
-    count
-}
-
-fn index_text(topics: &[(Vec<u8>, Vec<u8>)], open: &[u8]) -> Vec<u8> {
-    let mut out = cat(&[
-        MARK,
-        b"\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n",
-    ]);
-    let lines = records(open);
-    if topics.is_empty() {
-        out.extend_from_slice(b"- none\n");
-    }
-    for (name, text) in topics {
-        let threads = lines.iter().filter(|l| open_of(l, Some(name))).count();
-        out.extend_from_slice(
-            format!(
-                "- {}: decisions {}, open threads {threads}\n",
-                String::from_utf8_lossy(name),
-                decisions(text)
-            )
-            .as_bytes(),
-        );
-    }
-    let total = lines.iter().filter(|l| open_of(l, None)).count();
-    out.extend_from_slice(format!("\nOpen threads: {total} (open.md)\n").as_bytes());
-    out
-}
-
 fn today() -> Vec<u8> {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let z = secs.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}").into_bytes()
-}
-
-struct Chapter {
-    dir: Vec<u8>,
-    open: Vec<u8>,
-    index: Vec<u8>,
-    topics: Vec<(Vec<u8>, Vec<u8>)>,
-}
-
-impl Chapter {
-    fn topic(&self, name: &[u8]) -> Option<&Vec<u8>> {
-        self.topics.iter().find(|(n, _)| n == name).map(|(_, t)| t)
-    }
+    billet::clock::today().into_bytes()
 }
 
 #[derive(PartialEq, Eq)]
@@ -518,6 +306,36 @@ fn temp_name(target: &[u8], n: u32) -> Vec<u8> {
     cat(&[target, b".tmp.", &suffix])
 }
 
+enum Target<'a> {
+    Chapter(&'a [u8]),
+    Topic(&'a [u8]),
+    Decision(&'a [u8], u64),
+    Thread(&'a [u8]),
+}
+
+fn positive(raw: &[u8]) -> R<u64> {
+    let ok = !raw.is_empty()
+        && raw.iter().all(u8::is_ascii_digit)
+        && std::str::from_utf8(raw)
+            .ok()
+            .and_then(|text| text.parse::<u64>().ok())
+            .is_some_and(|n| n > 0 && n < i64::MAX as u64);
+    if !ok {
+        return Err(deny(&[USAGE]));
+    }
+    Ok(std::str::from_utf8(raw).unwrap().parse::<u64>().unwrap())
+}
+
+fn target<'a>(rest: &'a [&'a [u8]]) -> R<Target<'a>> {
+    match rest {
+        [b"chapter", name] => Ok(Target::Chapter(name)),
+        [b"topic", raw] => Ok(Target::Topic(raw)),
+        [b"decision", raw, n] => Ok(Target::Decision(raw, positive(n)?)),
+        [b"thread", raw] => Ok(Target::Thread(raw)),
+        _ => Err(deny(&[USAGE])),
+    }
+}
+
 struct Nav {
     root: Vec<u8>,
     root_path: PathBuf,
@@ -534,6 +352,7 @@ struct Nav {
     state: State,
     has_chapters: bool,
     chapters: Vec<Vec<u8>>,
+    meta: Option<Meta>,
 }
 
 fn not_made(path: &[u8], nav: &Nav) -> u8 {
@@ -630,6 +449,16 @@ impl Nav {
         Ok(())
     }
 
+    fn topic_summary(&self, text: &[u8]) -> R<()> {
+        self.text(text, b"TEXT")?;
+        if has_unicode_line_break(text) {
+            return Err(deny(&[
+                b"TEXT has a line break or another control character; give one line.",
+            ]));
+        }
+        Ok(())
+    }
+
     fn chapter_dir(&self, name: &[u8]) -> Vec<u8> {
         if name == GENERAL {
             self.dir.clone()
@@ -639,7 +468,17 @@ impl Nav {
     }
 
     fn chapter_exists(&self, name: &[u8]) -> bool {
-        name == GENERAL || plain_dir(&cat(&[&self.dir, b"/chapters/", name]))
+        if name == GENERAL {
+            return true;
+        }
+        if !plain_dir(&cat(&[&self.dir, b"/chapters/", name])) {
+            return false;
+        }
+        self.meta.as_ref().is_none_or(|meta| {
+            !meta
+                .retired
+                .contains(&String::from_utf8_lossy(name).into_owned())
+        })
     }
 
     fn need_chapter(&self, name: &[u8]) -> R<()> {
@@ -652,128 +491,11 @@ impl Nav {
         ]))
     }
 
-    fn chapter_about(&self, name: &[u8]) -> Vec<u8> {
-        let file = join(&self.chapter_dir(name), b"about.md");
-        if is_file(&file) {
-            read(&file)
-                .and_then(|bytes| records(&bytes).get(1).map(|line| line.to_vec()))
-                .unwrap_or_default()
-        } else {
-            b"project-wide notes".to_vec()
-        }
-    }
-
-    fn check_about(&self, cdir: &[u8], cname: &[u8]) -> R<()> {
-        let about = join(cdir, b"about.md");
-        if (cname != GENERAL || exists(&about))
-            && !(plain_file(&about) && read(&about).and_then(|b| about_line(&b)).is_some())
-        {
-            return Err(self.foreign(&about));
-        }
-        Ok(())
-    }
-
-    fn check_chapter(&self, cdir: &[u8], cname: &[u8]) -> R<Chapter> {
-        let (i, o, t) = (
-            join(cdir, b"index.md"),
-            join(cdir, b"open.md"),
-            join(cdir, b"topics"),
-        );
-        self.check_about(cdir, cname)?;
-        let mut saved = Vec::new();
-        let mut index = Vec::new();
-        if exists(&i) {
-            let parsed = plain_file(&i)
-                .then(|| read(&i))
-                .flatten()
-                .and_then(|bytes| index_topics(&bytes).map(|list| (bytes, list)));
-            match parsed {
-                Some((bytes, list)) => {
-                    index = bytes;
-                    saved = list;
-                }
-                None => return Err(self.foreign(&i)),
-            }
-        }
-        let mut open = Vec::new();
-        if exists(&o) {
-            match plain_file(&o).then(|| read(&o)).flatten() {
-                Some(bytes) if open_format(&bytes) => open = bytes,
-                _ => return Err(self.foreign(&o)),
-            }
-        }
-        if exists(&t) && !plain_dir(&t) {
-            return Err(self.foreign(&t));
-        }
-        if !is_file(&i) {
-            return Err(self.foreign(&i));
-        }
-        if !is_file(&o) {
-            return Err(self.foreign(&o));
-        }
-        if !is_dir(&t) {
-            return Err(self.foreign(&t));
-        }
-        let names = glob_md(&t).map_err(|_| self.notes_read_failed(&t))?;
-        for name in &names {
-            let item = join(&t, name);
-            if !exists(&item) {
-                continue;
-            }
-            let stem = &name[..name.len() - 3];
-            if !(plain_file(&item) && saved.iter().any(|s| s == stem)) {
-                return Err(self.foreign(&item));
-            }
-        }
-        for name in &saved {
-            let item = cat(&[&t, b"/", name, b".md"]);
-            if !is_file(&item) {
-                return Err(self.foreign(&item));
-            }
-        }
-        let mut topics = Vec::new();
-        for name in &names {
-            let item = join(&t, name);
-            if !is_file(&item) {
-                continue;
-            }
-            let stem = name[..name.len() - 3].to_vec();
-            match read(&item) {
-                Some(bytes) if topic_header(&bytes, &stem) => topics.push((stem, bytes)),
-                _ => return Err(self.foreign(&item)),
-            }
-        }
-        Ok(Chapter {
-            dir: cdir.to_vec(),
-            open,
-            index,
-            topics,
-        })
-    }
-
-    fn check_summary(&self, cdir: &[u8], cname: &[u8]) -> R<()> {
-        self.check_about(cdir, cname)?;
-        let (i, o, t) = (
-            join(cdir, b"index.md"),
-            join(cdir, b"open.md"),
-            join(cdir, b"topics"),
-        );
-        if !(plain_file(&i) && read(&i).and_then(|b| index_topics(&b)).is_some()) {
-            return Err(self.foreign(&i));
-        }
-        if !plain_file(&o) {
-            return Err(self.foreign(&o));
-        }
-        if !plain_dir(&t) {
-            return Err(self.foreign(&t));
-        }
-        Ok(())
-    }
-
     fn layout(&mut self, full: bool) -> R<()> {
         self.state = State::Missing;
         self.has_chapters = false;
         self.chapters.clear();
+        self.meta = None;
         if !is_dir(&self.dir) {
             if exists(&self.dir) {
                 return Err(deny(&[
@@ -809,6 +531,15 @@ impl Nav {
             join(&d, b"topics"),
         );
         let ch = join(&d, b"chapters");
+        match model::read_meta(&d) {
+            Ok(meta) => self.meta = meta,
+            Err(path) => return Err(self.foreign(&path)),
+        }
+        let retired: Vec<Vec<u8>> = self
+            .meta
+            .as_ref()
+            .map(|meta| meta.retired.iter().map(|n| n.as_bytes().to_vec()).collect())
+            .unwrap_or_default();
         if exists(&ch) {
             if !plain_dir(&ch) {
                 return Err(self.foreign(&ch));
@@ -816,6 +547,9 @@ impl Nav {
             let mut list = Vec::new();
             for name in glob_all(&ch) {
                 let item = join(&ch, &name);
+                if retired.contains(&name) && plain_dir(&item) {
+                    continue;
+                }
                 if !(plain_dir(&item) && name != GENERAL && !has_cntrl(&name) && name_ok(&name)) {
                     return Err(self.foreign(&item));
                 }
@@ -829,12 +563,13 @@ impl Nav {
         }
         if exists(&i)
             && !(plain_file(&i)
-                && (self.has_chapters || read(&i).and_then(|b| index_topics(&b)).is_some()))
+                && (self.has_chapters || read(&i).and_then(|b| model::parse_index(&b)).is_some()))
         {
             return Err(self.foreign(&i));
         }
         if exists(&o)
-            && !(plain_file(&o) && (self.has_chapters || read(&o).is_some_and(|b| open_format(&b))))
+            && !(plain_file(&o)
+                && (self.has_chapters || read(&o).is_some_and(|b| model::parse_open(&b).is_ok())))
         {
             return Err(self.foreign(&o));
         }
@@ -850,11 +585,12 @@ impl Nav {
             return Err(self.foreign(&entry));
         }
         if !self.has_chapters || full {
-            self.check_chapter(&d, GENERAL)?;
+            self.load_chapter(GENERAL, &self.meta.clone().unwrap_or_default())?;
         }
         if full {
             for name in self.chapters.clone() {
-                self.check_chapter(&self.chapter_dir(&name), &name)?;
+                let cdir = self.chapter_dir(&name);
+                self.load_chapter_at(&cdir, &name, &self.meta.clone().unwrap_or_default())?;
             }
         }
         Ok(())
@@ -881,8 +617,88 @@ impl Nav {
         }
     }
 
+    fn numbering(&mut self) -> R<Meta> {
+        if let Some(meta) = &self.meta {
+            return Ok(meta.clone());
+        }
+        model::scan(&self.dir.clone(), &self.chapters.clone()).map_err(|path| self.foreign(&path))
+    }
+
+    fn load_chapter(&self, name: &[u8], meta: &Meta) -> R<Chapter> {
+        let cdir = self.chapter_dir(name);
+        self.load_chapter_at(&cdir, name, meta)
+    }
+
+    fn load_chapter_at(&self, cdir: &[u8], name: &[u8], meta: &Meta) -> R<Chapter> {
+        model::load(
+            cdir,
+            name,
+            meta,
+            &|path| self.foreign(path),
+            &|path| self.notes_read_failed(path),
+            None,
+        )
+    }
+
+    fn load_chapter_for_remove(
+        &self,
+        cdir: &[u8],
+        name: &[u8],
+        meta: &Meta,
+    ) -> R<(Chapter, model::CheckedFiles)> {
+        let mut checked = model::CheckedFiles::new();
+        let chap = model::load(
+            cdir,
+            name,
+            meta,
+            &|path| self.foreign(path),
+            &|path| self.notes_read_failed(path),
+            Some(&mut checked),
+        )?;
+        Ok((chap, checked))
+    }
+
+    fn load_all(&self, meta: &Meta) -> R<Vec<Chapter>> {
+        let mut out = vec![self.load_chapter(GENERAL, meta)?];
+        for name in &self.chapters {
+            out.push(self.load_chapter(name, meta)?);
+        }
+        Ok(out)
+    }
+
+    fn stage_meta(&self, batch: &mut Batch, meta: &Meta) {
+        let same = match &self.meta {
+            Some(old) => old.same(meta),
+            None => meta.same(&Meta::default()),
+        };
+        if !same {
+            let path = join(&self.dir, model::STATE);
+            let bytes = model::meta_bytes(meta);
+            if self.meta.is_some() {
+                batch.write(path, bytes);
+            } else {
+                batch.write_new(path, bytes);
+            }
+        }
+    }
+
+    fn stage_threads(&self, batch: &mut Batch, chap: &Chapter) {
+        self.stage_thread_files(batch, chap);
+        batch.write(join(&chap.dir, b"index.md"), model::index_bytes(chap));
+    }
+
+    fn stage_thread_files(&self, batch: &mut Batch, chap: &Chapter) {
+        let history = join(&chap.dir, b"history.md");
+        if chap.has_history {
+            batch.write(history, model::history_bytes(chap));
+        } else if !chap.closed_threads().is_empty() {
+            batch.write_new(history, model::history_bytes(chap));
+        }
+        batch.write(join(&chap.dir, b"open.md"), model::open_bytes(chap));
+    }
+
     fn need_topic(&self, chap: &Chapter, ch: &[u8], topic: &[u8], qualified: bool) -> R<()> {
-        if is_file(&cat(&[&chap.dir, b"/topics/", topic, b".md"])) {
+        if chap.topics.contains_key(topic) {
             return Ok(());
         }
         if self.has_chapters || qualified {
@@ -906,7 +722,7 @@ impl Nav {
         }
     }
 
-    fn parse_topic(&self, cmd: &[u8], raw: &[u8]) -> R<(Vec<u8>, Vec<u8>)> {
+    fn parse_topic(&self, cmd: &[u8], raw: &[u8], tail: &[u8]) -> R<(Vec<u8>, Vec<u8>)> {
         self.text(raw, b"NAME")?;
         if let Some((ch, topic)) = split_dot(raw) {
             if !name_ok(ch) {
@@ -922,11 +738,6 @@ impl Nav {
             return Err(self.bad_name(b"topic", raw));
         }
         if self.has_chapters {
-            let tail: &[u8] = if cmd == b"decide" || cmd == b"open" {
-                b" TEXT"
-            } else {
-                b""
-            };
             return Err(deny(&[
                 &cat(&[
                     b"these notes have chapters; name the chapter for topic ",
@@ -939,22 +750,113 @@ impl Nav {
         Ok((GENERAL.to_vec(), raw.to_vec()))
     }
 
-    fn threads(&self, chap: &Chapter, ch: &[u8], topic: Option<&[u8]>) {
-        let found: Vec<&[u8]> = records(&chap.open)
-            .into_iter()
-            .filter(|line| open_of(line, topic))
-            .collect();
-        if found.is_empty() {
-            self.emit(b"- none\n");
-            return;
+    fn parse_thread(&self, cmd: &[u8], raw: &[u8], tail: &[u8]) -> R<(Vec<u8>, u64)> {
+        if has_cntrl(raw) {
+            return Err(self.not_thread(raw));
         }
-        for line in found {
-            if self.has_chapters {
-                self.emit(&cat(&[b"- [ ] ", ch, b".", &line[6..], b"\n"]));
-            } else {
-                self.emit(&cat(&[line, b"\n"]));
+        let is_thread =
+            |t: &[u8]| t.len() >= 2 && t[0] == b'T' && t[1..].iter().all(u8::is_ascii_digit);
+        let upper = |t: &[u8]| -> Vec<u8> {
+            t.iter()
+                .map(|b| if *b == b't' { b'T' } else { *b })
+                .collect()
+        };
+        match split_dot(raw) {
+            Some((ch, rest)) => {
+                if !name_ok(ch) {
+                    return Err(self.bad_name(b"chapter", ch));
+                }
+                let thread = upper(rest);
+                if !is_thread(&thread) {
+                    return Err(self.not_thread(raw));
+                }
+                self.need_chapter(ch)?;
+                let n = std::str::from_utf8(&thread[1..])
+                    .ok()
+                    .and_then(|text| text.parse::<u64>().ok())
+                    .filter(|n| *n < i64::MAX as u64)
+                    .ok_or_else(|| self.not_thread(raw))?;
+                Ok((ch.to_vec(), n))
+            }
+            None => {
+                let thread = upper(raw);
+                if !is_thread(&thread) {
+                    return Err(self.not_thread(raw));
+                }
+                if self.has_chapters {
+                    return Err(deny(&[
+                        &cat(&[
+                            b"these notes have chapters; give the full thread ID, not ",
+                            &thread,
+                            b".",
+                        ]),
+                        &self.next(&cat(&[cmd, b" CHAPTER.", &thread, tail])),
+                    ]));
+                }
+                let n = std::str::from_utf8(&thread[1..])
+                    .ok()
+                    .and_then(|text| text.parse::<u64>().ok())
+                    .filter(|n| *n < i64::MAX as u64)
+                    .ok_or_else(|| self.not_thread(raw))?;
+                Ok((GENERAL.to_vec(), n))
             }
         }
+    }
+
+    fn thread_label(&self, ch: &[u8], n: u64) -> Vec<u8> {
+        let id = cat(&[b"T", n.to_string().as_bytes()]);
+        if self.has_chapters {
+            cat(&[ch, b".", &id])
+        } else {
+            id
+        }
+    }
+
+    fn label(&self, ch: &[u8], topic: &[u8]) -> Vec<u8> {
+        if self.has_chapters {
+            cat(&[ch, b".", topic])
+        } else {
+            topic.to_vec()
+        }
+    }
+
+    fn open_scope(&self, chap: &Chapter, ch: &[u8], topic: Option<&[u8]>) -> R<()> {
+        if chap.closed.is_some() {
+            return Err(deny(&[
+                &cat(&[b"chapter ", ch, b" is closed."]),
+                &self.next(&cat(&[b"reopen chapter ", ch])),
+            ]));
+        }
+        if let Some(name) = topic
+            && let Some(t) = chap.topics.get(name)
+            && t.closed.is_some()
+        {
+            let label = self.label(ch, name);
+            return Err(deny(&[
+                &cat(&[b"topic ", &label, b" is closed."]),
+                &self.next(&cat(&[b"reopen topic ", &label])),
+            ]));
+        }
+        Ok(())
+    }
+
+    fn check_pause(&self, dir: &[u8]) -> R<()> {
+        if let Some(since) = model::read_meta(dir)
+            .map_err(|path| self.foreign(&path))?
+            .and_then(|meta| meta.pause)
+        {
+            return Err(deny(&[
+                &cat(&[
+                    b"notes in ",
+                    &self.show(dir),
+                    b" are paused since ",
+                    since.as_bytes(),
+                    b".",
+                ]),
+                &self.next(b"resume"),
+            ]));
+        }
+        Ok(())
     }
 
     fn emit(&self, bytes: &[u8]) {
@@ -998,18 +900,24 @@ impl Nav {
                 "current.md",
                 "index.md",
                 "open.md",
+                "history.md",
+                ".state.json",
                 ":(glob)topics/*.md",
                 ":(glob)chapters/*/about.md",
                 ":(glob)chapters/*/index.md",
                 ":(glob)chapters/*/open.md",
+                ":(glob)chapters/*/history.md",
                 ":(glob)chapters/*/topics/*.md",
                 ":(exclude,glob)about.md/**",
                 ":(exclude,glob)current.md/**",
                 ":(exclude,glob)index.md/**",
                 ":(exclude,glob)open.md/**",
+                ":(exclude,glob)history.md/**",
+                ":(exclude,glob).state.json/**",
                 ":(exclude,glob)chapters/*/about.md/**",
                 ":(exclude,glob)chapters/*/index.md/**",
                 ":(exclude,glob)chapters/*/open.md/**",
+                ":(exclude,glob)chapters/*/history.md/**",
             ])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -1055,14 +963,6 @@ impl Nav {
             .map_err(|failed| self.write_failed(failed))
     }
 
-    fn label(&self, ch: &[u8], topic: &[u8]) -> Vec<u8> {
-        if self.has_chapters {
-            cat(&[ch, b".", topic])
-        } else {
-            topic.to_vec()
-        }
-    }
-
     fn setup(&mut self, batch: &mut Batch) -> R<Vec<u8>> {
         self.layout(true)?;
         if self.state == State::Ready {
@@ -1080,9 +980,17 @@ impl Nav {
                 self.next(b"place DIR"),
             ],
         )?;
-        let open = cat(&[MARK, b"\n# Open threads\n\n"]);
-        batch.write(join(&self.dir, b"open.md"), open.clone());
-        batch.write(join(&self.dir, b"index.md"), index_text(&[], &open));
+        let chap = Chapter {
+            dir: self.dir.clone(),
+            name: GENERAL.to_vec(),
+            about: b"project-wide notes".to_vec(),
+            closed: None,
+            topics: Default::default(),
+            threads: Default::default(),
+            has_history: false,
+        };
+        batch.write(join(&self.dir, b"open.md"), model::open_bytes(&chap));
+        batch.write(join(&self.dir, b"index.md"), model::index_bytes(&chap));
         Ok(line)
     }
 
@@ -1096,8 +1004,6 @@ impl Nav {
     }
 
     fn place(&mut self, arg: &[u8]) -> R<()> {
-        self.text(arg, b"DIR")?;
-        let arg = &slashes(arg);
         if self.loop_file.present && !self.loop_file.problems.is_empty() {
             return Err(deny(&[
                 &cat(&[b"the loop file ", &self.loop_file.path, b" is not valid:"]),
@@ -1105,6 +1011,13 @@ impl Nav {
                 &cat(&[b"Next: the person runs ", &self.loop_name, b" config"]),
             ]));
         }
+        let source = Scope::notes(&self.dir, self.settings.as_ref()).map_err(lock_failed)?;
+        source
+            .recover_notes(self.settings.as_ref())
+            .map_err(recovery_failed)?;
+        self.check_pause(&self.dir)?;
+        self.text(arg, b"DIR")?;
+        let arg = &slashes(arg);
         let cannot = || {
             deny(&[
                 b"cannot read the notes path.",
@@ -1135,10 +1048,12 @@ impl Nav {
         if self.settings.is_none() {
             return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
         }
-        let notes = Scope::notes(&self.dir, self.settings.as_ref()).map_err(lock_failed)?;
+        let notes = Scope::place_notes(&self.dir, self.settings.as_ref().unwrap(), Some(&source))
+            .map_err(lock_failed)?;
         notes
             .recover_notes(self.settings.as_ref())
             .map_err(recovery_failed)?;
+        self.check_pause(&self.dir)?;
         let mut batch = Batch::new();
         let line = self.setup(&mut batch)?;
         batch.mkdir_p(
@@ -1184,26 +1099,69 @@ impl Nav {
         self.need_dir()?;
         self.chapter_name(name)?;
         self.text(text, b"TEXT")?;
-        let about = cat(&[MARK, b"\n", text, b"\n"]);
         if self.chapter_exists(name) {
             let cdir = self.chapter_dir(name);
-            self.check_chapter(&cdir, name)?;
+            let chap = self.load_chapter(name, &self.meta.clone().unwrap_or_default())?;
+            if chap.closed.is_some() {
+                return Err(deny(&[
+                    &cat(&[b"chapter ", name, b" is closed."]),
+                    &self.next(&cat(&[b"reopen chapter ", name])),
+                ]));
+            }
             let mut batch = Batch::new();
-            batch.write(join(&cdir, b"about.md"), about);
+            batch.write(join(&cdir, b"about.md"), model::about_bytes(text, None));
             self.commit(&batch)?;
             self.emit(&cat(&[b"Chapter ", name, b" updated: ", text, b"\n"]));
         } else {
-            self.check_summary(&self.dir.clone(), GENERAL)?;
+            let _ = self.load_chapter(GENERAL, &self.meta.clone().unwrap_or_default())?;
             let cdir = cat(&[&self.dir, b"/chapters/", name]);
+            let mut meta = self.meta.clone();
             let mut batch = Batch::new();
+            for slot in [
+                b"about.md".as_slice(),
+                b"index.md".as_slice(),
+                b"open.md".as_slice(),
+                b"history.md".as_slice(),
+            ] {
+                let item = join(&cdir, slot);
+                if exists(&item) {
+                    return Err(self.foreign(&item));
+                }
+            }
+            let tdir = join(&cdir, b"topics");
+            if exists(&tdir) {
+                if !plain_dir(&tdir) {
+                    return Err(self.foreign(&tdir));
+                }
+                let left = glob_md(&tdir).map_err(|_| self.notes_read_failed(&tdir))?;
+                if let Some(first) = left.first() {
+                    return Err(self.foreign(&join(&tdir, first)));
+                }
+            }
             batch.mkdir_p(
                 &join(&cdir, b"topics"),
                 vec![cat(&[b"cannot make ", &self.show(&cdir), b"."])],
             )?;
-            let open = cat(&[MARK, b"\n# Open threads\n\n"]);
-            batch.write(join(&cdir, b"about.md"), about);
-            batch.write(join(&cdir, b"open.md"), open.clone());
-            batch.write(join(&cdir, b"index.md"), index_text(&[], &open));
+            let chap = Chapter {
+                dir: cdir.clone(),
+                name: name.to_vec(),
+                about: text.to_vec(),
+                closed: None,
+                topics: Default::default(),
+                threads: Default::default(),
+                has_history: false,
+            };
+            batch.write(join(&cdir, b"about.md"), model::about_bytes(text, None));
+            batch.write(join(&cdir, b"open.md"), model::open_bytes(&chap));
+            batch.write(join(&cdir, b"index.md"), model::index_bytes(&chap));
+            if let Some(meta) = meta.as_mut()
+                && meta
+                    .retired
+                    .remove(&String::from_utf8_lossy(name).into_owned())
+            {
+                let meta = meta.clone();
+                self.stage_meta(&mut batch, &meta);
+            }
             self.commit(&batch)?;
             self.emit(&cat(&[b"Chapter ", name, b" added: ", text, b"\n"]));
         }
@@ -1211,493 +1169,29 @@ impl Nav {
         Ok(())
     }
 
+    fn read_current(&self, path: &[u8]) -> R<Vec<u8>> {
+        match fs::read(fsp(path)) {
+            Ok(bytes) => about_line(&bytes).ok_or_else(|| self.foreign(path)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(GENERAL.to_vec()),
+            Err(_) => Err(self.notes_read_failed(path)),
+        }
+    }
+
     fn use_chapter(&mut self, name: &[u8]) -> R<()> {
         self.need_dir()?;
         self.chapter_name(name)?;
         self.need_chapter(name)?;
-        let cdir = self.chapter_dir(name);
-        let chap = self.check_chapter(&cdir, name)?;
-        let mut batch = Batch::new();
-        batch.write(
-            join(&self.dir, b"current.md"),
-            cat(&[MARK, b"\n", name, b"\n"]),
-        );
-        self.commit(&batch)?;
-        if self.has_chapters {
-            self.emit(&cat(&[
-                b"Chapter: ",
-                name,
-                b" (",
-                &self.chapter_about(name),
-                b")\n\n--- index (",
-                name,
-                b") ---\n\n",
-                &chap.index,
-                b"\n--- open threads (",
-                name,
-                b") ---\n\n",
-            ]));
-            self.threads(&chap, name, None);
-        } else {
-            self.emit(&cat(&[
-                b"Chapter: general\n\n--- index ---\n\n",
-                &chap.index,
-                b"\n--- open threads ---\n\n",
-            ]));
-            self.threads(&chap, GENERAL, None);
-        }
-        self.git();
-        Ok(())
-    }
-
-    fn topic(&mut self, raw: &[u8]) -> R<()> {
-        self.text(raw, b"NAME")?;
-        match split_dot(raw) {
-            Some((ch, topic)) => {
-                if !name_ok(ch) {
-                    return Err(self.bad_name(b"chapter", ch));
-                }
-                self.topic_name(topic)?;
-            }
-            None => self.topic_name(raw)?,
-        }
-        self.need_dir()?;
-        let (ch, topic) = self.parse_topic(b"topic", raw)?;
-        let cdir = self.chapter_dir(&ch);
-        let chap = self.check_chapter(&cdir, &ch)?;
-        let label = self.label(&ch, &topic);
-        let file = cat(&[&cdir, b"/topics/", &topic, b".md"]);
-        let mut batch = Batch::new();
-        if is_file(&file) {
-            batch.write(
-                join(&cdir, b"index.md"),
-                index_text(&chap.topics, &chap.open),
-            );
-            self.commit(&batch)?;
-            self.emit(&cat(&[b"Topic ", &label, b" exists\n"]));
-        } else {
-            let body = cat(&[MARK, b"\n# ", &topic, b"\n\n## Decisions\n"]);
-            let mut topics = chap.topics.clone();
-            topics.push((topic.clone(), body.clone()));
-            topics.sort_by_key(|a| cat(&[&a.0, b".md"]));
-            batch.write(file, body);
-            batch.write(join(&cdir, b"index.md"), index_text(&topics, &chap.open));
-            self.commit(&batch)?;
-            self.emit(&cat(&[b"Topic ", &label, b" added\n"]));
-        }
-        self.git();
-        Ok(())
-    }
-
-    fn next_thread(&self, open: &[u8], file: &[u8]) -> R<u64> {
-        let mut last: u64 = 0;
-        for line in records(open) {
-            let Some(rest) = line
-                .strip_prefix(b"- [ ] T")
-                .or_else(|| line.strip_prefix(b"- [x] T"))
-            else {
-                continue;
-            };
-            let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-            if digits == 0 || rest.get(digits) != Some(&b' ') {
-                continue;
-            }
-            let number = std::str::from_utf8(&rest[..digits])
-                .ok()
-                .and_then(|text| text.parse::<u64>().ok())
-                .filter(|n| *n < i64::MAX as u64);
-            match number {
-                Some(n) => last = last.max(n),
-                None => return Err(self.notes_read_failed(file)),
-            }
-        }
-        Ok(last + 1)
-    }
-
-    fn decide(&mut self, raw: &[u8], text: &[u8]) -> R<()> {
-        self.need_dir()?;
-        let (ch, topic) = self.parse_topic(b"decide", raw)?;
-        let cdir = self.chapter_dir(&ch);
-        let chap = self.check_chapter(&cdir, &ch)?;
-        self.need_topic(&chap, &ch, &topic, false)?;
-        self.text(text, b"TEXT")?;
-        let label = self.label(&ch, &topic);
-        let file = cat(&[&cdir, b"/topics/", &topic, b".md"]);
-        let old = chap.topic(&topic).cloned().unwrap_or_default();
-        let entry = cat(&[b"- ", &today(), b": ", text]);
-        let lines: Vec<Vec<u8>> = records(&old).iter().map(|l| l.to_vec()).collect();
-        let mut out: Vec<Vec<u8>> = Vec::new();
-        match lines.iter().position(|l| l == b"## Decisions") {
-            None => {
-                out.extend(lines.iter().cloned());
-                if lines.last().is_some_and(|l| !l.is_empty()) {
-                    out.push(Vec::new());
-                }
-                out.push(b"## Decisions".to_vec());
-                out.push(Vec::new());
-                out.push(entry);
-            }
-            Some(start) => {
-                let stop = lines[start + 1..]
-                    .iter()
-                    .position(|l| l.starts_with(b"# ") || l.starts_with(b"## "))
-                    .map_or(lines.len() - 1, |i| start + i);
-                let mut last = stop;
-                while last > start && lines[last].is_empty() {
-                    last -= 1;
-                }
-                out.extend(lines[..=last].iter().cloned());
-                if last == start {
-                    out.push(Vec::new());
-                }
-                out.push(entry);
-                out.extend(lines[last + 1..].iter().cloned());
-            }
-        }
-        let body = substituted(&out);
-        let topics: Vec<(Vec<u8>, Vec<u8>)> = chap
-            .topics
-            .iter()
-            .map(|(n, t)| {
-                (
-                    n.clone(),
-                    if *n == topic { body.clone() } else { t.clone() },
-                )
-            })
-            .collect();
-        let mut batch = Batch::new();
-        batch.write(file, body);
-        batch.write(join(&cdir, b"index.md"), index_text(&topics, &chap.open));
-        self.commit(&batch)?;
-        self.emit(&cat(&[b"Noted in ", &label, b": ", text, b"\n"]));
-        self.git();
-        Ok(())
-    }
-
-    fn open_thread(&mut self, raw: &[u8], text: &[u8]) -> R<()> {
-        self.need_dir()?;
-        let (ch, topic) = self.parse_topic(b"open", raw)?;
-        let cdir = self.chapter_dir(&ch);
-        let chap = self.check_chapter(&cdir, &ch)?;
-        self.need_topic(&chap, &ch, &topic, false)?;
-        self.text(text, b"TEXT")?;
-        let label = self.label(&ch, &topic);
-        let file = join(&cdir, b"open.md");
-        let thread = format!("T{}", self.next_thread(&chap.open, &file)?).into_bytes();
-        let mut lines: Vec<Vec<u8>> = records(&chap.open).iter().map(|l| l.to_vec()).collect();
-        lines.push(cat(&[
-            b"- [ ] ",
-            &thread,
-            b" ",
-            &today(),
-            b" ",
-            &topic,
-            b": ",
-            text,
-        ]));
-        let open = substituted(&lines);
-        let mut batch = Batch::new();
-        batch.write(file, open.clone());
-        batch.write(join(&cdir, b"index.md"), index_text(&chap.topics, &open));
-        self.commit(&batch)?;
-        if self.has_chapters {
-            self.emit(&cat(&[
-                b"Opened ", &ch, b".", &thread, b" in ", &label, b": ", text, b"\n",
-            ]));
-        } else {
-            self.emit(&cat(&[
-                b"Opened ", &thread, b" in ", &label, b": ", text, b"\n",
-            ]));
-        }
-        self.git();
-        Ok(())
-    }
-
-    fn not_thread(&self, raw: &[u8]) -> u8 {
-        if self.has_chapters {
-            deny(&[
-                &cat(&[b"\"", raw, b"\" is not a thread: give CHAPTER.T3."]),
-                USAGE,
-            ])
-        } else {
-            deny(&[
-                &cat(&[
-                    b"\"",
-                    raw,
-                    b"\" is not a thread: give T and its number, for example T3.",
-                ]),
-                USAGE,
-            ])
-        }
-    }
-
-    fn done(&mut self, raw: &[u8]) -> R<()> {
-        self.need_dir()?;
-        if has_cntrl(raw) {
-            return Err(self.not_thread(raw));
-        }
-        let is_thread =
-            |t: &[u8]| t.len() >= 2 && t[0] == b'T' && t[1..].iter().all(u8::is_ascii_digit);
-        let upper = |t: &[u8]| -> Vec<u8> {
-            t.iter()
-                .map(|b| if *b == b't' { b'T' } else { *b })
-                .collect()
-        };
-        let (ch, thread) = match split_dot(raw) {
-            Some((ch, rest)) => {
-                if !name_ok(ch) {
-                    return Err(self.bad_name(b"chapter", ch));
-                }
-                let thread = upper(rest);
-                if !is_thread(&thread) {
-                    return Err(self.not_thread(raw));
-                }
-                self.need_chapter(ch)?;
-                (ch.to_vec(), thread)
-            }
-            None => {
-                let thread = upper(raw);
-                if !is_thread(&thread) {
-                    return Err(self.not_thread(raw));
-                }
-                if self.has_chapters {
-                    return Err(deny(&[
-                        &cat(&[
-                            b"these notes have chapters; give the full thread ID, not ",
-                            &thread,
-                            b".",
-                        ]),
-                        &self.next(&cat(&[b"done CHAPTER.", &thread])),
-                    ]));
-                }
-                (GENERAL.to_vec(), thread)
-            }
-        };
-        let cdir = self.chapter_dir(&ch);
-        let chap = self.check_chapter(&cdir, &ch)?;
-        let lines = records(&chap.open);
-        let done_prefix = cat(&[b"- [x] ", &thread, b" "]);
-        let moved = lines.iter().find_map(|line| {
-            if !line.starts_with(&done_prefix) {
-                return None;
-            }
-            moved_to(line)
-        });
-        if let Some(dest) = moved {
+        let chap = self.load_chapter(name, &self.meta.clone().unwrap_or_default())?;
+        if chap.closed.is_some() {
             return Err(deny(&[
-                &cat(&[&ch, b".", &thread, b" was moved to ", &dest, b"."]),
-                &self.next(&cat(&[b"done ", &dest])),
+                &cat(&[b"chapter ", name, b" is closed."]),
+                &self.next(&cat(&[b"reopen chapter ", name])),
             ]));
         }
-        let tid = if self.has_chapters {
-            cat(&[&ch, b".", &thread])
-        } else {
-            thread.clone()
-        };
-        if lines.iter().any(|l| l.starts_with(&done_prefix)) {
-            return Err(deny(&[&cat(&[&tid, b" is already done."])]));
-        }
-        let open_prefix = cat(&[b"- [ ] ", &thread, b" "]);
-        if !lines.iter().any(|l| l.starts_with(&open_prefix)) {
-            if self.has_chapters {
-                return Err(deny(&[&cat(&[
-                    b"there is no thread ",
-                    &ch,
-                    b".",
-                    &thread,
-                    b" in chapter ",
-                    &ch,
-                    b".",
-                ])]));
-            }
-            return Err(deny(&[&cat(&[
-                b"there is no thread ",
-                &thread,
-                b" in open.md.",
-            ])]));
-        }
-        let day = today();
-        let out: Vec<Vec<u8>> = lines
-            .iter()
-            .map(|line| {
-                if line.starts_with(&open_prefix) {
-                    cat(&[b"- [x]", &line[5..], b" (done ", &day, b")"])
-                } else {
-                    line.to_vec()
-                }
-            })
-            .collect();
-        let open = substituted(&out);
         let mut batch = Batch::new();
-        batch.write(join(&cdir, b"open.md"), open.clone());
-        batch.write(join(&cdir, b"index.md"), index_text(&chap.topics, &open));
+        batch.write(join(&self.dir, b"current.md"), model::current_bytes(name));
         self.commit(&batch)?;
-        self.emit(&cat(&[&tid, b" is done\n"]));
-        self.git();
-        Ok(())
-    }
-
-    fn show_topic(&mut self, raw: &[u8]) -> R<()> {
-        self.need_dir()?;
-        let (ch, topic) = self.parse_topic(b"show", raw)?;
-        let cdir = self.chapter_dir(&ch);
-        let chap = self.check_chapter(&cdir, &ch)?;
-        self.need_topic(&chap, &ch, &topic, false)?;
-        let label = self.label(&ch, &topic);
-        if self.has_chapters {
-            self.emit(&cat(&[b"Chapter: ", &ch, b"\n\n"]));
-        }
-        let body = read(&cat(&[&cdir, b"/topics/", &topic, b".md"])).ok_or(2u8)?;
-        self.emit(&cat(&[&body, b"\nOpen threads of ", &label, b":\n"]));
-        self.threads(&chap, &ch, Some(&topic));
-        Ok(())
-    }
-
-    fn move_topic(&mut self, raw: &[u8], to: &[u8]) -> R<()> {
-        self.need_dir()?;
-        self.text(raw, b"NAME")?;
-        let Some((from, topic)) = split_dot(raw) else {
-            return Err(deny(&[
-                b"name the source chapter and topic as FROM.TOPIC.",
-                &self.next(b"move FROM.TOPIC TO"),
-            ]));
-        };
-        let (from, topic) = (from.to_vec(), topic.to_vec());
-        if !name_ok(&from) {
-            return Err(self.bad_name(b"chapter", &from));
-        }
-        if !name_ok(&topic) {
-            return Err(self.bad_name(b"topic", &topic));
-        }
-        self.chapter_name(to)?;
-        self.need_chapter(&from)?;
-        self.need_chapter(to)?;
-        if from == to {
-            return Err(deny(&[&cat(&[
-                b"topic ",
-                &topic,
-                b" is already in chapter ",
-                &from,
-                b".",
-            ])]));
-        }
-        let (from_dir, to_dir) = (self.chapter_dir(&from), self.chapter_dir(to));
-        let source = self.check_chapter(&from_dir, &from)?;
-        let target = self.check_chapter(&to_dir, to)?;
-        self.need_topic(&source, &from, &topic, true)?;
-        let dest = cat(&[&to_dir, b"/topics/", &topic, b".md"]);
-        if exists(&dest) {
-            return Err(deny(&[&cat(&[
-                b"topic ",
-                &topic,
-                b" already exists in chapter ",
-                to,
-                b".",
-            ])]));
-        }
-        let to_open_file = join(&to_dir, b"open.md");
-        let mut next = self.next_thread(&target.open, &to_open_file)?;
-        let day = today();
-        let prefix = cat(&[&topic, b": "]);
-        let mut from_lines: Vec<Vec<u8>> = Vec::new();
-        let mut appended: Vec<Vec<u8>> = Vec::new();
-        let mut log: Vec<u8> = Vec::new();
-        for line in records(&source.open) {
-            if let Some((old, date, after)) = open_parts(line)
-                && after.starts_with(&prefix)
-            {
-                if next > i64::MAX as u64 {
-                    return Err(self.notes_read_failed(&to_open_file));
-                }
-                let new = format!("T{next}").into_bytes();
-                next += 1;
-                from_lines.push(cat(&[
-                    b"- [x] ",
-                    &line[6..],
-                    b" (moved to ",
-                    to,
-                    b".",
-                    &new,
-                    b" ",
-                    &day,
-                    b")",
-                ]));
-                appended.push(cat(&[b"- [ ] ", &new, b" ", date, b" ", after]));
-                log.extend_from_slice(&cat(&[
-                    b"Moved thread ",
-                    &from,
-                    b".",
-                    old,
-                    b" to ",
-                    to,
-                    b".",
-                    &new,
-                    b"\n",
-                ]));
-                continue;
-            }
-            from_lines.push(line.to_vec());
-        }
-        let from_open = lines_out(&from_lines);
-        let to_open = if appended.is_empty() {
-            target.open.clone()
-        } else {
-            let mut text = lines_out(
-                &records(&target.open)
-                    .iter()
-                    .map(|l| l.to_vec())
-                    .collect::<Vec<_>>(),
-            );
-            text.extend_from_slice(&lines_out(&appended));
-            text
-        };
-        let body = source.topic(&topic).cloned().unwrap_or_default();
-        let from_topics: Vec<(Vec<u8>, Vec<u8>)> = source
-            .topics
-            .iter()
-            .filter(|(n, _)| *n != topic)
-            .cloned()
-            .collect();
-        let mut to_topics = target.topics.clone();
-        to_topics.push((topic.clone(), body));
-        to_topics.sort_by_key(|a| cat(&[&a.0, b".md"]));
-        let mut batch = Batch::new();
-        batch
-            .moves
-            .push((cat(&[&from_dir, b"/topics/", &topic, b".md"]), dest));
-        if !appended.is_empty() {
-            batch.write(to_open_file, to_open.clone());
-        }
-        batch.write(join(&from_dir, b"open.md"), from_open.clone());
-        batch.write(
-            join(&from_dir, b"index.md"),
-            index_text(&from_topics, &from_open),
-        );
-        batch.write(join(&to_dir, b"index.md"), index_text(&to_topics, &to_open));
-        if let Err(failed) = batch.commit(self.scope.as_ref().expect("notes scope"), None) {
-            return Err(match failed {
-                Failed::At(_) => deny(&[&cat(&[
-                    b"cannot move topic ",
-                    &from,
-                    b".",
-                    &topic,
-                    b"; the notes did not change.",
-                ])]),
-                failed => self.write_failed(failed),
-            });
-        }
-        self.emit(&cat(&[
-            b"Moved topic ",
-            &from,
-            b".",
-            &topic,
-            b" to ",
-            to,
-            b".",
-            &topic,
-            b"\n",
-            &log,
-        ]));
+        self.emit(&self.chapter_view(name, &chap));
         self.git();
         Ok(())
     }
@@ -1725,14 +1219,16 @@ impl Nav {
                     &self.next(b"use general"),
                 ]));
             }
-            chap = Some(self.check_chapter(&self.chapter_dir(&cur), &cur)?);
+            let meta = self.meta.clone().unwrap_or_default();
+            chap = Some(self.load_chapter(&cur, &meta)?);
             if self.has_chapters {
                 if cur != GENERAL {
                     self.check_summary(&self.dir.clone(), GENERAL)?;
                 }
                 for name in self.chapters.clone() {
                     if name != cur {
-                        self.check_summary(&self.chapter_dir(&name), &name)?;
+                        let cdir = self.chapter_dir(&name);
+                        self.check_summary(&cdir, &name)?;
                     }
                 }
             }
@@ -1774,6 +1270,17 @@ impl Nav {
                 out.extend_from_slice(&cat(&[b"Notes: ", &self.shown, b" (", &self.from, b")\n"]))
             }
         }
+        if self.state == State::Ready
+            && let Some(since) = self.meta.as_ref().and_then(|meta| meta.pause.as_ref())
+        {
+            out.extend_from_slice(&cat(&[
+                b"Paused: since ",
+                since.as_bytes(),
+                b" (end with ",
+                &self.loop_name,
+                b" navigate resume)\n",
+            ]));
+        }
         self.emit(&out);
         if let Some(chap) = chap {
             if self.has_chapters {
@@ -1781,55 +1288,79 @@ impl Nav {
                     b"Chapter: ",
                     &cur,
                     b" (",
-                    &self.chapter_about(&cur),
+                    &chap.about,
                     b")\n\n--- chapters ---\n\n",
                 ]);
                 let names: Vec<Vec<u8>> = std::iter::once(GENERAL.to_vec())
                     .chain(self.chapters.iter().cloned())
                     .collect();
                 for name in names {
-                    let index = join(&self.chapter_dir(&name), b"index.md");
-                    let count = read(&index)
-                        .and_then(|bytes| {
-                            records(&bytes)
-                                .into_iter()
-                                .find(|line| total_line(line))
-                                .map(|line| line[14..line.len() - 10].to_vec())
-                        })
-                        .ok_or_else(|| {
-                            self.emit(&list);
-                            self.foreign(&index)
-                        })?;
+                    let (about, closed) = if name == cur {
+                        (
+                            chap.about.clone(),
+                            chap.closed
+                                .as_ref()
+                                .map(|c| (c.date.clone(), c.summary.clone())),
+                        )
+                    } else {
+                        self.chapter_state(&name)?
+                    };
                     let mark: &[u8] = if name == cur { b" (current)" } else { b"" };
-                    list.extend_from_slice(&cat(&[
-                        b"- ",
-                        &name,
-                        mark,
-                        b": ",
-                        &self.chapter_about(&name),
-                        b" (open threads: ",
-                        &count,
-                        b")\n",
-                    ]));
+                    match closed {
+                        Some((date, summary)) => list.extend_from_slice(&cat(&[
+                            b"- ",
+                            &name,
+                            mark,
+                            b": closed ",
+                            &date,
+                            b": ",
+                            &summary,
+                            b"\n",
+                        ])),
+                        None => {
+                            let count = if name == cur {
+                                format!(
+                                    "{}",
+                                    chap.threads
+                                        .values()
+                                        .filter(|t| chap.thread_in_force(t))
+                                        .count()
+                                )
+                                .into_bytes()
+                            } else {
+                                self.thread_total(&name)?
+                            };
+                            list.extend_from_slice(&cat(&[
+                                b"- ",
+                                &name,
+                                mark,
+                                b": ",
+                                &about,
+                                b" (open threads: ",
+                                &count,
+                                b")\n",
+                            ]));
+                        }
+                    }
                 }
                 list.extend_from_slice(&cat(&[
                     b"\n--- index (",
                     &cur,
                     b") ---\n\n",
-                    &chap.index,
+                    &model::index_bytes(&chap),
                     b"\n--- open threads (",
                     &cur,
                     b") ---\n\n",
                 ]));
                 self.emit(&list);
-                self.threads(&chap, &cur, None);
+                self.emit(&self.threads_view(&cur, &chap, None));
             } else {
                 self.emit(&cat(&[
                     b"\n--- index ---\n\n",
-                    &chap.index,
+                    &model::index_bytes(&chap),
                     b"\n--- open threads ---\n\n",
                 ]));
-                self.threads(&chap, GENERAL, None);
+                self.emit(&self.threads_view(GENERAL, &chap, None));
             }
         }
         self.emit(b"\n--- instructions ---\n\n");
@@ -1839,6 +1370,60 @@ impl Nav {
             self.git();
         }
         Ok(())
+    }
+
+    fn check_summary(&self, cdir: &[u8], cname: &[u8]) -> R<()> {
+        let about = join(cdir, b"about.md");
+        if (cname != GENERAL || exists(&about))
+            && !(plain_file(&about) && read(&about).and_then(|b| model::parse_about(&b)).is_some())
+        {
+            return Err(self.foreign(&about));
+        }
+        let (i, o, t) = (
+            join(cdir, b"index.md"),
+            join(cdir, b"open.md"),
+            join(cdir, b"topics"),
+        );
+        if !(plain_file(&i) && read(&i).and_then(|b| model::parse_index(&b)).is_some()) {
+            return Err(self.foreign(&i));
+        }
+        if !plain_file(&o) {
+            return Err(self.foreign(&o));
+        }
+        if !plain_dir(&t) {
+            return Err(self.foreign(&t));
+        }
+        Ok(())
+    }
+
+    fn chapter_state(&self, name: &[u8]) -> R<ChapterState> {
+        let file = join(&self.chapter_dir(name), b"about.md");
+        let (about, closed) = if name == GENERAL && !exists(&file) {
+            (b"project-wide notes".to_vec(), None)
+        } else {
+            read(&file)
+                .and_then(|bytes| model::parse_about(&bytes))
+                .ok_or_else(|| self.foreign(&file))?
+        };
+        Ok((about, closed.map(|c| (c.date.clone(), c.summary.clone()))))
+    }
+
+    fn thread_total(&self, name: &[u8]) -> R<Vec<u8>> {
+        let cdir = self.chapter_dir(name);
+        let index = join(&cdir, b"index.md");
+        let bytes = read(&index).ok_or_else(|| self.foreign(&index))?;
+        let (_, indexed) = model::parse_index(&bytes).ok_or_else(|| self.foreign(&index))?;
+        if records(&bytes).first() != Some(&MARK) {
+            return Ok(indexed.to_string().into_bytes());
+        }
+        let chap = self.load_chapter_at(&cdir, name, &self.meta.clone().unwrap_or_default())?;
+        Ok(chap
+            .threads
+            .values()
+            .filter(|t| chap.thread_in_force(t))
+            .count()
+            .to_string()
+            .into_bytes())
     }
 
     fn render(&self, text: &[u8]) -> Vec<u8> {
@@ -1910,40 +1495,8 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn moved_to(line: &[u8]) -> Option<Vec<u8>> {
-    let rest = line.strip_suffix(b")")?;
-    let at = find_last(rest, b" (moved to ")?;
-    let tail = &rest[at + 11..];
-    let space = tail.iter().position(|b| *b == b' ')?;
-    let (dest, day) = (&tail[..space], &tail[space + 1..]);
-    let (ch, thread) = split_dot(dest)?;
-    let chapter_ok = !ch.is_empty()
-        && (ch[0].is_ascii_lowercase() || ch[0].is_ascii_digit())
-        && ch
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-');
-    let thread_ok =
-        thread.len() >= 2 && thread[0] == b'T' && thread[1..].iter().all(u8::is_ascii_digit);
-    (chapter_ok && thread_ok && day_ok(day)).then(|| dest.to_vec())
-}
-
 fn find_last(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).rposition(|w| w == needle)
-}
-
-fn open_parts(line: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
-    let rest = line.strip_prefix(b"- [ ] ")?;
-    let tail = rest.strip_prefix(b"T")?;
-    let digits = tail.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || tail.get(digits) != Some(&b' ') {
-        return None;
-    }
-    let old = &rest[..digits + 1];
-    let after_id = &tail[digits + 1..];
-    if after_id.len() < 11 || !day_ok(&after_id[..10]) || after_id[10] != b' ' {
-        return None;
-    }
-    Some((old, &after_id[..10], &after_id[11..]))
 }
 
 pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
@@ -1976,6 +1529,7 @@ fn lock_failed(err: AtPath) -> u8 {
 }
 
 fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
+    let bytes: Vec<&[u8]> = args.iter().map(|a| a.as_encoded_bytes()).collect();
     let here = issue::working_dir_and_tools()?;
     let (root_path, blt_dir) = issue::locate(&here)?;
     let root = path_bytes(&root_path).into_owned();
@@ -1988,7 +1542,6 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
             &cat(&[b"Next: the person runs ", &loop_name, b" config"]),
         ]));
     }
-    let bytes: Vec<&[u8]> = args.iter().map(|a| a.as_encoded_bytes()).collect();
     let placing = matches!(bytes.as_slice(), [b"place", _]);
     let path = config::loop_file_path()
         .and_then(|path| real(&path_bytes(&root_path.join(os_from_bytes(&path)))));
@@ -2026,6 +1579,7 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         state: State::Missing,
         has_chapters: false,
         chapters: Vec::new(),
+        meta: None,
     };
     let entry = nav
         .loop_file
@@ -2055,11 +1609,20 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         ])
     })?;
     nav.shown = nav.show(&nav.dir);
+    const BLOCKED: &[&[u8]] = &[
+        b"make", b"chapter", b"use", b"topic", b"decide", b"open", b"done", b"move", b"rename",
+        b"close", b"reopen",
+    ];
     if !placing {
         nav.settings = None;
         let scope = Scope::notes(&nav.dir, None).map_err(lock_failed)?;
         scope.recover_notes(None).map_err(recovery_failed)?;
         nav.scope = Some(scope);
+        if let Some((&first, _)) = bytes.split_first()
+            && BLOCKED.contains(&first)
+        {
+            nav.check_pause(&nav.dir)?;
+        }
     }
     let usage = || Err(deny(&[USAGE]));
     let Some((&first, rest)) = bytes.split_first() else {
@@ -2072,14 +1635,74 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"place" if rest.len() == 1 => nav.place(rest[0]),
         b"chapter" if rest.len() >= 2 => nav.chapter(rest[0], &joined(&rest[1..])),
         b"use" if rest.len() == 1 => nav.use_chapter(rest[0]),
-        b"topic" if rest.len() == 1 => nav.topic(rest[0]),
-        b"decide" if rest.len() >= 2 => nav.decide(rest[0], &joined(&rest[1..])),
+        b"topic" if !rest.is_empty() => {
+            nav.topic(rest[0], (rest.len() > 1).then(|| joined(&rest[1..])))
+        }
+        b"decide" if rest.len() >= 2 => {
+            let mut words: Vec<&[u8]> = Vec::new();
+            let mut replaces = None;
+            let mut literal = false;
+            let mut i = 0;
+            let args = &rest[1..];
+            while i < args.len() {
+                let tok = args[i];
+                if !literal && tok == b"--" {
+                    literal = true;
+                    i += 1;
+                    continue;
+                }
+                if !literal && tok == b"--replaces" {
+                    if i + 2 != args.len() {
+                        return usage();
+                    }
+                    replaces = Some(positive(args[i + 1])?);
+                    i += 2;
+                    continue;
+                }
+                words.push(tok);
+                i += 1;
+            }
+            nav.decide(rest[0], &joined(&words), replaces)
+        }
         b"open" if rest.len() >= 2 => nav.open_thread(rest[0], &joined(&rest[1..])),
         b"done" if rest.len() == 1 => nav.done(rest[0]),
-        b"show" if rest.len() == 1 => nav.show_topic(rest[0]),
-        b"move" if rest.len() == 2 => nav.move_topic(rest[0], rest[1]),
+        b"show" if matches!(rest, [b"chapter", name] if *name != b"--history") => {
+            nav.show_chapter(rest[1], false)
+        }
+        b"show" if matches!(rest, [b"chapter", _, b"--history"]) => nav.show_chapter(rest[1], true),
+        b"show" if matches!(rest, [_, b"--history"]) => nav.show_topic(rest[0], true),
+        b"show" if rest.len() == 1 => nav.show_topic(rest[0], false),
+        b"find" => nav.find(&joined(rest)),
+        b"close" => match rest {
+            [b"chapter", name, ..] => nav.close(Target::Chapter(name), Some(joined(&rest[2..]))),
+            [b"topic", raw, ..] => nav.close(Target::Topic(raw), Some(joined(&rest[2..]))),
+            [b"decision", raw, n] if rest.len() == 3 => {
+                nav.close(Target::Decision(raw, positive(n)?), None)
+            }
+            [b"thread", raw, ..] => nav.close(
+                Target::Thread(raw),
+                (rest.len() > 2).then(|| joined(&rest[2..])),
+            ),
+            _ => usage(),
+        },
+        b"reopen" => nav.reopen(target(rest)?),
+        b"remove" => nav.remove(target(rest)?),
+        b"rename" => match rest {
+            [b"chapter", old, new] if rest.len() == 3 => nav.rename_chapter(old, new),
+            [b"topic", raw, new] if rest.len() == 3 => nav.rename_topic(raw, new),
+            _ => usage(),
+        },
+        b"move" if matches!(rest, [b"decision", _, _, _]) => {
+            nav.move_decision(rest[1], positive(rest[2])?, rest[3])
+        }
+        b"move" if matches!(rest, [b"thread", _, _]) => nav.move_thread(rest[1], rest[2]),
+        b"move" if matches!(rest, [from, _] if *from != b"thread" && *from != b"decision") => {
+            nav.move_topic(rest[0], rest[1])
+        }
+        b"pause" if rest.is_empty() => nav.pause(),
+        b"resume" if rest.is_empty() => nav.resume(),
         b"make" | b"place" | b"chapter" | b"use" | b"topic" | b"decide" | b"open" | b"done"
-        | b"show" | b"move" => usage(),
+        | b"show" | b"move" | b"pause" | b"resume" => usage(),
         _ => Err(deny(&[
             &cat(&[b"unknown navigator command: ", first]),
             USAGE,
@@ -2106,34 +1729,56 @@ mod tests {
 
     #[test]
     fn index_rows_need_a_gap_and_a_total() {
-        let good = index_text(&[(b"a".to_vec(), b"x".to_vec())], b"");
-        assert_eq!(index_topics(&good), Some(vec![b"a".to_vec()]));
-        let none = index_text(&[], b"");
-        assert_eq!(index_topics(&none), Some(Vec::new()));
+        let chap = Chapter {
+            dir: b"/n".to_vec(),
+            name: GENERAL.to_vec(),
+            about: b"x".to_vec(),
+            closed: None,
+            topics: Default::default(),
+            threads: Default::default(),
+            has_history: false,
+        };
+        let none = model::index_bytes(&chap);
+        assert_eq!(model::parse_index(&none), Some((Vec::new(), 0)));
         let mut extra = none.clone();
         extra.extend_from_slice(b"x\n");
-        assert_eq!(index_topics(&extra), None);
+        assert_eq!(model::parse_index(&extra), None);
     }
 
     #[test]
-    fn thread_lines_need_a_text() {
-        assert!(thread_line(b"- [ ] T1 2026-01-01 api: x"));
-        assert!(thread_line(b"- [x] T12 2026-01-01 a-1: done (moved)"));
-        assert!(!thread_line(b"- [ ] T1 2026-01-01 api:"));
-        assert!(!thread_line(b"- [ ] T 2026-01-01 api: x"));
-        assert!(!thread_line(b"- [ ] T1 2026-1-01 api: x"));
-        assert!(!thread_line(b"- [ ] T1 2026-01-01 -a: x"));
-    }
-
-    #[test]
-    fn moved_lines_name_their_place() {
-        assert_eq!(
-            moved_to(b"- [x] T4 2026-01-01 api: z (moved to zed.T1 2026-01-02)"),
-            Some(b"zed.T1".to_vec())
+    fn thread_rows_parse_their_parts() {
+        let mut chap = Chapter {
+            dir: b"/n".to_vec(),
+            name: GENERAL.to_vec(),
+            about: b"x".to_vec(),
+            closed: None,
+            topics: Default::default(),
+            threads: Default::default(),
+            has_history: false,
+        };
+        chap.threads.insert(
+            1,
+            model::Thread {
+                number: 1,
+                date: b"2026-01-01".to_vec(),
+                topic: b"api".to_vec(),
+                text: b"x".to_vec(),
+                closed: None,
+                result: None,
+                moved_to: None,
+                orphan: false,
+            },
         );
+        let bytes = model::open_bytes(&chap);
         assert_eq!(
-            moved_to(b"- [x] T4 2026-01-01 api: z (done 2026-01-02)"),
-            None
+            bytes,
+            cat(&[
+                model::MARK2,
+                b"\n# Open threads\n\n- [ ] T1 2026-01-01 api: x\n"
+            ])
         );
+        let parsed = model::parse_open(&bytes).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].number, 1);
     }
 }

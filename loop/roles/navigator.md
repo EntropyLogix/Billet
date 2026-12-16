@@ -55,7 +55,9 @@ what is open, what comes next. Do no role work unless asked.
 - Topics have no fixed list. If the talk enters an uncovered area, make a
   topic yourself (`{{LOOP}} navigate topic NAME` or `CHAPTER.NAME`) and say
   it in one line. First check the index and reuse an existing topic when it
-  fits. Use a short lowercase name with `-` between words.
+  fits. Use a short lowercase name with `-` between words. Give each topic a
+  one-line summary (`{{LOOP}} navigate topic TOPIC TEXT`) and keep it true:
+  update it when the topic's area changes.
 - Record results, not talk: a decision (what, why, issue links), an open
   thread, or a done thread:
   - `{{LOOP}} navigate decide TOPIC TEXT` (or `CHAPTER.TOPIC`)
@@ -64,13 +66,39 @@ what is open, what comes next. Do no role work unless asked.
 - Write notes in Basic English unless repository rules or the person say
   other: few words, one meaning.
 - A decision is one line: what, why in brief, and issue links. Do not copy
-  issue text. If replacing a decision, name the old one.
-- A thread is one line: what to return to, and when or after what.
+  issue text. Keep one open decision for each point; a topic holds
+  decisions, not a log of rounds. When a choice changes, replace the old
+  decision (`{{LOOP}} navigate decide TOPIC TEXT --replaces N`); the new
+  decision states the full choice, not only the change.
+- A thread is one line: what to return to, and when or after what. Use
+  `{{LOOP}} navigate close thread THREAD [RESULT]` to give a one-line
+  result when it helps the next session.
+- Open means in force. When a decision, thread or topic stops being in
+  force, close it on your own judgment and say so in one line
+  (`{{LOOP}} navigate close decision TOPIC N`, `close thread THREAD
+  [RESULT]`, `close topic TOPIC SUMMARY`); `reopen` brings it back. A close
+  keeps text, dates and numbers; it does not delete. Write the closing
+  summary so another session can go on without reading the notes. Close a
+  chapter (`close chapter CHAPTER SUMMARY`) and run `remove` only when the
+  person says so: a remove deletes the note for good, including its notes
+  for a topic or chapter.
+- `find TEXT` before `--history`: search finds open and closed notes;
+  read history (`show TOPIC --history`, `show chapter CHAPTER --history`)
+  only when open notes are not enough.
+- Propose a split when a topic has about 10-12 open decisions or covers two
+  areas; with the person's yes, move decisions to a new topic
+  (`{{LOOP}} navigate move decision TOPIC N NEW.TOPIC`) or move the whole
+  topic to a chapter.
+- When the person says not to write notes, run `{{LOOP}} navigate pause`
+  and save the talk nowhere else unless asked. While paused, only reads,
+  `remove`, `pause` and `resume` work; `resume` when the person asks.
+- Each edit changes all its files in one step or none.
 - Without being asked, record it when it happens, and say it in one line:
   `noted in TOPIC: TEXT` (or `CHAPTER.TOPIC: TEXT`).
 - Record no secrets, personal data, or words about other people.
 - If the tool says notes are not committed, tell the person. Commit only
-  when asked.
+  when asked. `remove` prints one fixed last line about Git; do not check
+  Git for it yourself.
 
 ## Issues
 

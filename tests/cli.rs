@@ -20296,6 +20296,100 @@ fn loop_closer_main_rejects_changed_code_despite_a_forward_move() {
     fs::write(c.main.join("new.txt"), "nn\n").unwrap();
     c.refused(&not_handoff(&c.id));
     no_change(&c);
+
+    let c = Closer::new("closer-main-untracked-link", "main", false, false, false);
+    fs::create_dir(c.d.join("dep-a")).unwrap();
+    fs::create_dir(c.d.join("dep-b")).unwrap();
+    let link = c.code.join("dep-link");
+    std::os::unix::fs::symlink("../dep-a", &link).unwrap();
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "link", "--no-audit"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: link (round 02)\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    let round2 = c.round().with_file_name("round-02");
+    let recorded = loop_ok(&c.code, &["fingerprint"]).trim().to_string();
+    let handoff = fs::read_to_string(round2.join("handoff.md")).unwrap();
+    assert!(
+        handoff.ends_with(&format!("Branch: main\nFingerprint: {recorded}\n")),
+        "{handoff}"
+    );
+    assert_eq!(recorded, fp_expected(&c.code));
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("../dep-b", &link).unwrap();
+    let changed = loop_ok(&c.code, &["fingerprint"]).trim().to_string();
+    assert_ne!(changed, recorded);
+    assert_eq!(changed, fp_expected(&c.code));
+    let err = c.refused(&not_handoff(&c.id));
+    assert!(
+        err.ends_with(&format!(
+            "Next: a person runs blt-loop accept {} --reason TEXT or blt rework {} --reason TEXT\n",
+            c.id, c.id
+        )),
+        "{err}"
+    );
+    assert!(
+        !fs::read_to_string(round2.join("handoff.md"))
+            .unwrap()
+            .lines()
+            .any(|line| line.starts_with("Change: ")),
+        "a refused close writes no Change: line"
+    );
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("../dep-a", &link).unwrap();
+    assert_eq!(loop_ok(&c.code, &["fingerprint"]).trim(), recorded);
+    let out = c.close();
+    let instructions = &out[out.find("# Steps: ").unwrap()..];
+    let mut blocks: Vec<(usize, String)> = Vec::new();
+    let mut open = false;
+    for line in instructions.lines() {
+        match line
+            .split_once(". **")
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+        {
+            Some(n) => {
+                blocks.push((n, line.to_string()));
+                open = true;
+            }
+            None if open && line.starts_with("   ") => {
+                let block = &mut blocks.last_mut().unwrap().1;
+                block.push(' ');
+                block.push_str(line.trim());
+            }
+            None => open = false,
+        }
+    }
+    let commands: Vec<(usize, String)> = blocks
+        .into_iter()
+        .map(|(n, block)| {
+            let command = block
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .find(|code| code.starts_with("cd ") && !code.ends_with(" --check-base"))
+                .unwrap_or_else(|| panic!("step {n}: {block}"));
+            (n, command.to_string())
+        })
+        .collect();
+    assert_eq!(commands.len(), 2, "{out}");
+    for (n, command) in commands {
+        c.run_step(n, &command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        fs::read_link(c.main.join("dep-link")).unwrap(),
+        Path::new("../dep-a")
+    );
+    assert_eq!(
+        closer_git(&c.main, &["ls-tree", "main", "dep-link"])
+            .split_whitespace()
+            .next(),
+        Some("120000")
+    );
+    assert_eq!(closer_git(&c.main, &["show", "main:dep-link"]), "../dep-a");
 }
 
 #[cfg(unix)]
@@ -46633,25 +46727,46 @@ fn fp_expected(repo: &Path) -> String {
         ],
     );
     let mut untracked = Vec::new();
-    for line in listed.split_inclusive(|b| matches!(*b, 0 | b'\n')) {
-        let Some((&(0 | b'\n'), path)) = line.split_last() else {
-            break;
+    for entry in listed.split_inclusive(|&b| b == 0) {
+        let Some(full) = entry.strip_suffix(b"\0") else {
+            continue;
         };
-        let o = Command::new("git")
-            .args(["hash-object", "--"])
-            .arg(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path))
-            .current_dir(repo)
-            .stderr(Stdio::null())
-            .output()
-            .unwrap();
-        let mut blob = o.stdout;
-        while blob.last() == Some(&b'\n') {
-            blob.pop();
+        let file = repo.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(full));
+        if fs::symlink_metadata(&file)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            let target = fs::read_link(&file).unwrap();
+            let blob = fp_hash_stdin(
+                repo,
+                <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::as_bytes(target.as_os_str()),
+            );
+            untracked.extend_from_slice(blob.as_bytes());
+            untracked.push(b' ');
+            untracked.extend_from_slice(full);
+            untracked.push(b'\n');
+            continue;
         }
-        untracked.extend_from_slice(&blob);
-        untracked.push(b' ');
-        untracked.extend_from_slice(path);
-        untracked.push(b'\n');
+        for line in entry.split_inclusive(|b| matches!(*b, 0 | b'\n')) {
+            let Some((&(0 | b'\n'), path)) = line.split_last() else {
+                break;
+            };
+            let o = Command::new("git")
+                .args(["hash-object", "--"])
+                .arg(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path))
+                .current_dir(repo)
+                .stderr(Stdio::null())
+                .output()
+                .unwrap();
+            let mut blob = o.stdout;
+            while blob.last() == Some(&b'\n') {
+                blob.pop();
+            }
+            untracked.extend_from_slice(&blob);
+            untracked.push(b' ');
+            untracked.extend_from_slice(path);
+            untracked.push(b'\n');
+        }
     }
     let un = fp_hash_stdin(repo, &untracked);
     let head = if head.is_empty() { "none" } else { &head };
@@ -46709,6 +46824,17 @@ fn loop_fingerprint_warns_about_untracked_code() {
             "blt-loop: warning: untracked deps/lib.txt{warn}blt-loop: warning: untracked extra.txt{warn}blt-loop: warning: untracked node_modules{warn}"
         )
     );
+    let first_link_fp = o.stdout.clone();
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        format!("{}\n", fp_expected(&repo))
+    );
+
+    fs::remove_file(repo.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("other", repo.join("node_modules")).unwrap();
+    let o = blt_loop(&repo, &["fingerprint"]);
+    assert!(o.status.success());
+    assert_ne!(o.stdout, first_link_fp);
     assert_eq!(
         String::from_utf8(o.stdout).unwrap(),
         format!("{}\n", fp_expected(&repo))

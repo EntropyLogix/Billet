@@ -1,7 +1,7 @@
-use crate::{on_path, os_from_bytes, refuse};
+use crate::{on_path, os_from_bytes, path_bytes, refuse};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 
 const EXCLUDE: &str = ":(glob,exclude)**/.blt/**";
 
@@ -73,23 +73,6 @@ fn shown_path(path: &[u8]) -> String {
     shown
 }
 
-fn dangling_link(top: &Path, path: &[u8], out: &Output) -> bool {
-    if !out.stdout.is_empty() {
-        return false;
-    }
-    let file = top.join(os_from_bytes(path));
-    if !std::fs::symlink_metadata(&file)
-        .map(|meta| meta.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return false;
-    }
-    match std::fs::metadata(&file) {
-        Ok(meta) => meta.is_dir(),
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
-    }
-}
-
 fn fingerprint_in(top: &Path, warn: bool, checked: bool) -> Option<Vec<u8>> {
     let git = on_path("git", Some(top)).unwrap_or_else(|| PathBuf::from("git"));
     let cmd = || {
@@ -150,15 +133,47 @@ fn fingerprint_in(top: &Path, warn: bool, checked: bool) -> Option<Vec<u8>> {
         if checked && !entry.ends_with(b"\0") {
             return None;
         }
+        let Some(full) = entry.strip_suffix(b"\0") else {
+            continue;
+        };
+        let file = top.join(os_from_bytes(full));
+        if std::fs::symlink_metadata(&file)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            let blob = match std::fs::read_link(&file) {
+                Ok(target) => {
+                    let mut target_cmd = cmd();
+                    if warn || checked {
+                        target_cmd.stderr(Stdio::null());
+                    }
+                    let (blob, ok) = hash(
+                        target_cmd,
+                        &["hash-object", "--stdin"],
+                        &path_bytes(&target),
+                    );
+                    if checked && !ok {
+                        return None;
+                    }
+                    blob
+                }
+                Err(_) if checked => return None,
+                Err(_) => Vec::new(),
+            };
+            untracked.extend_from_slice(&blob);
+            untracked.push(b' ');
+            untracked.extend_from_slice(full);
+            untracked.push(b'\n');
+            continue;
+        }
         let has_lf = entry.contains(&b'\n');
         if checked && has_lf {
-            let path = entry.strip_suffix(b"\0")?;
             let out = cmd()
                 .args(["hash-object", "--"])
-                .arg(os_from_bytes(path))
+                .arg(os_from_bytes(full))
                 .output()
                 .ok()?;
-            if !out.status.success() && !dangling_link(top, path, &out) {
+            if !out.status.success() {
                 return None;
             }
         }
@@ -177,7 +192,6 @@ fn fingerprint_in(top: &Path, warn: bool, checked: bool) -> Option<Vec<u8>> {
                 .output();
             let blob = match out {
                 Ok(out) if out.status.success() || !check_blob => strip_lf(out.stdout),
-                Ok(out) if dangling_link(top, path, &out) => Vec::new(),
                 Err(_) if !check_blob => Vec::new(),
                 _ => return None,
             };

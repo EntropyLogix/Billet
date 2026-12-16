@@ -138,6 +138,150 @@ fn descendant_pids(root: u32) -> Vec<u32> {
 }
 
 #[cfg(unix)]
+fn live_group_pids(group: u32) -> Vec<u32> {
+    let Ok(output) = Command::new("ps")
+        .args(["-A", "-o", "pid=,pgid=,stat="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    let mut pids = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(p), Some(g), Some(stat)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        if stat.starts_with('Z') || g.parse::<u32>().ok() != Some(group) {
+            continue;
+        }
+        if let Ok(pid) = p.parse::<u32>() {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
+#[cfg(unix)]
+fn stop_process_group(pid: u32) {
+    use std::os::raw::c_int;
+    unsafe extern "C" {
+        fn kill(pid: c_int, sig: c_int) -> c_int;
+    }
+    const SIGTERM: c_int = 15;
+    const SIGKILL: c_int = 9;
+    let Ok(root) = c_int::try_from(pid) else {
+        return;
+    };
+    if root <= 1 {
+        return;
+    }
+    let group = -root;
+    let mut tree = live_group_pids(pid);
+    for child in descendant_pids(pid) {
+        if !tree.contains(&child) && !gone(&child.to_string()) {
+            tree.push(child);
+        }
+    }
+    if tree.is_empty() {
+        return;
+    }
+    unsafe { kill(group, SIGTERM) };
+    for p in &tree {
+        unsafe { kill(*p as c_int, SIGTERM) };
+    }
+    let alive = || {
+        !live_group_pids(pid).is_empty() || tree.iter().any(|p| *p != pid && !gone(&p.to_string()))
+    };
+    let grace = Instant::now() + Duration::from_millis(500);
+    while alive() && Instant::now() < grace {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if !alive() {
+        return;
+    }
+    unsafe { kill(group, SIGKILL) };
+    for p in &tree {
+        unsafe { kill(*p as c_int, SIGKILL) };
+    }
+    let wait = Instant::now() + Duration::from_secs(2);
+    while alive() && Instant::now() < wait {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+fn processes_in_dir(root: &Path) -> Vec<u32> {
+    let needle = root.to_string_lossy();
+    let mut pids = Vec::new();
+    if Path::new("/proc").is_dir() {
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                let Ok(cmdline) = fs::read(entry.path().join("cmdline")) else {
+                    continue;
+                };
+                let cmdline = String::from_utf8_lossy(&cmdline);
+                if cmdline.split('\0').any(|arg| arg.contains(needle.as_ref())) {
+                    pids.push(pid);
+                }
+            }
+        }
+    } else if let Ok(output) = Command::new("ps")
+        .args(["-A", "-o", "pid=,stat=,args="])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let mut parts = line.trim_start().splitn(3, char::is_whitespace);
+            let (Some(pid), Some(stat), Some(args)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if stat.starts_with('Z') || !args.contains(needle.as_ref()) {
+                continue;
+            }
+            if let Ok(pid) = pid.parse::<u32>() {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
+}
+
+#[cfg(unix)]
+fn session_group(output: &str) -> u32 {
+    output
+        .lines()
+        .find_map(|line| {
+            let (_, rest) = line.split_once("process group ")?;
+            rest.trim().parse::<u32>().ok()
+        })
+        .unwrap_or_else(|| panic!("no session process group in: {output}"))
+}
+
+#[cfg(unix)]
+struct SessionGuard(u32);
+
+#[cfg(unix)]
+impl SessionGuard {
+    fn from_started(output: &str) -> Self {
+        Self(session_group(output))
+    }
+
+    fn pid(&self) -> u32 {
+        self.0
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        stop_process_group(self.0);
+    }
+}
+
+#[cfg(unix)]
 static PROCESS_TAG: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(unix)]
@@ -21851,10 +21995,11 @@ fn loop_closer_session_waits_and_commits_on_end() {
     let c = Closer::new("closer-ses-gate", "main", false, true, false);
     c.setup_session();
     c.session_ok(&["work", &c.id], &[("CLAUDECODE", "1")]);
-    c.session_ok(
+    let started = c.session_ok(
         &["session", "start", &c.id, "close"],
         &[("FAKE_ACT", "gate")],
     );
+    let session = SessionGuard::from_started(&started);
     c.wait_ready();
     c.merge_steps();
     let head = closer_git(&c.main, &["rev-parse", "HEAD"]);
@@ -21915,6 +22060,45 @@ fn loop_closer_session_waits_and_commits_on_end() {
         format!("?? {}\n", c.other_file)
     );
     assert!(!c.loop_ok(&["status", &c.id]).contains("Uncommitted:"));
+    let pid = session.pid();
+    drop(session);
+    assert!(
+        live_group_pids(pid).is_empty(),
+        "process group {pid} still runs after closer-ses-gate"
+    );
+    let leftover = processes_in_dir(&c.d);
+    assert!(
+        leftover.is_empty(),
+        "closer-ses-gate left processes: {leftover:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_session_gate_stops_processes_on_failure() {
+    let c = Closer::new("closer-ses-gate-failure", "main", false, true, false);
+    c.setup_session();
+    c.session_ok(&["work", &c.id], &[("CLAUDECODE", "1")]);
+    let started = c.session_ok(
+        &["session", "start", &c.id, "close"],
+        &[("FAKE_ACT", "gate")],
+    );
+    let pid = session_group(&started);
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _session = SessionGuard(pid);
+        c.wait_ready();
+        panic!("simulated closer-ses-gate failure");
+    }));
+    assert!(failed.is_err());
+    assert!(
+        live_group_pids(pid).is_empty(),
+        "process group {pid} still runs after a failed closer-ses-gate test"
+    );
+    let leftover = processes_in_dir(&c.d);
+    assert!(
+        leftover.is_empty(),
+        "a failed closer-ses-gate test left processes: {leftover:?}"
+    );
 }
 
 #[cfg(unix)]

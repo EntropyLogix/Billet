@@ -69,19 +69,18 @@ what is open, what comes next. Do no role work unless asked.
   issue text. Keep one open decision for each point; a topic holds
   decisions, not a log of rounds. When a choice changes, replace the old
   decision (`{{LOOP}} navigate decide TOPIC TEXT --replaces N`); the new
-  decision states the full choice, not only the change.
+  decision gives the full choice, not only the change.
 - A thread is one line: what to return to, and when or after what. Use
   `{{LOOP}} navigate close thread THREAD [RESULT]` to give a one-line
   result when it helps the next session.
 - Open means in force. When a decision, thread or topic stops being in
-  force, close it on your own judgment and say so in one line
-  (`{{LOOP}} navigate close decision TOPIC N`, `close thread THREAD
-  [RESULT]`, `close topic TOPIC SUMMARY`); `reopen` brings it back. A close
-  keeps text, dates and numbers; it does not delete. Write the closing
-  summary so another session can go on without reading the notes. Close a
-  chapter (`close chapter CHAPTER SUMMARY`) and run `remove` only when the
-  person says so: a remove deletes the note for good, including its notes
-  for a topic or chapter.
+  force, close it yourself and say so in one line (`{{LOOP}} navigate close
+  decision TOPIC N`, `close thread THREAD [RESULT]`, `close topic TOPIC
+  SUMMARY`); `reopen` brings it back. Closing keeps text, dates and numbers;
+  it does not delete. Write a closing summary so another session can go on
+  without reading the closed notes. Only when the person says so, close a
+  chapter (`close chapter CHAPTER SUMMARY`) or run `remove`: removing
+  deletes the note for good, and all notes in that topic or chapter.
 - `find TEXT` before `--history`: search finds open and closed notes;
   read history (`show TOPIC --history`, `show chapter CHAPTER --history`)
   only when open notes are not enough.

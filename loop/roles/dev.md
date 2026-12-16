@@ -35,13 +35,12 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. In rework, also read
    `Contract notes` in `{{HANDOFF}}`: `done` with evidence or `not done`
    with a reason.
 3. Put disagreements under `Disputed`; do not leave out an item.
-4. Before handing over, act on each untracked file warning from
-   `{{LOOP}} fingerprint`. Commit only work files. Remove or exclude a link
-   or folder made only for tools, such as `node_modules`. A `.gitignore`
-   rule `dir/` does not match a symlink.
-   After the last check, put `cd {{WORKTREE}} && {{LOOP}} fingerprint`
-   output after `Fingerprint:`. Keep `Worktree:`, `Branch:` and
-   `Fingerprint:`.
+4. Act on each untracked file warning from `{{LOOP}} fingerprint`: keep
+   only work files in the change; remove or exclude a link or folder made
+   only for tools, such as `node_modules`. A `.gitignore` rule `dir/` does
+   not match a symlink. After the last check, put
+   `cd {{WORKTREE}} && {{LOOP}} fingerprint` output after `Fingerprint:`.
+   Keep `Worktree:`, `Branch:` and `Fingerprint:`.
 5. Run `{{BLT}} review {{ID}} --summary "round {{ROUND}}: <one line>"`.
 6. Tell the person it is ready for audit, and stop. Change no code until
    rework.

@@ -43985,7 +43985,7 @@ fn loop_accept_keeps_contract_note_evidence_for_the_lead() {
         "{handoff}"
     );
     assert!(
-        handoff.contains("\nPrior evidence: [round-01 handoff](../round-01/handoff.md).\n"),
+        handoff.contains("\nOld evidence: [round-01 handoff](../round-01/handoff.md).\n"),
         "{handoff}"
     );
     assert!(
@@ -44006,7 +44006,9 @@ fn loop_accept_keeps_contract_note_evidence_for_the_lead() {
         "{audit}"
     );
     assert!(
-        audit.contains("Check if the change affects prior contract note evidence.\nNotes without proof stay open."),
+        audit.contains(
+            "Check if old contract note proof still holds; notes without\nproof stay open."
+        ),
         "{audit}"
     );
 }
@@ -44699,7 +44701,7 @@ fn loop_accept_refuses_git_operations() {
     let id = c.id.as_str();
     let shown = c.code.display();
     let unmerged = format!(
-        "blt-loop: the index of {shown} has unresolved paths.\nNext: a person finishes or stops the Git operation and runs this command again\n"
+        "blt-loop: the index of {shown} has conflicts.\nNext: a person finishes or stops the Git operation and runs this command again\n"
     );
     let middle = |what: &str| {
         format!(
@@ -44962,7 +44964,7 @@ fn loop_accept_refuses_when_checked_fingerprint_fails() {
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
         format!(
-            "blt-loop: git could not compute the code fingerprint of {}.\nNext: run this command again\n",
+            "blt-loop: git could not get the code fingerprint of {}.\nNext: run this command again\n",
             c.code.display()
         )
     );
@@ -45019,7 +45021,7 @@ exec "$BLT_TEST_REAL_GIT" "$@"
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
         format!(
-            "blt-loop: git could not compute the code fingerprint of {}.\nNext: run this command again\n",
+            "blt-loop: git could not get the code fingerprint of {}.\nNext: run this command again\n",
             c.code.display()
         )
     );

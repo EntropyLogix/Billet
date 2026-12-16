@@ -231,7 +231,7 @@ fn check_git_state(dir: &Path, shown: &str) -> Result<(), u8> {
     let unmerged = issue::git_stdout(dir, &["ls-files", "--unmerged", "-z"]).ok_or_else(failed)?;
     if !unmerged.is_empty() {
         return Err(refused(
-            format!("the index of {shown} has unresolved paths.").as_bytes(),
+            format!("the index of {shown} has conflicts.").as_bytes(),
             b"a person finishes or stops the Git operation and runs this command again",
         ));
     }
@@ -395,7 +395,7 @@ fn preflight(
         fingerprint::FingerprintAt::Found(current) => current,
         _ => {
             return Err(refused(
-                format!("git could not compute the code fingerprint of {shown}.").as_bytes(),
+                format!("git could not get the code fingerprint of {shown}.").as_bytes(),
                 retry,
             ));
         }
@@ -453,7 +453,7 @@ fn preflight(
         b"".as_slice()
     } else {
         evidence.extend_from_slice(
-            format!("\n\nPrior evidence: [{round} handoff](../{round}/handoff.md).").as_bytes(),
+            format!("\n\nOld evidence: [{round} handoff](../{round}/handoff.md).").as_bytes(),
         );
         contract_notes.as_slice()
     };

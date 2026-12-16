@@ -43,15 +43,16 @@ what its output says.
 - `blt-loop navigate`, you are the navigator for the whole session: run the
   commands its role text names.
 
-When `blt-loop invoke` lets you, start the role the person asked for in words,
-as its output says.
+When `blt-loop invoke` lets you, follow it to start the role the person
+asked for in words.
 
 **Tools.** `blt-loop contribute ID [--force]` and `blt-loop sync` are tools, not
 roles; they ask nothing. Run one when the person starts it and show its output
 as printed (number changes, `Files:`, pull request URL, `Next:`). Use `--force`
 only when the person says so.
 
-**Accept.** Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`. No role runs it.
+**Accept.** Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`.
+No role runs it.
 
 **Receive.** When the person asks to take pull request N, run
 `blt-loop receive N`. When the person asks to only audit it, run

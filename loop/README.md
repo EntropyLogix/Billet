@@ -55,7 +55,7 @@ and changes. `blt-loop flow` prints this person-facing loop. Every role
 ends its work with this `Next:` line.
 
 Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`.
-To accept a round that has no lead decision, use `--no-audit`. If code
+To accept a round with no lead decision, use `--no-audit`. If code
 changed after acceptance, the command starts a new round. The lead
 checks the difference, or the full change if the accepted code is not
 known. With `--no-audit`, the person accepts the new round without the

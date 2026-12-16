@@ -3,6 +3,7 @@ mod archive;
 mod close;
 mod config;
 mod contract_role;
+mod cruise;
 mod fingerprint;
 mod issue;
 mod jq_text;

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 const MARK: &[u8] = b"<!-- blt-loop navigator v1 -->";
-const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume";
+const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume";
 const GENERAL: &[u8] = b"general";
 type ChapterState = (Vec<u8>, Option<(Vec<u8>, Vec<u8>)>);
 const ROLE: &str = include_str!("../../loop/roles/navigator.md");
@@ -1503,6 +1503,12 @@ fn find_last(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    if args
+        .first()
+        .is_some_and(|arg| arg.as_encoded_bytes() == b"cruise")
+    {
+        return crate::cruise::run(args, self_path);
+    }
     Ok(match navigate(args, self_path) {
         Ok(()) => 0,
         Err(code) => code,

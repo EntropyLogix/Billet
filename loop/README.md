@@ -155,6 +155,12 @@ Windows `%APPDATA%\blt\loop.json`. `work`, `config`, `invoke`, `receive`,
   `""`: then the session gets no `--effort` and the model uses its own
   level. Use it for a model name with a level and for an Orchestrator
   model, which do not take `--effort`. The key stays required.
+- A role may be one entry or a list of entries of this form. The first
+  entry is used. Cruise uses the next entry when the role ends with a
+  usage limit message from the agent and its work is not done (no handoff,
+  or no decision); `work` and `session one` use the first entry. An entry
+  may also give `agent` as a non-empty list of agent names, with one
+  `model` and `effort` for them. See [Navigator](#navigator).
 - `audit.extra[i]` is extra auditor `i + 2` (`audit-2.md`, ...). `[]`
   means the lead alone.
 - `"rounds"` is optional: the limit of each loop of `work` with this
@@ -609,6 +615,36 @@ to the person and gives the exact answer text. It does no role work unless
 the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so.
+
+`blt-loop navigate cruise ID... [--profile NAME]` runs issues one after
+another from the status of each issue. For each issue it reads
+`blt-loop status ID`. If the next step is a designer, architect or contract
+audit, it stops with `Next:` for the navigator. If the next step is the
+developer, it runs the developer, checks that the worktree fingerprint
+matches the handoff, and runs the lead audit. After a decision with
+`changes needed` it stops and prints the verdict, the number of changes
+by priority, the decision path and `Next:`: read the decision, then run
+the same cruise command again. After `accepted` it runs the closer and
+waits until the issue is closed, then takes the next issue; it closes one
+issue at a time. Every step prints one line: role, agent, round, result.
+Agent logs are in the loop state folder, not in the repository. Cruise
+changes no decision, handoff or contract, makes no commit except by the
+closer, and pushes nothing. Run the same command after a stop; it goes on
+from the state that `blt-loop status ID` gives.
+
+Cruise uses the `supervisor` profiles, as `work` does; `--profile NAME`
+chooses one for the run, else it takes the default profile of its agent.
+A role of a profile may be a list of entries. Cruise starts with the
+first agent. When the role ends with a usage limit message from the agent
+and its work is not done (no handoff, or no decision), cruise starts the
+next agent. When no agent is left, it stops with the role, the agents
+tried and `Next:`. Example: with issues B1 and B2 and profile `one`
+(where `dev` is `[{"agent": "codex", "model": "m1", "effort": "high"},
+{"agent": "claude", "model": "m2", "effort": "high"}]`), run:
+
+```sh
+blt-loop navigate cruise B1 B2 --profile one
+```
 
 The notes are plain Markdown files in one directory. Notes can stay in one
 set (`general` in the root directory) or split into chapters under

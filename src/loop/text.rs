@@ -59,6 +59,9 @@ Internal forms, for agents, not for people:
     blt-loop session answer ID QUESTION-FILE
     blt-loop session stop ID
     blt-loop session probe AGENT MODEL EFFORT
+    blt-loop navigate cruise ID... [--profile NAME]
+                                  navigator: run dev, lead audit and closer
+                                  in order; stop after each lead decision
     blt-loop navigate make
     blt-loop navigate place DIR
     blt-loop navigate chapter NAME TEXT

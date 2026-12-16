@@ -105,6 +105,17 @@ what is open, what comes next. Do no role work unless asked.
 
 ## Issues
 
+- Run issues with `{{LOOP}} navigate cruise ID... [--profile NAME]`. It
+  runs the developer, the lead audit and the closer. It stops before a
+  designer, architect or contract audit step, after `changes needed`, or
+  when no agent is left. Follow its `Next:` line. After `changes needed`,
+  read the decision and put findings outside the contract into other
+  issues before you run the same cruise command again. Cruise changes no
+  decision, handoff or contract, makes no commit except by the closer,
+  and pushes nothing. Agent logs are in the loop state folder.
+- A role of a profile can be a list of agent entries. Cruise starts the
+  next agent when a role ends with a usage limit message and its work is
+  not done (no handoff, or no decision).
 - Add an issue when the person asks or agrees (`{{BLT}} add`); else use
   `--proposed`. The description is a contract: what is wrong, what must
   change, when it is done. Keep talk reasons in notes, not in the

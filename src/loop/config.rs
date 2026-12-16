@@ -205,7 +205,7 @@ fn text(p: &str, value: &J, key: &str, out: &mut Vec<String>) {
     }
 }
 
-fn entry(p: &str, value: &J, out: &mut Vec<String>) {
+fn entry_one(p: &str, value: &J, out: &mut Vec<String>) {
     let Some(fields) = value.fields() else {
         out.push(format!("{p}: not a JSON object"));
         return;
@@ -215,21 +215,53 @@ fn entry(p: &str, value: &J, out: &mut Vec<String>) {
             out.push(format!("{p}: unknown key {}", tojson(key)));
         }
     }
-    text(p, value, "agent", out);
+    let mut agents: Vec<&str> = Vec::new();
+    match value.get("agent") {
+        None => out.push(format!("{p}: no \"agent\" key")),
+        Some(J::Arr(items)) => {
+            if items.is_empty() {
+                out.push(format!("{p}.agent: empty list; give at least one agent"));
+            }
+            for (i, item) in items.iter().enumerate() {
+                match item.str() {
+                    Some(agent) if !agent.is_empty() => agents.push(agent),
+                    _ => out.push(format!("{p}.agent[{i}]: not a text")),
+                }
+            }
+        }
+        Some(item) => match item.str() {
+            Some(agent) if !agent.is_empty() => agents.push(agent),
+            _ => out.push(format!("{p}.agent: not a text")),
+        },
+    }
     text(p, value, "model", out);
-    let agy_empty = value.get("agent").is_some_and(|a| a.is("agy"))
+    let agy_empty = !agents.is_empty()
+        && agents.iter().all(|agent| *agent == "agy")
         && value.get("effort").is_some_and(|e| e.is(""));
     if !agy_empty {
         text(p, value, "effort", out);
     }
-    if let Some(agent) = value.get("agent").and_then(J::str)
-        && !agent.is_empty()
-        && !matches!(agent, "claude" | "codex" | "agy")
-    {
-        out.push(format!(
-            "{p}.agent: unsupported agent {}; use \"claude\", \"codex\" or \"agy\"",
-            tojson(agent)
-        ));
+    for agent in agents {
+        if !matches!(agent, "claude" | "codex" | "agy") {
+            out.push(format!(
+                "{p}.agent: unsupported agent {}; use \"claude\", \"codex\" or \"agy\"",
+                tojson(agent)
+            ));
+        }
+    }
+}
+
+fn entry(p: &str, value: &J, out: &mut Vec<String>) {
+    match value {
+        J::Arr(items) => {
+            if items.is_empty() {
+                out.push(format!("{p}: empty list; give at least one role entry"));
+            }
+            for (i, item) in items.iter().enumerate() {
+                entry_one(&format!("{p}[{i}]"), item, out);
+            }
+        }
+        _ => entry_one(p, value, out),
     }
 }
 
@@ -549,11 +581,33 @@ pub(crate) fn role_row<'a>(
     role: &str,
     item: &'a J,
 ) {
-    let agent = item.get("agent").and_then(J::str).unwrap_or_default();
     let model = item.get("model").and_then(J::str).unwrap_or_default();
     let effort = item.get("effort").and_then(J::str).unwrap_or_default();
-    agents.insert(agent);
-    let _ = writeln!(table, "{role}\t{agent}\t{model}\t{effort}");
+    match item.get("agent") {
+        Some(J::Arr(list)) if !list.is_empty() => {
+            for agent in list {
+                let agent = agent.str().unwrap_or_default();
+                agents.insert(agent);
+                let _ = writeln!(table, "{role}\t{agent}\t{model}\t{effort}");
+            }
+        }
+        _ => {
+            let agent = item.get("agent").and_then(J::str).unwrap_or_default();
+            agents.insert(agent);
+            let _ = writeln!(table, "{role}\t{agent}\t{model}\t{effort}");
+        }
+    }
+}
+
+fn role_entries<'a>(table: &mut String, agents: &mut BTreeSet<&'a str>, role: &str, item: &'a J) {
+    match item {
+        J::Arr(items) if !items.is_empty() => {
+            for entry in items {
+                role_row(table, agents, role, entry);
+            }
+        }
+        _ => role_row(table, agents, role, item),
+    }
 }
 
 pub(crate) fn role_rows(out: &mut impl Write, table: &[u8]) -> io::Result<()> {
@@ -656,26 +710,26 @@ pub(crate) fn agent_problems(agents: &BTreeSet<&str>, root: &Path) -> Vec<u8> {
 pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
     let mut table = String::new();
     let mut agents = BTreeSet::new();
-    role_row(
+    role_entries(
         &mut table,
         &mut agents,
         "designer",
         item.get("designer").unwrap_or(&J::Null),
     );
-    role_row(
+    role_entries(
         &mut table,
         &mut agents,
         "architect",
         item.get("architect").unwrap_or(&J::Null),
     );
-    role_row(
+    role_entries(
         &mut table,
         &mut agents,
         "dev",
         item.get("dev").unwrap_or(&J::Null),
     );
     let audit = item.get("audit").unwrap_or(&J::Null);
-    role_row(
+    role_entries(
         &mut table,
         &mut agents,
         "lead",
@@ -683,7 +737,7 @@ pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
     );
     if let Some(J::Arr(extras)) = audit.get("extra") {
         for (index, extra) in extras.iter().enumerate() {
-            role_row(
+            role_entries(
                 &mut table,
                 &mut agents,
                 &format!("audit-{}", index + 2),
@@ -691,7 +745,7 @@ pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
             );
         }
     }
-    role_row(
+    role_entries(
         &mut table,
         &mut agents,
         "closer",
@@ -966,6 +1020,52 @@ mod tests {
         assert_eq!(
             loop_problems(value, "z").last().unwrap(),
             "--profile: no profile named \"z\""
+        );
+    }
+
+    #[test]
+    fn role_and_agent_lists_expand_in_order() {
+        let value = &json::stream(
+            br#"{"supervisor":{"default":"p","profiles":{"p":{
+                "designer":{"agent":"claude","model":"m","effort":"e"},
+                "architect":{"agent":"claude","model":"m","effort":"e"},
+                "dev":{"agent":["codex","claude"],"model":"m","effort":"e"},
+                "audit":{"lead":{"agent":"claude","model":"m","effort":"e"},"extra":[]},
+                "closer":[{"agent":"claude","model":"a","effort":"e"},{"agent":"codex","model":"b","effort":"e"}]
+            }}}}"#,
+        )
+        .unwrap()[0];
+        assert!(loop_problems(value, "").is_empty());
+        let profile = value
+            .get("supervisor")
+            .and_then(|v| v.get("profiles"))
+            .and_then(|v| v.get("p"))
+            .unwrap();
+        let (table, agents) = profile_table(profile);
+        assert!(table.contains("dev\tcodex\tm\te\ndev\tclaude\tm\te\n"));
+        assert!(table.contains("closer\tclaude\ta\te\ncloser\tcodex\tb\te\n"));
+        assert!(agents.contains("codex") && agents.contains("claude"));
+    }
+
+    #[test]
+    fn empty_role_list_is_refused() {
+        let value = &json::stream(
+            br#"{"designer": [], "architect": {"agent": [], "model": "m", "effort": "e"}}"#,
+        )
+        .unwrap()[0];
+        let mut problems = Vec::new();
+        profile("p", value, &mut problems);
+        assert!(
+            problems
+                .iter()
+                .any(|line| line == "p.designer: empty list; give at least one role entry"),
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|line| line == "p.architect.agent: empty list; give at least one agent"),
+            "{problems:?}"
         );
     }
 }

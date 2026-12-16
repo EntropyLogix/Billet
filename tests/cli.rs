@@ -11994,6 +11994,28 @@ impl Supervised {
         loop_checked_refused(self.run(args, env), args, message)
     }
 
+    fn blt_ok(&self, args: &[&str]) -> String {
+        let mut command = blt_command();
+        let o = command
+            .args(args)
+            .current_dir(&self.main)
+            .env("HOME", self.root.join("home"))
+            .env("XDG_CONFIG_HOME", self.root.join("config"))
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "blt {args:?} failed: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    }
+
+    fn add(&self, title: &str) -> String {
+        self.blt_ok(&["add", title]).trim().to_string()
+    }
+
     fn status_next(&self, id: &str) -> String {
         let status = self.ok(&["status", id], &[]);
         status
@@ -12198,6 +12220,801 @@ fn loop_work_lists_proposals_added_by_roles() {
         out.contains(&format!("\nProposals added: {proposal}\n")),
         "{out}"
     );
+}
+
+#[cfg(unix)]
+const CRUISE_AGENT: &str = r#"#!/bin/sh
+name=$(basename "$0")
+text=
+for a in "$@"; do text=$a; done
+first=$(printf '%s\n' "$text" | head -n 1)
+set -- $first
+cmd=$2
+id=$3
+case $cmd in
+  dev) role=dev ;;
+  audit) role=lead ;;
+  close) role=closer ;;
+  *) echo "unknown role $cmd" >&2; exit 1 ;;
+esac
+if [ -n "${FAKE_DIR:-}" ]; then
+  printf '%s %s %s\n' "$role" "$name" "$id" >>"$FAKE_DIR/cruise-calls"
+fi
+for pair in ${CRUISE_LIMIT:-}; do
+  if [ "$pair" = "$role:$name" ]; then
+    echo "usage limit reached" >&2
+    exit 0
+  fi
+done
+for pair in ${CRUISE_QUOTED_LIMIT:-}; do
+  if [ "$pair" = "$role:$name" ]; then
+    printf '%s\n' "${CRUISE_QUOTED_TEXT:-Read the issue: the next agent is used after a usage limit. I stop here to ask the person first.}"
+    exit 0
+  fi
+done
+case $role in
+  dev)
+    docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
+    rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
+    handoff="$rounddir/handoff.md"
+    wt=$(sed -n 's/^Worktree: //p' "$handoff" | tail -n 1)
+    [ -n "$wt" ] || wt=$(pwd)
+    fp=$(cd "$wt" && blt-loop fingerprint)
+    tmp="$handoff.cruise"
+    awk -v line="Fingerprint: $fp" '/^Fingerprint:/{if (!done) {print line; done=1}; next} {print}' "$handoff" >"$tmp" && mv "$tmp" "$handoff"
+    blt review "$id" --summary "round: done" >/dev/null
+    ;;
+  lead)
+    docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
+    rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
+    round=$(basename "$rounddir" | sed 's/^round-//')
+    verdict=${CRUISE_VERDICT:-accepted}
+    if [ "$round" = 01 ] && [ -n "${CRUISE_VERDICT_R01:-}" ]; then verdict=$CRUISE_VERDICT_R01; fi
+    if [ "$round" = 02 ] && [ -n "${CRUISE_VERDICT_R02:-}" ]; then verdict=$CRUISE_VERDICT_R02; fi
+    if [ "$round" = 01 ] && [ "$id" = "${CRUISE_CHANGES_ID:-}" ]; then verdict="changes needed"; fi
+    printf '# Audit: %s, round %s (lead)\n\n## Verdict\n\n%s\n\n## Code state\n\nok\n\n## Findings\n' "$id" "$round" "$verdict" >"$rounddir/audit-lead.md"
+    if [ "$verdict" = "changes needed" ]; then
+      cat >"$rounddir/decision.md" <<EOF
+# Decision: $id, round $round
+
+## Verdict
+
+changes needed
+
+## Changes
+
+### D1 (P1) Fix the check
+
+- Change: fix it
+- Where: src/lib.rs
+- Done when: test passes
+
+### D2 (P2) Add a test
+
+- Change: add test
+- Where: tests/cli.rs
+- Done when: test passes
+
+## Rejected points
+EOF
+      blt rework "$id" --reason "round $round: see decision" >/dev/null
+    else
+      cat >"$rounddir/decision.md" <<EOF
+# Decision: $id, round $round
+
+## Verdict
+
+accepted
+
+## Changes
+EOF
+    fi
+    ;;
+  closer)
+    if [ -n "${CRUISE_SKIP_CLOSE:-}" ]; then
+      echo "closer stopped without closing" >&2
+    else
+      skip_finish=
+      for pair in ${CRUISE_SKIP_FINISH:-}; do
+        if [ "$pair" = "$role:$name" ]; then skip_finish=1; fi
+      done
+      if [ -n "$skip_finish" ]; then
+        blt close "$id" --reason "accepted" --summary "done" >/dev/null
+      else
+        blt-loop close "$id" --finish --summary "done" >/dev/null
+      fi
+    fi
+    ;;
+esac
+for pair in ${CRUISE_LIMIT_AFTER_DONE:-}; do
+  if [ "$pair" = "$role:$name" ]; then
+    echo "usage limit reached" >&2
+  fi
+done
+exit 0
+"#;
+
+#[cfg(unix)]
+fn cruise_setup(name: &str, agents: &[&str], dev: &str) -> Supervised {
+    cruise_setup_with(
+        name,
+        agents,
+        dev,
+        r#"{"agent":"claude","model":"m-clo","effort":"low"}"#,
+    )
+}
+
+#[cfg(unix)]
+fn cruise_setup_with(name: &str, agents: &[&str], dev: &str, closer: &str) -> Supervised {
+    let s = Supervised::new(name, agents);
+    set_loop(&s.main, "{\"mode\": \"worktree\"}");
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("commit.gpgsign", "false"),
+    ] {
+        let o = Command::new("git")
+            .args(["config", key, value])
+            .current_dir(&s.main)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git config {key}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    for agent in agents {
+        let path = s.root.join("bin").join(agent);
+        fs::write(&path, CRUISE_AGENT).unwrap();
+        set_mode(&path, 0o755);
+    }
+    let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
+    let dev: Value = serde_json::from_str(dev).unwrap();
+    let closer: Value = serde_json::from_str(closer).unwrap();
+    let profile = json!({
+        "supervisor": {
+            "default": "one",
+            "profiles": {
+                "one": {
+                    "designer": role("claude", "m-des", "low"),
+                    "architect": role("claude", "m-arc", "low"),
+                    "dev": dev,
+                    "audit": {
+                        "lead": role("claude", "m-lead", "high"),
+                        "extra": []
+                    },
+                    "closer": closer
+                }
+            }
+        }
+    });
+    s.write_loop_file(&profile.to_string());
+    s
+}
+
+#[cfg(unix)]
+fn cruise_state_sessions(s: &Supervised, key: &str) -> PathBuf {
+    let state = s.root.join("state/blt-loop");
+    let mut found = None;
+    for entry in fs::read_dir(&state).unwrap() {
+        let candidate = entry.unwrap().path().join(key).join("sessions");
+        if candidate.is_dir() {
+            found = Some(candidate);
+        }
+    }
+    found.expect("cruise sessions state")
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stops_after_changes_needed_and_goes_on() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("cruise-changes", &["claude", "codex"], dev);
+    let id = s.add("Cruise changes");
+    let key = key_of(&s.main, &id);
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("\n  dev        claude, m1, low\n  dev        codex, m2, low\n"),
+        "{shown}"
+    );
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    let decision = format!(".blt/docs/{key}/review/round-01/decision.md");
+    assert!(
+        first.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!(
+            "Step: lead {id}, agent claude, round 01, changes needed\n"
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains("Verdict: changes needed, 2 changes (P1: 1, P2: 1)\n"),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!("Decision: {decision}\n")),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!(
+            "Next: read {decision}, then run blt-loop navigate cruise {id} again\n"
+        )),
+        "{first}"
+    );
+    assert!(!first.contains("Step: closer"), "{first}");
+    assert_eq!(show_value(&s.main, &id)["status"], "claimed");
+    let sessions = cruise_state_sessions(&s, &key);
+    assert!(sessions.join("01/log").is_file(), "{sessions:?}");
+    assert!(sessions.join("02/log").is_file(), "{sessions:?}");
+    assert!(
+        !s.main
+            .join(format!(".blt/docs/{key}/review/round-01/log"))
+            .exists(),
+        "agent log must stay out of the repository"
+    );
+
+    let second = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        second.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{second}"
+    );
+    assert!(
+        second.contains(&format!(
+            "Step: lead {id}, agent claude, round 02, accepted\n"
+        )),
+        "{second}"
+    );
+    assert!(
+        second.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
+        )),
+        "{second}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_accepts_closes_and_takes_the_next_issue() {
+    let s = cruise_setup(
+        "cruise-next",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Cruise first");
+    let second = s.add("Cruise second");
+    let out = s.ok(&["navigate", "cruise", &first, &second], &[]);
+    for id in [&first, &second] {
+        assert!(
+            out.contains(&format!(
+                "Step: dev {id}, agent claude, round 01, handoff written\n"
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "Step: lead {id}, agent claude, round 01, accepted\n"
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "Step: closer {id}, agent claude, round 01, closed\n"
+            )),
+            "{out}"
+        );
+        assert_eq!(show_value(&s.main, id)["status"], "closed");
+    }
+    let first_close = out
+        .find(&format!("Step: closer {first},"))
+        .expect("first closer");
+    let second_dev = out
+        .find(&format!("Step: dev {second},"))
+        .expect("second dev");
+    assert!(first_close < second_dev, "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_uses_the_next_agent_after_a_usage_limit() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("cruise-limit-next", &["claude", "codex"], dev);
+    let id = s.add("Cruise limit next");
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_LIMIT", "dev:claude")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent codex, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stops_when_all_agents_are_limited() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("cruise-all-limit", &["claude", "codex"], dev);
+    let id = s.add("Cruise all limit");
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_LIMIT", "dev:claude dev:codex")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent codex, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("Stop: dev round 01: no agent left; agents tried: claude, codex\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Next: the navigator shows the logs to the person and asks what to do\n"),
+        "{out}"
+    );
+    assert!(!out.contains("Step: lead"), "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "claimed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stops_on_a_fingerprint_mismatch() {
+    let s = cruise_setup(
+        "cruise-fingerprint",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise fingerprint");
+    let key = key_of(&s.main, &id);
+    s.ok(&["dev", &id], &[]);
+    let handoff = round_handoff(&s.main, &id, 1);
+    let fingerprint = s.ok(&["fingerprint"], &[]).trim().to_string();
+    let text: String = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("Fingerprint:") {
+                format!("Fingerprint: {fingerprint}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&handoff, text).unwrap();
+    s.blt_ok(&["review", &id, "--summary", "round 01: done"]);
+    let worktree = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("Worktree: "))
+        .unwrap()
+        .to_string();
+    fs::write(Path::new(&worktree).join("code.txt"), "changed\n").unwrap();
+    let out = s.ok(&["navigate", "cruise", &id], &[]);
+    let rel = format!(".blt/docs/{key}/review/round-01/handoff.md");
+    assert!(
+        out.contains(&format!("Fingerprint mismatch: {rel}\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  handoff: {fingerprint}\n")),
+        "{out}"
+    );
+    assert!(out.contains("  worktree: "), "{out}");
+    assert!(
+        out.contains(
+            "Next: the navigator shows the handoff and the worktree state to the person and asks what to do\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("Step: lead"), "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stops_before_designer_architect_or_contract_audit() {
+    let s = cruise_setup(
+        "cruise-before",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let designer = s.add("Cruise designer");
+    s.blt_ok(&["claim", &designer, "--by", "designer"]);
+    let architect = s.add("Cruise architect");
+    s.blt_ok(&["claim", &architect, "--by", "architect"]);
+    let auditor = s.add("Cruise contract audit");
+    s.blt_ok(&["claim", &auditor, "--by", "contract-auditor"]);
+    for (id, command) in [
+        (&designer, "design"),
+        (&architect, "arch"),
+        (&auditor, "audit"),
+    ] {
+        let next = match command {
+            "design" => format!("Next: blt-loop design {id} (the designer continues)\n"),
+            "arch" => format!("Next: blt-loop arch {id} (the architect continues)\n"),
+            _ => format!("Next: blt-loop audit {id} (the contract auditor continues)\n"),
+        };
+        let out = s.ok(&["navigate", "cruise", id], &[]);
+        assert_eq!(out, next);
+    }
+    assert!(!s.root.join("cruise-calls").exists());
+    assert_eq!(
+        s.refused(
+            &["navigate", "cruise"],
+            &[],
+            "usage: blt-loop navigate cruise"
+        ),
+        "blt-loop: usage: blt-loop navigate cruise ID... [--profile NAME]\n"
+    );
+    let err = s.refused(
+        &["navigate", "cruise", &designer, "--profile", "gone"],
+        &[],
+        "--profile: no profile named \"gone\"",
+    );
+    assert!(
+        err.contains("\n- --profile: no profile named \"gone\"\n"),
+        "{err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_run_again_goes_past_a_closed_issue() {
+    let s = cruise_setup(
+        "cruise-again",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Cruise again first");
+    let second = s.add("Cruise again second");
+    let key2 = key_of(&s.main, &second);
+    let run1 = s.ok(
+        &["navigate", "cruise", &first, &second],
+        &[("CRUISE_CHANGES_ID", second.as_str())],
+    );
+    let decision = format!(".blt/docs/{key2}/review/round-01/decision.md");
+    assert!(
+        run1.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n"
+        )),
+        "{run1}"
+    );
+    assert!(
+        run1.contains("Verdict: changes needed, 2 changes (P1: 1, P2: 1)\n"),
+        "{run1}"
+    );
+    assert!(
+        run1.contains(&format!(
+            "Next: read {decision}, then run blt-loop navigate cruise {first} {second} again\n"
+        )),
+        "{run1}"
+    );
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+    assert_eq!(show_value(&s.main, &second)["status"], "claimed");
+
+    let run2 = s.ok(&["navigate", "cruise", &first, &second], &[]);
+    assert!(!run2.contains(&format!("close {first} --finish")), "{run2}");
+    assert!(!run2.contains(&format!(" {first},")), "{run2}");
+    assert!(
+        run2.starts_with(&format!(
+            "Step: dev {second}, agent claude, round 02, handoff written\n"
+        )),
+        "{run2}"
+    );
+    assert!(
+        run2.contains(&format!(
+            "Step: lead {second}, agent claude, round 02, accepted\n"
+        )),
+        "{run2}"
+    );
+    assert!(
+        run2.contains(&format!(
+            "Step: closer {second}, agent claude, round 02, closed\n"
+        )),
+        "{run2}"
+    );
+    assert_eq!(show_value(&s.main, &second)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stops_not_done_when_limit_words_are_only_quoted() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s1 = cruise_setup("cruise-quoted-prose", &["claude", "codex"], dev);
+    let id1 = add(&s1.main, "Cruise quoted prose");
+    let out1 = s1.ok(
+        &["navigate", "cruise", &id1],
+        &[("CRUISE_QUOTED_LIMIT", "dev:claude")],
+    );
+    assert!(
+        out1.contains(&format!(
+            "Step: dev {id1}, agent claude, round 01, not done\n"
+        )),
+        "{out1}"
+    );
+    assert!(out1.contains("Log: "), "{out1}");
+    assert!(
+        out1.contains("Next: the navigator shows the log to the person and asks what to do\n"),
+        "{out1}"
+    );
+    assert!(!out1.contains("usage limit"), "{out1}");
+    assert!(!out1.contains("agent codex"), "{out1}");
+    assert_eq!(show_value(&s1.main, &id1)["status"], "claimed");
+    assert_eq!(
+        fs::read_to_string(s1.root.join("cruise-calls")).unwrap(),
+        format!("dev claude {id1}\n")
+    );
+
+    let dev2 = r#"[{"agent":"codex","model":"m1","effort":"low"},{"agent":"claude","model":"m2","effort":"low"}]"#;
+    let s2 = cruise_setup("cruise-quoted-json", &["codex", "claude"], dev2);
+    let id2 = add(&s2.main, "Cruise quoted json");
+    let out2 = s2.ok(
+        &["navigate", "cruise", &id2],
+        &[
+            ("CRUISE_QUOTED_LIMIT", "dev:codex"),
+            (
+                "CRUISE_QUOTED_TEXT",
+                r#"{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"usage limit reached\n"}}"#,
+            ),
+        ],
+    );
+    assert!(
+        out2.contains(&format!(
+            "Step: dev {id2}, agent codex, round 01, not done\n"
+        )),
+        "{out2}"
+    );
+    assert!(out2.contains("Log: "), "{out2}");
+    assert!(
+        out2.contains("Next: the navigator shows the log to the person and asks what to do\n"),
+        "{out2}"
+    );
+    assert!(!out2.contains("usage limit"), "{out2}");
+    assert!(!out2.contains("agent claude"), "{out2}");
+    assert_eq!(show_value(&s2.main, &id2)["status"], "claimed");
+    assert_eq!(
+        fs::read_to_string(s2.root.join("cruise-calls")).unwrap(),
+        format!("dev codex {id2}\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_keeps_done_work_even_with_a_limit_message_in_the_log() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("cruise-limit-done", &["claude", "codex"], dev);
+    let id = s.add("Cruise limit after done");
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_LIMIT_AFTER_DONE", "dev:claude")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("usage limit"), "{out}");
+    assert!(!out.contains("agent codex"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: lead {id}, agent claude, round 01, accepted\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    assert!(
+        !fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap()
+            .contains("codex")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stops_when_closer_ends_without_closing() {
+    let s = cruise_setup(
+        "cruise-closer-not-done",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Cruise closer first");
+    let second = s.add("Cruise closer second");
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second],
+        &[("CRUISE_SKIP_CLOSE", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: lead {first}, agent claude, round 01, accepted\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, not done\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert!(out.contains("Log: "), "{out}");
+    assert!(
+        out.contains("Next: the navigator shows the log to the person and asks what to do\n"),
+        "{out}"
+    );
+    assert!(!out.contains(&format!("Step: dev {second},")), "{out}");
+    assert_eq!(show_value(&s.main, &first)["status"], "review");
+    assert_eq!(show_value(&s.main, &second)["status"], "open");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_closer_without_finish_is_not_done() {
+    let s = cruise_setup(
+        "cruise-finish-pending",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Cruise finish pending first");
+    let second = s.add("Cruise finish pending second");
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second],
+        &[("CRUISE_SKIP_FINISH", "closer:claude")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, not done\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert!(out.contains("Log: "), "{out}");
+    assert!(
+        out.contains("Next: the navigator shows the log to the person and asks what to do\n"),
+        "{out}"
+    );
+    assert!(!out.contains(&format!("Step: dev {second},")), "{out}");
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+    assert_eq!(show_value(&s.main, &second)["status"], "open");
+    assert_eq!(
+        s.status_next(&first),
+        format!("Next: blt-loop close {first} --finish (commits the files of {first})")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_runs_closer_again_for_finish_left_on_a_closed_issue() {
+    let s = cruise_setup(
+        "cruise-finish-again",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Cruise finish again first");
+    let second = s.add("Cruise finish again second");
+    let run1 = s.ok(
+        &["navigate", "cruise", &first, &second],
+        &[("CRUISE_SKIP_FINISH", "closer:claude")],
+    );
+    assert!(
+        run1.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, not done\n"
+        )),
+        "{run1}"
+    );
+    let run2 = s.ok(&["navigate", "cruise", &first, &second], &[]);
+    assert!(
+        run2.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n"
+        )),
+        "{run2}"
+    );
+    assert!(
+        run2.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, handoff written\n"
+        )),
+        "{run2}"
+    );
+    assert!(
+        run2.contains(&format!(
+            "Step: closer {second}, agent claude, round 01, closed\n"
+        )),
+        "{run2}"
+    );
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+    assert_eq!(show_value(&s.main, &second)["status"], "closed");
+    assert!(!s.status_next(&first).contains("--finish"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_uses_next_closer_after_a_limit_with_finish_left() {
+    let closer = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup_with(
+        "cruise-closer-limit-finish",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        closer,
+    );
+    let id = s.add("Cruise closer limit finish");
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_SKIP_FINISH", "closer:claude"),
+            ("CRUISE_LIMIT_AFTER_DONE", "closer:claude"),
+        ],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent codex, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    assert!(!s.status_next(&id).contains("--finish"));
 }
 
 #[cfg(unix)]
@@ -21009,6 +21826,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "session answer ID QUESTION-FILE",
             "session stop ID",
             "session probe AGENT MODEL EFFORT",
+            "navigate cruise ID... [--profile NAME]",
             "navigate make",
             "navigate place DIR",
             "navigate chapter NAME TEXT",
@@ -41105,7 +41923,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+            "blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
         ),
         "{err}"
     );

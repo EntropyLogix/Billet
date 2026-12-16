@@ -35,6 +35,7 @@ impl<'a> Run<'a> {
     }
 }
 
+#[derive(Clone, Debug)]
 pub(crate) struct Setting {
     pub agent: String,
     pub model: String,
@@ -61,6 +62,7 @@ pub(crate) struct Roles {
 pub(crate) enum Form {
     Work,
     One,
+    Cruise,
 }
 
 fn deny(message: &[u8], lines: &[Vec<u8>]) -> u8 {
@@ -243,6 +245,7 @@ pub(crate) fn choose_roles(
                         let part = match form {
                             Form::One => "to map the agent to a profile or to add a \"*\" entry",
                             Form::Work => "to map the agent to a profile",
+                            Form::Cruise => "to map the agent to a profile or to add a \"*\" entry",
                         };
                         (format!("the agent {agent}"), part.to_string())
                     };
@@ -534,7 +537,9 @@ fn role_checks(
             }
         }
         "close" => {
-            if run.issue.status != "review" {
+            let pending_finish = run.issue.status == "closed"
+                && status::close_finish_pending(&run.issue, &run.loop_name);
+            if run.issue.status != "review" && !pending_finish {
                 return Err(refuse_next(
                     run,
                     format!(
@@ -627,6 +632,65 @@ fn prepare_dev(run: &mut Run, key: &str) -> Result<(), u8> {
     Ok(())
 }
 
+pub(crate) struct StartedRole {
+    pub dir: PathBuf,
+    pub round: String,
+}
+
+pub(crate) fn start_cruise_role(
+    run: &mut Run,
+    role: &str,
+    setting: Setting,
+) -> io::Result<Result<StartedRole, u8>> {
+    if role == "audit" && run.issue.status != "review" {
+        let message = format!(
+            "{} is {}: the lead audit needs an issue in review.",
+            run.issue.id, run.issue.status
+        );
+        return Ok(Err(refuse_next(run, message.as_bytes())));
+    }
+    let lookup = match role {
+        "dev" => "dev",
+        "audit" => "lead",
+        "close" => "closer",
+        _ => {
+            let message = format!("unknown cruise role \"{role}\"");
+            return Ok(Err(refuse_next(run, message.as_bytes())));
+        }
+    };
+    let table = format!(
+        "{lookup}\t{}\t{}\t{}\n",
+        setting.agent, setting.model, setting.effort
+    );
+    let role_call = match role_checks(run, "cruise", role, false, None, table.as_bytes()) {
+        Ok(call) => call,
+        Err(code) => return Ok(Err(code)),
+    };
+    if let Err(code) = prepare_dev(run, &role_call.key) {
+        return Ok(Err(code));
+    }
+    let launched = match launch_session(run, &role_call)? {
+        Ok(launched) => launched,
+        Err(code) => return Ok(Err(code)),
+    };
+    Ok(Ok(StartedRole {
+        dir: launched.dir,
+        round: role_call.round,
+    }))
+}
+
+pub(crate) fn wait_session_end(run: &mut Run, dir: &Path) -> io::Result<()> {
+    while run.state().session_running(dir) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if !dir.join("exit").is_file() {
+        fs::write(dir.join("exit"), b"gone\n")?;
+        set_value(&dir.join("info"), "ended", &billet::clock::now_iso())?;
+        record_session(&run.issue.root, &run.issue.docs, dir, None)?;
+    }
+    Ok(())
+}
+
 fn question_file_taken(run: &Run, name: &str) -> bool {
     let Ok(list) = fs::read_dir(run.issue.path("questions")) else {
         return false;
@@ -687,7 +751,13 @@ fn described(setting: &Setting) -> String {
 const AUDIT_TEMPLATE: &str = include_str!("../../loop/templates/audit.md");
 const SUPERVISED_TEMPLATE: &str = include_str!("../../loop/roles/supervised.md");
 
-fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
+struct LaunchedSession {
+    dir: PathBuf,
+    question: String,
+    pid: u32,
+}
+
+fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSession, u8>> {
     if let Some(report) = &role.report {
         let path = run.issue.root.join(report);
         if !path.exists() {
@@ -720,7 +790,10 @@ fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
     fs::create_dir_all(run.issue.path("questions"))?;
     let tmp = match process::make_tmp() {
         Ok(dir) => dir,
-        Err(_) => return crate::refuse(b"cannot make a temporary directory", None),
+        Err(_) => {
+            let code = crate::refuse(b"cannot make a temporary directory", None)?;
+            return Ok(Err(code));
+        }
     };
     let sid = if role.setting.agent == "claude" {
         process::new_uuid()?
@@ -795,6 +868,16 @@ fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
         &pid_file,
         run.issue.blt_dir.as_deref(),
     )?;
+    Ok(Ok(LaunchedSession { dir, question, pid }))
+}
+
+fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
+    let launched = match launch_session(run, role)? {
+        Ok(launched) => launched,
+        Err(code) => return Ok(code),
+    };
+    let dir = launched.dir;
+    let pid = launched.pid;
     let mut out = io::stdout().lock();
     writeln!(
         out,
@@ -803,7 +886,7 @@ fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
         role.key,
         described(&role.setting)
     )?;
-    writeln!(out, "Question file: {question}")?;
+    writeln!(out, "Question file: {}", launched.question)?;
     out.write_all(b"Log: ")?;
     out.write_all(&path_bytes(&dir.join("log")))?;
     out.write_all(b"\n")?;

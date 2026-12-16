@@ -676,6 +676,56 @@ pub(crate) fn next_step(issue: &Issue, loop_name: &[u8]) -> Vec<u8> {
     .next_step()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NextStep {
+    Dev,
+    Lead,
+    Close,
+    Finish,
+    Closed,
+    Design,
+    Arch,
+    ContractAudit,
+    Other,
+}
+
+pub(crate) fn close_finish_pending(issue: &Issue, loop_name: &[u8]) -> bool {
+    next_step_kind(issue, loop_name) == NextStep::Finish
+}
+
+pub(crate) fn next_step_kind(issue: &Issue, loop_name: &[u8]) -> NextStep {
+    let step = next_step(issue, loop_name);
+    if issue.status == "closed" {
+        let mut prefix = issue::loop_command(issue, loop_name);
+        prefix.extend_from_slice(b" close ");
+        prefix.extend_from_slice(issue.id.as_bytes());
+        prefix.extend_from_slice(b" --finish");
+        return if step.starts_with(&prefix) {
+            NextStep::Finish
+        } else {
+            NextStep::Closed
+        };
+    }
+    let mut prefix = issue::loop_command(issue, loop_name);
+    prefix.push(b' ');
+    let Some(rest) = step.strip_prefix(prefix.as_slice()) else {
+        return NextStep::Other;
+    };
+    let role = rest
+        .split(|b| *b == b' ' || *b == b',')
+        .next()
+        .unwrap_or_default();
+    match role {
+        b"dev" => NextStep::Dev,
+        b"design" => NextStep::Design,
+        b"arch" => NextStep::Arch,
+        b"audit" if issue.status == "review" => NextStep::Lead,
+        b"audit" => NextStep::ContractAudit,
+        b"close" if issue.status == "review" => NextStep::Close,
+        _ => NextStep::Other,
+    }
+}
+
 pub(crate) fn contract_verdict(issue: &Issue) -> String {
     let file = issue.path("contract-audit.md");
     if file.is_file() {

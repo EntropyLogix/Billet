@@ -842,7 +842,10 @@ printed command runs as shown.
 Every refusal also ends with a `Next:` line. A report or decision counts as
 finished once its `## Verdict` section starts with `changes needed`,
 `accepted with notes`, `accepted`, or `no findings`; until it is filled in `status` shows it as in
-progress, and any other text shows as an unrecognized verdict. Running the
+progress, any other text shows as an unrecognized verdict, and a file with
+no `## Verdict` heading shows `missing Verdict section` (and `Next:` names
+the role that must repair it). Commands that need a verdict refuse such a
+file and name it and the missing heading. Running the
 lead again reopens its report and decision and prints their verdicts. An
 extra auditor prints a `Continue:` line with its number;
 `/blt-loop audit ID --extra N` reopens report N.

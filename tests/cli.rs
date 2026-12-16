@@ -8532,7 +8532,7 @@ fn loop_review_loop() {
             .contains("`status` and the lead cannot show auditors that have not started"),
         "loop/README.md tells people about auditors that have not started"
     );
-    for (file, limit) in [("dev.md", 440), ("lead.md", 345)] {
+    for (file, limit) in [("dev.md", 440), ("lead.md", 375)] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("loop/roles")
@@ -9113,6 +9113,13 @@ fn loop_review_loop() {
         );
     }
     assert!(
+        audit_prose.contains(&format!(
+            "4. Run `blt-loop status {id}`. Check that the round shows the verdict you wrote in `{}/audit-2.md`. If it does not, repair that file before handing over.",
+            round(1)
+        )),
+        "auditor prompt lacks the verdict check: {out}"
+    );
+    assert!(
         loop_ok(&sub, &["audit", &id, "--extra", "2"])
             .contains("audit-2.md (existing, verdict: in progress)")
     );
@@ -9282,6 +9289,14 @@ fn loop_review_loop() {
         "lead prompt lacks same-session gate: {out}"
     );
     assert!(out.contains("set the verdict to `accepted`"), "{out}");
+    assert!(
+        lead_prose.contains(&format!(
+            "7. Run `blt-loop status {id}`. Check that the round shows the verdicts you wrote in `{}/audit-lead.md` and `{}/decision.md`. If one does not show, repair that file before handing over.",
+            round(1),
+            round(1)
+        )),
+        "lead prompt lacks the verdict check: {out}"
+    );
     assert!(
         out.contains(&format!("Write: {}/audit-lead.md (created)", round(1))),
         "{out}"
@@ -9465,6 +9480,91 @@ fn loop_review_loop() {
             r = round(1)
         )
     );
+
+    let decision_saved = fs::read_to_string(&decision).unwrap();
+    fs::write(
+        &decision,
+        format!("# Decision: {id}, round 01\n\nVerdict: accepted.\n"),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains("  decision: missing Verdict section [by hand]\n")
+            && !status.contains("  decision: in progress")
+            && status.ends_with(&format!(
+                "\nNext: blt-loop audit {id} (the lead repairs {}/decision.md: no ## Verdict heading)\n",
+                round(1)
+            )),
+        "decision without a Verdict heading: {status}"
+    );
+    assert!(
+        loop_ok(&sub, &["status", &id, "1"]).contains(&format!(
+            "  decision: {}/decision.md\n    missing Verdict section\n",
+            round(1)
+        )),
+        "round detail without a Verdict heading"
+    );
+    loop_refused(
+        &sub,
+        &["close", &id],
+        &format!(
+            "the last decision of {id} (round 01) is not accepted: missing Verdict section ({}/decision.md has no ## Verdict heading).\nNext: blt-loop audit {id} (the lead repairs {}/decision.md: no ## Verdict heading)\n",
+            round(1),
+            round(1)
+        ),
+    );
+    loop_refused(
+        &sub,
+        &["accept", &id, "--reason", "x"],
+        &format!(
+            "the round-01 decision of {id} is not accepted: missing Verdict section ({}/decision.md has no ## Verdict heading).\nNext: blt-loop audit {id} (the lead repairs {}/decision.md: no ## Verdict heading)\n",
+            round(1),
+            round(1)
+        ),
+    );
+    fs::write(&decision, decision_saved).unwrap();
+
+    let a3_saved = fs::read_to_string(&a3).unwrap();
+    fs::write(
+        &a3,
+        format!("# Audit: {id}, round 01 (3)\n\nVerdict: accepted.\n"),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains("  report 3: missing Verdict section [by hand]\n")
+            && !status.contains("  report 3: in progress")
+            && status.ends_with(&format!(
+                "\nNext: blt-loop audit {id} --extra 3 (auditor 3 repairs {}/audit-3.md: no ## Verdict heading)\n",
+                round(1)
+            )),
+        "audit report without a Verdict heading: {status}"
+    );
+    assert!(
+        loop_ok(&sub, &["status", &id, "1"]).contains(&format!(
+            "  report 3: {}/audit-3.md\n    missing Verdict section\n",
+            round(1)
+        )),
+        "round detail without a Verdict heading"
+    );
+    fs::write(&a3, a3_saved).unwrap();
+
+    let lead_saved = fs::read_to_string(&lead_report).unwrap();
+    fs::write(
+        &lead_report,
+        format!("# Audit: {id}, round 01 (lead)\n\nVerdict: no findings.\n"),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains("  report lead: missing Verdict section [by hand]\n")
+            && status.ends_with(&format!(
+                "\nNext: blt-loop audit {id} (the lead repairs {}/audit-lead.md: no ## Verdict heading)\n",
+                round(1)
+            )),
+        "lead report without a Verdict heading: {status}"
+    );
+    fs::write(&lead_report, lead_saved).unwrap();
 
     ok(&d, &["rework", &id, "--reason", "round 01: see decision"]);
     let out = loop_ok(&sub, &["dev", &id]);
@@ -13429,7 +13529,9 @@ fn loop_session_starts_a_failed_role_again() {
     );
     assert_eq!(
         next,
-        format!("Next: blt-loop audit {id} (the lead; reports: 2)")
+        format!(
+            "Next: blt-loop audit {id} --extra 2 (auditor 2 repairs {docs}/review/round-01/audit-2.md: no ## Verdict heading)"
+        )
     );
     s.refused_next(
         &["session", "start", &id, "audit", "--extra", "3"],

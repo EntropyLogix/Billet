@@ -854,6 +854,17 @@ impl<'a> Status<'a> {
             out.extend_from_slice(format!(" (the {first} goes first)").as_bytes());
             return out;
         }
+        if self.contract_verdict() == "missing Verdict section" {
+            let mut out = self.step("audit");
+            out.extend_from_slice(
+                format!(
+                    " (the contract auditor repairs {}/contract-audit.md: no ## Verdict heading)",
+                    issue.docs
+                )
+                .as_bytes(),
+            );
+            return out;
+        }
         if holder == "contract-auditor" {
             if self.contract_verdict() == "changes needed" {
                 if self.contract_audit_decision() == "go to dev" {
@@ -953,9 +964,40 @@ impl<'a> Status<'a> {
         let issue = self.issue;
         match issue.status.as_str() {
             "review" => {
-                let dir = issue.path(&format!("review/{}", round_name(issue.rounds)));
-                if dir.join("decision.md").is_file() {
-                    let (role, text) = match verdict(&dir.join("decision.md")).as_str() {
+                let round = round_name(issue.rounds);
+                let dir_rel = format!("{}/review/{round}", issue.docs);
+                let dir = issue.path(&format!("review/{round}"));
+                let decision = dir.join("decision.md");
+                let decided = decision.is_file().then(|| verdict(&decision));
+                if decided.as_deref() == Some("missing Verdict section") {
+                    let mut out = self.step("audit");
+                    out.extend_from_slice(
+                        format!(" (the lead repairs {dir_rel}/decision.md: no ## Verdict heading)")
+                            .as_bytes(),
+                    );
+                    return out;
+                }
+                for (name, path) in audit_reports(&dir) {
+                    if verdict(&path) != "missing Verdict section" {
+                        continue;
+                    }
+                    let rel = format!("{dir_rel}/audit-{name}.md");
+                    let mut out = self.step("audit");
+                    if name == "lead" {
+                        out.extend_from_slice(
+                            format!(" (the lead repairs {rel}: no ## Verdict heading)").as_bytes(),
+                        );
+                    } else {
+                        out.extend_from_slice(format!(" --extra {name}").as_bytes());
+                        out.extend_from_slice(
+                            format!(" (auditor {name} repairs {rel}: no ## Verdict heading)")
+                                .as_bytes(),
+                        );
+                    }
+                    return out;
+                }
+                if let Some(decided) = decided {
+                    let (role, text) = match decided.as_str() {
                         "in progress" | "unrecognized verdict" => {
                             ("audit", " (the lead continues the round)")
                         }
@@ -1039,8 +1081,9 @@ impl<'a> Status<'a> {
 
 fn detail(out: &mut Vec<u8>, label: &str, rel: &str, path: &Path, name: &str) {
     out.extend_from_slice(format!("\n  {label}: {rel}\n").as_bytes());
-    if verdict(path) == "in progress" {
-        out.extend_from_slice(b"    in progress\n");
+    let found = verdict(path);
+    if found == "in progress" || found == "missing Verdict section" {
+        out.extend_from_slice(format!("    {found}\n").as_bytes());
         return;
     }
     let text = section(path, "Verdict");

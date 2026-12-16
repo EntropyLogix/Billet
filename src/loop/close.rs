@@ -361,10 +361,30 @@ impl Close {
         };
         if decided != "accepted" {
             if self.issue.status == "closed" {
+                if decided == "missing Verdict section" {
+                    return Err(refuse_lines(
+                        &format!(
+                            "{} is closed, and the last decision (round {}) is not accepted: missing Verdict section ({} has no ## Verdict heading).",
+                            self.issue.id, self.round, self.decision
+                        )
+                        .into_bytes(),
+                        &[self.next_line()],
+                    ));
+                }
                 return Err(refuse_lines(
                     &format!(
                         "{} is closed, and the last decision (round {}) is not accepted: {}.",
                         self.issue.id, self.round, decided
+                    )
+                    .into_bytes(),
+                    &[self.next_line()],
+                ));
+            }
+            if decided == "missing Verdict section" {
+                return Err(refuse_lines(
+                    &format!(
+                        "the last decision of {} (round {}) is not accepted: missing Verdict section ({} has no ## Verdict heading).",
+                        self.issue.id, self.round, self.decision
                     )
                     .into_bytes(),
                     &[self.next_line()],

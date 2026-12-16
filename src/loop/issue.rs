@@ -459,8 +459,26 @@ pub fn awk_has_field(line: &[u8]) -> bool {
     line.iter().any(|&b| !matches!(b, b' ' | b'\t'))
 }
 
+fn has_section_heading(text: &[u8], name: &str) -> bool {
+    let heading = format!("## {name}");
+    crate::text::lines(text).any(|line| {
+        line.strip_prefix(heading.as_bytes())
+            .is_some_and(|rest| rest.iter().copied().all(crate::text::c_space))
+    })
+}
+
 pub fn verdict(path: &Path) -> String {
-    let section = section(path, "Verdict");
+    let Ok(text) = fs::read(path) else {
+        return if path.is_file() {
+            "missing Verdict section".to_string()
+        } else {
+            "in progress".to_string()
+        };
+    };
+    if !has_section_heading(&text, "Verdict") {
+        return "missing Verdict section".to_string();
+    }
+    let section = section_text(&text, "Verdict");
     let found = crate::text::lines(&section)
         .find(|line| awk_has_field(line))
         .unwrap_or(b"");
@@ -592,7 +610,7 @@ pub fn report_counts(path: &Path, name: &str) -> String {
 pub fn summary(path: &Path, name: &str, noun: &str) -> String {
     let found = verdict(path);
     match found.as_str() {
-        "in progress" | "unrecognized verdict" => found,
+        "in progress" | "missing Verdict section" | "unrecognized verdict" => found,
         _ => format!("{found}{}", tally(path, name, noun)),
     }
 }

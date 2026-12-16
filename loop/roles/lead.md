@@ -35,3 +35,6 @@ proof stay open. Same verdict rules.
    - Run `{{BLT}} rework {{ID}} --reason "round {{ROUND}}: see {{DECISION}}"`.
    If nothing needs changing, set the verdict to `accepted` and tell the
    person to start `{{LOOP}} close {{ID}}`.
+7. Run `{{LOOP}} status {{ID}}`. Check that the round shows the verdicts
+   you wrote in `{{REPORT}}` and `{{DECISION}}`. If one does not show,
+   repair that file before handing over.

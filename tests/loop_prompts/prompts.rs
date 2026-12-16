@@ -98,6 +98,7 @@ fn role(name: &str) -> Option<(Output, Fields<'static>)> {
                 ("ID", "B1"),
                 ("ROUND", "01"),
                 ("REPORT", ".blt/docs/100000000a/review/round-01/audit-3.md"),
+                ("LOOP", LOOP),
             ],
         ),
         "auditing" => (EXTRA, &[("AUDITOR", "3")]),

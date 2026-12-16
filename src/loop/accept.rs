@@ -363,6 +363,15 @@ fn preflight(
     };
     match issue::verdict(decision).as_str() {
         "accepted" | "accepted with notes" => {}
+        "missing Verdict section" => {
+            let rel = decision.strip_prefix(&issue.root).unwrap_or(decision);
+            let message = format!(
+                "the {round} decision of {} is not accepted: missing Verdict section ({} has no ## Verdict heading).",
+                issue.id,
+                String::from_utf8_lossy(&path_bytes(rel))
+            );
+            return Err(refused(message.as_bytes(), &next_step(issue, loop_name)));
+        }
         verdict => {
             let message = format!(
                 "the {round} decision of {} is \"{verdict}\", not \"accepted\".",

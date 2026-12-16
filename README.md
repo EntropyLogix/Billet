@@ -239,8 +239,8 @@ link's target. `show`, `check`, and `start` print
 visible, and `check --json` always names the absolute path of the registry it
 read. `blt init` ignores `BLT_DIR`, initializes the current directory only,
 and warns that the variable is ignored. An unset or empty `BLT_DIR` changes
-nothing. `blt-loop` follows `BLT_DIR` in the same way: its `Root:` and the
-loop documents are in the named registry.
+nothing. `blt-loop` asks `blt` for the registry, so it follows `BLT_DIR` in
+the same way: its `Root:` and the loop documents are in the named registry.
 
 ### Linked worktrees
 
@@ -270,9 +270,10 @@ that checkout. A `.git` file that Git cannot resolve, including when Git is
 missing, is refused with the `.git` file and Git's error. `blt init` refuses
 in all of these cases before changing files, and in a usable linked worktree
 prints `Next: cd MAIN && blt init`. The rooted commands printed by blt-loop run
-from the main checkout and therefore use this same registry. `BLT_DIR` takes
-precedence over this redirection and is the way to use a registry from a
-linked worktree whose main checkout cannot be located.
+from the main checkout and therefore use this same registry. `blt-loop` asks
+`blt` for the registry when it needs it and has no lookup of its own.
+`BLT_DIR` takes precedence over this redirection and is the way to use a
+registry from a linked worktree whose main checkout cannot be located.
 
 ### Issue numbers
 

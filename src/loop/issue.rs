@@ -123,153 +123,61 @@ pub(crate) fn worktree_main(cwd: &Path) -> Option<(PathBuf, bool)> {
     Some((PathBuf::from(os_from_bytes(first)), bare))
 }
 
-fn absolute(path: &Path) -> Option<PathBuf> {
-    crate::paths::canonical(path).ok()
-}
-
-fn find_registry(dir: &Path, stop: Option<&Path>) -> Option<PathBuf> {
-    let mut dir = dir.to_path_buf();
-    loop {
-        if dir.join(".blt").is_dir() {
-            return Some(dir);
-        }
-        if dir == Path::new("/") {
-            return None;
-        }
-        if Some(dir.as_path()) == stop {
-            return None;
-        }
-        dir = dir.parent()?.to_path_buf();
-    }
-}
-
 pub fn locate(here: &Path) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
-    locate_with_worktree_list(here, worktree_main)
-}
-
-pub(crate) fn locate_with_worktree_list(
-    here: &Path,
-    worktree_list: fn(&Path) -> Option<(PathBuf, bool)>,
-) -> Result<(PathBuf, Option<Vec<u8>>), u8> {
-    let mut code = PathBuf::new();
-    let mut main = PathBuf::new();
-    let mut linked = false;
-    let top = git_stdout(
-        here,
-        &[OsStr::new("rev-parse"), OsStr::new("--show-toplevel")],
-    );
-    let top = top.as_deref().map(strip_git_terminator);
-    if let Some(top) = top.filter(|top| !top.is_empty()) {
-        if let Some(canonical) = absolute(&PathBuf::from(os_from_bytes(top))) {
-            code = canonical;
+    let overridden = env::var_os("BLT_DIR").is_some_and(|value| !value.is_empty());
+    let out = command("blt", here)
+        .map_err(|_| 2u8)?
+        .args(["check", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|_| 2u8)?;
+    let registry = serde_json::from_slice::<Value>(&out.stdout)
+        .ok()
+        .and_then(|report| {
+            report
+                .get("registry")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .filter(|path| !path.is_empty());
+    let Some(registry) = registry else {
+        if !overridden
+            && out.stderr == b"blt: no .blt registry found; run `blt init` in the project root\n"
+        {
+            let pwd = env::var_os("PWD").unwrap_or_else(|| here.as_os_str().to_os_string());
+            let mut message = b"no .blt registry found above ".to_vec();
+            message.extend_from_slice(&path_bytes(Path::new(&pwd)));
+            return Err(deny(&message, None));
         }
-        let _ = git_stdout_inherit(
-            here,
-            &[
-                OsStr::new("symbolic-ref"),
-                OsStr::new("-q"),
-                OsStr::new("--short"),
-                OsStr::new("HEAD"),
-            ],
-        );
-        let git_dir = git_stdout_inherit(here, &[OsStr::new("rev-parse"), OsStr::new("--git-dir")]);
-        let git_dir = git_dir
-            .as_deref()
-            .map(strip_git_terminator)
-            .and_then(|rel| absolute(&here.join(os_from_bytes(rel))));
-        let common = git_stdout_inherit(
-            here,
-            &[OsStr::new("rev-parse"), OsStr::new("--git-common-dir")],
-        );
-        let common = common
-            .as_deref()
-            .map(strip_git_terminator)
-            .and_then(|rel| absolute(&here.join(os_from_bytes(rel))));
-        if env::var_os("BLT_DIR").is_none_or(|v| v.is_empty()) && git_dir != common {
-            let (first, bare) = worktree_list(here).unwrap_or_default();
-            if bare {
-                let mut msg = path_bytes(&code).into_owned();
-                msg.extend_from_slice(
-                    b" is a linked worktree of a bare repository: there is no main checkout with the registry.",
-                );
-                return Err(deny(&msg, None));
-            }
-            let Some(canonical) = absolute(&first) else {
-                let mut msg = b"the main checkout of ".to_vec();
-                msg.extend_from_slice(&path_bytes(&code));
-                msg.extend_from_slice(b" is missing.");
-                return Err(deny(&msg, None));
-            };
-            main = canonical;
-            linked = true;
-        }
-    }
-    let override_dir = env::var_os("BLT_DIR").filter(|v| !v.is_empty());
-    if override_dir.is_some() {
-        let out = command("blt", here)
-            .map_err(|_| 2u8)?
-            .args(["start", "--json"])
-            .stdout(Stdio::piped())
-            .output()
-            .map_err(|_| 2u8)?;
-        let _ = io::stderr().write_all(&out.stderr);
-        if !out.status.success() {
+        if !out.stderr.is_empty() {
+            let _ = io::stderr().write_all(&out.stderr);
             return Err(2);
         }
-        let named: Value = serde_json::from_slice(&out.stdout)
-            .map_err(|_| deny_str("blt did not report the registry that BLT_DIR names.", None))?;
-        let registry = match named.get("registry") {
-            Some(Value::String(path)) => path.clone(),
-            _ => String::new(),
+        let message = if overridden {
+            "blt did not report the registry that BLT_DIR names."
+        } else {
+            "blt did not report the registry."
         };
-        let mut registry = format!("{registry}.");
-        registry.pop();
-        if registry.is_empty() {
-            return Err(deny_str(
-                "blt did not report the registry that BLT_DIR names.",
-                None,
-            ));
-        }
-        let root = match Path::new(&registry).parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => here.join(parent),
-            _ => PathBuf::from(here),
-        };
-        #[cfg(windows)]
-        let root = crate::paths::canonical(&root)
-            .unwrap_or_else(|_| crate::paths::plain(&root).into_owned());
+        return Err(deny_str(message, None));
+    };
+    let root = match Path::new(&registry).parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => here.join(parent),
+        _ => PathBuf::from(here),
+    };
+    #[cfg(windows)]
+    let root =
+        crate::paths::canonical(&root).unwrap_or_else(|_| crate::paths::plain(&root).into_owned());
+    let blt_dir = if overridden {
         #[cfg(windows)]
         let registry = path_bytes(Path::new(&registry)).into_owned();
         #[cfg(not(windows))]
         let registry = registry.into_bytes();
-        return Ok((root, Some(registry)));
-    }
-    if linked {
-        let rel = here.strip_prefix(&code).unwrap_or(here);
-        let from = if rel.as_os_str().is_empty() {
-            main.clone()
-        } else {
-            main.join(rel)
-        };
-        return find_registry(&from, Some(&main))
-            .map(|root| (root, None))
-            .ok_or_else(|| {
-                let mut msg = b"the main checkout ".to_vec();
-                msg.extend_from_slice(&path_bytes(&main));
-                msg.extend_from_slice(b" has no .blt registry.");
-                let mut next = b"cd ".to_vec();
-                next.extend_from_slice(&quote(&path_bytes(&main), false));
-                next.extend_from_slice(b" && blt init");
-                deny(&msg, Some(&next))
-            });
-    }
-    find_registry(here, None)
-        .map(|root| (root, None))
-        .ok_or_else(|| {
-            let pwd = env::var_os("PWD").unwrap_or_else(|| here.as_os_str().to_os_string());
-            let mut msg = b"no .blt registry found above ".to_vec();
-            msg.extend_from_slice(&path_bytes(Path::new(&pwd)));
-            deny(&msg, None)
-        })
+        Some(registry)
+    } else {
+        None
+    };
+    Ok((root, blt_dir))
 }
 
 fn jtext(value: Option<&Value>) -> String {
@@ -440,16 +348,10 @@ fn decode_issue(bytes: &[u8], root: PathBuf, blt_dir: Option<Vec<u8>>) -> Issue 
 }
 
 pub(crate) fn load_for_acceptance(id: &OsStr, here: &Path) -> Result<(Issue, PathBuf), u8> {
-    let (root, blt_dir, registry) = if billet::store::dir_variable().is_some() {
-        let registry = billet::store::discover(here).map_err(|message| deny_str(&message, None))?;
-        let root = registry.parent().ok_or(2u8)?.to_path_buf();
-        let blt_dir = Some(path_bytes(&registry).into_owned());
-        (root, blt_dir, registry)
-    } else {
-        let (root, blt_dir) = locate(here)?;
-        let registry =
-            billet::store::discover(&root).map_err(|message| deny_str(&message, None))?;
-        (root, blt_dir, registry)
+    let (root, blt_dir) = locate(here)?;
+    let registry = match &blt_dir {
+        Some(dir) => PathBuf::from(os_from_bytes(dir)),
+        None => root.join(".blt"),
     };
     let info = billet::commands::show_for_acceptance(&root, &registry, id.to_str().ok_or(2u8)?)
         .map_err(|error| deny_str(&error.msg, None))?;
@@ -758,26 +660,6 @@ impl Drop for TestDir {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{TestDir, locate};
-    use std::fs;
-    use std::path::Path;
-    use std::process::Command;
-
-    fn git(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-
     #[test]
     fn awk_has_field_counts_tabs_and_spaces_as_empty() {
         use super::awk_has_field;
@@ -785,39 +667,5 @@ mod tests {
         assert!(!awk_has_field(b"  \t "));
         assert!(awk_has_field(b" x"));
         assert!(awk_has_field(b"\tx"));
-    }
-
-    #[test]
-    fn locate_linked_worktree_uses_main_checkout_ending_in_newline() {
-        assert!(
-            std::env::var_os("BLT_DIR").is_none(),
-            "BLT_DIR must not be set"
-        );
-        let sand = TestDir::new("locate-newline");
-        let main = sand.0.join("main\n");
-        fs::create_dir(&main).unwrap();
-        git(&main, &["init", "-q"]);
-        crate::test_git::disable_git_maintenance(&main, || Command::new("git")).unwrap();
-        fs::create_dir(main.join(".blt")).unwrap();
-        git(
-            &main,
-            &[
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "user.name=t",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "init",
-            ],
-        );
-        git(&main, &["worktree", "add", "-q", "--detach", "../linked"]);
-        let linked = fs::canonicalize(sand.0.join("linked")).unwrap();
-        fs::create_dir(linked.join(".blt")).unwrap();
-        let (root, named) = locate(&linked).unwrap();
-        assert_eq!(root, fs::canonicalize(&main).unwrap());
-        assert!(named.is_none());
     }
 }

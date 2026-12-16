@@ -214,7 +214,13 @@ fn git_path(cwd: &Path, text: &str) -> PathBuf {
     fs::canonicalize(&path).unwrap_or(path)
 }
 
-fn git_discovery(cwd: &Path, args: &[&str]) -> Result<String, String> {
+struct GitRun {
+    status: std::process::ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+fn run_git(cwd: &Path, args: &[&str]) -> Result<GitRun, String> {
     let mut command = Command::new("git");
     command.args(args).current_dir(cwd);
     for (key, _) in std::env::vars_os() {
@@ -229,22 +235,35 @@ fn git_discovery(cwd: &Path, args: &[&str]) -> Result<String, String> {
             path_text(cwd)
         )
     })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if stderr.is_empty() { stdout } else { stderr };
-        let detail = if detail.is_empty() {
-            format!("exit status {}", output.status)
-        } else {
-            detail
-        };
-        return Err(format!(
-            "`git {}` failed in {}: {detail}",
-            args.join(" "),
-            path_text(cwd)
-        ));
+    Ok(GitRun {
+        status: output.status,
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
+}
+
+fn git_failed(cwd: &Path, args: &[&str], run: &GitRun) -> String {
+    let stderr = String::from_utf8_lossy(&run.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&run.stdout).trim().to_string();
+    let detail = if stderr.is_empty() { stdout } else { stderr };
+    let detail = if detail.is_empty() {
+        format!("exit status {}", run.status)
+    } else {
+        detail
+    };
+    format!(
+        "`git {}` failed in {}: {detail}",
+        args.join(" "),
+        path_text(cwd)
+    )
+}
+
+fn git_discovery(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    let run = run_git(cwd, args)?;
+    if !run.status.success() {
+        return Err(git_failed(cwd, args, &run));
     }
-    let text = String::from_utf8(output.stdout)
+    let text = String::from_utf8(run.stdout)
         .map_err(|_| format!("`git {}` returned invalid UTF-8", args.join(" ")))?;
     let text = text.trim();
     if text.is_empty() {
@@ -257,15 +276,64 @@ fn git_discovery(cwd: &Path, args: &[&str]) -> Result<String, String> {
     Ok(text.to_string())
 }
 
-fn parse_worktrees(cwd: &Path, text: &str) -> Result<Vec<(PathBuf, bool)>, String> {
+fn rev_parse_path(cwd: &Path, arg: &str) -> Result<String, String> {
+    let args = ["rev-parse", arg];
+    let run = run_git(cwd, &args)?;
+    if !run.status.success() {
+        return Err(git_failed(cwd, &args, &run));
+    }
+    let text = String::from_utf8(run.stdout)
+        .map_err(|_| format!("`git {}` returned invalid UTF-8", args.join(" ")))?;
+    let text = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(&text);
+    if text.is_empty() {
+        return Err(format!(
+            "`git {}` returned no data in {}",
+            args.join(" "),
+            path_text(cwd)
+        ));
+    }
+    Ok(text.to_string())
+}
+
+fn git_worktrees(cwd: &Path) -> Result<(String, char), String> {
+    let z_args = ["worktree", "list", "--porcelain", "-z"];
+    let run = run_git(cwd, &z_args)?;
+    if run.status.success() {
+        let text = String::from_utf8(run.stdout)
+            .map_err(|_| format!("`git {}` returned invalid UTF-8", z_args.join(" ")))?;
+        if text.is_empty() {
+            return Err(format!(
+                "`git {}` returned no data in {}",
+                z_args.join(" "),
+                path_text(cwd)
+            ));
+        }
+        return Ok((text, '\0'));
+    }
+    if run.status.code() == Some(129) {
+        let args = ["worktree", "list", "--porcelain"];
+        return git_discovery(cwd, &args).map(|text| (text, '\n'));
+    }
+    Err(git_failed(cwd, &z_args, &run))
+}
+
+fn parse_worktrees(cwd: &Path, text: &str, sep: char) -> Result<Vec<(PathBuf, bool)>, String> {
     let mut entries = Vec::new();
     let mut current = None;
-    for line in text.lines() {
+    let lines: Vec<&str> = if sep == '\0' {
+        text.split('\0').collect()
+    } else {
+        text.lines().collect()
+    };
+    for line in lines {
         if let Some(path) = line.strip_prefix("worktree ") {
             if let Some(entry) = current.take() {
                 entries.push(entry);
             }
-            let path = path.trim();
+            let path = if sep == '\0' { path } else { path.trim() };
             if path.is_empty() {
                 return Err("Git returned an empty worktree path".to_string());
             }
@@ -313,33 +381,25 @@ pub fn linked_worktree(cwd: &Path) -> Result<Option<Linked>, String> {
             detail,
         }))
     };
-    let resolved = match git_discovery(
-        &worktree,
-        &[
-            "rev-parse",
-            "--show-toplevel",
-            "--git-dir",
-            "--git-common-dir",
-        ],
-    ) {
-        Ok(text) => text,
+    let resolved = (|| -> Result<(String, String, String), String> {
+        Ok((
+            rev_parse_path(&worktree, "--show-toplevel")?,
+            rev_parse_path(&worktree, "--git-dir")?,
+            rev_parse_path(&worktree, "--git-common-dir")?,
+        ))
+    })();
+    let (top, git_dir, common) = match resolved {
+        Ok(values) => values,
         Err(detail) => return failure(detail),
     };
-    let lines: Vec<&str> = resolved.lines().collect();
-    let [top, git_dir, common] = lines[..] else {
-        return failure(format!(
-            "`git rev-parse` returned {} lines instead of 3",
-            lines.len()
-        ));
-    };
-    let top = git_path(&worktree, top);
-    let git_dir = git_path(&worktree, git_dir);
-    let common = git_path(&worktree, common);
+    let top = git_path(&worktree, &top);
+    let git_dir = git_path(&worktree, &git_dir);
+    let common = git_path(&worktree, &common);
     if git_dir == common {
         return Ok(None);
     }
-    let worktrees = match git_discovery(&worktree, &["worktree", "list", "--porcelain"])
-        .and_then(|text| parse_worktrees(&worktree, &text))
+    let worktrees = match git_worktrees(&worktree)
+        .and_then(|(text, sep)| parse_worktrees(&worktree, &text, sep))
     {
         Ok(entries) => entries,
         Err(detail) => return failure(detail),
@@ -350,6 +410,11 @@ pub fn linked_worktree(cwd: &Path) -> Result<Option<Linked>, String> {
     }
     if git_path(&main, ".git") != common {
         return Ok(Some(Linked::Unlocated(main)));
+    }
+    match git_discovery(&main, &["rev-parse", "--is-bare-repository"]) {
+        Ok(text) if text == "true" => return Ok(Some(Linked::Bare(main))),
+        Ok(_) => {}
+        Err(detail) => return failure(detail),
     }
     if !worktrees.iter().any(|(path, _)| path == &top) {
         return Ok(Some(Linked::Unlisted {

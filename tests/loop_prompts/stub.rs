@@ -292,6 +292,20 @@ fn main() {
         return;
     }
     let raw_args: Vec<OsString> = args.collect();
+    if name == "blt"
+        && raw_args.len() == 2
+        && raw_args[0].as_encoded_bytes() == b"check"
+        && raw_args[1].as_encoded_bytes() == b"--json"
+        && let Some(real) = env::var_os("BLT_GOLDEN_REAL_BLT")
+    {
+        match Command::new(real).args(&raw_args).status() {
+            Ok(status) => exit(status.code().unwrap_or(1)),
+            Err(err) => {
+                eprintln!("stub: blt: cannot run real blt: {err}");
+                exit(127);
+            }
+        }
+    }
     let dir = stub_dir(&zero, &name);
     if let Ok(target_bytes) = fs::read(dir.join(format!("wrap-{name}"))) {
         let target = os_from_bytes(target_bytes);

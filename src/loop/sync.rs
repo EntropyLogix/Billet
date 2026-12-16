@@ -358,22 +358,6 @@ impl Drop for ForkLock {
     }
 }
 
-fn first_record(cwd: &Path) -> Option<(PathBuf, bool)> {
-    let out = command("git", cwd)
-        .ok()?
-        .args(["worktree", "list", "--porcelain"])
-        .stderr(Stdio::inherit())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let mut lines = out.stdout.split(|b| *b == b'\n');
-    let first = lines.next()?.strip_prefix(b"worktree ")?;
-    let bare = lines.next() == Some(&b"bare"[..]);
-    Some((PathBuf::from(os_from_bytes(first)), bare))
-}
-
 type NumLine = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, Vec<u8>);
 
 #[derive(Clone, Copy)]
@@ -1758,7 +1742,7 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     if !args.is_empty() {
         return crate::refuse(b"usage: blt-loop sync", None);
     }
-    let (root, registry) = match issue::locate_with_worktree_list(&here, first_record) {
+    let (root, registry) = match issue::locate(&here) {
         Ok(found) => found,
         Err(code) => return Ok(code),
     };

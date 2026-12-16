@@ -124,9 +124,6 @@ impl Sandbox {
         for dir in [home.join("AppData/Roaming"), home.join("AppData/Local")] {
             fs::create_dir_all(&dir).map_err(|e| format!("sandbox {}: {e}", dir.display()))?;
         }
-        // Git stops an upward .git search at a broken gitfile; keep it outside
-        // the snapshotted root so a bare sandbox refuses registry discovery.
-        fs::write(base.join(".git"), "gitdir: missing\n").map_err(|e| format!("sandbox: {e}"))?;
         fs::write(state.join("gitconfig"), "").map_err(|e| format!("sandbox: {e}"))?;
         Ok(Sandbox {
             parent,
@@ -278,6 +275,12 @@ impl Sandbox {
             (
                 "BLT_GOLDEN_STUB_DIR".into(),
                 self.state.join("stub").into_os_string(),
+            ),
+            (
+                "BLT_GOLDEN_REAL_BLT".into(),
+                Path::new(env!("CARGO_BIN_EXE_blt"))
+                    .as_os_str()
+                    .to_os_string(),
             ),
         ];
         #[cfg(windows)]

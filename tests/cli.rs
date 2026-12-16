@@ -1329,6 +1329,19 @@ fn linked_worktree_of_bare_repository_is_refused() {
     let named = format!("bare repository {main_text}");
     refused_without_change(&wt, &["ready"], &[&named]);
     refused_without_change(&wt, &["init", "--no-hooks"], &[&named, "\nNext: "]);
+
+    let (main, wt) = branch_with_registry(&d.join("worktree-config-bare"));
+    git_repo(
+        &main,
+        &["worktree", "add", "-q", "-b", "z", wt.to_str().unwrap()],
+    );
+    git_repo(&main, &["config", "extensions.worktreeConfig", "true"]);
+    git_repo(&main, &["config", "core.bare", "true"]);
+    git_repo(&wt, &["config", "--worktree", "core.bare", "false"]);
+    let main_text = fs::canonicalize(&main).unwrap().display().to_string();
+    let named = format!("bare repository {main_text}");
+    refused_without_change(&wt, &["ready"], &[&named]);
+    refused_without_change(&wt, &["init", "--no-hooks"], &[&named, "\nNext: "]);
 }
 
 #[cfg(unix)]
@@ -8278,6 +8291,56 @@ fn loop_checked_refused(o: Output, args: &[&str], message: &str) -> String {
 }
 
 #[cfg(unix)]
+fn loop_lookup_commands(id: &str) -> Vec<Vec<&str>> {
+    vec![
+        vec!["config", "--show"],
+        vec!["status", id],
+        vec!["dev", id],
+        vec!["design", id],
+        vec!["arch", id],
+        vec!["audit", id],
+        vec!["close", id],
+        vec!["report", id],
+        vec!["work", id],
+        vec!["archive", id],
+        vec!["sync"],
+        vec!["contribute", id],
+        vec!["accept", id, "--reason", "x"],
+        vec!["navigate", "make"],
+        vec!["session", "start", id, "dev"],
+        vec!["session", "one", id, "dev"],
+        vec!["session", "wait", id],
+        vec!["session", "answer", id, "x"],
+        vec!["session", "stop", id],
+    ]
+}
+
+#[cfg(unix)]
+fn loop_lookup_refuses_all(linked: &Path, dirs: &[&Path], commands: &[Vec<&str>]) {
+    let snapshot = || dirs.iter().map(|dir| nav_files(dir)).collect::<Vec<_>>();
+    let before = snapshot();
+    for args in commands {
+        let out = blt_loop(linked, args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "loop {args:?} must refuse: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "loop {args:?} refused with stdout: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            !out.stderr.is_empty(),
+            "loop {args:?} refused with no message"
+        );
+        assert_eq!(snapshot(), before, "loop {args:?} changed files");
+    }
+}
+
+#[cfg(unix)]
 fn template_heading(template: &str, auditor: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("loop/templates")
@@ -9983,9 +10046,11 @@ fn loop_follows_blt_dir_from_bare_repository_worktree() {
     let wt_before = tree_bytes_b23(&wt.join(".blt"));
 
     let refused = blt_loop(&wt, &["dev", &id]);
-    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("linked worktree of a bare repository"),
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("linked worktree belongs to bare repository"),
         "{refused:?}"
     );
 
@@ -10246,14 +10311,15 @@ fn loop_linked_worktree() {
     let linked = bare.join("linked");
     git(&bare, &["worktree", "add", "-q", "-b", "b2-x", "linked"]);
     let unregistered = fs::canonicalize(&*bare).unwrap();
-    loop_refused(
-        &linked,
-        &["status", "B1"],
-        &format!(
-            "the main checkout {} has no .blt registry.\nNext: cd {} && blt init\n",
-            unregistered.display(),
+    let refused = blt_loop(&linked, &["status", "B1"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        format!(
+            "blt: no .blt registry in main checkout {}; linked worktrees use it, never the branch's copy\n",
             unregistered.display()
-        ),
+        )
     );
 
     let source = dir("bare-main");
@@ -10280,11 +10346,192 @@ fn loop_linked_worktree() {
             linked.to_str().unwrap(),
         ],
     );
-    loop_refused(
-        &linked,
-        &["status", "B1"],
-        "is a linked worktree of a bare repository: there is no main checkout with the registry.",
+    let refused = blt_loop(&linked, &["status", "B1"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    let err = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        err.starts_with("blt: linked worktree belongs to bare repository ")
+            && err
+                .contains("; it has no main checkout; blt never uses the branch's copy of .blt\n"),
+        "{err}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_lookup_refuses_when_main_checkout_is_missing() {
+    let d = dir("loop-lookup-moved-main");
+    let base = fs::canonicalize(&*d).unwrap();
+    let main = base.join("main");
+    fs::create_dir(&main).unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    let id = add(&main, "Lookup issue");
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    let linked = base.join("linked");
+    add_linked_worktree(&main, &linked);
+    let moved = base.join("main-moved");
+    fs::rename(&main, &moved).unwrap();
+    let commands = loop_lookup_commands(&id);
+    loop_lookup_refuses_all(&linked, &[&linked, &moved], &commands);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_lookup_refuses_when_show_toplevel_fails() {
+    let d = dir("loop-lookup-show-toplevel");
+    let base = fs::canonicalize(&*d).unwrap();
+    let main = base.join("main");
+    fs::create_dir(&main).unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    let id = add(&main, "Lookup issue");
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    let linked = base.join("linked");
+    add_linked_worktree(&main, &linked);
+    let shim = base.join("git-shim");
+    let snapshot = || (nav_files(&linked), nav_files(&main));
+    let before = snapshot();
+    for args in loop_lookup_commands(&id) {
+        let mut command = loop_command(&linked, &args, true);
+        add_archive_git_shim(
+            &mut command,
+            &shim,
+            "if [ \"$*\" = 'rev-parse --show-toplevel' ]; then\n\
+                printf 'show-toplevel failed\\n' >&2\n\
+                exit 128\n\
+            fi",
+        );
+        let out = command.output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "loop {args:?} must refuse: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "loop {args:?} refused with stdout: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("blt: Git cannot resolve") && err.contains("show-toplevel failed"),
+            "{args:?}: {err}"
+        );
+        assert_eq!(snapshot(), before, "loop {args:?} changed files");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_lookup_refuses_worktree_of_bare_repository_with_worktree_config() {
+    let d = dir("loop-lookup-core-bare");
+    let base = fs::canonicalize(&*d).unwrap();
+    let source = base.join("source");
+    fs::create_dir(&source).unwrap();
+    git_repo(&source, &["init", "-q", "-b", "main"]);
+    ok(&source, &["init", "--no-hooks"]);
+    let id = add(&source, "Lookup issue");
+    git_repo(&source, &["add", "-A"]);
+    git_repo(&source, &["commit", "-qm", "registry"]);
+    let parent = base.join("parent");
+    fs::create_dir(&parent).unwrap();
+    let cloned = Command::new("git")
+        .args(["clone", "-q", "--bare"])
+        .arg(&source)
+        .arg(parent.join(".git"))
+        .output()
+        .unwrap();
+    assert!(
+        cloned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cloned.stderr)
+    );
+    disable_git_maintenance(&parent.join(".git"));
+    copy_tree(&source.join(".blt"), &parent.join(".blt"));
+    git_repo(
+        &parent,
+        &[
+            "--git-dir=.git",
+            "config",
+            "extensions.worktreeConfig",
+            "true",
+        ],
+    );
+    let linked = base.join("linked");
+    git_repo(
+        &parent,
+        &[
+            "--git-dir=.git",
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    git_repo(&linked, &["config", "--worktree", "core.bare", "false"]);
+    assert_eq!(
+        closer_git(&linked, &["config", "--get", "core.bare"]).trim(),
+        "false"
+    );
+    assert_eq!(
+        closer_git(&parent, &["--git-dir=.git", "config", "--get", "core.bare"]).trim(),
+        "true"
+    );
+    assert!(parent.join(".blt/open").is_dir());
+    assert!(linked.join(".blt/open").is_dir());
+    let commands = loop_lookup_commands(&id);
+    loop_lookup_refuses_all(&linked, &[&source, &parent, &linked], &commands);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_linked_worktree_finds_main_checkout_ending_in_newline() {
+    let d = dir("loop-lookup-newline-main");
+    let base = fs::canonicalize(&*d).unwrap();
+    let main = base.join("main\n");
+    fs::create_dir(&main).unwrap();
+    git_repo(&main, &["init", "-q", "-b", "main"]);
+    ok(&main, &["init", "--no-hooks"]);
+    let id = add(&main, "Lookup issue");
+    git_repo(&main, &["add", "-A"]);
+    git_repo(&main, &["commit", "-qm", "registry"]);
+    let linked = base.join("linked");
+    add_linked_worktree(&main, &linked);
+    let out = loop_ok(&linked, &["dev", &id]);
+    assert!(
+        out.contains(&format!(
+            "Root:  {} (paths below are relative to it)\n",
+            main.display()
+        )),
+        "{out}"
+    );
+    assert!(!linked.join(".blt/docs").exists());
+    assert_eq!(show_value(&main, &id)["status"], "claimed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_outside_git_finds_registry_without_blt_dir() {
+    let d = dir("loop-outside-git-registry");
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "Outside git issue");
+    let out = loop_ok(&d, &["dev", &id]);
+    assert!(
+        out.contains(&format!(
+            "Root:  {} (paths below are relative to it)\n",
+            d.display()
+        )),
+        "{out}"
+    );
+    assert!(out.contains("Worktree: none recorded"), "{out}");
+    assert_eq!(show_value(&d, &id)["status"], "claimed");
 }
 
 #[cfg(unix)]
@@ -19597,7 +19844,6 @@ fn loop_closer_refuses_a_registry_outside_the_repository() {
         ("reg", false, false, true),
         ("reg", false, true, true),
         ("reg", true, false, true),
-        ("", false, false, false),
     ] {
         let c = Closer::new("closer-outside", registry, git_registry, linked, blt_dir);
         let snapshot = || {
@@ -19610,11 +19856,7 @@ fn loop_closer_refuses_a_registry_outside_the_repository() {
             )
         };
         let before = snapshot();
-        let source = if blt_dir {
-            "named by BLT_DIR"
-        } else {
-            "found from the current directory; BLT_DIR is not set"
-        };
+        let source = "named by BLT_DIR";
         let place = if git_registry {
             format!(
                 "is not in the repository of the main checkout {}",
@@ -23761,37 +24003,6 @@ fn assert_loop_git_stderr(args: &[&str], output: &Output, git_stderr: &[u8]) {
 
 #[cfg(unix)]
 #[test]
-fn loop_git_registry_empty_ref() {
-    let d = archive_repo("loop-git-registry-empty-ref");
-    let (closed, _) = archive_closed(&d, "Empty ref closed");
-    let review = add(&d, "Empty ref review");
-    ok(&d, &["claim", &review, "--by", "dev"]);
-    loop_ok(&d, &["dev", &review]);
-    ok(&d, &["review", &review, "--summary", "done"]);
-    closer_git(&d, &["add", "."]);
-    closer_git(&d, &["commit", "-qm", "Seed documents"]);
-    fs::write(d.join(".git/refs/heads/main"), b"").unwrap();
-    let git_stderr = git_symbolic_ref_error(&d);
-    for args in [
-        vec!["status", &closed],
-        vec!["archive", &closed],
-        vec!["close", &closed],
-        vec!["close", &closed, &review],
-        vec!["audit", &closed],
-        vec!["dev", &review],
-    ] {
-        assert_loop_git_parity(&d, &args, &git_stderr);
-    }
-    let round = d.join(format!(".blt/docs/{}/review/round-01", key_of(&d, &review)));
-    assert_loop_git_parity_reset(&d, &["audit", &review], &git_stderr, || {
-        for name in ["audit-lead.md", "decision.md"] {
-            let _ = fs::remove_file(round.join(name));
-        }
-    });
-}
-
-#[cfg(unix)]
-#[test]
 fn loop_git_registry_detached_and_unborn() {
     let d = archive_repo("loop-git-detached-unborn");
     let open = add(&d, "Detached and unborn");
@@ -23826,7 +24037,7 @@ fn loop_git_closer_empty_worktree_ref() {
 
 #[cfg(unix)]
 #[test]
-fn loop_git_registry_multi_close_locates_once() {
+fn loop_lookup_multi_close_locates_once() {
     let (d, archived, _) = archive_ready("loop-git-multi-close-locates-once");
     let open = add(&d, "Multi close open");
     let linked = d.join("linked");
@@ -23841,17 +24052,24 @@ fn loop_git_registry_multi_close_locates_once() {
             linked.to_str().unwrap(),
         ],
     );
-    fs::write(d.join(".git/refs/heads/linked"), b"").unwrap();
-    let git_stderr = git_symbolic_ref_error(&linked);
-    let output = assert_loop_git_parity(&linked, &["close", &archived, &open], &git_stderr);
+    let calls = d.join("lookup-calls");
+    fs::write(&calls, b"").unwrap();
+    let mut command = archive_blt_shim(
+        &linked,
+        &["close", &archived, &open],
+        r#"if [ "$1" = check ] && [ "$2" = --json ]; then printf 'check\n' >> "$BLT_LOOKUP_CALLS"; fi"#,
+    );
+    let output = command.env("BLT_LOOKUP_CALLS", &calls).output().unwrap();
     assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(err.contains("is open: close takes multiple IDs"), "{err}");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "check\n");
 }
 
 #[cfg(unix)]
 #[test]
-fn loop_git_registry_shows_only_unsilenced_stderr() {
+fn loop_git_registry_discovery_stderr_is_not_shown_on_success() {
     let d = archive_repo("loop-git-lookup-streams");
     let open = add(&d, "Lookup streams");
     closer_git(&d, &["add", "."]);
@@ -23876,9 +24094,8 @@ fn loop_git_registry_shows_only_unsilenced_stderr() {
         esac";
     let mut command = archive_git_shim(&linked, &["status", &open], script);
     let out = command.output().unwrap();
-    let expected = b"git-dir marker\ncommon-dir marker\nworktree list marker\n";
-    assert_eq!(out.stderr, expected);
     assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
 }
 
 #[cfg(unix)]
@@ -23952,15 +24169,13 @@ fi"#,
 
 #[cfg(unix)]
 #[test]
-fn loop_git_registry_failed_git_dir_uses_main_checkout() {
+fn loop_git_registry_failed_git_dir_refuses() {
     let main = archive_repo("loop-git-failed-git-dir");
     let id = add(&main, "Design issue");
     ok(&main, &["claim", &id, "--by", "designer"]);
     let doc = format!(".blt/docs/{}/design.md", key_of(&main, &id));
     let linked = loop_git_linked_checkout(&main);
     let shim = dir("loop-git-dir-failure-shim");
-    let marker = "git-dir failed\n";
-    let expected = std::cell::RefCell::new(None);
     let out = assert_loop_git_parity_with(
         &linked,
         &["design", &id],
@@ -23977,18 +24192,18 @@ fi"#,
         },
         || {
             assert!(!linked.join(&doc).exists());
-            let bytes = fs::read(main.join(&doc)).unwrap();
-            if let Some(before) = expected.replace(Some(bytes.clone())) {
-                assert_eq!(bytes, before);
-            }
-            fs::remove_file(main.join(&doc)).unwrap();
+            assert!(!main.join(&doc).exists());
         },
     );
-    assert_loop_git_stderr(&["design", &id], &out, marker.as_bytes());
-    assert!(out.status.success(), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains(&format!("Root:  {} (", main.display())),
-        "{out:?}"
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "blt: Git cannot resolve {}/.git: `git rev-parse --git-dir` failed in {}: git-dir failed; blt does not use a registry past this .git file\n",
+            linked.display(),
+            linked.display()
+        )
     );
 }
 
@@ -24020,7 +24235,8 @@ esac"#,
     assert_eq!(
         out.stderr,
         format!(
-            "worktree list failed\nblt-loop: the main checkout of {} is missing.\n",
+            "blt: Git cannot resolve {}/.git: `git worktree list --porcelain -z` failed in {}: worktree list failed; blt does not use a registry past this .git file\n",
+            linked.display(),
             linked.display()
         )
         .as_bytes()
@@ -46875,7 +47091,7 @@ fn loop_navigator_remove_from_a_linked_checkout() {
     let indexes = [nav_git_index(&n.main), nav_git_index(&linked)];
     let index_bytes = indexes.each_ref().map(|p| fs::read(p).unwrap());
     let expected = "Removed decision api 1.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n";
-    let lookup = "rev-parse --show-toplevel\nsymbolic-ref -q --short HEAD\nrev-parse --git-dir\nrev-parse --git-common-dir\n";
+    let lookup = "rev-parse --show-toplevel\nrev-parse --git-dir\nrev-parse --git-common-dir\n";
     for (override_dir, selected, other, text) in [
         (None, &main_notes, &branch_notes, "On the main checkout"),
         (Some(".blt"), &branch_notes, &main_notes, "On the branch"),
@@ -46887,11 +47103,11 @@ fn loop_navigator_remove_from_a_linked_checkout() {
         assert_eq!(out, expected);
         assert_eq!(remove_calls, read_calls);
         if override_dir.is_some() {
-            assert_eq!(remove_calls, lookup);
+            assert_eq!(remove_calls, "");
         } else {
             assert_eq!(
                 remove_calls,
-                format!("{lookup}worktree list --porcelain -z\n")
+                format!("{lookup}worktree list --porcelain -z\nrev-parse --is-bare-repository\n")
             );
         }
         assert!(
@@ -48080,8 +48296,8 @@ fn loop_navigator_remove_refuses_bare_repository() {
     assert_eq!(
         err,
         format!(
-            "blt-loop: {} is a linked worktree of a bare repository: there is no main checkout with the registry.\n",
-            linked.display()
+            "blt: linked worktree belongs to bare repository {}; it has no main checkout; blt never uses the branch's copy of .blt\n",
+            parent.display()
         )
     );
     assert_eq!(n.run_in(&linked, &["find", "Keep v1"]), (code, out, err));

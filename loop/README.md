@@ -436,9 +436,14 @@ The mode applies when an issue starts: an issue in progress keeps the
 worktree and the branch that its handoff records, also when the mode
 changes.
 
-- blt-loop started in a linked worktree uses the main checkout's registry, not
-  the branch's copy of `.blt`: its `Root:` line names the main checkout,
-  and every `blt` command in the role's instructions is printed as
+- blt-loop asks `blt` for the registry (`blt check --json`, its `registry`
+  field) for every command that needs it. Its `Root:` is the folder of that
+  registry. blt-loop has no lookup of its own, and it reads no Git files for
+  this. When `blt` refuses, blt-loop exits 2. `BLT_DIR` works as it does in
+  `blt`.
+- blt-loop started in a linked worktree uses the registry that `blt` reports,
+  not the branch's copy of `.blt`: its `Root:` line names the main checkout
+  folder, and every `blt` command in the role's instructions is printed as
   `cd ROOT && blt ...`, because `blt` run in the worktree would read the
   branch's copy.
 - `blt-loop dev ID` records in the round's handoff the worktree and the
@@ -453,10 +458,10 @@ changes.
   header and compute the fingerprint there, so the `Code:` line matches
   while the code is unchanged, whatever else changes in the main checkout.
   For a handoff without a `Worktree:` line, the code is read in Root.
-- With `BLT_DIR` set and not empty, blt-loop uses the registry it names, as
-  `blt` resolves it (see "Registry location" in the main README): `Root:`
-  is the directory that holds that `.blt`, the loop documents are created
-  and read there, and the printed commands are
+- With `BLT_DIR` set and not empty, blt-loop uses the registry that `blt`
+  reports for it, as `blt` resolves it (see "Registry location" in the main
+  README): `Root:` is the directory that holds that `.blt`, the loop
+  documents are created and read there, and the printed commands are
   `cd ROOT && BLT_DIR=REGISTRY blt ...`, where REGISTRY is the absolute path
   of that `.blt`, so they read the same registry after `cd ROOT` also when
   the value of `BLT_DIR` is relative. An
@@ -807,8 +812,8 @@ An installed skill has `SKILL.md`, `README.md`, `agents/openai.yaml`,
 binary.
 
 - `SKILL.md`: entry point for every client.
-- `bin/loop`: finds the registry (the one `BLT_DIR` names, or the main
-  checkout's in a linked worktree), checks the issue's status, computes the round,
+- `bin/loop`: asks `blt` for the registry (the one `BLT_DIR` names, or the
+  main checkout's in a linked worktree), checks the issue's status, computes the round,
   reads the loop mode and makes the issue's worktree in `worktree` mode,
   creates the round's files from `templates/`, verifies the code
   fingerprint, and prints the instructions of exactly one role, the status

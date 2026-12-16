@@ -1528,7 +1528,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let Some(id_arg) = id_arg else {
         return crate::refuse(USAGE, None);
     };
-    let (root, registry) = match issue::locate_with_worktree_list(&here, first_record) {
+    let (root, registry) = match issue::locate(&here) {
         Ok(found) => found,
         Err(code) => return Ok(code),
     };

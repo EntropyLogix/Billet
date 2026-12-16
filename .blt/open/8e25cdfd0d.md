@@ -1,0 +1,40 @@
+---
+id: "8e25cdfd0d"
+number: 166
+title: "Remove test directories after each test"
+status: open
+priority: 2
+depends_on: []
+assignee: null
+defer_until: null
+created_at: "2026-12-16T04:59:44Z"
+updated_at: "2026-12-16T04:59:44Z"
+closed_at: null
+release: null
+claim_id: null
+---
+
+The test suite leaves its directories in `/tmp/billet-tests`. On this machine there were about 32,000 `run-*` directories (22 GB) from one week of loop rounds.
+
+- `dir_path()` in `tests/cli.rs` calls `std::mem::forget` on its `TestDir`, so its directory is never removed, also when the test passes. `mode_project`, `Supervised` and five other places use it: about 60 directories stay after each full run.
+- `TestDir` keeps its directory when a test fails. This is wanted: a person can look at it.
+
+## Change
+
+- `dir_path()`, `mode_project()`, `Supervised` and every other test helper keep a guard that removes the test directory when the test ends without a failure, as `TestDir` does.
+- A failed test keeps its directory, as now.
+- Check the other test files (for example `tests/loop_prompts/sandbox.rs` with `billet-loop-golden`) for the same fault and fix them the same way.
+
+## Done when
+
+- After a full passing `cargo test`, no new directory is left in `billet-tests` or `billet-loop-golden` under the temporary directory.
+- A failed test still keeps its directory.
+- The gates from the README pass.
+
+
+## History
+
+- 2026-12-16 04:59:44 UTC approved
+
+## Notes
+

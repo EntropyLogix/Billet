@@ -874,6 +874,9 @@ impl Nav {
             self.emit(b"Current chapter is now general\n");
         }
         self.emit(b"If these notes are kept in Git or another tool, older copies may still have this text.\n");
+        if self.commits_on() {
+            self.git();
+        }
         Ok(())
     }
 

@@ -11800,7 +11800,7 @@ fn loop_config_role() {
     let out = loop_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nCommit notes: off\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
@@ -14480,11 +14480,11 @@ fn loop_file_with_invoke_and_without_supervisor() {
     let id = add(&s.main, "Invoke file");
     s.write_loop_file(r#"{"invoke": "here"}"#);
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: here\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: here\nCommit notes: off\nProfile: none: "
     )));
     s.write_loop_file("{}");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: off (not set)\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: off (not set)\nCommit notes: off\nProfile: none: "
     )));
     s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")).replacen(
         "{",
@@ -14492,13 +14492,13 @@ fn loop_file_with_invoke_and_without_supervisor() {
         1,
     ));
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: session\nProfile mixed (default), rounds: 3\n"
+        "\nLoop file: {file}\nInvoke: session\nCommit notes: off\nProfile mixed (default), rounds: 3\n"
     )));
     s.write_loop_file(r#"{"invoke": "always"}"#);
     let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
     assert!(
         s.ok(&["config"], &[])
-            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
+            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
     );
     s.refused(
         &["work", &id],
@@ -17206,7 +17206,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nCommit notes: off\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
             file.display()
         )),
         "{out}"
@@ -17224,7 +17224,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}\nInvoke: off (not set)\nProfile mixed (default), rounds: 3\n",
+            "\nLoop file: {}\nInvoke: off (not set)\nCommit notes: off\nProfile mixed (default), rounds: 3\n",
             file.display()
         )),
         "{out}"
@@ -17236,7 +17236,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     );
     s.write_loop_file("[]");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
+        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
         file.display()
     )));
 
@@ -21682,7 +21682,7 @@ fn loop_config_show_prints_the_settings() {
         (
             None,
             format!(
-                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\n{none}Problems: none\n"
+                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nCommit notes: off\n{none}Problems: none\n"
             ),
         ),
         (
@@ -21691,7 +21691,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nCommit notes: off\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -21704,7 +21704,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: here\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: here\nCommit notes: off\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -21716,7 +21716,7 @@ fn loop_config_show_prints_the_settings() {
                 )
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
+                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\nCommit notes: off\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
             ),
         ),
         (
@@ -21725,7 +21725,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "codex")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nCommit notes: off\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
                 solo.strip_suffix("  closer     claude, haiku, low\n")
                     .unwrap(),
                 skill.display()
@@ -21733,7 +21733,9 @@ fn loop_config_show_prints_the_settings() {
         ),
         (
             Some(r#"{"invoke": "session"}"#.to_string()),
-            format!("{mode}Loop file: {file}\nInvoke: session\n{none}Problems: none\n"),
+            format!(
+                "{mode}Loop file: {file}\nInvoke: session\nCommit notes: off\n{none}Problems: none\n"
+            ),
         ),
     ];
     for (text, expected) in cases {
@@ -21829,6 +21831,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate cruise ID... [--profile NAME]",
             "navigate make",
             "navigate place DIR",
+            "navigate commit",
             "navigate chapter NAME TEXT",
             "navigate use CHAPTER",
             "navigate topic [CHAPTER.]TOPIC [TEXT]",
@@ -41835,7 +41838,7 @@ fn loop_navigator_prints_the_model_from_the_loop_file() {
     let out = n.ok(&[]);
     assert!(
         out.starts_with(&format!(
-            "Role:  navigator\nRoot:  {}\nModel: MODEL\nNotes: ",
+            "Role:  navigator\nRoot:  {}\nModel: MODEL\nCommit notes: off\nNotes: ",
             n.main.display()
         )),
         "{out}"
@@ -41923,7 +41926,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+            "blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
         ),
         "{err}"
     );
@@ -43267,6 +43270,401 @@ fn loop_navigator_chapters_git_and_foreign_files() {
 
 #[cfg(unix)]
 #[test]
+fn loop_navigator_commit_records_notes_edits() {
+    let (n, git) = Navigator::new("navcommit");
+    git(&n.main, &["config", "user.name", "t"]);
+    git(&n.main, &["config", "user.email", "t@t"]);
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let before = git(&n.main, &["rev-list", "--count", "HEAD"]);
+    assert!(n.ok(&["topic", "api"]).contains("Not committed:"));
+    assert!(
+        n.ok(&["decide", "api", "Keep v1"])
+            .contains("Not committed:")
+    );
+    let out = n.ok(&["commit"]);
+    assert_eq!(out, "Committed: Add topic api; Record decision 1 in api\n");
+    assert_eq!(
+        git(&n.main, &["log", "-1", "--format=%s"]),
+        "Add topic api; Record decision 1 in api\n"
+    );
+    let files = git(&n.main, &["show", "--name-only", "--format=", "HEAD"]);
+    for file in files.lines() {
+        assert!(
+            file.starts_with(".navigator/"),
+            "unexpected file in commit: {file}"
+        );
+    }
+    assert!(files.contains(".navigator/topics/api.md"), "{files}");
+    assert_eq!(
+        git(&n.main, &["rev-list", "--count", "HEAD"]),
+        format!("{}\n", before.trim().parse::<u64>().unwrap() + 1)
+    );
+    assert!(git(&n.main, &["status", "--porcelain", ".navigator"]).is_empty());
+    assert_eq!(n.ok(&["commit"]), "No changes to commit\n");
+    assert_eq!(
+        git(&n.main, &["rev-list", "--count", "HEAD"]),
+        format!("{}\n", before.trim().parse::<u64>().unwrap() + 1)
+    );
+    assert!(notes.join("topics/api.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_commit_keeps_other_changes() {
+    let (n, git) = Navigator::new("navcommitother");
+    git(&n.main, &["config", "user.name", "t"]);
+    git(&n.main, &["config", "user.email", "t@t"]);
+    n.ok(&["make"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    fs::write(n.main.join("staged.txt"), "staged\n").unwrap();
+    git(&n.main, &["add", "staged.txt"]);
+    fs::write(n.main.join("code.txt"), "changed\n").unwrap();
+    n.ok(&["topic", "api"]);
+    n.ok(&["decide", "api", "Keep v1"]);
+    assert_eq!(
+        n.ok(&["commit"]),
+        "Committed: Add topic api; Record decision 1 in api\n"
+    );
+    let files = git(&n.main, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(!files.contains("staged.txt"), "{files}");
+    assert!(!files.contains("code.txt"), "{files}");
+    for file in files.lines() {
+        assert!(
+            file.starts_with(".navigator/"),
+            "unexpected file in commit: {file}"
+        );
+    }
+    let status = git(&n.main, &["status", "--short"]);
+    assert!(status.contains("A  staged.txt"), "{status}");
+    assert!(status.contains(" M code.txt"), "{status}");
+    assert_eq!(git(&n.main, &["show", ":staged.txt"]), "staged\n");
+    assert_eq!(
+        fs::read_to_string(n.main.join("code.txt")).unwrap(),
+        "changed\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_commit_setting_commits_each_edit() {
+    let (n, git) = Navigator::new("navcommitsetting");
+    git(&n.main, &["config", "user.name", "t"]);
+    git(&n.main, &["config", "user.email", "t@t"]);
+    let notes = n.main.join(".navigator");
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    fs::write(n.loop_file(), "{\"navigator_commit\": \"on\"}\n").unwrap();
+    let count = |git: &dyn Fn(&Path, &[&str]) -> String| {
+        git(&n.main, &["rev-list", "--count", "HEAD"])
+            .trim()
+            .parse::<u64>()
+            .unwrap()
+    };
+    assert_eq!(
+        n.ok(&["make"]),
+        format!("Notes: made {}\n", notes.display())
+    );
+    let before = count(&git);
+    assert_eq!(n.ok(&["topic", "api"]), "Topic api added\n");
+    assert_eq!(count(&git), before + 1);
+    assert_eq!(
+        git(&n.main, &["log", "-1", "--format=%s"]),
+        "Add topic api\n"
+    );
+    assert_eq!(
+        n.ok(&["decide", "api", "Keep v1"]),
+        "Noted in api (decision 1): Keep v1\n"
+    );
+    assert_eq!(count(&git), before + 2);
+    assert_eq!(
+        git(&n.main, &["log", "-1", "--format=%s"]),
+        "Record decision 1 in api\n"
+    );
+    assert_eq!(
+        n.ok(&["open", "api", "Check v2"]),
+        "Opened T1 in api: Check v2\n"
+    );
+    assert_eq!(count(&git), before + 3);
+    assert_eq!(
+        git(&n.main, &["log", "-1", "--format=%s"]),
+        "Open thread T1 in api\n"
+    );
+    let out = n.ok(&["remove", "thread", "T1"]);
+    assert_eq!(
+        out,
+        "Removed thread T1.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n"
+    );
+    assert!(count(&git) == before + 4);
+    assert!(git(&n.main, &["status", "--porcelain", ".navigator"]).is_empty());
+    assert!(n.ok(&[]).contains("Commit notes: on\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_commit_skips_during_rebase() {
+    let (n, git) = Navigator::new("navcommitrebase");
+    git(&n.main, &["config", "user.name", "t"]);
+    git(&n.main, &["config", "user.email", "t@t"]);
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    fs::write(n.loop_file(), "{\"navigator_commit\": \"on\"}\n").unwrap();
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    fs::write(n.main.join("conflict.txt"), "base\n").unwrap();
+    git(&n.main, &["add", "conflict.txt"]);
+    git(&n.main, &["commit", "-qm", "base"]);
+    git(&n.main, &["checkout", "-qb", "side"]);
+    fs::write(n.main.join("conflict.txt"), "side\n").unwrap();
+    git(&n.main, &["commit", "-qam", "side"]);
+    git(&n.main, &["checkout", "-q", "main"]);
+    fs::write(n.main.join("conflict.txt"), "main\n").unwrap();
+    git(&n.main, &["commit", "-qam", "main"]);
+    let status = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "rebase",
+            "side",
+        ])
+        .current_dir(&n.main)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    assert!(git(&n.main, &["status", "--short"]).contains("UU conflict.txt"));
+    let head = git(&n.main, &["rev-parse", "HEAD"]);
+    let out = n.ok(&["decide", "api", "During rebase"]);
+    assert_eq!(
+        out,
+        "Noted in api (decision 1): During rebase\nNot committed: rebase in progress\n"
+    );
+    assert_eq!(git(&n.main, &["rev-parse", "HEAD"]), head);
+    let topic = fs::read_to_string(n.main.join(".navigator/topics/api.md")).unwrap();
+    assert!(topic.contains("During rebase"), "{topic}");
+    assert_eq!(n.ok(&["commit"]), "Not committed: rebase in progress\n");
+    assert_eq!(git(&n.main, &["rev-parse", "HEAD"]), head);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_commit_names_many_edits_with_a_count() {
+    let (n, git) = Navigator::new("navcommitmany");
+    git(&n.main, &["config", "user.name", "t"]);
+    git(&n.main, &["config", "user.email", "t@t"]);
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    for i in 1..=10 {
+        n.ok(&["decide", "api", &format!("Choice {i}")]);
+    }
+    assert_eq!(n.ok(&["commit"]), "Committed: Record 10 navigator edits\n");
+    assert_eq!(
+        git(&n.main, &["log", "-1", "--format=%s"]),
+        "Record 10 navigator edits\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_commit_hook_failure_restores_index_and_reports_reason() {
+    let (n, git) = Navigator::new("navcommithook");
+    git(&n.main, &["config", "user.name", "t"]);
+    git(&n.main, &["config", "user.email", "t@t"]);
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    fs::write(n.loop_file(), "{\"navigator_commit\": \"on\"}\n").unwrap();
+    n.ok(&["make"]);
+    fs::write(n.main.join("staged.txt"), "staged\n").unwrap();
+    git(&n.main, &["add", "staged.txt"]);
+    fs::write(n.main.join("code.txt"), "changed\n").unwrap();
+    let hook = n.main.join(".git/hooks/pre-commit");
+    fs::write(
+        &hook,
+        "#!/bin/sh\necho \"blocked by pre-commit hook\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let head = git(&n.main, &["rev-parse", "HEAD"]);
+    let out = n.ok(&["topic", "hk"]);
+    assert_eq!(
+        out,
+        "Topic hk added\nNot committed: blocked by pre-commit hook\n"
+    );
+    assert_eq!(git(&n.main, &["rev-parse", "HEAD"]), head);
+    let status = git(&n.main, &["status", "--short", "--untracked-files=all"]);
+    assert!(status.contains(" M .navigator/index.md\n"), "{status}");
+    assert!(status.contains("?? .navigator/topics/hk.md\n"), "{status}");
+    assert!(status.contains("A  staged.txt\n"), "{status}");
+    assert!(status.contains(" M code.txt\n"), "{status}");
+    assert!(!status.contains("M  .navigator/index.md"), "{status}");
+    assert!(!status.contains("A  .navigator/topics/hk.md"), "{status}");
+    assert_eq!(git(&n.main, &["show", ":staged.txt"]), "staged\n");
+
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        n.ok(&["commit"]),
+        "Not committed: git commit exited with status 1\n"
+    );
+    let status = git(&n.main, &["status", "--short", "--untracked-files=all"]);
+    assert!(status.contains(" M .navigator/index.md\n"), "{status}");
+    assert!(status.contains("?? .navigator/topics/hk.md\n"), "{status}");
+    assert!(status.contains("A  staged.txt\n"), "{status}");
+    assert!(status.contains(" M code.txt\n"), "{status}");
+
+    fs::remove_file(&hook).unwrap();
+    let lock = n.main.join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    let locked = n.ok(&["commit"]);
+    assert!(locked.starts_with("Not committed: "), "{locked}");
+    assert!(locked.contains("index.lock"), "{locked}");
+    assert_ne!(locked, "Not committed: git add failed\n");
+    fs::remove_file(&lock).unwrap();
+    let status = git(&n.main, &["status", "--short", "--untracked-files=all"]);
+    assert!(status.contains(" M .navigator/index.md\n"), "{status}");
+    assert!(status.contains("?? .navigator/topics/hk.md\n"), "{status}");
+    assert!(status.contains("A  staged.txt\n"), "{status}");
+    assert!(status.contains(" M code.txt\n"), "{status}");
+
+    assert_eq!(n.ok(&["commit"]), "Committed: Add topic hk\n");
+    assert_ne!(git(&n.main, &["rev-parse", "HEAD"]), head);
+    let files = git(&n.main, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(files.contains(".navigator/topics/hk.md"), "{files}");
+    for file in files.lines() {
+        assert!(
+            file.starts_with(".navigator/"),
+            "unexpected file in commit: {file}"
+        );
+    }
+    assert!(git(&n.main, &["status", "--porcelain", ".navigator"]).is_empty());
+    let status = git(&n.main, &["status", "--short"]);
+    assert!(status.contains("A  staged.txt\n"), "{status}");
+    assert!(status.contains(" M code.txt\n"), "{status}");
+    assert_eq!(git(&n.main, &["show", ":staged.txt"]), "staged\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_commit_failure_preserves_prestaged_notes_and_unborn_branch() {
+    let (n, git) = Navigator::new("navcommitprestaged");
+    git(&n.main, &["config", "user.name", "t"]);
+    git(&n.main, &["config", "user.email", "t@t"]);
+    n.ok(&["make"]);
+    n.ok(&["topic", "api"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    n.ok(&["decide", "api", "First"]);
+    git(&n.main, &["add", ".navigator/topics/api.md"]);
+    let staged_api = git(&n.main, &["show", ":.navigator/topics/api.md"]);
+    n.ok(&["decide", "api", "Second"]);
+    let hook = n.main.join(".git/hooks/pre-commit");
+    fs::write(&hook, "#!/bin/sh\necho \"blocked prestaged\" >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(n.ok(&["commit"]), "Not committed: blocked prestaged\n");
+    let status = git(&n.main, &["status", "--short"]);
+    assert!(status.contains("MM .navigator/topics/api.md\n"), "{status}");
+    assert_eq!(
+        git(&n.main, &["show", ":.navigator/topics/api.md"]),
+        staged_api
+    );
+    fs::remove_file(&hook).unwrap();
+    assert_eq!(
+        n.ok(&["commit"]),
+        "Committed: Record decision 1 in api; Record decision 2 in api\n"
+    );
+    assert!(git(&n.main, &["status", "--porcelain", ".navigator"]).is_empty());
+
+    let unborn = n.main.parent().unwrap().join("unborn-repo");
+    fs::create_dir(&unborn).unwrap();
+    git(&unborn, &["init", "-q"]);
+    git(&unborn, &["config", "user.name", "t"]);
+    git(&unborn, &["config", "user.email", "t@t"]);
+    set_loop(&n.main, r#"{"navigator": "../unborn-repo/notes"}"#);
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    fs::write(n.loop_file(), "{\"navigator_commit\": \"on\"}\n").unwrap();
+    fs::write(unborn.join("other.txt"), "other\n").unwrap();
+    git(&unborn, &["add", "other.txt"]);
+    let hook = unborn.join(".git/hooks/pre-commit");
+    fs::write(&hook, "#!/bin/sh\necho \"blocked unborn\" >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = n.ok(&["make"]);
+    assert!(out.ends_with("Not committed: blocked unborn\n"), "{out}");
+    let status = git(&unborn, &["status", "--short", "--untracked-files=all"]);
+    assert!(status.contains("A  other.txt\n"), "{status}");
+    assert!(status.contains("?? notes/index.md\n"), "{status}");
+    assert!(!status.contains("A  notes/index.md"), "{status}");
+    fs::remove_file(&hook).unwrap();
+    assert_eq!(n.ok(&["commit"]), "Committed: Set up navigator notes\n");
+    let files = git(&unborn, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(!files.contains("other.txt"), "{files}");
+    assert!(files.contains("notes/index.md"), "{files}");
+    let status = git(&unborn, &["status", "--short", "--untracked-files=all"]);
+    assert!(status.contains("A  other.txt\n"), "{status}");
+    assert!(!status.contains("notes/index.md"), "{status}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_config_shows_commit_setting_and_warns_for_project_notes() {
+    let (n, _git) = Navigator::new("navconfigcommit");
+    let show = || -> String {
+        let out = loop_command(&n.main, &["config", "--show"], true)
+            .env("HOME", &n.home)
+            .env("XDG_CONFIG_HOME", n.home.join(".config"))
+            .env("XDG_STATE_HOME", n.home.join(".state"))
+            .env("TMPDIR", &n.temp)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let out = show();
+    assert!(out.contains("Commit notes: off\n"), "{out}");
+    assert!(!out.contains("Warning: the notes are"), "{out}");
+    n.ok(&["make"]);
+    let out = show();
+    assert!(
+        out.contains(
+            "Warning: the notes are inside the project repository; commits go on its current branch.\n"
+        ),
+        "{out}"
+    );
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    fs::write(n.loop_file(), "{\"navigator_commit\": \"on\"}\n").unwrap();
+    let out = show();
+    assert!(out.contains("Commit notes: on\n"), "{out}");
+    let out = loop_command(&n.main, &["config"], true)
+        .env("HOME", &n.home)
+        .env("XDG_CONFIG_HOME", n.home.join(".config"))
+        .env("XDG_STATE_HOME", n.home.join(".state"))
+        .env("TMPDIR", &n.temp)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(out.contains("navigator_commit"), "{out}");
+    assert!(out.contains("current branch"), "{out}");
+    set_loop(&n.main, r#"{"navigator": "../notes"}"#);
+    n.ok(&["make"]);
+    let out = show();
+    assert!(out.contains("Commit notes: on\n"), "{out}");
+    assert!(!out.contains("Warning: the notes are"), "{out}");
+    fs::write(n.loop_file(), "{\"navigator_commit\": \"yes\"}\n").unwrap();
+    let out = show();
+    assert!(out.contains("Commit notes: off\n"), "{out}");
+    assert!(
+        out.contains("navigator_commit: unknown value \"yes\"; use \"off\" or \"on\""),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_navigator_role_text_and_docs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let role = fs::read_to_string(root.join("loop/roles/navigator.md")).unwrap();
@@ -43365,6 +43763,11 @@ fn loop_navigator_role_text_and_docs() {
         "It records that yes in the notes.",
         "When the model is not set, nothing changes.",
         "`blt-loop config` shows `Navigator model: MODEL` when it is set.",
+        "`commit` commits all changed notes files, and only them",
+        "The message names the edits since the last commit",
+        "`Not committed: REASON`",
+        "`Commit notes: on`",
+        "`Commit notes: off`",
     ] {
         assert!(
             flat_doc.contains(needle),

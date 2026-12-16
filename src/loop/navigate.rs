@@ -1,4 +1,5 @@
 mod batch;
+mod commit;
 mod edits;
 mod model;
 mod views;
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 const MARK: &[u8] = b"<!-- blt-loop navigator v1 -->";
-const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume";
+const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume";
 const GENERAL: &[u8] = b"general";
 type ChapterState = (Vec<u8>, Option<(Vec<u8>, Vec<u8>)>);
 const ROLE: &str = include_str!("../../loop/roles/navigator.md");
@@ -218,6 +219,20 @@ fn home() -> Option<Vec<u8>> {
             home.as_encoded_bytes().to_vec()
         }
     })
+}
+
+pub(super) fn notes_dir(root: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
+    let entry = &slashes(entry);
+    let raw = if entry == b"~" {
+        home()?
+    } else if let Some(rest) = entry.strip_prefix(b"~/") {
+        join(&home()?, rest)
+    } else if absolute_entry(entry) {
+        entry.to_vec()
+    } else {
+        join(root, entry)
+    };
+    real(&raw)
 }
 
 fn glob_md(dir: &[u8]) -> io::Result<Vec<Vec<u8>>> {
@@ -863,7 +878,24 @@ impl Nav {
         let _ = io::stdout().write_all(bytes);
     }
 
+    pub(super) fn commits_on(&self) -> bool {
+        self.loop_file.navigator_commit_on()
+    }
+
     fn git(&self) {
+        if self.commits_on() {
+            match commit::run(self) {
+                commit::Outcome::Skipped(reason) | commit::Outcome::Failed(reason) => {
+                    self.emit(&cat(&[b"Not committed: ", &reason, b"\n"]));
+                }
+                _ => {}
+            }
+            return;
+        }
+        self.status_line();
+    }
+
+    fn status_line(&self) {
         let Ok(mut probe) = issue::command("git", &self.root_path) else {
             return;
         };
@@ -1237,6 +1269,11 @@ impl Nav {
         if let Some(model) = self.loop_file.navigator_model() {
             out.extend_from_slice(&cat(&[b"Model: ", model.as_bytes(), b"\n"]));
         }
+        out.extend_from_slice(&cat(&[
+            b"Commit notes: ",
+            self.loop_file.navigator_commit_value().as_bytes(),
+            b"\n",
+        ]));
         if self.loop_file.present && !self.loop_file.problems.is_empty() {
             out.extend_from_slice(&cat(&[
                 b"Loop file: ",
@@ -1370,7 +1407,24 @@ impl Nav {
         self.emit(&self.render(ROLE.as_bytes()));
         self.emit(b"\n");
         if is_dir(&self.dir) {
-            self.git();
+            self.status_line();
+        }
+        Ok(())
+    }
+
+    fn commit_command(&mut self) -> R<()> {
+        self.need_dir()?;
+        self.layout(true)?;
+        match commit::run(self) {
+            commit::Outcome::Committed(subject) => {
+                self.emit(&cat(&[b"Committed: ", &subject, b"\n"]));
+            }
+            commit::Outcome::Skipped(reason) | commit::Outcome::Failed(reason) => {
+                self.emit(&cat(&[b"Not committed: ", &reason, b"\n"]));
+            }
+            commit::Outcome::Nothing | commit::Outcome::NotRepo => {
+                self.emit(b"No changes to commit\n");
+            }
         }
         Ok(())
     }
@@ -1642,6 +1696,7 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"" => usage(),
         b"make" if rest.is_empty() => nav.make(),
         b"place" if rest.len() == 1 => nav.place(rest[0]),
+        b"commit" if rest.is_empty() => nav.commit_command(),
         b"chapter" if rest.len() >= 2 => nav.chapter(rest[0], &joined(&rest[1..])),
         b"use" if rest.len() == 1 => nav.use_chapter(rest[0]),
         b"topic" if !rest.is_empty() => {
@@ -1710,8 +1765,8 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         }
         b"pause" if rest.is_empty() => nav.pause(),
         b"resume" if rest.is_empty() => nav.resume(),
-        b"make" | b"place" | b"chapter" | b"use" | b"topic" | b"decide" | b"open" | b"done"
-        | b"show" | b"move" | b"pause" | b"resume" => usage(),
+        b"make" | b"place" | b"commit" | b"chapter" | b"use" | b"topic" | b"decide" | b"open"
+        | b"done" | b"show" | b"move" | b"pause" | b"resume" => usage(),
         _ => Err(deny(&[
             &cat(&[b"unknown navigator command: ", first]),
             USAGE,

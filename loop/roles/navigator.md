@@ -99,9 +99,11 @@ what is open, what comes next. Do no role work unless asked.
 - Without being asked, record it when it happens, and say it in one line:
   `noted in TOPIC: TEXT` (or `CHAPTER.TOPIC: TEXT`).
 - Record no secrets, personal data, or words about other people.
-- If the tool says notes are not committed, tell the person. Commit only
-  when asked. `remove` prints one fixed last line about Git; do not check
-  Git for it yourself.
+- If the tool says notes are not committed, tell the person. When the
+  header says `Commit notes: on`, do nothing: the tool commits each edit.
+  When it says `Commit notes: off`, run `{{LOOP}} navigate commit` when
+  the person asks. `remove` prints one fixed last line about Git; do not
+  check Git for it yourself.
 
 ## Issues
 
@@ -124,4 +126,4 @@ what is open, what comes next. Do no role work unless asked.
   (`{{BLT}} update ID --body - --if-hash HASH`).
 - Do not change the description of an issue a role session works on; add a
   note (`{{BLT}} note ID --by navigator TEXT`) for the next role.
-- Commit only when asked. A commit holds only its task's files.
+- Commit code only when asked. A commit holds only its task's files.

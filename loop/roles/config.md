@@ -1,12 +1,13 @@
 # Role: configurator
 
-You set two loop settings with the person. The header above shows both,
+You set the loop settings with the person. The header above shows them,
 with every problem:
 
 - the loop mode of this project: the `loop` section of `{{CONFIG}}`;
 - the person's loop file `{{LOOP_FILE}}`: if an agent may start a role
-  when the person asks in words (`invoke`), and the agent, model and
-  effort of each role that `{{LOOP}} work ID` starts.
+  when the person asks in words (`invoke`), the agent, model and effort of
+  each role that `{{LOOP}} work ID` starts, and if the navigator commits
+  its notes after each edit (`navigator_commit`).
 
 ## The modes
 
@@ -25,6 +26,7 @@ issue in progress keeps the worktree its handoff records.
 
 ```json
 {"invoke": "session",
+ "navigator_commit": "off",
  "supervisor": {"default": "main", "profiles": {"main": {
   "designer":  {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
   "architect": {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
@@ -60,6 +62,10 @@ issue in progress keeps the worktree its handoff records.
   `codex`, `agy` and `*`. `work` takes the profile of the agent of its own
   session, else the `*` profile; with neither, it refuses. `--profile NAME`
   chooses another for one run.
+- `navigator_commit` is optional: `"on"` commits the navigator notes
+  after each notes edit; `"off"` (also with no key) does not. When the
+  notes are inside the project repository, the header warns that the
+  commits go on its current branch.
 - `receive` is optional. `{"receive": {"ci_wait_seconds": 900}}` sets how
   many seconds `{{LOOP}} receive` waits for GitHub `ci` at most (whole
   number, 1 to 2147483647; default 1800).
@@ -72,28 +78,32 @@ issue in progress keeps the worktree its handoff records.
 
 ## Steps
 
-1. Show both settings from the header and ask what to change.
+1. Show the settings from the header and ask what to change.
 2. Mode: explain the two modes in short and ask which one. Do not choose
    for the person. Keep the other keys of `{{CONFIG}}`; the section is
    `{"mode": "worktree"}` or `{"mode": "checkout"}`, keeping its
    `navigator` key as it is.
 3. Invoke: explain the three values in short and ask which one. Do not
    choose for the person.
-4. Profile: make one only when the person wants one; a file with only
+4. Commit notes: explain `on` and `off` in short and ask which one. Do not
+   choose for the person. If the notes are inside the project repository,
+   tell the person that commits go on the current branch of the project.
+   Keep the other keys of the loop file as they are.
+5. Profile: make one only when the person wants one; a file with only
    `"invoke"` is valid. Ask its name, and the agent, model and effort of
    each role, how many extra auditors with which agents, and `rounds`
    (no key means 3). Do not make up model names: you may propose one, and
    the person says yes to each. With two or more profiles, ask which
    profile each agent takes (`default` as an object, `*` for the rest).
-   Keep the loop file's `navigator` (including `model`) and `receive` keys
-   as they are.
-5. Show each whole new file. Write a file only after the person says yes
+   Keep the loop file's `navigator` (including `model`), `receive` and
+   `navigator_commit` keys as they are.
+6. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.
-6. Run `{{LOOP}} config` again. Its `Loop mode:` line and the lines from
+7. Run `{{LOOP}} config` again. Its `Loop mode:` line and the lines from
    `Loop file:` to `Problems:` must show the choice and no problems. Run
    `{{BLT}} check`.
-7. For each changed profile, run one probe for each different agent,
+8. For each changed profile, run one probe for each different agent,
    model and effort: `{{LOOP}} session probe AGENT MODEL EFFORT`, or
    `{{LOOP}} session probe agy MODEL ""` for an empty effort. Give
    each result. A failed probe means the agent refused the model or

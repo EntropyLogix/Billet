@@ -64,6 +64,7 @@ Internal forms, for agents, not for people:
                                   in order; stop after each lead decision
     blt-loop navigate make
     blt-loop navigate place DIR
+    blt-loop navigate commit
     blt-loop navigate chapter NAME TEXT
     blt-loop navigate use CHAPTER
     blt-loop navigate topic [CHAPTER.]TOPIC [TEXT]

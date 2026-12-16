@@ -122,8 +122,9 @@ The agent, model and effort of each role come from the person's loop file:
 `$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
 Windows `%APPDATA%\blt\loop.json`. `work`, `config`, `invoke`, `receive`,
 `navigate` and `session one` read it. Its top-level keys `"invoke"` (see
-[Roles from words](#roles-from-words)), `"supervisor"`, `"navigator"` and
-`"receive"` are all optional; `{}` is a valid file.
+[Roles from words](#roles-from-words)), `"supervisor"`, `"navigator"`,
+`"navigator_commit"` and `"receive"` are all optional; `{}` is a valid
+file.
 
 ```json
 {
@@ -189,14 +190,18 @@ Windows `%APPDATA%\blt\loop.json`. `work`, `config`, `invoke`, `receive`,
   with that agent's default model and effort, and one extra auditor. When
   blt-loop cannot tell the agent, `work` refuses and names `blt-loop config`.
   `--profile NAME` needs `"supervisor"`.
+- `"navigator_commit"` is optional: `"on"` makes the navigator commit its
+  notes after each edit; `"off"` (also with no key) does not. `blt-loop
+  config` shows it and warns when the notes are inside the project
+  repository, because the commits go on its current branch.
 - `"receive"` holds `blt-loop receive N` settings:
   `{"receive": {"ci_wait_seconds": 900}}` sets the most seconds receive
   waits for GitHub `ci`, a whole number from 1 to 2147483647; without it,
   1800.
 
-`blt-loop config` sets the loop mode of the project and the profiles of
-the loop file, writes each file only after the person says yes to it, and
-tests each new agent, model and effort with one real probe.
+`blt-loop config` sets the loop mode of the project, the profiles and
+note commits of the loop file, writes each file only after the person says
+yes to it, and tests each new agent, model and effort with one real probe.
 
 `blt-loop config [--show]`: with `--show` it only prints the settings that
 `work` uses: the loop mode, the loop file, `invoke`, the agent, model and
@@ -686,6 +691,7 @@ nothing (`blt-loop navigate` prints them in its rules):
 
     make
     place DIR
+    commit
     chapter NAME TEXT
     use CHAPTER
     topic [CHAPTER.]TOPIC [TEXT]
@@ -768,18 +774,30 @@ up and is empty, the start offers `make`. The start does not write notes.
 Use an empty or new directory, or notes made by blt-loop. blt-loop will
 not take over other files. Keep the format mark at the top of each note.
 
-blt-loop does not commit the notes. When the notes directory is in Git,
-the start and each change other than `remove` end with a `Not committed:`
-line that names the notes files with changes (covering root `about.md`,
-`current.md`, `index.md`, `open.md`, `history.md`, `.state.json`,
-`topics/*.md`, and chapter files under `chapters/*/`); outside Git, and
-when Git ignores the notes, there is no such line. `remove` uses the same
-project lookup as other navigator commands. `remove` uses Git only to
-find the project. It does not check commits, change the Git index or print
-a `Not committed:` line. Its last line on success is:
+With `Commit notes: off` (the default), blt-loop does not commit the
+notes. When the notes directory is in Git, the start and each change
+other than `remove` end with a `Not committed:` line that names the notes
+files with changes (covering root `about.md`, `current.md`, `index.md`,
+`open.md`, `history.md`, `.state.json`, `topics/*.md`, and chapter files
+under `chapters/*/`); outside Git, and when Git ignores the notes, there
+is no such line. `commit` commits all changed notes files, and only them
+(`git commit --only -- PATHS`), in the repository that holds the notes.
+It does not touch other staged or changed files. The message names the
+edits since the last commit, or gives a short count for many edits; with
+no changes it says `No changes to commit` and exits 0. `remove` uses the
+same project lookup as other navigator commands. With `Commit notes:
+off`, `remove` uses Git only to find the project. It does not check
+commits, change the Git index or print a `Not committed:` line. Its last
+line on success is:
 `If these notes are kept in Git or another tool, older copies may still have this text.`
-The navigator commits only when the person asks.
-The configurator keeps the `navigator` keys as they are.
+With `Commit notes: on` in the loop file, each edit, `remove` too, runs
+the same commit after it writes its files and prints no `Not committed:`
+line when it commits. The start shows the setting. When a merge, rebase or cherry-pick
+runs in the repository, the commit is skipped and the tool prints
+`Not committed: REASON`; the next edit or `commit` commits the notes.
+When the notes are inside the project repository, `blt-loop config` warns
+that the commits go on its current branch. The configurator keeps the
+`navigator` keys as they are.
 
 ## Install
 

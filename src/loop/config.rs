@@ -407,7 +407,7 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
     for (key, _) in fields {
         if !matches!(
             key.as_str(),
-            "invoke" | "supervisor" | "navigator" | "receive"
+            "invoke" | "supervisor" | "navigator" | "receive" | "navigator_commit"
         ) {
             out.push(format!("unknown key {}", tojson(key)));
         }
@@ -474,6 +474,14 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
             invoke.tojson()
         ));
     }
+    if let Some(commit) = value.get("navigator_commit")
+        && !(commit.is("off") || commit.is("on"))
+    {
+        out.push(format!(
+            "navigator_commit: unknown value {}; use \"off\" or \"on\"",
+            commit.tojson()
+        ));
+    }
     if let Some(s) = value.get("supervisor") {
         supervisor(s, chosen, &mut out);
     }
@@ -522,6 +530,22 @@ impl LoopFile {
 
     pub(crate) fn navigator_model(&self) -> Option<&str> {
         self.value.as_ref()?.get("navigator")?.get("model")?.str()
+    }
+
+    pub(crate) fn navigator_commit_on(&self) -> bool {
+        self.value
+            .as_ref()
+            .and_then(|value| value.get("navigator_commit"))
+            .and_then(J::str)
+            == Some("on")
+    }
+
+    pub(crate) fn navigator_commit_value(&self) -> &'static str {
+        if self.navigator_commit_on() {
+            "on"
+        } else {
+            "off"
+        }
     }
 }
 
@@ -795,7 +819,64 @@ fn profile_rows<'a>(out: &mut impl Write, supervisor: &'a J) -> io::Result<BTree
     Ok(agents)
 }
 
-fn settings_block(out: &mut impl Write, file: &LoopFile, root: &Path) -> io::Result<()> {
+fn notes_entry(root: &Path, project: &ProjectConfig, file: &LoopFile) -> Option<(Vec<u8>, bool)> {
+    let root_bytes = path_bytes(root);
+    let root_text = String::from_utf8_lossy(&root_bytes);
+    if let Some(dir) = file
+        .value
+        .as_ref()
+        .and_then(|value| value.get("navigator"))
+        .and_then(|value| value.get(&root_text))
+        .and_then(|item| item.get("dir"))
+        .and_then(J::str)
+    {
+        return Some((dir.as_bytes().to_vec(), true));
+    }
+    let project_dir = project.navigator();
+    if !project_dir.is_empty() {
+        return Some((project_dir.into_bytes(), true));
+    }
+    Some((b".navigator".to_vec(), false))
+}
+
+fn notes_inside_repo(root: &Path, project: &ProjectConfig, file: &LoopFile) -> bool {
+    let Some((entry, explicit)) = notes_entry(root, project, file) else {
+        return false;
+    };
+    let root_bytes = path_bytes(root);
+    let Some(notes) = super::navigate::notes_dir(&root_bytes, &entry) else {
+        return false;
+    };
+    let notes_path = PathBuf::from(os_from_bytes(&notes));
+    if !explicit && !notes_path.is_dir() {
+        return false;
+    }
+    let Some(out) = issue::command("git", root).ok().and_then(|mut cmd| {
+        cmd.args(["rev-parse", "--show-toplevel"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+    }) else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let out_bytes = issue::strip_git_terminator(&out.stdout).to_vec();
+    let top = PathBuf::from(os_from_bytes(&out_bytes));
+    let Ok(top) = crate::paths::canonical(&top) else {
+        return false;
+    };
+    notes_path.starts_with(&top)
+}
+
+fn settings_block(
+    out: &mut impl Write,
+    file: &LoopFile,
+    root: &Path,
+    warning: bool,
+) -> io::Result<()> {
     parts_line(
         out,
         &[
@@ -810,6 +891,10 @@ fn settings_block(out: &mut impl Write, file: &LoopFile, root: &Path) -> io::Res
     )?;
     if !file.problems.is_empty() {
         parts_line(out, &[b"Invoke: off (the loop file is not valid)"])?;
+        parts_line(out, &[b"Commit notes: off"])?;
+        if warning {
+            parts_line(out, &[b"Warning: the notes are inside the project repository; commits go on its current branch."])?;
+        }
         parts_line(
             out,
             &[b"Profile: none: work refuses the file until its problems are corrected"],
@@ -823,6 +908,13 @@ fn settings_block(out: &mut impl Write, file: &LoopFile, root: &Path) -> io::Res
     match file.invoke_value() {
         Some(value) => parts_line(out, &[b"Invoke: ", value.as_bytes()])?,
         None => parts_line(out, &[b"Invoke: off (not set)"])?,
+    }
+    parts_line(
+        out,
+        &[b"Commit notes: ", file.navigator_commit_value().as_bytes()],
+    )?;
+    if warning {
+        parts_line(out, &[b"Warning: the notes are inside the project repository; commits go on its current branch."])?;
     }
     let Some(supervisor) = file.value.as_ref().and_then(|v| v.get("supervisor")) else {
         parts_line(
@@ -872,7 +964,8 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         )?;
     }
     mode_block(&mut out, &project, &loop_name)?;
-    settings_block(&mut out, &file, &root)?;
+    let warning = notes_inside_repo(&root, &project, &file);
+    settings_block(&mut out, &file, &root, warning)?;
     if !show {
         parts_line(&mut out, &[b"Read:  ", &project.shown])?;
         parts_line(&mut out, &[b"       ", &file.path])?;

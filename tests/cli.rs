@@ -24719,6 +24719,55 @@ fn release_scripts_trust_only_published_checksums() {
     let bin_arg = bin.display().to_string();
     let home = d.join("home");
 
+    let o = install(&["--version", version, "--alias", "loop"]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    let refused = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        refused.contains("refusing alias \"loop\"")
+            && refused.lines().any(|line| line.starts_with("Next: ")),
+        "{refused}"
+    );
+    assert!(!home.exists(), "a refused alias changed files");
+
+    fs::create_dir_all(home.join(".claude/skills/other")).unwrap();
+    fs::write(home.join(".claude/skills/other/SKILL.md"), "other\n").unwrap();
+    let before = tree_bytes_b23(&home);
+    let o = install(&["--version", version, "--dir", &bin_arg, "--alias", "other"]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    let refused = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        refused.contains("refusing alias \"other\"")
+            && refused.lines().any(|line| line.starts_with("Next: ")),
+        "{refused}"
+    );
+    assert!(!bin.exists(), "a refused release alias wrote files");
+    assert_eq!(
+        tree_bytes_b23(&home),
+        before,
+        "a refused release alias changed files"
+    );
+    fs::remove_dir_all(&home).unwrap();
+
+    let no_extra_alias = |home: &Path| {
+        for skill_root in [
+            ".claude/skills",
+            ".agents/skills",
+            ".gemini/antigravity-cli/skills",
+            ".gemini/config/skills",
+        ] {
+            let names = sorted(
+                fs::read_dir(home.join(skill_root))
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()),
+            );
+            assert_eq!(
+                names,
+                ["blt-loop"],
+                "a no-alias release install made another skill in {skill_root}"
+            );
+        }
+    };
+
     let o = install(&["--version", version, "--dir", &bin_arg]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let stdout = String::from_utf8_lossy(&o.stdout).to_string();
@@ -24749,6 +24798,7 @@ fn release_scripts_trust_only_published_checksums() {
             "{skill}"
         );
     }
+    no_extra_alias(&home);
     assert_eq!(
         fs::read_link(bin.join("blt-loop")).unwrap(),
         home.join(".claude/skills/blt-loop/bin/loop")
@@ -24758,11 +24808,22 @@ fn release_scripts_trust_only_published_checksums() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!share.join("stale").exists(), "the old copy was kept");
     assert!(share.join("install.sh").is_file());
+    no_extra_alias(&home);
     let left: Vec<String> = fs::read_dir(home.join(".local/share/blt"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
         .collect();
     assert_eq!(left, ["loop"], "temporary copies are left");
+    let o = install(&["--version", version, "--dir", &bin_arg, "--alias=bl"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    for skill in [
+        ".claude/skills/bl/SKILL.md",
+        ".agents/skills/bl/SKILL.md",
+        ".gemini/antigravity-cli/skills/bl/SKILL.md",
+        ".gemini/config/skills/bl/SKILL.md",
+    ] {
+        assert!(home.join(skill).is_file(), "{skill}");
+    }
     fs::remove_dir_all(&home).unwrap();
     fs::remove_dir_all(&bin).unwrap();
 
@@ -25007,6 +25068,179 @@ fn release_scripts_trust_only_published_checksums() {
             .contains("no checksum for blt-9.9.9-aarch64-apple-darwin")
     );
     assert!(missing.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn release_install_alias_late_refusal_keeps_old_state() {
+    let d = dir("release-alias-late");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let uname = |flag: &str| {
+        let o = Command::new("uname").arg(flag).output().unwrap();
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    let target = match (uname("-s").as_str(), uname("-m").as_str()) {
+        ("Darwin", "arm64") => "aarch64-apple-darwin",
+        ("Darwin", "x86_64") => "x86_64-apple-darwin",
+        ("Linux", "x86_64" | "amd64") => "x86_64-unknown-linux-musl",
+        ("Linux", "aarch64" | "arm64") => "aarch64-unknown-linux-musl",
+        other => panic!("no release target for {other:?}"),
+    };
+    let version = "9.9.9";
+    let download = d.join(format!("releases/download/v{version}"));
+    let name = format!("blt-{version}-{target}");
+    let staged = d.join("stage").join(&name);
+    fs::create_dir_all(&download).unwrap();
+    fs::create_dir_all(staged.join("loop/bin")).unwrap();
+    copy_tree(&root.join("loop"), &staged.join("loop"));
+    fs::copy(loop_binary(), staged.join("loop/bin/loop")).unwrap();
+    set_mode(&staged.join("loop/bin/loop"), 0o755);
+    fs::write(
+        staged.join("blt"),
+        "#!/bin/sh\nif [ \"$1\" = completion ]; then\n  printf '# old %s\\n' \"$2\"\n  exit 0\nfi\nprintf 'blt 9.9.9\\n'\n",
+    )
+    .unwrap();
+    set_mode(&staged.join("blt"), 0o755);
+    let archive = download.join(format!("{name}.tar.gz"));
+    let pack = || {
+        let tar = Command::new("tar")
+            .arg("-C")
+            .arg(d.join("stage"))
+            .arg("-czf")
+            .arg(&archive)
+            .arg(&name)
+            .status()
+            .unwrap();
+        assert!(tar.success());
+    };
+    pack();
+    let sums = download.join("SHA256SUMS");
+    fs::write(&sums, format!("{}  {name}.tar.gz\n", sha256_of(&archive))).unwrap();
+    let tools = d.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    for entry in std::env::split_paths(&std::env::var_os("PATH").unwrap()) {
+        let Ok(entries) = fs::read_dir(&entry) else {
+            continue;
+        };
+        for file in entries.flatten() {
+            let tool = file.file_name();
+            if tool != "blt" && tool != "blt-loop" {
+                let _ = std::os::unix::fs::symlink(file.path(), tools.join(&tool));
+            }
+        }
+    }
+    let bin = d.join("bin");
+    let bin_arg = bin.display().to_string();
+    let home = d.join("home");
+    let install = |args: &[&str]| {
+        Command::new(root.join("install.sh"))
+            .args(args)
+            .env("PATH", &tools)
+            .env(
+                "BLT_RELEASES_URL",
+                format!("file://{}", d.join("releases").display()),
+            )
+            .env("HOME", &home)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap()
+    };
+    let o = install(&["--version", version, "--dir", &bin_arg, "--alias", "bl"]);
+    assert!(
+        o.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let share = home.join(".local/share/blt/loop");
+    fs::write(share.join("marker"), "old marker\n").unwrap();
+    let old_bin_target = d.join("old-blt");
+    fs::rename(bin.join("blt"), &old_bin_target).unwrap();
+    std::os::unix::fs::symlink(&old_bin_target, bin.join("blt")).unwrap();
+    let old_share_target = d.join("old-loop");
+    fs::rename(&share, &old_share_target).unwrap();
+    std::os::unix::fs::symlink(&old_share_target, &share).unwrap();
+    let old_bin_link = fs::read_link(bin.join("blt")).unwrap();
+    let old_share_link = fs::read_link(&share).unwrap();
+    let old_blt = fs::read(&old_bin_target).unwrap();
+    let old_marker = fs::read_to_string(old_share_target.join("marker")).unwrap();
+    let link = bin.join("blt-loop");
+    let old_link = fs::read_link(&link).unwrap();
+    let completion_target = d.join("completion-target");
+    fs::create_dir_all(&completion_target).unwrap();
+    let completion_before = tree_bytes_b23(&completion_target);
+    let bash_completion = home.join(".local/share/bash-completion/completions/blt");
+    fs::remove_file(&bash_completion).unwrap();
+    std::os::unix::fs::symlink(&completion_target, &bash_completion).unwrap();
+    let before_home = tree_bytes_b23(&home);
+    let before_bin = tree_bytes_b23(&bin);
+    fs::write(
+        staged.join("blt"),
+        "#!/bin/sh\nif [ \"$1\" = completion ]; then\n  mkdir -p \"$HOME/.agents/skills/late\"\n  printf 'foreign\\n' >\"$HOME/.agents/skills/late/SKILL.md\"\n  printf '# new %s\\n' \"$2\"\n  exit 0\nfi\nprintf 'blt 9.9.9\\n'\n",
+    )
+    .unwrap();
+    set_mode(&staged.join("blt"), 0o755);
+    pack();
+    fs::write(&sums, format!("{}  {name}.tar.gz\n", sha256_of(&archive))).unwrap();
+    let o = install(&["--version", version, "--dir", &bin_arg, "--alias", "late"]);
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("refusing alias \"late\""), "{out}");
+    assert!(out.lines().any(|line| line.starts_with("Next: ")), "{out}");
+    assert_eq!(
+        tree_bytes_b23(&bin),
+        before_bin,
+        "a late alias refusal changed install files"
+    );
+    assert_eq!(fs::read_link(bin.join("blt")).unwrap(), old_bin_link);
+    assert_eq!(fs::read_link(&share).unwrap(), old_share_link);
+    assert_eq!(fs::read(&old_bin_target).unwrap(), old_blt);
+    assert_eq!(
+        fs::read_to_string(old_share_target.join("marker")).unwrap(),
+        old_marker
+    );
+    assert_eq!(fs::read_link(&link).unwrap(), old_link);
+    assert!(
+        fs::symlink_metadata(&bash_completion)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_link(&bash_completion).unwrap(), completion_target);
+    assert_eq!(tree_bytes_b23(&completion_target), completion_before);
+    assert!(
+        completion_before.is_empty(),
+        "the completion target had files before the install"
+    );
+    assert!(home.join(".claude/skills/blt-loop/SKILL.md").is_file());
+    assert!(home.join(".claude/skills/bl/SKILL.md").is_file());
+    assert_eq!(
+        fs::read_to_string(home.join(".agents/skills/late/SKILL.md")).unwrap(),
+        "foreign\n"
+    );
+    let mut expected = before_home;
+    expected.push((PathBuf::from(".agents/skills/late"), Vec::new()));
+    expected.push((
+        PathBuf::from(".agents/skills/late/SKILL.md"),
+        b"foreign\n".to_vec(),
+    ));
+    expected.sort();
+    assert_eq!(
+        tree_bytes_b23(&home),
+        expected,
+        "a late alias refusal changed home files"
+    );
+    assert_eq!(
+        fs::read_to_string(share.join("marker")).unwrap(),
+        "old marker\n"
+    );
 }
 
 fn extract_package_version(cargo_toml: &str) -> Result<String, String> {
@@ -25669,6 +25903,24 @@ fn loop_install_and_uninstall() {
         source.join("SKILL.md").is_file(),
         "the source checkout survives"
     );
+    for skills_root in [
+        home.join(".claude/skills"),
+        home.join(".agents/skills"),
+        home.join(".gemini/antigravity-cli/skills"),
+        home.join(".gemini/config/skills"),
+    ] {
+        let names = sorted(
+            fs::read_dir(&skills_root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()),
+        );
+        assert_eq!(
+            names,
+            ["blt-loop"],
+            "a no-alias install made another skill in {}",
+            skills_root.display()
+        );
+    }
 
     let o = install(&["--uninstall", "--agy"], None);
     assert!(o.status.success());
@@ -25905,6 +26157,1002 @@ fn loop_install_places_each_skill_where_config_looks() {
         }
     }
     assert_eq!(count, 4, "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_alias_files_and_removal() {
+    let home = dir("loop-alias");
+    let extra = dir("loop-alias-claude");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let install = |args: &[&str], claude_dir: Option<&Path>| {
+        let mut command = Command::new(source.join("install.sh"));
+        command
+            .args(args)
+            .env("HOME", &*home)
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR");
+        if let Some(claude_dir) = claude_dir {
+            command.env("CLAUDE_CONFIG_DIR", claude_dir);
+        }
+        command.output().unwrap()
+    };
+    let roots = |claude_cfg: &Path| {
+        vec![
+            claude_cfg.join("skills"),
+            home.join(".agents/skills"),
+            home.join(".gemini/antigravity-cli/skills"),
+            home.join(".gemini/config/skills"),
+        ]
+    };
+    let check_alias = |root: &Path, alias: &str, claude_cfg: &Path| {
+        let loop_dir = root.join("blt-loop");
+        let alias_dir = root.join(alias);
+        assert!(
+            alias_dir.join("SKILL.md").is_file(),
+            "alias skill missing at {}",
+            alias_dir.display()
+        );
+        let loop_skill = fs::read_to_string(loop_dir.join("SKILL.md")).unwrap();
+        let alias_skill = fs::read_to_string(alias_dir.join("SKILL.md")).unwrap();
+        let loop_tools = loop_skill
+            .lines()
+            .find(|line| line.starts_with("allowed-tools: "))
+            .expect("blt-loop SKILL.md has allowed-tools");
+        assert!(
+            alias_skill.lines().any(|line| line == loop_tools),
+            "{} has other allowed-tools:\n{alias_skill}",
+            alias_dir.display()
+        );
+        assert!(
+            alias_skill.contains(&format!("name: {alias}\n")),
+            "{alias_skill}"
+        );
+        for text in [
+            "description: \"Billet review loop alias: a call of /blt-loop with the same arguments.\"",
+            "A call of the alias is a call of `/blt-loop` with the same arguments.",
+            "Read `../blt-loop/SKILL.md` and follow it.",
+            "Arguments: $ARGUMENTS",
+            "person's message.",
+        ] {
+            assert!(
+                alias_skill.contains(text),
+                "{} lacks {text:?}:\n{alias_skill}",
+                alias_dir.display()
+            );
+        }
+        if root == claude_cfg.join("skills") {
+            let custom_loop = format!("{}/skills/blt-loop/bin/loop", claude_cfg.display());
+            assert!(
+                loop_tools.contains(&format!("Bash({custom_loop}:*)")),
+                "{loop_tools}"
+            );
+            assert!(
+                alias_dir
+                    .parent()
+                    .unwrap()
+                    .join("blt-loop/SKILL.md")
+                    .is_file(),
+                "alias is next to blt-loop"
+            );
+        }
+    };
+
+    let claude_cfg = extra.join("custom");
+    let o = install(&["--alias", "bl"], Some(&claude_cfg));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    for root in roots(&claude_cfg) {
+        check_alias(&root, "bl", &claude_cfg);
+        let entries = sorted(
+            fs::read_dir(root.join("bl"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()),
+        );
+        assert_eq!(entries, ["SKILL.md"], "{}", root.display());
+    }
+
+    let claude_alias = claude_cfg.join("skills/bl");
+    let note = claude_alias.join("personal-note.txt");
+    fs::write(&note, "keep me\n").unwrap();
+    let alias_skill = claude_alias.join("SKILL.md");
+    let original = fs::read_to_string(&alias_skill).unwrap();
+    fs::write(
+        &alias_skill,
+        original.replace("allowed-tools: ", "allowed-tools: old "),
+    )
+    .unwrap();
+    let o = install(&["--alias=bl"], Some(&claude_cfg));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    for root in roots(&claude_cfg) {
+        check_alias(&root, "bl", &claude_cfg);
+    }
+    assert_eq!(fs::read_to_string(&alias_skill).unwrap(), original);
+    assert_eq!(fs::read_to_string(&note).unwrap(), "keep me\n");
+
+    fs::write(
+        &alias_skill,
+        original.replace("allowed-tools: ", "allowed-tools: old "),
+    )
+    .unwrap();
+    let o = install(&[], Some(&claude_cfg));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    for root in roots(&claude_cfg) {
+        check_alias(&root, "bl", &claude_cfg);
+    }
+    assert_eq!(fs::read_to_string(&alias_skill).unwrap(), original);
+    assert_eq!(fs::read_to_string(&note).unwrap(), "keep me\n");
+
+    let o = install(&["--alias=short"], Some(&claude_cfg));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    for root in roots(&claude_cfg) {
+        check_alias(&root, "short", &claude_cfg);
+        if root == claude_cfg.join("skills") {
+            assert!(root.join("bl").is_dir());
+            assert!(!root.join("bl/SKILL.md").exists());
+        } else {
+            assert!(
+                !root.join("bl").exists(),
+                "old alias stays in {}",
+                root.display()
+            );
+        }
+    }
+    assert_eq!(fs::read_to_string(&note).unwrap(), "keep me\n");
+
+    let short_note = claude_cfg.join("skills/short/note.txt");
+    fs::write(&short_note, "short\n").unwrap();
+    let o = install(&["--remove-alias", "--claude"], Some(&claude_cfg));
+    assert!(o.status.success());
+    assert!(!claude_cfg.join("skills/short/SKILL.md").exists());
+    assert!(claude_cfg.join("skills/short").is_dir());
+    assert_eq!(fs::read_to_string(&short_note).unwrap(), "short\n");
+    assert!(claude_cfg.join("skills/blt-loop/SKILL.md").is_file());
+    assert!(home.join(".agents/skills/short/SKILL.md").is_file());
+
+    let codex_short_note = home.join(".agents/skills/short/codex-note.txt");
+    fs::write(&codex_short_note, "codex\n").unwrap();
+    let o = install(&["--remove-alias"], None);
+    assert!(o.status.success());
+    for root in roots(&claude_cfg) {
+        if root == claude_cfg.join("skills") {
+            assert!(!root.join("short/SKILL.md").exists());
+            assert_eq!(fs::read_to_string(&short_note).unwrap(), "short\n");
+        } else if root == home.join(".agents/skills") {
+            assert!(!root.join("short/SKILL.md").exists());
+            assert!(root.join("short").is_dir());
+            assert_eq!(fs::read_to_string(&codex_short_note).unwrap(), "codex\n");
+        } else {
+            assert!(
+                !root.join("short").exists(),
+                "alias stays in {}",
+                root.display()
+            );
+        }
+        assert!(root.join("blt-loop/SKILL.md").is_file());
+    }
+
+    let o = install(&["--alias=bl"], Some(&claude_cfg));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(claude_cfg.join("skills/bl/SKILL.md").is_file());
+    assert_eq!(fs::read_to_string(&note).unwrap(), "keep me\n");
+    let uninstall_note = home.join(".agents/skills/bl/uninstall-note.txt");
+    fs::write(&uninstall_note, "uninstall\n").unwrap();
+    let o = install(&["--uninstall", "--claude"], Some(&claude_cfg));
+    assert!(o.status.success());
+    assert!(!claude_cfg.join("skills/bl/SKILL.md").exists());
+    assert!(claude_cfg.join("skills/bl").is_dir());
+    assert_eq!(fs::read_to_string(&note).unwrap(), "keep me\n");
+    assert!(!claude_cfg.join("skills/blt-loop").exists());
+    assert!(home.join(".agents/skills/bl/SKILL.md").is_file());
+    assert!(home.join(".agents/skills/blt-loop/SKILL.md").is_file());
+
+    let o = install(&["--uninstall"], Some(&claude_cfg));
+    assert!(o.status.success());
+    for root in roots(&claude_cfg) {
+        if root == claude_cfg.join("skills") {
+            assert!(!root.join("bl/SKILL.md").exists());
+            assert_eq!(fs::read_to_string(&note).unwrap(), "keep me\n");
+        } else if root == home.join(".agents/skills") {
+            assert!(!root.join("bl/SKILL.md").exists());
+            assert!(root.join("bl").is_dir());
+            assert_eq!(fs::read_to_string(&uninstall_note).unwrap(), "uninstall\n");
+        } else {
+            assert!(
+                !root.join("bl").exists(),
+                "alias stays in {}",
+                root.display()
+            );
+        }
+        assert!(
+            !root.join("blt-loop").exists(),
+            "skill stays in {}",
+            root.display()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_alias_refuses_bad_names_without_changes() {
+    let home = dir("loop-alias-refused");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let install = |args: &[&str]| {
+        Command::new(source.join("install.sh"))
+            .args(args)
+            .env("HOME", &*home)
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let refuse = |args: &[&str]| {
+        let before = tree_bytes_b23(&home);
+        let o = install(args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {o:?}");
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(
+            out.contains("refusing alias"),
+            "{args:?}: {out}\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(
+            out.lines().any(|line| line.starts_with("Next: ")),
+            "{args:?}: {out}"
+        );
+        assert_eq!(tree_bytes_b23(&home), before, "{args:?} changed files");
+        out
+    };
+
+    for name in [
+        "", "Bad", "bl_x", "a.b", "-bl", "bl-", "a--b", "bl loop", "../bl",
+    ] {
+        let arg = format!("--alias={name}");
+        let out = refuse(&[&arg]);
+        assert!(out.contains("not a valid skill name"), "{out}");
+    }
+    let long = format!("--alias={}", "a".repeat(65));
+    assert!(refuse(&[&long]).contains("not a valid skill name"));
+    assert!(refuse(&["--alias=blt-loop"]).contains("name of the blt-loop skill"));
+    let out = refuse(&["--alias=loop"]);
+    assert!(out.contains("built-in command of Claude Code"), "{out}");
+    let out = refuse(&["--claude", "--alias=rename"]);
+    assert!(out.contains("built-in command of Claude Code"), "{out}");
+    let out = refuse(&["--claude", "--alias=batch"]);
+    assert!(out.contains("built-in command of Claude Code"), "{out}");
+    let out = refuse(&["--codex", "--alias=review"]);
+    assert!(out.contains("built-in command of Codex"), "{out}");
+    let out = refuse(&["--codex", "--alias=copy"]);
+    assert!(
+        out.contains("built-in command") && out.contains("Devin"),
+        "{out}"
+    );
+    let out = refuse(&["--codex", "--alias=btw"]);
+    assert!(
+        out.contains("built-in command") && out.contains("Devin"),
+        "{out}"
+    );
+    let out = refuse(&["--codex", "--alias=goal"]);
+    assert!(
+        out.contains("built-in command") && out.contains("Devin"),
+        "{out}"
+    );
+
+    fs::create_dir_all(home.join(".agents/skills/other")).unwrap();
+    fs::write(home.join(".agents/skills/other/SKILL.md"), "other\n").unwrap();
+    let out = refuse(&["--alias=other"]);
+    assert!(out.contains("another installed skill"), "{out}");
+    let o = install(&["--alias=bl"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let before = tree_bytes_b23(&home);
+    let out = refuse(&["--alias=loop"]);
+    assert!(out.contains("built-in command of Claude Code"), "{out}");
+    let out = refuse(&["--alias=other"]);
+    assert!(out.contains("another installed skill"), "{out}");
+    let out = refuse(&["--uninstall", "--alias=loop"]);
+    assert!(out.contains("built-in command of Claude Code"), "{out}");
+    let out = refuse(&["--uninstall", "--claude", "--alias=loop"]);
+    assert!(out.contains("built-in command of Claude Code"), "{out}");
+    assert_eq!(tree_bytes_b23(&home), before);
+    assert!(home.join(".claude/skills/blt-loop/SKILL.md").is_file());
+    assert!(home.join(".claude/skills/bl/SKILL.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_alias_refuses_skill_name_from_skill_file() {
+    let root = dir("loop-alias-skill-name");
+    let home = root.join("home");
+    let project = root.join("project");
+    let plain = home.join(".agents/skills/task-folder");
+    fs::create_dir_all(&plain).unwrap();
+    fs::write(
+        plain.join("SKILL.md"),
+        "---\nname: plain-check\ndescription: A plain check.\n---\n",
+    )
+    .unwrap();
+    let double = home.join(".agents/skills/quoted-folder");
+    fs::create_dir_all(&double).unwrap();
+    fs::write(
+        double.join("SKILL.md"),
+        "---\nname: \"double-check\"\ndescription: A quoted check.\n---\n",
+    )
+    .unwrap();
+    let single = home.join(".agents/skills/single-folder");
+    fs::create_dir_all(&single).unwrap();
+    fs::write(
+        single.join("SKILL.md"),
+        "---\nname: 'single-check'\ndescription: A quoted check.\n---\n",
+    )
+    .unwrap();
+    let quoted_key = home.join(".agents/skills/quoted-key-folder");
+    fs::create_dir_all(&quoted_key).unwrap();
+    fs::write(
+        quoted_key.join("SKILL.md"),
+        "---\n\"name\": quoted-key-check\ndescription: A quoted key.\n---\n",
+    )
+    .unwrap();
+    let flow = home.join(".agents/skills/flow-folder");
+    fs::create_dir_all(&flow).unwrap();
+    fs::write(
+        flow.join("SKILL.md"),
+        "---\n{name: flow-check, description: A flow check.}\n---\n",
+    )
+    .unwrap();
+    let project_skill = project.join(".agents/skills/project-folder");
+    fs::create_dir_all(&project_skill).unwrap();
+    fs::write(
+        project_skill.join("SKILL.md"),
+        "---\nname: project-check\ndescription: A project check.\n---\n",
+    )
+    .unwrap();
+    git_repo(&project, &["init", "-q"]);
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let run = |alias: &str| {
+        Command::new(source.join("install.sh"))
+            .args(["--codex", &format!("--alias={alias}")])
+            .current_dir(&project)
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let before_home = tree_bytes_b23(&home);
+    let before_project = tree_bytes_b23(&project);
+    for (alias, skill) in [
+        ("plain-check", &plain),
+        ("double-check", &double),
+        ("single-check", &single),
+    ] {
+        let o = run(alias);
+        assert_eq!(o.status.code(), Some(1), "{alias}: {o:?}");
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            out.contains(&format!("refusing alias \"{alias}\""))
+                && out.contains("another installed skill")
+                && out.lines().any(|line| line.starts_with("Next: ")),
+            "{alias}: {out}"
+        );
+        assert_eq!(
+            tree_bytes_b23(&home),
+            before_home,
+            "{alias} changed home files"
+        );
+        assert_eq!(
+            tree_bytes_b23(&project),
+            before_project,
+            "{alias} changed project files"
+        );
+        assert!(skill.join("SKILL.md").is_file());
+    }
+    for alias in ["quoted-key-check", "flow-check", "project-check"] {
+        let o = run(alias);
+        assert!(
+            o.status.success(),
+            "{alias}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+        assert!(
+            home.join(".agents/skills")
+                .join(alias)
+                .join("SKILL.md")
+                .is_file(),
+            "{alias} was not installed"
+        );
+    }
+    assert_eq!(
+        tree_bytes_b23(&project),
+        before_project,
+        "an alias install changed project files"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_alias_install_failures_keep_old_files() {
+    let root = dir("loop-alias-failures");
+    let home = root.join("home");
+    let work = root.join("loop");
+    copy_tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("loop"), &work);
+    fs::create_dir_all(work.join("bin")).unwrap();
+    fs::copy(loop_binary(), work.join("bin/loop")).unwrap();
+    set_mode(&work.join("bin/loop"), 0o755);
+    set_mode(&work.join("install.sh"), 0o755);
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let install = |args: &[&str]| {
+        Command::new("sh")
+            .arg(work.join("install.sh"))
+            .args(args)
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let roots = [
+        home.join(".claude/skills"),
+        home.join(".agents/skills"),
+        home.join(".gemini/antigravity-cli/skills"),
+        home.join(".gemini/config/skills"),
+    ];
+
+    let o = install(&["--alias=bl"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let original_skill = fs::read(work.join("SKILL.md")).unwrap();
+    let before = tree_bytes_b23(&home);
+
+    fs::remove_file(work.join("SKILL.md")).unwrap();
+    let o = install(&["--alias=short"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("SKILL.md"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(
+        tree_bytes_b23(&home),
+        before,
+        "a missing source changed files"
+    );
+    fs::write(work.join("SKILL.md"), &original_skill).unwrap();
+
+    fs::write(work.join("SKILL.md"), b"").unwrap();
+    let o = install(&["--alias=short"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("SKILL.md"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(
+        tree_bytes_b23(&home),
+        before,
+        "an empty source changed files"
+    );
+    fs::write(work.join("SKILL.md"), &original_skill).unwrap();
+
+    set_mode(&work.join("SKILL.md"), 0o000);
+    let o = install(&["--alias=short"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert_eq!(
+        tree_bytes_b23(&home),
+        before,
+        "an unreadable source changed files"
+    );
+    set_mode(&work.join("SKILL.md"), 0o644);
+    fs::write(work.join("SKILL.md"), &original_skill).unwrap();
+
+    let o = install(&["--alias=short"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    for skill_root in &roots {
+        assert!(skill_root.join("short/SKILL.md").is_file());
+        assert!(!skill_root.join("bl").exists());
+    }
+
+    let blocked = home.join(".agents/skills/next");
+    fs::create_dir_all(&blocked).unwrap();
+    fs::write(blocked.join("keep.txt"), "mine\n").unwrap();
+    set_mode(&blocked, 0o555);
+    let before = tree_bytes_b23(&home);
+    let old_short = fs::read(home.join(".claude/skills/short/SKILL.md")).unwrap();
+    let o = install(&["--alias=next"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("refusing to install blt-loop"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(
+        tree_bytes_b23(&home),
+        before,
+        "a failed alias write changed files"
+    );
+    assert_eq!(
+        fs::read(home.join(".claude/skills/short/SKILL.md")).unwrap(),
+        old_short
+    );
+    assert_eq!(
+        fs::read_to_string(blocked.join("keep.txt")).unwrap(),
+        "mine\n"
+    );
+    assert!(!home.join(".claude/skills/next").exists());
+    assert!(!blocked.join("SKILL.md").exists());
+
+    set_mode(&blocked, 0o755);
+    let o = install(&["--alias=next"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    for skill_root in &roots {
+        assert!(skill_root.join("next/SKILL.md").is_file());
+        assert!(!skill_root.join("short").exists());
+    }
+    assert_eq!(
+        fs::read_to_string(blocked.join("keep.txt")).unwrap(),
+        "mine\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_alias_late_conflict_rolls_back() {
+    let home = dir("loop-alias-late");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let install = |args: &[&str]| {
+        Command::new(source.join("install.sh"))
+            .args(args)
+            .env("HOME", &*home)
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let o = install(&["--alias=bl"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let before = tree_bytes_b23(&home);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher_home = home.to_path_buf();
+    let watcher_stop = stop.clone();
+    let watcher_seen = seen.clone();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        ready_tx.send(()).unwrap();
+        let stage_root = watcher_home.join(".claude/skills");
+        while !watcher_stop.load(Ordering::SeqCst) {
+            if let Ok(entries) = fs::read_dir(&stage_root) {
+                let staged = entries.flatten().any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".blt-loop-stage-")
+                });
+                if staged {
+                    let foreign = watcher_home.join(".agents/skills/late");
+                    if fs::create_dir_all(&foreign).is_ok()
+                        && fs::write(foreign.join("SKILL.md"), "foreign\n").is_ok()
+                    {
+                        watcher_seen.store(true, Ordering::SeqCst);
+                    }
+                    break;
+                }
+            }
+            std::thread::yield_now();
+        }
+    });
+    ready_rx.recv().unwrap();
+    let o = install(&["--alias=late"]);
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+    assert!(seen.load(Ordering::SeqCst), "staging was not seen");
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("refusing alias \"late\"")
+            && out.lines().any(|line| line.starts_with("Next: ")),
+        "{out}"
+    );
+    let mut expected = before;
+    expected.push((PathBuf::from(".agents/skills/late"), Vec::new()));
+    expected.push((
+        PathBuf::from(".agents/skills/late/SKILL.md"),
+        b"foreign\n".to_vec(),
+    ));
+    expected.sort();
+    assert_eq!(tree_bytes_b23(&home), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_alias_link_failure_keeps_old_state() {
+    let root = dir("loop-alias-link");
+    let home = root.join("home");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let install = |args: &[&str]| {
+        Command::new(source.join("install.sh"))
+            .args(args)
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let o = install(&["--claude", "--alias=old"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let link = home.join(".local/bin/blt-loop");
+    let old_target = fs::read_link(&link).unwrap();
+    let before = tree_bytes_b23(&home);
+    let blocked = root.join("blocked");
+    fs::write(&blocked, "plain\n").unwrap();
+    let o = install(&[
+        "--claude",
+        "--alias=alt",
+        &format!("--bin={}", blocked.display()),
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert_eq!(
+        tree_bytes_b23(&home),
+        before,
+        "a failed command link changed files"
+    );
+    assert_eq!(fs::read_link(&link).unwrap(), old_target);
+    assert!(home.join(".claude/skills/old/SKILL.md").is_file());
+    assert!(!home.join(".claude/skills/alt").exists());
+    assert_eq!(fs::read_to_string(&blocked).unwrap(), "plain\n");
+    let valid = root.join("bin-ok");
+    let o = install(&[
+        "--claude",
+        "--alias=alt",
+        &format!("--bin={}", valid.display()),
+    ]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(home.join(".claude/skills/alt/SKILL.md").is_file());
+    assert!(!home.join(".claude/skills/old").exists());
+    assert_eq!(
+        fs::read_link(valid.join("blt-loop")).unwrap(),
+        home.join(".claude/skills/blt-loop/bin/loop")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_uninstall_without_blt_on_path_from_checkout() {
+    let root = dir("loop-uninstall-no-blt");
+    let home = root.join("home");
+    let tools = root.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    for entry in std::env::split_paths(&std::env::var_os("PATH").unwrap()) {
+        let Ok(entries) = fs::read_dir(&entry) else {
+            continue;
+        };
+        for file in entries.flatten() {
+            let tool = file.file_name();
+            if tool != "blt" && tool != "blt-loop" {
+                let _ = std::os::unix::fs::symlink(file.path(), tools.join(&tool));
+            }
+        }
+    }
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let tools_path = tools.display().to_string();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let run = |search: &str, args: &[&str]| {
+        Command::new(source.join("install.sh"))
+            .args(args)
+            .env("HOME", &home)
+            .env("PATH", search)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let o = run(&path, &["--claude", "--alias=bl"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let link = home.join(".local/bin/blt-loop");
+    assert!(home.join(".claude/skills/blt-loop/SKILL.md").is_file());
+    assert!(home.join(".claude/skills/bl/SKILL.md").is_file());
+    assert!(fs::read_link(&link).is_ok());
+    let before = tree_bytes_b23(&home);
+    let o = run(&tools_path, &["--claude", "--uninstall", "--alias=loop"]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("refusing alias \"loop\"")
+            && out.lines().any(|line| line.starts_with("Next: ")),
+        "{out}"
+    );
+    assert_eq!(tree_bytes_b23(&home), before);
+    let o = run(&tools_path, &["--claude", "--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("removed blt-loop for Claude Code"), "{out}");
+    assert!(out.contains("removed the blt-loop command"), "{out}");
+    assert!(!home.join(".claude/skills/blt-loop").exists());
+    assert!(!home.join(".claude/skills/bl").exists());
+    assert!(fs::symlink_metadata(&link).is_err());
+    let after_first = tree_bytes_b23(&home);
+    let o = run(&tools_path, &["--claude", "--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(
+        tree_bytes_b23(&home),
+        after_first,
+        "a repeat uninstall changed files"
+    );
+    let before_stale = tree_bytes_b23(&home);
+    let missing_target = root.join("missing-skill");
+    fs::create_dir_all(home.join(".claude/skills")).unwrap();
+    fs::create_dir_all(home.join(".local/bin")).unwrap();
+    std::os::unix::fs::symlink(&missing_target, home.join(".claude/skills/blt-loop")).unwrap();
+    std::os::unix::fs::symlink(home.join(".claude/skills/blt-loop/bin/loop"), &link).unwrap();
+    assert!(fs::symlink_metadata(&missing_target).is_err());
+    let o = run(&tools_path, &["--claude", "--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("removed blt-loop for Claude Code"), "{out}");
+    assert!(out.contains("removed the blt-loop command"), "{out}");
+    assert!(fs::symlink_metadata(home.join(".claude/skills/blt-loop")).is_err());
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert!(fs::symlink_metadata(&missing_target).is_err());
+    assert_eq!(
+        tree_bytes_b23(&home),
+        before_stale,
+        "a stale link uninstall changed other files"
+    );
+    let o = run(&tools_path, &["--claude", "--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(
+        tree_bytes_b23(&home),
+        before_stale,
+        "a repeat stale link uninstall changed files"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn powershell_install_script_validates_alias_before_writes() {
+    if !on_path("pwsh") {
+        eprintln!("pwsh is not installed; skipping the PowerShell installer probe");
+        return;
+    }
+    let d = dir("ps1alias");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version = "9.9.9";
+    let target = "x86_64-pc-windows-msvc";
+    let name = format!("blt-{version}-{target}");
+    let staged = d.join("stage").join(&name);
+    fs::create_dir_all(staged.join("loop/bin")).unwrap();
+    fs::write(staged.join("blt.exe"), "blt exe\n").unwrap();
+    copy_tree(&root.join("loop"), &staged.join("loop"));
+    fs::copy(loop_binary(), staged.join("loop/bin/loop")).unwrap();
+    set_mode(&staged.join("loop/bin/loop"), 0o755);
+    fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
+    let download = d.join(format!("releases/download/v{version}"));
+    fs::create_dir_all(&download).unwrap();
+    let archive = download.join(format!("{name}.zip"));
+    let o = Command::new("zip")
+        .current_dir(d.join("stage"))
+        .arg("-q")
+        .arg("-r")
+        .arg(&archive)
+        .arg(&name)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    fs::write(
+        download.join("SHA256SUMS"),
+        format!("{}  {}.zip\n", sha256_of(&archive), name),
+    )
+    .unwrap();
+    let sums_bytes = fs::read(download.join("SHA256SUMS")).unwrap();
+    let archive_bytes = fs::read(&archive).unwrap();
+    let sums_url = format!("/download/v{version}/SHA256SUMS");
+    let archive_url = format!("/download/v{version}/{name}.zip");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop_server = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server_stop = stop_server.clone();
+    let server = std::thread::spawn(move || {
+        while !server_stop.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 1024];
+                    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        let Ok(size) = stream.read(&mut buffer) else {
+                            break;
+                        };
+                        if size == 0 {
+                            break;
+                        }
+                        request.extend_from_slice(&buffer[..size]);
+                    }
+                    let first = String::from_utf8_lossy(&request);
+                    let path = first
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("");
+                    let body: &[u8] = if path == sums_url {
+                        &sums_bytes
+                    } else if path == archive_url {
+                        &archive_bytes
+                    } else {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        continue;
+                    };
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(body);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let home = d.join("home");
+    let foreign = home.join(".claude/skills/other");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("SKILL.md"), "other\n").unwrap();
+    let script = root.join("install.ps1");
+    let run = |alias: Option<&str>, bin: &Path| {
+        let mut args: Vec<std::ffi::OsString> = vec![
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-File".into(),
+            script.clone().into_os_string(),
+            "-Version".into(),
+            version.into(),
+            "-Dir".into(),
+            bin.as_os_str().to_os_string(),
+        ];
+        if let Some(alias) = alias {
+            args.push("-Alias".into());
+            args.push(alias.into());
+        }
+        Command::new("pwsh")
+            .args(args)
+            .env("HOME", &home)
+            .env("BLT_RELEASES_URL", format!("http://127.0.0.1:{port}"))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let bin = d.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("blt.exe"), "old\n").unwrap();
+    let home_tree = |root: &Path| {
+        let mut entries = tree_bytes_b23(root);
+        entries.retain(|(path, _)| {
+            let first = path
+                .components()
+                .next()
+                .map(|component| component.as_os_str());
+            first != Some(std::ffi::OsStr::new(".cache"))
+                && first != Some(std::ffi::OsStr::new(".local"))
+        });
+        entries
+    };
+    let before_home = home_tree(&home);
+    let before_bin = tree_bytes_b23(&bin);
+    let runner = d.join("runner.ps1");
+    fs::write(
+        &runner,
+        "$PSNativeCommandArgumentPassing = $env:BLT_TEST_NATIVE_MODE\n\
+         & $env:BLT_TEST_INSTALL_SCRIPT -Version $env:BLT_TEST_VERSION -Dir $env:BLT_TEST_DIR -Alias $env:BLT_TEST_ALIAS\n\
+         exit $LASTEXITCODE\n",
+    )
+    .unwrap();
+    for (mode, alias) in [("Legacy", "\"bl\""), ("Standard", "\"bl\"")] {
+        let o = Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-File"])
+            .arg(&runner)
+            .env("BLT_TEST_NATIVE_MODE", mode)
+            .env("BLT_TEST_INSTALL_SCRIPT", &script)
+            .env("BLT_TEST_VERSION", version)
+            .env("BLT_TEST_DIR", &bin)
+            .env("BLT_TEST_ALIAS", alias)
+            .env("HOME", &home)
+            .env("BLT_RELEASES_URL", format!("http://127.0.0.1:{port}"))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1), "{mode}: {o:?}");
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            out.contains("refusing alias"),
+            "{mode}: {out}\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(
+            out.lines().any(|line| line.starts_with("Next: ")),
+            "{mode}: {out}"
+        );
+        assert_eq!(home_tree(&home), before_home, "{mode} changed home files");
+        assert_eq!(
+            tree_bytes_b23(&bin),
+            before_bin,
+            "{mode} changed install files"
+        );
+    }
+    for alias in ["", "Bad", "bl\n", "loop", "other"] {
+        let o = run(Some(alias), &bin);
+        assert_eq!(o.status.code(), Some(1), "{alias:?}: {o:?}");
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            out.contains("refusing alias"),
+            "{alias:?}: {out}\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(
+            out.lines().any(|line| line.starts_with("Next: ")),
+            "{alias:?}: {out}"
+        );
+        assert_eq!(
+            home_tree(&home),
+            before_home,
+            "{alias:?} changed home files"
+        );
+        assert_eq!(
+            tree_bytes_b23(&bin),
+            before_bin,
+            "{alias:?} changed install files"
+        );
+    }
+    let valid_bin = d.join("valid-bin");
+    let o = run(Some("bl"), &valid_bin);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("Next: sh '") && out.contains("--alias='bl'"),
+        "{out}"
+    );
+    assert!(valid_bin.join("blt.exe").is_file());
+    assert!(valid_bin.join("loop/install.sh").is_file());
+    assert!(!home.join(".claude/skills/bl").exists());
+    let legacy_bin = d.join("legacy-bin");
+    let o = Command::new("pwsh")
+        .args(["-NoProfile", "-NonInteractive", "-File"])
+        .arg(&runner)
+        .env("BLT_TEST_NATIVE_MODE", "Legacy")
+        .env("BLT_TEST_INSTALL_SCRIPT", &script)
+        .env("BLT_TEST_VERSION", version)
+        .env("BLT_TEST_DIR", &legacy_bin)
+        .env("BLT_TEST_ALIAS", "bl")
+        .env("HOME", &home)
+        .env("BLT_RELEASES_URL", format!("http://127.0.0.1:{port}"))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .output()
+        .unwrap();
+    stop_server.store(true, Ordering::SeqCst);
+    server.join().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("Next: sh '") && out.contains("--alias='bl'"),
+        "{out}"
+    );
+    assert!(legacy_bin.join("blt.exe").is_file());
+    assert!(legacy_bin.join("loop/install.sh").is_file());
+    assert!(!home.join(".claude/skills/bl").exists());
 }
 
 #[test]

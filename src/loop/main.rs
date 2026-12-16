@@ -14,6 +14,7 @@ mod report;
 mod review_role;
 mod session;
 mod session_state;
+mod skill;
 mod status;
 mod sync;
 #[cfg(test)]
@@ -175,6 +176,13 @@ fn run() -> io::Result<u8> {
             env!("CARGO_PKG_VERSION")
         )?;
         return Ok(0);
+    }
+    if internal
+        && args
+            .first()
+            .is_some_and(|arg| arg.as_encoded_bytes() == b"__skill")
+    {
+        return skill::run(&args[1..]);
     }
     let self_path = match self_path() {
         Ok(path) => path,

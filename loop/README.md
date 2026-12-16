@@ -745,12 +745,18 @@ installed next to `blt` with the same version; run
 POSIX shell script; on Windows run it from Git Bash or WSL.
 
 ```sh
-loop/install.sh              # Claude Code, Codex, Devin, and Antigravity (agy)
-loop/install.sh --claude     # only Claude Code
-loop/install.sh --codex      # only Codex and Devin
-loop/install.sh --agy        # only Google Antigravity
-loop/install.sh --uninstall  # remove (combine with --claude, --codex, or --agy)
+loop/install.sh                   # Claude Code, Codex, Devin, and Antigravity (agy)
+loop/install.sh --claude          # only Claude Code
+loop/install.sh --codex           # only Codex and Devin
+loop/install.sh --agy             # only Google Antigravity
+loop/install.sh --alias=NAME      # also install a short alias skill NAME
+loop/install.sh --remove-alias    # remove the alias skill, keep blt-loop
+loop/install.sh --uninstall       # remove blt-loop and the alias skill
 ```
+
+`--claude`, `--codex`, `--agy`, `--remove-alias`, and `--uninstall` work
+together. The `loop/install.sh --alias NAME` form works too. Without
+`--alias`, no alias skill is installed.
 
 The skill is copied to `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/blt-loop`
 and `~/.agents/skills/blt-loop`, and to
@@ -761,6 +767,21 @@ directory on PATH); rerun the installer after updating the checkout. It
 touches no settings or hooks. Devin reads the `~/.agents` copy, the same as
 Codex, and also lists the Claude Code copy as `/claude:blt-loop`. Antigravity
 can also load a project copy from `.agents/skills/blt-loop`.
+
+With `--alias NAME`, the installer also makes a second small skill
+`NAME` next to each installed `blt-loop` skill, for example `bl`:
+`~/.claude/skills/bl/SKILL.md` and the same for the other agent skill
+directories. Its `SKILL.md` says a call of the alias is a call of
+`/blt-loop` with the same arguments and tells the agent to read
+`../blt-loop/SKILL.md` and follow it. It has the same `allowed-tools` as
+`blt-loop`. A new install or update rewrites the alias skill, keeps only the
+chosen alias, and removes an old alias. The installer refuses an alias name
+that an agent has as a built-in command (for example `loop` in Claude Code),
+the name of another installed skill, a name that is not valid for a skill,
+or `blt-loop`. The refusal ends with a `Next:` line and changes no files. The
+name check is best effort; the person who picks the alias owns any conflict it
+cannot see. `--remove-alias` removes the alias skills; `--uninstall` removes
+them with the blt-loop skills.
 
 An agent may pick the skill on its own when the person talks about a
 review or the next step of an issue. It then runs `blt-loop invoke` first.

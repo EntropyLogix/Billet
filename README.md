@@ -30,6 +30,8 @@ Billet is `blt` and [blt-loop](#blt-loop), its review loop for coding agents.
 With the shell installer, on macOS or Linux (also WSL): it installs `blt` and
 blt-loop. blt-loop needs `git`. The receive command also needs
 `gh`, logged in. Add `--no-loop` after `sh -s --` to install only `blt`.
+Add `--alias NAME` after `sh -s --` to install the skill also under a short
+alias, for example `bl`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh
@@ -44,9 +46,12 @@ brew install entropylogix/tap/blt
 sh "$(brew --prefix)/share/blt/loop/install.sh"
 ```
 
+Add `--alias NAME` to `loop/install.sh` to install a short alias skill.
+
 With PowerShell, on Windows: it installs `blt.exe` and puts the blt-loop files
 in `$Dir\loop` (by default `%LOCALAPPDATA%\Programs\blt\loop`). Then run the
-`Next:` command that it prints, in Git Bash (add `-NoLoop` to skip blt-loop).
+`Next:` command that it prints, in Git Bash (add `-NoLoop` to skip blt-loop,
+or `-Alias NAME` to install a short alias skill).
 If `loop/install.sh` stops with `refusing to replace …: it
 is not a blt-loop link`, remove `~/.local/bin/blt-loop` and run it again. WSL
 has no such limit: in WSL, use the shell installer.
@@ -122,14 +127,19 @@ latest release for the platform, checks it against the release's `SHA256SUMS`,
 and installs `blt` into `~/.local/bin`. Then it copies the archive's `loop/` to
 `~/.local/share/blt/loop/` and runs its `install.sh`, which installs the
 blt-loop skill for all agents and the `blt-loop` command next to `blt`. If that
-fails, `blt` stays, and the last line is
-`Next: ~/.local/share/blt/loop/install.sh`. A release without `loop/` prints
-`blt X.Y.Z has no blt-loop`. Pass `--version X.Y.Z` or `--dir DIR` after
-`sh -s --` to choose another release or directory, and `--no-loop` to skip
-blt-loop. It installs nothing when the checksum does not match.
+fails without `--alias`, `blt` stays, and the last line is
+`Next: ~/.local/share/blt/loop/install.sh`. With `--alias`, a failure keeps the
+earlier install, prints the same `Next:` line, and exits nonzero. A release
+without `loop/` prints `blt X.Y.Z has no blt-loop`. Pass `--version X.Y.Z` or
+`--dir DIR` after `sh -s --` to choose another release or directory,
+`--alias NAME` to install a short alias skill next to blt-loop, and `--no-loop`
+to skip blt-loop. It refuses an alias name that is a built-in command of an
+agent, the name of another installed skill, or not a valid skill name. It
+installs nothing when the checksum does not match.
 
 On Windows, the installer accepts `-Version X.Y.Z` or `-Dir C:\Tools\blt` to
-select a release or install directory. It verifies `SHA256SUMS` before it
+select a release or install directory, and `-Alias NAME` to add that option
+to the printed `Next:` command. It verifies `SHA256SUMS` before it
 writes `blt.exe` and adds the directory to the user `PATH` when needed. The
 `blt-<version>-<target>.zip` archive contains `blt.exe`, `LICENSE`,
 `licenses/`, and `loop/`. The installer puts `loop` in `$Dir\loop` and prints
@@ -147,6 +157,16 @@ cargo install --path . --locked    # from a checkout
 To install the agent skill from a checkout, run `loop/install.sh`. It uses
 `blt-loop` next to `blt` on `PATH`. Both programs must match the checkout's
 version. If they do not, run `cargo install --path . --locked` first.
+Add `--alias NAME` to install a second small skill with that name next to
+`blt-loop` for each agent. A call of the alias calls `/blt-loop` with the same
+arguments and reads `../blt-loop/SKILL.md`. It has the same `allowed-tools` as
+`blt-loop`. A new install or update rewrites the alias; `--remove-alias`
+removes it, and `--uninstall` removes it with the blt-loop skill. The
+installer refuses an alias name that is a built-in command of an agent, the
+name of another installed skill, or not valid for a skill, and the refusal
+ends with a `Next:` line. The name check is best effort; the person who picks
+the alias owns any conflict it cannot see. Without `--alias`, no alias skill
+is installed.
 
 Every release on GitHub carries `blt` for macOS (arm64 and x86_64), Linux
 (x86_64 and arm64, statically linked), and Windows (x86_64 and arm64) with a
@@ -689,7 +709,9 @@ worktree it appends the `Registry:` line naming the registry.
 and Google Antigravity. It runs a review loop on top of Billet; the `blt`
 binary does not depend on it. `install.sh` installs it with `blt` (see
 [Install](#install)); each release archive has `loop/`. Or run
-`loop/install.sh` from a clone. In Google
+`loop/install.sh` from a clone. To install a short alias for the skill on your
+machine, run `loop/install.sh --alias NAME`; see [Installation
+details](#installation-details). In Google
 Antigravity (`agy`), start a role with `/blt-loop dev ID`. `blt-loop work ID`
 can run role sessions in `claude`, `codex` or `agy`; an `agy` role session
 runs with `--dangerously-skip-permissions`, so its writes are not limited to

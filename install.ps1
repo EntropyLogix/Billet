@@ -2,10 +2,17 @@
 param(
     [string]$Version,
     [string]$Dir = (Join-Path $env:LOCALAPPDATA 'Programs\blt'),
+    [string]$Alias,
     [switch]$NoLoop
 )
 
 $ErrorActionPreference = 'Stop'
+$aliasGiven = $PSBoundParameters.ContainsKey('Alias')
+if ($aliasGiven -and $NoLoop) {
+    Write-Output 'refusing alias: -Alias cannot be used with -NoLoop'
+    Write-Output 'Next: omit -NoLoop or install without an alias'
+    exit 1
+}
 $releases = if ($env:BLT_RELEASES_URL) { $env:BLT_RELEASES_URL.TrimEnd('/') } else { 'https://github.com/EntropyLogix/Billet/releases' }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('blt-install-' + [guid]::NewGuid().ToString('N'))
 
@@ -60,6 +67,45 @@ try {
     $binary = Get-ChildItem -Path $extract -Filter blt.exe -Recurse -File | Select-Object -First 1
     if (-not $binary) { throw "$archive does not contain blt.exe" }
 
+    if ($aliasGiven) {
+        $loopRoot = Join-Path $binary.DirectoryName 'loop'
+        $loopBinary = Join-Path $loopRoot 'bin/loop.exe'
+        if (-not (Test-Path -LiteralPath $loopBinary)) {
+            $loopBinary = Join-Path $loopRoot 'bin/loop'
+        }
+        if (-not (Test-Path -LiteralPath $loopBinary)) {
+            Write-Output "refusing alias `"$Alias`": blt-loop binary is missing from the archive"
+            Write-Output 'Next: install.ps1 -Alias NAME'
+            exit 1
+        }
+        $aliasPath = Join-Path $work 'alias'
+        [IO.File]::WriteAllText($aliasPath, $Alias, [Text.UTF8Encoding]::new($false))
+        $skillArgs = @(
+            '__skill', 'check',
+            "--home=$HOME",
+            '--agents=claude,codex,agy',
+            "--alias-file=$aliasPath",
+            '--next=install.ps1 -Alias NAME'
+        )
+        if ($env:CLAUDE_CONFIG_DIR) {
+            $skillArgs += "--claude-config-dir=$env:CLAUDE_CONFIG_DIR"
+        }
+        $previousInternal = $env:BLT_LOOP_INTERNAL
+        $env:BLT_LOOP_INTERNAL = '1'
+        try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            & $loopBinary @skillArgs
+            $code = $LASTEXITCODE
+        } finally {
+            if ($null -eq $previousInternal) {
+                Remove-Item Env:BLT_LOOP_INTERNAL -ErrorAction SilentlyContinue
+            } else {
+                $env:BLT_LOOP_INTERNAL = $previousInternal
+            }
+        }
+        if ($code -ne 0) { exit $code }
+    }
+
     $destination = Join-Path $Dir 'blt.exe'
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     $temp = Join-Path $Dir ('.blt-' + [guid]::NewGuid().ToString('N') + '.exe')
@@ -85,8 +131,9 @@ try {
             if (Test-Path -LiteralPath $loopDir) { Remove-Item -LiteralPath $loopDir -Recurse -Force }
             Move-Item -LiteralPath $staged -Destination $loopDir
             $script = (Join-Path $loopDir 'install.sh').Replace('\', '/').Replace("'", "'\''")
+            $aliasArgs = if ($aliasGiven) { " --alias='$Alias'" } else { '' }
             Write-Output 'To install blt-loop, run this in Git Bash:'
-            Write-Output "Next: sh '$script'"
+            Write-Output "Next: sh '$script'$aliasArgs"
         }
     }
 } finally {

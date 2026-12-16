@@ -83,7 +83,7 @@ try {
         $skillArgs = @(
             '__skill', 'check',
             "--home=$HOME",
-            '--agents=claude,codex,agy',
+            '--agents=claude,codex,agy,opencode',
             "--alias-file=$aliasPath",
             '--next=install.ps1 -Alias NAME'
         )

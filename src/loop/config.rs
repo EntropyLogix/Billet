@@ -242,9 +242,9 @@ fn entry_one(p: &str, value: &J, out: &mut Vec<String>) {
         text(p, value, "effort", out);
     }
     for agent in agents {
-        if !matches!(agent, "claude" | "codex" | "agy") {
+        if !matches!(agent, "claude" | "codex" | "agy" | "opencode") {
             out.push(format!(
-                "{p}.agent: unsupported agent {}; use \"claude\", \"codex\" or \"agy\"",
+                "{p}.agent: unsupported agent {}; use \"claude\", \"codex\", \"agy\" or \"opencode\"",
                 tojson(agent)
             ));
         }
@@ -374,9 +374,12 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
         }
         Some(J::Obj(entries)) => {
             for (agent, name) in entries {
-                if !matches!(agent.as_str(), "claude" | "codex" | "agy" | "*") {
+                if !matches!(
+                    agent.as_str(),
+                    "claude" | "codex" | "agy" | "opencode" | "*"
+                ) {
                     out.push(format!(
-                        "supervisor.default: unknown agent {}; use \"claude\", \"codex\", \"agy\" or \"*\"",
+                        "supervisor.default: unknown agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"*\"",
                         tojson(agent)
                     ));
                 } else if name.str().is_none_or(str::is_empty) {
@@ -674,6 +677,32 @@ fn is_skill_file(root: &Path, file: &[u8]) -> bool {
     fs::metadata(root.join(os_from_bytes(file))).is_ok_and(|meta| meta.is_file())
 }
 
+fn opencode_skill_file(root: &Path, home: &[u8], xdg: &[u8]) -> Vec<u8> {
+    let mut base = if xdg.is_empty() {
+        let mut base = home.to_vec();
+        base.extend_from_slice(b"/.config");
+        base
+    } else {
+        xdg.to_vec()
+    };
+    base.extend_from_slice(b"/opencode/skills/blt-loop/SKILL.md");
+    let own = base;
+    if is_skill_file(root, &own) {
+        return own;
+    }
+    let mut claude = home.to_vec();
+    claude.extend_from_slice(b"/.claude/skills/blt-loop/SKILL.md");
+    if is_skill_file(root, &claude) {
+        return claude;
+    }
+    let mut agents = home.to_vec();
+    agents.extend_from_slice(b"/.agents/skills/blt-loop/SKILL.md");
+    if is_skill_file(root, &agents) {
+        return agents;
+    }
+    own
+}
+
 fn skill_file(agent: &str, root: &Path) -> Option<Vec<u8>> {
     let home = || env::var_os("HOME").map(|value| path_bytes(Path::new(&value)).into_owned());
     Some(match agent {
@@ -705,6 +734,11 @@ fn skill_file(agent: &str, root: &Path) -> Option<Vec<u8>> {
             first.extend_from_slice(b" or ");
             first.extend_from_slice(&second);
             first
+        }
+        "opencode" => {
+            let home = home()?;
+            let xdg = env_bytes("XDG_CONFIG_HOME");
+            opencode_skill_file(root, &home, &xdg)
         }
         _ => return None,
     })
@@ -1079,7 +1113,7 @@ mod tests {
                 r#"{"supervisor": {"default": "p", "profiles": {"p": {"designer": {"agent": "agy", "model": "m", "effort": ""}, "architect": {"agent": "x", "model": "m", "effort": "e"}, "dev": {"agent": "claude", "model": "m", "effort": "e"}, "audit": {"lead": {"agent": "codex", "model": "m", "effort": "e"}, "extra": []}, "closer": {"agent": "claude", "model": "m", "effort": "e"}}}}}"#
             ),
             vec![
-                "supervisor.profiles.p.architect.agent: unsupported agent \"x\"; use \"claude\", \"codex\" or \"agy\""
+                "supervisor.profiles.p.architect.agent: unsupported agent \"x\"; use \"claude\", \"codex\", \"agy\" or \"opencode\""
             ]
         );
         assert_eq!(
@@ -1104,6 +1138,13 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn opencode_is_a_known_profile_agent() {
+        let text = r#"{"supervisor": {"default": {"opencode": "p"}, "profiles": {"p": {"designer": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "architect": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "dev": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "audit": {"lead": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "extra": []}, "closer": {"agent": "opencode", "model": "provider/model", "effort": "high"}}}}}"#;
+        assert!(problems(text).is_empty());
+        assert!(problems(&text.replace("opencode", "claude")).is_empty());
     }
 
     #[test]
@@ -1160,5 +1201,79 @@ mod tests {
                 .any(|line| line == "p.architect.agent: empty list; give at least one agent"),
             "{problems:?}"
         );
+    }
+
+    #[test]
+    fn opencode_skill_file_checks_order_and_fallback() {
+        use std::process;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static N: AtomicUsize = AtomicUsize::new(0);
+
+        struct TestDir(PathBuf);
+
+        impl Drop for TestDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let base = env::temp_dir().join("billet-loop-config-tests");
+        fs::create_dir_all(&base).unwrap();
+        let dir = loop {
+            let number = N.fetch_add(1, Ordering::SeqCst);
+            let path = base.join(format!("opencode-skill-{}-{number}", process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break TestDir(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create {}: {error}", path.display()),
+            }
+        };
+
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let home_dir = root.join("home");
+        let xdg_dir = root.join("xdg");
+        let home = path_bytes(&home_dir).into_owned();
+        let xdg = path_bytes(&xdg_dir).into_owned();
+
+        let own_xdg_path = xdg_dir.join("opencode/skills/blt-loop/SKILL.md");
+        let own_default_path = home_dir.join(".config/opencode/skills/blt-loop/SKILL.md");
+        let claude_path = home_dir.join(".claude/skills/blt-loop/SKILL.md");
+        let agents_path = home_dir.join(".agents/skills/blt-loop/SKILL.md");
+
+        let own_xdg = path_bytes(&own_xdg_path).into_owned();
+        let own_default = path_bytes(&own_default_path).into_owned();
+        let claude = path_bytes(&claude_path).into_owned();
+        let agents = path_bytes(&agents_path).into_owned();
+
+        let write_skill = |path: &Path| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"skill\n").unwrap();
+        };
+
+        assert_eq!(opencode_skill_file(&root, &home, &xdg), own_xdg);
+        assert_eq!(opencode_skill_file(&root, &home, b""), own_default);
+
+        write_skill(&agents_path);
+        assert_eq!(opencode_skill_file(&root, &home, &xdg), agents);
+        assert_eq!(opencode_skill_file(&root, &home, b""), agents);
+
+        write_skill(&claude_path);
+        assert_eq!(opencode_skill_file(&root, &home, &xdg), claude);
+        assert_eq!(opencode_skill_file(&root, &home, b""), claude);
+
+        write_skill(&own_xdg_path);
+        assert_eq!(opencode_skill_file(&root, &home, &xdg), own_xdg);
+        assert_eq!(opencode_skill_file(&root, &home, b""), claude);
+
+        write_skill(&own_default_path);
+        assert_eq!(opencode_skill_file(&root, &home, b""), own_default);
+
+        fs::remove_file(&own_xdg_path).unwrap();
+        assert_eq!(opencode_skill_file(&root, &home, &xdg), claude);
+        fs::remove_file(&claude_path).unwrap();
+        assert_eq!(opencode_skill_file(&root, &home, &xdg), agents);
+        fs::remove_file(&agents_path).unwrap();
+        assert_eq!(opencode_skill_file(&root, &home, &xdg), own_xdg);
     }
 }

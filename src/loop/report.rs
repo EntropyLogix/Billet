@@ -199,6 +199,7 @@ enum Line {
         model: String,
         effort: String,
         session: String,
+        started: String,
         secs: i64,
     },
     Supervisor {
@@ -314,6 +315,7 @@ fn report_data(rows: &[Row], running: &[String]) -> Option<Vec<Line>> {
             model: jinterp(g.first.get("model"))?,
             effort: jinterp(g.first.get("effort"))?,
             session: jtext(g.first.get("session"))?,
+            started: jinterp(g.first.get("started"))?,
             secs: span(&g.parts),
         });
     }
@@ -500,6 +502,7 @@ fn table(
                 model,
                 effort,
                 session: _,
+                started: _,
                 secs,
             } => {
                 let key = (
@@ -854,14 +857,44 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
             *rounds = (*rounds).max(issue.rounds as f64);
         }
     }
+    let mut logs_by_session = BTreeMap::<String, std::path::PathBuf>::new();
+    let mut logs_by_row = BTreeMap::<(String, String, String), std::path::PathBuf>::new();
+    for dir in state.session_dirs() {
+        let log = dir.join("log");
+        if !log.is_file() {
+            continue;
+        }
+        let info = dir.join("info");
+        let role = value(&info, "role").unwrap_or_default();
+        let round = value(&info, "round").unwrap_or_default();
+        let started = value(&info, "started").unwrap_or_default();
+        let session = value(&info, "sid").unwrap_or_default();
+        if !session.is_empty() {
+            logs_by_session.insert(session, log.clone());
+        }
+        if !role.is_empty() && !round.is_empty() && !started.is_empty() {
+            logs_by_row.insert((role, round, started), log);
+        }
+    }
     let mut cells: Vec<Option<[Option<i64>; 4]>> = Vec::with_capacity(lines.len());
     let mut meta: Vec<Option<(Option<String>, Option<String>)>> = Vec::with_capacity(lines.len());
     let mut failures = Vec::new();
     let mut rounds = 0f64;
     for line in &lines {
         match line {
-            Line::Session { agent, session, .. } => {
-                let tokens = transcript::tokens(agent, session, None);
+            Line::Session {
+                role,
+                round,
+                agent,
+                session,
+                started,
+                ..
+            } => {
+                let log = (!session.is_empty())
+                    .then(|| logs_by_session.get(session))
+                    .flatten()
+                    .or_else(|| logs_by_row.get(&(role.clone(), round.clone(), started.clone())));
+                let tokens = transcript::tokens(agent, session, None, log.map(|p| p.as_path()));
                 meta.push(tokens.as_ref().map(|t| (t.model.clone(), t.effort.clone())));
                 cells.push(tokens.map(|t| t.counts));
             }
@@ -870,7 +903,7 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
                 session,
                 windows,
             } => {
-                let tokens = transcript::tokens(agent, session, Some(windows));
+                let tokens = transcript::tokens(agent, session, Some(windows), None);
                 meta.push(tokens.as_ref().map(|t| (t.model.clone(), t.effort.clone())));
                 cells.push(tokens.map(|t| t.counts));
             }

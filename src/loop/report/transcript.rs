@@ -251,7 +251,105 @@ fn codex(lines: &[&str], win: Option<&[(i64, i64)]>) -> Option<Vec<Record>> {
     Some(out)
 }
 
-pub fn tokens(agent: &str, sid: &str, win: Option<&[(i64, i64)]>) -> Option<Tokens> {
+fn opt_sum(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a + b),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn opencode_time(v: &Value) -> i64 {
+    match v.get("timestamp") {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .map(|ms| ms / 1000)
+            .or_else(|| n.as_f64().map(|ms| (ms / 1000.0) as i64))
+            .unwrap_or(0),
+        Some(Value::String(text)) => epoch(text).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn opencode(lines: &[&str]) -> Option<Vec<Record>> {
+    let mut out = Vec::new();
+    let mut object_seen = false;
+    for line in lines {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if !v.is_object() {
+            continue;
+        }
+        object_seen = true;
+        let part = v.get("part").filter(|part| part.is_object());
+        let kind = part
+            .and_then(|part| part.get("type"))
+            .and_then(Value::as_str)
+            .or_else(|| v.get("type").and_then(Value::as_str))
+            .unwrap_or("");
+        if !matches!(kind, "step_finish" | "step-finish") {
+            continue;
+        }
+        let holder = part.unwrap_or(&v);
+        let Some(tokens) = holder
+            .get("tokens")
+            .or_else(|| v.get("tokens"))
+            .or_else(|| holder.get("usage"))
+            .or_else(|| v.get("usage"))
+            .filter(|tokens| tokens.is_object())
+        else {
+            continue;
+        };
+        let cache = tokens.get("cache");
+        let model = holder
+            .get("model")
+            .and_then(|model| {
+                model
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .or_else(|| model.as_str())
+            })
+            .or_else(|| v.get("model").and_then(Value::as_str))
+            .map(str::to_string);
+        let effort = holder
+            .get("effort")
+            .and_then(Value::as_str)
+            .or_else(|| v.get("effort").and_then(Value::as_str))
+            .map(str::to_string);
+        out.push(Record {
+            t: opencode_time(&v),
+            i: usage(tokens, "input"),
+            o: opt_sum(usage(tokens, "output"), usage(tokens, "reasoning")),
+            r: cache
+                .and_then(|cache| usage(cache, "read"))
+                .or_else(|| usage(tokens, "cache_read_input_tokens")),
+            w: cache
+                .and_then(|cache| usage(cache, "write"))
+                .or_else(|| usage(tokens, "cache_write_input_tokens")),
+            model,
+            effort,
+        });
+    }
+    object_seen.then_some(out)
+}
+
+fn tokens_from(
+    agent: &str,
+    sid: &str,
+    win: Option<&[(i64, i64)]>,
+    log: Option<&Path>,
+) -> Option<Tokens> {
+    if agent == "opencode" {
+        let log = log?;
+        let text = fs::read(log).ok()?;
+        let decoded: Vec<Cow<str>> = crate::text::lines(&text)
+            .map(String::from_utf8_lossy)
+            .collect();
+        let refs: Vec<&str> = decoded.iter().map(Cow::as_ref).collect();
+        return Some(summarize(opencode(&refs)?, win));
+    }
     if sid.is_empty() {
         return None;
     }
@@ -291,11 +389,15 @@ pub fn tokens(agent: &str, sid: &str, win: Option<&[(i64, i64)]>) -> Option<Toke
         .map(String::from_utf8_lossy)
         .collect();
     let refs: Vec<&str> = decoded.iter().map(Cow::as_ref).collect();
-    let mut records = match agent {
+    let records = match agent {
         "claude" => claude(&refs)?,
         "codex" => codex(&refs, win)?,
         _ => return None,
     };
+    Some(summarize(records, win))
+}
+
+fn summarize(mut records: Vec<Record>, win: Option<&[(i64, i64)]>) -> Tokens {
     if let Some(win) = win {
         records.retain(|rec| win.iter().any(|w| w.0 <= rec.t && rec.t <= w.1));
     }
@@ -320,7 +422,7 @@ pub fn tokens(agent: &str, sid: &str, win: Option<&[(i64, i64)]>) -> Option<Toke
         .filter_map(|r| r.effort.as_deref())
         .rfind(|m| !m.is_empty())
         .map(str::to_string);
-    Some(Tokens {
+    Tokens {
         counts: [
             cell(&|r| r.i),
             cell(&|r| r.o),
@@ -329,12 +431,51 @@ pub fn tokens(agent: &str, sid: &str, win: Option<&[(i64, i64)]>) -> Option<Toke
         ],
         model,
         effort,
-    })
+    }
+}
+
+pub fn tokens(
+    agent: &str,
+    sid: &str,
+    win: Option<&[(i64, i64)]>,
+    log: Option<&Path>,
+) -> Option<Tokens> {
+    tokens_from(agent, sid, win, log)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::codex;
+    use super::{codex, tokens_from};
+    use std::env;
+    use std::fs;
+    use std::io;
+    use std::path::PathBuf;
+    use std::process;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static N: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestDir(PathBuf);
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_dir(name: &str) -> TestDir {
+        let base = env::temp_dir().join("billet-loop-transcript-tests");
+        fs::create_dir_all(&base).unwrap();
+        loop {
+            let number = N.fetch_add(1, Ordering::SeqCst);
+            let path = base.join(format!("{name}-{}-{number}", process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return TestDir(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create {}: {error}", path.display()),
+            }
+        }
+    }
 
     #[test]
     fn codex_records_keep_the_context_active_at_input() {
@@ -350,5 +491,26 @@ mod tests {
         assert_eq!(records[0].effort.as_deref(), Some("high"));
         assert_eq!(records[1].model.as_deref(), Some("m2"));
         assert_eq!(records[1].effort.as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn opencode_tokens_skip_non_json_brace_line() {
+        let dir = test_dir("opencode-noise");
+        let log = dir.0.join("log");
+        fs::write(
+            &log,
+            concat!(
+                "{not json\n",
+                r#"{"type":"step_finish","part":{"type":"step-finish","tokens":{"input":10,"output":5,"reasoning":3,"cache":{"read":7,"write":2}}}}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        let tokens = tokens_from("opencode", "", None, Some(&log)).unwrap();
+        assert_eq!(tokens.counts, [Some(10), Some(8), Some(7), Some(2)]);
+
+        let only_bad = dir.0.join("bad-log");
+        fs::write(&only_bad, "{not json\n").unwrap();
+        assert!(tokens_from("opencode", "", None, Some(&only_bad)).is_none());
     }
 }

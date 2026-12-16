@@ -94,14 +94,13 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
         .open(dir.join("log"))?;
     let code = process::launch_logged(&args, &root, Path::new(&os_from_bytes(&tmp)), &log)?;
     if sid.is_empty() {
-        let key = match setting.agent.as_str() {
-            "codex" => Some("thread_id"),
-            "agy" => Some("conversation_id"),
-            _ => None,
+        let keys: &[&str] = match setting.agent.as_str() {
+            "codex" => &["thread_id"],
+            "agy" => &["conversation_id"],
+            "opencode" => &["sessionID", "session_id"],
+            _ => &[],
         };
-        if let Some(key) = key
-            && let Some(found) = scan_sid(&dir.join("log"), key)
-        {
+        if let Some(found) = keys.iter().find_map(|key| scan_sid(&dir.join("log"), key)) {
             set_value(&info, "sid", &found)?;
             sid = found.into_bytes();
         }

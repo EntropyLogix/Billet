@@ -110,7 +110,7 @@ pub(crate) fn agent_args(
     let agent = setting.agent.as_str();
     let model = setting.model.as_bytes();
     let effort = setting.effort.as_bytes();
-    if !matches!(agent, "claude" | "codex" | "agy") {
+    if !matches!(agent, "claude" | "codex" | "agy" | "opencode") {
         return Vec::new();
     }
     let mut args: Vec<OsString> = Vec::new();
@@ -197,6 +197,31 @@ pub(crate) fn agent_args(
                     push(&mut args, b"--add-dir");
                     push(&mut args, dir);
                 }
+            }
+            let mut prompt = prompt.to_vec();
+            if !system.is_empty() {
+                prompt.extend_from_slice(b"\n\n");
+                prompt.extend_from_slice(system);
+            }
+            push(&mut args, &prompt);
+        }
+        "opencode" => {
+            push(&mut args, b"run");
+            push(&mut args, b"--auto");
+            push(&mut args, b"--format");
+            push(&mut args, b"json");
+            if !model.is_empty() {
+                let mut option = model.to_vec();
+                if !effort.is_empty() {
+                    option.push(b'#');
+                    option.extend_from_slice(effort);
+                }
+                push(&mut args, b"--model");
+                push(&mut args, &option);
+            }
+            if resumed {
+                push(&mut args, b"--session");
+                push(&mut args, sid);
             }
             let mut prompt = prompt.to_vec();
             if !system.is_empty() {

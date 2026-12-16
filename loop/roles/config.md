@@ -46,9 +46,10 @@ issue in progress keeps the worktree its handoff records.
   a new session") come before the value.
 - `supervisor` is optional. With no `supervisor`, every role runs in the
   agent of the person's session, with its default model and effort.
-- A profile has every role. Each entry has `agent` (`claude`, `codex` or
-  `agy`), `model` and `effort`, and no other key. Nothing is taken from
-  another profile or role.
+- A profile has every role. Each entry has `agent` (`claude`, `codex`, `agy`
+  or `opencode`), `model` and `effort`, and no other key. Nothing is taken
+  from another profile or role. For `opencode`, `model` is `provider/model`
+  and `effort` is its variant.
 - For `agy` only, `effort` may be `""`: no `--effort`, and the model uses
   its own level. Use it when the model name has a level (for example
   `-low`) or is an Orchestrator model; these do not take `--effort`.
@@ -58,8 +59,8 @@ issue in progress keeps the worktree its handoff records.
   audits and of review rounds of `work`, each on its own. With no key, it
   is 3. `--rounds N` comes before it.
 - `default` is a profile name, or an object that maps an agent to a profile:
-  `{"claude": "main", "codex": "other", "*": "main"}`. Keys are `claude`,
-  `codex`, `agy` and `*`. `work` takes the profile of the agent of its own
+  `{"claude": "main", "opencode": "other", "*": "main"}`. Keys are
+  `claude`, `codex`, `agy`, `opencode` and `*`. `work` takes the profile of the agent of its own
   session, else the `*` profile; with neither, it refuses. `--profile NAME`
   chooses another for one run.
 - `navigator_commit` is optional: `"on"` commits the navigator notes

@@ -121,6 +121,10 @@ pub(crate) fn own_agent() -> String {
         "codex".to_string()
     } else if env::var_os("ANTIGRAVITY_AGENT").as_deref() == Some(OsStr::new("1")) {
         "agy".to_string()
+    } else if env::var_os("OPENCODE_SESSION_ID").is_some_and(|v| !v.is_empty())
+        || env::var_os("OPENCODE").as_deref() == Some(OsStr::new("1"))
+    {
+        "opencode".to_string()
     } else {
         String::new()
     }
@@ -831,6 +835,11 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
             "call",
             format!("/blt-loop {}", role.call).as_bytes(),
         ),
+        "opencode" => info_field(
+            &mut info,
+            "call",
+            format!("@blt-loop {}", role.call).as_bytes(),
+        ),
         _ => info_field(
             &mut info,
             "call",
@@ -1331,7 +1340,7 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
         );
     }
     let agent = value(&info, "agent").unwrap_or_default();
-    let needs_sid = matches!(agent.as_str(), "codex" | "agy");
+    let needs_sid = matches!(agent.as_str(), "codex" | "agy" | "opencode");
     if needs_sid && value(&info, "sid").unwrap_or_default().is_empty() {
         let message = format!(
             "the {agent} session id of {} is not in its log, so blt-loop cannot resume it.",
@@ -1475,9 +1484,9 @@ fn session_probe(rest: &[OsString]) -> io::Result<u8> {
         model: String::from_utf8_lossy(rest[1].as_encoded_bytes()).into_owned(),
         effort: String::from_utf8_lossy(rest[2].as_encoded_bytes()).into_owned(),
     };
-    if !matches!(agent.as_str(), "claude" | "codex" | "agy") {
+    if !matches!(agent.as_str(), "claude" | "codex" | "agy" | "opencode") {
         return crate::refuse(
-            format!("unsupported agent \"{agent}\"; use claude, codex or agy").as_bytes(),
+            format!("unsupported agent \"{agent}\"; use claude, codex, agy or opencode").as_bytes(),
             None,
         );
     }

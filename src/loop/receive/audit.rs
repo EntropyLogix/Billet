@@ -69,6 +69,10 @@ fn own_agent() -> &'static str {
         "codex"
     } else if env::var_os("ANTIGRAVITY_AGENT").as_deref() == Some(OsStr::new("1")) {
         "agy"
+    } else if env::var_os("OPENCODE_SESSION_ID").is_some_and(|v| !v.is_empty())
+        || env::var_os("OPENCODE").as_deref() == Some(OsStr::new("1"))
+    {
+        "opencode"
     } else {
         ""
     }

@@ -30,9 +30,9 @@ audit, development) in role notes and documents, not in a status.
 | all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5; step 0d when the designer or the architect writes the contract of large or risky work) | the person only answers questions and makes decisions |
 
 In Antigravity (`agy`), start a role with `/blt-loop dev ID`. In Codex, use
-`$blt-loop dev ID`, and in Devin use `/agents:blt-loop dev ID`. In a
-terminal, or when an agent proposes the next step, the same command is
-`blt-loop dev ID`. When the person's loop file allows it, an agent also
+`$blt-loop dev ID`, in OpenCode use `@blt-loop dev ID`, and in Devin use
+`/agents:blt-loop dev ID`. In a terminal, or when an agent proposes the
+next step, the same command is `blt-loop dev ID`. When the person's loop file allows it, an agent also
 starts a role when the person asks in words, for example "audit B55" (see
 [Roles from words](#roles-from-words)).
 
@@ -65,7 +65,7 @@ lead. The issue stays in review until close. No role runs accept.
 
 `blt-loop work ID [--profile NAME] [--rounds N]` makes the agent in the
 person's session the supervisor of one issue. It starts every role in a
-new, clean, non-interactive session (`claude`, `codex` or `agy`), waits for it, gives its questions to
+new, clean, non-interactive session (`claude`, `codex`, `agy` or `opencode`), waits for it, gives its questions to
 the person, and gives the answers back to the same session. The loop by
 hand stays as it is.
 
@@ -133,17 +133,17 @@ file.
     "profiles": {
       "mixed": {
         "rounds": 3,
-        "designer":  {"agent": "claude", "model": "opus",   "effort": "high"},
-        "architect": {"agent": "claude", "model": "opus",   "effort": "max"},
-        "dev":       {"agent": "claude", "model": "sonnet", "effort": "medium"},
+        "designer":  {"agent": "claude",   "model": "model-main",   "effort": "high"},
+        "architect": {"agent": "claude",   "model": "model-main",   "effort": "max"},
+        "dev":       {"agent": "opencode", "model": "provider/model", "effort": "medium"},
         "audit": {
-          "lead":  {"agent": "claude", "model": "opus", "effort": "max"},
+          "lead":  {"agent": "claude", "model": "model-main", "effort": "max"},
           "extra": [
-            {"agent": "codex",  "model": "<Codex model>", "effort": "high"},
-            {"agent": "claude", "model": "opus",          "effort": "xhigh"}
+            {"agent": "codex",  "model": "model-codex", "effort": "high"},
+            {"agent": "claude", "model": "model-alt",   "effort": "high"}
           ]
         },
-        "closer":    {"agent": "claude", "model": "haiku",  "effort": "low"}
+        "closer":    {"agent": "claude",   "model": "model-fast",   "effort": "low"}
       }
     }
   }
@@ -151,11 +151,13 @@ file.
 ```
 
 - A profile has every role, and each entry has `agent` (`claude`,
-  `codex` or `agy`), `model` and `effort`. There are no defaults in code and nothing
-  is taken from another profile or role. Only for `agy` may `effort` be
-  `""`: then the session gets no `--effort` and the model uses its own
-  level. Use it for a model name with a level and for an Orchestrator
-  model, which do not take `--effort`. The key stays required.
+  `codex`, `agy` or `opencode`), `model` and `effort`. For `opencode`,
+  `model` is `provider/model` and `effort` is its variant. There are no
+  defaults in code and nothing is taken from another profile or role.
+  Only for `agy` may `effort` be `""`: then the session gets no `--effort`
+  and the model uses its own level. Use it for a model name with a level
+  and for an Orchestrator model, which do not take `--effort`. The key
+  stays required.
 - A role may be one entry or a list of entries of this form. The first
   entry is used. Cruise uses the next entry when the role ends with a
   usage limit message from the agent and its work is not done (no handoff,
@@ -169,8 +171,8 @@ file.
   comes before it. `config --show` shows it after the profile name, for
   example `Profile mixed (default), rounds: 3`.
 - `default` is a profile name, or an object that maps an agent to a profile,
-  for example `"default": {"claude": "claude", "codex": "codex", "agy": "agy"}`.
-  Keys are `claude`, `codex`, `agy` and `*`. Without `--profile`, `work`
+  for example `"default": {"claude": "claude", "opencode": "opencode", "codex": "codex", "agy": "agy"}`.
+  Keys are `claude`, `codex`, `agy`, `opencode` and `*`. Without `--profile`, `work`
   takes the profile of the agent of its own session. With no
   entry for that agent, or when blt-loop cannot tell the agent, it takes the
   `*` profile; with none, it refuses and names the agent. `--profile NAME`
@@ -181,12 +183,17 @@ file.
   own session.
 - `work` checks the whole file first and lists every problem at once. For
   the chosen profile it also checks that each agent is on PATH and has the
-  blt-loop skill (for `agy` in `~/.gemini/antigravity-cli/skills/blt-loop/`
-  or `~/.gemini/config/skills/blt-loop/`). Model and effort names are passed to the agent as they
-  are.
+  blt-loop skill: `claude` in `~/.claude/skills/blt-loop/`, `codex` in
+  `~/.agents/skills/blt-loop/`, `agy` in
+  `~/.gemini/antigravity-cli/skills/blt-loop/` or
+  `~/.gemini/config/skills/blt-loop/`, and `opencode` in
+  `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/blt-loop/` (OpenCode also
+  finds the `~/.claude` and `~/.agents` copies). Model and effort names are
+  passed to the agent as they are.
 - Without the file, or without `"supervisor"`, every role runs in the agent of the supervisor
   (`claude` when `CLAUDECODE=1`, `codex` when `CODEX_THREAD_ID` is set,
-  `agy` when `ANTIGRAVITY_AGENT=1`),
+  `agy` when `ANTIGRAVITY_AGENT=1`, `opencode` when `OPENCODE=1` or
+  `OPENCODE_SESSION_ID` is set),
   with that agent's default model and effort, and one extra auditor. When
   blt-loop cannot tell the agent, `work` refuses and names `blt-loop config`.
   `--profile NAME` needs `"supervisor"`.
@@ -216,19 +223,23 @@ Role sessions:
   workspace-write sandbox with automatic review).
   `agy --output-format stream-json --dangerously-skip-permissions --model M --effort E -p TEXT`
   (every tool call is approved; the `agy` denylist still applies).
-  All three get `--add-dir` for Root, the code worktree and the session's own
-  temporary directory. These permissions are fixed in the code. Codex gets
-  no network. An `agy` session is not limited to these directories, unlike
-  `claude` and `codex`: it can write any file the person can write. It has
-  network access, unlike `codex`.
-- blt-loop reads the session id of `codex` (`thread_id`) and `agy` (the
-  first `conversation_id`) from the log when the session ends. An answer
-  resumes the same session (`agy --conversation ID`); without the id
-  `session answer` refuses.
+  `opencode run --auto --format json --model M#E` with the prompt `@blt-loop ROLE ID`
+  (every tool call that is not denied is approved).
+  `claude`, `codex` and `agy` get `--add-dir` for Root, the code worktree
+  and the session's own temporary directory. `opencode` runs in Root and
+  has no `--add-dir`. These permissions are fixed in the code. Codex gets
+  no network. `agy` and `opencode` are not limited to these directories,
+  unlike `claude` and `codex`: they can write any file the person can
+  write, and they have network access, unlike `codex`.
+- blt-loop reads the session id of `codex` (`thread_id`), `agy` (the
+  first `conversation_id`) and `opencode` (`sessionID`) from the log when
+  the session ends. An answer resumes the same session (`agy --conversation ID`,
+  `opencode --session ID`); without the id `session answer` refuses.
 - Each session of `work` and of `session one` starts with the explicit skill call of its role (for
-  example `/blt-loop dev ID` or `$blt-loop dev ID`) and the text of
-  `roles/supervised.md` (for `claude` as `--append-system-prompt`; for `codex` and `agy` after
-  the call, with an empty line between them). A role that needs the person
+  example `/blt-loop dev ID`, `$blt-loop dev ID` or `@blt-loop dev ID`) and
+  the text of `roles/supervised.md` (for `claude` as
+  `--append-system-prompt`; for `codex`, `agy` and `opencode` after the
+  call, with an empty line between them). A role that needs the person
   writes its question in `.blt/docs/KEY/questions/NN-ROLE.md` and ends;
   the answer is added to the same file, and the same session goes on.
 - blt-loop adds a line to `.blt/docs/KEY/sessions.jsonl` each time a session
@@ -358,8 +369,11 @@ Proposals added: none
   each answer, once for each message id); `codex` reads
   `~/.codex/sessions/.../rollout-*-SESSION.jsonl` (`token_usage_record`
   lines, or the `token_count` totals in an older file). `CLAUDE_CONFIG_DIR`
-  and `CODEX_HOME` move these places. `agy` and Devin show `n/a` in the
-  four token cells: B100 adds the `agy` tokens and B101 the Devin tokens.
+  and `CODEX_HOME` move these places. `opencode` reads the `step_finish`
+  events in the session log: `tokens.input`; `tokens.output` plus
+  `tokens.reasoning`; `tokens.cache.read`; and `tokens.cache.write`.
+  `agy` and Devin show `n/a` in the four token cells: B100 adds the `agy`
+  tokens and B101 the Devin tokens.
 - Under the table: one line for each contract audit and review round with
   its verdict and its findings by priority, the number of questions to the
   person, the sessions that failed or started again, the code commit
@@ -819,28 +833,34 @@ installed next to `blt` with the same version; run
 POSIX shell script; on Windows run it from Git Bash or WSL.
 
 ```sh
-loop/install.sh                   # Claude Code, Codex, Devin, and Antigravity (agy)
+loop/install.sh                   # Claude Code, Codex, Devin, Antigravity, and OpenCode
 loop/install.sh --claude          # only Claude Code
 loop/install.sh --codex           # only Codex and Devin
 loop/install.sh --agy             # only Google Antigravity
+loop/install.sh --opencode        # only OpenCode
 loop/install.sh --alias=NAME      # also install a short alias skill NAME
 loop/install.sh --remove-alias    # remove the alias skill, keep blt-loop
 loop/install.sh --uninstall       # remove blt-loop and the alias skill
 ```
 
-`--claude`, `--codex`, `--agy`, `--remove-alias`, and `--uninstall` work
-together. The `loop/install.sh --alias NAME` form works too. Without
-`--alias`, no alias skill is installed.
+`--claude`, `--codex`, `--agy`, `--opencode`, `--remove-alias`, and
+`--uninstall` work together. The `loop/install.sh --alias NAME` form works
+too. Without `--alias`, no alias skill is installed.
 
 The skill is copied to `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/blt-loop`
 and `~/.agents/skills/blt-loop`, and to
 `~/.gemini/antigravity-cli/skills/blt-loop` and
-`~/.gemini/config/skills/blt-loop` for Google Antigravity. The
+`~/.gemini/config/skills/blt-loop` for Google Antigravity. For OpenCode,
+the installer puts the skill in
+`${XDG_CONFIG_HOME:-~/.config}/opencode/skills/blt-loop` when OpenCode does
+not already find it in the Claude Code or `~/.agents` copy. The
 `blt-loop` command is linked into `~/.local/bin` (`--bin=DIR` picks another
 directory on PATH); rerun the installer after updating the checkout. It
 touches no settings or hooks. Devin reads the `~/.agents` copy, the same as
-Codex, and also lists the Claude Code copy as `/claude:blt-loop`. Antigravity
-can also load a project copy from `.agents/skills/blt-loop`.
+Codex, and also lists the Claude Code copy as `/claude:blt-loop`. OpenCode
+reads the `~/.claude`, `~/.agents` and `${XDG_CONFIG_HOME:-~/.config}/opencode/skills`
+copies. Antigravity can also load a project copy from
+`.agents/skills/blt-loop`.
 
 With `--alias NAME`, the installer also makes a second small skill
 `NAME` next to each installed `blt-loop` skill, for example `bl`:

@@ -146,6 +146,7 @@ fn record_supervisor(run: &Run) -> io::Result<()> {
         "claude" => env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
         "codex" => env::var("CODEX_THREAD_ID").unwrap_or_default(),
         "agy" => env::var("ANTIGRAVITY_CONVERSATION_ID").unwrap_or_default(),
+        "opencode" => env::var("OPENCODE_SESSION_ID").unwrap_or_default(),
         _ => String::new(),
     };
     let began = billet::clock::now_iso();

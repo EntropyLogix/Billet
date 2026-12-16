@@ -8209,6 +8209,8 @@ fn loop_command_at(program: &Path, dir: &Path, args: &[&str], command_on_path: b
         .env_remove("CODEX_THREAD_ID")
         .env_remove("ANTIGRAVITY_AGENT")
         .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("OPENCODE")
+        .env_remove("OPENCODE_SESSION_ID")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("CODEX_HOME")
@@ -11206,6 +11208,7 @@ impl Closer {
                 !Path::new(entry).join("claude").exists()
                     && !Path::new(entry).join("codex").exists()
                     && !Path::new(entry).join("agy").exists()
+                    && !Path::new(entry).join("opencode").exists()
             })
             .collect::<Vec<_>>()
             .join(":");
@@ -11849,6 +11852,11 @@ if [ "$name" = agy ]; then
     [ -n "${FAKE_NO_ID:-}" ] ||
         printf '{"event":"init","conversation_id":"conv-%s"}\n{"event":"step","conversation_id":"later"}\n' "$$"
 fi
+if [ "$name" = opencode ]; then
+    text=$prev
+    [ -n "${FAKE_BRACE_NOISE:-}" ] && printf '{not json\n'
+    [ -n "${FAKE_NO_ID:-}" ] || printf '{"type":"step_start","sessionID":"ses-%s"}\n' "$$"
+fi
 act=${FAKE_ACT:-done}
 [ "$resume" = yes ] && act=${FAKE_RESUME:-done}
 case $act in
@@ -11882,8 +11890,19 @@ case $act in
         printf '## Question\n\nWhich one?\n' >>"$q"
         ;;
     probe) printf 'blt-loop-probe-ok\n' ;;
-    *) echo done ;;
+    *) [ "$name" = opencode ] || echo done ;;
 esac
+status=$?
+if [ "$name" = opencode ] && [ "$act" != fail ] && [ "$act" != probe ] && [ "$act" != sleep ]; then
+    if [ -n "${FAKE_NO_ID:-}" ]; then
+        printf '{"type":"text","part":{"type":"text","text":"done"}}\n'
+        printf '{"type":"step_finish","part":{"type":"step-finish","tokens":{"input":10,"output":5,"reasoning":3,"cache":{"read":7,"write":2}}}}\n'
+    else
+        printf '{"type":"text","sessionID":"ses-%s","part":{"type":"text","text":"done"}}\n' "$$"
+        printf '{"type":"step_finish","sessionID":"ses-%s","part":{"type":"step-finish","tokens":{"input":10,"output":5,"reasoning":3,"cache":{"read":7,"write":2}}}}\n' "$$"
+    fi
+fi
+exit "$status"
 "#;
 
 #[cfg(unix)]
@@ -11918,6 +11937,7 @@ impl Supervised {
                 .root
                 .join("home/.gemini/antigravity-cli/skills/blt-loop"),
             "agy-config" => self.root.join("home/.gemini/config/skills/blt-loop"),
+            "opencode" => self.root.join("config/opencode/skills/blt-loop"),
             _ => self.root.join("home/.agents/skills/blt-loop"),
         };
         fs::create_dir_all(&dir).unwrap();
@@ -11947,6 +11967,7 @@ impl Supervised {
                 !Path::new(entry).join("claude").exists()
                     && !Path::new(entry).join("codex").exists()
                     && !Path::new(entry).join("agy").exists()
+                    && !Path::new(entry).join("opencode").exists()
             })
             .collect::<Vec<_>>()
             .join(":");
@@ -13031,7 +13052,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let err = s.refused(&["work", &id, "--profile", "nope"], &[], "is not valid:");
     assert!(
         err.contains(&format!(
-            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\" or \"agy\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\" or \"opencode\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
             file.display()
         )),
         "{err}"
@@ -13046,7 +13067,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     s.refused(
         &["work", &id, "--profile", "nope"],
         &[],
-        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\" or \"agy\"\n- --profile: no profile named \"nope\"\n",
+        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\" or \"opencode\"\n- --profile: no profile named \"nope\"\n",
     );
     s.write_loop_file(&mixed_loop_file(&profile_json("", "nobody")));
     s.refused(&["work", &id], &[], "unsupported agent \"nobody\"");
@@ -13217,7 +13238,7 @@ fn loop_work_takes_the_default_profile_of_the_agent() {
     s.refused(
         &["work", &id],
         &[],
-        "- supervisor.default: unknown agent \"gemini\"; use \"claude\", \"codex\", \"agy\" or \"*\"\n- supervisor.default.codex: no profile named \"gone\"\n- supervisor.default.agy: not a text\n",
+        "- supervisor.default: unknown agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"*\"\n- supervisor.default.codex: no profile named \"gone\"\n- supervisor.default.agy: not a text\n",
     );
     s.write_loop_file(&agent_map_file("{}"));
     s.refused(&["work", &id], &[], "\n- supervisor.default: no entry\n");
@@ -13984,6 +14005,22 @@ fn agy_profile(dev_model: &str, dev_effort: &str) -> String {
 }
 
 #[cfg(unix)]
+fn opencode_profile(dev_model: &str, dev_effort: &str) -> String {
+    format!(
+        r#"{{
+      "designer":  {{"agent": "opencode", "model": "provider/model", "effort": "high"}},
+      "architect": {{"agent": "opencode", "model": "provider/model", "effort": "high"}},
+      "dev":       {{"agent": "opencode", "model": "{dev_model}", "effort": "{dev_effort}"}},
+      "audit": {{
+        "lead":  {{"agent": "opencode", "model": "provider/model", "effort": "high"}},
+        "extra": []
+      }},
+      "closer":    {{"agent": "opencode", "model": "provider/model", "effort": "high"}}
+    }}"#
+    )
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_file_accepts_agy_and_its_empty_effort() {
     let s = Supervised::new("sagy-file", &["claude", "codex", "agy"]);
@@ -14028,7 +14065,7 @@ fn loop_file_accepts_agy_and_its_empty_effort() {
     s.refused(
         &["work", &id],
         &[],
-        "- supervisor.profiles.p.audit.lead.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\" or \"agy\"\n",
+        "- supervisor.profiles.p.audit.lead.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\" or \"opencode\"\n",
     );
 }
 
@@ -14269,7 +14306,308 @@ fn loop_probe_runs_agy() {
     s.refused(
         &["session", "probe", "gemini", "gem", "high"],
         &[],
-        "unsupported agent \"gemini\"; use claude, codex or agy",
+        "unsupported agent \"gemini\"; use claude, codex, agy or opencode",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_without_a_loop_file_in_opencode_and_its_skill_check() {
+    let s = Supervised::new("sopencode-nofile", &[]);
+    let fake = s.root.join("bin/opencode");
+    fs::write(&fake, FAKE_AGENT).unwrap();
+    set_mode(&fake, 0o755);
+    let id = add(&s.main, "Opencode work");
+    let home = s.root.join("home");
+    let config = s.root.join("config");
+    let err = s.refused(
+        &["work", &id],
+        &[("OPENCODE", "1")],
+        "the agent of this session cannot run the roles:",
+    );
+    assert!(
+        err.contains(&format!(
+            "\n- agent opencode has no blt-loop skill ({}/opencode/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n",
+            config.display()
+        )),
+        "{err}"
+    );
+    let err_default = s.refused(
+        &["work", &id],
+        &[("OPENCODE", "1"), ("XDG_CONFIG_HOME", "")],
+        "the agent of this session cannot run the roles:",
+    );
+    assert!(
+        err_default.contains(&format!(
+            "\n- agent opencode has no blt-loop skill ({}/.config/opencode/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n",
+            home.display()
+        )),
+        "{err_default}"
+    );
+
+    s.install_skill("codex");
+    let out = s.ok(&["work", &id], &[("OPENCODE", "1")]);
+    assert!(
+        out.contains(
+            "\nProfile: none: every role runs in opencode with its default model and effort;"
+        ),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    fs::remove_dir_all(home.join(".agents")).unwrap();
+
+    s.install_skill("claude");
+    let out = s.ok(&["work", &id], &[("OPENCODE", "1")]);
+    assert!(
+        out.contains(
+            "\nProfile: none: every role runs in opencode with its default model and effort;"
+        ),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    fs::remove_dir_all(home.join(".claude")).unwrap();
+
+    s.install_skill("opencode");
+    let out = s.ok(&["work", &id], &[("OPENCODE", "1")]);
+    assert!(
+        out.contains(
+            "\nProfile: none: every role runs in opencode with its default model and effort;"
+        ),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    fs::remove_dir_all(config.join("opencode")).unwrap();
+
+    s.refused(
+        &["work", &id],
+        &[("OPENCODE", "1")],
+        "has no blt-loop skill",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sessions_run_opencode() {
+    let s = Supervised::new("sopencode-session", &["opencode"]);
+    let id = add(&s.main, "Opencode session");
+    let out = s.ok(
+        &["work", &id],
+        &[("OPENCODE", "1"), ("OPENCODE_SESSION_ID", "ses-supervisor")],
+    );
+    assert!(
+        out.contains(
+            "\nProfile: none: every role runs in opencode with its default model and effort;"
+        ),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+
+    let id = add(&s.main, "Opencode profile");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    s.write_loop_file(&format!(
+        r#"{{"supervisor": {{"default": "solo", "profiles": {{"solo": {}}}}}}}"#,
+        opencode_profile("provider/model", "high")
+    ));
+    let config = s.ok(&["config", "--show"], &[]);
+    assert!(
+        config.contains("\n  dev        opencode, provider/model, high\n"),
+        "{config}"
+    );
+    let out = s.ok(&["work", &id], &[]);
+    assert!(out.contains("\nProfile: solo (default)\n"), "{out}");
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question")],
+    );
+    assert!(
+        out.starts_with("Started: 01-dev (opencode, provider/model, high), process group "),
+        "{out}"
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("01-dev: question for the person in {question}\n")
+    );
+    let out = s.answer(&id, &question, "Yes.");
+    assert!(
+        out.starts_with("Resumed: 01-dev (opencode, provider/model, high)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+    let calls: Vec<Vec<String>> = s
+        .calls()
+        .into_iter()
+        .filter(|(a, _)| a == "opencode")
+        .map(|(_, args)| args)
+        .collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let head = [
+        "run",
+        "--auto",
+        "--format",
+        "json",
+        "--model",
+        "provider/model#high",
+    ];
+    let start = &calls[0];
+    assert_eq!(start[..head.len()], head.map(String::from));
+    assert_eq!(start.len(), head.len() + 1, "{start:?}");
+    let prompt = start.last().unwrap();
+    assert!(
+        prompt.starts_with(&format!("@blt-loop dev {id}\n\n# Supervised session\n")),
+        "{prompt}"
+    );
+    let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
+    let first: Value = sessions
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|l| l["role"] != "supervisor")
+        .unwrap();
+    let sid = first["session"].as_str().unwrap().to_string();
+    assert!(
+        sid.starts_with("ses-"),
+        "the sessionID of the log: {sessions}"
+    );
+    let resume = &calls[1];
+    let mut expected = start[..head.len()].to_vec();
+    expected.push("--session".to_string());
+    expected.push(sid.clone());
+    assert_eq!(resume[..resume.len() - 1], expected[..]);
+    let text = prompt.split_once("\n\n").unwrap().1;
+    assert_eq!(
+        resume.last().unwrap(),
+        &format!(
+            "The person answered your question. Read the answer at the end of {question}, then go on with your role.\n\n{text}"
+        )
+    );
+    let last: Value = serde_json::from_str(sessions.lines().last().unwrap()).unwrap();
+    assert_eq!(last["agent"], "opencode");
+    assert_eq!(last["session"], Value::String(sid.clone()));
+
+    let report = s.ok(&["report", &id], &[]);
+    let row = report
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("dev"))
+        .unwrap_or_else(|| panic!("{report}"));
+    let cells: Vec<&str> = row.split_whitespace().skip(7).collect();
+    assert_eq!(cells, ["20", "16", "14", "4"], "{report}");
+
+    let failed = add(&s.main, "Opencode fail");
+    s.ok(&["work", &failed], &[]);
+    let out = s.ok(
+        &["session", "start", &failed, "dev"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert!(out.starts_with("Started: 01-dev "), "{out}");
+    let waited = s.wait_for(&failed, &[]);
+    assert!(
+        waited.starts_with("01-dev: ended, exit code 1\n"),
+        "{waited}"
+    );
+    assert!(
+        waited.contains("There's an issue with the selected model"),
+        "{waited}"
+    );
+
+    let id = add(&s.main, "Opencode without id");
+    s.ok(&["work", &id], &[]);
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question"), ("FAKE_NO_ID", "1")],
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert!(
+        s.wait_for(&id, &[])
+            .contains("01-dev: question for the person in ")
+    );
+    let o = s
+        .command(&["session", "answer", &id, &question], &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            let _ = child.stdin.take().unwrap().write_all(b"Yes.");
+            child.wait_with_output()
+        })
+        .unwrap();
+    loop_checked_refused(
+        o,
+        &["session", "answer"],
+        "the opencode session id of 01-dev is not in its log, so blt-loop cannot resume it.\nNext: show the log ",
+    );
+
+    let noise = add(&s.main, "Opencode noise");
+    s.ok(&["work", &noise], &[]);
+    s.ok(
+        &["session", "start", &noise, "dev"],
+        &[("FAKE_BRACE_NOISE", "1")],
+    );
+    assert_eq!(s.wait_for(&noise, &[]), "01-dev: ended, exit code 0\n");
+    let report = s.ok(&["report", &noise], &[]);
+    let row = report
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("dev"))
+        .unwrap_or_else(|| panic!("{report}"));
+    let cells: Vec<&str> = row.split_whitespace().skip(7).collect();
+    assert_eq!(cells, ["10", "8", "7", "2"], "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_probe_runs_opencode() {
+    let s = Supervised::new("sopencode-probe", &["opencode"]);
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "opencode", "provider/model", "high"],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe opencode, provider/model, high: ok\n"
+    );
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "opencode", "provider/model", ""],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe opencode, provider/model, default effort: ok\n"
+    );
+    let calls: Vec<Vec<String>> = s.calls().into_iter().map(|(_, a)| a).collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0][..6],
+        [
+            "run",
+            "--auto",
+            "--format",
+            "json",
+            "--model",
+            "provider/model#high"
+        ]
+    );
+    assert_eq!(
+        calls[1][..6],
+        [
+            "run",
+            "--auto",
+            "--format",
+            "json",
+            "--model",
+            "provider/model"
+        ]
+    );
+    assert!(
+        calls[0][6].contains("printf '%s-%s' blt-loop probe-ok"),
+        "{:?}",
+        calls[0]
     );
 }
 
@@ -27370,6 +27708,7 @@ fn loop_install_and_uninstall() {
     let codex = home.join(".agents/skills/blt-loop");
     let antigravity_cli = home.join(".gemini/antigravity-cli/skills/blt-loop");
     let antigravity_config = home.join(".gemini/config/skills/blt-loop");
+    let opencode = home.join(".config/opencode/skills/blt-loop");
     let link = home.join(".local/bin/blt-loop");
 
     fs::create_dir_all(&codex).unwrap();
@@ -27380,11 +27719,19 @@ fn loop_install_and_uninstall() {
     assert!(codex.join("notes.md").is_file());
     fs::remove_dir_all(&codex).unwrap();
 
-    std::os::unix::fs::symlink(&source, &codex).unwrap();
+    let dummy = home.join("dummy-skill");
+    fs::create_dir_all(&dummy).unwrap();
+    std::os::unix::fs::symlink(&dummy, &codex).unwrap();
     let o = install(&[], None);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
     assert_eq!(fs::read_link(&link).unwrap(), claude.join("bin/loop"));
-    for skill in [&claude, &codex, &antigravity_cli, &antigravity_config] {
+    for skill in [
+        &claude,
+        &codex,
+        &antigravity_cli,
+        &antigravity_config,
+        &opencode,
+    ] {
         assert!(
             !fs::symlink_metadata(skill)
                 .unwrap()
@@ -27451,6 +27798,7 @@ fn loop_install_and_uninstall() {
         home.join(".agents/skills"),
         home.join(".gemini/antigravity-cli/skills"),
         home.join(".gemini/config/skills"),
+        home.join(".config/opencode/skills"),
     ] {
         let names = sorted(
             fs::read_dir(&skills_root)
@@ -27469,7 +27817,9 @@ fn loop_install_and_uninstall() {
     assert!(o.status.success());
     assert!(!antigravity_cli.exists() && !antigravity_config.exists());
     assert!(
-        claude.join("SKILL.md").is_file() && codex.join("SKILL.md").is_file(),
+        claude.join("SKILL.md").is_file()
+            && codex.join("SKILL.md").is_file()
+            && opencode.join("SKILL.md").is_file(),
         "--uninstall --agy keeps the other clients"
     );
 
@@ -27509,6 +27859,7 @@ fn loop_install_and_uninstall() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("removed the blt-loop command"));
     assert!(!claude.exists() && !codex.exists());
     assert!(!antigravity_cli.exists() && !antigravity_config.exists());
+    assert!(!opencode.exists());
     assert!(
         fs::symlink_metadata(&link).is_err(),
         "the command is removed"
@@ -27528,8 +27879,10 @@ fn loop_install_and_uninstall() {
         );
     }
     assert!(
-        empty(&home.join(".claude/skills")) && empty(&home.join(".agents/skills")),
-        "--agy installs nothing for Claude Code, Codex, or Devin"
+        empty(&home.join(".claude/skills"))
+            && empty(&home.join(".agents/skills"))
+            && !opencode.exists(),
+        "--agy installs nothing for Claude Code, Codex, Devin, or OpenCode"
     );
     let o = install(&["--uninstall", "--agy"], None);
     assert!(o.status.success());
@@ -27539,8 +27892,8 @@ fn loop_install_and_uninstall() {
     let o = install(&["--codex", &format!("--bin={}", other.display())], None);
     assert!(o.status.success());
     assert!(
-        !antigravity_cli.exists() && !antigravity_config.exists(),
-        "--codex does not install Antigravity"
+        !antigravity_cli.exists() && !antigravity_config.exists() && !opencode.exists(),
+        "--codex does not install Antigravity or OpenCode"
     );
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(
@@ -27704,6 +28057,65 @@ fn loop_install_places_each_skill_where_config_looks() {
 
 #[cfg(unix)]
 #[test]
+fn loop_install_places_the_opencode_skill_when_needed() {
+    let home = dir("loop-opencode-home");
+    let xdg = dir("loop-opencode-config");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let install = |args: &[&str]| {
+        Command::new(source.join("install.sh"))
+            .args(args)
+            .env("HOME", &*home)
+            .env("XDG_CONFIG_HOME", &*xdg)
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let o = install(&["--opencode"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let skill = xdg.join("opencode/skills/blt-loop");
+    assert!(skill.join("SKILL.md").is_file());
+    assert!(skill.join("bin/loop").is_file());
+    assert!(!home.join(".claude/skills").exists());
+    assert!(!home.join(".agents/skills").exists());
+    assert!(!home.join(".gemini").exists());
+    let text = fs::read_to_string(skill.join("SKILL.md")).unwrap();
+    assert!(
+        text.contains(&format!(
+            "- OpenCode: `{}/opencode/skills/blt-loop`",
+            xdg.display()
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "Bash({}/opencode/skills/blt-loop/bin/loop:*)",
+            xdg.display()
+        )),
+        "{text}"
+    );
+    let o = install(&["--opencode", "--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(!skill.exists());
+
+    let o = install(&["--codex"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(home.join(".agents/skills/blt-loop/SKILL.md").is_file());
+    let o = install(&["--opencode"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(
+        !skill.exists(),
+        "OpenCode already finds the .agents copy, so the installer adds no copy"
+    );
+    let o = install(&["--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(!home.join(".agents/skills/blt-loop").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_install_alias_files_and_removal() {
     let home = dir("loop-alias");
     let extra = dir("loop-alias-claude");
@@ -27728,6 +28140,7 @@ fn loop_install_alias_files_and_removal() {
             home.join(".agents/skills"),
             home.join(".gemini/antigravity-cli/skills"),
             home.join(".gemini/config/skills"),
+            home.join(".config/opencode/skills"),
         ]
     };
     let check_alias = |root: &Path, alias: &str, claude_cfg: &Path| {
@@ -27853,6 +28266,11 @@ fn loop_install_alias_files_and_removal() {
     assert_eq!(fs::read_to_string(&short_note).unwrap(), "short\n");
     assert!(claude_cfg.join("skills/blt-loop/SKILL.md").is_file());
     assert!(home.join(".agents/skills/short/SKILL.md").is_file());
+    assert!(
+        home.join(".config/opencode/skills/short/SKILL.md")
+            .is_file(),
+        "--remove-alias --claude keeps the other clients"
+    );
 
     let codex_short_note = home.join(".agents/skills/short/codex-note.txt");
     fs::write(&codex_short_note, "codex\n").unwrap();
@@ -27890,6 +28308,13 @@ fn loop_install_alias_files_and_removal() {
     assert!(!claude_cfg.join("skills/blt-loop").exists());
     assert!(home.join(".agents/skills/bl/SKILL.md").is_file());
     assert!(home.join(".agents/skills/blt-loop/SKILL.md").is_file());
+    assert!(
+        home.join(".config/opencode/skills/bl/SKILL.md").is_file()
+            && home
+                .join(".config/opencode/skills/blt-loop/SKILL.md")
+                .is_file(),
+        "--uninstall --claude keeps the other clients"
+    );
 
     let o = install(&["--uninstall"], Some(&claude_cfg));
     assert!(o.status.success());
@@ -28144,6 +28569,7 @@ fn loop_install_alias_install_failures_keep_old_files() {
         home.join(".agents/skills"),
         home.join(".gemini/antigravity-cli/skills"),
         home.join(".gemini/config/skills"),
+        home.join(".config/opencode/skills"),
     ];
 
     let o = install(&["--alias=bl"]);

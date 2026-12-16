@@ -288,11 +288,48 @@ const ANTIGRAVITY_BUILTINS: &[&str] = &[
     "workflows",
 ];
 
+const OPENCODE_BUILTINS: &[&str] = &[
+    "acp",
+    "agent",
+    "api",
+    "auth",
+    "compact",
+    "config",
+    "continue",
+    "debug",
+    "editor",
+    "exit",
+    "help",
+    "init",
+    "mcp",
+    "mini",
+    "models",
+    "new",
+    "pair",
+    "plugin",
+    "redo",
+    "run",
+    "serve",
+    "service",
+    "session",
+    "sessions",
+    "share",
+    "stats",
+    "themes",
+    "timeline",
+    "undo",
+    "uninstall",
+    "unshare",
+    "update",
+    "upgrade",
+];
+
 #[derive(Clone, Copy, Default)]
 struct Agents {
     claude: bool,
     codex: bool,
     agy: bool,
+    opencode: bool,
 }
 
 impl Agents {
@@ -301,6 +338,7 @@ impl Agents {
             claude: true,
             codex: true,
             agy: true,
+            opencode: true,
         }
     }
 
@@ -314,6 +352,7 @@ impl Agents {
                 "claude" => agents.claude = true,
                 "codex" => agents.codex = true,
                 "agy" => agents.agy = true,
+                "opencode" => agents.opencode = true,
                 _ => {}
             }
         }
@@ -327,11 +366,13 @@ struct Displays {
     codex: Option<OsString>,
     agy_cli: Option<OsString>,
     agy_config: Option<OsString>,
+    opencode: Option<OsString>,
 }
 
 struct Options {
     home: PathBuf,
     claude_config: Option<PathBuf>,
+    xdg_config: Option<PathBuf>,
     agents: Agents,
     alias: Option<OsString>,
     next: Option<String>,
@@ -349,6 +390,7 @@ impl Options {
         Self {
             home: PathBuf::new(),
             claude_config: None,
+            xdg_config: None,
             agents: Agents::all(),
             alias: None,
             next: None,
@@ -378,6 +420,8 @@ fn parse(args: &[OsString]) -> Option<(OsString, Options)> {
             opts.home = PathBuf::from(value);
         } else if let Some(value) = option_value(arg, "claude-config-dir") {
             opts.claude_config = (!value.is_empty()).then(|| PathBuf::from(value));
+        } else if let Some(value) = option_value(arg, "xdg-config-home") {
+            opts.xdg_config = (!value.is_empty()).then(|| PathBuf::from(value));
         } else if let Some(value) = option_value(arg, "agents") {
             opts.agents = Agents::parse(&value.to_string_lossy());
         } else if let Some(value) = option_value(arg, "alias") {
@@ -405,8 +449,10 @@ fn parse(args: &[OsString]) -> Option<(OsString, Options)> {
             opts.displays.codex = Some(value);
         } else if let Some(value) = option_value(arg, "display-antigravity-cli") {
             opts.displays.agy_cli = Some(value);
+        } else if let Some(value) = option_value(arg, "display-antigravity-config") {
+            opts.displays.agy_config = Some(value);
         } else {
-            opts.displays.agy_config = Some(option_value(arg, "display-antigravity-config")?);
+            opts.displays.opencode = Some(option_value(arg, "display-opencode")?);
         }
     }
     if opts.home.as_os_str().is_empty() {
@@ -438,6 +484,13 @@ fn agy_cli_skills(opts: &Options) -> PathBuf {
 
 fn agy_config_skills(opts: &Options) -> PathBuf {
     opts.home.join(".gemini/config/skills")
+}
+
+fn opencode_skills(opts: &Options) -> PathBuf {
+    opts.xdg_config
+        .clone()
+        .unwrap_or_else(|| opts.home.join(".config"))
+        .join("opencode/skills")
 }
 
 fn valid_alias_name(bytes: &[u8]) -> bool {
@@ -633,6 +686,9 @@ fn validate_alias(opts: &Options) -> Result<(), String> {
     if opts.agents.agy && ANTIGRAVITY_BUILTINS.contains(&name) {
         return Err("it is a built-in command of Google Antigravity".into());
     }
+    if opts.agents.opencode && OPENCODE_BUILTINS.contains(&name) {
+        return Err("it is a built-in command of OpenCode".into());
+    }
     for entry in entries(opts) {
         let path = entry.root.join(alias);
         if path_conflicts(&path) {
@@ -703,6 +759,19 @@ fn entries(opts: &Options) -> Vec<Entry> {
             root,
             display: "Antigravity 2.0",
         });
+    }
+    if opts.agents.opencode {
+        let root = opencode_skills(opts);
+        let skill = root.join("blt-loop");
+        let shared = opts.home.join(".claude/skills/blt-loop/SKILL.md").is_file()
+            || opts.home.join(".agents/skills/blt-loop/SKILL.md").is_file();
+        if fs::symlink_metadata(&skill).is_ok() || !shared {
+            list.push(Entry {
+                skill,
+                root,
+                display: "OpenCode",
+            });
+        }
     }
     list
 }
@@ -857,6 +926,15 @@ fn load_source(opts: &Options) -> Result<Source, String> {
         &display_bytes(
             opts.displays.agy_config.as_ref(),
             &agy_config_skills(opts).join("blt-loop"),
+            &opts.home,
+        ),
+    );
+    transformed = replace_bytes(
+        transformed,
+        b"~/.config/opencode/skills/blt-loop",
+        &display_bytes(
+            opts.displays.opencode.as_ref(),
+            &opencode_skills(opts).join("blt-loop"),
             &opts.home,
         ),
     );
@@ -1328,6 +1406,7 @@ impl Tx {
             codex_skills(opts),
             agy_cli_skills(opts),
             agy_config_skills(opts),
+            opencode_skills(opts),
         ] {
             let skill = root.join("blt-loop");
             for candidate in [skill.join("bin/loop.exe"), skill.join("bin/loop")] {

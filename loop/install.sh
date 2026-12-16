@@ -6,15 +6,18 @@ CLAUDE_SKILLS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
 CODEX_SKILLS="$HOME/.agents/skills"
 ANTIGRAVITY_CLI_SKILLS="$HOME/.gemini/antigravity-cli/skills"
 ANTIGRAVITY_CONFIG_SKILLS="$HOME/.gemini/config/skills"
+OPENCODE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+OPENCODE_SKILLS="$OPENCODE_CONFIG/opencode/skills"
 CLAUDE_SKILL="$CLAUDE_SKILLS/blt-loop"
 CODEX_SKILL="$CODEX_SKILLS/blt-loop"
 ANTIGRAVITY_CLI_SKILL="$ANTIGRAVITY_CLI_SKILLS/blt-loop"
 ANTIGRAVITY_CONFIG_SKILL="$ANTIGRAVITY_CONFIG_SKILLS/blt-loop"
+OPENCODE_SKILL="$OPENCODE_SKILLS/blt-loop"
 BIN_DIR="$HOME/.local/bin"
 
 usage() {
-    echo "usage: $0 [--claude | --codex | --agy] [--bin=DIR] [--alias=NAME | --remove-alias] [--uninstall]"
-    echo "Installs the blt-loop skill for Claude Code, Codex, Devin, and Google Antigravity (all by default)"
+    echo "usage: $0 [--claude | --codex | --agy | --opencode] [--bin=DIR] [--alias=NAME | --remove-alias] [--uninstall]"
+    echo "Installs the blt-loop skill for Claude Code, Codex, Devin, Google Antigravity, and OpenCode (all by default)"
     echo "and the blt-loop command in DIR (default ~/.local/bin)."
     echo "With --alias=NAME, installs a second skill NAME that calls blt-loop with the same arguments."
     exit 1
@@ -54,7 +57,7 @@ link_command() {
         return 0
     fi
     target=
-    for dir in "$CLAUDE_SKILL" "$CODEX_SKILL" "$ANTIGRAVITY_CLI_SKILL" "$ANTIGRAVITY_CONFIG_SKILL"; do
+    for dir in "$CLAUDE_SKILL" "$CODEX_SKILL" "$ANTIGRAVITY_CLI_SKILL" "$ANTIGRAVITY_CONFIG_SKILL" "$OPENCODE_SKILL"; do
         for candidate in "$dir/bin/loop.exe" "$dir/bin/loop"; do
             if [ -f "$candidate" ]; then
                 target="$candidate"
@@ -122,7 +125,7 @@ resolve_binary() {
 }
 
 installed_loop_binary() {
-    for dir in "$CLAUDE_SKILL" "$CODEX_SKILL" "$ANTIGRAVITY_CLI_SKILL" "$ANTIGRAVITY_CONFIG_SKILL"; do
+    for dir in "$CLAUDE_SKILL" "$CODEX_SKILL" "$ANTIGRAVITY_CLI_SKILL" "$ANTIGRAVITY_CONFIG_SKILL" "$OPENCODE_SKILL"; do
         for candidate in "$dir/bin/loop.exe" "$dir/bin/loop"; do
             if [ -f "$candidate" ]; then
                 printf '%s\n' "$candidate"
@@ -200,15 +203,17 @@ resolve_removal_binary() {
 claude=yes
 codex=yes
 antigravity=yes
+opencode=yes
 mode=install
 alias_name=
 alias_given=no
 remove_alias=no
 while [ $# -gt 0 ]; do
     case $1 in
-        --claude) codex=no; antigravity=no ;;
-        --codex) claude=no; antigravity=no ;;
-        --agy | --antigravity) claude=no; codex=no ;;
+        --claude) codex=no; antigravity=no; opencode=no ;;
+        --codex) claude=no; antigravity=no; opencode=no ;;
+        --agy | --antigravity) claude=no; codex=no; opencode=no ;;
+        --opencode) claude=no; codex=no; antigravity=no ;;
         --uninstall) mode=uninstall ;;
         --remove-alias) remove_alias=yes ;;
         --bin=?*) BIN_DIR=${1#--bin=} ;;
@@ -223,7 +228,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ "$claude" = no ] && [ "$codex" = no ] && [ "$antigravity" = no ] && usage
+[ "$claude" = no ] && [ "$codex" = no ] && [ "$antigravity" = no ] && [ "$opencode" = no ] && usage
 if [ "$remove_alias" = yes ] && [ "$alias_given" = yes ]; then
     usage
 fi
@@ -232,10 +237,11 @@ agents=
 [ "$claude" = yes ] && agents=claude
 [ "$codex" = yes ] && agents="${agents:+$agents,}codex"
 [ "$antigravity" = yes ] && agents="${agents:+$agents,}agy"
+[ "$opencode" = yes ] && agents="${agents:+$agents,}opencode"
 
 if [ "$mode" = uninstall ]; then
     if resolve_removal_binary; then
-        set -- __skill uninstall "--home=$HOME" "--claude-config-dir=${CLAUDE_CONFIG_DIR:-}" "--agents=$agents" "--source=$SRC"
+        set -- __skill uninstall "--home=$HOME" "--claude-config-dir=${CLAUDE_CONFIG_DIR:-}" "--xdg-config-home=${XDG_CONFIG_HOME:-}" "--agents=$agents" "--source=$SRC"
         if [ "$alias_given" = yes ]; then
             set -- "$@" "--alias=$alias_name" "--next=$0 --alias NAME"
         fi
@@ -253,6 +259,7 @@ if [ "$mode" = uninstall ]; then
         remove_skill_without_binary "$ANTIGRAVITY_CLI_SKILL" "Google Antigravity CLI"
         remove_skill_without_binary "$ANTIGRAVITY_CONFIG_SKILL" "Antigravity 2.0"
     fi
+    [ "$opencode" = yes ] && remove_skill_without_binary "$OPENCODE_SKILL" "OpenCode"
     link_command
     exit 0
 fi
@@ -262,7 +269,7 @@ if [ "$remove_alias" = yes ]; then
         echo "blt-loop: no blt-loop program is available to uninstall"
         exit 1
     fi
-    set -- __skill remove-alias "--home=$HOME" "--claude-config-dir=${CLAUDE_CONFIG_DIR:-}" "--agents=$agents"
+    set -- __skill remove-alias "--home=$HOME" "--claude-config-dir=${CLAUDE_CONFIG_DIR:-}" "--xdg-config-home=${XDG_CONFIG_HOME:-}" "--agents=$agents"
     BLT_LOOP_INTERNAL=1 "$binary" "$@"
     exit 0
 fi
@@ -287,6 +294,7 @@ resolve_binary
 set -- __skill install \
     "--home=$HOME" \
     "--claude-config-dir=${CLAUDE_CONFIG_DIR:-}" \
+    "--xdg-config-home=${XDG_CONFIG_HOME:-}" \
     "--agents=$agents" \
     "--source=$SRC" \
     "--binary=$binary" \
@@ -297,11 +305,12 @@ set -- __skill install \
     "--display-codex=$(display "$CODEX_SKILL")" \
     "--display-antigravity-cli=$(display "$ANTIGRAVITY_CLI_SKILL")" \
     "--display-antigravity-config=$(display "$ANTIGRAVITY_CONFIG_SKILL")" \
+    "--display-opencode=$(display "$OPENCODE_SKILL")" \
     "--bin-dir=$BIN_DIR"
 if [ "$alias_given" = yes ]; then
     set -- "$@" "--alias=$alias_name" "--next=$0 --alias NAME"
 fi
 BLT_LOOP_INTERNAL=1 "$binary" "$@"
-echo "start a role in a new session: /blt-loop ... (Claude Code or agy), \$blt-loop ... (Codex), or /agents:blt-loop ... (Devin)"
+echo "start a role in a new session: /blt-loop ... (Claude Code or agy), \$blt-loop ... (Codex), @blt-loop ... (OpenCode), or /agents:blt-loop ... (Devin)"
 command -v gh >/dev/null 2>&1 ||
     echo "blt-loop contribute and receive need gh: see https://cli.github.com, then run gh auth login"

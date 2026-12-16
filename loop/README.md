@@ -665,6 +665,25 @@ tried and `Next:`. Example: with issues B1 and B2 and profile `one`
 blt-loop navigate cruise B1 B2 --profile one
 ```
 
+`blt-loop navigate save [INSTRUCTION]` reads the transcript of the current
+Claude Code or Codex session and saves a short text in the loop state
+folder (`${XDG_STATE_HOME:-~/.local/state}/blt-loop/`), not in the
+repository or the notes. The text has the session ID, working folder,
+branch, files changed in the session, issue IDs that shell commands named,
+background tasks that had not ended at save time with their commands, the
+last state of the task list, the last exchanges between the person and the
+agent (no tool output), and the INSTRUCTION. The new session checks the
+background tasks before it starts work. Save prints the number of the
+saved text and the next step. For another agent, `save` refuses and says
+the state is in the open threads.
+
+`blt-loop navigate load` lists the saved texts with number, date and
+INSTRUCTION. `blt-loop navigate load N` prints text N as context for the
+new session. When the text has an INSTRUCTION, the navigator does it as
+the person's next message. For example, run
+`blt-loop navigate save INSTRUCTION` with INSTRUCTION set to
+`continue the talk`, then in the new session run `blt-loop navigate load N`.
+
 The notes are plain Markdown files in one directory. Notes can stay in one
 set (`general` in the root directory) or split into chapters under
 `chapters/NAME/`. Each chapter has the same files:
@@ -734,6 +753,9 @@ nothing (`blt-loop navigate` prints them in its rules):
     rename topic [CHAPTER.]TOPIC NEW
     pause
     resume
+    save [INSTRUCTION]
+    load
+    load N
 
 TOPIC is a topic name, THREAD is `TN` with its number, CHAPTER is a
 chapter name. In `decide TOPIC -- TEXT`, text after `--` is literal,

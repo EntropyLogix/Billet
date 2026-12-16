@@ -22291,6 +22291,8 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate rename topic [CHAPTER.]TOPIC NEW",
             "navigate pause",
             "navigate resume",
+            "navigate save [INSTRUCTION]",
+            "navigate load [N]",
         ]
     );
     fn expand(form: &str) -> Vec<String> {
@@ -41963,6 +41965,28 @@ impl Navigator {
 }
 
 #[cfg(unix)]
+fn nav_run_env(
+    n: &Navigator,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> (Option<i32>, String, String) {
+    let mut command = n.command(&n.main, args);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    n.output(command)
+}
+
+#[cfg(unix)]
+fn nav_write_jsonl(path: &Path, lines: &[Value]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+    fs::write(path, format!("{}\n", text.join("\n"))).unwrap();
+}
+
+#[cfg(unix)]
 fn dated(line: &str, start: &str) -> String {
     let rest = line.strip_prefix(start).unwrap_or_else(|| panic!("{line}"));
     let date = &rest[..10];
@@ -44201,6 +44225,17 @@ fn loop_navigator_role_text_and_docs() {
         flat_role.contains("Each edit changes all its files in one step or none."),
         "{role}"
     );
+    assert!(
+        flat_role.contains("When the context runs low, put the state in an open thread"),
+        "{role}"
+    );
+    assert!(flat_role.contains("navigate save"), "{role}");
+    assert!(flat_role.contains("navigate load N"), "{role}");
+    assert!(
+        flat_role
+            .contains("When a loaded text has an INSTRUCTION, do it as the person's next message."),
+        "{role}"
+    );
     assert!(!role.to_lowercase().contains("language"), "{role}");
     for banned in [
         "auth", "billing", "backend", "frontend", "mobile", "web", "infra", "api",
@@ -44279,11 +44314,609 @@ fn loop_navigator_role_text_and_docs() {
         "`Not committed: REASON`",
         "`Commit notes: on`",
         "`Commit notes: off`",
+        "`blt-loop navigate save [INSTRUCTION]`",
+        "`blt-loop navigate load`",
+        "`blt-loop navigate load N`",
+        "INSTRUCTION",
     ] {
         assert!(
             flat_doc.contains(needle),
             "missing `{needle}` in loop/README.md:\n{nav_doc}"
         );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_and_load_claude_session() {
+    let (n, _git) = Navigator::new("navsaveclaude");
+    n.ok(&["make"]);
+    let main = n.main.to_string_lossy().to_string();
+    let claude = n.home.join("claude");
+    let transcript = claude.join("projects/project/s1.jsonl");
+    let lines = vec![
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T10:00:00.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "sessionId": "s1",
+            "message": {"role": "user", "content": [
+                {"type": "text", "text": "first question"}
+            ]}
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-16T10:00:05.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m1", "role": "assistant", "content": [
+                {"type": "text", "text": "first answer"},
+                {"type": "tool_use", "id": "w1", "name": "Write",
+                 "input": {"file_path": format!("{main}/src/a.rs"), "content": "x"}},
+                {"type": "tool_use", "id": "b1", "name": "Bash",
+                 "input": {"command": "blt note B12 'work' && echo B34"}},
+                {"type": "tool_use", "id": "t1", "name": "TaskCreate",
+                 "input": {"subject": "review the notes", "description": "long"}}
+            ]}
+        }),
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T10:00:06.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "w1", "content": "SECRET_WRITE_OUTPUT"},
+                {"type": "tool_result", "tool_use_id": "b1", "content": "SECRET_SHELL_OUTPUT"},
+                {"type": "tool_result", "tool_use_id": "t1",
+                 "content": "Task #1 created successfully: review the notes"}
+            ]}
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-16T10:00:07.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m2", "role": "assistant", "content": [
+                {"type": "tool_use", "id": "t2", "name": "TaskUpdate",
+                 "input": {"taskId": "1", "status": "in_progress"}}
+            ]}
+        }),
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T10:00:08.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t2", "content": "Updated task #1 status"}
+            ]}
+        }),
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T10:00:10.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user",
+                        "content": "<command-name>/blt-loop</command-name>\n<command-args>navigate</command-args>"}
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-16T10:00:12.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m3", "role": "assistant", "content": [
+                {"type": "text", "text": "slash reply"}
+            ]}
+        }),
+    ];
+    nav_write_jsonl(&transcript, &lines);
+    let before = tree_bytes_b23(&n.main);
+    let env = [
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "s1"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ];
+    let (code, out, err) = nav_run_env(&n, &["save", "continue the talk"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("Saved navigator state 1: "), "{out}");
+    assert!(
+        out.contains(
+            "Next: start a new session with blt-loop navigate, then run blt-loop navigate load 1\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        tree_bytes_b23(&n.main),
+        before,
+        "save changed the project or notes"
+    );
+    let mut found = Vec::new();
+    files_named(&n.home.join(".state"), "1.txt", &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let saved = fs::read_to_string(&found[0]).unwrap();
+
+    let (code, out, err) = nav_run_env(&n, &["load"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.starts_with("Saved navigator states:\n1. "), "{out}");
+    assert!(out.contains("INSTRUCTION: continue the talk\n"), "{out}");
+
+    let (code, out, err) = nav_run_env(&n, &["load", "1"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(out, saved);
+    for needle in [
+        "Session ID: s1",
+        &format!("Working folder: {main}"),
+        "Branch: main",
+        "src/a.rs",
+        "B12",
+        "B34",
+        "first question",
+        "first answer",
+        "/blt-loop navigate",
+        "slash reply",
+        "INSTRUCTION: continue the talk",
+        "[in_progress] review the notes",
+    ] {
+        assert!(out.contains(needle), "missing {needle:?}: {out}");
+    }
+    assert!(
+        out.contains("/blt-loop navigate\n\n### Agent (last response in this turn)\nslash reply"),
+        "{out}"
+    );
+    assert!(!out.contains("SECRET_WRITE_OUTPUT"), "{out}");
+    assert!(!out.contains("SECRET_SHELL_OUTPUT"), "{out}");
+
+    let err = n.refused(&["load", "2"]);
+    assert!(
+        err.contains("blt-loop: there is no saved navigator state 2.\n"),
+        "{err}"
+    );
+    assert!(err.contains("Next: "), "{err}");
+
+    let (code, out, err) = nav_run_env(&n, &["save", "second instruction"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved navigator state 2: "), "{out}");
+    let list = n.ok(&["load"]);
+    assert!(
+        list.contains("1. ") && list.contains("INSTRUCTION: continue the talk\n"),
+        "{list}"
+    );
+    assert!(
+        list.contains("2. ") && list.contains("INSTRUCTION: second instruction\n"),
+        "{list}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_and_load_codex_session() {
+    let (n, _git) = Navigator::new("navsavecodex");
+    n.ok(&["make"]);
+    let main = n.main.to_string_lossy().to_string();
+    let codex = n.home.join("codex");
+    let transcript = codex.join("sessions/2026/12/16/rollout-2026-12-16T10-00-00-c1.jsonl");
+    let lines = vec![
+        json!({
+            "type": "session_meta",
+            "timestamp": "2026-12-16T10:00:00.000Z",
+            "payload": {"session_id": "c1", "id": "c1", "cwd": main,
+                        "git": {"branch": "main"}}
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-12-16T10:00:01.000Z",
+            "payload": {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "codex question"}
+            ]}
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-12-16T10:00:02.000Z",
+            "payload": {"type": "message", "id": "a1", "role": "assistant", "content": [
+                {"type": "output_text", "text": "codex reply"}
+            ]}
+        }),
+        json!({
+            "type": "response_item",
+            "payload": {"type": "custom_tool_call", "name": "apply_patch", "call_id": "p1",
+                        "input": "*** Begin Patch\n*** Update File: src/codex.rs\n@@\n+x\n*** End Patch\n"}
+        }),
+        json!({
+            "type": "response_item",
+            "payload": {"type": "custom_tool_call_output", "call_id": "p1",
+                        "output": "SECRET_PATCH_OUTPUT"}
+        }),
+        json!({
+            "type": "response_item",
+            "payload": {"type": "function_call", "name": "exec_command", "call_id": "e1",
+                        "arguments": "{\"cmd\":\"blt note B34 work\"}"}
+        }),
+        json!({
+            "type": "response_item",
+            "payload": {"type": "function_call_output", "call_id": "e1",
+                        "output": "SECRET_CODEX_OUTPUT"}
+        }),
+        json!({
+            "type": "response_item",
+            "payload": {"type": "function_call", "name": "update_plan", "call_id": "u1",
+                        "arguments": "{\"plan\":[{\"step\":\"check the notes\",\"status\":\"completed\"},{\"step\":\"write the notes\",\"status\":\"in_progress\"}]}"}
+        }),
+        json!({
+            "type": "response_item",
+            "payload": {"type": "function_call_output", "call_id": "u1",
+                        "output": "Plan updated"}
+        }),
+    ];
+    nav_write_jsonl(&transcript, &lines);
+    let env = [
+        ("CODEX_THREAD_ID", "c1"),
+        ("CODEX_HOME", codex.to_str().unwrap()),
+    ];
+    let (code, out, err) = nav_run_env(&n, &["save", "continue codex"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved navigator state 1: "), "{out}");
+    let mut found = Vec::new();
+    files_named(&n.home.join(".state"), "1.txt", &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let saved = fs::read_to_string(&found[0]).unwrap();
+    let (code, out, err) = nav_run_env(&n, &["load", "1"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(out, saved);
+    for needle in [
+        "Session ID: c1",
+        &format!("Working folder: {main}"),
+        "Branch: main",
+        "src/codex.rs",
+        "B34",
+        "codex question",
+        "codex reply",
+        "check the notes",
+        "[completed] check the notes",
+        "[in_progress] write the notes",
+        "INSTRUCTION: continue codex",
+    ] {
+        assert!(out.contains(needle), "missing {needle:?}: {out}");
+    }
+    assert!(!out.contains("SECRET_PATCH_OUTPUT"), "{out}");
+    assert!(!out.contains("SECRET_CODEX_OUTPUT"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_lists_background_tasks_task_state_and_slash_reply() {
+    let (n, _git) = Navigator::new("navsavebackground");
+    n.ok(&["make"]);
+    let main = n.main.to_string_lossy().to_string();
+    let claude = n.home.join("claude");
+    let transcript = claude.join("projects/project/bg.jsonl");
+    let lines = vec![
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T11:00:00.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user", "content": "start work"}
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-16T11:00:01.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m1", "role": "assistant", "content": [
+                {"type": "tool_use", "id": "bg1", "name": "Bash",
+                 "input": {"command": "sleep 100", "run_in_background": true}},
+                {"type": "tool_use", "id": "bg2", "name": "Bash",
+                 "input": {"command": "echo finished_bg", "run_in_background": true}},
+                {"type": "tool_use", "id": "sh1", "name": "Bash",
+                 "input": {"command": "blt note B77 work"}},
+                {"type": "tool_use", "id": "todo1", "name": "TodoWrite",
+                 "input": {"todos": [
+                     {"content": "first task", "status": "completed"},
+                     {"content": "second task", "status": "in_progress"}
+                 ]}}
+            ]}
+        }),
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T11:00:02.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "bg1",
+                 "content": "Command running in background with ID: task1. Output is being written."},
+                {"type": "tool_result", "tool_use_id": "bg2",
+                 "content": "Command running in background with ID: task2. Output is being written."},
+                {"type": "tool_result", "tool_use_id": "sh1",
+                 "content": "TOOL_OUTPUT_MARKER"}
+            ]}
+        }),
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T11:00:03.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user", "content": [
+                {"type": "text",
+                 "text": "<task-notification>\n<task-id>task2</task-id>\n<tool-use-id>bg2</tool-use-id>\n<status>completed</status>\n</task-notification>"}
+            ]}
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-16T11:00:04.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m2", "role": "assistant", "content": [
+                {"type": "text", "text": "work reply"}
+            ]}
+        }),
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-16T11:00:05.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user",
+                        "content": "<command-name>/blt-loop</command-name>\n<command-args>navigate</command-args>"}
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-16T11:00:06.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m3", "role": "assistant", "content": [
+                {"type": "text", "text": "slash reply"}
+            ]}
+        }),
+    ];
+    nav_write_jsonl(&transcript, &lines);
+    let env = [
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "bg"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ];
+    let (code, out, err) = nav_run_env(&n, &["save"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved navigator state 1: "), "{out}");
+    let mut found = Vec::new();
+    files_named(&n.home.join(".state"), "1.txt", &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let saved = fs::read_to_string(&found[0]).unwrap();
+    for needle in [
+        "sleep 100",
+        "B77",
+        "first task",
+        "[completed] first task",
+        "[in_progress] second task",
+        "/blt-loop navigate",
+        "slash reply",
+    ] {
+        assert!(saved.contains(needle), "missing {needle:?}: {saved}");
+    }
+    assert!(
+        saved.contains("/blt-loop navigate\n\n### Agent (last response in this turn)\nslash reply"),
+        "{saved}"
+    );
+    assert!(!saved.contains("echo finished_bg"), "{saved}");
+    assert!(!saved.contains("TOOL_OUTPUT_MARKER"), "{saved}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_refuses_other_agents_and_lists_none() {
+    let (n, _git) = Navigator::new("navsaveother");
+    let (code, out, err) = nav_run_env(&n, &["save"], &[("ANTIGRAVITY_AGENT", "1")]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.starts_with("blt-loop: no session reader for agy; the state is in the open threads\n"),
+        "{err}"
+    );
+    assert!(err.lines().any(|line| line.starts_with("Next: ")), "{err}");
+
+    let out = n.ok(&["load"]);
+    assert_eq!(
+        out,
+        "No saved navigator states.\nNext: blt-loop navigate save\n"
+    );
+    let err = n.refused(&["load", "1"]);
+    assert!(
+        err.contains("blt-loop: there is no saved navigator state 1.\n"),
+        "{err}"
+    );
+    assert!(err.contains("Next: "), "{err}");
+    let err = n.refused(&["load", "x"]);
+    assert!(err.contains("is not a saved state number."), "{err}");
+    assert!(err.contains("Next: "), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_refuses_missing_session_id_transcript() {
+    let (n, _git) = Navigator::new("navsavemissingsid");
+    n.ok(&["make"]);
+    let main = n.main.to_string_lossy().to_string();
+    let claude = n.home.join("claude");
+    let other = claude.join("projects/project/other.jsonl");
+    nav_write_jsonl(
+        &other,
+        &[
+            json!({
+                "type": "user",
+                "timestamp": "2026-12-16T10:00:00.000Z",
+                "cwd": main,
+                "gitBranch": "main",
+                "sessionId": "other",
+                "message": {"role": "user", "content": "question"}
+            }),
+            json!({
+                "type": "assistant",
+                "timestamp": "2026-12-16T10:00:01.000Z",
+                "cwd": main,
+                "gitBranch": "main",
+                "message": {"id": "m1", "role": "assistant", "content": [
+                    {"type": "text", "text": "OTHER SESSION TEXT"}
+                ]}
+            }),
+        ],
+    );
+    let (code, out, err) = nav_run_env(
+        &n,
+        &["save"],
+        &[
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "nope"),
+            ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.starts_with("blt-loop: the current session transcript was not found.\n"),
+        "{err}"
+    );
+    assert!(err.lines().any(|line| line.starts_with("Next: ")), "{err}");
+    assert_eq!(
+        n.ok(&["load"]),
+        "No saved navigator states.\nNext: blt-loop navigate save\n"
+    );
+    if n.home.join(".state").exists() {
+        let mut found = Vec::new();
+        files_named(&n.home.join(".state"), "1.txt", &mut found);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    let (code, out, err) = nav_run_env(
+        &n,
+        &["save"],
+        &[
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved navigator state 1: "), "{out}");
+    assert!(n.ok(&["load", "1"]).contains("OTHER SESSION TEXT"));
+
+    let (n2, _git2) = Navigator::new("navsavemissingcodex");
+    n2.ok(&["make"]);
+    let main2 = n2.main.to_string_lossy().to_string();
+    let codex = n2.home.join("codex");
+    let other_codex = codex.join("sessions/2026/12/16/rollout-2026-12-16T10-00-00-other.jsonl");
+    nav_write_jsonl(
+        &other_codex,
+        &[
+            json!({
+                "type": "session_meta",
+                "timestamp": "2026-12-16T10:00:00.000Z",
+                "payload": {"session_id": "other", "id": "other", "cwd": main2,
+                            "git": {"branch": "main"}}
+            }),
+            json!({
+                "type": "response_item",
+                "timestamp": "2026-12-16T10:00:01.000Z",
+                "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "codex question"}
+                ]}
+            }),
+            json!({
+                "type": "response_item",
+                "timestamp": "2026-12-16T10:00:02.000Z",
+                "payload": {"type": "message", "id": "a1", "role": "assistant", "content": [
+                    {"type": "output_text", "text": "OTHER CODEX TEXT"}
+                ]}
+            }),
+        ],
+    );
+    let (code, out, err) = nav_run_env(
+        &n2,
+        &["save"],
+        &[
+            ("CODEX_THREAD_ID", "nope"),
+            ("CODEX_HOME", codex.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.starts_with("blt-loop: the current session transcript was not found.\n"),
+        "{err}"
+    );
+    assert!(err.lines().any(|line| line.starts_with("Next: ")), "{err}");
+    assert_eq!(
+        n2.ok(&["load"]),
+        "No saved navigator states.\nNext: blt-loop navigate save\n"
+    );
+    if n2.home.join(".state").exists() {
+        let mut found = Vec::new();
+        files_named(&n2.home.join(".state"), "1.txt", &mut found);
+        assert!(found.is_empty(), "{found:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_refuses_empty_transcript() {
+    let (n, _git) = Navigator::new("navsaveempty");
+    n.ok(&["make"]);
+    let claude = n.home.join("claude");
+    let empty = claude.join("projects/project/s9.jsonl");
+    fs::create_dir_all(empty.parent().unwrap()).unwrap();
+    fs::write(&empty, "").unwrap();
+    let (code, out, err) = nav_run_env(
+        &n,
+        &["save"],
+        &[
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "s9"),
+            ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.starts_with("blt-loop: no exchange was read from the session transcript.\n"),
+        "{err}"
+    );
+    assert!(err.lines().any(|line| line.starts_with("Next: ")), "{err}");
+    assert_eq!(
+        n.ok(&["load"]),
+        "No saved navigator states.\nNext: blt-loop navigate save\n"
+    );
+    if n.home.join(".state").exists() {
+        let mut found = Vec::new();
+        files_named(&n.home.join(".state"), "1.txt", &mut found);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    let invalid = claude.join("projects/project/s10.jsonl");
+    fs::write(&invalid, "not json\n").unwrap();
+    let (code, out, err) = nav_run_env(
+        &n,
+        &["save"],
+        &[
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "s10"),
+            ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.starts_with("blt-loop: no exchange was read from the session transcript.\n"),
+        "{err}"
+    );
+    assert!(err.lines().any(|line| line.starts_with("Next: ")), "{err}");
+    assert_eq!(
+        n.ok(&["load"]),
+        "No saved navigator states.\nNext: blt-loop navigate save\n"
+    );
+    if n.home.join(".state").exists() {
+        let mut found = Vec::new();
+        files_named(&n.home.join(".state"), "1.txt", &mut found);
+        assert!(found.is_empty(), "{found:?}");
     }
 }
 

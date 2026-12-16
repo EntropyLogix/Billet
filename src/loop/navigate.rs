@@ -2,6 +2,7 @@ mod batch;
 mod commit;
 mod edits;
 mod model;
+mod save;
 mod views;
 
 use crate::config::{self, LoopFile, ProjectConfig};
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 const MARK: &[u8] = b"<!-- blt-loop navigator v1 -->";
-const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume";
+const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N]";
 const GENERAL: &[u8] = b"general";
 type ChapterState = (Vec<u8>, Option<(Vec<u8>, Vec<u8>)>);
 const ROLE: &str = include_str!("../../loop/roles/navigator.md");
@@ -1765,8 +1766,15 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         }
         b"pause" if rest.is_empty() => nav.pause(),
         b"resume" if rest.is_empty() => nav.resume(),
+        b"save" if rest.is_empty() => nav.save_state(None),
+        b"save" => {
+            let instruction = joined(rest);
+            nav.save_state(Some(&instruction))
+        }
+        b"load" if rest.is_empty() => nav.load_list(),
+        b"load" if rest.len() == 1 => nav.load_state(rest[0]),
         b"make" | b"place" | b"commit" | b"chapter" | b"use" | b"topic" | b"decide" | b"open"
-        | b"done" | b"show" | b"move" | b"pause" | b"resume" => usage(),
+        | b"done" | b"show" | b"move" | b"pause" | b"resume" | b"load" => usage(),
         _ => Err(deny(&[
             &cat(&[b"unknown navigator command: ", first]),
             USAGE,

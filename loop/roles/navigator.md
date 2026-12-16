@@ -36,6 +36,11 @@ what is open, what comes next. Do no role work unless asked.
 - If the person starts a loop role in this navigator session, warn first:
   role work fills the navigator's context; propose another session; go on
   only if the person says so.
+- When the context runs low, put the state in an open thread
+  (`{{LOOP}} navigate open TOPIC TEXT`), run `{{LOOP}} navigate save` with
+  an INSTRUCTION, and tell the person to start a new session with
+  `{{LOOP}} navigate`, then `{{LOOP}} navigate load N`. When a loaded text
+  has an INSTRUCTION, do it as the person's next message.
 
 ## Chapters
 

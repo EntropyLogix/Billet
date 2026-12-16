@@ -9,6 +9,7 @@ mod jq_text;
 mod json;
 mod navigate;
 mod paths;
+mod proposals;
 mod receive;
 mod report;
 mod review_role;

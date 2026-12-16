@@ -575,6 +575,7 @@ mod tests {
             history: String::new(),
             rounds: 1,
             reopen_rounds: 0,
+            created_at: None,
             root: sand.0.clone(),
             blt_dir: None,
         };

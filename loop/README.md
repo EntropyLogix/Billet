@@ -112,6 +112,10 @@ hand stays as it is.
   counts, for example `contract audits: 1 of 3, review rounds: 0 of 3`.
 - Before the first session, it tells the person the profile and why it was
   chosen.
+- A proposal that a role adds has status `proposed` in `.blt/open/` and
+  `created_at` after the loop started. The closer commits its file with the
+  issue files. The `work` header, the closer and `blt-loop report ID` print
+  `Proposals added: B7, B9`, or `Proposals added: none`.
 - It never changes code, reports, decisions or the description.
 
 The agent, model and effort of each role come from the person's loop file:
@@ -313,6 +317,7 @@ round 02: accepted
 questions to the person: 1
 sessions failed or started again: 0
 commit: 5e4a7f5 Show blockers of proposed and claimed issues in blt list, 4 files, +119 -2
+Proposals added: none
 ```
 
 - The header has four times. Wall time is from the first start to the last
@@ -346,9 +351,11 @@ commit: 5e4a7f5 Show blockers of proposed and claimed issues in blt list, 4 file
   four token cells: B100 adds the `agy` tokens and B101 the Devin tokens.
 - Under the table: one line for each contract audit and review round with
   its verdict and its findings by priority, the number of questions to the
-  person, the sessions that failed or started again, and the code commit
+  person, the sessions that failed or started again, the code commit
   (or commits) of the accepted change, without the commit of the issue
-  files, as `blt-loop close ID` finds it; `commit: none` when there is none.
+  files, as `blt-loop close ID` finds it, and `Proposals added: B7, B9` for
+  the proposals created after the loop started, or `Proposals added: none`;
+  `commit: none` when there is no code commit.
   A session started again is one that starts after a session of the same
   role and round that failed, was stopped or is gone. A second session of
   a role and round after a session that ended with exit `0` is not.

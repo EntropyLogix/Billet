@@ -133,6 +133,12 @@ pub fn read_project(root: &Path, blt_dir: Option<&[u8]>) -> ProjectConfig {
 }
 
 impl ProjectConfig {
+    pub fn prefix(&self) -> Option<String> {
+        self.values
+            .iter()
+            .find_map(|value| value.get("prefix").and_then(J::str).map(str::to_string))
+    }
+
     pub fn navigator(&self) -> String {
         let mut out = String::new();
         for value in &self.values {

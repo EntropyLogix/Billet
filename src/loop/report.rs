@@ -893,6 +893,9 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
     report_failures(&failures, &mut out);
     let mut out = out.into_bytes();
     report_commit(&issue, &state, &mut out);
+    let added = crate::proposals::added(&issue);
+    out.extend_from_slice(&crate::proposals::line(&added));
+    out.push(b'\n');
     io::stdout().write_all(&out).map(|_| 0)
 }
 

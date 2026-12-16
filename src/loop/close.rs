@@ -9,7 +9,7 @@ pub(crate) use proof::accepted_tree;
 
 use crate::issue::{self, Issue};
 use crate::session_state::SessionState;
-use crate::{config, contract_role, os_from_bytes, path_bytes, quote, status, text};
+use crate::{config, contract_role, os_from_bytes, path_bytes, proposals, quote, status, text};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
@@ -1032,15 +1032,18 @@ fn blt_run(issue: &Issue, args: &[&OsStr]) -> Option<()> {
         .map(|_| ())
 }
 
-fn commit_issue_files(ctx: &Close) -> CloseResult<Vec<u8>> {
+fn commit_issue_files(ctx: &Close, extra: &[Vec<u8>]) -> CloseResult<Vec<u8>> {
     let Some((top, prefix)) = issue_top_and_prefix(&ctx.issue) else {
         return Err(1);
     };
     let mut subject = format!("Record the sessions of {}", ctx.issue.title).into_bytes();
     let key_file = format!("{}.md", ctx.issue.key);
     let mut files = Vec::new();
-    for file in status::issue_files(&ctx.issue) {
-        if file.is_empty() {
+    for file in status::issue_files(&ctx.issue)
+        .into_iter()
+        .chain(extra.iter().cloned())
+    {
+        if file.is_empty() || files.contains(&file) {
             continue;
         }
         let rel = file
@@ -1460,6 +1463,7 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>, from_session: bool) -> 
         );
         ctx.issue = contract_role::reload(&ctx.issue, OsStr::new(&ctx.issue.id))?;
     }
+    let added_proposals = proposals::added(&ctx.issue);
     if status::new_case(&ctx.issue) {
         if ctx.session_running() {
             finish_line(
@@ -1471,7 +1475,7 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>, from_session: bool) -> 
                 .into_bytes(),
             );
         } else {
-            match commit_issue_files(ctx) {
+            match commit_issue_files(ctx, &proposals::files(&added_proposals)) {
                 Ok(committed) => {
                     finish_line(&mut lines, [b"Commit: ".as_slice(), &committed].concat());
                 }
@@ -1485,6 +1489,7 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>, from_session: bool) -> 
             }
         }
     }
+    finish_line(&mut lines, proposals::line(&added_proposals));
     let mut out = io::stdout().lock();
     if from_session {
         for line in &lines {
@@ -1874,6 +1879,8 @@ fn show(ctx: &mut Close) -> CloseResult<()> {
         out.extend_from_slice(format!("Start: step 1 of {}\n", shown_last).as_bytes());
     }
     out.extend_from_slice(format!("Decision: accepted ({})\n", ctx.decision).as_bytes());
+    out.extend_from_slice(&proposals::line(&proposals::added(&ctx.issue)));
+    out.push(b'\n');
     out.extend_from_slice(b"Read:  ");
     out.extend_from_slice(&blt);
     out.extend_from_slice(format!(" show {} (the contract)\n", ctx.issue.id).as_bytes());

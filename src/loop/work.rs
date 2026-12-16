@@ -1,7 +1,7 @@
 use crate::issue::{self, value};
 use crate::session::{self, Run};
 use crate::session_state::{self, set_value};
-use crate::{close, config, review_role, status, text};
+use crate::{close, config, proposals, review_role, status, text};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -403,6 +403,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     if let Some(note) = status::preparation_note(&run.issue.notes) {
         out.extend_from_slice(format!("Preparation: {note}\n").as_bytes());
     }
+    let added = proposals::added(&run.issue);
+    out.extend_from_slice(&proposals::line(&added));
+    out.push(b'\n');
     let mut stdout = io::stdout().lock();
     stdout.write_all(&out)?;
     config::mode_block(&mut stdout, &project, &run.loop_name)?;

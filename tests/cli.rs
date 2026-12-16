@@ -11528,6 +11528,37 @@ fn loop_work_without_a_loop_file() {
 
 #[cfg(unix)]
 #[test]
+fn loop_work_lists_proposals_added_by_roles() {
+    let s = Supervised::new("swork-proposals", &["claude"]);
+    let id = add(&s.main, "Supervised work");
+    let start = s.ok(&["work", &id], &CLAUDE_SESSION);
+    assert!(start.contains("\nProposals added: none\n"), "{start}");
+    let added = s.root.join("proposal.txt");
+    fs::write(
+        s.root.join("run"),
+        format!(
+            "cd {} && blt add 'Found gap' --proposed > {}\n",
+            s.main.display(),
+            added.display()
+        ),
+    )
+    .unwrap();
+    s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "gate_run")],
+    );
+    fs::write(s.root.join("go"), "").unwrap();
+    s.wait_for(&id, &[]);
+    let proposal = fs::read_to_string(&added).unwrap().trim().to_string();
+    let out = s.ok(&["report", &id], &[]);
+    assert!(
+        out.contains(&format!("\nProposals added: {proposal}\n")),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let s = Supervised::new("swork-file", &["claude", "codex"]);
     let id = add(&s.main, "Profiles");
@@ -15920,7 +15951,7 @@ fn loop_closer() {
     let out = c.close();
     assert!(
         out.starts_with(&format!(
-            "Role:  closer\nIssue: {id} (review)\nRound: 01\nRoot:  {m} (paths below are relative to it)\nWorktree: {w} (branch b1)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is on its own branch: rebase, merge, and removal\nStart: step 1 of 4\nDecision: accepted ({round}/decision.md)\nRead:  cd {m} && blt show {id} (the contract)\n       {round}/handoff.md\nWrite: no loop documents\n\n--- instructions ---\n",
+            "Role:  closer\nIssue: {id} (review)\nRound: 01\nRoot:  {m} (paths below are relative to it)\nWorktree: {w} (branch b1)\nCode:  matches the handoff ({f})\nMain:  {m} (branch main)\nMode:  the code is on its own branch: rebase, merge, and removal\nStart: step 1 of 4\nDecision: accepted ({round}/decision.md)\nProposals added: none\nRead:  cd {m} && blt show {id} (the contract)\n       {round}/handoff.md\nWrite: no loop documents\n\n--- instructions ---\n",
             f = c.fingerprint
         )),
         "{out}"
@@ -19373,6 +19404,83 @@ fn loop_closer_finish_commits_only_issue_files_on_branch_and_main() {
 
 #[cfg(unix)]
 #[test]
+fn loop_closer_commits_and_lists_added_proposals() {
+    let c = Closer::new("closer-proposals", "main", false, false, false);
+    let old = ok(&c.root, &["add", "Old gap", "--proposed"])
+        .trim()
+        .to_string();
+    let old_key = key_of(&c.root, &old);
+    let old_file = c.root.join(format!(".blt/open/{old_key}.md"));
+    let old_text: String = fs::read_to_string(&old_file)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("created_at: ") {
+                "created_at: \"2000-01-01T00:00:00Z\"".to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&old_file, old_text).unwrap();
+    let proposal = ok(&c.root, &["add", "Spotted gap", "--proposed"])
+        .trim()
+        .to_string();
+    let key = key_of(&c.root, &proposal);
+    let show = c.close();
+    assert!(
+        show.contains(&format!("\nProposals added: {proposal}\n")),
+        "{show}"
+    );
+    assert_eq!(
+        show.lines()
+            .filter(|line| line.starts_with("Proposals added: "))
+            .map(str::to_string)
+            .collect::<Vec<String>>(),
+        vec![format!("Proposals added: {proposal}")],
+        "{show}"
+    );
+    c.merge_steps();
+    let out = c.loop_ok(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert!(
+        out.contains(&format!("\nProposals added: {proposal}\n")),
+        "{out}"
+    );
+    assert_eq!(
+        out.lines()
+            .filter(|line| line.starts_with("Proposals added: "))
+            .map(str::to_string)
+            .collect::<Vec<String>>(),
+        vec![format!("Proposals added: {proposal}")],
+        "{out}"
+    );
+    let committed = closer_git(&c.main, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        committed.contains(&format!(".blt/open/{key}.md\n")),
+        "{committed}"
+    );
+    assert!(
+        !committed.contains(&format!(".blt/open/{old_key}.md")),
+        "{committed}"
+    );
+    let mut lines = vec![
+        format!("?? {}", c.other_file),
+        format!("?? .blt/open/{old_key}.md"),
+    ];
+    lines.sort();
+    let mut status: Vec<String> =
+        closer_git(&c.main, &["status", "--porcelain", "--untracked-files=all"])
+            .lines()
+            .map(str::to_string)
+            .collect();
+    status.sort();
+    assert_eq!(status, lines);
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_closer_finish_refuses_invalid_states_and_before_merge() {
     let c = Closer::new("closer-fin-refuse", "main", false, true, false);
     let open = add(&c.root, "Open issue");
@@ -19666,7 +19774,7 @@ fn loop_closer_session_waits_and_commits_on_end() {
     );
     assert!(
         out.contains(&format!(
-            "Commit: blt-loop commits the files of {} when this session ends\nNext: {pending}\n",
+            "Commit: blt-loop commits the files of {} when this session ends\nProposals added: none\nNext: {pending}\n",
             c.id
         )),
         "{out}"
@@ -28921,6 +29029,7 @@ round 02: accepted
 questions to the person: 1
 sessions failed or started again: 0
 commit: {commit} Show blockers of proposed and claimed issues in blt list, 4 files, +119 -2
+Proposals added: none
 "
     )
 }
@@ -29549,7 +29658,7 @@ fn loop_report_names_the_verdicts_questions_and_commits() {
     );
     let out = r.text();
     assert!(
-        out.ends_with("\n\ncontract audit 1: changes needed\ncontract audit 2: accepted with notes, P2 1, P3 1\nround 01: changes needed, P1 1, P2 2\nround 02: no decision\nquestions to the person: 3\nsessions failed or started again: 0\ncommit: none\n"),
+        out.ends_with("\n\ncontract audit 1: changes needed\ncontract audit 2: accepted with notes, P2 1, P3 1\nround 01: changes needed, P1 1, P2 2\nround 02: no decision\nquestions to the person: 3\nsessions failed or started again: 0\ncommit: none\nProposals added: none\n"),
         "{out}"
     );
 
@@ -29578,7 +29687,7 @@ fn loop_report_names_the_verdicts_questions_and_commits() {
     .unwrap();
     assert!(
         r.text()
-            .ends_with("\ncommit: none (Not committed: the registry has other changes)\n"),
+            .ends_with("\ncommit: none (Not committed: the registry has other changes)\nProposals added: none\n"),
         "{}",
         r.text()
     );
@@ -29604,7 +29713,10 @@ fn loop_report_does_not_pass_handoff_head_none_to_git() {
     assert_eq!(o.status.code(), Some(0), "{err}");
     assert!(err.is_empty(), "{err}");
     let out = String::from_utf8(o.stdout).unwrap();
-    assert!(out.ends_with("\ncommit: none\n"), "{out}");
+    assert!(
+        out.ends_with("\ncommit: none\nProposals added: none\n"),
+        "{out}"
+    );
 
     let trace = fs::read_to_string(trace).unwrap();
     let mut starts = 0;
@@ -29647,19 +29759,25 @@ fn loop_report_names_every_code_commit_of_the_change() {
     let out = r.text();
     assert!(
         out.ends_with(&format!(
-            "\ncommits: 2, {first}..{second}, 2 files, +3 -1\n"
+            "\ncommits: 2, {first}..{second}, 2 files, +3 -1\nProposals added: none\n"
         )),
         "{out}"
     );
 
     r.handoff("02", &init, None);
-    assert!(r.text().ends_with("\ncommit: none\n"));
+    assert!(
+        r.text()
+            .ends_with("\ncommit: none\nProposals added: none\n")
+    );
     r.handoff(
         "02",
         &init,
         Some("0123456789012345678901234567890123456789"),
     );
-    assert!(r.text().ends_with("\ncommit: none\n"));
+    assert!(
+        r.text()
+            .ends_with("\ncommit: none\nProposals added: none\n")
+    );
 }
 
 #[cfg(unix)]

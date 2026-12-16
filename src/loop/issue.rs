@@ -24,6 +24,7 @@ pub struct Issue {
     pub rounds: i64,
     #[allow(dead_code)]
     pub reopen_rounds: i64,
+    pub created_at: Option<String>,
     pub root: PathBuf,
     pub blt_dir: Option<Vec<u8>>,
 }
@@ -428,6 +429,11 @@ fn decode_issue(bytes: &[u8], root: PathBuf, blt_dir: Option<Vec<u8>>) -> Issue 
         history,
         rounds,
         reopen_rounds,
+        created_at: info
+            .as_ref()
+            .and_then(|info| info.get("created_at"))
+            .and_then(Value::as_str)
+            .map(String::from),
         root,
         blt_dir,
     }

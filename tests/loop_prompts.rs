@@ -21,10 +21,15 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 fn manifest() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -124,6 +129,297 @@ fn step_env(
         expand_env(sand, call_env, &mut env);
     }
     Ok(env)
+}
+
+const RECEIVE_TEST_LIMIT: Duration = Duration::from_secs(30);
+
+static PROCESS_TAG: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(unix)]
+fn descendant_pids(root: u32) -> Vec<u32> {
+    let Ok(output) = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
+        return Vec::new();
+    };
+    let mut pairs = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(p), Some(pp)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(p), Ok(pp)) = (p.parse::<u32>(), pp.parse::<u32>()) else {
+            continue;
+        };
+        pairs.push((p, pp));
+    }
+    let mut pids = vec![root];
+    let mut i = 0;
+    while i < pids.len() {
+        let parent = pids[i];
+        for &(p, pp) in &pairs {
+            if pp == parent && !pids.contains(&p) {
+                pids.push(p);
+            }
+        }
+        i += 1;
+    }
+    pids.remove(0);
+    pids
+}
+
+#[cfg(unix)]
+fn gone(pid: &str) -> bool {
+    let Ok(output) = Command::new("ps").args(["-o", "stat=", "-p", pid]).output() else {
+        return true;
+    };
+    let stat = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    stat.is_empty() || stat.starts_with('Z')
+}
+
+#[cfg(unix)]
+fn tagged_processes(tag: &str) -> Vec<u32> {
+    let needle = format!("BLT_TEST_PROC_TAG={tag}");
+    let mut pids = Vec::new();
+    if Path::new("/proc").is_dir() {
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                let Ok(environ) = fs::read(entry.path().join("environ")) else {
+                    continue;
+                };
+                if environ
+                    .split(|byte| *byte == 0)
+                    .any(|item| item == needle.as_bytes())
+                {
+                    pids.push(pid);
+                }
+            }
+        }
+    } else if let Ok(out) = Command::new("ps")
+        .args(["eww", "-A", "-o", "pid=,command="])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let line = line.trim_start();
+            let mut parts = line.splitn(2, char::is_whitespace);
+            let Some(pid) = parts.next().and_then(|p| p.parse::<u32>().ok()) else {
+                continue;
+            };
+            if parts.next().is_some_and(|rest| rest.contains(&needle)) {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
+}
+
+#[cfg(unix)]
+fn stop_process_tree(child: &mut std::process::Child, tag: &str) {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    const SIGTERM: i32 = 15;
+    const SIGKILL: i32 = 9;
+    let pid = child.id();
+    let mut tree = descendant_pids(pid);
+    for p in tagged_processes(tag) {
+        if !tree.contains(&p) {
+            tree.push(p);
+        }
+    }
+    unsafe {
+        kill(-(pid as i32), SIGTERM);
+        kill(pid as i32, SIGTERM);
+    }
+    for &p in &tree {
+        unsafe {
+            kill(-(p as i32), SIGTERM);
+            kill(p as i32, SIGTERM);
+        }
+    }
+    let grace = Instant::now() + Duration::from_millis(500);
+    loop {
+        let exited = matches!(child.try_wait(), Ok(Some(_)));
+        if exited && tree.iter().all(|p| gone(&p.to_string())) {
+            break;
+        }
+        if Instant::now() >= grace {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for p in tagged_processes(tag) {
+        if !tree.contains(&p) {
+            tree.push(p);
+        }
+    }
+    if !gone(&pid.to_string()) {
+        for p in descendant_pids(pid) {
+            if !tree.contains(&p) {
+                tree.push(p);
+            }
+        }
+    }
+    let mut i = 0;
+    while i < tree.len() {
+        let p = tree[i];
+        for d in descendant_pids(p) {
+            if !tree.contains(&d) {
+                tree.push(d);
+            }
+        }
+        i += 1;
+    }
+    for p in tagged_processes(tag) {
+        if !tree.contains(&p) {
+            tree.push(p);
+        }
+    }
+    unsafe {
+        kill(-(pid as i32), SIGKILL);
+        kill(pid as i32, SIGKILL);
+    }
+    for &p in &tree {
+        unsafe {
+            kill(-(p as i32), SIGKILL);
+            kill(p as i32, SIGKILL);
+        }
+    }
+    let wait = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < wait {
+        let child_done = matches!(child.try_wait(), Ok(Some(_)));
+        if child_done && tree.iter().all(|p| gone(&p.to_string())) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(windows)]
+fn stop_process_tree(child: &mut std::process::Child, _tag: &str) {
+    let pid = child.id().to_string();
+    let _ = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+}
+
+fn wait_thread_finished<T>(handle: &std::thread::JoinHandle<T>, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while !handle.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn run_call(mut cmd: Command, stdin: Option<&[u8]>, limit: Duration) -> Result<Output, String> {
+    let tag = format!(
+        "{}-{}",
+        std::process::id(),
+        PROCESS_TAG.fetch_add(1, Ordering::SeqCst)
+    );
+    cmd.env("BLT_TEST_PROC_TAG", &tag)
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().map_err(|e| format!("call: spawn: {e}"))?;
+    let mut stdin_thread = if let Some(bytes) = stdin {
+        let mut pipe = child.stdin.take().ok_or("call: no stdin")?;
+        let bytes = bytes.to_vec();
+        Some(std::thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        }))
+    } else {
+        None
+    };
+    let mut stdout_pipe = child.stdout.take().ok_or("call: no stdout")?;
+    let mut stderr_pipe = child.stderr.take().ok_or("call: no stderr")?;
+    let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+    let stdout_thread = std::thread::spawn({
+        let buf = Arc::clone(&stdout_buf);
+        move || {
+            let mut bytes = Vec::new();
+            let _ = stdout_pipe.read_to_end(&mut bytes);
+            *buf.lock().unwrap() = bytes;
+        }
+    });
+    let stderr_thread = std::thread::spawn({
+        let buf = Arc::clone(&stderr_buf);
+        move || {
+            let mut bytes = Vec::new();
+            let _ = stderr_pipe.read_to_end(&mut bytes);
+            *buf.lock().unwrap() = bytes;
+        }
+    });
+    let start = Instant::now();
+    let mut status = None;
+    let timed_out = loop {
+        if let Some(current) = child.try_wait().map_err(|e| format!("call: wait: {e}"))? {
+            status = Some(current);
+        }
+        let input_done = stdin_thread
+            .as_ref()
+            .is_none_or(|thread| thread.is_finished());
+        if status.is_some()
+            && input_done
+            && stdout_thread.is_finished()
+            && stderr_thread.is_finished()
+        {
+            break false;
+        }
+        if start.elapsed() >= limit {
+            break true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    if timed_out {
+        stop_process_tree(&mut child, &tag);
+    }
+    if let Some(thread) = stdin_thread.take() {
+        if timed_out {
+            wait_thread_finished(&thread, Duration::from_secs(2));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
+        }
+    }
+    if timed_out {
+        wait_thread_finished(&stdout_thread, Duration::from_secs(2));
+        wait_thread_finished(&stderr_thread, Duration::from_secs(2));
+    }
+    if stdout_thread.is_finished() {
+        let _ = stdout_thread.join();
+    }
+    if stderr_thread.is_finished() {
+        let _ = stderr_thread.join();
+    }
+    let stdout = stdout_buf.lock().unwrap().clone();
+    let stderr = stderr_buf.lock().unwrap().clone();
+    if timed_out {
+        return Err(format!(
+            "call did not finish within {limit:?}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
+        ));
+    }
+    let Some(status) = status else {
+        return Err("call: no exit status".to_string());
+    };
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn checked(cmd: &mut Command, ctx: &str) -> Result<Output, String> {
@@ -386,22 +682,7 @@ fn exec_call(
         .current_dir(cwd)
         .env_clear()
         .envs(env.iter().cloned());
-    let Some(bytes) = stdin else {
-        return checked(&mut cmd, "call");
-    };
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("call: spawn: {e}"))?;
-    {
-        let mut pipe = child.stdin.take().ok_or("call: no stdin")?;
-        let _ = pipe.write_all(bytes);
-    }
-    child
-        .wait_with_output()
-        .map_err(|e| format!("call: wait: {e}"))
+    run_call(cmd, stdin, RECEIVE_TEST_LIMIT)
 }
 
 fn expand_pins(text: &str, names: &CommitNames) -> String {
@@ -715,6 +996,39 @@ fn discover(base: &Path) -> Result<Vec<PathBuf>, String> {
         return Err(format!("{}: no snapshot cases found", base.display()));
     }
     Ok(cases)
+}
+
+#[cfg(unix)]
+#[test]
+fn run_call_stops_hanging_process_tree() {
+    let temp = sandbox::Temp::new("call-limit").unwrap();
+    for (label, stdin) in [
+        ("no-input", None),
+        ("with-input", Some(b"yes\n".as_slice())),
+    ] {
+        let pid_file = temp.path().join(format!("{label}.pid"));
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "sleep 30 & printf '%s\\n' \"$!\" > \"$1\"; wait",
+            "sh",
+            pid_file.to_str().unwrap(),
+        ]);
+        let start = Instant::now();
+        let err = run_call(cmd, stdin, Duration::from_millis(500)).unwrap_err();
+        let elapsed = start.elapsed();
+        assert!(
+            err.contains("did not finish within 500ms"),
+            "{label}: {err}"
+        );
+        assert!(
+            elapsed >= Duration::from_millis(500) && elapsed < Duration::from_secs(5),
+            "{label}: timeout took {elapsed:?}"
+        );
+        let pid = fs::read_to_string(&pid_file).unwrap();
+        let pid = pid.trim();
+        assert!(gone(pid), "{label}: child {pid} survived the timeout");
+    }
 }
 
 #[test]

@@ -3,6 +3,8 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -100,6 +102,300 @@ fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Output {
         .write_all(input.as_bytes())
         .unwrap();
     ch.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+fn descendant_pids(root: u32) -> Vec<u32> {
+    let Ok(output) = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
+        return Vec::new();
+    };
+    let mut pairs = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(p), Some(pp)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(p), Ok(pp)) = (p.parse::<u32>(), pp.parse::<u32>()) else {
+            continue;
+        };
+        pairs.push((p, pp));
+    }
+    let mut pids = vec![root];
+    let mut i = 0;
+    while i < pids.len() {
+        let parent = pids[i];
+        for &(p, pp) in &pairs {
+            if pp == parent && !pids.contains(&p) {
+                pids.push(p);
+            }
+        }
+        i += 1;
+    }
+    pids.remove(0);
+    pids
+}
+
+#[cfg(unix)]
+static PROCESS_TAG: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(unix)]
+fn tagged_processes(tag: &str) -> Vec<u32> {
+    let needle = format!("BLT_TEST_PROC_TAG={tag}");
+    let mut pids = Vec::new();
+    if Path::new("/proc").is_dir() {
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                let Ok(environ) = fs::read(entry.path().join("environ")) else {
+                    continue;
+                };
+                if environ
+                    .split(|byte| *byte == 0)
+                    .any(|item| item == needle.as_bytes())
+                {
+                    pids.push(pid);
+                }
+            }
+        }
+    } else if let Ok(out) = Command::new("ps")
+        .args(["eww", "-A", "-o", "pid=,command="])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let line = line.trim_start();
+            let mut parts = line.splitn(2, char::is_whitespace);
+            let Some(pid) = parts.next().and_then(|p| p.parse::<u32>().ok()) else {
+                continue;
+            };
+            if parts.next().is_some_and(|rest| rest.contains(&needle)) {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
+}
+
+#[cfg(unix)]
+fn stop_processes(child: &mut std::process::Child, tag: Option<&str>) {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    const SIGTERM: i32 = 15;
+    const SIGKILL: i32 = 9;
+    fn add_tagged(tree: &mut Vec<u32>, tag: Option<&str>) {
+        if let Some(tag) = tag {
+            for p in tagged_processes(tag) {
+                if !tree.contains(&p) {
+                    tree.push(p);
+                }
+            }
+        }
+    }
+    let pid = child.id();
+    let mut tree = descendant_pids(pid);
+    add_tagged(&mut tree, tag);
+    unsafe {
+        kill(-(pid as i32), SIGTERM);
+        kill(pid as i32, SIGTERM);
+    }
+    for &p in &tree {
+        unsafe {
+            kill(-(p as i32), SIGTERM);
+            kill(p as i32, SIGTERM);
+        }
+    }
+    let grace = Instant::now() + Duration::from_millis(500);
+    loop {
+        let exited = matches!(child.try_wait(), Ok(Some(_)));
+        if exited && tree.iter().all(|p| gone(&p.to_string())) {
+            break;
+        }
+        if Instant::now() >= grace {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    add_tagged(&mut tree, tag);
+    if !gone(&pid.to_string()) {
+        for p in descendant_pids(pid) {
+            if !tree.contains(&p) {
+                tree.push(p);
+            }
+        }
+    }
+    let mut i = 0;
+    while i < tree.len() {
+        let p = tree[i];
+        for d in descendant_pids(p) {
+            if !tree.contains(&d) {
+                tree.push(d);
+            }
+        }
+        i += 1;
+    }
+    add_tagged(&mut tree, tag);
+    unsafe {
+        kill(-(pid as i32), SIGKILL);
+        kill(pid as i32, SIGKILL);
+    }
+    for &p in &tree {
+        unsafe {
+            kill(-(p as i32), SIGKILL);
+            kill(p as i32, SIGKILL);
+        }
+    }
+    let wait = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < wait {
+        let child_done = matches!(child.try_wait(), Ok(Some(_)));
+        if child_done && tree.iter().all(|p| gone(&p.to_string())) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+fn stop_test_processes(child: &mut std::process::Child) {
+    stop_processes(child, None);
+}
+
+#[cfg(unix)]
+const RECEIVE_TEST_LIMIT: Duration = Duration::from_secs(30);
+
+#[cfg(unix)]
+fn wait_test_child(
+    child: &mut std::process::Child,
+    limit: Duration,
+) -> Option<std::process::ExitStatus> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        if start.elapsed() >= limit {
+            stop_test_processes(child);
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(unix)]
+fn wait_thread_finished<T>(handle: &std::thread::JoinHandle<T>, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while !handle.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(unix)]
+fn output_with_limit(
+    mut command: Command,
+    input: Option<&str>,
+    limit: Duration,
+    name: &str,
+) -> Output {
+    let tag = format!(
+        "{}-{}",
+        std::process::id(),
+        PROCESS_TAG.fetch_add(1, Ordering::SeqCst)
+    );
+    command
+        .env("BLT_TEST_PROC_TAG", &tag)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    let mut child = command.spawn().unwrap();
+    let mut stdin_thread = input.map(|text| {
+        let mut stdin = child.stdin.take().unwrap();
+        let bytes = text.as_bytes().to_vec();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&bytes);
+        })
+    });
+    let mut stdout_pipe = child.stdout.take().unwrap();
+    let mut stderr_pipe = child.stderr.take().unwrap();
+    let stdout_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stderr_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stdout_thread = std::thread::spawn({
+        let buf = std::sync::Arc::clone(&stdout_buf);
+        move || {
+            let mut bytes = Vec::new();
+            let _ = stdout_pipe.read_to_end(&mut bytes);
+            *buf.lock().unwrap() = bytes;
+        }
+    });
+    let stderr_thread = std::thread::spawn({
+        let buf = std::sync::Arc::clone(&stderr_buf);
+        move || {
+            let mut bytes = Vec::new();
+            let _ = stderr_pipe.read_to_end(&mut bytes);
+            *buf.lock().unwrap() = bytes;
+        }
+    });
+    let start = Instant::now();
+    let mut status = None;
+    let timed_out = loop {
+        if let Some(current) = child.try_wait().unwrap() {
+            status = Some(current);
+        }
+        let input_done = stdin_thread
+            .as_ref()
+            .is_none_or(|thread| thread.is_finished());
+        if status.is_some()
+            && input_done
+            && stdout_thread.is_finished()
+            && stderr_thread.is_finished()
+        {
+            break false;
+        }
+        if start.elapsed() >= limit {
+            break true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    if timed_out {
+        stop_processes(&mut child, Some(&tag));
+    }
+    if let Some(thread) = stdin_thread.take() {
+        if timed_out {
+            wait_thread_finished(&thread, Duration::from_secs(2));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
+        }
+    }
+    if timed_out {
+        wait_thread_finished(&stdout_thread, Duration::from_secs(2));
+        wait_thread_finished(&stderr_thread, Duration::from_secs(2));
+    }
+    if stdout_thread.is_finished() {
+        let _ = stdout_thread.join();
+    }
+    if stderr_thread.is_finished() {
+        let _ = stderr_thread.join();
+    }
+    let stdout = stdout_buf.lock().unwrap().clone();
+    let stderr = stderr_buf.lock().unwrap().clone();
+    if timed_out {
+        panic!(
+            "{name} did not finish within {limit:?}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
+        );
+    }
+    Output {
+        status: status.unwrap(),
+        stdout,
+        stderr,
+    }
 }
 
 fn ok(dir: &Path, args: &[&str]) -> String {
@@ -34203,15 +34499,43 @@ exit 0
 const RECEIVE_GIT: &str = r#"#!/bin/sh
 GH_DIR=@GH_DIR@
 real=
-oldifs=$IFS
-own=$(dirname "$0")
-IFS=:
-for d in $PATH; do
-    [ "$d" = "$own" ] && continue
-    [ -x "$d/git" ] && { real="$d/git"; break; }
+own=${0%/*}
+[ "$own" = "$0" ] && own=.
+self=
+rest=${PATH-}
+while :; do
+    case $rest in
+        *:*)
+            d=${rest%%:*}
+            rest=${rest#*:}
+            more=1
+            ;;
+        *)
+            d=$rest
+            rest=
+            more=
+            ;;
+    esac
+    [ -n "$d" ] || d=.
+    candidate="$d/git"
+    if [ -x "$candidate" ] && [ ! -d "$candidate" ]; then
+        if [ "$candidate" -ef "$0" ]; then
+            self=1
+        elif [ "$d" != "$own" ]; then
+            real="$candidate"
+            break
+        fi
+    fi
+    [ -n "$more" ] || break
 done
-IFS=$oldifs
-[ -n "$real" ] || { echo 'receive fixture: no real git' >&2; exit 127; }
+if [ -z "$real" ]; then
+    if [ "$self" = 1 ]; then
+        echo 'receive fixture: git wrapper found itself in PATH' >&2
+        exit 126
+    fi
+    echo 'receive fixture: no real git' >&2
+    exit 127
+fi
 if [ "$1" = -C ] && [ "$3" = ls-remote ] && [ -f "$GH_DIR/move-after-base-read" ]; then
     kind=other
     [ "$4" = origin ] && kind=origin
@@ -34452,24 +34776,12 @@ impl Fork {
     }
 
     fn receive(&self, args: &[&str], stdin: Option<&str>) -> Output {
-        if let Some(text) = stdin {
-            let mut child = self
-                .receive_command(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(text.as_bytes())
-                .unwrap();
-            child.wait_with_output().unwrap()
-        } else {
-            self.receive_command(args).output().unwrap()
-        }
+        output_with_limit(
+            self.receive_command(args),
+            stdin,
+            RECEIVE_TEST_LIMIT,
+            "receive",
+        )
     }
 
     fn receive_fail(&self, args: &[&str]) -> (String, String) {
@@ -34649,6 +34961,239 @@ impl Fork {
 
     fn gh_log(&self) -> String {
         fs::read_to_string(self.d.join("gh.log")).unwrap_or_default()
+    }
+}
+
+#[cfg(unix)]
+fn executable_file(path: &Path) -> bool {
+    use std::ffi::{CString, c_char, c_int};
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn access(path: *const c_char, mode: c_int) -> c_int;
+    }
+    const X_OK: c_int = 1;
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { access(path.as_ptr(), X_OK) == 0 }
+}
+
+#[cfg(unix)]
+#[test]
+fn receive_git_wrapper_runs_real_git_without_dirname() {
+    let f = Fork::new("receive-git-no-dirname");
+    f.receive_setup();
+    let real_dir = f.d.join("real-bin");
+    fs::create_dir(&real_dir).unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|path| executable_file(path))
+        .expect("git on PATH");
+    std::os::unix::fs::symlink(std::path::absolute(&git).unwrap(), real_dir.join("git")).unwrap();
+    let expected = Command::new(&git).arg("--version").output().unwrap();
+    assert!(
+        expected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&expected.stderr)
+    );
+    let blocked_dir = f.d.join("blocked-bin");
+    fs::create_dir(&blocked_dir).unwrap();
+    fs::write(blocked_dir.join("git"), "not executable\n").unwrap();
+    let dir_entry = f.d.join("dir-bin");
+    fs::create_dir(&dir_entry).unwrap();
+    fs::create_dir(dir_entry.join("git")).unwrap();
+    let path = format!(
+        "{}:{}:{}:{}",
+        f.d.join("rbin").display(),
+        blocked_dir.display(),
+        dir_entry.display(),
+        real_dir.display()
+    );
+    let output = output_with_limit(
+        {
+            let mut command = Command::new(f.d.join("rbin/git"));
+            command
+                .args(["--version"])
+                .env("PATH", path)
+                .env("GH_DIR", &f.d);
+            command
+        },
+        None,
+        Duration::from_secs(5),
+        "receive git wrapper",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, expected.stdout);
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn receive_git_wrapper_refuses_to_run_itself() {
+    let f = Fork::new("receive-git-self");
+    f.receive_setup();
+    let output = output_with_limit(
+        {
+            let mut command = Command::new(f.d.join("rbin/git"));
+            command
+                .arg("--version")
+                .env("PATH", f.d.join("rbin"))
+                .env("GH_DIR", &f.d);
+            command
+        },
+        None,
+        Duration::from_secs(5),
+        "receive git wrapper",
+    );
+    assert_eq!(output.status.code(), Some(126));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "receive fixture: git wrapper found itself in PATH\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn receive_git_wrapper_searches_current_dir_for_empty_path_entries() {
+    let f = Fork::new("receive-git-empty-path");
+    f.receive_setup();
+    let real_dir = f.d.join("real-bin");
+    fs::create_dir(&real_dir).unwrap();
+    let real = real_dir.join("git");
+    fs::write(
+        &real,
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >\"$GH_DIR/real-git-args\"\n",
+    )
+    .unwrap();
+    set_mode(&real, 0o755);
+    let cwd = f.d.join("cwd");
+    fs::create_dir(&cwd).unwrap();
+    std::os::unix::fs::symlink(&real, cwd.join("git")).unwrap();
+    let rbin = f.d.join("rbin");
+    for path in [format!("{}:", rbin.display()), String::new()] {
+        let _ = fs::remove_file(f.d.join("real-git-args"));
+        let output = output_with_limit(
+            {
+                let mut command = Command::new(rbin.join("git"));
+                command
+                    .arg("--version")
+                    .current_dir(&cwd)
+                    .env("PATH", &path)
+                    .env("GH_DIR", &f.d);
+                command
+            },
+            None,
+            Duration::from_secs(5),
+            "receive git wrapper",
+        );
+        assert!(
+            output.status.success(),
+            "PATH={path:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "PATH={path:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(f.d.join("real-git-args")).unwrap(),
+            "--version\n"
+        );
+        let output = output_with_limit(
+            {
+                let mut command = Command::new(rbin.join("git"));
+                command
+                    .arg("--version")
+                    .current_dir(&rbin)
+                    .env("PATH", &path)
+                    .env("GH_DIR", &f.d);
+                command
+            },
+            None,
+            Duration::from_secs(5),
+            "receive git wrapper",
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(126),
+            "PATH={path:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "receive fixture: git wrapper found itself in PATH\n"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn output_with_limit_stops_child_that_keeps_stdout_open() {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let has = |name: &str| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .any(|path| path.is_file())
+    };
+    let mut cases = vec![(
+        "same group",
+        "sleep 30 & printf '%s\\n' \"$!\" > \"$1\"; exit 0".to_string(),
+    )];
+    if has("setsid") {
+        cases.push((
+            "new group",
+            "setsid sh -c 'exec sleep 30' & printf '%s\\n' \"$!\" > \"$1\"; exit 0".to_string(),
+        ));
+    } else if has("bash") {
+        cases.push((
+            "new group",
+            "exec bash -c 'set -m; sleep 30 & printf \"%s\\n\" \"$!\" > \"$1\"; exit 0' bash \"$1\""
+                .to_string(),
+        ));
+    }
+    for (case, script) in cases {
+        let d = dir("output-limit-child");
+        let pid_file = d.join("child.pid");
+        let pid_path = pid_file.clone();
+        let start = Instant::now();
+        let result = std::panic::catch_unwind(move || {
+            let mut command = Command::new("sh");
+            command.args(["-c", script.as_str(), "sh", pid_path.to_str().unwrap()]);
+            output_with_limit(command, None, Duration::from_millis(500), "hanging output")
+        });
+        let elapsed = start.elapsed();
+        let panic = result.expect_err("hanging output did not fail");
+        let message = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.contains("hanging output did not finish within 500ms"),
+            "{case}: {message}"
+        );
+        assert!(
+            elapsed >= Duration::from_millis(500) && elapsed < Duration::from_secs(5),
+            "{case}: timeout took {elapsed:?}"
+        );
+        let pid = fs::read_to_string(&pid_file).unwrap();
+        let pid = pid.trim();
+        assert!(gone(pid), "{case}: child {pid} survived the timeout");
     }
 }
 
@@ -35836,7 +36381,8 @@ fn loop_receive_stops_for_safety() {
             })
             .collect::<Vec<_>>()
             .join(":");
-        command.env("PATH", path).output().unwrap()
+        command.env("PATH", path);
+        output_with_limit(command, None, RECEIVE_TEST_LIMIT, "receive")
     };
     let err = String::from_utf8_lossy(&o.stderr).to_string();
     assert_eq!(o.status.code(), Some(2), "{err}");
@@ -37543,18 +38089,38 @@ fn loop_receive_audit_only_signal_cleans_up_worktree_and_lock() {
         fs::write(f.d.join("rbin/claude"), script).unwrap();
         set_mode(&f.d.join("rbin/claude"), 0o755);
 
-        let child = f
+        let stdout_path = f.d.join("receive-stdout");
+        let stderr_path = f.d.join("receive-stderr");
+        let output = || {
+            let stdout = fs::read(&stdout_path).unwrap();
+            let stderr = fs::read(&stderr_path).unwrap();
+            format!(
+                "stdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&stdout),
+                String::from_utf8_lossy(&stderr),
+            )
+        };
+        let mut child = f
             .receive_command(&["receive", "7", "--audit-only"])
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(fs::File::create(&stdout_path).unwrap())
+            .stderr(fs::File::create(&stderr_path).unwrap())
+            .process_group(0)
             .spawn()
             .unwrap();
-        for _ in 0..300 {
-            if started.exists() {
-                break;
+        let start = Instant::now();
+        while !started.exists() && start.elapsed() < RECEIVE_TEST_LIMIT {
+            if let Some(status) = child.try_wait().unwrap() {
+                stop_test_processes(&mut child);
+                panic!(
+                    "{sig}: receive exited before agent start: {status}\n{}",
+                    output()
+                );
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !started.exists() {
+            stop_test_processes(&mut child);
         }
         assert!(started.exists(), "{sig}: agent never started");
         let agent_pid: String = fs::read_to_string(&agent_pid_file)
@@ -37572,14 +38138,10 @@ fn loop_receive_audit_only_signal_cleans_up_worktree_and_lock() {
             .unwrap();
         assert!(kill.status.success(), "{sig}: kill failed");
 
-        let o = child.wait_with_output().unwrap();
-        assert_eq!(
-            o.status.code(),
-            Some(code),
-            "{sig}: {}\n{}",
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        );
+        let Some(status) = wait_test_child(&mut child, RECEIVE_TEST_LIMIT) else {
+            panic!("{sig}: receive did not stop after signal\n{}", output());
+        };
+        assert_eq!(status.code(), Some(code), "{sig}: {}", output());
         for _ in 0..40 {
             let alive = Command::new("sh")
                 .args(["-c", &format!("kill -0 {agent_pid} 2>/dev/null")])
@@ -37660,12 +38222,11 @@ fn loop_receive_audit_only_refuses_when_fork_tool_lock_is_live() {
     let _ = sleeper.kill();
     let _ = sleeper.wait();
     fs::remove_dir_all(&fork_dir).unwrap();
-    let o2 = f
-        .receive_command(&["receive", "7", "--audit-only"])
+    let mut command = f.receive_command(&["receive", "7", "--audit-only"]);
+    command
         .env("GIT_DIR", f.d.join("bogus-git-dir"))
-        .env("GIT_WORK_TREE", f.d.join("bogus-wt"))
-        .output()
-        .unwrap();
+        .env("GIT_WORK_TREE", f.d.join("bogus-wt"));
+    let o2 = output_with_limit(command, None, RECEIVE_TEST_LIMIT, "receive");
     let out2 = String::from_utf8_lossy(&o2.stdout);
     let err2 = String::from_utf8_lossy(&o2.stderr);
     assert_eq!(o2.status.code(), Some(0), "{out2}\n{err2}");
@@ -38464,13 +39025,8 @@ fn loop_receive_blt_check_prints_full_findings_under_long_temp_path() {
     f.write_runs(&[f.ci_run(12, &sha, 558, "completed", json!("success"))]);
     let mut cmd = f.receive_command(&["receive", "12", "--no-audit"]);
     cmd.env("TMPDIR", &long_tmp)
-        .env("XDG_STATE_HOME", &long_state)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().unwrap();
-    let _ = child.stdin.take().unwrap().write_all(b"yes\n");
-    let o = child.wait_with_output().unwrap();
+        .env("XDG_STATE_HOME", &long_state);
+    let o = output_with_limit(cmd, Some("yes\n"), RECEIVE_TEST_LIMIT, "receive");
     let out = String::from_utf8_lossy(&o.stdout).to_string();
     let err = String::from_utf8_lossy(&o.stderr).to_string();
     assert_eq!(o.status.code(), Some(2), "{out} {err}");
@@ -38664,7 +39220,7 @@ fn loop_receive_invoke_and_install() {
         assert!(err.contains("usage: blt-loop receive N"), "{err}");
     }
     assert!(!f.d.join("gh.log").exists());
-    let o = f.receive_command(&[]).output().unwrap();
+    let o = output_with_limit(f.receive_command(&[]), None, RECEIVE_TEST_LIMIT, "receive");
     let usage = String::from_utf8_lossy(&o.stdout).to_string();
     assert!(
         usage.contains("blt-loop receive N [--no-audit|--audit-only]\n"),
@@ -42368,7 +42924,7 @@ fn loop_receive_audit_only_cleans_agent_env() {
     cmd.env("PATH", format!("../rel-bin:{base_path}"))
         .env("RECEIVE_SECRET_TEST", "should-not-leak")
         .env("LANG", "C");
-    let out = cmd.output().unwrap();
+    let out = output_with_limit(cmd, None, RECEIVE_TEST_LIMIT, "receive");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
@@ -42502,6 +43058,7 @@ fn loop_receive_take_timeouts() {
     {
         let f = Fork::new("receive-timeout-push");
         f.receive_setup();
+        f.receive_loop_file(r#"{"receive":{"ci_wait_seconds":1}}"#);
         let awk_poison = f.d.join("rbin/awk");
         fs::write(
             &awk_poison,
@@ -42524,13 +43081,34 @@ fn loop_receive_take_timeouts() {
         fs::write(
             &git_path,
             format!(
-                "#!/bin/sh\nif [ \"$1\" = push ]; then exit 124; fi\nexec '{}' \"$@\"\n",
+                "#!/bin/sh\nif [ \"$1\" = push ]; then\n  touch \"$GH_DIR/push-started\"\n  sleep 30 &\n  child=$!\n  printf '%s\\n' \"$child\" >\"$GH_DIR/hanging-git-pid\"\n  wait \"$child\"\nfi\nexec '{}' \"$@\"\n",
                 git_real.display()
             ),
         )
         .unwrap();
         set_mode(&git_path, 0o755);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_watch = stop.clone();
+        let watch_path = f.d.join("push-started");
+        let (start_tx, start_rx) = mpsc::channel();
+        let watcher = std::thread::spawn(move || {
+            while !stop_watch.load(Ordering::Relaxed) {
+                if watch_path.exists() {
+                    let _ = start_tx.send(Instant::now());
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
         let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        let started = start_rx.recv_timeout(Duration::from_secs(1));
+        stop.store(true, Ordering::Relaxed);
+        let _ = watcher.join();
+        let elapsed = started.expect("push did not start").elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(500) && elapsed < Duration::from_millis(2500),
+            "push timeout took {elapsed:?}, expected near 1s"
+        );
         assert!(
             err.contains(
                 "the push to the fork did not answer in time; the push may already be on GitHub."
@@ -42541,6 +43119,11 @@ fn loop_receive_take_timeouts() {
             err.contains("Next: check pull request 7 on GitHub\n"),
             "{err}"
         );
+        let pid = fs::read_to_string(f.d.join("hanging-git-pid"))
+            .unwrap()
+            .trim()
+            .to_string();
+        assert!(gone(&pid), "hanging git child {pid} survived timeout");
         assert_clean(&f, "push");
         assert!(!f.d.join("awk-ran").exists(), "shell fallback ran awk");
     }
@@ -42718,6 +43301,7 @@ fn loop_receive_signal_during_take_cleans_up() {
         .stdin(Stdio::null())
         .stdout(fs::File::create(&stdout_path).unwrap())
         .stderr(fs::File::create(&stderr_path).unwrap())
+        .process_group(0)
         .spawn()
         .unwrap();
     let pid = child.id().to_string();
@@ -42725,6 +43309,7 @@ fn loop_receive_signal_during_take_cleans_up() {
     let limit = Duration::from_secs(120);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
+            stop_test_processes(&mut child);
             panic!("receive exited before wait_ci: {status}\n{}", output());
         }
         if ready.exists() {
@@ -42732,8 +43317,7 @@ fn loop_receive_signal_during_take_cleans_up() {
         }
         let elapsed = start.elapsed();
         if elapsed >= limit {
-            child.kill().unwrap();
-            child.wait().unwrap();
+            stop_test_processes(&mut child);
             panic!(
                 "receive never entered wait_ci after {elapsed:?}\n{}",
                 output()
@@ -42743,7 +43327,13 @@ fn loop_receive_signal_during_take_cleans_up() {
     }
     let status = Command::new("kill").args(["-TERM", &pid]).status().unwrap();
     assert!(status.success());
-    let status = child.wait().unwrap();
+    let Some(status) = wait_test_child(&mut child, RECEIVE_TEST_LIMIT) else {
+        panic!(
+            "receive did not stop after SIGTERM after {:?}\n{}",
+            start.elapsed(),
+            output()
+        );
+    };
     assert_eq!(status.code(), Some(143), "{}", output());
     assert!(
         !f.owner.join(".git/blt-loop-receive.lock").exists(),
@@ -42779,11 +43369,9 @@ fn loop_receive_state_dir_path_boundary() {
     f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
 
     let sibling_state = f.d.join("owner-state");
-    let out = f
-        .receive_command(&["receive", "7", "--audit-only"])
-        .env("XDG_STATE_HOME", &sibling_state)
-        .output()
-        .unwrap();
+    let mut cmd = f.receive_command(&["receive", "7", "--audit-only"]);
+    cmd.env("XDG_STATE_HOME", &sibling_state);
+    let out = output_with_limit(cmd, None, RECEIVE_TEST_LIMIT, "receive");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
@@ -42791,11 +43379,9 @@ fn loop_receive_state_dir_path_boundary() {
     assert!(!stderr.contains("is inside the checkout"), "{stderr}");
     assert!(sibling_state.join("blt-loop/receive").is_dir());
 
-    let out = f
-        .receive_command(&["receive", "7", "--audit-only"])
-        .env("XDG_STATE_HOME", f.owner.join("state"))
-        .output()
-        .unwrap();
+    let mut cmd = f.receive_command(&["receive", "7", "--audit-only"]);
+    cmd.env("XDG_STATE_HOME", f.owner.join("state"));
+    let out = output_with_limit(cmd, None, RECEIVE_TEST_LIMIT, "receive");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stdout}\n{stderr}");
@@ -42869,17 +43455,15 @@ fn loop_receive_state_dir_path_boundary() {
     .env("CLAUDECODE", "1")
     .env("GH_TOKEN", "fixture-secret")
     .env("GITHUB_TOKEN", "fixture-secret");
-    let out = cmd.output().unwrap();
+    let out = output_with_limit(cmd, None, RECEIVE_TEST_LIMIT, "receive");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stdout}\n{stderr}");
     assert!(stderr.contains("is inside the checkout"), "{stderr}");
 
-    let out = f
-        .receive_command(&["receive", "7", "--no-audit"])
-        .env("XDG_STATE_HOME", &sibling_state)
-        .output()
-        .unwrap();
+    let mut cmd = f.receive_command(&["receive", "7", "--no-audit"]);
+    cmd.env("XDG_STATE_HOME", &sibling_state);
+    let out = output_with_limit(cmd, None, RECEIVE_TEST_LIMIT, "receive");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");

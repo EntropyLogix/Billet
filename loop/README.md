@@ -610,10 +610,15 @@ and prints
 `Main: fast-forwarded to SHA` or `Main: not fast-forwarded: the reason`.
 When a `ci` run cannot be
 proved to belong to this pull request and head, receive does not merge.
-Fresh reports stay untracked in the kept worktree that `Reports:` names.
-The next run of `receive N` for the same pull request removes the old
-reports when that run ends, even if the pull request is closed.
-It keeps other local work and leaves worktrees it did not mark.
+Fresh reports stay untracked in the worktree that `Reports:` names.
+A run that stops keeps its worktree, because `Reports:` names it.
+After the merge, receive copies the reports of that pull request to
+`~/.local/state/blt-loop/receive/pr-N/` and removes its worktree. It then
+prints `Reports:` with that directory.
+A new run of the same pull request copies the reports of older runs to
+`pr-N/` and removes their worktrees, even if the pull request is closed.
+It keeps older reports side by side and keeps other local work. It leaves
+worktrees it did not mark.
 At start, `receive` finds a temporary worktree left by an earlier run that
 was stopped. It removes it when it is safe, or stops with a `Next:` line to
 remove it.

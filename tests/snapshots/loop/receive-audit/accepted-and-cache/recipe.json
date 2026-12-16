@@ -956,6 +956,54 @@
      "before": "blt-loop-pr-7-",
      "after": "/",
      "kind": "temp"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/pr-7/round-01/audit-2.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/pr-7/round-01/audit-2.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/pr-7/round-01/audit-3.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/pr-7/round-01/audit-3.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/pr-7/round-01/audit-lead.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/pr-7/round-01/audit-lead.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/pr-7/round-01/decision.md",
+     "before": "\nBase: ",
+     "after": "\n",
+     "kind": "commit"
+    },
+    {
+     "target": "file:xdg/state/blt-loop/receive/pr-7/round-01/decision.md",
+     "before": "\nCandidate: ",
+     "after": "\n",
+     "kind": "commit"
     }
    ]
   },

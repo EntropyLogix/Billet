@@ -21,7 +21,7 @@ pub(crate) fn check_whole_id(val: Option<&J>) -> Option<String> {
     Some(format!("{}", n as u64))
 }
 
-fn path_same_or_inside(path: &Path, base: &Path) -> bool {
+pub(super) fn path_same_or_inside(path: &Path, base: &Path) -> bool {
     path == base || path.strip_prefix(base).is_ok()
 }
 

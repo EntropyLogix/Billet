@@ -133,7 +133,25 @@
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/code.txt": null,
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/feat.txt": null,
       "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-commits": null,
-      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner": null
+      "xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/report-owner": null,
+      "xdg/state/blt-loop/receive/pr-7": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/pr-7/round-01": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/pr-7/round-01/audit-2.md": {
+        "file": "Pull request: #7\nContract source: .blt/open/2bbbbb.md\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nExtra codex notes.\n"
+      },
+      "xdg/state/blt-loop/receive/pr-7/round-01/audit-3.md": {
+        "file": "Pull request: #7\nContract source: .blt/open/2bbbbb.md\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nExtra agy notes.\n"
+      },
+      "xdg/state/blt-loop/receive/pr-7/round-01/audit-lead.md": {
+        "file": "Pull request: #7\nContract source: .blt/open/2bbbbb.md\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nAll clear.\n\nVerdict: accepted\n"
+      },
+      "xdg/state/blt-loop/receive/pr-7/round-01/decision.md": {
+        "file": "Pull request: #7\nContract source: .blt/open/2bbbbb.md\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nVerdict: accepted\n"
+      }
     },
     "status": 0,
     "stderr": "",

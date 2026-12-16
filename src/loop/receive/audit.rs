@@ -5,9 +5,9 @@ use super::{
 use crate::config;
 use crate::json::{self, J};
 use crate::{os_from_bytes, path_bytes, quote};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -287,19 +287,18 @@ fn state_home_for_prune() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".local/state"))
 }
 
+fn report_rel_tail<'a>(rel: &'a str, pr_num: &str) -> Option<&'a str> {
+    let after_docs = rel.strip_prefix(".blt/docs/")?;
+    if let Some((key, tail)) = after_docs.split_once('/')
+        && super::valid_key(key)
+    {
+        return tail.strip_prefix(&format!("receive/pr-{pr_num}/"));
+    }
+    after_docs.strip_prefix(&format!("pr-{pr_num}/receive/"))
+}
+
 fn is_valid_report_rel(rel: &str, pr_num: &str) -> bool {
-    let rest = if let Some(after_docs) = rel.strip_prefix(".blt/docs/") {
-        if let Some((key, tail)) = after_docs.split_once('/')
-            && super::valid_key(key)
-        {
-            tail.strip_prefix(&format!("receive/pr-{pr_num}/"))
-        } else {
-            after_docs.strip_prefix(&format!("pr-{pr_num}/receive/"))
-        }
-    } else {
-        None
-    };
-    let Some(rest) = rest else {
+    let Some(rest) = report_rel_tail(rel, pr_num) else {
         return false;
     };
     let Some((round, file)) = rest.split_once('/') else {
@@ -317,6 +316,27 @@ fn is_valid_report_rel(rel: &str, pr_num: &str) -> bool {
     file.strip_prefix("audit-")
         .and_then(|s| s.strip_suffix(".md"))
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn canonical_with_missing(path: &Path) -> Option<PathBuf> {
+    let mut cur = path;
+    let mut tail: Vec<OsString> = Vec::new();
+    loop {
+        let check = if cur.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            cur
+        };
+        if let Ok(real) = crate::paths::canonical(check) {
+            let mut out = real;
+            for part in tail.iter().rev() {
+                out.push(part);
+            }
+            return Some(out);
+        }
+        tail.push(cur.file_name()?.to_os_string());
+        cur = cur.parent()?;
+    }
 }
 
 impl Receive {
@@ -1029,6 +1049,256 @@ impl Receive {
         )
     }
 
+    fn prepare_pr_reports_dir(&self) -> Option<PathBuf> {
+        let root = state_home_for_prune()?.join("blt-loop").join("receive");
+        let real_root = canonical_with_missing(&root)?;
+        if super::preflight::path_same_or_inside(&real_root, &self.main) {
+            return None;
+        }
+        let existed = match fs::symlink_metadata(&root) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                    return None;
+                }
+                true
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(_) => return None,
+        };
+        if !existed {
+            fs::create_dir_all(&root).ok()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&root, fs::Permissions::from_mode(0o700));
+            }
+        }
+        let real_root = crate::paths::canonical(&root).ok()?;
+        if super::preflight::path_same_or_inside(&real_root, &self.main) {
+            return None;
+        }
+        let pr_dir = real_root.join(format!("pr-{}", self.number));
+        if let Ok(meta) = fs::symlink_metadata(&pr_dir)
+            && (meta.file_type().is_symlink() || !meta.file_type().is_dir())
+        {
+            return None;
+        }
+        Some(pr_dir)
+    }
+
+    fn pr_reports_dir(&self) -> Option<PathBuf> {
+        let root = state_home_for_prune()?.join("blt-loop").join("receive");
+        let pr_dir = canonical_with_missing(&root)?.join(format!("pr-{}", self.number));
+        pr_dir.is_dir().then_some(pr_dir)
+    }
+
+    fn copy_reports_to_state(&self, wt: &Path, marker: &Path) -> Result<Option<PathBuf>, ()> {
+        let content = fs::read_to_string(marker).map_err(|_| ())?;
+        let wt_root = crate::paths::canonical(wt).map_err(|_| ())?;
+        struct Entry {
+            round: String,
+            file: String,
+            content: Vec<u8>,
+        }
+        let mut entries = Vec::new();
+        for line in content.lines().skip(2) {
+            let mut parts = line.split(' ');
+            let (Some(oid), Some(rel), None) = (parts.next(), parts.next(), parts.next()) else {
+                continue;
+            };
+            if !valid_sha(oid) || !is_valid_report_rel(rel, &self.number) {
+                continue;
+            }
+            let Some(tail) = report_rel_tail(rel, &self.number) else {
+                continue;
+            };
+            let Some((round, file)) = tail.split_once('/') else {
+                continue;
+            };
+            let src = wt.join(rel);
+            let Ok(meta) = fs::symlink_metadata(&src) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                continue;
+            }
+            let (Some(parent), Some(rel_parent)) = (src.parent(), Path::new(rel).parent()) else {
+                continue;
+            };
+            if crate::paths::canonical(parent).ok().as_ref() != Some(&wt_root.join(rel_parent)) {
+                continue;
+            }
+            let out = self
+                .git_run(
+                    wt,
+                    &[
+                        "hash-object".into(),
+                        "--no-filters".into(),
+                        "--".into(),
+                        os_from_bytes(&path_bytes(&src)),
+                    ],
+                    None,
+                )
+                .map_err(|_| ())?;
+            let actual = String::from_utf8_lossy(&out.stdout)
+                .trim_end_matches('\n')
+                .to_string();
+            if out.code != 0 || actual != oid {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&src) else {
+                continue;
+            };
+            entries.push(Entry {
+                round: round.to_string(),
+                file: file.to_string(),
+                content: bytes,
+            });
+        }
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        let pr_dir = self.prepare_pr_reports_dir().ok_or(())?;
+        let mut created_pr_dir = false;
+        match fs::symlink_metadata(&pr_dir) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                    return Err(());
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&pr_dir).map_err(|_| ())?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&pr_dir, fs::Permissions::from_mode(0o700));
+                }
+                created_pr_dir = true;
+            }
+            Err(_) => return Err(()),
+        }
+        let mut dirs: BTreeMap<String, PathBuf> = BTreeMap::new();
+        let mut created_dirs: Vec<PathBuf> = Vec::new();
+        let mut result: Result<(), ()> = Ok(());
+        for entry in entries {
+            let dest_dir = if let Some(dir) = dirs.get(&entry.round) {
+                dir.clone()
+            } else {
+                let start = entry
+                    .round
+                    .strip_prefix("round-")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(1)
+                    .max(1);
+                let mut chosen = None;
+                for n in start..100_000u32 {
+                    let candidate = pr_dir.join(format!("round-{n:02}"));
+                    match fs::create_dir(&candidate) {
+                        Ok(()) => {
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::PermissionsExt;
+                                let _ = fs::set_permissions(
+                                    &candidate,
+                                    fs::Permissions::from_mode(0o700),
+                                );
+                            }
+                            created_dirs.push(candidate.clone());
+                            chosen = Some(candidate);
+                            break;
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(_) => break,
+                    }
+                }
+                let Some(dir) = chosen else {
+                    result = Err(());
+                    break;
+                };
+                dirs.insert(entry.round.clone(), dir.clone());
+                dir
+            };
+            let dest = dest_dir.join(&entry.file);
+            let written = (|| -> io::Result<()> {
+                let mut f = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&dest)?;
+                f.write_all(&entry.content)?;
+                f.flush()
+            })();
+            if written.is_err() {
+                result = Err(());
+                break;
+            }
+        }
+        if result.is_err() {
+            for dir in created_dirs.iter().rev() {
+                let _ = fs::remove_dir_all(dir);
+            }
+            if created_pr_dir {
+                let _ = fs::remove_dir(&pr_dir);
+            }
+            return Err(());
+        }
+        Ok(Some(pr_dir))
+    }
+
+    pub(crate) fn archive_reports_and_remove_worktree(&mut self) -> Option<PathBuf> {
+        let wt = self.wt.clone();
+        let work = self.work.clone();
+        let mut archived = None;
+        if self.reports {
+            let copied = match (&wt, &self.report_owner_path) {
+                (Some(wt), Some(marker)) => self.copy_reports_to_state(wt, marker),
+                _ => Err(()),
+            };
+            match copied {
+                Ok(dir) => archived = dir,
+                Err(()) => {
+                    super::warn(
+                        "the reports of this pull request could not be copied; the worktree is kept.",
+                    );
+                    return self.pr_reports_dir();
+                }
+            }
+            if let (Some(wt), Some(marker)) = (&wt, &self.report_owner_path)
+                && !self.prune_report_files(wt, marker)
+            {
+                super::warn(
+                    "the reports could not be cleared from the worktree; the worktree is kept.",
+                );
+                return archived.or_else(|| self.pr_reports_dir());
+            }
+        }
+        if self.wt_made {
+            if let Some(wt) = wt.as_ref() {
+                let removed = self
+                    .git_run(
+                        &self.main,
+                        &[
+                            OsString::from("worktree"),
+                            OsString::from("remove"),
+                            os_from_bytes(&path_bytes(wt)),
+                        ],
+                        None,
+                    )
+                    .is_ok_and(|o| o.code == 0);
+                if !removed {
+                    super::warn("the worktree could not be removed; the worktree is kept.");
+                    return archived.or_else(|| self.pr_reports_dir());
+                }
+            }
+            self.wt_made = false;
+            self.wt = None;
+            if let Some(work) = work {
+                let _ = fs::remove_dir_all(&work);
+            }
+            self.work = None;
+        }
+        archived.or_else(|| self.pr_reports_dir())
+    }
+
     fn prune_report_files(&self, wt: &Path, marker: &Path) -> bool {
         let Ok(root) = crate::paths::canonical(wt) else {
             return false;
@@ -1088,6 +1358,55 @@ impl Receive {
             }
         }
         true
+    }
+
+    fn save_old_renumbers(&self, wt: &Path) -> bool {
+        let Ok(out) = self.git_run(
+            wt,
+            &[
+                "reflog".into(),
+                "show".into(),
+                "--no-notes".into(),
+                "--no-show-signature".into(),
+                "--format=%H%x09%gs".into(),
+                "HEAD".into(),
+            ],
+            None,
+        ) else {
+            return false;
+        };
+        if out.code != 0 {
+            return false;
+        }
+        let mut shas = BTreeSet::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Some((sha, msg)) = line.split_once('\t') else {
+                continue;
+            };
+            if msg.starts_with("commit: Renumber ") && valid_sha(sha) {
+                shas.insert(sha.to_string());
+            }
+        }
+        if shas.is_empty() {
+            return true;
+        }
+        let dir = self.common.join("blt-loop-receive");
+        if fs::create_dir_all(&dir).is_err() {
+            return false;
+        }
+        let path = dir.join(format!("renumber-import-{}", self.number));
+        let mut text = fs::read_to_string(&path).unwrap_or_default();
+        for sha in shas {
+            if text.lines().any(|line| line == sha) {
+                continue;
+            }
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&sha);
+            text.push('\n');
+        }
+        fs::write(&path, text).is_ok()
     }
 
     fn prune_reflog_clear(&self, wt: &Path, head: &str, own_commits: &Path) -> bool {
@@ -1488,6 +1807,9 @@ impl Receive {
             {
                 continue;
             }
+            if self.copy_reports_to_state(&pr_wt, &marker).is_err() {
+                continue;
+            }
             if !self.prune_report_files(&pr_wt, &marker) {
                 continue;
             }
@@ -1523,7 +1845,10 @@ impl Receive {
             ) else {
                 continue;
             };
-            if st_out.code != 0 || !st_out.stdout.is_empty() {
+            let dirty = String::from_utf8_lossy(&st_out.stdout)
+                .lines()
+                .any(|line| line != "!! .blt/.lock");
+            if st_out.code != 0 || dirty {
                 continue;
             }
             let Ok(ls_out) = self.git_run(&pr_wt, &["ls-files".into(), "-v".into()], None) else {
@@ -1570,6 +1895,9 @@ impl Receive {
             }
             let commits_file = pr_dir.join("report-commits");
             if !self.prune_reflog_clear(&pr_wt, pr_head, &commits_file) {
+                continue;
+            }
+            if !self.save_old_renumbers(&pr_wt) {
                 continue;
             }
             let removed = self

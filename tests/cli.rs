@@ -37394,8 +37394,21 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
         "{text}"
     );
     let wts = f.receive_worktrees();
-    assert_eq!(wts.len(), 1, "the report worktree is kept: {wts:?}");
-    let round = wts[0].join(format!(".blt/docs/{key}/receive/pr-7/round-02"));
+    assert!(wts.is_empty(), "the report worktree is removed: {wts:?}");
+    let reports = PathBuf::from(
+        out.lines()
+            .rev()
+            .find_map(|l| l.strip_prefix("Reports: "))
+            .unwrap_or_else(|| panic!("{out}")),
+    );
+    assert_eq!(reports, f.d.join("oxstate/blt-loop/receive/pr-7"));
+    let merged = out.find("Merged: #7").expect("Merged line");
+    let report_line = out.rfind("Reports: ").expect("Reports line");
+    assert!(
+        merged < report_line,
+        "the output names the reports directory after the merge: {out}"
+    );
+    let round = reports.join("round-02");
     for file in ["audit-2.md", "audit-3.md", "audit-lead.md", "decision.md"] {
         let text = fs::read_to_string(round.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
         assert!(
@@ -37407,7 +37420,8 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
     }
     assert_eq!(
         fs::read_to_string(
-            wts[0].join(format!(".blt/docs/{key}/receive/pr-7/round-01/decision.md"))
+            f.owner
+                .join(format!(".blt/docs/{key}/receive/pr-7/round-01/decision.md"))
         )
         .unwrap(),
         "Pull request: #7\n\nVerdict: accepted\n",
@@ -37435,7 +37449,7 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
             "{agent} stdin"
         );
         assert!(
-            !Path::new(cwd).starts_with(&f.owner) && !Path::new(cwd).starts_with(&wts[0]),
+            !Path::new(cwd).starts_with(&f.owner),
             "{agent} ran in a checkout: {cwd}"
         );
         for leaked in [
@@ -37548,7 +37562,7 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
             &["status", "--porcelain", "--untracked-files=all"]
         ),
         "",
-        "reports live in the kept worktree, main stays clean"
+        "reports live in the state directory, main stays clean"
     );
     assert!(
         !f.owner
@@ -37556,28 +37570,76 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
             .exists(),
         "fresh reports stay out of the main checkout"
     );
-    let untracked = fork_git(
-        &wts[0],
-        &[
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "--",
-            ".blt/docs",
-        ],
-    );
-    for file in [
-        "round-02/audit-2.md",
-        "round-02/audit-lead.md",
-        "round-02/decision.md",
-    ] {
-        assert!(untracked.contains(file), "report is untracked: {untracked}");
+    for file in ["audit-2.md", "audit-3.md", "audit-lead.md", "decision.md"] {
+        assert!(round.join(file).is_file(), "{file} is not in {round:?}");
     }
     let lead = out.find("Lead: accepted").expect("Lead line");
     let merged = out.find("Merged: #7").expect("Merged line");
     assert!(
         lead < merged,
         "acceptance is printed before the merge: {out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_after_merge_archives_reports_and_second_run_keeps_them() {
+    let lead = format!(
+        "{}\nVerdict: changes needed\n",
+        receive_finding("feature.txt:1", "wrong text", "fix it.")
+    );
+    let f = receive_changes_fork("receive-archive-reports", &lead);
+    let (out, err) = f.receive_fail(&["receive", "7"]);
+    assert!(err.contains("the comment was not posted"), "{out}\n{err}");
+    let first = receive_reports_dir(&out);
+    assert!(first.join("decision.md").is_file(), "{first:?}");
+    let wts = f.receive_worktrees();
+    assert_eq!(wts.len(), 1, "a stopped run keeps its worktree: {wts:?}");
+    let first_wt = wts[0].clone();
+    assert!(first.starts_with(&first_wt), "{first:?} {first_wt:?}");
+    assert!(!f.d.join("oxstate/blt-loop/receive/pr-7").exists());
+
+    fs::write(
+        f.d.join("response-lead"),
+        "All clear.\n\nVerdict: accepted\n",
+    )
+    .unwrap();
+    let o = f.receive(&["receive", "7"], None);
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(0), "{out}\n{err}");
+    assert!(out.contains("Merged: #7\n"), "{out}");
+    let archived = PathBuf::from(
+        out.lines()
+            .rev()
+            .find_map(|l| l.strip_prefix("Reports: "))
+            .unwrap_or_else(|| panic!("{out}")),
+    );
+    assert_eq!(archived, f.d.join("oxstate/blt-loop/receive/pr-7"));
+    assert!(
+        out.find("Merged: #7\n").unwrap() < out.rfind("Reports: ").unwrap(),
+        "{out}"
+    );
+    let wts = f.receive_worktrees();
+    assert!(wts.is_empty(), "no receive worktree is left: {wts:?}");
+    assert!(!first_wt.exists(), "{first_wt:?}");
+    let list = fork_git(&f.owner, &["worktree", "list", "--porcelain"]);
+    assert_eq!(list.matches("worktree ").count(), 1, "{list}");
+    let old = archived.join("round-01");
+    let new = archived.join("round-02");
+    assert!(old.join("audit-lead.md").is_file(), "{old:?}");
+    assert!(
+        fs::read_to_string(old.join("decision.md"))
+            .unwrap()
+            .contains("Verdict: changes needed"),
+        "{old:?}"
+    );
+    assert!(new.join("audit-lead.md").is_file(), "{new:?}");
+    assert!(
+        fs::read_to_string(new.join("decision.md"))
+            .unwrap()
+            .contains("Verdict: accepted"),
+        "{new:?}"
     );
 }
 
@@ -37647,8 +37709,9 @@ fn loop_receive_open_to_closed_and_title_contract() {
     assert!(!out.contains("Take this issue as the contract?"), "{out}");
     assert!(out.contains("Merged: #8\n"), "{out}");
     let wts = f.receive_worktrees();
-    assert_eq!(wts.len(), 2, "{wts:?}");
-    let report = wts[1].join(".blt/docs/pr-8/receive/round-01/decision.md");
+    assert!(wts.is_empty(), "{wts:?}");
+    let report =
+        f.d.join("oxstate/blt-loop/receive/pr-8/round-01/decision.md");
     let text = fs::read_to_string(&report).unwrap();
     assert!(
         text.contains("Contract source: Pull request title and text"),
@@ -38087,14 +38150,14 @@ fn receive_repair(update_pr_base: bool) -> Fork {
         "the real blt gets the renumber call: {bltlog}"
     );
     let wts = f.receive_worktrees();
-    assert_eq!(wts.len(), 1);
+    assert!(wts.is_empty(), "{wts:?}");
     assert_eq!(
-        fork_git(&wts[0], &["merge-base", &origin_base, candidate]).trim(),
+        fork_git(&f.owner, &["merge-base", &origin_base, candidate]).trim(),
         origin_base,
         "the candidate is based on the new origin/main"
     );
     let commits = fork_git(
-        &wts[0],
+        &f.owner,
         &["log", "--format=%s", &format!("{tip}..{candidate}")],
     );
     assert!(
@@ -38102,7 +38165,7 @@ fn receive_repair(update_pr_base: bool) -> Fork {
         "a renumber commit exists: {commits}"
     );
     let names = fork_git(
-        &wts[0],
+        &f.owner,
         &["diff", "--name-only", &format!("{candidate}^"), candidate],
     );
     assert_eq!(
@@ -38110,7 +38173,7 @@ fn receive_repair(update_pr_base: bool) -> Fork {
         format!(".blt/open/{key}.md"),
         "the renumber commit changes exactly the issue path: {names}"
     );
-    let shown = show_value(&wts[0], "B6");
+    let shown = show_value(&f.owner, "B6");
     assert_eq!(
         shown["key"],
         key.as_str(),
@@ -40977,10 +41040,8 @@ fn receive_renumber_after_author_edit(replay: bool, old: bool) {
         .unwrap_or_else(|| panic!("{out}"));
     let cand2 = pushed.rsplit(' ').next().unwrap();
     let wts = f.receive_worktrees();
-    let wt = wts
-        .iter()
-        .find(|wt| fork_git(wt, &["rev-parse", "HEAD"]).trim() == cand2)
-        .unwrap_or_else(|| panic!("no kept worktree at {cand2}: {wts:?}"));
+    assert!(wts.is_empty(), "{wts:?}");
+    let wt = &f.owner;
     let commits = fork_git(
         wt,
         &["log", "--format=%s", &format!("{origin_base}..{cand2}")],
@@ -41902,6 +41963,14 @@ fn loop_receive_changes_needed_comment_and_reports() {
         !reports1.ancestors().nth(6).unwrap().exists(),
         "{reports1:?}"
     );
+    let kept1 = f.d.join("oxstate/blt-loop/receive/pr-7/round-01");
+    assert!(kept1.join("audit-lead.md").is_file(), "{kept1:?}");
+    assert!(
+        fs::read_to_string(kept1.join("decision.md"))
+            .unwrap()
+            .contains("Verdict: changes needed"),
+        "{kept1:?}"
+    );
     let reports2 = PathBuf::from(
         out.lines()
             .find_map(|l| l.strip_prefix("Reports: "))
@@ -42012,6 +42081,9 @@ fn loop_receive_changes_needed_comment_and_reports() {
     assert!(err_moved.contains("moved during the run"), "{err_moved}");
     assert!(!f.d.join("comments.log").exists(), "{out_moved}");
     assert!(!reports2.join("audit-lead.md").exists(), "{reports2:?}");
+    let kept2 = f.d.join("oxstate/blt-loop/receive/pr-7/round-02");
+    assert!(kept2.join("audit-lead.md").is_file(), "{kept2:?}");
+    assert!(kept2.join("decision.md").is_file(), "{kept2:?}");
     assert_eq!(
         fs::read_to_string(&hidden_work).unwrap(),
         "hidden local work\n"

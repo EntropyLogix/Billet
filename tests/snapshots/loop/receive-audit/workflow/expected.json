@@ -196,7 +196,19 @@
       "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/AGENTS.md": null,
       "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/code.txt": null,
       "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/report-commits": null,
-      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/report-owner": null
+      "xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/report-owner": null,
+      "xdg/state/blt-loop/receive/pr-8": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/pr-8/round-01": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/receive/pr-8/round-01/audit-lead.md": {
+        "file": "Pull request: #8\nContract source: Pull request title and text\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nLooks safe.\n\nVerdict: accepted\n"
+      },
+      "xdg/state/blt-loop/receive/pr-8/round-01/decision.md": {
+        "file": "Pull request: #8\nContract source: Pull request title and text\nBase: <commit:base>\nCandidate: <commit:pr_head>\n\nVerdict: accepted\n"
+      }
     },
     "status": 2,
     "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nVerdict: not merged\nNext: a person reviews pull request 8 by hand\n",

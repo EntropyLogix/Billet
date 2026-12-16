@@ -478,6 +478,23 @@ impl Receive {
                 }
             }
         }
+        let saved = self
+            .common
+            .join("blt-loop-receive")
+            .join(format!("renumber-import-{}", self.number));
+        if let Ok(text) = fs::read_to_string(saved) {
+            for sha in text.lines() {
+                if !valid_sha(sha) {
+                    continue;
+                }
+                if self.local.join(format!("renumber-{sha}")).is_file() {
+                    continue;
+                }
+                if self.check_renumber(sha).unwrap_or(false) {
+                    let _ = self.record_renumber(sha);
+                }
+            }
+        }
         Ok(())
     }
 

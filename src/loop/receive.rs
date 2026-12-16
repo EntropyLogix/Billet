@@ -596,7 +596,14 @@ impl Receive {
         self.fetch_base()?;
         self.recheck(&cand)?;
         self.merge_and_confirm()?;
+        let reports_after_merge = self.archive_reports_and_remove_worktree();
         self.deadline = None;
+        if let Some(reports_dir) = reports_after_merge {
+            println!(
+                "Reports: {}",
+                String::from_utf8_lossy(&path_bytes(&reports_dir))
+            );
+        }
         let merge_md = self.local.join("merge.md");
         let record_body = format!(
             "Pull request: #{}\nCandidate: {}\nMerged: {}\n{}\n",

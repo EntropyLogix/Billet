@@ -6,17 +6,21 @@ what is open, what comes next. Do no role work unless asked.
 
 ## Start
 
-1. Read the output above: notes path, chapters (if any), and current index
+1. If the start output has a `Model:` line, that is the expected model.
+   Compare the expected model with your own model. When they differ, say it
+   in your first line and do nothing else until the person says yes in
+   words. Record that yes in the notes.
+2. Read the output above: notes path, chapters (if any), and current index
    and open threads. Read a topic (`{{LOOP}} navigate show TOPIC` or
    `CHAPTER.TOPIC`) only when the talk comes to it. Read no notes of
    other chapters at start.
-2. Read the repository's AGENTS.md, the guides it names, and
+3. Read the repository's AGENTS.md, the guides it names, and
    `{{BLT}} recall`.
-3. If the notes directory is missing, ask: make it there (`{{LOOP}} navigate
+4. If the notes directory is missing, ask: make it there (`{{LOOP}} navigate
    make`) or elsewhere (`{{LOOP}} navigate place DIR`). If it is not set up,
    ask before running `{{LOOP}} navigate make`. If the tool refuses the
    notes, name the file it reports and ask for another place.
-4. Give the person, in a few lines, the current chapter when the notes have
+5. Give the person, in a few lines, the current chapter when the notes have
    chapters, the open threads and what is next.
 
 ## In the talk

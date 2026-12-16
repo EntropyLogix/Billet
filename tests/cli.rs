@@ -40990,6 +40990,109 @@ fn loop_navigator_finds_the_notes_directory() {
 
 #[cfg(unix)]
 #[test]
+fn loop_navigator_prints_the_model_from_the_loop_file() {
+    let (n, _git) = Navigator::new("navmodel");
+    let head = |out: &str| {
+        out.split("\n--- instructions ---")
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let config = || {
+        let mut command = loop_command(&n.main, &["config", "--show"], true);
+        command
+            .env("HOME", &n.home)
+            .env("XDG_CONFIG_HOME", n.home.join(".config"))
+            .env("XDG_STATE_HOME", n.home.join(".state"))
+            .env("TMPDIR", &n.temp);
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let out = n.ok(&[]);
+    assert!(!head(&out).contains("\nModel:"), "{out}");
+
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    fs::write(n.loop_file(), "{\"navigator\": {\"model\": \"MODEL\"}}\n").unwrap();
+    let out = n.ok(&[]);
+    assert!(
+        out.starts_with(&format!(
+            "Role:  navigator\nRoot:  {}\nModel: MODEL\nNotes: ",
+            n.main.display()
+        )),
+        "{out}"
+    );
+    let shown = config();
+    assert!(shown.contains("\nNavigator model: MODEL\n"), "{shown}");
+    assert!(shown.contains("\nProblems: none\n"), "{shown}");
+
+    let out = n.ok(&["place", "../navmodel-notes"]);
+    assert!(out.contains("the notes of"), "{out}");
+    let file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(n.loop_file()).unwrap()).unwrap();
+    assert_eq!(file["navigator"]["model"], "MODEL");
+    let out = n.ok(&[]);
+    let head_text = head(&out);
+    assert!(head_text.contains("\nModel: MODEL\n"), "{out}");
+    assert!(
+        head_text.contains(&format!(
+            "Notes: {} (loop file ~/.config/blt/loop.json)\n",
+            n.main.parent().unwrap().join("navmodel-notes").display()
+        )),
+        "{out}"
+    );
+
+    fs::write(n.loop_file(), "{}\n").unwrap();
+    let out = n.ok(&[]);
+    assert!(!head(&out).contains("\nModel:"), "{out}");
+    let shown = config();
+    assert!(!shown.contains("Navigator model:"), "{shown}");
+
+    fs::write(
+        n.loop_file(),
+        "{\"invoke\": \"always\", \"navigator\": {\"model\": 3}}\n",
+    )
+    .unwrap();
+    let out = n.ok(&[]);
+    let head_text = head(&out);
+    assert!(
+        head_text.contains(
+            "Loop file: ~/.config/blt/loop.json is not valid, so its navigator settings are not used:\n  - navigator.model: not a text\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n"
+        ),
+        "{out}"
+    );
+    assert!(!head_text.contains("\nModel:"), "{out}");
+    let err = n.refused(&["place", "~/not-made"]);
+    assert!(
+        err.contains(
+            "is not valid:\n- navigator.model: not a text\n- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n"
+        ),
+        "{err}"
+    );
+    let shown = config();
+    assert!(
+        shown.contains(
+            "\nProblems:\n  - navigator.model: not a text\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n"
+        ),
+        "{shown}"
+    );
+    for value in ["\"\"", "\"a\\nb\"", "null", "[]", "{}"] {
+        fs::write(
+            n.loop_file(),
+            format!("{{\"navigator\": {{\"model\": {value}}}}}\n"),
+        )
+        .unwrap();
+        let err = n.refused(&["place", "~/not-made"]);
+        assert!(
+            err.contains("is not valid:\n- navigator.model: not a text\n"),
+            "{value}: {err}"
+        );
+    }
+    assert!(!n.home.join("not-made").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_navigator_has_no_notes_language_setting() {
     let (n, _git) = Navigator::new("navlang");
     let out = n.ok(&[]);
@@ -42352,7 +42455,11 @@ fn loop_navigator_role_text_and_docs() {
     let flat_role = role.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(role.contains("## Chapters\n"), "{role}");
     assert!(
-        flat_role.contains("4. Give the person, in a few lines, the current chapter when the notes have chapters, the open threads and what is next."),
+        flat_role.contains("1. If the start output has a `Model:` line, that is the expected model. Compare the expected model with your own model. When they differ, say it in your first line and do nothing else until the person says yes in words. Record that yes in the notes."),
+        "{role}"
+    );
+    assert!(
+        flat_role.contains("5. Give the person, in a few lines, the current chapter when the notes have chapters, the open threads and what is next."),
         "{role}"
     );
     assert!(
@@ -42433,6 +42540,13 @@ fn loop_navigator_role_text_and_docs() {
         "If it cannot read one, it refuses and changes nothing.",
         "`remove` uses Git only to find the project.",
         "It does not check commits, change the Git index or print a `Not committed:` line.",
+        "`\"navigator\": {\"model\": \"MODEL\"}`",
+        "the start prints `Model: MODEL`",
+        "The navigator compares the expected model with its own model.",
+        "When they differ, it says so in the first line and does nothing else until the person says yes in words.",
+        "It records that yes in the notes.",
+        "When the model is not set, nothing changes.",
+        "`blt-loop config` shows `Navigator model: MODEL` when it is set.",
     ] {
         assert!(
             flat_doc.contains(needle),

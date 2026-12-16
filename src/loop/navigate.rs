@@ -1234,6 +1234,9 @@ impl Nav {
             }
         }
         let mut out = cat(&[b"Role:  navigator\nRoot:  ", &self.root, b"\n"]);
+        if let Some(model) = self.loop_file.navigator_model() {
+            out.extend_from_slice(&cat(&[b"Model: ", model.as_bytes(), b"\n"]));
+        }
         if self.loop_file.present && !self.loop_file.problems.is_empty() {
             out.extend_from_slice(&cat(&[
                 b"Loop file: ",

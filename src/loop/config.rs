@@ -404,6 +404,15 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
             None => out.push("navigator: not a JSON object".into()),
             Some(entries) => {
                 for (key, item) in entries {
+                    if key == "model" {
+                        if item
+                            .str()
+                            .is_none_or(|text| text.is_empty() || json::cntrl(text))
+                        {
+                            out.push("navigator.model: not a text".into());
+                        }
+                        continue;
+                    }
                     let label = tojson(key);
                     let Some(keys) = item.fields() else {
                         out.push(format!("navigator.{label}: not a JSON object"));
@@ -477,6 +486,10 @@ pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
 impl LoopFile {
     pub(crate) fn invoke_value(&self) -> Option<&str> {
         self.value.as_ref()?.get("invoke")?.str()
+    }
+
+    pub(crate) fn navigator_model(&self) -> Option<&str> {
+        self.value.as_ref()?.get("navigator")?.get("model")?.str()
     }
 }
 
@@ -750,6 +763,9 @@ fn settings_block(out: &mut impl Write, file: &LoopFile, root: &Path) -> io::Res
         parts_line(out, &[b"Problems:"])?;
         return indented(out, &file.problems);
     }
+    if let Some(model) = file.navigator_model() {
+        parts_line(out, &[b"Navigator model: ", model.as_bytes()])?;
+    }
     match file.invoke_value() {
         Some(value) => parts_line(out, &[b"Invoke: ", value.as_bytes()])?,
         None => parts_line(out, &[b"Invoke: off (not set)"])?,
@@ -927,6 +943,20 @@ mod tests {
         );
         assert!(problems(r#"{"receive": {"ci_wait_seconds": 1e1}}"#).is_empty());
         assert_eq!(problems("[]"), vec!["the file is not a JSON object"]);
+    }
+
+    #[test]
+    fn navigator_model_is_a_loop_file_text() {
+        assert!(
+            problems(r#"{"navigator": {"model": "MODEL", "/p": {"dir": "notes"}}}"#).is_empty()
+        );
+        for value in ["3", "\"\"", "\"a\\nb\"", "null", "[]", "{}"] {
+            assert_eq!(
+                problems(&format!(r#"{{"navigator": {{"model": {value}}}}}"#)),
+                vec!["navigator.model: not a text"],
+                "{value}"
+            );
+        }
     }
 
     #[test]

@@ -63,6 +63,10 @@ issue in progress keeps the worktree its handoff records.
 - `receive` is optional. `{"receive": {"ci_wait_seconds": 900}}` sets how
   many seconds `{{LOOP}} receive` waits for GitHub `ci` at most (whole
   number, 1 to 2147483647; default 1800).
+- `navigator` is optional. It holds the notes directory of each project
+  and may hold `"model"`: the expected model of the navigator, for example
+  `{"navigator": {"model": "MODEL"}}`. Keep the `navigator` key as it is.
+  When it sets no `model`, nothing changes.
 - The supervisor is not in the file; the person chooses its model in their
   own session.
 
@@ -81,7 +85,8 @@ issue in progress keeps the worktree its handoff records.
    (no key means 3). Do not make up model names: you may propose one, and
    the person says yes to each. With two or more profiles, ask which
    profile each agent takes (`default` as an object, `*` for the rest).
-   Keep the loop file's `navigator` and `receive` keys as they are.
+   Keep the loop file's `navigator` (including `model`) and `receive` keys
+   as they are.
 5. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.

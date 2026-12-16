@@ -717,6 +717,14 @@ Where the notes are, in this order:
    It may not be absolute.
 3. Else `.navigator` in the main checkout.
 
+The loop file can also name the navigator's model, next to the notes
+setting of the project: `"navigator": {"model": "MODEL"}`. When the model
+is set, the start prints `Model: MODEL`. The navigator compares the
+expected model with its own model. When they differ, it says so in the
+first line and does nothing else until the person says yes in words. It
+records that yes in the notes. When the model is not set, nothing changes.
+`blt-loop config` shows `Navigator model: MODEL` when it is set.
+
 When the directory does not exist, the start says so, and the navigator
 asks the person: make it there (`make`), or name another place
 (`place DIR`, which writes the loop file). If it exists but is not set

@@ -17418,6 +17418,16 @@ fn loop_closer_conflict_keeps_ignored_path_with_two_tildes() {
 
 #[cfg(unix)]
 #[test]
+fn loop_closer_conflict_keeps_ignored_path_with_three_parts_under_an_upstream_file() {
+    assert_closer_keeps_ignored_path_for_upstream_file(
+        "closer-conflict-ignored-three-parts",
+        "a/b/c",
+        "a/b",
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_closer_conflict_gitlink_checkout_keeps_ignored_file() {
     let c = closer_conflict("closer-conflict-gitlink-checkout");
     let steps = c.steps(&c.close());
@@ -17605,6 +17615,114 @@ fn loop_closer_conflict_retry_keeps_ignored_paths_in_moved_directories() {
             &["code.txt", "old/personal.cache"],
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_retry_keeps_ignored_path_in_a_nested_moved_directory() {
+    let mut c = Closer::new(
+        "closer-conflict-nested-moved-dir",
+        "main",
+        false,
+        true,
+        false,
+    );
+    fs::create_dir(c.main.join("old")).unwrap();
+    fs::write(c.main.join("old/old.txt"), "move me\n").unwrap();
+    closer_git(&c.main, &["add", "old/old.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Add old directory"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    fs::write(c.code.join("old/personal.cache"), "issue copy\n").unwrap();
+    c.record_fingerprint();
+    closer_git(&c.main, &["rm", "old/old.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Remove old directory"]);
+    fs::create_dir_all(c.main.join("a/b")).unwrap();
+    fs::write(c.main.join("a/b/old.txt"), "move me\n").unwrap();
+    fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt", "a/b/old.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Move file and change code"]);
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    fs::write(c.main.join(".git/info/exclude"), "/a/b/personal.cache\n").unwrap();
+    fs::create_dir_all(c.code.join("a/b")).unwrap();
+    assert_closer_keeps_ignored_path(
+        &c,
+        &["close", &c.id, "--approve-conflict", &key],
+        "a/b/personal.cache",
+        &["code.txt", "old/personal.cache"],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_retry_keeps_ignored_path_after_a_three_part_source_move() {
+    let mut c = Closer::new(
+        "closer-conflict-deep-source-move",
+        "main",
+        false,
+        true,
+        false,
+    );
+    fs::create_dir_all(c.main.join("a/b")).unwrap();
+    fs::write(c.main.join("a/b/old.txt"), "move me\n").unwrap();
+    closer_git(&c.main, &["add", "a/b/old.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Add nested old file"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    c.record_fingerprint();
+    closer_git(&c.main, &["rm", "a/b/old.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Remove nested old file"]);
+    fs::create_dir_all(c.main.join("a/b")).unwrap();
+    fs::write(c.main.join("a/b/elsewhere.txt"), "move me\n").unwrap();
+    fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt", "a/b/elsewhere.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Move file and change code"]);
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    fs::write(c.main.join(".git/info/exclude"), "/a/elsewhere.txt\n").unwrap();
+    fs::create_dir_all(c.code.join("a")).unwrap();
+    assert_closer_keeps_ignored_path(
+        &c,
+        &["close", &c.id, "--approve-conflict", &key],
+        "a/elsewhere.txt",
+        &["code.txt"],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_retry_keeps_ignored_path_for_a_three_part_added_move() {
+    let mut c = Closer::new(
+        "closer-conflict-deep-added-move",
+        "main",
+        false,
+        true,
+        false,
+    );
+    fs::create_dir_all(c.main.join("a/b")).unwrap();
+    fs::write(c.main.join("a/b/old.txt"), "move me\n").unwrap();
+    closer_git(&c.main, &["add", "a/b/old.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Add nested old file"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    c.record_fingerprint();
+    closer_git(&c.main, &["rm", "a/b/old.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Remove nested old file"]);
+    fs::create_dir_all(c.main.join("a/b")).unwrap();
+    fs::write(c.main.join("a/b/personal.cache"), "moved content\n").unwrap();
+    fs::write(c.main.join("code.txt"), "main side\n").unwrap();
+    closer_git(&c.main, &["add", "code.txt", "a/b/personal.cache"]);
+    closer_git(&c.main, &["commit", "-qm", "Move file and change code"]);
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    fs::write(c.main.join(".git/info/exclude"), "/personal.cache\n").unwrap();
+    assert_closer_keeps_ignored_path(
+        &c,
+        &["close", &c.id, "--approve-conflict", &key],
+        "personal.cache",
+        &["code.txt"],
+    );
 }
 
 #[cfg(unix)]

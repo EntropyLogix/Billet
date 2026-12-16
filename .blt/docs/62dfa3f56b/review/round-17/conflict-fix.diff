@@ -1,0 +1,432 @@
+Approval: the person said yes in the session.
+Gates: passed for df2862031922b3648c376447998d0682db02200f
+Accepted: ca248cf8ca0a6019b5754e08d66aa1587e8d72da..59f45f06b309d79ed06008e1e47aaa395abddc82
+Merged: 6f0f48259f4444e8fb95cfcabc3149112735eae1..df2862031922b3648c376447998d0682db02200f
+
+diff --git accepted.diff merged.diff
+index 3083077..b53b10c 100644
+--- accepted.diff
++++ merged.diff
+@@ -1,8 +1,8 @@
+ diff --git a/loop/README.md b/loop/README.md
+-index 23958614714fc9f25f1bbbb3afec2f5bf7df9d82..8ab088641171ffd25f2659a66454c7d1858bde8f 100644
++index 044089453ec850f82c37ee4ab33f552dcc650b91..1f94825fb79d427465b15a28453cd8f9d0b1e076 100644
+ --- a/loop/README.md
+ +++ b/loop/README.md
+-@@ -602,3 +602,5 @@ set (`general` in the root directory) or split into chapters under
++@@ -609,3 +609,5 @@ set (`general` in the root directory) or split into chapters under
+ -- `open.md`: the threads, `- [ ] T3 2026-12-06 TOPIC: TEXT`. A done thread
+ -  stays, marked `- [x] … (done DATE)`, or `- [x] … (moved to CHAPTER.TN
+ -  DATE)` when moved.
+@@ -11,7 +11,7 @@ index 23958614714fc9f25f1bbbb3afec2f5bf7df9d82..8ab088641171ffd25f2659a66454c7d1
+ +  each with tag lines under it for its close date, an optional result, a
+ +  `moved to CHAPTER.TN` link and an `orphan` mark for a thread whose
+ +  topic is gone.
+-@@ -606 +608,6 @@ set (`general` in the root directory) or split into chapters under
++@@ -613 +615,6 @@ set (`general` in the root directory) or split into chapters under
+ -  `- DATE: TEXT` under `## Decisions`.
+ +  `- N (DATE; closed DATE; replaced by decision M): TEXT` under
+ +  `## Decisions`. A topic may have a `Summary:` line and a
+@@ -19,13 +19,13 @@ index 23958614714fc9f25f1bbbb3afec2f5bf7df9d82..8ab088641171ffd25f2659a66454c7d1
+ +  the notes with its original number, date and text.
+ +- `.state.json`: counters, replacement links and the pause state, one
+ +  JSON object made by blt-loop; do not edit it.
+-@@ -609,2 +616,3 @@ When chapters exist, `current.md` in the notes root keeps the current
++@@ -616,2 +623,3 @@ When chapters exist, `current.md` in the notes root keeps the current
+ -chapter. Only the start reads `current.md` (it uses `general` when the
+ -file is not there). Only `use CHAPTER` writes it: `use` puts in the new
+ +chapter. The start uses `general` when `current.md` is not there. It shows
+ +the chapter list (`general` first, then chapters in name order), the
+ +current index and the current open threads. `use CHAPTER` writes the new
+-@@ -612,10 +620,7 @@ name without reading the old one, so `use general` also fixes a bad
++@@ -619,10 +627,7 @@ name without reading the old one, so `use general` also fixes a bad
+ -`current.md`. At start, the navigator reads the chapter list (`general`
+ -first, then chapters sorted in C locale order, with descriptions and open
+ -thread counts from each `index.md`) and only the index and open threads of
+@@ -43,7 +43,7 @@ index 23958614714fc9f25f1bbbb3afec2f5bf7df9d82..8ab088641171ffd25f2659a66454c7d1
+ +`CHAPTER.T3`, even for `general`); `move FROM.TOPIC TO` takes a chapter
+ +name `TO`. The start, `use`, `chapter`, `make` and `place` take no
+ +prefix. In notes with chapters, a thread ID has the form `CHAPTER.TN`.
+-@@ -625,4 +630,36 @@ topic. It records results without being asked, with tool commands that ask
++@@ -632,4 +637,36 @@ topic. It records results without being asked, with tool commands that ask
+ -nothing (`blt-loop navigate` prints them in its rules: `make`, `place
+ -DIR`, `chapter NAME TEXT`, `use CHAPTER`, `topic [CHAPTER.]NAME`, `decide
+ -[CHAPTER.]TOPIC TEXT`, `open [CHAPTER.]TOPIC TEXT`, `done
+@@ -84,7 +84,7 @@ index 23958614714fc9f25f1bbbb3afec2f5bf7df9d82..8ab088641171ffd25f2659a66454c7d1
+ +TOPIC is a topic name, THREAD is `TN` with its number, CHAPTER is a
+ +chapter name. In `decide TOPIC -- TEXT`, text after `--` is literal,
+ +even `--replaces`.
+-@@ -631,14 +668,23 @@ DIR`, `chapter NAME TEXT`, `use CHAPTER`, `topic [CHAPTER.]NAME`, `decide
++@@ -638,14 +675,23 @@ DIR`, `chapter NAME TEXT`, `use CHAPTER`, `topic [CHAPTER.]NAME`, `decide
+ -chapters (`general` included), marks each open thread of `TOPIC` in `FROM`
+ -as `(moved to CHAPTER.TN DATE)` (keeping already-done threads unchanged),
+ -opens those threads in `TO` with their original open dates and the next
+@@ -122,7 +122,7 @@ index 23958614714fc9f25f1bbbb3afec2f5bf7df9d82..8ab088641171ffd25f2659a66454c7d1
+ +file back and refuses. If it cannot put a file back, it keeps the
+ +backup and names it. A stop after the commit leaves the new files; the
+ +next run clears the old copies and keeps the change.
+-@@ -663,6 +709,11 @@ blt-loop does not commit the notes. When the notes directory is in Git,
++@@ -670,6 +716,11 @@ blt-loop does not commit the notes. When the notes directory is in Git,
+ -the start and each change end with a `Not committed:` line that names the
+ -notes files with changes (covering root `about.md`, `current.md`,
+ -`index.md`, `open.md`, `topics/*.md`, and chapter files under
+@@ -5899,15 +5899,15 @@ index 0000000000000000000000000000000000000000..686a3b243ec4909f886c37e0316dd5c5
+ +    }
+ +}
+ diff --git a/src/loop/text.rs b/src/loop/text.rs
+-index 2813524d7f2b411d3b9b89f7d9cc30932b585855..4cd770b10fb66b52471e486b5c0253fd3d5629f6 100644
++index 14d5815a478dc95796a5290f4b94469a5f3074c4..fbeec59a010be10c7c37389b551b67a14fb44301 100644
+ --- a/src/loop/text.rs
+ +++ b/src/loop/text.rs
+-@@ -63,2 +63,2 @@ Internal forms, for agents, not for people:
++@@ -66,2 +66,2 @@ Internal forms, for agents, not for people:
+ -    blt-loop navigate topic [CHAPTER.]NAME
+ -    blt-loop navigate decide [CHAPTER.]TOPIC TEXT
+ +    blt-loop navigate topic [CHAPTER.]TOPIC [TEXT]
+ +    blt-loop navigate decide [CHAPTER.]TOPIC TEXT [--replaces N]
+-@@ -67 +67,15 @@ Internal forms, for agents, not for people:
++@@ -70 +70,15 @@ Internal forms, for agents, not for people:
+ -    blt-loop navigate show [CHAPTER.]TOPIC
+ +    blt-loop navigate show [CHAPTER.]TOPIC [--history]
+ +    blt-loop navigate show chapter CHAPTER [--history]
+@@ -5924,7 +5924,7 @@ index 2813524d7f2b411d3b9b89f7d9cc30932b585855..4cd770b10fb66b52471e486b5c0253fd
+ +    blt-loop navigate remove topic [CHAPTER.]TOPIC
+ +    blt-loop navigate remove decision [CHAPTER.]TOPIC N
+ +    blt-loop navigate remove thread [CHAPTER.]THREAD
+-@@ -68,0 +83,10 @@ Internal forms, for agents, not for people:
++@@ -71,0 +86,10 @@ Internal forms, for agents, not for people:
+ +    blt-loop navigate move decision [FROM.]TOPIC N [TO.]TOPIC
+ +    blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC
+ +    blt-loop navigate rename chapter CHAPTER NEW
+@@ -5936,10 +5936,10 @@ index 2813524d7f2b411d3b9b89f7d9cc30932b585855..4cd770b10fb66b52471e486b5c0253fd
+ +While paused, only reads, remove, pause and resume work.
+ +Each edit changes all its files in one step or none.
+ diff --git a/tests/cli.rs b/tests/cli.rs
+-index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586dfc9f83fd 100644
++index ac30ef68ccdadc09dc242f56d693d655f8c21734..7e3d6a234995a370c3c3ec71870ab27300b1d582 100644
+ --- a/tests/cli.rs
+ +++ b/tests/cli.rs
+-@@ -19754,0 +19755,7 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20179,0 +20180,7 @@ fn loop_shows_people_only_the_usage_forms() {
+ +    for line in [
+ +        "When the notes have chapters, give the chapter for each topic and thread.",
+ +        "While paused, only reads, remove, pause and resume work.",
+@@ -5947,12 +5947,12 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +    ] {
+ +        assert!(usage.contains(line), "{line}: {usage}");
+ +    }
+-@@ -19781,2 +19788,2 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20206,2 +20213,2 @@ fn loop_shows_people_only_the_usage_forms() {
+ -            "navigate topic [CHAPTER.]NAME",
+ -            "navigate decide [CHAPTER.]TOPIC TEXT",
+ +            "navigate topic [CHAPTER.]TOPIC [TEXT]",
+ +            "navigate decide [CHAPTER.]TOPIC TEXT [--replaces N]",
+-@@ -19785 +19792,15 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20210 +20217,15 @@ fn loop_shows_people_only_the_usage_forms() {
+ -            "navigate show [CHAPTER.]TOPIC",
+ +            "navigate show [CHAPTER.]TOPIC [--history]",
+ +            "navigate show chapter CHAPTER [--history]",
+@@ -5969,26 +5969,26 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +            "navigate remove topic [CHAPTER.]TOPIC",
+ +            "navigate remove decision [CHAPTER.]TOPIC N",
+ +            "navigate remove thread [CHAPTER.]THREAD",
+-@@ -19786,0 +19808,6 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20211,0 +20233,6 @@ fn loop_shows_people_only_the_usage_forms() {
+ +            "navigate move decision [FROM.]TOPIC N [TO.]TOPIC",
+ +            "navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC",
+ +            "navigate rename chapter CHAPTER NEW",
+ +            "navigate rename topic [CHAPTER.]TOPIC NEW",
+ +            "navigate pause",
+ +            "navigate resume",
+-@@ -19842,2 +19869,2 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20267,2 +20294,2 @@ fn loop_shows_people_only_the_usage_forms() {
+ -        "navigate topic NAME",
+ -        "navigate topic CHAPTER.NAME",
+ +        "navigate topic TOPIC",
+ +        "navigate topic TOPIC TEXT",
+-@@ -19845 +19872 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20270 +20297 @@ fn loop_shows_people_only_the_usage_forms() {
+ -        "navigate decide CHAPTER.TOPIC TEXT",
+ +        "navigate decide TOPIC TEXT --replaces N",
+-@@ -19847 +19873,0 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20272 +20298,0 @@ fn loop_shows_people_only_the_usage_forms() {
+ -        "navigate open CHAPTER.TOPIC TEXT",
+-@@ -19849 +19874,0 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20274 +20299,0 @@ fn loop_shows_people_only_the_usage_forms() {
+ -        "navigate done CHAPTER.THREAD",
+-@@ -19851 +19876,13 @@ fn loop_shows_people_only_the_usage_forms() {
++@@ -20276 +20301,13 @@ fn loop_shows_people_only_the_usage_forms() {
+ -        "navigate show CHAPTER.TOPIC",
+ +        "navigate show TOPIC --history",
+ +        "navigate show chapter CHAPTER",
+@@ -6003,30 +6003,30 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +        "navigate remove decision CHAPTER.TOPIC N",
+ +        "navigate move decision TOPIC N TO.TOPIC",
+ +        "navigate move thread CHAPTER.THREAD TOPIC",
+-@@ -37805 +37842 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38359 +38396 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -            .starts_with("Noted in api: Keep v1 (B12)\n")
+ +            .starts_with("Noted in api (decision 1): Keep v1 (B12)\n")
+-@@ -37825 +37862 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38379 +38416 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -        "<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 2\n\nOpen threads: 2 (open.md)\n"
+ +        "<!-- blt-loop navigator v2 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 1, open threads 2\n\nOpen threads: 2 (open.md)\n"
+-@@ -37833 +37870 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38387 +38424 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -        lines[..5],
+ +        lines[..4],
+-@@ -37835 +37872 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38389 +38426 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -            "<!-- blt-loop navigator v1 -->",
+ +            "<!-- blt-loop navigator v2 -->",
+-@@ -37838,2 +37875 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38392,2 +38429 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -            "## Decisions",
+ -            ""
+ +            "## Decisions"
+-@@ -37843 +37879,2 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38397 +38433,2 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -    assert_eq!(dated(lines[5], "- "), ": Keep v1 (B12)", "{topic}");
+ +    let decision = dated(lines[4], "- 1 (");
+ +    assert_eq!(decision, "): Keep v1 (B12)", "{topic}");
+-@@ -37857 +37894 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38411 +38448 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -        ["<!-- blt-loop navigator v1 -->", "# Open threads", ""],
+ +        ["<!-- blt-loop navigator v2 -->", "# Open threads", ""],
+-@@ -37860,5 +37897,12 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38414,5 +38451,12 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -    let done = dated(lines[3], "- [x] T1 ");
+ -    assert!(done.starts_with(" api: Check v2 (done "), "{open}");
+ -    assert_eq!(dated(&done, " api: Check v2 (done "), ")");
+@@ -6044,7 +6044,7 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +    assert_eq!(dated(lines[3], "- [x] T1 "), " api: Check v2", "{history}");
+ +    assert_eq!(dated(lines[4], "  closed "), "", "{history}");
+ +    assert_eq!(lines.len(), 5, "{history}");
+-@@ -37871 +37915,8 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38425 +38469,8 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -    assert!(out.starts_with(&topic), "{out}");
+ +    assert!(
+ +        out.starts_with("<!-- blt-loop navigator v2 -->\n# api\n\n## Decisions\n\n- 1 ("),
+@@ -6054,42 +6054,42 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +        out.contains("): Keep v1 (B12)\n\n## References\n\n- 2026-01-01: reference only\n"),
+ +        "{out}"
+ +    );
+-@@ -37884,4 +37935,2 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
++@@ -38438,4 +38489,2 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
+ -    assert!(
+ -        out.contains(&format!("\n--- index ---\n\n{index}")),
+ -        "{out}"
+ -    );
+ +    let live = index.replace("decisions 9", "decisions 1");
+ +    assert!(out.contains(&format!("\n--- index ---\n\n{live}")), "{out}");
+-@@ -37916 +37965 @@ fn loop_navigator_writes_new_items_on_their_own_line() {
++@@ -38470 +38519 @@ fn loop_navigator_writes_new_items_on_their_own_line() {
+ -            .starts_with("Noted in plan: Second decision\n")
+ +            .starts_with("Noted in plan (decision 2): Second decision\n")
+-@@ -37934,3 +37983,3 @@ fn loop_navigator_writes_new_items_on_their_own_line() {
++@@ -38488,3 +38537,3 @@ fn loop_navigator_writes_new_items_on_their_own_line() {
+ -    assert_eq!(dated(lines[5], "- "), ": First decision", "{topic}");
+ -    assert_eq!(dated(lines[6], "- "), ": Second decision", "{topic}");
+ -    assert_eq!(lines.len(), 7, "{topic}");
+ +    assert_eq!(dated(lines[4], "- 1 ("), "): First decision", "{topic}");
+ +    assert_eq!(dated(lines[5], "- 2 ("), "): Second decision", "{topic}");
+ +    assert_eq!(lines.len(), 6, "{topic}");
+-@@ -38096 +38145 @@ fn loop_navigator_has_no_notes_language_setting() {
++@@ -38650 +38699 @@ fn loop_navigator_has_no_notes_language_setting() {
+ -            "blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]NAME | decide [CHAPTER.]TOPIC TEXT | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC | move FROM.TOPIC TO"
+ +            "blt-loop navigate make | place DIR | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+-@@ -38372 +38421 @@ fn loop_navigator_chapters_start_chapter_and_use() {
++@@ -38926 +38975 @@ fn loop_navigator_chapters_start_chapter_and_use() {
+ -            .starts_with("Noted in api: Root decision\n")
+ +            .starts_with("Noted in api (decision 1): Root decision\n")
+-@@ -38572 +38621 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
++@@ -39126 +39175 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
+ -        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate decide CHAPTER.tokens TEXT\n"
+ +        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate decide CHAPTER.tokens 'Keep v1'\n"
+-@@ -38576 +38625 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
++@@ -39130 +39179 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
+ -        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate open CHAPTER.tokens TEXT\n"
+ +        "blt-loop: these notes have chapters; name the chapter for topic tokens.\nNext: blt-loop navigate open CHAPTER.tokens 'Check v2'\n"
+-@@ -38623 +38672 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
++@@ -39177 +39226 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
+ -        out.starts_with("Noted in general.core: Keep root clean\n"),
+ +        out.starts_with("Noted in general.core (decision 1): Keep root clean\n"),
+-@@ -38633 +38682 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
++@@ -39187 +39236 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
+ -        show.starts_with("Chapter: general\n\n<!-- blt-loop navigator v1 -->\n# core\n"),
+ +        show.starts_with("Chapter: general\n\n<!-- blt-loop navigator v2 -->\n# core\n"),
+-@@ -38653,0 +38703,47 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
++@@ -39207,0 +39257,47 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
+ +    let files = nav_files(&notes);
+ +    for (args, want) in [
+ +        (
+@@ -6137,7 +6137,7 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +        assert_eq!(nav_files(&notes), files, "{args:?} wrote notes");
+ +    }
+ +
+-@@ -38664,0 +38761,7 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
++@@ -39218,0 +39315,7 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
+ +            .unwrap()
+ +            .matches("- [x] ")
+ +            .count(),
+@@ -6145,7 +6145,7 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +    );
+ +    assert_eq!(
+ +        fs::read_to_string(notes.join("history.md"))
+-@@ -38671,0 +38775,7 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
++@@ -39225,0 +39329,7 @@ fn loop_navigator_chapters_require_prefix_and_qualify_output() {
+ +            .unwrap()
+ +            .matches("- [x] ")
+ +            .count(),
+@@ -6153,19 +6153,19 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +    );
+ +    assert_eq!(
+ +        fs::read_to_string(notes.join("chapters/auth/history.md"))
+-@@ -38726 +38836 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
++@@ -39280 +39390 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
+ -        "blt-loop: name the source chapter and topic as FROM.TOPIC.\nNext: blt-loop navigate move FROM.TOPIC TO\n"
+ +        "blt-loop: name the source chapter and topic as FROM.TOPIC.\nNext: blt-loop navigate move CHAPTER.api backend\n"
+-@@ -38769,2 +38879 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
++@@ -39323,2 +39433 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
+ -        from_lines[3].starts_with("- [x] T1 ")
+ -            && from_lines[3].contains(" api: Old done thread (done ")
+ +        from_lines[3].starts_with("- [ ] T3 ") && from_lines[3].ends_with(" misc: Keep in general")
+-@@ -38771,0 +38881,4 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
++@@ -39325,0 +39435,4 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
+ +    assert_eq!(from_lines.len(), 4, "{from_open}");
+ +
+ +    let from_history = fs::read_to_string(notes.join("history.md")).unwrap();
+ +    let history_lines: Vec<&str> = from_history.lines().collect();
+-@@ -38773,6 +38886,3 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
++@@ -39327,6 +39440,3 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
+ -        dated(
+ -            from_lines[4],
+ -            "- [x] T2 2025-11-01 api: Check v2 (moved to backend.T2 "
+@@ -6175,7 +6175,7 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +        dated(history_lines[3], "- [x] T1 "),
+ +        " api: Old done thread",
+ +        "{from_history}"
+-@@ -38780,2 +38890,5 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
++@@ -39334,2 +39444,5 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
+ -    assert!(
+ -        from_lines[5].starts_with("- [ ] T3 ") && from_lines[5].ends_with(" misc: Keep in general")
+ +    assert_eq!(dated(history_lines[4], "  closed "), "", "{from_history}");
+@@ -6183,11 +6183,11 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +    assert_eq!(
+ +        history_lines[6], "- [x] T2 2025-11-01 api: Check v2",
+ +        "{from_history}"
+-@@ -38782,0 +38896,3 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
++@@ -39336,0 +39450,3 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
+ +    assert_eq!(dated(history_lines[7], "  closed "), "", "{from_history}");
+ +    assert_eq!(history_lines[8], "  moved to backend.T2", "{from_history}");
+ +    assert_eq!(history_lines[9], "  orphan", "{from_history}");
+-@@ -38784,6 +38900,2 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
++@@ -39338,6 +39454,2 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
+ -        dated(
+ -            from_lines[6],
+ -            "- [x] T4 2025-11-02 api: Ask v3 (moved to backend.T3 "
+@@ -6196,12 +6196,12 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ -        "{from_open}"
+ +        history_lines[10], "- [x] T4 2025-11-02 api: Ask v3",
+ +        "{from_history}"
+-@@ -38790,0 +38903,4 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
++@@ -39344,0 +39457,4 @@ fn loop_navigator_move_transfers_topic_and_open_threads() {
+ +    assert_eq!(dated(history_lines[11], "  closed "), "", "{from_history}");
+ +    assert_eq!(history_lines[12], "  moved to backend.T3", "{from_history}");
+ +    assert_eq!(history_lines[13], "  orphan", "{from_history}");
+ +    assert_eq!(history_lines.len(), 14, "{from_history}");
+-@@ -38875,0 +38992,20 @@ fn nav_shim(dir: &Path, tool: &str, body: &str) {
++@@ -39429,0 +39546,20 @@ fn nav_shim(dir: &Path, tool: &str, body: &str) {
+ +#[cfg(unix)]
+ +fn nav_git_index(dir: &Path) -> PathBuf {
+ +    let out = Command::new("git")
+@@ -6222,18 +6222,18 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +    ))
+ +}
+ +
+-@@ -39018 +39154 @@ fn loop_navigator_writes_all_files_or_none() {
++@@ -39572 +39708 @@ fn loop_navigator_writes_all_files_or_none() {
+ -            .starts_with("Noted in general.api: Keep v2\n")
+ +            .starts_with("Noted in general.api (decision 1): Keep v2\n")
+-@@ -39103 +39239 @@ fn loop_navigator_refuses_when_the_thread_count_fails() {
++@@ -39657 +39793 @@ fn loop_navigator_refuses_when_the_thread_count_fails() {
+ -        (zed.join("open.md"), &["move", "general.api", "zed"]),
+ +        (notes.join("open.md"), &["move", "general.api", "zed"]),
+-@@ -39105,0 +39242 @@ fn loop_navigator_refuses_when_the_thread_count_fails() {
++@@ -39659,0 +39796 @@ fn loop_navigator_refuses_when_the_thread_count_fails() {
+ +    let _ = &zed;
+-@@ -39113 +39250 @@ fn loop_navigator_refuses_when_the_thread_count_fails() {
++@@ -39667 +39804 @@ fn loop_navigator_refuses_when_the_thread_count_fails() {
+ -                "blt-loop: cannot read {}; the notes did not change.\n",
+ +                "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+-@@ -39364,0 +39502,8 @@ fn loop_navigator_role_text_and_docs() {
++@@ -39918,0 +40056,8 @@ fn loop_navigator_role_text_and_docs() {
+ +    assert!(
+ +        flat_role.contains("Use `{{LOOP}} navigate close thread THREAD [RESULT]` to give a one-line result when it helps the next session."),
+ +        "{role}"
+@@ -6242,12 +6242,12 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +        flat_role.contains("Each edit changes all its files in one step or none."),
+ +        "{role}"
+ +    );
+-@@ -39390 +39535,3 @@ fn loop_navigator_role_text_and_docs() {
++@@ -39944 +40089,3 @@ fn loop_navigator_role_text_and_docs() {
+ -        "`chapter NAME TEXT`",
+ +        "`history.md`",
+ +        "`.state.json`",
+ +        "chapter NAME TEXT",
+-@@ -39391,0 +39539,10 @@ fn loop_navigator_role_text_and_docs() {
++@@ -39945,0 +40093,10 @@ fn loop_navigator_role_text_and_docs() {
+ +        "topic [CHAPTER.]TOPIC [TEXT]",
+ +        "decide [CHAPTER.]TOPIC TEXT [--replaces N]",
+ +        "open [CHAPTER.]TOPIC TEXT",
+@@ -6258,7 +6258,7 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +        "close thread [CHAPTER.]THREAD [RESULT]",
+ +        "reopen thread [CHAPTER.]THREAD",
+ +        "remove thread [CHAPTER.]THREAD",
+-@@ -39393,5 +39550,7 @@ fn loop_navigator_role_text_and_docs() {
++@@ -39947,5 +40104,7 @@ fn loop_navigator_role_text_and_docs() {
+ -        "`topic [CHAPTER.]NAME`",
+ -        "`decide [CHAPTER.]TOPIC TEXT`",
+ -        "`open [CHAPTER.]TOPIC TEXT`",
+@@ -6271,9 +6271,9 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +        "`resume`",
+ +        "TOPIC is a topic name, THREAD is `TN` with its number, CHAPTER is a chapter name",
+ +        "In `decide TOPIC -- TEXT`, text after `--` is literal, even `--replaces`.",
+-@@ -39401 +39559,0 @@ fn loop_navigator_role_text_and_docs() {
++@@ -39955 +40113,0 @@ fn loop_navigator_role_text_and_docs() {
+ -        "Only the start reads `current.md`",
+-@@ -39403,4 +39561,11 @@ fn loop_navigator_role_text_and_docs() {
++@@ -39957,4 +40115,11 @@ fn loop_navigator_role_text_and_docs() {
+ -        "No other command reads `current.md`",
+ -        "If a write fails, or an index cannot be made, `move` puts the notes back as they were and refuses.",
+ -        "it keeps the backup of that file and names it",
+@@ -6289,13 +6289,13 @@ index a5b5914853a93f637f3b3117948e87a4d6fe8bee..019deec0b98c16189b70a5d437d5586d
+ +        "While paused, only reads, `remove`, `pause` and `resume` work",
+ +        "The start uses `general` when `current.md` is not there",
+ +        "In notes with chapters, a thread ID has the form `CHAPTER.TN`.",
+-@@ -39408,0 +39574,2 @@ fn loop_navigator_role_text_and_docs() {
++@@ -39962,0 +40128,2 @@ fn loop_navigator_role_text_and_docs() {
+ +        "`remove` uses Git only to find the project.",
+ +        "It does not check commits, change the Git index or print a `Not committed:` line.",
+-@@ -40119 +40286 @@ fn loop_navigator_late_write_failure_keeps_the_old_inode() {
++@@ -40673 +40840 @@ fn loop_navigator_late_write_failure_keeps_the_old_inode() {
+ -            .starts_with("Noted in api: Keep v2\n")
+ +            .starts_with("Noted in api (decision 2): Keep v2\n")
+-@@ -40745,0 +40913,3224 @@ fn loop_receive_state_dir_path_boundary() {
++@@ -43102,0 +43270,3224 @@ fn loop_accept_recovers_a_stopped_or_failed_save() {
+ +
+ +#[cfg(unix)]
+ +#[test]
+@@ -9925,9 +9925,9 @@ index d6a5a23c17ffeeb016af7c42d3f91e114b9741e4..a088d16202aaa4bccb695cbf3d6b082e
+ -    "stdout": "Role:  navigator\nRoot:  <case>/work\nLoop file: <case>/xdg/config/blt/loop.json is not valid, so its navigator settings are not used:\n  - the file is not a JSON object\nNotes: <case>/work/.navigator (default)\n\n--- index ---\n\n<!-- blt-loop navigator v1 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n\n--- open threads ---\n\n- [ ] T1 <day> api: Check v2\n\n--- instructions ---\n\n# Role: navigator\n\nYou work with the person in one long session over the whole project. Role\nsessions do one task each; you keep direction: what was decided and why,\nwhat is open, what comes next. Do no role work unless asked.\n\n## Start\n\n1. Read the output above: notes path, chapters (if any), and current index\n   and open threads. Read a topic (`blt-loop navigate show TOPIC` or\n   `CHAPTER.TOPIC`) only when the talk comes to it. Read no notes of\n   other chapters at start.\n2. Read the repository's AGENTS.md, the guides it names, and\n   `cd <case>/work && blt recall`.\n3. If the notes directory is missing, ask: make it there (`blt-loop navigate\n   make`) or elsewhere (`blt-loop navigate place DIR`). If it is not set up,\n   ask before running `blt-loop navigate make`. If the tool refuses the\n   notes, name the file it reports and ask for another place.\n4. Give the person, in a few lines, the current chapter when the notes have\n   chapters, the open threads and what is next.\n\n## In the talk\n\n- Check before stating facts: read the file, issue, status, or Git, and\n  say what you checked.\n- Propose one choice with its reason, not a list of equal options. The\n  person decides.\n- When a loop role asks a question, explain it simply with an example from\n  this project, and give your advice. Then give the exact answer to pass\n  word for word. Never pass an answer the person did not agree to.\n- Keep answers short. Run no loops or long work unless asked.\n- If the person starts a loop role in this navigator session, warn first:\n  role work fills the navigator's context; propose another session; go on\n  only if the person says so.\n\n## Chapters\n\n- Root notes are chapter `general`. Other chapters hold notes for one\n  project area.\n- Switch chapter when the talk turns to another, or when asked (`blt-loop\n  navigate use CHAPTER`).\n- Make a chapter with a name and one-line summary when the person agrees\n  (`blt-loop navigate chapter NAME TEXT`): lowercase letters, digits, and\n  `-`, up to 40 characters. You can update the summary with the same\n  command.\n- When the notes have chapters, name the chapter in every topic or thread\n  command (`CHAPTER.TOPIC`, `CHAPTER.T3`), even for `general`. If the\n  person says `T3`, use `CHAPTER.T3` from the chapter of the talk.\n- When a topic in `general` or another chapter covers one project area and\n  has many decisions, propose moving it to a chapter. With the person's\n  yes, run `blt-loop navigate move FROM.TOPIC TO`.\n\n## Notes\n\n- Topics have no fixed list. If the talk enters an uncovered area, make a\n  topic yourself (`blt-loop navigate topic NAME` or `CHAPTER.NAME`) and say\n  it in one line. First check the index and reuse an existing topic when it\n  fits. Use a short lowercase name with `-` between words.\n- Record results, not talk: a decision (what, why, issue links), an open\n  thread, or a done thread:\n  - `blt-loop navigate decide TOPIC TEXT` (or `CHAPTER.TOPIC`)\n  - `blt-loop navigate open TOPIC TEXT` (or `CHAPTER.TOPIC`)\n  - `blt-loop navigate done THREAD` (or `CHAPTER.T3`)\n- Write notes in Basic English unless repository rules or the person say\n  other: few words, one meaning.\n- A decision is one line: what, why in brief, and issue links. Do not copy\n  issue text. If replacing a decision, name the old one.\n- A thread is one line: what to return to, and when or after what.\n- Without being asked, record it when it happens, and say it in one line:\n  `noted in TOPIC: TEXT` (or `CHAPTER.TOPIC: TEXT`).\n- Record no secrets, personal data, or words about other people.\n- If the tool says notes are not committed, tell the person. Commit only\n  when asked.\n\n## Issues\n\n- Add an issue when the person asks or agrees (`cd <case>/work && blt add`); else use\n  `--proposed`. The description is a contract: what is wrong, what must\n  change, when it is done. Keep talk reasons in notes, not in the\n  contract, so roles do not build on them.\n- Before changing a description, read the issue and pass its hash\n  (`cd <case>/work && blt update ID --body - --if-hash HASH`).\n- Do not change the description of an issue a role session works on; add a\n  note (`cd <case>/work && blt note ID --by navigator TEXT`) for the next role.\n- Commit only when asked. A commit holds only its task's files.\n\nNot committed: index.md, open.md, topics/api.md\n"
+ +    "stdout": "Role:  navigator\nRoot:  <case>/work\nLoop file: <case>/xdg/config/blt/loop.json is not valid, so its navigator settings are not used:\n  - the file is not a JSON object\nNotes: <case>/work/.navigator (default)\n\n--- index ---\n\n<!-- blt-loop navigator v2 -->\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n- api: decisions 0, open threads 1\n\nOpen threads: 1 (open.md)\n\n--- open threads ---\n\n- [ ] T1 <day> api: Check v2\n\n--- instructions ---\n\n# Role: navigator\n\nYou work with the person in one long session over the whole project. Role\nsessions do one task each; you keep direction: what was decided and why,\nwhat is open, what comes next. Do no role work unless asked.\n\n## Start\n\n1. Read the output above: notes path, chapters (if any), and current index\n   and open threads. Read a topic (`blt-loop navigate show TOPIC` or\n   `CHAPTER.TOPIC`) only when the talk comes to it. Read no notes of\n   other chapters at start.\n2. Read the repository's AGENTS.md, the guides it names, and\n   `cd <case>/work && blt recall`.\n3. If the notes directory is missing, ask: make it there (`blt-loop navigate\n   make`) or elsewhere (`blt-loop navigate place DIR`). If it is not set up,\n   ask before running `blt-loop navigate make`. If the tool refuses the\n   notes, name the file it reports and ask for another place.\n4. Give the person, in a few lines, the current chapter when the notes have\n   chapters, the open threads and what is next.\n\n## In the talk\n\n- Check before stating facts: read the file, issue, status, or Git, and\n  say what you checked.\n- Propose one choice with its reason, not a list of equal options. The\n  person decides.\n- When a loop role asks a question, explain it simply with an example from\n  this project, and give your advice. Then give the exact answer to pass\n  word for word. Never pass an answer the person did not agree to.\n- Keep answers short. Run no loops or long work unless asked.\n- If the person starts a loop role in this navigator session, warn first:\n  role work fills the navigator's context; propose another session; go on\n  only if the person says so.\n\n## Chapters\n\n- Root notes are chapter `general`. Other chapters hold notes for one\n  project area.\n- Switch chapter when the talk turns to another, or when asked (`blt-loop\n  navigate use CHAPTER`).\n- Make a chapter with a name and one-line summary when the person agrees\n  (`blt-loop navigate chapter NAME TEXT`): lowercase letters, digits, and\n  `-`, up to 40 characters. You can update the summary with the same\n  command.\n- When the notes have chapters, name the chapter in every topic or thread\n  command (`CHAPTER.TOPIC`, `CHAPTER.T3`), even for `general`. If the\n  person says `T3`, use `CHAPTER.T3` from the chapter of the talk.\n- When a topic in `general` or another chapter covers one project area and\n  has many decisions, propose moving it to a chapter. With the person's\n  yes, run `blt-loop navigate move FROM.TOPIC TO`.\n\n## Notes\n\n- Topics have no fixed list. If the talk enters an uncovered area, make a\n  topic yourself (`blt-loop navigate topic NAME` or `CHAPTER.NAME`) and say\n  it in one line. First check the index and reuse an existing topic when it\n  fits. Use a short lowercase name with `-` between words. Give each topic a\n  one-line summary (`blt-loop navigate topic TOPIC TEXT`) and keep it true:\n  update it when the topic's area changes.\n- Record results, not talk: a decision (what, why, issue links), an open\n  thread, or a done thread:\n  - `blt-loop navigate decide TOPIC TEXT` (or `CHAPTER.TOPIC`)\n  - `blt-loop navigate open TOPIC TEXT` (or `CHAPTER.TOPIC`)\n  - `blt-loop navigate done THREAD` (or `CHAPTER.T3`)\n- Write notes in Basic English unless repository rules or the person say\n  other: few words, one meaning.\n- A decision is one line: what, why in brief, and issue links. Do not copy\n  issue text. Keep one open decision for each point; a topic holds\n  decisions, not a log of rounds. When a choice changes, replace the old\n  decision (`blt-loop navigate decide TOPIC TEXT --replaces N`); the new\n  decision states the full choice, not only the change.\n- A thread is one line: what to return to, and when or after what. Use\n  `blt-loop navigate close thread THREAD [RESULT]` to give a one-line\n  result when it helps the next session.\n- Open means in force. When a decision, thread or topic stops being in\n  force, close it on your own judgment and say so in one line\n  (`blt-loop navigate close decision TOPIC N`, `close thread THREAD\n  [RESULT]`, `close topic TOPIC SUMMARY`); `reopen` brings it back. A close\n  keeps text, dates and numbers; it does not delete. Write the closing\n  summary so another session can go on without reading the notes. Close a\n  chapter (`close chapter CHAPTER SUMMARY`) and run `remove` only when the\n  person says so: a remove deletes the note for good, including its notes\n  for a topic or chapter.\n- `find TEXT` before `--history`: search finds open and closed notes;\n  read history (`show TOPIC --history`, `show chapter CHAPTER --history`)\n  only when open notes are not enough.\n- Propose a split when a topic has about 10-12 open decisions or covers two\n  areas; with the person's yes, move decisions to a new topic\n  (`blt-loop navigate move decision TOPIC N NEW.TOPIC`) or move the whole\n  topic to a chapter.\n- When the person says not to write notes, run `blt-loop navigate pause`\n  and save the talk nowhere else unless asked. While paused, only reads,\n  `remove`, `pause` and `resume` work; `resume` when the person asks.\n- Each edit changes all its files in one step or none.\n- Without being asked, record it when it happens, and say it in one line:\n  `noted in TOPIC: TEXT` (or `CHAPTER.TOPIC: TEXT`).\n- Record no secrets, personal data, or words about other people.\n- If the tool says notes are not committed, tell the person. Commit only\n  when asked. `remove` prints one fixed last line about Git; do not check\n  Git for it yourself.\n\n## Issues\n\n- Add an issue when the person asks or agrees (`cd <case>/work && blt add`); else use\n  `--proposed`. The description is a contract: what is wrong, what must\n  change, when it is done. Keep talk reasons in notes, not in the\n  contract, so roles do not build on them.\n- Before changing a description, read the issue and pass its hash\n  (`cd <case>/work && blt update ID --body - --if-hash HASH`).\n- Do not change the description of an issue a role session works on; add a\n  note (`cd <case>/work && blt note ID --by navigator TEXT`) for the next role.\n- Commit only when asked. A commit holds only its task's files.\n\nNot committed: .state.json, index.md, open.md, topics/api.md\n"
+ diff --git a/tests/snapshots/usage.json b/tests/snapshots/usage.json
+-index c386f5a0133423179b4077eeca3a0d088279b613..d21306d9431d52e593678327cb82c04abd815ef3 100644
++index 80b663532b65dd78a49e864a9043367cef6a0a52..87519b166a02e95069231f2b4c1a0eaca4f0195d 100644
+ --- a/tests/snapshots/usage.json
+ +++ b/tests/snapshots/usage.json
+ @@ -6 +6 @@
+--    "stdout": "Usage:\n  blt-loop dev ID                 developer: implement or fix\n  blt-loop audit ID               contract auditor on open issues, lead auditor on review\n  blt-loop audit ID --extra [N]   extra auditor N (the next free one without N)\n  blt-loop audit ID...            archive auditor: check uncommitted archive summaries\n  blt-loop design ID              designer: design what the user sees\n  blt-loop arch ID                architect: write the contract\n  blt-loop close ID               closer: integrate and close an accepted issue\n  blt-loop close ID...            closer: commit uncommitted issue archives\n  blt-loop contribute ID [--force]\n                                  contributor: send a closed fork issue\n                                  to upstream as a pull request;\n                                  --force: do not stop for files that\n                                  look like secrets\n  blt-loop sync                   take new upstream work into main; give\n                                  new numbers to fork-only issues\n  blt-loop receive N [--no-audit|--audit-only]\n                                  owner: review and take a fork pull\n                                  request; --audit-only: audit and\n                                  report only; --no-audit: take without\n                                  audit, only when the person said so\n  blt-loop work ID [--profile NAME] [--rounds N]\n                                  supervisor: run the whole loop for one issue;\n                                  --profile NAME: that profile; else the\n                                  default of your agent (loop file);\n                                  N limits contract audits and review rounds,\n                                  each on its own (default: \"rounds\" of the\n                                  profile, else 3)\n  blt-loop archive ID...          archivist: sum up closed issues, remove other docs\n  blt-loop config [--show]        configurator: the project's worktrees and\n                                  the agent and model of each role;\n                                  with --show, only print the settings\n  blt-loop status ID [ROUND]      rounds, verdicts, and the next step;\n                                  with ROUND, that round's verdicts and findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigate               navigator: long session with the person;\n                                  keeps decisions and open threads in notes\n  blt-loop flow                   the review loop, step by step\n  blt-loop fingerprint            code fingerprint for a handoff\n\nInternal forms, for agents, not for people:\n    blt-loop archive --finish ID...\n    blt-loop close ID --finish [--summary TEXT]\n    blt-loop close ID --rebase\n    blt-loop close ID --approve-conflict KEY\n    blt-loop close ID --finish-conflict [--summary TEXT]\n    blt-loop close ID --check-base\n    blt-loop close ID --gates-passed CHECK\n    blt-loop invoke\n    blt-loop session start ID ROLE [--extra N]\n    blt-loop session one ID ROLE [--extra [N]]\n                                  ROLE: design, arch, dev, audit or close\n    blt-loop session wait ID [--timeout SECONDS]\n    blt-loop session answer ID QUESTION-FILE\n    blt-loop session stop ID\n    blt-loop session probe AGENT MODEL EFFORT\n    blt-loop navigate make\n    blt-loop navigate place DIR\n    blt-loop navigate chapter NAME TEXT\n    blt-loop navigate use CHAPTER\n    blt-loop navigate topic [CHAPTER.]NAME\n    blt-loop navigate decide [CHAPTER.]TOPIC TEXT\n    blt-loop navigate open [CHAPTER.]TOPIC TEXT\n    blt-loop navigate done [CHAPTER.]THREAD\n    blt-loop navigate show [CHAPTER.]TOPIC\n    blt-loop navigate move FROM.TOPIC TO\n\nRun blt-loop inside the project that holds the Billet registry. In a linked\ngit worktree it uses the main checkout's registry and records the worktree\nas the place of the code. When BLT_DIR is set and not empty, it uses the\nregistry BLT_DIR names, as blt does.\n"
+-+    "stdout": "Usage:\n  blt-loop dev ID                 developer: implement or fix\n  blt-loop audit ID               contract auditor on open issues, lead auditor on review\n  blt-loop audit ID --extra [N]   extra auditor N (the next free one without N)\n  blt-loop audit ID...            archive auditor: check uncommitted archive summaries\n  blt-loop design ID              designer: design what the user sees\n  blt-loop arch ID                architect: write the contract\n  blt-loop close ID               closer: integrate and close an accepted issue\n  blt-loop close ID...            closer: commit uncommitted issue archives\n  blt-loop contribute ID [--force]\n                                  contributor: send a closed fork issue\n                                  to upstream as a pull request;\n                                  --force: do not stop for files that\n                                  look like secrets\n  blt-loop sync                   take new upstream work into main; give\n                                  new numbers to fork-only issues\n  blt-loop receive N [--no-audit|--audit-only]\n                                  owner: review and take a fork pull\n                                  request; --audit-only: audit and\n                                  report only; --no-audit: take without\n                                  audit, only when the person said so\n  blt-loop work ID [--profile NAME] [--rounds N]\n                                  supervisor: run the whole loop for one issue;\n                                  --profile NAME: that profile; else the\n                                  default of your agent (loop file);\n                                  N limits contract audits and review rounds,\n                                  each on its own (default: \"rounds\" of the\n                                  profile, else 3)\n  blt-loop archive ID...          archivist: sum up closed issues, remove other docs\n  blt-loop config [--show]        configurator: the project's worktrees and\n                                  the agent and model of each role;\n                                  with --show, only print the settings\n  blt-loop status ID [ROUND]      rounds, verdicts, and the next step;\n                                  with ROUND, that round's verdicts and findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigate               navigator: long session with the person;\n                                  keeps decisions and open threads in notes\n  blt-loop flow                   the review loop, step by step\n  blt-loop fingerprint            code fingerprint for a handoff\n\nInternal forms, for agents, not for people:\n    blt-loop archive --finish ID...\n    blt-loop close ID --finish [--summary TEXT]\n    blt-loop close ID --rebase\n    blt-loop close ID --approve-conflict KEY\n    blt-loop close ID --finish-conflict [--summary TEXT]\n    blt-loop close ID --check-base\n    blt-loop close ID --gates-passed CHECK\n    blt-loop invoke\n    blt-loop session start ID ROLE [--extra N]\n    blt-loop session one ID ROLE [--extra [N]]\n                                  ROLE: design, arch, dev, audit or close\n    blt-loop session wait ID [--timeout SECONDS]\n    blt-loop session answer ID QUESTION-FILE\n    blt-loop session stop ID\n    blt-loop session probe AGENT MODEL EFFORT\n    blt-loop navigate make\n    blt-loop navigate place DIR\n    blt-loop navigate chapter NAME TEXT\n    blt-loop navigate use CHAPTER\n    blt-loop navigate topic [CHAPTER.]TOPIC [TEXT]\n    blt-loop navigate decide [CHAPTER.]TOPIC TEXT [--replaces N]\n    blt-loop navigate open [CHAPTER.]TOPIC TEXT\n    blt-loop navigate done [CHAPTER.]THREAD\n    blt-loop navigate show [CHAPTER.]TOPIC [--history]\n    blt-loop navigate show chapter CHAPTER [--history]\n    blt-loop navigate find TEXT\n    blt-loop navigate close chapter CHAPTER SUMMARY\n    blt-loop navigate close topic [CHAPTER.]TOPIC SUMMARY\n    blt-loop navigate close decision [CHAPTER.]TOPIC N\n    blt-loop navigate close thread [CHAPTER.]THREAD [RESULT]\n    blt-loop navigate reopen chapter CHAPTER\n    blt-loop navigate reopen topic [CHAPTER.]TOPIC\n    blt-loop navigate reopen decision [CHAPTER.]TOPIC N\n    blt-loop navigate reopen thread [CHAPTER.]THREAD\n    blt-loop navigate remove chapter CHAPTER\n    blt-loop navigate remove topic [CHAPTER.]TOPIC\n    blt-loop navigate remove decision [CHAPTER.]TOPIC N\n    blt-loop navigate remove thread [CHAPTER.]THREAD\n    blt-loop navigate move FROM.TOPIC TO\n    blt-loop navigate move decision [FROM.]TOPIC N [TO.]TOPIC\n    blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC\n    blt-loop navigate rename chapter CHAPTER NEW\n    blt-loop navigate rename topic [CHAPTER.]TOPIC NEW\n    blt-loop navigate pause\n    blt-loop navigate resume\n\nWhen the notes have chapters, give the chapter for each topic and thread.\nWhile paused, only reads, remove, pause and resume work.\nEach edit changes all its files in one step or none.\n\nRun blt-loop inside the project that holds the Billet registry. In a linked\ngit worktree it uses the main checkout's registry and records the worktree\nas the place of the code. When BLT_DIR is set and not empty, it uses the\nregistry BLT_DIR names, as blt does.\n"
++-    "stdout": "Usage:\n  blt-loop dev ID                 developer: implement or fix\n  blt-loop audit ID               contract auditor on open issues, lead auditor on review\n  blt-loop audit ID --extra [N]   extra auditor N (the next free one without N)\n  blt-loop audit ID...            archive auditor: check uncommitted archive summaries\n  blt-loop design ID              designer: design what the user sees\n  blt-loop arch ID                architect: write the contract\n  blt-loop close ID               closer: integrate and close an accepted issue\n  blt-loop close ID...            closer: commit uncommitted issue archives\n  blt-loop accept ID --reason TEXT [--no-audit]\n                                  person only: accept a round without audit,\n                                  or start a round for code changed after acceptance\n  blt-loop contribute ID [--force]\n                                  contributor: send a closed fork issue\n                                  to upstream as a pull request;\n                                  --force: do not stop for files that\n                                  look like secrets\n  blt-loop sync                   take new upstream work into main; give\n                                  new numbers to fork-only issues\n  blt-loop receive N [--no-audit|--audit-only]\n                                  owner: review and take a fork pull\n                                  request; --audit-only: audit and\n                                  report only; --no-audit: take without\n                                  audit, only when the person said so\n  blt-loop work ID [--profile NAME] [--rounds N]\n                                  supervisor: run the whole loop for one issue;\n                                  --profile NAME: that profile; else the\n                                  default of your agent (loop file);\n                                  N limits contract audits and review rounds,\n                                  each on its own (default: \"rounds\" of the\n                                  profile, else 3)\n  blt-loop archive ID...          archivist: sum up closed issues, remove other docs\n  blt-loop config [--show]        configurator: the project's worktrees and\n                                  the agent and model of each role;\n                                  with --show, only print the settings\n  blt-loop status ID [ROUND]      rounds, verdicts, and the next step;\n                                  with ROUND, that round's verdicts and findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigate               navigator: long session with the person;\n                                  keeps decisions and open threads in notes\n  blt-loop flow                   the review loop, step by step\n  blt-loop fingerprint            code fingerprint for a handoff\n\nInternal forms, for agents, not for people:\n    blt-loop archive --finish ID...\n    blt-loop close ID --finish [--summary TEXT]\n    blt-loop close ID --rebase\n    blt-loop close ID --approve-conflict KEY\n    blt-loop close ID --finish-conflict [--summary TEXT]\n    blt-loop close ID --check-base\n    blt-loop close ID --gates-passed CHECK\n    blt-loop invoke\n    blt-loop session start ID ROLE [--extra N]\n    blt-loop session one ID ROLE [--extra [N]]\n                                  ROLE: design, arch, dev, audit or close\n    blt-loop session wait ID [--timeout SECONDS]\n    blt-loop session answer ID QUESTION-FILE\n    blt-loop session stop ID\n    blt-loop session probe AGENT MODEL EFFORT\n    blt-loop navigate make\n    blt-loop navigate place DIR\n    blt-loop navigate chapter NAME TEXT\n    blt-loop navigate use CHAPTER\n    blt-loop navigate topic [CHAPTER.]NAME\n    blt-loop navigate decide [CHAPTER.]TOPIC TEXT\n    blt-loop navigate open [CHAPTER.]TOPIC TEXT\n    blt-loop navigate done [CHAPTER.]THREAD\n    blt-loop navigate show [CHAPTER.]TOPIC\n    blt-loop navigate move FROM.TOPIC TO\n\nRun blt-loop inside the project that holds the Billet registry. In a linked\ngit worktree it uses the main checkout's registry and records the worktree\nas the place of the code. When BLT_DIR is set and not empty, it uses the\nregistry BLT_DIR names, as blt does.\n"
+++    "stdout": "Usage:\n  blt-loop dev ID                 developer: implement or fix\n  blt-loop audit ID               contract auditor on open issues, lead auditor on review\n  blt-loop audit ID --extra [N]   extra auditor N (the next free one without N)\n  blt-loop audit ID...            archive auditor: check uncommitted archive summaries\n  blt-loop design ID              designer: design what the user sees\n  blt-loop arch ID                architect: write the contract\n  blt-loop close ID               closer: integrate and close an accepted issue\n  blt-loop close ID...            closer: commit uncommitted issue archives\n  blt-loop accept ID --reason TEXT [--no-audit]\n                                  person only: accept a round without audit,\n                                  or start a round for code changed after acceptance\n  blt-loop contribute ID [--force]\n                                  contributor: send a closed fork issue\n                                  to upstream as a pull request;\n                                  --force: do not stop for files that\n                                  look like secrets\n  blt-loop sync                   take new upstream work into main; give\n                                  new numbers to fork-only issues\n  blt-loop receive N [--no-audit|--audit-only]\n                                  owner: review and take a fork pull\n                                  request; --audit-only: audit and\n                                  report only; --no-audit: take without\n                                  audit, only when the person said so\n  blt-loop work ID [--profile NAME] [--rounds N]\n                                  supervisor: run the whole loop for one issue;\n                                  --profile NAME: that profile; else the\n                                  default of your agent (loop file);\n                                  N limits contract audits and review rounds,\n                                  each on its own (default: \"rounds\" of the\n                                  profile, else 3)\n  blt-loop archive ID...          archivist: sum up closed issues, remove other docs\n  blt-loop config [--show]        configurator: the project's worktrees and\n                                  the agent and model of each role;\n                                  with --show, only print the settings\n  blt-loop status ID [ROUND]      rounds, verdicts, and the next step;\n                                  with ROUND, that round's verdicts and findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigate               navigator: long session with the person;\n                                  keeps decisions and open threads in notes\n  blt-loop flow                   the review loop, step by step\n  blt-loop fingerprint            code fingerprint for a handoff\n\nInternal forms, for agents, not for people:\n    blt-loop archive --finish ID...\n    blt-loop close ID --finish [--summary TEXT]\n    blt-loop close ID --rebase\n    blt-loop close ID --approve-conflict KEY\n    blt-loop close ID --finish-conflict [--summary TEXT]\n    blt-loop close ID --check-base\n    blt-loop close ID --gates-passed CHECK\n    blt-loop invoke\n    blt-loop session start ID ROLE [--extra N]\n    blt-loop session one ID ROLE [--extra [N]]\n                                  ROLE: design, arch, dev, audit or close\n    blt-loop session wait ID [--timeout SECONDS]\n    blt-loop session answer ID QUESTION-FILE\n    blt-loop session stop ID\n    blt-loop session probe AGENT MODEL EFFORT\n    blt-loop navigate make\n    blt-loop navigate place DIR\n    blt-loop navigate chapter NAME TEXT\n    blt-loop navigate use CHAPTER\n    blt-loop navigate topic [CHAPTER.]TOPIC [TEXT]\n    blt-loop navigate decide [CHAPTER.]TOPIC TEXT [--replaces N]\n    blt-loop navigate open [CHAPTER.]TOPIC TEXT\n    blt-loop navigate done [CHAPTER.]THREAD\n    blt-loop navigate show [CHAPTER.]TOPIC [--history]\n    blt-loop navigate show chapter CHAPTER [--history]\n    blt-loop navigate find TEXT\n    blt-loop navigate close chapter CHAPTER SUMMARY\n    blt-loop navigate close topic [CHAPTER.]TOPIC SUMMARY\n    blt-loop navigate close decision [CHAPTER.]TOPIC N\n    blt-loop navigate close thread [CHAPTER.]THREAD [RESULT]\n    blt-loop navigate reopen chapter CHAPTER\n    blt-loop navigate reopen topic [CHAPTER.]TOPIC\n    blt-loop navigate reopen decision [CHAPTER.]TOPIC N\n    blt-loop navigate reopen thread [CHAPTER.]THREAD\n    blt-loop navigate remove chapter CHAPTER\n    blt-loop navigate remove topic [CHAPTER.]TOPIC\n    blt-loop navigate remove decision [CHAPTER.]TOPIC N\n    blt-loop navigate remove thread [CHAPTER.]THREAD\n    blt-loop navigate move FROM.TOPIC TO\n    blt-loop navigate move decision [FROM.]TOPIC N [TO.]TOPIC\n    blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC\n    blt-loop navigate rename chapter CHAPTER NEW\n    blt-loop navigate rename topic [CHAPTER.]TOPIC NEW\n    blt-loop navigate pause\n    blt-loop navigate resume\n\nWhen the notes have chapters, give the chapter for each topic and thread.\nWhile paused, only reads, remove, pause and resume work.\nEach edit changes all its files in one step or none.\n\nRun blt-loop inside the project that holds the Billet registry. In a linked\ngit worktree it uses the main checkout's registry and records the worktree\nas the place of the code. When BLT_DIR is set and not empty, it uses the\nregistry BLT_DIR names, as blt does.\n"

@@ -1246,7 +1246,24 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn scratch(name: &str) -> PathBuf {
+    struct Scratch(PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            if !std::thread::panicking() {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
         static N: AtomicUsize = AtomicUsize::new(0);
         let base = std::env::temp_dir().join("billet-tests");
         fs::create_dir_all(&base).unwrap();
@@ -1256,7 +1273,7 @@ mod tests {
             N.fetch_add(1, Ordering::SeqCst)
         ));
         fs::create_dir(&p).unwrap();
-        p
+        Scratch(p)
     }
 
     #[test]
@@ -1293,7 +1310,6 @@ mod tests {
         .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert_eq!(observed.unwrap(), 2);
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1350,7 +1366,6 @@ mod tests {
         );
         assert!(billet.join("closed/1aaaaa.md").is_file());
         assert!(!billet.join("open/1aaaaa.md").exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

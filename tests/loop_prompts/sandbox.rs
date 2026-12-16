@@ -64,6 +64,9 @@ fn open_up(dir: &Path) {
 
 impl Drop for Temp {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
         #[cfg(unix)]
         open_up(&self.0);
         let _ = fs::remove_dir_all(&self.0);

@@ -8168,23 +8168,56 @@ fn loop_with_root(dir: &Path, args: &[&str], command_on_path: bool, root: Option
 }
 
 #[cfg(unix)]
+unsafe extern "C" {
+    fn atexit(callback: extern "C" fn()) -> i32;
+}
+
+#[cfg(unix)]
+static LOOP_SHIM_DIR: std::sync::OnceLock<TestDir> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
+static LOOP_BLT_DIR: std::sync::OnceLock<TestDir> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
+extern "C" fn cleanup_shared_dirs() {
+    for dir in [&LOOP_SHIM_DIR, &LOOP_BLT_DIR, &FORK_TOOLS_DIR] {
+        if let Some(d) = dir.get() {
+            let _ = fs::remove_dir_all(&d.1);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn register_shared_cleanup() {
+    static REGISTER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    REGISTER.get_or_init(|| unsafe {
+        atexit(cleanup_shared_dirs);
+    });
+}
+
+#[cfg(unix)]
 fn loop_shim_dir() -> &'static Path {
-    static SHIM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    SHIM.get_or_init(|| {
-        let shim = dir_path("looppath");
-        std::os::unix::fs::symlink(loop_binary(), shim.join("blt-loop")).unwrap();
-        shim
-    })
+    register_shared_cleanup();
+    LOOP_SHIM_DIR
+        .get_or_init(|| {
+            let shim = dir("looppath");
+            std::os::unix::fs::symlink(loop_binary(), shim.join("blt-loop")).unwrap();
+            shim
+        })
+        .as_ref()
 }
 
 #[cfg(unix)]
 fn loop_blt_dir() -> &'static Path {
-    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir = dir_path("loopblt");
-        std::os::unix::fs::symlink(Path::new(env!("CARGO_BIN_EXE_blt")), dir.join("blt")).unwrap();
-        dir
-    })
+    register_shared_cleanup();
+    LOOP_BLT_DIR
+        .get_or_init(|| {
+            let dir = dir("loopblt");
+            std::os::unix::fs::symlink(Path::new(env!("CARGO_BIN_EXE_blt")), dir.join("blt"))
+                .unwrap();
+            dir
+        })
+        .as_ref()
 }
 
 #[cfg(unix)]
@@ -8223,14 +8256,6 @@ fn loop_command_at(program: &Path, dir: &Path, args: &[&str], command_on_path: b
         .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
         .stdin(Stdio::null());
     command
-}
-
-#[cfg(unix)]
-fn dir_path(name: &str) -> PathBuf {
-    let d = dir(name);
-    let p = d.0.clone();
-    std::mem::forget(d);
-    p
 }
 
 #[cfg(unix)]
@@ -11261,8 +11286,8 @@ impl Closer {
 }
 
 #[cfg(unix)]
-fn mode_project(name: &str) -> (PathBuf, impl Fn(&Path, &[&str]) -> String) {
-    let d = dir_path(name);
+fn mode_project(name: &str) -> (TestDir, impl Fn(&Path, &[&str]) -> String) {
+    let mut d = dir(name);
     let main = fs::canonicalize(&d).unwrap().join("Proj");
     fs::create_dir(&main).unwrap();
     let git = |dir: &Path, args: &[&str]| {
@@ -11285,7 +11310,8 @@ fn mode_project(name: &str) -> (PathBuf, impl Fn(&Path, &[&str]) -> String) {
     ok(&main, &["init", "--no-hooks"]);
     git(&main, &["add", "-A"]);
     git(&main, &["commit", "-qm", "init"]);
-    (main, git)
+    d.0 = main;
+    (d, git)
 }
 
 #[cfg(unix)]
@@ -11897,7 +11923,7 @@ exit "$status"
 
 #[cfg(unix)]
 struct Supervised {
-    main: PathBuf,
+    main: TestDir,
     root: PathBuf,
 }
 
@@ -32132,32 +32158,38 @@ fn loop_fixture_json() {
 }
 
 #[cfg(unix)]
+static FORK_TOOLS_DIR: std::sync::OnceLock<TestDir> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
 fn fork_tools_dir() -> &'static Path {
-    static TOOLS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    TOOLS.get_or_init(|| {
-        let tools = dir_path("forktools");
-        let path = std::env::var("PATH").unwrap();
-        for name in [
-            "git", "sed", "awk", "grep", "tr", "cut", "sort", "head", "tail", "basename",
-            "dirname", "cat", "mkdir", "rm", "cp", "mv", "tar", "env", "readlink", "ls", "cksum",
-            "date", "uname", "wc", "od", "sleep", "perl", "setsid", "tee", "touch", "sh", "ps",
-            "find", "uniq", "expr", "test", "true", "false", "install", "ln", "chmod",
-        ] {
-            for entry in path.split(':') {
-                let candidate = Path::new(entry).join(name);
-                if candidate.is_file() {
-                    let _ = std::os::unix::fs::symlink(&candidate, tools.join(name));
-                    break;
+    register_shared_cleanup();
+    FORK_TOOLS_DIR
+        .get_or_init(|| {
+            let tools = dir("forktools");
+            let path = std::env::var("PATH").unwrap();
+            for name in [
+                "git", "sed", "awk", "grep", "tr", "cut", "sort", "head", "tail", "basename",
+                "dirname", "cat", "mkdir", "rm", "cp", "mv", "tar", "env", "readlink", "ls",
+                "cksum", "date", "uname", "wc", "od", "sleep", "perl", "setsid", "tee", "touch",
+                "sh", "ps", "find", "uniq", "expr", "test", "true", "false", "install", "ln",
+                "chmod",
+            ] {
+                for entry in path.split(':') {
+                    let candidate = Path::new(entry).join(name);
+                    if candidate.is_file() {
+                        let _ = std::os::unix::fs::symlink(&candidate, tools.join(name));
+                        break;
+                    }
                 }
             }
-        }
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_blt"), tools.join("blt")).unwrap();
-        std::os::unix::fs::symlink(loop_binary(), tools.join("blt-loop")).unwrap();
-        let fixture = tools.join("fixture-json");
-        fs::write(&fixture, fixture_json_shim()).unwrap();
-        set_mode(&fixture, 0o755);
-        tools
-    })
+            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_blt"), tools.join("blt")).unwrap();
+            std::os::unix::fs::symlink(loop_binary(), tools.join("blt-loop")).unwrap();
+            let fixture = tools.join("fixture-json");
+            fs::write(&fixture, fixture_json_shim()).unwrap();
+            set_mode(&fixture, 0o755);
+            tools
+        })
+        .as_ref()
 }
 
 #[cfg(unix)]
@@ -33504,7 +33536,7 @@ fn loop_install_warns_when_gh_is_missing() {
     assert_eq!(code, Some(0), "{out}");
     assert!(out.ends_with(warning), "{out}");
     assert_eq!(out.matches("need gh").count(), 1, "{out}");
-    let shim = dir_path("installgh");
+    let shim = dir("installgh");
     fs::write(shim.join("gh"), "#!/bin/sh\n").unwrap();
     set_mode(&shim.join("gh"), 0o755);
     let (code, out) = install(test_paths::prepend(&[&shim, fork_tools_dir()]), "installgh");
@@ -33552,7 +33584,7 @@ fn loop_sync_merges_each_commit_of_an_issue_open_upstream() {
 fn loop_closer_second_finish_adds_no_second_code_commits_note() {
     let c = Closer::new("closer-fin-note-once", "main", false, false, false);
     c.merge_steps();
-    let shim = dir_path("closer-close-shim");
+    let shim = dir("closer-close-shim");
     let flag = c.d.join("fail-close");
     fs::write(
         shim.join("blt"),
@@ -41777,7 +41809,7 @@ fn loop_receive_leaves_no_copy_of_a_codex_reply() {
 
 #[cfg(unix)]
 struct Navigator {
-    main: PathBuf,
+    main: TestDir,
     home: PathBuf,
     temp: PathBuf,
 }
@@ -44598,7 +44630,7 @@ fn loop_navigator_recovers_a_stopped_place_from_the_notes() {
     fs::create_dir_all(loop_file.parent().unwrap()).unwrap();
     fs::write(&loop_file, b"{\"invoke\": \"off\"}\n").unwrap();
     let notes = a.main.join("notes");
-    let mut at = b.main.as_path();
+    let mut at: &Path = b.main.as_ref();
     let mut ups = String::new();
     let rest = loop {
         if let Ok(rest) = notes.strip_prefix(at) {
@@ -48882,7 +48914,7 @@ fn loop_navigator_remove_from_a_linked_checkout() {
     n.ok(&["decide", "api", "On the main checkout"]);
     let main = n.main.with_file_name("Proj with\nline");
     fs::rename(&n.main, &main).unwrap();
-    n.main = main;
+    n.main.0 = main;
     let linked = n.main.with_file_name("linked");
     git(
         &n.main,
@@ -50079,7 +50111,7 @@ fn loop_navigator_remove_refuses_bare_repository() {
     fs::create_dir(&parent).unwrap();
     let out = Command::new("git")
         .args(["clone", "--bare"])
-        .arg(&n.main)
+        .arg(&*n.main)
         .arg(parent.join(".git"))
         .output()
         .unwrap();

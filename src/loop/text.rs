@@ -19,11 +19,12 @@ pub const USAGE: &str = r#"Usage:
                                   look like secrets
   blt-loop sync                   take new upstream work into main; give
                                   new numbers to fork-only issues
-  blt-loop receive N [--no-audit|--audit-only]
-                                  owner: review and take a fork pull
-                                  request; --audit-only: audit and
-                                  report only; --no-audit: take without
-                                  audit, only when the person said so
+  blt-loop receive [N] [--no-audit|--audit-only]
+                                  owner: list open fork pull requests with
+                                  no N, or review and take pull request N;
+                                  --audit-only: audit and report only;
+                                  --no-audit: take without audit, only
+                                  when the person said so
   blt-loop work ID [--profile NAME] [--rounds N]
                                   supervisor: run the whole loop for one issue;
                                   --profile NAME: that profile; else the

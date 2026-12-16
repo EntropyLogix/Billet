@@ -741,10 +741,10 @@ In a fork, `blt-loop contribute ID` sends one closed issue to the upstream
 repository as a pull request, and `blt-loop sync` takes new upstream work and
 gives new numbers to the issues that are only in the fork (see
 [`loop/README.md`](loop/README.md#work-in-a-fork)). The owner of the upstream
-repository reviews and takes the pull request with `blt-loop receive N` in
-the main checkout: it audits only the diff, merges with "Rebase and merge"
-after the GitHub `ci` run for the exact head is green, and fast-forwards
-`main`.
+repository lists open fork pull requests with `blt-loop receive`, then
+reviews and takes one with `blt-loop receive N` in the main checkout: it
+audits only the diff, merges with "Rebase and merge" after the GitHub `ci`
+run for the exact head is green, and fast-forwards `main`.
 
 Archiving closed issue documents is an optional local step after close, not
 part of a release: `blt-loop archive ID...` writes `summary.md` and removes

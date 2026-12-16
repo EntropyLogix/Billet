@@ -542,6 +542,10 @@ main checkout, on the main branch of upstream.
 - Both commands stop while a blt-loop session runs, while another sync or
   contribute runs, while a linked worktree or a branch with work not on
   `main` exists, and while `main` has changes that are not committed.
+- `blt-loop receive` with no number lists the open pull requests from
+  forks to the base branch: number, author, title, and the issue key from
+  its `.blt/` paths, or `no issue`. It takes nothing. Each line can be
+  taken with `blt-loop receive N`.
 - While `blt-loop receive N`, `blt-loop sync` or `blt-loop contribute ID`
   runs, it holds the issue numbers with a hold file in the registry.
   `blt add` and `blt update --number` refuse and name the command and start

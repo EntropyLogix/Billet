@@ -47,7 +47,7 @@ fn z_split(data: &[u8]) -> Vec<&[u8]> {
     parts
 }
 
-fn path_issue_key(path: &[u8]) -> Option<String> {
+pub(crate) fn path_issue_key(path: &[u8]) -> Option<String> {
     let s = std::str::from_utf8(path).ok()?;
     let key = if let Some(rest) = s
         .strip_prefix(".blt/open/")

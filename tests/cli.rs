@@ -36386,6 +36386,11 @@ case "$1 $2" in
             repos/*/pulls)
                 cat "$GH_DIR/pulls.json" 2>/dev/null || printf '[]\n'
                 ;;
+            repos/*/pulls/*/files)
+                n=${last%/files}
+                n=${n##*/}
+                cat "$GH_DIR/files-$n.json" 2>/dev/null || printf '[]\n'
+                ;;
             repos/*/pulls/*)
                 cat "$GH_DIR/pr-${last##*/}.json" || exit 1
                 [ -x "$GH_DIR/mutate" ] && "$GH_DIR/mutate"
@@ -36921,6 +36926,7 @@ impl Fork {
             "number": n,
             "state": "open",
             "merged": false,
+            "user": {"login": "CONTRIB"},
             "base": {
                 "ref": "main",
                 "sha": self.base_sha(),
@@ -36940,6 +36946,26 @@ impl Fork {
         fs::write(
             self.d.join(format!("pr-{n}.json")),
             serde_json::to_string(&pr).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn write_pr_files(&self, n: i64, paths: &[&str]) {
+        let files: Vec<(&str, Option<&str>)> = paths.iter().map(|path| (*path, None)).collect();
+        self.write_pr_files_full(n, &files);
+    }
+
+    fn write_pr_files_full(&self, n: i64, files: &[(&str, Option<&str>)]) {
+        let files: Vec<Value> = files
+            .iter()
+            .map(|(filename, previous)| match previous {
+                Some(previous) => json!({"filename": filename, "previous_filename": previous}),
+                None => json!({"filename": filename}),
+            })
+            .collect();
+        fs::write(
+            self.d.join(format!("files-{n}.json")),
+            serde_json::to_string(&files).unwrap(),
         )
         .unwrap();
     }
@@ -41434,7 +41460,6 @@ fn loop_receive_invoke_and_install() {
     let f = Fork::new("receive-words");
     f.receive_setup();
     for args in [
-        vec!["receive"],
         vec!["receive", "7", "8"],
         vec!["receive", "7", "--bogus"],
         vec!["receive", "7", "--no-audit", "--audit-only"],
@@ -41453,7 +41478,7 @@ fn loop_receive_invoke_and_install() {
     let o = output_with_limit(f.receive_command(&[]), None, RECEIVE_TEST_LIMIT, "receive");
     let usage = String::from_utf8_lossy(&o.stdout).to_string();
     assert!(
-        usage.contains("blt-loop receive N [--no-audit|--audit-only]\n"),
+        usage.contains("blt-loop receive [N] [--no-audit|--audit-only]\n"),
         "{usage}"
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -41462,8 +41487,9 @@ fn loop_receive_invoke_and_install() {
     for text in [
         "**Receive.** When the person asks to take pull request N, run `blt-loop receive N`.",
         "run `blt-loop receive N` with `--audit-only`",
+        "When the person asks to list open fork pull requests, run `blt-loop receive`.",
         "Add `--no-audit` only when the person says so in this session.",
-        "| sync | receive N [--no-audit|--audit-only] |",
+        "| sync | receive [N] [--no-audit|--audit-only] |",
     ] {
         assert!(flat.contains(text), "{text}: {skill}");
     }
@@ -41500,6 +41526,168 @@ fn loop_receive_invoke_and_install() {
             && rules.contains("Verdict: accepted")
             && rules.contains("Verdict: changes needed"),
         "{rules}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_lists_open_fork_pull_requests() {
+    let f = Fork::new("receive-list");
+    f.receive_setup();
+    let issue_id = add(&f.fork, "Fork issue");
+    let key = key_of(&f.fork, &issue_id);
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr_full(7, "work", &sha, true, ("Add fork feature", "body", None));
+    f.write_pr_files(7, &[&format!(".blt/open/{key}.md"), "feature.txt"]);
+    let no_issue_sha = f.pr_branch("docs", |dir| {
+        fs::write(dir.join("notes.txt"), "notes\n").unwrap();
+    });
+    f.write_pr_full(8, "docs", &no_issue_sha, true, ("Fix notes", "body", None));
+    f.write_pr_files(8, &["notes.txt"]);
+    let mut pr7: Value =
+        serde_json::from_str(&fs::read_to_string(f.d.join("pr-7.json")).unwrap()).unwrap();
+    pr7["user"] = json!({"login": "alice"});
+    let mut pr8: Value =
+        serde_json::from_str(&fs::read_to_string(f.d.join("pr-8.json")).unwrap()).unwrap();
+    pr8["user"] = json!({"login": "bob"});
+    let mut same_repo = pr7.clone();
+    same_repo["number"] = json!(9);
+    same_repo["head"]["repo"]["fork"] = json!(false);
+    same_repo["title"] = json!("Same repo work");
+    let mut other_base = pr7.clone();
+    other_base["number"] = json!(10);
+    other_base["base"]["ref"] = json!("other");
+    other_base["title"] = json!("Other base work");
+    let mut closed = pr7.clone();
+    closed["number"] = json!(11);
+    closed["state"] = json!("closed");
+    closed["title"] = json!("Closed work");
+    let pulls = json!([pr7, pr8, same_repo, other_base, closed]);
+    fs::write(
+        f.d.join("pulls.json"),
+        serde_json::to_string(&pulls).unwrap(),
+    )
+    .unwrap();
+    let before = f.state();
+    let o = f.receive(&["receive"], None);
+    let out = String::from_utf8_lossy(&o.stdout).replace('\r', "");
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(err.is_empty(), "{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(lines[0], format!("7 alice Add fork feature {key}"));
+    assert_eq!(lines[1], "8 bob Fix notes no issue");
+    assert_eq!(f.state(), before);
+    assert!(f.receive_worktrees().is_empty());
+    assert!(!f.owner.join(".git/blt-loop-receive.lock").exists());
+    let bltlog = fs::read_to_string(f.d.join("blt.log")).unwrap_or_default();
+    assert!(bltlog.lines().all(|line| line == "--version"), "{bltlog}");
+    assert!(!f.d.join("comments.log").exists());
+    assert!(!f.d.join("merge-called").exists());
+    assert!(!f.d.join("agent-calls").exists());
+    let log = f.gh_log();
+    assert!(log.contains("pulls/7/files"), "{log}");
+    assert!(log.contains("pulls/8/files"), "{log}");
+    assert!(!log.contains("pulls/9/files"), "{log}");
+    assert!(!log.contains("pulls/10/files"), "{log}");
+    assert!(
+        !log.contains("pr checkout") && !log.contains("pr merge") && !log.contains("pr comment"),
+        "{log}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_lists_renamed_blt_file() {
+    let f = Fork::new("receive-list-rename");
+    f.receive_setup();
+    let issue_id = add(&f.fork, "Renamed issue");
+    let key = key_of(&f.fork, &issue_id);
+    let sha = f.pr_branch("rename", |dir| {
+        fs::write(dir.join("moved.txt"), "moved\n").unwrap();
+    });
+    f.write_pr_full(7, "rename", &sha, true, ("Move issue file", "body", None));
+    let old = format!(".blt/open/{key}.md");
+    f.write_pr_files_full(7, &[("docs/moved.md", Some(old.as_str()))]);
+    let mut pr7: Value =
+        serde_json::from_str(&fs::read_to_string(f.d.join("pr-7.json")).unwrap()).unwrap();
+    pr7["user"] = json!({"login": "alice"});
+    fs::write(
+        f.d.join("pulls.json"),
+        serde_json::to_string(&json!([pr7])).unwrap(),
+    )
+    .unwrap();
+    let o = f.receive(&["receive"], None);
+    let out = String::from_utf8_lossy(&o.stdout).replace('\r', "");
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(out, format!("7 alice Move issue file {key}\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_lists_many_issues() {
+    let f = Fork::new("receive-list-many");
+    f.receive_setup();
+    let first_id = add(&f.fork, "First issue");
+    let second_id = add(&f.fork, "Second issue");
+    let first = key_of(&f.fork, &first_id);
+    let second = key_of(&f.fork, &second_id);
+    let sha = f.pr_branch("two-issues", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr_full(7, "two-issues", &sha, true, ("Two issues", "body", None));
+    f.write_pr_files(
+        7,
+        &[
+            &format!(".blt/open/{second}.md"),
+            &format!(".blt/open/{first}.md"),
+        ],
+    );
+    let mut pr7: Value =
+        serde_json::from_str(&fs::read_to_string(f.d.join("pr-7.json")).unwrap()).unwrap();
+    pr7["user"] = json!({"login": "alice"});
+    fs::write(
+        f.d.join("pulls.json"),
+        serde_json::to_string(&json!([pr7])).unwrap(),
+    )
+    .unwrap();
+    let o = f.receive(&["receive"], None);
+    let out = String::from_utf8_lossy(&o.stdout).replace('\r', "");
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(err.is_empty(), "{err}");
+    let mut keys = [first, second];
+    keys.sort();
+    assert_eq!(out, format!("7 alice Two issues {}\n", keys.join(",")));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_lists_no_pull_requests() {
+    let f = Fork::new("receive-list-empty");
+    f.receive_setup();
+    let before = f.state();
+    let o = f.receive(&["receive"], None);
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(f.state(), before);
+    assert!(f.receive_worktrees().is_empty());
+    assert!(!f.owner.join(".git/blt-loop-receive.lock").exists());
+    let bltlog = fs::read_to_string(f.d.join("blt.log")).unwrap_or_default();
+    assert!(bltlog.lines().all(|line| line == "--version"), "{bltlog}");
+    let log = f.gh_log();
+    assert!(log.contains("pulls"), "{log}");
+    assert!(
+        !log.contains("pr checkout") && !log.contains("pr merge"),
+        "{log}"
     );
 }
 

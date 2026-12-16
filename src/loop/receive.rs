@@ -2,6 +2,7 @@ mod audit;
 mod candidate;
 mod contract;
 mod exec;
+mod list;
 mod preflight;
 mod take;
 
@@ -883,6 +884,30 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let loop_name = issue::loop_name(self_path);
     let cmd = loop_command_str(&loop_name);
     let mut mode = Mode::Take;
+    if args.is_empty() {
+        let path_dirs = filter_path();
+        let Ok(tmp) = exec::make_temp_dir("blt-loop-receive-") else {
+            return Ok(2);
+        };
+        let mut retry = cmd.clone();
+        retry.extend_from_slice(b" receive");
+        let _signals = Signals::install();
+        let mut rx = Receive::new(
+            loop_name,
+            cmd,
+            retry,
+            String::new(),
+            Mode::Take,
+            path_dirs,
+            tmp,
+        );
+        let res = rx.list();
+        drop(rx);
+        return Ok(match res {
+            Ok(code) => code,
+            Err(err) => err.code(),
+        });
+    }
     if !matches!(args.len(), 1 | 2) {
         return Ok(refuse_usage(&cmd, mode));
     }

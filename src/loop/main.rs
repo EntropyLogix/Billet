@@ -1,3 +1,4 @@
+mod accept;
 mod archive;
 mod close;
 mod config;
@@ -208,6 +209,7 @@ fn run() -> io::Result<u8> {
         b"dev" => review_role::dev(rest, &self_path),
         b"audit" => review_role::audit(rest, &self_path),
         b"close" => close::run(rest, &self_path),
+        b"accept" => accept::run(rest, &self_path),
         b"sync" => sync::run(rest, &self_path),
         b"contribute" => sync::run_contribute(rest, &self_path),
         b"archive" => archive::run(rest, &self_path),

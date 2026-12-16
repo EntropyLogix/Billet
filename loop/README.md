@@ -54,6 +54,13 @@ paths of its documents, each full verdict, and the titles of the findings
 and changes. `blt-loop flow` prints this person-facing loop. Every role
 ends its work with this `Next:` line.
 
+Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`.
+To accept a round that has no lead decision, use `--no-audit`. If code
+changed after acceptance, the command starts a new round. The lead
+checks the difference, or the full change if the accepted code is not
+known. With `--no-audit`, the person accepts the new round without the
+lead. The issue stays in review until close. No role runs accept.
+
 ## Supervisor
 
 `blt-loop work ID [--profile NAME] [--rounds N]` makes the agent in the

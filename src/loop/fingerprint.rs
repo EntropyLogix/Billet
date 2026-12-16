@@ -1,7 +1,7 @@
 use crate::{on_path, os_from_bytes, refuse};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 const EXCLUDE: &str = ":(glob,exclude)**/.blt/**";
 
@@ -12,7 +12,7 @@ fn strip_lf(mut data: Vec<u8>) -> Vec<u8> {
     data
 }
 
-fn hash(mut cmd: Command, args: &[&str], bytes: &[u8]) -> Vec<u8> {
+fn hash(mut cmd: Command, args: &[&str], bytes: &[u8]) -> (Vec<u8>, bool) {
     let mut child = match cmd
         .args(args)
         .stdin(Stdio::piped())
@@ -20,39 +20,86 @@ fn hash(mut cmd: Command, args: &[&str], bytes: &[u8]) -> Vec<u8> {
         .spawn()
     {
         Ok(child) => child,
-        Err(_) => return Vec::new(),
+        Err(_) => return (Vec::new(), false),
     };
+    let mut fed = true;
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(bytes);
+        fed = stdin.write_all(bytes).is_ok();
         drop(stdin);
     }
-    child
-        .wait_with_output()
-        .map(|out| strip_lf(out.stdout))
-        .unwrap_or_default()
+    match child.wait_with_output() {
+        Ok(out) => {
+            let hashed = strip_lf(out.stdout);
+            let ok = fed && out.status.success() && !hashed.is_empty();
+            (hashed, ok)
+        }
+        Err(_) => (Vec::new(), false),
+    }
 }
 
-fn diff_hash(mut diff: Command, mut hash_cmd: Command) -> Vec<u8> {
+fn diff_hash(mut diff: Command, mut hash_cmd: Command) -> (Vec<u8>, bool) {
     let Ok(mut diff) = diff.stdout(Stdio::piped()).spawn() else {
-        return hash(hash_cmd, &["hash-object", "--stdin"], b"");
+        return (hash(hash_cmd, &["hash-object", "--stdin"], b"").0, false);
     };
     let stdin = diff.stdout.take().map_or_else(Stdio::null, Stdio::from);
-    let hashed = hash_cmd
+    let out = hash_cmd
         .args(["hash-object", "--stdin"])
         .stdin(stdin)
-        .output()
-        .map(|out| strip_lf(out.stdout))
-        .unwrap_or_default();
-    drop(hash_cmd);
-    let _ = diff.wait();
-    hashed
+        .output();
+    let (hashed, hashed_ok) = match out {
+        Ok(out) => (strip_lf(out.stdout), out.status.success()),
+        Err(_) => (Vec::new(), false),
+    };
+    let produced = diff.wait().is_ok_and(|status| status.success());
+    let ok = produced && hashed_ok && !hashed.is_empty();
+    (hashed, ok)
 }
 
-fn fingerprint_in(top: &Path) -> Vec<u8> {
+fn shown_path(path: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(path)
+        && !text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | '"' | '\u{2028}' | '\u{2029}'))
+    {
+        return text.to_owned();
+    }
+    let mut shown = String::from("\"");
+    shown.extend(
+        path.iter()
+            .flat_map(|&b| std::ascii::escape_default(b))
+            .map(char::from),
+    );
+    shown.push('"');
+    shown
+}
+
+fn dangling_link(top: &Path, path: &[u8], out: &Output) -> bool {
+    if !out.stdout.is_empty() {
+        return false;
+    }
+    let file = top.join(os_from_bytes(path));
+    if !std::fs::symlink_metadata(&file)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    match std::fs::metadata(&file) {
+        Ok(meta) => meta.is_dir(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+fn fingerprint_in(top: &Path, warn: bool, checked: bool) -> Option<Vec<u8>> {
     let git = on_path("git", Some(top)).unwrap_or_else(|| PathBuf::from("git"));
     let cmd = || {
         let mut cmd = Command::new(&git);
-        cmd.current_dir(top).stderr(Stdio::inherit());
+        cmd.current_dir(top);
+        if checked {
+            cmd.stderr(Stdio::null()).env("GIT_OPTIONAL_LOCKS", "0");
+        } else {
+            cmd.stderr(Stdio::inherit());
+        }
         cmd
     };
     let head = cmd()
@@ -60,10 +107,17 @@ fn fingerprint_in(top: &Path) -> Vec<u8> {
         .output()
         .ok()
         .filter(|out| out.status.success())
-        .map(|out| strip_lf(out.stdout))
-        .unwrap_or_else(|| b"none".to_vec());
+        .map(|out| strip_lf(out.stdout));
+    if checked && head.is_none() {
+        return None;
+    }
+    let head = head.unwrap_or_else(|| b"none".to_vec());
     let base = if head == b"none" {
-        hash(cmd(), &["hash-object", "-t", "tree", "--stdin"], b"")
+        let (hashed, ok) = hash(cmd(), &["hash-object", "-t", "tree", "--stdin"], b"");
+        if checked && !ok {
+            return None;
+        }
+        hashed
     } else {
         head.clone()
     };
@@ -71,8 +125,11 @@ fn fingerprint_in(top: &Path) -> Vec<u8> {
     diff.args(["diff", "--binary"])
         .arg(os_from_bytes(&base))
         .args(["--", ".", EXCLUDE]);
-    let diff = diff_hash(diff, cmd());
-    let listed = cmd()
+    let (diff, ok) = diff_hash(diff, cmd());
+    if checked && !ok {
+        return None;
+    }
+    let listed = match cmd()
         .args([
             "ls-files",
             "-z",
@@ -83,32 +140,86 @@ fn fingerprint_in(top: &Path) -> Vec<u8> {
             EXCLUDE,
         ])
         .output()
-        .map(|out| out.stdout)
-        .unwrap_or_default();
+    {
+        Ok(out) if out.status.success() || !checked => out.stdout,
+        Err(_) if !checked => Vec::new(),
+        _ => return None,
+    };
     let mut untracked = Vec::new();
-    for line in listed.split_inclusive(|b| matches!(*b, 0 | b'\n')) {
-        let Some((&(0 | b'\n'), path)) = line.split_last() else {
-            break;
-        };
-        let blob = cmd()
-            .args(["hash-object", "--"])
-            .arg(os_from_bytes(path))
-            .output()
-            .map(|out| strip_lf(out.stdout))
-            .unwrap_or_default();
-        untracked.extend_from_slice(&blob);
-        untracked.push(b' ');
-        untracked.extend_from_slice(path);
-        untracked.push(b'\n');
+    for entry in listed.split_inclusive(|&b| b == 0) {
+        if checked && !entry.ends_with(b"\0") {
+            return None;
+        }
+        let has_lf = entry.contains(&b'\n');
+        if checked && has_lf {
+            let path = entry.strip_suffix(b"\0")?;
+            let out = cmd()
+                .args(["hash-object", "--"])
+                .arg(os_from_bytes(path))
+                .output()
+                .ok()?;
+            if !out.status.success() && !dangling_link(top, path, &out) {
+                return None;
+            }
+        }
+        let check_blob = checked && !has_lf;
+        for line in entry.split_inclusive(|b| matches!(*b, 0 | b'\n')) {
+            let Some((&(0 | b'\n'), path)) = line.split_last() else {
+                break;
+            };
+            let mut blob_cmd = cmd();
+            if warn || checked {
+                blob_cmd.stderr(Stdio::null());
+            }
+            let out = blob_cmd
+                .args(["hash-object", "--"])
+                .arg(os_from_bytes(path))
+                .output();
+            let blob = match out {
+                Ok(out) if out.status.success() || !check_blob => strip_lf(out.stdout),
+                Ok(out) if dangling_link(top, path, &out) => Vec::new(),
+                Err(_) if !check_blob => Vec::new(),
+                _ => return None,
+            };
+            untracked.extend_from_slice(&blob);
+            untracked.push(b' ');
+            untracked.extend_from_slice(path);
+            untracked.push(b'\n');
+        }
     }
-    let untracked = hash(cmd(), &["hash-object", "--stdin"], &untracked);
+    let (untracked, ok) = hash(cmd(), &["hash-object", "--stdin"], &untracked);
+    if checked && !ok {
+        return None;
+    }
+    if warn {
+        let mut err = io::stderr().lock();
+        let mut more = 0usize;
+        for (index, path) in listed
+            .split(|b| *b == 0)
+            .filter(|path| !path.is_empty())
+            .enumerate()
+        {
+            if index < 10 {
+                let _ = writeln!(
+                    err,
+                    "blt-loop: warning: untracked {} is part of the handoff code; commit it with the change, remove it, or add it to .git/info/exclude",
+                    shown_path(path)
+                );
+            } else {
+                more += 1;
+            }
+        }
+        if more > 0 {
+            let _ = writeln!(err, "... and {more} more");
+        }
+    }
     let mut line = b"HEAD ".to_vec();
     line.extend_from_slice(&head);
     line.extend_from_slice(b" diff ");
     line.extend_from_slice(&diff[..diff.len().min(12)]);
     line.extend_from_slice(b" untracked ");
     line.extend_from_slice(&untracked[..untracked.len().min(12)]);
-    line
+    Some(line)
 }
 
 pub(crate) enum FingerprintAt {
@@ -124,7 +235,7 @@ fn can_enter(path: &Path) -> bool {
     is_dir
 }
 
-pub(crate) fn at(cwd: &Path) -> FingerprintAt {
+fn at_with(cwd: &Path, checked: bool) -> FingerprintAt {
     if !can_enter(cwd) {
         return FingerprintAt::Unavailable;
     }
@@ -152,7 +263,18 @@ pub(crate) fn at(cwd: &Path) -> FingerprintAt {
     if !can_enter(&top) {
         return FingerprintAt::Unavailable;
     }
-    FingerprintAt::Found(fingerprint_in(&top))
+    match fingerprint_in(&top, false, checked) {
+        Some(found) => FingerprintAt::Found(found),
+        None => FingerprintAt::GitFailed,
+    }
+}
+
+pub(crate) fn at(cwd: &Path) -> FingerprintAt {
+    at_with(cwd, false)
+}
+
+pub(crate) fn checked_at(cwd: &Path) -> FingerprintAt {
+    at_with(cwd, true)
 }
 
 pub fn run() -> io::Result<u8> {
@@ -176,7 +298,7 @@ pub fn run() -> io::Result<u8> {
         return Ok(2);
     }
     let mut out = io::stdout().lock();
-    out.write_all(&fingerprint_in(&top))?;
+    out.write_all(&fingerprint_in(&top, true, false).unwrap_or_default())?;
     out.write_all(b"\n")?;
     Ok(0)
 }

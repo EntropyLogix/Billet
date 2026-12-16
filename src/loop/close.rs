@@ -4,6 +4,8 @@ mod git;
 mod proof;
 
 pub(crate) use git::change_of;
+pub(crate) use git::current_code_tree;
+pub(crate) use proof::accepted_tree;
 
 use crate::issue::{self, Issue};
 use crate::session_state::SessionState;
@@ -218,23 +220,29 @@ impl Close {
         refuse_lines(message, &[self.code_state(), next])
     }
 
+    fn accept_or_rework_next(&self) -> Vec<u8> {
+        let mut out = b"Next: a person runs ".to_vec();
+        out.extend_from_slice(&self.loop_command());
+        out.extend_from_slice(b" accept ");
+        out.extend_from_slice(self.issue.id.as_bytes());
+        out.extend_from_slice(b" --reason TEXT or ");
+        if let Some(dir) = &self.issue.blt_dir {
+            out.extend_from_slice(b"BLT_DIR=");
+            out.extend_from_slice(&quote(dir, false));
+            out.push(b' ');
+        }
+        out.extend_from_slice(b"blt rework ");
+        out.extend_from_slice(self.issue.id.as_bytes());
+        out.extend_from_slice(b" --reason TEXT");
+        out
+    }
+
     fn changed_refusal(&self, detail: &[u8]) -> u8 {
         let mut message = b"the code of ".to_vec();
         message.extend_from_slice(self.issue.id.as_bytes());
         message.extend_from_slice(b" changed after the closer committed it: ");
         message.extend_from_slice(detail);
-        refuse_lines(
-            &message,
-            &[format!(
-                "Next: a person makes {} the accepted change of round {} again and runs {} close {}, or returns it with blt rework {} --reason TEXT",
-                String::from_utf8_lossy(&self.branch),
-                self.round,
-                String::from_utf8_lossy(&self.loop_name),
-                self.issue.id,
-                self.issue.id
-            )
-            .into_bytes()],
-        )
+        refuse_lines(&message, &[self.accept_or_rework_next()])
     }
 
     fn closed_before_integration(&self) -> u8 {
@@ -404,11 +412,7 @@ impl Close {
                     self.issue.id
                 )
                 .into_bytes(),
-                format!(
-                    "Next: a person returns it with blt rework {} --reason TEXT",
-                    self.issue.id
-                )
-                .into_bytes(),
+                self.accept_or_rework_next(),
             ));
         }
         self.head0 = self

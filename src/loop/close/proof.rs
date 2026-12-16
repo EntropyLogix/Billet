@@ -5,8 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub(super) fn closer_lines(ctx: &Close, name: &str) -> Vec<Vec<u8>> {
-    let text = std::fs::read(ctx.handoff_path()).unwrap_or_default();
+fn handoff_closer_lines(path: &Path, name: &str) -> Vec<Vec<u8>> {
+    let text = std::fs::read(path).unwrap_or_default();
     let last = text::lines(&text)
         .enumerate()
         .filter(|(_, line)| line.starts_with(b"Fingerprint:"))
@@ -19,6 +19,16 @@ pub(super) fn closer_lines(ctx: &Close, name: &str) -> Vec<Vec<u8>> {
         .filter(|(index, _)| last != 0 && index + 1 > last)
         .filter_map(|(_, line)| line.strip_prefix(prefix.as_bytes()).map(<[u8]>::to_vec))
         .collect()
+}
+
+pub(super) fn closer_lines(ctx: &Close, name: &str) -> Vec<Vec<u8>> {
+    handoff_closer_lines(&ctx.handoff_path(), name)
+}
+
+pub(crate) fn accepted_tree(path: &Path) -> Option<Vec<u8>> {
+    handoff_closer_lines(path, "Change tree")
+        .pop()
+        .filter(|tree| !tree.is_empty())
 }
 
 fn closer_line(ctx: &Close, name: &str) -> Vec<u8> {
@@ -119,6 +129,11 @@ enum Handoff {
     Search,
 }
 
+fn follows_acceptance(ctx: &Close) -> bool {
+    issue::section(&ctx.handoff_path(), "Summary")
+        .starts_with(b"\nChange after acceptance of round ")
+}
+
 fn handoff_code(ctx: &mut Close) -> CloseResult<Handoff> {
     let current = if ctx.worktree_path.is_dir() {
         match fingerprint::at(&ctx.worktree_path) {
@@ -142,21 +157,11 @@ fn handoff_code(ctx: &mut Close) -> CloseResult<Handoff> {
         {
             return Ok(Handoff::Matched);
         }
-        let tree = git::worktree_tree(&ctx.worktree_path, &ctx.head0)?;
+        let tree = git::current_code_tree(&ctx.worktree_path)?;
         let Some(change) = git::change_of(&ctx.worktree_path, &ctx.base, &tree) else {
             return Err(2);
         };
-        let change_tree = match git::worktree_tree(&ctx.worktree_path, &ctx.head0) {
-            Ok(tree) => git::code_tree(&ctx.worktree_path, &tree).unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
-        store_change(
-            ctx,
-            &change,
-            b"",
-            Some(&ctx.base.clone()),
-            Some(&change_tree),
-        )?;
+        store_change(ctx, &change, b"", Some(&ctx.base.clone()), Some(&tree))?;
         return Ok(Handoff::Matched);
     }
     ctx.accepted = closer_line(ctx, "Change");
@@ -179,11 +184,7 @@ fn handoff_code(ctx: &mut Close) -> CloseResult<Handoff> {
                 ctx.issue.id
             )
             .as_bytes(),
-            format!(
-                "Next: restore the code of round {}, or a person returns it with blt rework {} --reason TEXT",
-                ctx.round, ctx.issue.id
-            )
-            .into_bytes(),
+            ctx.accept_or_rework_next(),
         ));
     }
     if ctx.worktree_path.is_dir() && git::dirty(&ctx.worktree_path) {
@@ -194,9 +195,66 @@ fn handoff_code(ctx: &mut Close) -> CloseResult<Handoff> {
     Ok(Handoff::Search)
 }
 
+fn is_ancestor(dir: &Path, base: &[u8], tip: &[u8]) -> bool {
+    git::quiet_silent(
+        dir,
+        &[
+            OsStr::new("merge-base"),
+            OsStr::new("--is-ancestor"),
+            os_from_bytes(base).as_os_str(),
+            os_from_bytes(tip).as_os_str(),
+        ],
+    ) == Some(0)
+}
+
+fn found_branch_change(ctx: &mut Close, base: Vec<u8>, tip: &[u8]) {
+    let short = git::line(
+        &ctx.main,
+        &[
+            OsStr::new("rev-parse"),
+            OsStr::new("--short"),
+            os_from_bytes(tip).as_os_str(),
+        ],
+    )
+    .unwrap_or_else(|| tip.to_vec());
+    ctx.found_base = base;
+    ctx.found_tip = tip.to_vec();
+    ctx.state = format!(
+        "the accepted change of round {}, committed by the closer ({})",
+        ctx.round,
+        String::from_utf8_lossy(&short)
+    )
+    .into_bytes();
+}
+
+fn wrong_branch_change(ctx: &Close) -> u8 {
+    ctx.changed_refusal(
+        &format!(
+            "the commits of {} are not the accepted change of round {}.",
+            String::from_utf8_lossy(&ctx.branch),
+            ctx.round
+        )
+        .into_bytes(),
+    )
+}
+
 pub(super) fn check_code(ctx: &mut Close, tip: &[u8]) -> CloseResult<()> {
     if matches!(handoff_code(ctx)?, Handoff::Matched) {
         return Ok(());
+    }
+    let saved = closer_line(ctx, "Change base");
+    if follows_acceptance(ctx)
+        && !saved.is_empty()
+        && is_ancestor(&ctx.main, &ctx.head0, tip)
+        && is_ancestor(&ctx.main, tip, &ctx.main_branch)
+    {
+        if is_ancestor(&ctx.main, &saved, &ctx.head0)
+            && git::change_of(&ctx.main, &saved, tip).as_deref() == Some(ctx.accepted.as_slice())
+        {
+            found_branch_change(ctx, saved, tip);
+            return Ok(());
+        }
+        return Err(wrong_branch_change(ctx));
     }
     let count = git::line(
         &ctx.main,
@@ -237,34 +295,11 @@ pub(super) fn check_code(ctx: &mut Close, tip: &[u8]) -> CloseResult<()> {
             ],
         ) == Some(0);
         if ancestor && same_change(ctx, &base, tip) {
-            let short = git::line(
-                &ctx.main,
-                &[
-                    OsStr::new("rev-parse"),
-                    OsStr::new("--short"),
-                    os_from_bytes(tip).as_os_str(),
-                ],
-            )
-            .unwrap_or_else(|| tip.to_vec());
-            ctx.found_base = base;
-            ctx.found_tip = tip.to_vec();
-            ctx.state = format!(
-                "the accepted change of round {}, committed by the closer ({})",
-                ctx.round,
-                String::from_utf8_lossy(&short)
-            )
-            .into_bytes();
+            found_branch_change(ctx, base, tip);
             return Ok(());
         }
     }
-    Err(ctx.changed_refusal(
-        &format!(
-            "the commits of {} are not the accepted change of round {}.",
-            String::from_utf8_lossy(&ctx.branch),
-            ctx.round
-        )
-        .into_bytes(),
-    ))
+    Err(wrong_branch_change(ctx))
 }
 
 pub(super) fn accepted_on_main(
@@ -869,7 +904,11 @@ pub(super) fn main_code(ctx: &mut Close) -> CloseResult<()> {
             state.push(b')');
             state
         };
-        ctx.main_tree = git::worktree_tree(&ctx.main, &ctx.main_head)?;
+        ctx.main_tree = if follows_acceptance(ctx) {
+            git::current_code_tree(&ctx.main)?
+        } else {
+            git::worktree_tree(&ctx.main, &ctx.main_head)?
+        };
         let names = git::out(
             &ctx.main,
             &[
@@ -901,10 +940,6 @@ pub(super) fn main_code(ctx: &mut Close) -> CloseResult<()> {
         store_change(ctx, &change, &files, None, None)?;
     }
     ctx.accepted = closer_line(ctx, "Change");
-    let not_handoff = format!(
-        "Next: restore the code of round {}, or a person returns it with blt rework {} --reason TEXT",
-        ctx.round, ctx.issue.id
-    );
     if ctx.accepted.is_empty() {
         return Err(ctx.refuse_code(
             format!(
@@ -912,7 +947,7 @@ pub(super) fn main_code(ctx: &mut Close) -> CloseResult<()> {
                 ctx.issue.id
             )
             .as_bytes(),
-            not_handoff.into_bytes(),
+            ctx.accept_or_rework_next(),
         ));
     }
     let audited = git::line(
@@ -986,7 +1021,7 @@ pub(super) fn main_code(ctx: &mut Close) -> CloseResult<()> {
                 ctx.issue.id
             )
             .as_bytes(),
-            not_handoff.into_bytes(),
+            ctx.accept_or_rework_next(),
         ));
     }
     if accepted_on_main(ctx, &ctx.head0.clone(), &ctx.base.clone())? {
@@ -1026,14 +1061,7 @@ pub(super) fn main_code(ctx: &mut Close) -> CloseResult<()> {
                     String::from_utf8_lossy(&changed)
                 )
                 .into_bytes(),
-                &[format!(
-                    "Next: a person restores these files as they are in commit {} and runs {} close {} again, or returns the issue with blt rework {} --reason TEXT",
-                    String::from_utf8_lossy(&ctx.proof),
-                    String::from_utf8_lossy(&ctx.loop_name),
-                    ctx.issue.id,
-                    ctx.issue.id
-                )
-                .into_bytes()],
+                &[ctx.accept_or_rework_next()],
             ));
         }
         return Ok(());

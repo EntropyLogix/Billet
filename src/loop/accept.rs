@@ -1,0 +1,722 @@
+use crate::issue::{self, Issue};
+use crate::session_state::SessionState;
+use crate::{close, fingerprint, os_from_bytes, path_bytes, status, text};
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+const USAGE: &[u8] = b"blt-loop accept ID --reason TEXT [--no-audit]";
+
+const DECISION: &str = include_str!("../../loop/templates/decision.md");
+
+fn missing(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
+fn usage_refuse(loop_name: &[u8], id: Option<&OsStr>) -> io::Result<u8> {
+    let mut message = b"usage: ".to_vec();
+    message.extend_from_slice(USAGE);
+    let mut next = loop_name.to_vec();
+    next.extend_from_slice(b" accept ");
+    next.extend_from_slice(id.map_or(b"ID".as_slice(), |id| id.as_encoded_bytes()));
+    next.extend_from_slice(b" --reason TEXT");
+    crate::refuse(&message, Some(&next))
+}
+
+fn refused(message: &[u8], next: &[u8]) -> u8 {
+    crate::refuse(message, Some(next)).unwrap_or(2)
+}
+
+fn save_failed(id: &str, error: &str) -> u8 {
+    eprintln!(
+        "accept: could not finish saving the acceptance of {id}: {error}\nNext: fix the save error, then run this command again"
+    );
+    1
+}
+
+fn line_break(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(
+            c,
+            '\r' | '\n' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        )
+    })
+}
+
+fn audit_running(issue: &Issue) -> bool {
+    let state = SessionState::new(issue);
+    state.session_dirs().iter().any(|dir| {
+        let role = issue::value(&dir.join("info"), "role").unwrap_or_default();
+        (matches!(role.as_str(), "lead" | "contract-audit") || role.starts_with("audit-"))
+            && state.session_running(dir)
+    }) || status::audit_reports(
+        &issue.path(&format!("review/{}", status::round_name(issue.rounds))),
+    )
+    .into_iter()
+    .any(|(name, path)| name != "lead" && issue::verdict(&path) == "in progress")
+}
+
+fn next_step(issue: &Issue, loop_name: &[u8]) -> Vec<u8> {
+    let step = status::next_step(issue, loop_name);
+    if step == b"none" {
+        let mut out = loop_name.to_vec();
+        out.extend_from_slice(b" status ");
+        out.extend_from_slice(issue.id.as_bytes());
+        return out;
+    }
+    step
+}
+
+fn rework_next(issue: &Issue) -> Vec<u8> {
+    let mut next = b"a person runs ".to_vec();
+    next.extend_from_slice(&issue::blt_command(issue));
+    next.extend_from_slice(b" rework ");
+    next.extend_from_slice(issue.id.as_bytes());
+    next.extend_from_slice(b" --reason TEXT");
+    next
+}
+
+fn decision_doc(id: &[u8], round: &str, person: &str) -> Vec<u8> {
+    let template = DECISION
+        .replace("changes needed | accepted", "accepted")
+        .replace(
+            "### D1 (P?) Title\n\n- Change:\n- Where:\n- Done when:",
+            "None.",
+        );
+    let mut rendered = Vec::new();
+    let _ = text::write_rendered(
+        &mut rendered,
+        &template,
+        &[(b"ID", id), (b"ROUND", round.as_bytes())],
+    );
+    String::from_utf8(rendered)
+        .unwrap_or_default()
+        .replacen(
+            "## Decided by the person\n\n",
+            &format!("## Decided by the person\n\n{person}\n\n"),
+            1,
+        )
+        .into_bytes()
+}
+
+struct CodePlace<'a> {
+    worktree: &'a [u8],
+    branch: &'a [u8],
+    fingerprint: &'a [u8],
+}
+
+fn handoff_doc(
+    id: &[u8],
+    round: &str,
+    summary: &str,
+    changes: &[u8],
+    evidence: &[u8],
+    contract_notes: &[u8],
+    place: &CodePlace<'_>,
+) -> Vec<u8> {
+    let mut doc = b"# Handoff: ".to_vec();
+    doc.extend_from_slice(id);
+    doc.extend_from_slice(
+        format!(", round {round}\n\n## Summary\n\n{summary}\n\n## Changes\n\n").as_bytes(),
+    );
+    doc.extend_from_slice(changes);
+    doc.extend_from_slice(b"\n\n## Evidence\n\n");
+    doc.extend_from_slice(evidence);
+    doc.extend_from_slice(b"\n\n## Contract notes\n");
+    doc.extend_from_slice(contract_notes);
+    if !doc.ends_with(b"\n\n") {
+        doc.push(b'\n');
+    }
+    doc.extend_from_slice(
+        b"## Checks run\n\n## Disputed\n\n## Unrelated problems recorded\n\nWorktree: ",
+    );
+    doc.extend_from_slice(place.worktree);
+    doc.extend_from_slice(b"\nBranch: ");
+    doc.extend_from_slice(place.branch);
+    doc.extend_from_slice(b"\nFingerprint: ");
+    doc.extend_from_slice(place.fingerprint);
+    doc.push(b'\n');
+    doc
+}
+
+fn tree_oid(repo: &Path, oid: &[u8]) -> bool {
+    if !matches!(oid.len(), 40 | 64) || !oid.iter().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let name = String::from_utf8_lossy(oid).into_owned();
+    issue::git_stdout(repo, &["cat-file", "-t", name.as_str()])
+        .is_some_and(|out| issue::strip_git_terminator(&out) == b"tree")
+}
+
+fn path_diff(top: &Path, old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
+    let args = [
+        OsString::from("-c"),
+        OsString::from("core.quotePath=false"),
+        OsString::from("diff-tree"),
+        OsString::from("--no-commit-id"),
+        OsString::from("-r"),
+        OsString::from("--name-status"),
+        OsString::from("--no-renames"),
+        os_from_bytes(old),
+        os_from_bytes(new),
+        OsString::from("--"),
+        OsString::from("."),
+        OsString::from(close::CODE_EXCLUDE),
+    ];
+    let diff = issue::git_stdout(top, &args)?;
+    let mut lines = Vec::new();
+    for line in text::lines(&diff) {
+        if line.is_empty() {
+            continue;
+        }
+        let tab = line.iter().position(|b| *b == b'\t')?;
+        let status = match &line[..tab] {
+            b"A" | b"D" | b"M" => &line[..tab],
+            b"T" => b"M".as_slice(),
+            _ => return None,
+        };
+        let mut out = status.to_vec();
+        out.push(b' ');
+        out.extend_from_slice(&line[tab + 1..]);
+        lines.push(out);
+    }
+    Some(if lines.is_empty() {
+        b"None.".to_vec()
+    } else {
+        lines.join(&b"\n"[..])
+    })
+}
+
+struct RoundFiles {
+    handoff: PathBuf,
+    handoff_bytes: Vec<u8>,
+    decision: PathBuf,
+}
+
+struct Code {
+    dir: PathBuf,
+    fingerprint: Vec<u8>,
+}
+
+struct Plan {
+    dir: Option<PathBuf>,
+    handoff: Option<Vec<u8>>,
+    decision: Option<Vec<u8>>,
+    decision_bytes: Vec<u8>,
+    code: Option<Code>,
+}
+
+fn git_status(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+    issue::command("git", dir)
+        .ok()?
+        .env("LC_ALL", "C")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .arg("-c")
+        .arg("color.status=false")
+        .args(["-c", "advice.statusHints=false"])
+        .args(args)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+}
+
+fn check_git_state(dir: &Path, shown: &str) -> Result<(), u8> {
+    let failed = || {
+        refused(
+            format!("git could not check the worktree of {shown}.").as_bytes(),
+            b"run this command again",
+        )
+    };
+    let unmerged = issue::git_stdout(dir, &["ls-files", "--unmerged", "-z"]).ok_or_else(failed)?;
+    if !unmerged.is_empty() {
+        return Err(refused(
+            format!("the index of {shown} has unresolved paths.").as_bytes(),
+            b"a person finishes or stops the Git operation and runs this command again",
+        ));
+    }
+    let out = git_status(
+        dir,
+        &[
+            "status",
+            "--long",
+            "--untracked-files=no",
+            "--ignore-submodules=all",
+            "--",
+            ":(top,exclude,glob)**",
+        ],
+    )
+    .ok_or_else(failed)?;
+    let head =
+        |name: &str| issue::git_stdout(dir, &["rev-parse", "--verify", "-q", name]).is_some();
+    let mut ops = Vec::new();
+    if head("MERGE_HEAD") {
+        ops.push("a merge");
+    }
+    if out
+        .stdout
+        .starts_with(b"interactive rebase in progress; onto ")
+        || out.stdout.starts_with(b"rebase in progress; onto ")
+        || head("REBASE_HEAD")
+    {
+        ops.push("a rebase");
+    }
+    if head("CHERRY_PICK_HEAD")
+        || text::lines(&out.stdout).any(|line| line == b"Cherry-pick currently in progress.")
+    {
+        ops.push("a cherry-pick");
+    }
+    if !ops.is_empty() {
+        let message = format!("{shown} is in the middle of {}.", ops.join(" and "));
+        return Err(refused(
+            message.as_bytes(),
+            b"a person finishes or stops the Git operation and runs this command again",
+        ));
+    }
+    let out = issue::command("git", dir)
+        .ok()
+        .and_then(|mut cmd| {
+            cmd.args([
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "--untracked-files=normal",
+                "--",
+                ".",
+                close::CODE_EXCLUDE,
+            ])
+            .output()
+            .ok()
+        })
+        .filter(|out| out.status.success())
+        .ok_or_else(failed)?;
+    for entry in out.stdout.split(|b| *b == 0) {
+        if !(entry.starts_with(b"1 ") || entry.starts_with(b"2 ")) {
+            continue;
+        }
+        let Some(sub) = entry.split(|b| *b == b' ').nth(2) else {
+            continue;
+        };
+        if sub.starts_with(b"S") && sub.get(2..4).is_some_and(|d| d != b"..") {
+            return Err(refused(
+                format!("a submodule of {shown} has uncommitted changes.").as_bytes(),
+                b"a person commits or removes the submodule edits, then runs this command again",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn preflight(
+    issue: &Issue,
+    loop_name: &[u8],
+    reason: &str,
+    no_audit: bool,
+    round: &str,
+    files: &RoundFiles,
+) -> Result<Plan, u8> {
+    let loop_cmd = issue::loop_command(issue, loop_name);
+    let id = issue.id.as_bytes();
+    let retry: &[u8] = b"run this command again";
+    let decision = &files.decision;
+    if missing(decision) {
+        if !no_audit {
+            let mut next = loop_cmd.to_vec();
+            next.extend_from_slice(b" audit ");
+            next.extend_from_slice(id);
+            let message = format!(
+                "{} has no decision of {round}: audit it, or run this command with --no-audit.",
+                issue.id
+            );
+            return Err(refused(message.as_bytes(), &next));
+        }
+        let person = format!("The person accepted this round with no audit: {reason}");
+        let digits = round.strip_prefix("round-").unwrap_or(round);
+        return Ok(Plan {
+            dir: None,
+            handoff: None,
+            decision: Some(decision_doc(id, digits, &person)),
+            decision_bytes: Vec::new(),
+            code: None,
+        });
+    }
+    let unreadable = || {
+        let rel = decision.strip_prefix(&issue.root).unwrap_or(decision);
+        let message = format!(
+            "{} exists but is not a readable file.",
+            String::from_utf8_lossy(&path_bytes(rel))
+        );
+        refused(
+            message.as_bytes(),
+            b"a person removes it, then runs this command again",
+        )
+    };
+    if !decision.is_file() {
+        return Err(unreadable());
+    }
+    let decision_bytes = match fs::read(decision) {
+        Ok(bytes) => bytes,
+        Err(_) => return Err(unreadable()),
+    };
+    match issue::verdict(decision).as_str() {
+        "accepted" | "accepted with notes" => {}
+        verdict => {
+            let message = format!(
+                "the {round} decision of {} is \"{verdict}\", not \"accepted\".",
+                issue.id
+            );
+            return Err(refused(message.as_bytes(), &next_step(issue, loop_name)));
+        }
+    }
+    let worktree = issue::last_value(&files.handoff_bytes, b"Worktree: ", b"")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
+    let shown = String::from_utf8_lossy(&worktree);
+    let code_path = issue.root.join(os_from_bytes(&worktree));
+    let top = issue::git_stdout(&code_path, &["rev-parse", "--show-toplevel"])
+        .map(|out| issue::strip_git_terminator(&out).to_vec())
+        .filter(|out| !out.is_empty());
+    let Some(top) = top else {
+        let message = format!(
+            "the worktree recorded in the {round} handoff of {} is not a git repository: {shown}.",
+            issue.id
+        );
+        return Err(refused(
+            message.as_bytes(),
+            b"a person restores the worktree and runs this command again",
+        ));
+    };
+    let top = PathBuf::from(os_from_bytes(&top));
+    check_git_state(&top, &shown)?;
+    let current = match fingerprint::checked_at(&top) {
+        fingerprint::FingerprintAt::Found(current) => current,
+        _ => {
+            return Err(refused(
+                format!("git could not compute the code fingerprint of {shown}.").as_bytes(),
+                retry,
+            ));
+        }
+    };
+    let recorded = issue::last_value(&files.handoff_bytes, b"Fingerprint: ", b"HEAD ");
+    if recorded == Some(current.clone()) {
+        let message = format!(
+            "the code of {} did not change after the acceptance of {round}.",
+            issue.id
+        );
+        return Err(refused(message.as_bytes(), &next_step(issue, loop_name)));
+    }
+    let branch = issue::git_stdout(&code_path, &["symbolic-ref", "-q", "--short", "HEAD"])
+        .map(|out| issue::strip_git_terminator(&out).to_vec())
+        .filter(|out| !out.is_empty());
+    let Some(branch) = branch else {
+        return Err(refused(
+            format!("{shown} is not on a branch (detached HEAD).").as_bytes(),
+            b"a person checks out the work branch there, then runs this command again",
+        ));
+    };
+    let old = close::accepted_tree(&files.handoff).filter(|tree| tree_oid(&top, tree));
+    let next_round = status::round_name(issue.rounds + 1);
+    let (changes, mut evidence) = match &old {
+        Some(old) => {
+            let Ok(new) = close::current_code_tree(&top) else {
+                return Err(refused(
+                    format!("git could not build the code tree of {shown}.").as_bytes(),
+                    retry,
+                ));
+            };
+            let Some(changes) = path_diff(&top, old, &new) else {
+                return Err(refused(
+                    format!(
+                        "git could not diff the accepted code and the worktree of {}.",
+                        issue.id
+                    )
+                    .as_bytes(),
+                    retry,
+                ));
+            };
+            let mut evidence = b"Accepted tree: ".to_vec();
+            evidence.extend_from_slice(old);
+            evidence.extend_from_slice(b"\nCurrent tree: ");
+            evidence.extend_from_slice(&new);
+            (changes, evidence)
+        }
+        None => (
+            b"The accepted code is not known. The lead audits the full change.".to_vec(),
+            b"| Item | Evidence (test file:line, or command and result) |\n| --- | --- |".to_vec(),
+        ),
+    };
+    let contract_notes = issue::section_text(&files.handoff_bytes, "Contract notes");
+    let contract_notes = if contract_notes.trim_ascii().is_empty() {
+        b"".as_slice()
+    } else {
+        evidence.extend_from_slice(
+            format!("\n\nPrior evidence: [{round} handoff](../{round}/handoff.md).").as_bytes(),
+        );
+        contract_notes.as_slice()
+    };
+    let next = format!("{:02}", issue.rounds + 1);
+    let summary = format!(
+        "Change after acceptance of round {:02}: {reason}",
+        issue.rounds
+    );
+    let next_dir = issue.path(&format!("review/{next_round}"));
+    let top_bytes = path_bytes(&top);
+    let place = CodePlace {
+        worktree: &top_bytes,
+        branch: &branch,
+        fingerprint: &current,
+    };
+    let new_handoff = handoff_doc(
+        id,
+        &next,
+        &summary,
+        &changes,
+        &evidence,
+        contract_notes,
+        &place,
+    );
+    let decision = no_audit.then(|| {
+        let person = format!("The person accepted this round with no audit: {reason}");
+        decision_doc(id, &next, &person)
+    });
+    Ok(Plan {
+        dir: Some(next_dir),
+        handoff: Some(new_handoff),
+        decision,
+        decision_bytes,
+        code: Some(Code {
+            dir: top,
+            fingerprint: current,
+        }),
+    })
+}
+
+pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    let loop_name = issue::loop_name(self_path);
+    let Some((id, rest)) = args.split_first() else {
+        return usage_refuse(&loop_name, None);
+    };
+    if id.is_empty()
+        || id.as_encoded_bytes()[0] == b'-'
+        || id.as_encoded_bytes().iter().any(u8::is_ascii_whitespace)
+    {
+        return usage_refuse(&loop_name, None);
+    }
+    let mut reason: Option<Vec<u8>> = None;
+    let mut no_audit = false;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_encoded_bytes() {
+            b"--no-audit" if !no_audit => {
+                no_audit = true;
+                i += 1;
+            }
+            b"--reason" if reason.is_none() => {
+                let Some(value) = rest.get(i + 1) else {
+                    return usage_refuse(&loop_name, Some(id));
+                };
+                if matches!(value.as_encoded_bytes(), b"--no-audit" | b"--reason") {
+                    return usage_refuse(&loop_name, Some(id));
+                }
+                reason = Some(value.as_encoded_bytes().to_vec());
+                i += 2;
+            }
+            _ => return usage_refuse(&loop_name, Some(id)),
+        }
+    }
+    let Some(reason_bytes) = reason else {
+        return usage_refuse(&loop_name, Some(id));
+    };
+    let Ok(reason) = String::from_utf8(reason_bytes) else {
+        return usage_refuse(&loop_name, Some(id));
+    };
+    if reason.trim().is_empty() || line_break(&reason) {
+        return usage_refuse(&loop_name, Some(id));
+    }
+    let here = match issue::working_dir_and_tools() {
+        Ok(here) => here,
+        Err(_) => {
+            return crate::refuse(
+                b"the issue could not be read.",
+                Some(b"check the issue number and registry, then run this command again"),
+            );
+        }
+    };
+    let (issue, registry) = match issue::load_for_acceptance(id, &here) {
+        Ok(found) => found,
+        Err(_) => {
+            return crate::refuse(
+                b"the issue could not be read.",
+                Some(b"check the issue number and registry, then run this command again"),
+            );
+        }
+    };
+    let recovered = match billet::store::review_pending(&registry) {
+        Ok(true) => match billet::store::recover_acceptance(&registry, &issue.key) {
+            Ok(key) => key,
+            Err(error) => return Ok(save_failed(&issue.id, &error)),
+        },
+        Ok(false) => None,
+        Err(error) => return Ok(save_failed(&issue.id, &error)),
+    };
+    if recovered.as_deref() == Some(issue.key.as_str()) {
+        let Ok((issue, _)) = issue::load_for_acceptance(id, &here) else {
+            return Ok(save_failed(&issue.id, "the issue could not be read"));
+        };
+        let mut out = io::stdout().lock();
+        writeln!(out, "the acceptance of {} is already saved.", issue.id)?;
+        out.write_all(b"Next: ")?;
+        out.write_all(&next_step(&issue, &loop_name))?;
+        out.write_all(b"\n")?;
+        return Ok(0);
+    }
+    let loop_cmd = issue::loop_command(&issue, &loop_name);
+    if issue.status != "review" {
+        let message = format!(
+            "{} is {}: there is no review round to accept.",
+            issue.id, issue.status
+        );
+        return crate::refuse(message.as_bytes(), Some(&next_step(&issue, &loop_name)));
+    }
+    if audit_running(&issue) {
+        return crate::refuse(
+            format!("an audit session of {} is still running.", issue.id).as_bytes(),
+            Some(b"wait for the audit to end, then run this command again"),
+        );
+    }
+    let round = status::round_name(issue.rounds);
+    let rel = format!("review/{round}");
+    let handoff = issue.path(&format!("{rel}/handoff.md"));
+    if !handoff.is_file() {
+        return crate::refuse(
+            format!("the {round} handoff of {} is missing.", issue.id).as_bytes(),
+            Some(&rework_next(&issue)),
+        );
+    }
+    let handoff_bytes = match fs::read(&handoff) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return crate::refuse(
+                format!("the {round} handoff of {} could not be read.", issue.id).as_bytes(),
+                Some(b"run this command again"),
+            );
+        }
+    };
+    let handoff_ok = issue::last_value(&handoff_bytes, b"Worktree: ", b"")
+        .is_some_and(|v| !v.is_empty())
+        && issue::last_value(&handoff_bytes, b"Branch: ", b"").is_some_and(|v| !v.is_empty())
+        && issue::last_value(&handoff_bytes, b"Fingerprint: ", b"HEAD ").is_some();
+    if !handoff_ok {
+        return crate::refuse(
+            format!("the {round} handoff of {} is missing.", issue.id).as_bytes(),
+            Some(&rework_next(&issue)),
+        );
+    }
+    let files = RoundFiles {
+        handoff,
+        handoff_bytes,
+        decision: issue.path(&format!("{rel}/decision.md")),
+    };
+    let plan = match preflight(&issue, &loop_name, &reason, no_audit, &round, &files) {
+        Ok(plan) => plan,
+        Err(code) => return Ok(code),
+    };
+    let lock = match billet::store::lock_for_acceptance(&registry) {
+        Ok(lock) => lock,
+        Err(message) => return Ok(save_failed(&issue.id, &message)),
+    };
+    let loaded = match billet::store::find(&registry, &issue.key) {
+        Ok(Some(loaded)) => loaded,
+        Ok(None) => {
+            return crate::refuse(
+                format!("the registry has no issue file of {}.", issue.id).as_bytes(),
+                Some(b"run this command again"),
+            );
+        }
+        Err(message) => return crate::refuse(message.as_bytes(), Some(b"run this command again")),
+    };
+    let unchanged = loaded.issue.status == billet::issue::Status::Review
+        && loaded.issue.history == issue.history
+        && !audit_running(&issue)
+        && fs::read(&files.handoff).is_ok_and(|bytes| bytes == files.handoff_bytes);
+    let docs_unchanged = if let Some(dir) = &plan.dir {
+        missing(dir) && fs::read(&files.decision).is_ok_and(|bytes| bytes == plan.decision_bytes)
+    } else {
+        missing(&files.decision)
+    };
+    if !unchanged || !docs_unchanged {
+        return crate::refuse(
+            format!("{} changed while it was checked.", issue.id).as_bytes(),
+            Some(b"run this command again"),
+        );
+    }
+    if let Some(code) = &plan.code {
+        let dir_bytes = path_bytes(&code.dir);
+        let shown = String::from_utf8_lossy(&dir_bytes);
+        if let Err(rc) = check_git_state(&code.dir, &shown) {
+            return Ok(rc);
+        }
+        let now = match fingerprint::checked_at(&code.dir) {
+            fingerprint::FingerprintAt::Found(now) => now,
+            _ => Vec::new(),
+        };
+        if now != code.fingerprint {
+            return crate::refuse(
+                format!("{} changed while it was checked.", issue.id).as_bytes(),
+                Some(b"run this command again"),
+            );
+        }
+    }
+    let stamp = billet::clock::now_stamp();
+    let next = format!("{:02}", issue.rounds + 1);
+    let note = if plan.dir.is_some() {
+        format!(
+            "accepted change after round {:02}: {reason} (round {next})",
+            issue.rounds
+        )
+    } else {
+        format!("accepted round {:02} with no audit: {reason}", issue.rounds)
+    };
+    let mut saved = loaded.issue.clone();
+    if !saved.notes.is_empty() {
+        saved.notes.push('\n');
+    }
+    saved.notes.push_str(&format!("- {stamp} person: {note}"));
+    if plan.dir.is_some() {
+        if !saved.history.is_empty() {
+            saved.history.push('\n');
+        }
+        saved.history.push_str(&format!(
+            "- {stamp} submitted for review after acceptance of round {:02}",
+            issue.rounds
+        ));
+    }
+    saved.updated_at = Some(billet::clock::now_iso());
+    let tx_round = u64::try_from(issue.rounds + i64::from(plan.dir.is_some())).unwrap_or(0);
+    if let Err(error) = billet::store::write_acceptance(
+        &lock,
+        &loaded,
+        &saved,
+        tx_round,
+        plan.handoff.as_deref(),
+        plan.decision.as_deref(),
+    ) {
+        return Ok(save_failed(&issue.id, &error));
+    }
+    drop(lock);
+    let mut out = io::stdout().lock();
+    writeln!(out, "{note}")?;
+    out.write_all(b"Next: ")?;
+    out.write_all(&loop_cmd)?;
+    if plan.dir.is_some() && !no_audit {
+        out.write_all(b" audit ")?;
+    } else {
+        out.write_all(b" close ")?;
+    }
+    out.write_all(issue.id.as_bytes())?;
+    out.write_all(b"\n")?;
+    Ok(0)
+}

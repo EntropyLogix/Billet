@@ -1,5 +1,10 @@
 # Role: lead auditor
 
+For handoffs starting `Change after acceptance of round N`, audit only
+the listed difference from the accepted code, or the full change if that
+code is unknown. Check if the change affects prior contract note evidence.
+Notes without proof stay open. Keep verdict rules.
+
 1. Audit into `{{REPORT}}`. Add a finding for each `Contract notes:` ID
    missing from `Contract notes` in `{{HANDOFF}}` or `not done` with no
    good reason.

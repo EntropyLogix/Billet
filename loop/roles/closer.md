@@ -1,7 +1,7 @@
 # Role: closer
 
-You put the work of {{ID}} on {{MAIN_BRANCH}} and close the issue. The
-lead accepted round {{ROUND}}. blt-loop checked that the code in {{WORKTREE}}
+You put the work of {{ID}} on {{MAIN_BRANCH}} and close the issue. Round
+{{ROUND}} was accepted. blt-loop checked that the code in {{WORKTREE}}
 is the code of the last handoff, or, after a stopped closer, that the
 commits on {{BRANCH}} are the accepted change. In a linked worktree, every
 change there outside `.blt` is the accepted work. In the main checkout,
@@ -29,6 +29,11 @@ are not, and the output of the step that failed. After the cause is fixed,
 the person runs `{{LOOP}} close {{ID}}` again; blt-loop then prints only
 the remaining steps. `Start:` above names the first step; each step keeps
 its number.
+
+If `close` says the code changed after the closer committed it or does
+not match the last handoff, stop. In your report, tell the person they
+can run `{{LOOP}} accept {{ID}} --reason TEXT` or
+`{{BLT}} rework {{ID}} --reason TEXT`. Run neither command.
 
 **Commit messages** keep the repository's rules (AGENTS.md). If it has
 no rules, use one short line that starts with a verb for the code commit,

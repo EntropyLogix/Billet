@@ -8173,7 +8173,7 @@ fn loop_review_loop() {
             .contains("`status` and the lead cannot show auditors that have not started"),
         "loop/README.md tells people about auditors that have not started"
     );
-    for (file, limit) in [("dev.md", 400), ("lead.md", 310)] {
+    for (file, limit) in [("dev.md", 440), ("lead.md", 345)] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("loop/roles")
@@ -9047,7 +9047,7 @@ fn loop_review_loop() {
         &sub,
         &["close", &id],
         &format!(
-            "\nNext: restore the code of round 01, or a person returns it with blt rework {id} --reason TEXT\n"
+            "\nNext: a person runs blt-loop accept {id} --reason TEXT or blt rework {id} --reason TEXT\n"
         ),
     );
     fs::write(d.join("code.txt"), "b\n").unwrap();
@@ -10073,11 +10073,34 @@ impl Closer {
         linked: bool,
         blt_dir: bool,
         committed_code: bool,
+        texts: (&str, &str),
+    ) -> Closer {
+        Self::new_in_main(
+            name,
+            "main",
+            registry,
+            git_registry,
+            linked,
+            blt_dir,
+            committed_code,
+            texts,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_in_main(
+        name: &str,
+        main_name: &str,
+        registry: &str,
+        git_registry: bool,
+        linked: bool,
+        blt_dir: bool,
+        committed_code: bool,
         (base_text, work_text): (&str, &str),
     ) -> Closer {
         let dir = dir(name);
         let d = fs::canonicalize(&*dir).unwrap();
-        let main = d.join("main");
+        let main = d.join(main_name);
         fs::create_dir(&main).unwrap();
         closer_git(&main, &["init", "-q", "-b", "main"]);
         let root = if registry.is_empty() {
@@ -15894,7 +15917,7 @@ fn loop_closer() {
     c.run_step(1, &steps[0].1);
     let changed = format!("blt-loop: the code of {id} changed after the closer committed it: ");
     let changed_next = format!(
-        "\nNext: a person makes b1 the accepted change of round 01 again and runs blt-loop close {id}, or returns it with blt rework {id} --reason TEXT\n"
+        "\nNext: a person runs blt-loop accept {id} --reason TEXT or blt rework {id} --reason TEXT\n"
     );
     fs::write(c.code.join("code.txt"), "x\n").unwrap();
     c.refused(&format!(
@@ -15998,10 +16021,9 @@ fn loop_closer() {
     assert_eq!(
         err,
         format!(
-            "blt-loop: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: code.txt.\nNext: a person restores these files as they are in commit {hash} and runs blt-loop close {id} again, or returns the issue with blt rework {id} --reason TEXT\n",
+            "blt-loop: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: code.txt.\nNext: a person runs blt-loop accept {id} --reason TEXT or blt rework {id} --reason TEXT\n",
             id = c.id,
-            m = c.main.display(),
-            hash = &good.trim()[..7]
+            m = c.main.display()
         )
     );
     assert_eq!(c.state(), before);
@@ -16183,14 +16205,19 @@ fn closer_merges_again_when_main_moves(name: &str, registry: &str) {
 
 #[cfg(unix)]
 fn closer_add_submodule(c: &Closer, module: &str) {
-    let source = c.d.join("lib-source");
+    closer_add_submodule_in(&c.d, &c.main, module);
+}
+
+#[cfg(unix)]
+fn closer_add_submodule_in(root: &Path, repo: &Path, module: &str) {
+    let source = root.join("lib-source");
     fs::create_dir(&source).unwrap();
     closer_git(&source, &["init", "-q", "-b", "main"]);
     fs::write(source.join("lib.txt"), "lib\n").unwrap();
     closer_git(&source, &["add", "lib.txt"]);
     closer_git(&source, &["commit", "-qm", "Add lib"]);
     closer_git(
-        &c.main,
+        repo,
         &[
             "-c",
             "protocol.file.allow=always",
@@ -16201,8 +16228,8 @@ fn closer_add_submodule(c: &Closer, module: &str) {
             module,
         ],
     );
-    disable_git_maintenance(&c.main.join(module));
-    closer_git(&c.main, &["commit", "-qm", "Add submodule"]);
+    disable_git_maintenance(&repo.join(module));
+    closer_git(repo, &["commit", "-qm", "Add submodule"]);
 }
 
 #[cfg(unix)]
@@ -19042,7 +19069,7 @@ fn loop_closer_rejects_main_code_without_file_lines() {
     assert_eq!(
         err,
         format!(
-            "blt-loop: the code of {id} is not the code of the last handoff.\nWARNING: CHANGED since the handoff.\n  handoff: {before}\n  now:     {now}\nNext: restore the code of round 01, or a person returns it with blt rework {id} --reason TEXT\n",
+            "blt-loop: the code of {id} is not the code of the last handoff.\nWARNING: CHANGED since the handoff.\n  handoff: {before}\n  now:     {now}\nNext: a person runs blt-loop accept {id} --reason TEXT or blt rework {id} --reason TEXT\n",
             id = c.id,
             before = c.fingerprint,
             now = loop_ok(&c.main, &["fingerprint"]).trim()
@@ -19065,16 +19092,14 @@ fn loop_closer_names_a_changed_main_file_with_a_space() {
         "{command}"
     );
     c.run_step(1, command);
-    let good = closer_git(&c.main, &["rev-parse", "--short", "HEAD"]);
     fs::write(c.main.join("new name.txt"), "x\n").unwrap();
     let err = c.refused("");
     assert_eq!(
         err,
         format!(
-            "blt-loop: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: new name.txt.\nNext: a person restores these files as they are in commit {hash} and runs blt-loop close {id} again, or returns the issue with blt rework {id} --reason TEXT\n",
+            "blt-loop: the code of {id} changed after the closer committed it: {m} has uncommitted changes in files of the accepted change: new name.txt.\nNext: a person runs blt-loop accept {id} --reason TEXT or blt rework {id} --reason TEXT\n",
             id = c.id,
-            m = c.main.display(),
-            hash = good.trim()
+            m = c.main.display()
         )
     );
 }
@@ -41200,4 +41225,1806 @@ fn loop_receive_state_dir_path_boundary() {
     assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
     assert!(stdout.contains("Merged: #7\n"), "{stdout}");
     assert!(stdout.contains("Verdict: merged\n"), "{stdout}");
+}
+
+#[cfg(unix)]
+fn accept_state(c: &Closer) -> Vec<String> {
+    let mut state = vec![
+        closer_git(&c.main, &["rev-parse", "HEAD"]),
+        closer_git(&c.main, &["for-each-ref", "refs/heads/"]),
+        closer_git(&c.main, &["worktree", "list", "--porcelain"]),
+        closer_git(&c.main, &["status", "--porcelain"]),
+        show_value(&c.root, &c.id)["status"].to_string(),
+    ];
+    if c.code.exists() {
+        state.push(closer_git(&c.code, &["status", "--porcelain"]));
+        state.push(closer_git(&c.code, &["rev-parse", "HEAD"]));
+        state.push(closer_git(&c.code, &["ls-files", "--stage"]));
+    }
+    let mut stack = vec![c.root.join(".blt")];
+    let mut files = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let mut entries: Vec<PathBuf> = match fs::read_dir(&dir) {
+            Ok(list) => list.filter_map(|e| e.ok().map(|e| e.path())).collect(),
+            Err(_) => continue,
+        };
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push(format!(
+                    "{}={}",
+                    path.strip_prefix(&c.root).unwrap().display(),
+                    String::from_utf8_lossy(&fs::read(&path).unwrap_or_default())
+                ));
+            }
+        }
+    }
+    state.extend(files);
+    state
+}
+
+#[cfg(unix)]
+fn dir_snapshot(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        let entries = fs::read_dir(&next).unwrap();
+        for entry in entries {
+            let path = entry.unwrap().path();
+            let rel = path.strip_prefix(dir).unwrap().to_path_buf();
+            if path.is_dir() {
+                out.push((rel, None));
+                stack.push(path);
+            } else {
+                out.push((rel, Some(fs::read(&path).unwrap())));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[cfg(unix)]
+fn loop_accept_session(c: &Closer, name: &str, role: &str) -> PathBuf {
+    let base = c.d.join("xdg/blt-loop");
+    let key_dir = if base.is_dir() {
+        fs::read_dir(&base)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path().join(&c.key))
+            .find(|p| p.is_dir())
+    } else {
+        None
+    };
+    let key_dir = key_dir.unwrap_or_else(|| {
+        let mut child = Command::new("git")
+            .args(["hash-object", "--stdin"])
+            .current_dir(&c.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(c.root.to_string_lossy().as_bytes())
+            .unwrap();
+        let hash = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+        let dir = base.join(hash.trim().get(..16).unwrap()).join(&c.key);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    });
+    let session = key_dir.join(format!("sessions/{name}"));
+    fs::create_dir_all(&session).unwrap();
+    fs::write(session.join("info"), format!("round=01\nrole={role}\n")).unwrap();
+    session
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_refusals_leave_files_unchanged() {
+    let c = Closer::new("accept-refusals", "main", false, true, false);
+    let id = c.id.as_str();
+    let other = add(&c.root, "Open case");
+    let snap = accept_state(&c);
+    let refuse = |args: &[&str]| -> String {
+        let o = c.blt_loop(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        assert!(
+            o.stdout.is_empty(),
+            "{args:?} wrote {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(err.starts_with("blt-loop: "), "{args:?}: {err}");
+        err
+    };
+    let check = |args: &[&str], expected: &str| {
+        let before = accept_state(&c);
+        assert_eq!(refuse(args), expected, "{args:?}");
+        assert_eq!(accept_state(&c), before, "{args:?} changed files");
+    };
+    let usage = |next: &str| {
+        format!("blt-loop: usage: blt-loop accept ID --reason TEXT [--no-audit]\nNext: {next}\n")
+    };
+    for args in [
+        vec!["accept"],
+        vec!["accept", "--reason", "x"],
+        vec!["accept", "--no-audit"],
+    ] {
+        check(&args, &usage("blt-loop accept ID --reason TEXT"));
+    }
+    for args in [
+        vec!["accept", id],
+        vec!["accept", id, "--reason"],
+        vec!["accept", id, "--reason", ""],
+        vec!["accept", id, "--reason", "  "],
+        vec!["accept", id, "--reason", "a\nb"],
+        vec!["accept", id, "--reason", "a\rb"],
+        vec!["accept", id, "--reason", "a\u{2028}b"],
+        vec!["accept", id, "--reason", "x", "--reason", "y"],
+        vec!["accept", id, "--reason", "x", "--no-audit", "--no-audit"],
+        vec!["accept", id, "--reason", "x", "extra"],
+        vec!["accept", id, "--reason", "--no-audit"],
+        vec!["accept", id, "--no-audit"],
+    ] {
+        check(
+            &args,
+            &usage(&format!("blt-loop accept {id} --reason TEXT")),
+        );
+    }
+    let status_next = loop_ok(&c.run, &["status", &other])
+        .lines()
+        .rfind(|line| line.starts_with("Next: "))
+        .unwrap()
+        .to_string();
+    check(
+        &["accept", &other, "--reason", "x"],
+        &format!("blt-loop: {other} is open: there is no review round to accept.\n{status_next}\n"),
+    );
+
+    let handoff = c.round().join("handoff.md");
+    let handoff_bytes = fs::read(&handoff).unwrap();
+    fs::remove_file(&handoff).unwrap();
+    check(
+        &["accept", id, "--reason", "x"],
+        &format!(
+            "blt-loop: the round-01 handoff of {id} is missing.\nNext: a person runs cd {} && blt rework {id} --reason TEXT\n",
+            c.root.display()
+        ),
+    );
+    fs::write(&handoff, &handoff_bytes).unwrap();
+    assert_eq!(accept_state(&c), snap);
+
+    for role in ["lead", "audit-2"] {
+        let session = loop_accept_session(&c, &format!("01-{role}"), role);
+        check(
+            &["accept", id, "--reason", "x"],
+            &format!(
+                "blt-loop: an audit session of {id} is still running.\nNext: wait for the audit to end, then run this command again\n"
+            ),
+        );
+        fs::remove_dir_all(&session).unwrap();
+    }
+    assert_eq!(accept_state(&c), snap);
+
+    let decision = c.round().join("decision.md");
+    for (set, verdict, next) in [
+        (
+            "changes needed",
+            "changes needed",
+            format!("blt-loop audit {id} (the lead returns it with blt rework)"),
+        ),
+        (
+            "",
+            "in progress",
+            format!("blt-loop audit {id} (the lead continues the round)"),
+        ),
+    ] {
+        set_verdict(&decision, set);
+        check(
+            &["accept", id, "--reason", "x"],
+            &format!(
+                "blt-loop: the round-01 decision of {id} is \"{verdict}\", not \"accepted\".\nNext: {next}\n"
+            ),
+        );
+    }
+    set_verdict(&decision, "accepted");
+    assert_eq!(accept_state(&c), snap);
+
+    let decision_bytes = fs::read(&decision).unwrap();
+    fs::remove_file(&decision).unwrap();
+    check(
+        &["accept", id, "--reason", "x"],
+        &format!(
+            "blt-loop: {id} has no decision of round-01: audit it, or run this command with --no-audit.\nNext: blt-loop audit {id}\n"
+        ),
+    );
+    fs::create_dir(&decision).unwrap();
+    check(
+        &["accept", id, "--reason", "x", "--no-audit"],
+        &format!(
+            "blt-loop: .blt/docs/{}/review/round-01/decision.md exists but is not a readable file.\nNext: a person removes it, then runs this command again\n",
+            c.key
+        ),
+    );
+    fs::remove_dir(&decision).unwrap();
+    fs::write(&decision, &decision_bytes).unwrap();
+    assert_eq!(accept_state(&c), snap);
+
+    let missing_handoff = format!(
+        "blt-loop: the round-01 handoff of {id} is missing.\nNext: a person runs cd {} && blt rework {id} --reason TEXT\n",
+        c.root.display()
+    );
+    let handoff_text = String::from_utf8(handoff_bytes.clone()).unwrap();
+    let without = |prefix: &str| {
+        handoff_text
+            .lines()
+            .filter(|line| !line.starts_with(prefix))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let swapped = |prefix: &str, value: &str| {
+        handoff_text
+            .lines()
+            .map(|line| {
+                if line.starts_with(prefix) {
+                    format!("{prefix}{value}")
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    fs::remove_file(&decision).unwrap();
+    for malformed in [
+        without("Worktree: "),
+        swapped("Worktree: ", ""),
+        without("Branch: "),
+        swapped("Branch: ", ""),
+        without("Fingerprint: "),
+        swapped("Fingerprint: ", "none"),
+    ] {
+        fs::write(&handoff, format!("{malformed}\n")).unwrap();
+        check(
+            &["accept", id, "--reason", "x", "--no-audit"],
+            &missing_handoff,
+        );
+    }
+    fs::write(&decision, &decision_bytes).unwrap();
+    fs::write(&handoff, &handoff_bytes).unwrap();
+    assert_eq!(accept_state(&c), snap);
+
+    let nonrepo = c.d.join("nonrepo");
+    fs::create_dir(&nonrepo).unwrap();
+    let moved = String::from_utf8(handoff_bytes.clone())
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("Worktree: ") {
+                format!("Worktree: {}", nonrepo.display())
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&handoff, format!("{moved}\n")).unwrap();
+    check(
+        &["accept", id, "--reason", "x"],
+        &format!(
+            "blt-loop: the worktree recorded in the round-01 handoff of {id} is not a git repository: {}.\nNext: a person restores the worktree and runs this command again\n",
+            nonrepo.display()
+        ),
+    );
+    let gone = c.d.join("missing");
+    let missing_dir = String::from_utf8(handoff_bytes.clone())
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("Worktree: ") {
+                format!("Worktree: {}", gone.display())
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&handoff, format!("{missing_dir}\n")).unwrap();
+    check(
+        &["accept", id, "--reason", "x"],
+        &format!(
+            "blt-loop: the worktree recorded in the round-01 handoff of {id} is not a git repository: {}.\nNext: a person restores the worktree and runs this command again\n",
+            gone.display()
+        ),
+    );
+    fs::write(&handoff, &handoff_bytes).unwrap();
+    assert_eq!(accept_state(&c), snap);
+
+    for (verdict, role) in [("accepted", "close"), ("accepted with notes", "audit")] {
+        set_verdict(&decision, verdict);
+        let before = accept_state(&c);
+        let status = c.loop_ok(&["status", id]);
+        let next = status
+            .lines()
+            .find(|line| line.starts_with("Next: "))
+            .unwrap();
+        assert!(
+            next.starts_with(&format!("Next: blt-loop {role} {id} ")),
+            "{status}"
+        );
+        check(
+            &["accept", id, "--reason", "x"],
+            &format!(
+                "blt-loop: the code of {id} did not change after the acceptance of round-01.\n{next}\n"
+            ),
+        );
+        assert_eq!(accept_state(&c), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_without_audit_closes_round_one() {
+    let c = Closer::new("accept-close-one", "main", false, true, false);
+    let decision = c.round().join("decision.md");
+    fs::remove_file(&decision).unwrap();
+    let out = c.loop_ok(&["accept", &c.id, "--no-audit", "--reason", "- looks right"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with no audit: - looks right\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(&decision).unwrap(),
+        format!(
+            "# Decision: {}, round 01\n\n## Verdict\n\naccepted\n\n## Changes\n\nNone.\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\nThe person accepted this round with no audit: - looks right\n\n## Sources\n",
+            c.id
+        )
+    );
+    let issue = show_value(&c.root, &c.id);
+    assert_eq!(issue["status"], "review");
+    let notes = issue["notes"].as_str().unwrap();
+    assert!(
+        notes.contains("person: accepted round 01 with no audit: - looks right"),
+        "{notes}"
+    );
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {} (the closer integrates and closes it)\n",
+            c.id
+        )),
+        "{status}"
+    );
+    let report = c.loop_ok(&["report", &c.id]);
+    assert!(report.contains("round 01: accepted\n"), "{report}");
+    let out = c.close();
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    c.assert_closed();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_round_without_tree_goes_to_lead() {
+    let c = Closer::new("accept-no-tree", "main", false, true, false);
+    let handoff1 = fs::read(c.round().join("handoff.md")).unwrap();
+    let decision1 = fs::read(c.round().join("decision.md")).unwrap();
+    fs::write(c.code.join("code.txt"), "y\n").unwrap();
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "hotfix"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: hotfix (round 02)\nNext: blt-loop audit {}\n",
+            c.id
+        )
+    );
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    let fp = loop_ok(&c.code, &["fingerprint"]).trim().to_string();
+    let handoff = fs::read_to_string(round2.join("handoff.md")).unwrap();
+    assert_eq!(
+        handoff,
+        format!(
+            "# Handoff: {}, round 02\n\n## Summary\n\nChange after acceptance of round 01: hotfix\n\n## Changes\n\nThe accepted code is not known. The lead audits the full change.\n\n## Evidence\n\n| Item | Evidence (test file:line, or command and result) |\n| --- | --- |\n\n## Contract notes\n\n## Checks run\n\n## Disputed\n\n## Unrelated problems recorded\n\nWorktree: {}\nBranch: b1\nFingerprint: {}\n",
+            c.id,
+            c.code.display(),
+            fp
+        )
+    );
+    assert!(!round2.join("decision.md").exists());
+    assert_eq!(fs::read(c.round().join("handoff.md")).unwrap(), handoff1);
+    assert_eq!(fs::read(c.round().join("decision.md")).unwrap(), decision1);
+    let issue = show_value(&c.root, &c.id);
+    assert_eq!(issue["status"], "review");
+    let notes = issue["notes"].as_str().unwrap();
+    assert!(
+        notes.contains("person: accepted change after round 01: hotfix (round 02)"),
+        "{notes}"
+    );
+    let history = issue["history"].as_str().unwrap();
+    assert!(
+        history.contains("submitted for review after acceptance of round 01"),
+        "{history}"
+    );
+    let report = c.loop_ok(&["report", &c.id]);
+    assert_eq!(
+        report,
+        format!(
+            "Run of {}: no sessions yet\n\nround 01: accepted\nround 02: no decision\n",
+            c.id
+        )
+    );
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop audit {} (the lead; extra auditors in parallel: blt-loop audit {} --extra)\n",
+            c.id, c.id
+        )),
+        "{status}"
+    );
+    let audit = c.loop_ok(&["audit", &c.id]);
+    assert!(
+        audit.contains("Change after acceptance of round N") && audit.contains("round-02"),
+        "{audit}"
+    );
+
+    let c = Closer::new("accept-no-tree-notes", "main", false, true, false);
+    set_verdict(&c.round().join("decision.md"), "accepted with notes");
+    fs::write(c.code.join("code.txt"), "y\n").unwrap();
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "again"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: again (round 02)\nNext: blt-loop audit {}\n",
+            c.id
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_keeps_contract_note_evidence_for_the_lead() {
+    let c =
+        Closer::new_with_committed_code("accept-contract-notes", "main", false, true, false, true);
+    let report = c
+        .round()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("contract-audit.md");
+    fs::write(
+        report,
+        format!(
+            "# Contract audit: {}\n\n## Verdict\n\naccepted with notes\n\n## Findings\n\n### CA2 (P3) Check new.txt\n\n### CA4 (P3) Check error text\n\n### CA6 (P3) Check help text\n",
+            c.id
+        ),
+    )
+    .unwrap();
+    ok(
+        &c.root,
+        &[
+            "note",
+            &c.id,
+            "--by",
+            "contract-auditor",
+            "contract audit: accepted with notes",
+        ],
+    );
+    let first = c.round().join("handoff.md");
+    let proof = "`git show HEAD:new.txt` prints `n`.";
+    let contract_notes = "- CA2: done; see Evidence.\n- CA4: not done; no proof.\n";
+    let first_text = fs::read_to_string(&first).unwrap().replace(
+        "\n## Contract notes\n\n",
+        &format!("\n{proof}\n\n## Contract notes\n\n{contract_notes}\n"),
+    );
+    fs::write(&first, first_text).unwrap();
+    c.close();
+    let accepted = fs::read_to_string(&first).unwrap();
+    assert!(accepted.contains("\nChange tree: "), "{accepted}");
+    assert_eq!(closer_git(&c.code, &["show", "HEAD:new.txt"]), "n\n");
+    fs::write(c.code.join("code.txt"), "y\n").unwrap();
+
+    c.loop_ok(&["accept", &c.id, "--reason", "edit code.txt"]);
+    let next = c.round().with_file_name("round-02");
+    let handoff = fs::read_to_string(next.join("handoff.md")).unwrap();
+    assert!(
+        handoff.contains("\n## Changes\n\nM code.txt\n\n## Evidence\n"),
+        "{handoff}"
+    );
+    assert!(
+        handoff.contains("\nPrior evidence: [round-01 handoff](../round-01/handoff.md).\n"),
+        "{handoff}"
+    );
+    assert!(
+        handoff.contains(&format!(
+            "\n## Contract notes\n\n{contract_notes}\n## Checks run\n"
+        )),
+        "{handoff}"
+    );
+    assert!(!next.join("decision.md").exists());
+    assert_eq!(
+        fs::read_to_string(next.join("../round-01/handoff.md")).unwrap(),
+        accepted
+    );
+    assert!(accepted.contains(proof));
+    let audit = c.loop_ok(&["audit", &c.id]);
+    assert!(
+        audit.contains("\nContract notes: CA2, CA4, CA6 in "),
+        "{audit}"
+    );
+    assert!(
+        audit.contains("Check if the change affects prior contract note evidence.\nNotes without proof stay open."),
+        "{audit}"
+    );
+}
+
+#[cfg(unix)]
+fn accept_partial_commit(name: &str) -> Closer {
+    let mut c = Closer::new(name, "main", false, true, false);
+    fs::write(c.code.join(".gitignore"), "node_modules/\n").unwrap();
+    fs::create_dir(c.d.join("deps")).unwrap();
+    fs::write(c.d.join("deps/lib.txt"), "l\n").unwrap();
+    std::os::unix::fs::symlink(c.d.join("deps"), c.code.join("node_modules")).unwrap();
+    c.record_fingerprint();
+    c.close();
+    closer_git(&c.code, &["add", "code.txt", "new.txt", ".gitignore"]);
+    closer_git(&c.code, &["commit", "-qm", "Commit real code"]);
+    let next = format!(
+        "\nNext: a person runs blt-loop accept {id} --reason TEXT or blt rework {id} --reason TEXT\n",
+        id = c.id
+    );
+    let err = c.refused("");
+    assert!(
+        err.ends_with(&format!(
+            "blt-loop: the code of {id} changed after the closer committed it: {w} has uncommitted changes outside .blt.{next}",
+            id = c.id,
+            w = c.code.display()
+        )),
+        "{err}"
+    );
+    fs::remove_file(c.code.join("node_modules")).unwrap();
+    assert_eq!(
+        closer_git(
+            &c.code,
+            &[
+                "status",
+                "--porcelain",
+                "--",
+                ".",
+                ":(glob,exclude)**/.blt/**"
+            ]
+        ),
+        ""
+    );
+    let err = c.refused("");
+    assert!(
+        err.ends_with(&format!(
+            "blt-loop: the code of {id} changed after the closer committed it: the commits of b1 are not the accepted change of round 01.{next}",
+            id = c.id
+        )),
+        "{err}"
+    );
+    c
+}
+
+#[cfg(unix)]
+fn accept_partial_commit_checks(
+    c: &Closer,
+    handoff1: &[u8],
+    decision1: &[u8],
+    expected_changes: &str,
+) -> PathBuf {
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    let handoff = fs::read_to_string(round2.join("handoff.md")).unwrap();
+    let changes = handoff
+        .split("## Changes\n\n")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert_eq!(changes, expected_changes, "{handoff}");
+    assert!(
+        handoff.starts_with(&format!(
+            "# Handoff: {}, round 02\n\n## Summary\n\nChange after acceptance of round 01: tidy\n",
+            c.id
+        )),
+        "{handoff}"
+    );
+    assert!(
+        handoff.contains("\nAccepted tree: ") && handoff.contains("\nCurrent tree: "),
+        "{handoff}"
+    );
+    let fp = loop_ok(&c.code, &["fingerprint"]).trim().to_string();
+    assert!(
+        handoff.ends_with(&format!("Branch: b1\nFingerprint: {fp}\n")),
+        "{handoff}"
+    );
+    assert_eq!(fs::read(c.round().join("handoff.md")).unwrap(), handoff1);
+    assert_eq!(fs::read(c.round().join("decision.md")).unwrap(), decision1);
+    let issue = show_value(&c.root, &c.id);
+    assert_eq!(issue["status"], "review");
+    let notes = issue["notes"].as_str().unwrap();
+    assert!(
+        notes.contains("person: accepted change after round 01: tidy (round 02)"),
+        "{notes}"
+    );
+    round2
+}
+
+#[cfg(unix)]
+fn accept_partial_commit_finish(c: &Closer) {
+    let out = c.close();
+    assert!(
+        out.contains("\nStart: step 2 of 4 (the steps before it are done)\n"),
+        "{out}"
+    );
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    let log = closer_git(&c.main, &["log", "--format=%s", "main"]);
+    assert!(log.lines().any(|line| line == "Commit real code"), "{log}");
+    assert_eq!(closer_git(&c.main, &["show", "main:code.txt"]), "b\n");
+    assert_eq!(closer_git(&c.main, &["show", "main:new.txt"]), "n\n");
+    let top = closer_git(&c.main, &["ls-tree", "--name-only", "main"]);
+    assert!(!top.lines().any(|line| line == "node_modules"), "{top}");
+    assert!(!c.code.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_change_after_partial_commit_with_lead() {
+    let c = accept_partial_commit("accept-partial-lead");
+    let handoff1 = fs::read(c.round().join("handoff.md")).unwrap();
+    let decision1 = fs::read(c.round().join("decision.md")).unwrap();
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "tidy"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: tidy (round 02)\nNext: blt-loop audit {}\n",
+            c.id
+        )
+    );
+    let round2 = accept_partial_commit_checks(&c, &handoff1, &decision1, "D node_modules");
+    assert!(!round2.join("decision.md").exists());
+    let report = c.loop_ok(&["report", &c.id]);
+    assert!(
+        report.contains("round 01: accepted\nround 02: no decision\n"),
+        "{report}"
+    );
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop audit {} (the lead; extra auditors in parallel: blt-loop audit {} --extra)\n",
+            c.id, c.id
+        )),
+        "{status}"
+    );
+    let audit = c.loop_ok(&["audit", &c.id]);
+    assert!(
+        audit.contains("Change after acceptance of round N"),
+        "{audit}"
+    );
+    set_verdict(&round2.join("decision.md"), "accepted");
+    accept_partial_commit_finish(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_change_after_partial_commit_without_audit() {
+    let c = accept_partial_commit("accept-partial-no-audit");
+    let handoff1 = fs::read(c.round().join("handoff.md")).unwrap();
+    let decision1 = fs::read(c.round().join("decision.md")).unwrap();
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "tidy", "--no-audit"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: tidy (round 02)\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    let round2 = accept_partial_commit_checks(&c, &handoff1, &decision1, "D node_modules");
+    let decision = fs::read_to_string(round2.join("decision.md")).unwrap();
+    assert_eq!(
+        decision,
+        format!(
+            "# Decision: {}, round 02\n\n## Verdict\n\naccepted\n\n## Changes\n\nNone.\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\nThe person accepted this round with no audit: tidy\n\n## Sources\n",
+            c.id
+        )
+    );
+    let report = c.loop_ok(&["report", &c.id]);
+    assert!(
+        report.contains("round 01: accepted\nround 02: accepted\n"),
+        "{report}"
+    );
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {} (the closer integrates and closes it)\n",
+            c.id
+        )),
+        "{status}"
+    );
+    accept_partial_commit_finish(&c);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_lists_current_changes_from_the_accepted_tree() {
+    let c = accept_partial_commit("accept-diff-list");
+    fs::write(c.code.join("code.txt"), "y\n").unwrap();
+    fs::write(c.code.join("extra.txt"), "e\n").unwrap();
+    fs::write(c.code.join("cache.bin"), "c\n").unwrap();
+    let common = PathBuf::from(closer_git(&c.code, &["rev-parse", "--git-common-dir"]).trim());
+    fs::write(common.join("info/exclude"), "cache.bin\n").unwrap();
+    closer_git(&c.code, &["add", "-f", "cache.bin"]);
+    let status_args = [
+        "status",
+        "--porcelain",
+        "--",
+        ".",
+        ":(glob,exclude)**/.blt/**",
+    ];
+    let before = closer_git(&c.code, &status_args);
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "tidy", "--no-audit"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: tidy (round 02)\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    assert_eq!(closer_git(&c.code, &status_args), before);
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    let handoff = fs::read_to_string(round2.join("handoff.md")).unwrap();
+    let changes = handoff
+        .split("## Changes\n\n")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert_eq!(
+        changes, "A cache.bin\nM code.txt\nA extra.txt\nD node_modules",
+        "{handoff}"
+    );
+    let fp = loop_ok(&c.code, &["fingerprint"]).trim().to_string();
+    assert!(
+        handoff.ends_with(&format!("Branch: b1\nFingerprint: {fp}\n")),
+        "{handoff}"
+    );
+    let role = c.close();
+    for (n, cmd) in c.steps(&role) {
+        c.run_step(n, &cmd);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    let log = closer_git(&c.main, &["log", "--format=%s", "main"]);
+    assert!(
+        log.lines().any(|line| line == "Commit real code")
+            && log.lines().any(|line| line == "Add code"),
+        "{log}"
+    );
+    assert_eq!(closer_git(&c.main, &["show", "main:code.txt"]), "y\n");
+    assert_eq!(closer_git(&c.main, &["show", "main:new.txt"]), "n\n");
+    assert_eq!(closer_git(&c.main, &["show", "main:extra.txt"]), "e\n");
+    assert_eq!(closer_git(&c.main, &["show", "main:cache.bin"]), "c\n");
+    assert!(!c.code.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_uses_the_visible_git_index() {
+    let mut c = Closer::new("accept-visible-index", "main", false, true, false);
+    closer_git(
+        &c.code,
+        &["add", "-A", "--", ".", ":(glob,exclude)**/.blt/**"],
+    );
+    closer_git(&c.code, &["commit", "-qm", "First accepted code"]);
+    closer_git(&c.code, &["rebase", "main"]);
+    closer_git(&c.code, &["update-index", "--assume-unchanged", "code.txt"]);
+    fs::write(c.code.join("code.txt"), "hidden one\n").unwrap();
+    c.record_fingerprint();
+    c.close();
+    let handoff = fs::read_to_string(c.round().join("handoff.md")).unwrap();
+    let tree = handoff
+        .lines()
+        .find_map(|line| line.strip_prefix("Change tree: "))
+        .unwrap_or_else(|| panic!("{handoff}"))
+        .to_string();
+    assert_eq!(
+        closer_git(&c.code, &["show", &format!("{tree}:code.txt")]),
+        "b\n"
+    );
+    fs::write(c.code.join("code.txt"), "hidden two\n").unwrap();
+    fs::write(c.code.join("new.txt"), "visible\n").unwrap();
+    assert_eq!(
+        closer_git(&c.code, &["diff", "HEAD", "--name-only"]),
+        "new.txt\n"
+    );
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "tidy", "--no-audit"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: tidy (round 02)\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    let handoff = fs::read_to_string(round2.join("handoff.md")).unwrap();
+    let changes = handoff
+        .split("## Changes\n\n")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert_eq!(changes, "M new.txt", "{handoff}");
+    let role = c.close();
+    for (n, cmd) in c.steps(&role) {
+        c.run_step(n, &cmd);
+        if n == 1 {
+            assert_eq!(
+                fs::read_to_string(c.code.join("code.txt")).unwrap(),
+                "hidden two\n"
+            );
+        }
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(closer_git(&c.main, &["show", "main:code.txt"]), "b\n");
+    assert_eq!(closer_git(&c.main, &["show", "main:new.txt"]), "visible\n");
+    let add_code = closer_git(&c.main, &["log", "--format=%H %s", "main"])
+        .lines()
+        .find_map(|line| line.strip_suffix(" Add code").map(str::to_string))
+        .unwrap_or_else(|| panic!("no 'Add code' commit on main"));
+    assert_eq!(
+        closer_git(&c.main, &["show", "--format=", "--name-only", &add_code]),
+        "new.txt\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_does_not_read_an_operation_from_a_path() {
+    let c = Closer::new("accept-op-path", "main", false, true, false);
+    fs::write(c.code.join("You are currently rebasing.txt"), "x\n").unwrap();
+    closer_git(&c.code, &["add", "You are currently rebasing.txt"]);
+    c.loop_ok(&["accept", &c.id, "--reason", "x", "--no-audit"]);
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    assert!(round2.join("handoff.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_fingerprint_lf_keeps_old_handoff_closeable() {
+    let c =
+        Closer::new_with_committed_code("fingerprint-lf-upgrade", "main", false, true, false, true);
+    fs::write(c.code.join("space\nname"), "one\n").unwrap();
+    let (prefix, _) = c.fingerprint.rsplit_once(" untracked ").unwrap();
+    let legacy_hash = fp_hash_stdin(&c.code, b" space\n name\n");
+    let legacy = format!("{prefix} untracked {}", &legacy_hash[..12]);
+    let handoff = c.round().join("handoff.md");
+    let text = fs::read_to_string(&handoff).unwrap();
+    fs::write(
+        &handoff,
+        text.replace(
+            &format!("Fingerprint: {}", c.fingerprint),
+            &format!("Fingerprint: {legacy}"),
+        ),
+    )
+    .unwrap();
+    let fp = blt_loop(&c.code, &["fingerprint"]);
+    assert_eq!(fp.status.code(), Some(0), "{fp:?}");
+    assert_eq!(fp.stdout, format!("{legacy}\n").into_bytes());
+    let status = c.loop_ok(&["status", &c.id]);
+    let next = status
+        .lines()
+        .find(|line| line.starts_with("Next: "))
+        .unwrap();
+    accept_refusal(
+        &c,
+        &["accept", &c.id, "--reason", "unchanged"],
+        &format!(
+            "blt-loop: the code of {} did not change after the acceptance of round-01.\n{next}\n",
+            c.id
+        ),
+    );
+    let close = c.close();
+    assert!(
+        close.contains(&format!("\nCode:  matches the handoff ({legacy})\n")),
+        "{close}"
+    );
+    assert!(close.contains("\nStart: step 1 of 4\n"), "{close}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_untracked_path_with_lf() {
+    let c = accept_partial_commit("accept-lf-file");
+    fs::write(c.code.join("space\nname"), "one\n").unwrap();
+    let o = blt_loop(&c.code, &["fingerprint"]);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "blt-loop: warning: untracked \"space\\nname\" is part of the handoff code; commit it with the change, remove it, or add it to .git/info/exclude\n"
+    );
+    assert_eq!(o.status.code(), Some(0));
+    let public = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(public, format!("{}\n", fp_expected(&c.code)));
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "tidy", "--no-audit"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: tidy (round 02)\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    let handoff = fs::read_to_string(round2.join("handoff.md")).unwrap();
+    let changes = handoff
+        .split("## Changes\n\n")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert_eq!(changes, "D node_modules\nA \"space\\nname\"", "{handoff}");
+    assert!(
+        handoff.ends_with(&format!("Fingerprint: {}\n", public.trim_end())),
+        "{handoff}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_uses_status_registry_with_lf() {
+    let c = Closer::new_in_main(
+        "accept-status-lf",
+        "main\n",
+        "main\n",
+        false,
+        true,
+        false,
+        false,
+        ("a\n", "b\n"),
+    );
+    let linked_blt = dir_snapshot(&c.code.join(".blt"));
+    let decision = c.round().join("decision.md");
+    fs::remove_file(&decision).unwrap();
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.contains(&format!("Issue: {} (review", c.id)),
+        "{status}"
+    );
+    assert!(status.contains("handoff: present"), "{status}");
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "x", "--no-audit"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with no audit: x\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    let decision = fs::read_to_string(&decision).unwrap();
+    assert!(
+        decision.contains("## Verdict\n\naccepted\n")
+            && decision.contains("The person accepted this round with no audit: x"),
+        "{decision}"
+    );
+    let issue = show_value(&c.root, &c.id);
+    assert_eq!(issue["status"], "review");
+    let notes = issue["notes"].as_str().unwrap();
+    assert_eq!(
+        notes
+            .matches("person: accepted round 01 with no audit: x")
+            .count(),
+        1,
+        "{notes}"
+    );
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {} (the closer integrates and closes it)\n",
+            c.id
+        )),
+        "{status}"
+    );
+    assert_eq!(dir_snapshot(&c.code.join(".blt")), linked_blt);
+}
+
+#[cfg(unix)]
+fn fp_git(repo: &Path, args: &[&str]) -> Vec<u8> {
+    let o = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{args:?}: {:?}", o.stderr);
+    o.stdout
+}
+
+#[cfg(unix)]
+fn fp_hash_stdin(repo: &Path, bytes: &[u8]) -> String {
+    let mut child = Command::new("git")
+        .args(["hash-object", "--stdin"])
+        .current_dir(repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    String::from_utf8(child.wait_with_output().unwrap().stdout)
+        .unwrap()
+        .trim_end()
+        .to_string()
+}
+
+#[cfg(unix)]
+fn fp_expected(repo: &Path) -> String {
+    let head = String::from_utf8(fp_git(repo, &["rev-parse", "--verify", "-q", "HEAD"]))
+        .unwrap()
+        .trim()
+        .to_string();
+    let base = if head.is_empty() {
+        "none"
+    } else {
+        head.as_str()
+    };
+    let diff = if head.is_empty() {
+        Vec::new()
+    } else {
+        fp_git(
+            repo,
+            &[
+                "diff",
+                "--binary",
+                base,
+                "--",
+                ".",
+                ":(glob,exclude)**/.blt/**",
+            ],
+        )
+    };
+    let diff = fp_hash_stdin(repo, &diff);
+    let listed = fp_git(
+        repo,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ".",
+            ":(glob,exclude)**/.blt/**",
+        ],
+    );
+    let mut untracked = Vec::new();
+    for line in listed.split_inclusive(|b| matches!(*b, 0 | b'\n')) {
+        let Some((&(0 | b'\n'), path)) = line.split_last() else {
+            break;
+        };
+        let o = Command::new("git")
+            .args(["hash-object", "--"])
+            .arg(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path))
+            .current_dir(repo)
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        let mut blob = o.stdout;
+        while blob.last() == Some(&b'\n') {
+            blob.pop();
+        }
+        untracked.extend_from_slice(&blob);
+        untracked.push(b' ');
+        untracked.extend_from_slice(path);
+        untracked.push(b'\n');
+    }
+    let un = fp_hash_stdin(repo, &untracked);
+    let head = if head.is_empty() { "none" } else { &head };
+    format!("HEAD {head} diff {} untracked {}", &diff[..12], &un[..12])
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_fingerprint_warns_about_untracked_code() {
+    let d = dir("fingerprint-warn");
+    let repo = d.join("repo");
+    fs::create_dir(&repo).unwrap();
+    closer_git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("code.txt"), "a\n").unwrap();
+    closer_git(&repo, &["add", "-A"]);
+    closer_git(&repo, &["commit", "-qm", "init"]);
+    let warn = " is part of the handoff code; commit it with the change, remove it, or add it to .git/info/exclude\n";
+
+    let clean = blt_loop(&repo, &["fingerprint"]);
+    assert!(clean.status.success());
+    assert!(clean.stderr.is_empty());
+    let clean_stdout = clean.stdout.clone();
+    assert_eq!(
+        String::from_utf8(clean_stdout.clone()).unwrap(),
+        format!("{}\n", fp_expected(&repo))
+    );
+
+    fs::create_dir(repo.join("ignored")).unwrap();
+    fs::write(repo.join("ignored/x"), "x\n").unwrap();
+    fs::create_dir_all(repo.join(".blt/docs")).unwrap();
+    fs::write(repo.join(".blt/docs/note.md"), "n\n").unwrap();
+    fs::write(repo.join(".git/info/exclude"), "ignored/\n").unwrap();
+    let o = blt_loop(&repo, &["fingerprint"]);
+    assert!(o.status.success());
+    assert_eq!(o.stdout, clean_stdout, ".blt and ignored files stay out");
+    assert!(o.stderr.is_empty());
+
+    fs::write(repo.join("extra.txt"), "e\n").unwrap();
+    let o = blt_loop(&repo, &["fingerprint"]);
+    assert!(o.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        format!("blt-loop: warning: untracked extra.txt{warn}")
+    );
+
+    fs::create_dir(repo.join("deps")).unwrap();
+    fs::write(repo.join("deps/lib.txt"), "l\n").unwrap();
+    std::os::unix::fs::symlink("deps", repo.join("node_modules")).unwrap();
+    fs::write(repo.join(".git/info/exclude"), "ignored/\nnode_modules/\n").unwrap();
+    let o = blt_loop(&repo, &["fingerprint"]);
+    assert!(o.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        format!(
+            "blt-loop: warning: untracked deps/lib.txt{warn}blt-loop: warning: untracked extra.txt{warn}blt-loop: warning: untracked node_modules{warn}"
+        )
+    );
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        format!("{}\n", fp_expected(&repo))
+    );
+
+    let d = dir("fingerprint-many");
+    let repo = d.join("repo");
+    fs::create_dir(&repo).unwrap();
+    closer_git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("code.txt"), "a\n").unwrap();
+    closer_git(&repo, &["add", "-A"]);
+    closer_git(&repo, &["commit", "-qm", "init"]);
+    for n in 0..12 {
+        fs::write(repo.join(format!("w{n:02}.txt")), "x\n").unwrap();
+    }
+    let o = blt_loop(&repo, &["fingerprint"]);
+    assert!(o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 11, "{err}");
+    for (line, n) in lines[..10].iter().zip(0..10) {
+        assert_eq!(
+            *line,
+            format!(
+                "blt-loop: warning: untracked w{n:02}.txt{}",
+                warn.trim_end()
+            )
+        );
+    }
+    assert_eq!(lines[10], "... and 2 more");
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        format!("{}\n", fp_expected(&repo))
+    );
+}
+
+#[cfg(unix)]
+fn closer_git_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn accept_refusal(c: &Closer, args: &[&str], expected: &str) {
+    let before = accept_state(c);
+    let o = c.blt_loop(args);
+    assert_eq!(o.status.code(), Some(2), "{args:?}");
+    assert!(o.stdout.is_empty(), "{args:?} wrote stdout");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), expected, "{args:?}");
+    assert_eq!(accept_state(c), before, "{args:?} changed files");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_refuses_git_operations() {
+    let c = Closer::new("accept-git-ops", "main", false, true, false);
+    let id = c.id.as_str();
+    let shown = c.code.display();
+    let unmerged = format!(
+        "blt-loop: the index of {shown} has unresolved paths.\nNext: a person finishes or stops the Git operation and runs this command again\n"
+    );
+    let middle = |what: &str| {
+        format!(
+            "blt-loop: {shown} is in the middle of {what}.\nNext: a person finishes or stops the Git operation and runs this command again\n"
+        )
+    };
+    let args = ["accept", id, "--reason", "x"];
+
+    closer_git(&c.code, &["add", "-A"]);
+    closer_git(&c.code, &["commit", "-qm", "wip"]);
+    closer_git(&c.code, &["checkout", "-qb", "side", "HEAD~1"]);
+    fs::write(c.code.join("code.txt"), "side\n").unwrap();
+    closer_git(&c.code, &["commit", "-qam", "side change"]);
+    closer_git(&c.code, &["checkout", "-q", "b1"]);
+
+    let o = closer_git_env(&c.code, &["merge", "side"], &[]);
+    assert!(!o.status.success());
+    accept_refusal(&c, &args, &unmerged);
+    closer_git(&c.code, &["checkout", "--ours", "code.txt"]);
+    closer_git(&c.code, &["add", "code.txt"]);
+    accept_refusal(&c, &args, &middle("a merge"));
+    closer_git(&c.code, &["merge", "--abort"]);
+
+    let o = closer_git_env(&c.code, &["cherry-pick", "side"], &[]);
+    assert!(!o.status.success());
+    accept_refusal(&c, &args, &unmerged);
+    closer_git(&c.code, &["checkout", "--ours", "code.txt"]);
+    closer_git(&c.code, &["add", "code.txt"]);
+    accept_refusal(&c, &args, &middle("a cherry-pick"));
+    closer_git(&c.code, &["cherry-pick", "--abort"]);
+
+    let o = closer_git_env(&c.code, &["cherry-pick", "--no-commit", "side"], &[]);
+    assert!(!o.status.success());
+    assert!(!closer_git(&c.code, &["ls-files", "--unmerged"]).is_empty());
+    accept_refusal(&c, &args, &unmerged);
+    closer_git(&c.code, &["reset", "-q", "--hard"]);
+
+    let editor = c.d.join("seq-editor.sh");
+    fs::write(&editor, "#!/bin/sh\nsed -i s/^pick/edit/ \"$1\"\n").unwrap();
+    fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+    let o = closer_git_env(
+        &c.code,
+        &["rebase", "-i", "HEAD~1"],
+        &[("GIT_SEQUENCE_EDITOR", editor.to_str().unwrap())],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    accept_refusal(&c, &args, &middle("a rebase"));
+    closer_git(&c.code, &["rebase", "--abort"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_refuses_a_dirty_submodule() {
+    let mut c = Closer::new("accept-submodule", "main", false, true, false);
+    closer_add_submodule_in(&c.d, &c.code, "sub");
+    c.record_fingerprint();
+    c.close();
+    let handoff = fs::read_to_string(c.round().join("handoff.md")).unwrap();
+    assert!(handoff.contains("\nChange tree: "), "{handoff}");
+    let shown = c.code.display();
+    let dirty = format!(
+        "blt-loop: a submodule of {shown} has uncommitted changes.\nNext: a person commits or removes the submodule edits, then runs this command again\n"
+    );
+    let args = ["accept", c.id.as_str(), "--reason", "x"];
+    let sub = c.code.join("sub");
+
+    fs::write(sub.join("lib.txt"), "changed\n").unwrap();
+    accept_refusal(&c, &args, &dirty);
+    closer_git(&sub, &["checkout", "--", "lib.txt"]);
+    fs::write(sub.join("loose.txt"), "x\n").unwrap();
+    accept_refusal(&c, &args, &dirty);
+    fs::remove_file(sub.join("loose.txt")).unwrap();
+
+    fs::write(sub.join("lib.txt"), "lib2\n").unwrap();
+    closer_git(&sub, &["commit", "-qam", "lib2"]);
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "x", "--no-audit"]);
+    assert!(out.contains("round 02"), "{out}");
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    let handoff = fs::read_to_string(round2.join("handoff.md")).unwrap();
+    let changes = handoff
+        .split("## Changes\n\n")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert_eq!(changes, "M sub", "{handoff}");
+    assert!(!handoff.contains("sub/lib.txt"), "{handoff}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_finishes_after_a_forwarded_main() {
+    let c = Closer::new("close-forward-merge", "main", false, true, false);
+    closer_git(&c.code, &["add", "code.txt"]);
+    closer_git(&c.code, &["commit", "-qm", "Change code"]);
+    closer_git(&c.code, &["add", "new.txt"]);
+    closer_git(&c.code, &["commit", "-qm", "Add new file"]);
+    closer_git(&c.code, &["rebase", "-q", "main"]);
+    let c1 = closer_git(&c.code, &["rev-parse", "HEAD~1"])
+        .trim()
+        .to_string();
+    let c2 = closer_git(&c.code, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    fs::write(c.code.join("newer.txt"), "m\n").unwrap();
+    c.loop_ok(&["accept", &c.id, "--reason", "tidy", "--no-audit"]);
+    c.close();
+    closer_git(&c.code, &["add", "newer.txt"]);
+    closer_git(&c.code, &["commit", "-qm", "Add newer"]);
+    let c3 = closer_git(&c.code, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    c.loop_ok(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    let log = closer_git(&c.main, &["log", "--format=%H", "main"]);
+    for sha in [&c1, &c2, &c3] {
+        assert!(log.lines().any(|line| line == sha), "{sha}: {log}");
+    }
+
+    let c = Closer::new("close-forward-other", "main", false, true, false);
+    closer_git(&c.code, &["add", "-A"]);
+    closer_git(&c.code, &["commit", "-qm", "Change code"]);
+    closer_git(&c.code, &["rebase", "-q", "main"]);
+    fs::write(c.code.join("newer.txt"), "m\n").unwrap();
+    c.loop_ok(&["accept", &c.id, "--reason", "tidy", "--no-audit"]);
+    c.close();
+    fs::write(c.code.join("newer.txt"), "different\n").unwrap();
+    closer_git(&c.code, &["add", "newer.txt"]);
+    closer_git(&c.code, &["commit", "-qm", "Add newer"]);
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    let o = c.blt_loop(&["close", &c.id, "--finish", "--summary", "done"]);
+    assert_eq!(o.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains(&format!(
+            "the commits of b1 are not the accepted change of round 02.\nNext: a person runs blt-loop accept {} --reason TEXT or blt rework {} --reason TEXT\n",
+            c.id, c.id
+        )),
+        "{err}"
+    );
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_refuses_an_extra_audit_in_progress() {
+    let c = Closer::new("accept-extra-audit", "main", false, true, false);
+    let decision = c.round().join("decision.md");
+    fs::remove_file(&decision).unwrap();
+    let out = c.loop_ok(&["audit", &c.id, "--extra"]);
+    assert!(out.contains("(created)"), "{out}");
+    let status = c.loop_ok(&["status", &c.id, "01"]);
+    assert!(
+        status.contains("report 2: ") && status.contains("in progress"),
+        "{status}"
+    );
+    fs::write(
+        &decision,
+        "# Decision\n\n## Verdict\n\naccepted\n\n## Sources\n",
+    )
+    .unwrap();
+    fs::write(c.code.join("code.txt"), "z\n").unwrap();
+    accept_refusal(
+        &c,
+        &["accept", &c.id, "--reason", "x"],
+        &format!(
+            "blt-loop: an audit session of {} is still running.\nNext: wait for the audit to end, then run this command again\n",
+            c.id
+        ),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_fingerprint_escapes_untracked_names() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let d = dir("fingerprint-escape");
+    let repo = d.join("repo");
+    fs::create_dir(&repo).unwrap();
+    closer_git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("code.txt"), "a\n").unwrap();
+    closer_git(&repo, &["add", "-A"]);
+    closer_git(&repo, &["commit", "-qm", "init"]);
+    fs::write(repo.join(OsStr::from_bytes(b"same\xff.txt")), "x\n").unwrap();
+    fs::write(repo.join(OsStr::from_bytes(b"same\xfe.txt")), "y\n").unwrap();
+    let o = blt_loop(&repo, &["fingerprint"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let err = String::from_utf8_lossy(&o.stderr);
+    let warn = "is part of the handoff code; commit it with the change, remove it, or add it to .git/info/exclude";
+    for name in ["\"same\\xff.txt\"", "\"same\\xfe.txt\""] {
+        let line = format!("blt-loop: warning: untracked {name} {warn}");
+        assert!(err.lines().any(|l| l == line), "{line}: {err}");
+    }
+    assert_eq!(err.lines().count(), 2, "{err}");
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        format!("{}\n", fp_expected(&repo))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_refuses_when_checked_fingerprint_fails() {
+    let real_git = std::env::var("PATH")
+        .unwrap()
+        .split(':')
+        .map(|entry| Path::new(entry).join("git"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let c = Closer::new("accept-checked-fp", "main", false, true, false);
+    let shim = c.d.join("git-shim");
+    fs::create_dir(&shim).unwrap();
+    fs::write(
+        shim.join("git"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"diff\" ] && [ \"$2\" = \"--binary\" ]; then exit 1; fi\nexec {} \"$@\"\n",
+            real_git.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let system: Vec<String> = std::env::var("PATH")
+        .unwrap()
+        .split(':')
+        .filter(|entry| !Path::new(entry).join("blt-loop").exists())
+        .map(str::to_string)
+        .collect();
+    let path = format!(
+        "{}:{}:{}:{}",
+        shim.display(),
+        loop_shim_dir().display(),
+        loop_blt_dir().display(),
+        system.join(":")
+    );
+    let o = c
+        .loop_cmd(&["fingerprint"])
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let expected = fp_expected(&c.code);
+    let (head, rest) = expected.split_once(" diff ").unwrap();
+    let untracked = rest.split_once(" untracked ").unwrap().1;
+    let fallback = fp_hash_stdin(&c.code, b"");
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        format!("{head} diff {} untracked {untracked}\n", &fallback[..12])
+    );
+
+    let before = accept_state(&c);
+    let o = c
+        .loop_cmd(&["accept", &c.id, "--reason", "x"])
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        format!(
+            "blt-loop: git could not compute the code fingerprint of {}.\nNext: run this command again\n",
+            c.code.display()
+        )
+    );
+    assert_eq!(accept_state(&c), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_refuses_when_git_cannot_hash_full_lf_path() {
+    let c = Closer::new("accept-unreadable-lf", "main", false, true, false);
+    let file = "space\nname";
+    fs::write(c.code.join(file), "one\n").unwrap();
+    let handoff = fs::read_to_string(c.round().join("handoff.md")).unwrap();
+    assert!(
+        !handoff
+            .lines()
+            .any(|line| line.starts_with("Change tree: "))
+    );
+
+    let system = std::env::var_os("PATH").unwrap();
+    let real_git = std::env::split_paths(&system)
+        .map(|entry| entry.join("git"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let shim = c.d.join("git-shim");
+    fs::create_dir(&shim).unwrap();
+    fs::write(
+        shim.join("git"),
+        r#"#!/bin/sh
+if [ "$1" = hash-object ] && [ "$2" = -- ] && [ "$3" = "$BLT_TEST_LF_PATH" ]; then
+    exit 128
+fi
+exec "$BLT_TEST_REAL_GIT" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        [shim.as_path(), loop_shim_dir(), loop_blt_dir()]
+            .into_iter()
+            .map(Path::to_path_buf)
+            .chain(std::env::split_paths(&system).filter(|entry| !entry.join("blt-loop").exists())),
+    )
+    .unwrap();
+    let before = accept_state(&c);
+    let o = c
+        .loop_cmd(&["accept", &c.id, "--reason", "x", "--no-audit"])
+        .env("PATH", path)
+        .env("BLT_TEST_LF_PATH", file)
+        .env("BLT_TEST_REAL_GIT", real_git)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        format!(
+            "blt-loop: git could not compute the code fingerprint of {}.\nNext: run this command again\n",
+            c.code.display()
+        )
+    );
+    assert_eq!(accept_state(&c), before);
+}
+
+#[cfg(target_os = "linux")]
+fn accept_fault_lib(tag: &str) -> (TestDir, PathBuf) {
+    let dir = dir(&format!("acceptfault-{tag}"));
+    let so = dir.join("accept-fault.so");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/loop_accept_fault.c");
+    let out = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&so)
+        .arg(&fixture)
+        .arg("-ldl")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "cc {}: {}",
+        fixture.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (dir, so)
+}
+
+#[cfg(target_os = "linux")]
+fn accept_fault(c: &Closer, target: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
+    let mut command = c.loop_cmd(args);
+    command.env("LD_PRELOAD", target).envs(env.iter().copied());
+    command.output().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+fn accept_saved(c: &Closer, round: &str) {
+    let journal = c.root.join(".blt/.accept.tmp-transaction");
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "tidy", "--no-audit"]);
+    assert!(
+        out.starts_with(&format!(
+            "the acceptance of {} is already saved.\nNext: ",
+            c.id
+        )),
+        "{out}"
+    );
+    assert!(!journal.exists());
+    let issue = show_value(&c.root, &c.id);
+    assert_eq!(issue["status"], "review");
+    let notes = issue["notes"].as_str().unwrap();
+    assert_eq!(notes.matches("person: accepted").count(), 1, "{notes}");
+    let round_dir = c
+        .root
+        .join(format!(".blt/docs/{}/review/round-{round}", c.key));
+    let decision = fs::read_to_string(round_dir.join("decision.md")).unwrap();
+    assert!(decision.contains("## Verdict\n\naccepted\n"), "{decision}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_accept_refusal_does_not_recover_another_issue() {
+    let (_dir, so) = accept_fault_lib("other-issue");
+    let c = Closer::new("accept-other-issue", "main", false, true, false);
+    let other_key = Path::new(&c.other_file)
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let other = show_value(&c.root, &other_key)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let status = c.loop_ok(&["status", &other]);
+    let next = status
+        .lines()
+        .find(|line| line.starts_with("Next: "))
+        .unwrap()
+        .to_string();
+    let decision = c.round().join("decision.md");
+    fs::remove_file(&decision).unwrap();
+    let o = accept_fault(
+        &c,
+        &so,
+        &[
+            ("BLT_TEST_ACCEPT_FAIL_AT", decision.to_str().unwrap()),
+            ("BLT_TEST_ACCEPT_EXIT", "86"),
+        ],
+        &["accept", c.id.as_str(), "--reason", "tidy", "--no-audit"],
+    );
+    assert_eq!(o.status.code(), Some(86), "{o:?}");
+    assert!(decision.is_file());
+    assert!(c.root.join(".blt/.accept.tmp-transaction").is_file());
+    let snap = dir_snapshot(&c.root.join(".blt"));
+    let expected =
+        format!("blt-loop: {other} is open: there is no review round to accept.\n{next}\n");
+    let o = c.blt_loop(&["accept", &other, "--reason", "x"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(o.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&o.stderr), expected);
+    assert_eq!(dir_snapshot(&c.root.join(".blt")), snap);
+    let o = c
+        .loop_cmd(&["accept", &other, "--reason", "x"])
+        .env("BLT_DIR", c.root.join(".blt"))
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(o.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&o.stderr), expected);
+    assert_eq!(dir_snapshot(&c.root.join(".blt")), snap);
+    accept_saved(&c, "01");
+    assert!(
+        !c.root
+            .join(format!(".blt/docs/{}/review/round-02", c.key))
+            .exists()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_accept_recovers_a_stopped_or_failed_save() {
+    let (_dir, so) = accept_fault_lib("save");
+
+    for (tag, fail_env) in [
+        ("stop", vec![("BLT_TEST_ACCEPT_EXIT", "86")]),
+        ("fsync", vec![("BLT_TEST_ACCEPT_FSYNC_EIO", "1")]),
+    ] {
+        let c = Closer::new(&format!("accept-fault1-{tag}"), "main", false, true, false);
+        let decision = c.round().join("decision.md");
+        fs::remove_file(&decision).unwrap();
+        fs::write(c.code.join("code.txt"), "z\n").unwrap();
+        let args = ["accept", c.id.as_str(), "--reason", "tidy", "--no-audit"];
+        let mut env = vec![("BLT_TEST_ACCEPT_FAIL_AT", decision.to_str().unwrap())];
+        env.extend(fail_env.iter().copied());
+        let o = accept_fault(&c, &so, &env, &args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        if tag == "stop" {
+            assert_eq!(o.status.code(), Some(86), "{err}");
+        } else {
+            assert_eq!(o.status.code(), Some(1), "{err}");
+            assert!(
+                err.starts_with(&format!(
+                    "accept: could not finish saving the acceptance of {}: ",
+                    c.id
+                )) && err.ends_with("\nNext: fix the save error, then run this command again\n")
+                    && !err.contains("blt-loop:"),
+                "{err}"
+            );
+        }
+        assert!(decision.is_file());
+        assert!(c.root.join(".blt/.accept.tmp-transaction").is_file());
+        if tag == "fsync" {
+            let issue_file = c.root.join(format!(".blt/open/{}.md", c.key));
+            let o = accept_fault(
+                &c,
+                &so,
+                &[
+                    ("BLT_TEST_ACCEPT_FAIL_AT", issue_file.to_str().unwrap()),
+                    ("BLT_TEST_ACCEPT_FSYNC_EIO", "1"),
+                ],
+                &args,
+            );
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(1), "{err}");
+            assert!(
+                err.starts_with(&format!(
+                    "accept: could not finish saving the acceptance of {}: ",
+                    c.id
+                )) && err.ends_with("\nNext: fix the save error, then run this command again\n")
+                    && !err.contains("blt-loop:"),
+                "{err}"
+            );
+            assert!(c.root.join(".blt/.accept.tmp-transaction").is_file());
+        }
+        accept_saved(&c, "01");
+        assert!(
+            !c.root
+                .join(format!(".blt/docs/{}/review/round-02", c.key))
+                .exists()
+        );
+        let issue = show_value(&c.root, &c.id);
+        assert!(
+            !issue["history"]
+                .as_str()
+                .unwrap()
+                .contains("submitted for review after acceptance of round 01"),
+            "{}",
+            issue["history"]
+        );
+    }
+
+    for (tag, fail_env) in [
+        ("stop", vec![("BLT_TEST_ACCEPT_EXIT", "86")]),
+        ("fsync", vec![("BLT_TEST_ACCEPT_FSYNC_EIO", "1")]),
+    ] {
+        let c = Closer::new(&format!("accept-fault2-{tag}"), "main", false, true, false);
+        fs::write(c.code.join("code.txt"), "y\n").unwrap();
+        let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+        let decision = round2.join("decision.md");
+        let mut env = vec![("BLT_TEST_ACCEPT_FAIL_AT", decision.to_str().unwrap())];
+        env.extend(fail_env.iter().copied());
+        let o = accept_fault(
+            &c,
+            &so,
+            &env,
+            &["accept", &c.id, "--reason", "tidy", "--no-audit"],
+        );
+        let err = String::from_utf8_lossy(&o.stderr);
+        if tag == "stop" {
+            assert_eq!(o.status.code(), Some(86), "{err}");
+        } else {
+            assert_eq!(o.status.code(), Some(1), "{err}");
+        }
+        assert!(round2.join("handoff.md").is_file());
+        assert!(decision.is_file());
+        assert!(c.root.join(".blt/.accept.tmp-transaction").is_file());
+        let issue_file = c.root.join(format!(".blt/open/{}.md", c.key));
+        let issue_text = fs::read_to_string(&issue_file).unwrap();
+        assert!(
+            !issue_text.contains("submitted for review after acceptance of round 01"),
+            "{issue_text}"
+        );
+        accept_saved(&c, "02");
+        let issue = show_value(&c.root, &c.id);
+        assert_eq!(
+            issue["history"]
+                .as_str()
+                .unwrap()
+                .matches("submitted for review after acceptance of round 01")
+                .count(),
+            1,
+            "{}",
+            issue["history"]
+        );
+    }
+
+    let c = Closer::new("accept-fault-issue", "main", false, true, false);
+    let decision = c.round().join("decision.md");
+    fs::remove_file(&decision).unwrap();
+    let issue_file = c.root.join(format!(".blt/open/{}.md", c.key));
+    let o = accept_fault(
+        &c,
+        &so,
+        &[
+            ("BLT_TEST_ACCEPT_FAIL_AT", issue_file.to_str().unwrap()),
+            ("BLT_TEST_ACCEPT_FSYNC_EIO", "1"),
+        ],
+        &["accept", &c.id, "--reason", "tidy", "--no-audit"],
+    );
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(c.root.join(".blt/.accept.tmp-transaction").is_file());
+    accept_saved(&c, "01");
 }

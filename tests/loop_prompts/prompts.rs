@@ -131,6 +131,7 @@ fn role(name: &str) -> Option<(Output, Fields<'static>)> {
                 ("BRANCH", "b1"),
                 ("MAIN_BRANCH", "main"),
                 ("LOOP", LOOP),
+                ("BLT", BLT),
             ],
         ),
         "common" => (DESIGN, &[("ID", "B1"), ("BLT", BLT), ("LOOP", LOOP)]),

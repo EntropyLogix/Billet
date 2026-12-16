@@ -1,3 +1,5 @@
+mod review_write;
+
 use crate::domain;
 use crate::issue::{self, Issue, Status};
 use std::fs;
@@ -683,7 +685,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     #[cfg(unix)]
     let permissions = metadata_of(path, false)?.map(|m| m.permissions().mode() & 0o777);
     #[cfg(unix)]
-    let private = name == ".move";
+    let private = name == ".move" || name == review_write::JOURNAL;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -793,6 +795,10 @@ fn move_present(billet: &Path) -> Result<bool, String> {
     }
 }
 
+fn pending_write(billet: &Path) -> Result<bool, String> {
+    Ok(move_present(billet)? || review_write::pending(billet)?)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Recovery {
     Allow,
@@ -809,25 +815,34 @@ pub(crate) fn with_read<T>(
             Some(file) => {
                 file.lock_shared()
                     .map_err(|e| format!("acquire shared lock: {e}"))?;
-                if matches!(recovery, Recovery::Allow) && move_present(billet)? {
+                if matches!(recovery, Recovery::Allow) && pending_write(billet)? {
+                    let move_pending = move_present(billet).unwrap_or(false);
                     file.unlock()
                         .map_err(|e| format!("release shared lock: {e}"))?;
                     file.lock()
-                        .map_err(|e| format!("acquire lock for pending move: {e}"))?;
+                        .map_err(|e| format!("acquire lock for pending write: {e}"))?;
                     recover(billet).map_err(|e| {
-                        format!("cannot recover pending .blt/.move: {e}; recovery needs a writable registry; inspect it with `blt check`")
+                        if move_pending {
+                            format!("cannot recover pending .blt/.move: {e}; recovery needs a writable registry; inspect it with `blt check`")
+                        } else {
+                            format!("cannot recover a pending .blt write: {e}; fix the save error and run a write command where .blt is writable")
+                        }
                     })?;
                 }
                 return Ok(read());
             }
             None => {
-                let pending = move_present(billet);
+                let move_pending = move_present(billet).unwrap_or(false);
+                let pending = pending_write(billet);
                 let result = match pending {
                     Err(e) => Err(e),
-                    Ok(true) if matches!(recovery, Recovery::Allow) => Err(
+                    Ok(true) if matches!(recovery, Recovery::Allow) => Err(if move_pending {
                         ".blt/.move is pending but has no lock; inspect it with `blt check`, then run a write command where .blt is writable"
-                            .to_string(),
-                    ),
+                                .to_string()
+                    } else {
+                        "a pending .blt write has no lock; fix the save error and run a write command where .blt is writable"
+                                .to_string()
+                    }),
                     _ => Ok(read()),
                 };
                 if metadata_of(&billet.join(".lock"), false)?.is_some() {
@@ -930,7 +945,7 @@ fn move_step(plan: &MovePlan) -> Result<MoveStep, String> {
     }
 }
 
-fn recover(billet: &Path) -> Result<(), String> {
+fn recover_move(billet: &Path) -> Result<(), String> {
     let Some(plan) = pending_move(billet)? else {
         return Ok(());
     };
@@ -955,6 +970,11 @@ fn recover(billet: &Path) -> Result<(), String> {
             }
         }
     }
+}
+
+fn recover(billet: &Path) -> Result<(), String> {
+    recover_move(billet)?;
+    review_write::recover(billet).map(|_| ())
 }
 
 pub(crate) fn inspect_move(billet: &Path) -> Result<Option<String>, String> {
@@ -1095,6 +1115,41 @@ pub fn write_new(billet: &Path, issue: &Issue) -> Result<PathBuf, String> {
     let text = issue::encode(issue)?;
     atomic_write(&path, text.as_bytes())?;
     Ok(path)
+}
+
+#[doc(hidden)]
+pub fn review_pending(billet: &Path) -> Result<bool, String> {
+    review_write::pending(billet)
+}
+
+#[doc(hidden)]
+pub fn recover_acceptance(billet: &Path, key: &str) -> Result<Option<String>, String> {
+    let _file = exclusive_lock(billet)?;
+    review_write::recover_for(billet, Some(key))
+}
+
+#[doc(hidden)]
+pub fn lock_for_acceptance(billet: &Path) -> Result<Lock, String> {
+    let file = exclusive_lock(billet)?;
+    Ok(Lock {
+        billet: billet.to_path_buf(),
+        _file: file,
+    })
+}
+
+#[doc(hidden)]
+pub fn write_acceptance(
+    lock: &Lock,
+    loaded: &Loaded,
+    saved: &Issue,
+    round: u64,
+    handoff: Option<&[u8]>,
+    decision: Option<&[u8]>,
+) -> Result<(), String> {
+    if pending_write(&lock.billet)? {
+        return Err("another registry write is pending".to_string());
+    }
+    review_write::write(&lock.billet, loaded, saved, round, handoff, decision)
 }
 
 pub fn move_issue(billet: &Path, loaded: &Loaded, new_issue: &Issue) -> Result<(), String> {

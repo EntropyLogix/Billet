@@ -115,10 +115,37 @@
   {
    "args": [
     "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "write": "code/code.txt",
+     "text": "x\n"
+    }
+   ],
+   "normalize": [
+    {
+     "target": "stderr",
+     "before": "HEAD ",
+     "after": " diff",
+     "kind": "commit"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
     "B1",
     "--check-base"
    ],
-   "cwd": "work"
+   "cwd": "work",
+   "setup": [
+    {
+     "write": "code/code.txt",
+     "text": "b\n"
+    }
+   ]
   },
   {
    "args": [
@@ -155,10 +182,49 @@
   {
    "args": [
     "close",
+    "B1"
+   ],
+   "cwd": "work",
+   "setup": [
+    {
+     "write": "code/code.txt",
+     "text": "x\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ],
+     "cwd": "code"
+    },
+    {
+     "git": [
+      "commit",
+      "-qm",
+      "Change code"
+     ],
+     "cwd": "code"
+    }
+   ]
+  },
+  {
+   "args": [
+    "close",
     "B1",
     "--finish"
    ],
-   "cwd": "work"
+   "cwd": "work",
+   "setup": [
+    {
+     "git": [
+      "reset",
+      "-q",
+      "--keep",
+      "HEAD~1"
+     ],
+     "cwd": "code"
+    }
+   ]
   },
   {
    "args": [

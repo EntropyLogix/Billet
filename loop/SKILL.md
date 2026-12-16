@@ -1,7 +1,7 @@
 ---
 name: blt-loop
-description: "Billet review loop: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use when the person talks about review, audit, handoff, rework or next step of a Billet issue. Start a role only when the person calls blt-loop by name, or asks in words and their loop file lets you. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID... | design ID | arch ID | close ID | close ID... | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigate | flow"
-argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID... | design ID | arch ID | close ID | close ID... | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigate | flow"
+description: "Billet review loop: designer, architect, contract auditor, developer, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use when the person talks about review, audit, handoff, rework or next step of a Billet issue. Start a role only when the person calls blt-loop by name, or asks in words and their loop file lets you. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigate | flow"
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] | contribute ID [--force] | sync | receive N [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | archive ID... | config [--show] | status ID [ROUND] | report ID | navigate | flow"
 allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*)
 ---
 
@@ -50,6 +50,8 @@ as its output says.
 roles; they ask nothing. Run one when the person starts it and show its output
 as printed (number changes, `Files:`, pull request URL, `Next:`). Use `--force`
 only when the person says so.
+
+**Accept.** Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`. No role runs it.
 
 **Receive.** When the person asks to take pull request N, run
 `blt-loop receive N`. When the person asks to only audit it, run

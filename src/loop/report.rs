@@ -795,6 +795,15 @@ fn report_commit(issue: &Issue, state: &SessionState, out: &mut Vec<u8>) {
     }
 }
 
+fn no_sessions(issue: &Issue) -> io::Result<u8> {
+    let mut out = format!("Run of {}: no sessions yet\n", issue.id);
+    if issue.rounds > 0 {
+        out.push('\n');
+        report_verdicts(issue, issue.rounds, &mut out);
+    }
+    io::stdout().write_all(out.as_bytes()).map(|_| 0)
+}
+
 pub fn run(args: &[OsString]) -> io::Result<u8> {
     let here = match issue::working_dir_and_tools() {
         Ok(path) => path,
@@ -816,9 +825,7 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
     let state = SessionState::new(&issue);
     let sessions = issue.path("sessions.jsonl");
     if !sessions.is_file() {
-        return io::stdout()
-            .write_all(format!("Run of {}: no sessions yet\n", issue.id).as_bytes())
-            .map(|_| 0);
+        return no_sessions(&issue);
     }
     let bytes = fs::read(&sessions).unwrap_or_default();
     let mut rows = Vec::new();
@@ -836,15 +843,16 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
         }
     }
     let running_n = running_keys.len();
-    let Some(lines) = report_data(&rows, &running_keys) else {
-        return io::stdout()
-            .write_all(format!("Run of {}: no sessions yet\n", issue.id).as_bytes())
-            .map(|_| 0);
+    let Some(mut lines) = report_data(&rows, &running_keys) else {
+        return no_sessions(&issue);
     };
     if lines.is_empty() {
-        return io::stdout()
-            .write_all(format!("Run of {}: no sessions yet\n", issue.id).as_bytes())
-            .map(|_| 0);
+        return no_sessions(&issue);
+    }
+    for line in &mut lines {
+        if let Line::Head { rounds, .. } = line {
+            *rounds = (*rounds).max(issue.rounds as f64);
+        }
     }
     let mut cells: Vec<Option<[Option<i64>; 4]>> = Vec::with_capacity(lines.len());
     let mut meta: Vec<Option<(Option<String>, Option<String>)>> = Vec::with_capacity(lines.len());

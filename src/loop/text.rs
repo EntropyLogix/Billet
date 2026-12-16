@@ -9,6 +9,9 @@ pub const USAGE: &str = r#"Usage:
   blt-loop arch ID                architect: write the contract
   blt-loop close ID               closer: integrate and close an accepted issue
   blt-loop close ID...            closer: commit uncommitted issue archives
+  blt-loop accept ID --reason TEXT [--no-audit]
+                                  person only: accept a round without audit,
+                                  or start a round for code changed after acceptance
   blt-loop contribute ID [--force]
                                   contributor: send a closed fork issue
                                   to upstream as a pull request;

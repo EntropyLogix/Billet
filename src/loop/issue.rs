@@ -375,7 +375,11 @@ pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Re
     if !out.status.success() {
         return Err(2);
     }
-    let info = serde_json::from_slice::<Value>(&out.stdout).ok();
+    Ok(decode_issue(&out.stdout, root, blt_dir))
+}
+
+fn decode_issue(bytes: &[u8], root: PathBuf, blt_dir: Option<Vec<u8>>) -> Issue {
+    let info = serde_json::from_slice::<Value>(bytes).ok();
     let field = |name: &str| {
         info.as_ref()
             .map(|info| jtext(info.get(name)))
@@ -397,7 +401,7 @@ pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Re
     }
     let docs = field("docs_dir");
     let docs = docs.strip_suffix('/').unwrap_or(&docs).to_string();
-    Ok(Issue {
+    Issue {
         id: field("id"),
         key: field("key"),
         status: field("status"),
@@ -426,7 +430,27 @@ pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Re
         reopen_rounds,
         root,
         blt_dir,
-    })
+    }
+}
+
+pub(crate) fn load_for_acceptance(id: &OsStr, here: &Path) -> Result<(Issue, PathBuf), u8> {
+    let (root, blt_dir, registry) = if billet::store::dir_variable().is_some() {
+        let registry = billet::store::discover(here).map_err(|message| deny_str(&message, None))?;
+        let root = registry.parent().ok_or(2u8)?.to_path_buf();
+        let blt_dir = Some(path_bytes(&registry).into_owned());
+        (root, blt_dir, registry)
+    } else {
+        let (root, blt_dir) = locate(here)?;
+        let registry =
+            billet::store::discover(&root).map_err(|message| deny_str(&message, None))?;
+        (root, blt_dir, registry)
+    };
+    let info = billet::commands::show_for_acceptance(&root, &registry, id.to_str().ok_or(2u8)?)
+        .map_err(|error| deny_str(&error.msg, None))?;
+    Ok((
+        decode_issue(info.stdout.as_bytes(), root, blt_dir),
+        registry,
+    ))
 }
 
 pub fn loop_name(self_path: &Path) -> Vec<u8> {
@@ -502,7 +526,7 @@ pub fn section(path: &Path, name: &str) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-fn section_text(text: &[u8], name: &str) -> Vec<u8> {
+pub(crate) fn section_text(text: &[u8], name: &str) -> Vec<u8> {
     let heading = format!("## {name}");
     let mut out = Vec::new();
     let mut on = false;

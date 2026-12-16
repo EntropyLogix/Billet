@@ -2243,124 +2243,134 @@ fn cmd_show(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {
     let p = parse_command_tail(args, "show")?;
     pos_n(&p, 1, "show ID")?;
     let json = json || flag(&p, "json");
-    with_registry(cwd, |billet| {
-        let snap = check::scan(billet);
-        let names = snapshot_names(billet, &snap)?;
-        let l = load(billet, &names, &p.pos[0])?;
-        snap.resolve(&l.issue.id)
-            .map_err(|e| fail(e.text(&names)))?;
-        let i = &l.issue;
-        let named = |keys: &[String]| {
-            format!(
-                "[{}]",
-                keys.iter()
-                    .map(|key| issue::esc(&names.name(key)))
+    with_registry(cwd, |billet| show_in(cwd, billet, &p.pos[0], json))
+}
+
+fn show_in(cwd: &Path, billet: &Path, id: &str, json: bool) -> R<CommandOutput> {
+    let snap = check::scan(billet);
+    let names = snapshot_names(billet, &snap)?;
+    let l = load(billet, &names, id)?;
+    snap.resolve(&l.issue.id)
+        .map_err(|e| fail(e.text(&names)))?;
+    let i = &l.issue;
+    let named = |keys: &[String]| {
+        format!(
+            "[{}]",
+            keys.iter()
+                .map(|key| issue::esc(&names.name(key)))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    };
+    let (docs, doc_warnings) = issue_docs(billet, &i.id)?;
+    let docs_dir = format!(".blt/docs/{}/", i.id);
+    let readiness = readiness_for(&snap, i, Some(&l.path));
+    let mut waiting: Vec<&Issue> = snap
+        .issues()
+        .filter(|other| other.depends_on.contains(&i.id))
+        .collect();
+    waiting.sort_by(|a, b| (a.number, &a.id).cmp(&(b.number, &b.id)));
+    let waiting: Vec<String> = waiting.iter().map(|other| other.id.clone()).collect();
+    if json {
+        let deps = named(&i.depends_on);
+        let blocks = named(&waiting);
+        let readiness_value = readiness_json(&names, &readiness);
+        let registry = redirection(cwd, billet).map_or_else(String::new, |_| {
+            format!(",\"registry\":{}", issue::esc(&store::path_text(billet)))
+        });
+        Ok(CommandOutput {
+            stdout: format!(
+                "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\
+             \"depends_on\":{},\"assignee\":{},\"defer_until\":{},\"created_at\":{},\
+             \"updated_at\":{},\"hash\":{},\"version\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
+             \"closing_summary\":{},\"blocks\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]{registry}}}\n",
+                issue::esc(&names.name(&i.id)),
+                issue::esc(&i.id),
+                issue::esc(&i.title),
+                issue::esc(i.status.as_str()),
+                i.priority,
+                deps,
+                jopt(&i.assignee),
+                jopt(&i.defer_until),
+                jopt(&i.created_at),
+                jopt(&i.updated_at),
+                issue::esc(&store::hash_of(&l.text)),
+                issue::esc(&store::hash_of(&l.text)),
+                jopt(&i.closed_at),
+                jopt(&i.release),
+                issue::esc(&i.body),
+                issue::esc(&i.history),
+                issue::esc(&i.notes),
+                jopt(&i.closing_summary),
+                blocks,
+                readiness_value,
+                issue::esc(&docs_dir),
+                docs.iter()
+                    .map(|path| issue::esc(path))
                     .collect::<Vec<_>>()
-                    .join(",")
-            )
-        };
-        let (docs, doc_warnings) = issue_docs(billet, &i.id)?;
-        let docs_dir = format!(".blt/docs/{}/", i.id);
-        let readiness = readiness_for(&snap, i, Some(&l.path));
-        let mut waiting: Vec<&Issue> = snap
-            .issues()
-            .filter(|other| other.depends_on.contains(&i.id))
-            .collect();
-        waiting.sort_by(|a, b| (a.number, &a.id).cmp(&(b.number, &b.id)));
-        let waiting: Vec<String> = waiting.iter().map(|other| other.id.clone()).collect();
-        if json {
-            let deps = named(&i.depends_on);
-            let blocks = named(&waiting);
-            let readiness_value = readiness_json(&names, &readiness);
-            let registry = redirection(cwd, billet).map_or_else(String::new, |_| {
-                format!(",\"registry\":{}", issue::esc(&store::path_text(billet)))
-            });
-            Ok(CommandOutput {
-                stdout: format!(
-                    "{{\"id\":{},\"key\":{},\"title\":{},\"status\":{},\"priority\":{},\
-                 \"depends_on\":{},\"assignee\":{},\"defer_until\":{},\"created_at\":{},\
-                 \"updated_at\":{},\"hash\":{},\"version\":{},\"closed_at\":{},\"release\":{},\"body\":{},\"history\":{},\"notes\":{},\
-                 \"closing_summary\":{},\"blocks\":{},\"readiness\":{},\"docs_dir\":{},\"docs\":[{}]{registry}}}\n",
-                    issue::esc(&names.name(&i.id)),
-                    issue::esc(&i.id),
-                    issue::esc(&i.title),
-                    issue::esc(i.status.as_str()),
-                    i.priority,
-                    deps,
-                    jopt(&i.assignee),
-                    jopt(&i.defer_until),
-                    jopt(&i.created_at),
-                    jopt(&i.updated_at),
-                    issue::esc(&store::hash_of(&l.text)),
-                    issue::esc(&store::hash_of(&l.text)),
-                    jopt(&i.closed_at),
-                    jopt(&i.release),
-                    issue::esc(&i.body),
-                    issue::esc(&i.history),
-                    issue::esc(&i.notes),
-                    jopt(&i.closing_summary),
-                    blocks,
-                    readiness_value,
-                    issue::esc(&docs_dir),
-                    docs.iter()
-                        .map(|path| issue::esc(path))
-                        .collect::<Vec<_>>()
-                        .join(","),
-                ),
-                warnings: doc_warnings,
-                code: 0,
-            })
-        } else {
-            let mut output = named_text(&names, i, &l.text);
-            output.push_str("\n\n");
-            output.push_str("Hash: ");
-            output.push_str(&store::hash_of(&l.text));
+                    .join(","),
+            ),
+            warnings: doc_warnings,
+            code: 0,
+        })
+    } else {
+        let mut output = named_text(&names, i, &l.text);
+        output.push_str("\n\n");
+        output.push_str("Hash: ");
+        output.push_str(&store::hash_of(&l.text));
+        output.push('\n');
+        if !waiting.is_empty() {
+            output.push_str("Blocks: ");
+            output.push_str(
+                &waiting
+                    .iter()
+                    .map(|key| names.name(key))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
             output.push('\n');
-            if !waiting.is_empty() {
-                output.push_str("Blocks: ");
-                output.push_str(
-                    &waiting
-                        .iter()
-                        .map(|key| names.name(key))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                );
-                output.push('\n');
-            }
-            output.push_str("Ready: ");
-            if readiness.ready() {
-                output.push_str("yes\n");
-            } else {
-                output.push_str("no — ");
-                output.push_str(&readiness.reason_text(&names, true));
-                output.push('\n');
-            }
-            let root = redirection(cwd, billet).map_or_else(String::new, |line| {
-                output.push_str(&line);
-                output.push('\n');
-                format!("{}/", store::path_text(billet.parent().unwrap()))
-            });
-            output.push_str("Documents: ");
-            output.push_str(&root);
-            output.push_str(&docs_dir);
-            if docs.is_empty() {
-                output.push_str(" (none)\n");
-            } else {
-                output.push('\n');
-                for path in docs {
-                    output.push_str("  ");
-                    output.push_str(&root);
-                    output.push_str(&path);
-                    output.push('\n');
-                }
-            }
-            Ok(CommandOutput {
-                stdout: output,
-                warnings: doc_warnings,
-                code: 0,
-            })
         }
+        output.push_str("Ready: ");
+        if readiness.ready() {
+            output.push_str("yes\n");
+        } else {
+            output.push_str("no — ");
+            output.push_str(&readiness.reason_text(&names, true));
+            output.push('\n');
+        }
+        let root = redirection(cwd, billet).map_or_else(String::new, |line| {
+            output.push_str(&line);
+            output.push('\n');
+            format!("{}/", store::path_text(billet.parent().unwrap()))
+        });
+        output.push_str("Documents: ");
+        output.push_str(&root);
+        output.push_str(&docs_dir);
+        if docs.is_empty() {
+            output.push_str(" (none)\n");
+        } else {
+            output.push('\n');
+            for path in docs {
+                output.push_str("  ");
+                output.push_str(&root);
+                output.push_str(&path);
+                output.push('\n');
+            }
+        }
+        Ok(CommandOutput {
+            stdout: output,
+            warnings: doc_warnings,
+            code: 0,
+        })
+    }
+}
+
+#[doc(hidden)]
+pub fn show_for_acceptance(cwd: &Path, billet: &Path, id: &str) -> R<CommandOutput> {
+    store::with_read(billet, store::Recovery::ReportOnly, || {
+        show_in(cwd, billet, id, true)
     })
+    .map_err(fail)?
 }
 
 fn cmd_list(args: &[String], cwd: &Path, json: bool) -> R<CommandOutput> {

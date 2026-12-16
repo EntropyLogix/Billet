@@ -181,28 +181,33 @@ pub(super) fn code_tree(dir: &Path, tree: &[u8]) -> Option<Vec<u8>> {
     tree
 }
 
-pub(super) fn worktree_tree(dir: &Path, head: &[u8]) -> CloseResult<Vec<u8>> {
+fn read_tree(dir: &Path, index: &Path, treeish: &[u8]) -> bool {
+    indexed(dir, index).is_some_and(|mut cmd| {
+        cmd.args([OsStr::new("read-tree"), os_from_bytes(treeish).as_os_str()])
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    })
+}
+
+fn worktree_index_tree(dir: &Path, seed: impl Fn(&Path, &Path) -> bool) -> CloseResult<Vec<u8>> {
     let Some(index) = index_path(dir) else {
         return Err(2);
     };
     let _ = std::fs::remove_file(&index);
-    let ok = indexed(dir, &index).is_some_and(|mut cmd| {
-        cmd.args([OsStr::new("read-tree"), os_from_bytes(head).as_os_str()])
+    let ok = seed(dir, &index)
+        && indexed(dir, &index).is_some_and(|mut cmd| {
+            cmd.args([
+                OsStr::new("add"),
+                OsStr::new("-A"),
+                OsStr::new("--"),
+                OsStr::new("."),
+                OsStr::new(CODE_EXCLUDE),
+            ])
             .stdout(Stdio::null())
             .status()
             .is_ok_and(|status| status.success())
-    }) && indexed(dir, &index).is_some_and(|mut cmd| {
-        cmd.args([
-            OsStr::new("add"),
-            OsStr::new("-A"),
-            OsStr::new("--"),
-            OsStr::new("."),
-            OsStr::new(CODE_EXCLUDE),
-        ])
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-    });
+        });
     let tree = if ok {
         indexed(dir, &index).and_then(|mut cmd| {
             cmd.args([OsStr::new("write-tree")])
@@ -216,6 +221,73 @@ pub(super) fn worktree_tree(dir: &Path, head: &[u8]) -> CloseResult<Vec<u8>> {
     };
     let _ = std::fs::remove_file(&index);
     tree.ok_or(2)
+}
+
+pub(super) fn worktree_tree(dir: &Path, head: &[u8]) -> CloseResult<Vec<u8>> {
+    worktree_index_tree(dir, |dir, index| read_tree(dir, index, head))
+}
+
+fn update_index(dir: &Path, index: &Path, args: &[&str], entries: &[u8]) -> bool {
+    if entries.is_empty() {
+        return true;
+    }
+    let Some(mut cmd) = indexed(dir, index) else {
+        return false;
+    };
+    let Ok(mut child) = cmd
+        .arg("update-index")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let wrote = match child.stdin.take() {
+        Some(mut stdin) => {
+            let ok = stdin.write_all(entries).is_ok();
+            drop(stdin);
+            ok
+        }
+        None => false,
+    };
+    let accepted = child.wait().is_ok_and(|status| status.success());
+    wrote && accepted
+}
+
+pub(crate) fn current_code_tree(dir: &Path) -> CloseResult<Vec<u8>> {
+    let listed = issue::git_stdout(dir, &["ls-files", "-v", "--stage", "-z"]).ok_or(2)?;
+    let mut entries = Vec::new();
+    let mut assume = Vec::new();
+    let mut skip = Vec::new();
+    for record in listed.split_inclusive(|&b| b == 0) {
+        let [tag, b' ', entry @ .., 0] = record else {
+            return Err(2);
+        };
+        let tab = entry.iter().position(|&b| b == b'\t').ok_or(2)?;
+        let path = &entry[tab + 1..];
+        entries.extend_from_slice(entry);
+        entries.push(0);
+        if tag.is_ascii_lowercase() {
+            assume.extend_from_slice(path);
+            assume.push(0);
+        }
+        if matches!(tag, b'S' | b's') {
+            skip.extend_from_slice(path);
+            skip.push(0);
+        }
+    }
+    let tree = worktree_index_tree(dir, |dir, index| {
+        update_index(dir, index, &["-z", "--index-info"], &entries)
+            && update_index(
+                dir,
+                index,
+                &["--assume-unchanged", "-z", "--stdin"],
+                &assume,
+            )
+            && update_index(dir, index, &["--skip-worktree", "-z", "--stdin"], &skip)
+    })?;
+    code_tree(dir, &tree).ok_or(2)
 }
 
 fn tree_commit(dir: &Path, tree: &[u8]) -> Option<Vec<u8>> {

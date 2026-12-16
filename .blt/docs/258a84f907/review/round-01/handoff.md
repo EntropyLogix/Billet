@@ -46,3 +46,6 @@ none
 Worktree: /config/workspace/Billet-b177
 Branch: b177-show-a-report-or-decision-with-no-verdict-section-as-broken
 Fingerprint: HEAD 90679978492693e58416a1a5a975b1290a3fee88 diff c2ea85d68c37 untracked e69de29bb2d1
+Change: 3e9d2dc79cc5907e8d11d317563ccfe05b4e4a1e
+Change base: 90679978492693e58416a1a5a975b1290a3fee88
+Change tree: f473a88e6429aa9feccb9e9dde24cae73a46528e

@@ -2,13 +2,13 @@
 id: "87ab6d2dae"
 number: 181
 title: "Stop a new-group test child on billet-mac in output_with_limit"
-status: proposed
+status: open
 priority: 1
 depends_on: []
 assignee: null
 defer_until: null
 created_at: "2026-12-16T14:46:25Z"
-updated_at: "2026-12-16T14:46:25Z"
+updated_at: "2026-12-16T14:49:22Z"
 closed_at: null
 release: null
 claim_id: null
@@ -30,6 +30,8 @@ Find why the cleanup does not stop a child in a new process group on that Mac, a
 
 
 ## History
+
+- 2026-12-16 14:49:22 UTC approved
 
 ## Notes
 

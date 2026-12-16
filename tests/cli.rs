@@ -46468,6 +46468,54 @@ fn loop_receive_take_timeouts() {
     };
 
     {
+        let f = Fork::new("receive-timeout-check");
+        f.receive_setup();
+        let base = f.base_sha();
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+        f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+        let blt_path = f.d.join("rbin/blt");
+        let blt_real = f.d.join("rbin/blt-real");
+        fs::rename(&blt_path, &blt_real).unwrap();
+        fs::write(
+            &blt_path,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = check ]; then\n  exit 124\nfi\nexec '{}' \"$@\"\n",
+                blt_real.display()
+            ),
+        )
+        .unwrap();
+        set_mode(&blt_path, 0o755);
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(
+            err.contains("blt-loop: blt did not answer in time.\nVerdict: not merged\n"),
+            "{out}\n{err}"
+        );
+        assert!(
+            err.lines()
+                .any(|line| line.starts_with("Next: run ") && line.ends_with(" receive 7 again")),
+            "{err}"
+        );
+        assert!(!out.contains("Merged:"), "{out}");
+        assert!(!out.contains("Pushed:"), "{out}");
+        assert!(!f.d.join("merge-called").exists());
+        assert!(f.agent_calls().is_empty());
+        assert_eq!(
+            fork_git(&f.origin, &["rev-parse", "refs/heads/work"]).trim(),
+            sha,
+            "the registry check timeout must not push"
+        );
+        assert_eq!(
+            fork_git(&f.upstream, &["rev-parse", "refs/heads/main"]).trim(),
+            base,
+            "the registry check timeout must not merge"
+        );
+        assert_clean(&f, "check");
+    }
+
+    {
         let f = Fork::new("receive-timeout-push");
         f.receive_setup();
         f.receive_loop_file(r#"{"receive":{"ci_wait_seconds":1}}"#);

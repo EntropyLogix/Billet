@@ -8,55 +8,55 @@
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    },
    {
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    },
    {
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    },
    {
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    },
    {
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    },
    {
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    },
    {
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    },
    {
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    },
    {
     "args": [
      "--version"
     ],
-    "stdout": "blt 1.5.0\n"
+    "stdout": "blt ${VERSION}\n"
    }
   ]
  },

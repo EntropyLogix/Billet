@@ -232,6 +232,7 @@ impl Sandbox {
         let show = |path: &Path| path.to_string_lossy().into_owned();
         text.replace("${CASE}", &show(&self.root))
             .replace("${HOME}", &show(&self.home))
+            .replace("${VERSION}", env!("CARGO_PKG_VERSION"))
     }
 
     pub fn env(&self, path: &OsStr) -> Vec<(OsString, OsString)> {

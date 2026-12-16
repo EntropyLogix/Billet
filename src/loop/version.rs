@@ -94,13 +94,7 @@ fn compare(new: &Version, old: &Version) -> Ordering {
 }
 
 fn newer(old: &str, new: &str) -> bool {
-    let Some(new) = parse(new) else {
-        return false;
-    };
-    if old == "unknown" {
-        return true;
-    }
-    let Some(old) = parse(old) else {
+    let (Some(new), Some(old)) = (parse(new), parse(old)) else {
         return false;
     };
     compare(&new, &old) == Ordering::Greater
@@ -149,47 +143,59 @@ fn reinstall(path: &Path) -> Vec<u8> {
     out
 }
 
-pub fn warn(exe: &Path) -> io::Result<()> {
+pub fn warn(exe: &Path) {
     let Some(blt) = on_path("blt", None) else {
-        return Ok(());
+        return;
     };
-    let out = Command::new(blt)
+    let out = Command::new(&blt)
         .arg("--version")
         .stderr(Stdio::null())
         .output();
     let Ok(out) = out else {
-        return Ok(());
+        return;
     };
     if !out.status.success() {
-        return Ok(());
+        return;
     }
     let Ok(text) = std::str::from_utf8(&out.stdout) else {
-        return Ok(());
+        return;
     };
     let text = text.trim_end_matches('\n');
     #[cfg(windows)]
     let text = text.trim_end_matches('\r');
-    let Some(blt) = text.strip_prefix("blt ") else {
-        return Ok(());
+    let Some(blt_version) = text.strip_prefix("blt ") else {
+        return;
     };
     let skill = env!("CARGO_PKG_VERSION");
-    if !newer(skill, blt) {
-        return Ok(());
+    if newer(blt_version, skill) {
+        let mut message = b"blt-loop: the blt on PATH at ".to_vec();
+        message.extend_from_slice(&path_bytes(&blt));
+        message.extend_from_slice(b" is ");
+        message.extend_from_slice(blt_version.as_bytes());
+        message.extend_from_slice(b", older than the skill ");
+        message.extend_from_slice(skill.as_bytes());
+        message.extend_from_slice(b"\nNext: install blt ");
+        message.extend_from_slice(skill.as_bytes());
+        message.extend_from_slice(b" or newer: https://github.com/EntropyLogix/Billet#install\n");
+        let _ = io::stderr().lock().write_all(&message);
+        return;
+    }
+    if !newer(skill, blt_version) {
+        return;
     }
     let installer = installer(exe).filter(|path| path.is_file());
     let command = match installer {
         Some(path) => reinstall(&path),
         None => b"https://github.com/EntropyLogix/Billet#install".to_vec(),
     };
-    let mut err = io::stderr().lock();
-    err.write_all(b"blt-loop: the skill is ")?;
-    err.write_all(skill.as_bytes())?;
-    err.write_all(b", blt is ")?;
-    err.write_all(blt.as_bytes())?;
-    err.write_all(b"; install the skill again: ")?;
-    err.write_all(&command)?;
-    err.write_all(b"\n")?;
-    Ok(())
+    let mut message = b"blt-loop: the skill is ".to_vec();
+    message.extend_from_slice(skill.as_bytes());
+    message.extend_from_slice(b", blt is ");
+    message.extend_from_slice(blt_version.as_bytes());
+    message.extend_from_slice(b"; install the skill again: ");
+    message.extend_from_slice(&command);
+    message.push(b'\n');
+    let _ = io::stderr().lock().write_all(&message);
 }
 
 #[cfg(test)]

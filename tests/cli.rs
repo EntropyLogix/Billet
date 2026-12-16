@@ -25227,7 +25227,7 @@ fn release_metadata_matches_package_version_and_tag_check() {
 
 #[cfg(unix)]
 #[test]
-fn loop_warns_when_the_skill_is_older_than_blt() {
+fn loop_warns_when_the_versions_of_the_skill_and_blt_differ() {
     use std::os::unix::fs::PermissionsExt;
 
     let d = dir("loopversion");
@@ -25252,7 +25252,8 @@ fn loop_warns_when_the_skill_is_older_than_blt() {
         "#!/bin/sh\n[ \"$*\" = --version ] || exit 4\nprintf 'blt %s\\n' \"$CURRENT_BLT\"\n",
     )
     .unwrap();
-    fs::set_permissions(blt, fs::Permissions::from_mode(0o755)).unwrap();
+    let blt_path = blt.to_string_lossy().into_owned();
+    fs::set_permissions(&blt, fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!(
         "{}:{}:{}",
         home.join(".local/bin").display(),
@@ -25305,14 +25306,23 @@ fn loop_warns_when_the_skill_is_older_than_blt() {
         format!("{}.{}.9", core[0], core[1].saturating_sub(1))
     };
     let blt_newer = format!("{}.{}.{}", core[0], core[1], core[2] + 1);
+    let readme = "https://github.com/EntropyLogix/Billet#install";
     let equal = run(pkg, &["flow"]);
     assert_eq!(equal.status.code(), Some(0));
     assert!(equal.stderr.is_empty(), "{equal:?}");
     assert!(String::from_utf8_lossy(&equal.stdout).contains("| Step |"));
-    let newer_skill = run(&blt_older, &["flow"]);
-    assert_eq!(newer_skill.status, equal.status);
-    assert_eq!(newer_skill.stdout, equal.stdout);
-    assert!(newer_skill.stderr.is_empty(), "{newer_skill:?}");
+    let warn_older_blt = |version: &str| {
+        format!(
+            "blt-loop: the blt on PATH at {blt_path} is {version}, older than the skill {pkg}\nNext: install blt {pkg} or newer: {readme}\n"
+        )
+    };
+    let older_blt = run(&blt_older, &["flow"]);
+    assert_eq!(older_blt.status, equal.status);
+    assert_eq!(older_blt.stdout, equal.stdout);
+    assert_eq!(
+        String::from_utf8(older_blt.stderr).unwrap(),
+        warn_older_blt(&blt_older)
+    );
     let older = run(&blt_newer, &["flow"]);
     assert_eq!(older.status, equal.status);
     assert_eq!(older.stdout, equal.stdout);
@@ -25345,6 +25355,17 @@ fn loop_warns_when_the_skill_is_older_than_blt() {
         older_failure.stderr,
         [
             warn(pkg, &blt_newer, source_command).into_bytes(),
+            equal_failure.stderr.clone()
+        ]
+        .concat()
+    );
+    let older_blt_failure = run(&blt_older, &["flow", "extra"]);
+    assert_eq!(older_blt_failure.status, equal_failure.status);
+    assert_eq!(older_blt_failure.stdout, equal_failure.stdout);
+    assert_eq!(
+        older_blt_failure.stderr,
+        [
+            warn_older_blt(&blt_older).into_bytes(),
             equal_failure.stderr
         ]
         .concat()
@@ -25390,7 +25411,6 @@ fn loop_warns_when_the_skill_is_older_than_blt() {
     assert!(run(pkg, &["flow"]).stderr.is_empty());
 
     fs::remove_file(installer).unwrap();
-    let readme = "https://github.com/EntropyLogix/Billet#install";
     assert_eq!(
         String::from_utf8(run(&blt_newer, &["flow"]).stderr).unwrap(),
         warn(pkg, &blt_newer, readme)
@@ -25403,6 +25423,58 @@ fn loop_warns_when_the_skill_is_older_than_blt() {
         String::from_utf8(run(&rc, &["flow"]).stderr).unwrap(),
         warn(pkg, &rc, readme)
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_warning_write_failure_keeps_the_command() {
+    let d = dir("loopversionfull");
+    let tools = d.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let blt = tools.join("blt");
+    fs::write(
+        &blt,
+        "#!/bin/sh\n[ \"$*\" = --version ] || exit 4\nprintf 'blt %s\\n' \"$CURRENT_BLT\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&blt, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+    let run = |version: &str, stderr: Option<fs::File>| {
+        let mut command = Command::new(loop_binary());
+        command
+            .args(["flow"])
+            .env("PATH", &path)
+            .env("CURRENT_BLT", version)
+            .env_remove("BLT_DIR")
+            .env_remove("BLT_LOOP_INTERNAL")
+            .current_dir(&*d)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        match stderr {
+            Some(file) => command.stderr(Stdio::from(file)),
+            None => command.stderr(Stdio::piped()),
+        };
+        command.output().unwrap()
+    };
+    let pkg = env!("CARGO_PKG_VERSION");
+    let core: Vec<u64> = pkg
+        .split(['-', '+'])
+        .next()
+        .unwrap()
+        .split('.')
+        .map(|part| part.parse().unwrap())
+        .collect();
+    let newer = format!("{}.{}.{}", core[0], core[1], core[2] + 1);
+    for version in ["1.4.3", newer.as_str()] {
+        let writable = run(version, None);
+        assert_eq!(writable.status.code(), Some(0));
+        assert!(!writable.stderr.is_empty(), "{writable:?}");
+        assert!(String::from_utf8_lossy(&writable.stdout).contains("| Step |"));
+        let devfull = fs::File::options().write(true).open("/dev/full").unwrap();
+        let failed = run(version, Some(devfull));
+        assert_eq!(failed.status.code(), Some(0));
+        assert_eq!(failed.stdout, writable.stdout);
+    }
 }
 
 #[cfg(unix)]

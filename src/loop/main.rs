@@ -181,7 +181,7 @@ fn run() -> io::Result<u8> {
         Err(_) => return Ok(2),
     };
     if !internal {
-        version::warn(&self_path)?;
+        version::warn(&self_path);
     }
     let Some((command, rest)) = args.split_first() else {
         io::stdout().write_all(text::USAGE.as_bytes())?;

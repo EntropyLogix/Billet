@@ -702,8 +702,10 @@ start a role when the person asks in words, in the same session or in a new
 one (see [`loop/README.md`](loop/README.md#roles-from-words)).
 
 A copy installed before blt-loop 1.4.5 cannot warn about its version.
-Install the skill again once to get the check. The new copy warns when
-`blt` is newer or the installed skill has no `VERSION` file.
+Install the skill again once to get the check. blt-loop warns when `blt`
+is newer than the skill; then it gives the command to install the skill
+again. It also warns when `blt` on PATH is older than the skill; then it
+names that `blt` and gives the install link.
 
 Its designer, architect and contract auditor work on `open` issues, so a
 person approves a proposal before them.

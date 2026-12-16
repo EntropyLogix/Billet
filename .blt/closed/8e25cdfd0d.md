@@ -2,17 +2,21 @@
 id: "8e25cdfd0d"
 number: 166
 title: "Remove test directories after each test"
-status: open
+status: closed
 priority: 2
 depends_on: []
-assignee: null
+assignee: "dev"
 defer_until: null
 created_at: "2026-12-16T04:59:44Z"
-updated_at: "2026-12-16T04:59:44Z"
-closed_at: null
+updated_at: "2026-12-16T21:19:35Z"
+closed_at: "2026-12-16T21:19:35Z"
 release: null
 claim_id: null
 ---
+
+## Closing Summary
+
+> Test helpers remove their test directory on pass and keep it on failure
 
 The test suite leaves its directories in `/tmp/billet-tests`. On this machine there were about 32,000 `run-*` directories (22 GB) from one week of loop rounds.
 
@@ -35,6 +39,11 @@ The test suite leaves its directories in `/tmp/billet-tests`. On this machine th
 ## History
 
 - 2026-12-16 04:59:44 UTC approved
+- 2026-12-16 20:51:49 UTC submitted for review by dev
+  summary: round 01: remove passing test directories with guards and keep failed ones
+- 2026-12-16 21:19:35 UTC closed: accepted in round 01
 
 ## Notes
+
+- 2026-12-16 21:19:35 UTC closer: code commits: 14dd1ce82be147993067543bf1cc14fd7412ced3 7a89bf66babca56d68bf62d5bbfd239a24037019
 

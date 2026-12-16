@@ -438,6 +438,56 @@ impl Receive {
         Ok(())
     }
 
+    pub(crate) fn local_number_owner(
+        &self,
+        number: u64,
+    ) -> Result<Option<(String, String)>, ReceiveErr> {
+        let retry = String::from_utf8_lossy(&self.retry);
+        let read_fail = |why: String| {
+            self.stop(
+                &format!("cannot read the local registry: {why}"),
+                &format!("fix the cause, then run {retry} again"),
+                None,
+            )
+        };
+        let mut matches = Vec::new();
+        for place in ["open", "closed"] {
+            let dir = self.main.join(".blt").join(place);
+            let rd = match fs::read_dir(&dir) {
+                Ok(rd) => rd,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(read_fail(e.to_string())),
+            };
+            for ent in rd {
+                let ent = ent.map_err(|e| read_fail(e.to_string()))?;
+                let name = ent.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if name.starts_with('.') || !name.ends_with(".md") {
+                    continue;
+                }
+                let path = ent.path();
+                let meta = fs::symlink_metadata(&path).map_err(|e| read_fail(e.to_string()))?;
+                if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                    continue;
+                }
+                let bytes = fs::read(&path).map_err(|e| read_fail(e.to_string()))?;
+                let Some(num_str) = issue_number_str(&bytes) else {
+                    continue;
+                };
+                let num = self.check_issue_number(&num_str)?;
+                if num == number {
+                    let key = name.strip_suffix(".md").unwrap_or(name).to_string();
+                    let rel = safe_line(format!(".blt/{place}/{name}").as_bytes());
+                    matches.push((key, rel));
+                }
+            }
+        }
+        matches.sort();
+        Ok(matches.into_iter().next())
+    }
+
     pub(crate) fn contract_invalid(&self, why: &str) -> ReceiveErr {
         self.stop(
             &format!("the pull request changes .blt in a way receive cannot review: {why}"),

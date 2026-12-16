@@ -39373,6 +39373,89 @@ fn loop_receive_allows_new_issue_of_another_key() {
 
 #[cfg(unix)]
 #[test]
+fn loop_receive_stops_for_a_local_issue_with_the_same_number() {
+    for (mode, place, index_status) in [
+        ("untracked-open", "open", "??"),
+        ("intent-open", "open", " A"),
+        ("staged-closed", "closed", "A "),
+    ] {
+        let f = Fork::new(&format!("receive-local-number-{mode}"));
+        f.receive_setup();
+        let sha = f.pr_branch("work", |dir| {
+            add(dir, "Incoming issue");
+        });
+        f.write_pr(7, "work", &sha, true);
+        f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+        let other_id = add(&f.owner, "New local issue");
+        let other_key = key_of(&f.owner, &other_id);
+        if place == "closed" {
+            ok(&f.owner, &["close", &other_id, "--reason", "done"]);
+        }
+        let other_file = format!(".blt/{place}/{other_key}.md");
+        match mode {
+            "intent-open" => {
+                fork_git(&f.owner, &["add", "-N", "--", &other_file]);
+            }
+            "staged-closed" => {
+                fork_git(&f.owner, &["add", "--", &other_file]);
+            }
+            _ => {}
+        }
+        let status = || {
+            fork_git(
+                &f.owner,
+                &["status", "--porcelain", "--untracked-files=all"],
+            )
+        };
+        let expected_status = format!("{index_status} {other_file}\n");
+        assert_eq!(status(), expected_status);
+        let entry = || fork_git(&f.owner, &["ls-files", "--stage", "--", &other_file]);
+        let index_before = entry();
+        let bytes = fs::read(f.owner.join(&other_file)).unwrap();
+        let owner_head = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+        let origin_main = fork_git(&f.upstream, &["rev-parse", "main"]);
+        let fork_branch = fork_git(&f.origin, &["rev-parse", "refs/heads/work"]);
+        let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+        assert!(
+            !out.contains("Lead:") && !out.contains("Pushed:") && !out.contains("Merged:"),
+            "{mode}: {out}"
+        );
+        assert!(
+            err.contains(&format!(
+                "blt-loop: the pull request adds a new issue with number 2, which the local registry already uses for {other_key} at {other_file}.\n"
+            )),
+            "{mode}: {err}"
+        );
+        assert!(
+            err.contains("Verdict: not merged\nNext: give the local issue another number or remove it, then run ")
+                && err.ends_with(" receive 7 again\n"),
+            "{mode}: {err}"
+        );
+        assert!(f.agent_calls().is_empty(), "{mode}: the audit never runs");
+        assert!(
+            !f.d.join("merge-called").exists(),
+            "{mode}: no merge is called"
+        );
+        assert!(
+            !f.d.join("comments.log").exists(),
+            "{mode}: no comment is posted"
+        );
+        assert_eq!(fs::read(f.owner.join(&other_file)).unwrap(), bytes);
+        assert_eq!(status(), expected_status);
+        assert_eq!(entry(), index_before);
+        assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), owner_head);
+        assert_eq!(fork_git(&f.upstream, &["rev-parse", "main"]), origin_main);
+        assert_eq!(
+            fork_git(&f.origin, &["rev-parse", "refs/heads/work"]),
+            fork_branch
+        );
+        assert!(f.receive_worktrees().is_empty(), "{mode}");
+        assert!(ok(&f.owner, &["check"]).ends_with("registry is clean\n"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_receive_ci_and_merge_gates() {
     let f = Fork::new("receive-ci");
     f.receive_setup();

@@ -839,17 +839,31 @@ impl Receive {
         let mut pc_target: u64 = 0;
         if !self.contract_key.is_empty() {
             self.base_numbers()?;
-            pc_target = self
+            let base_number = self
                 .base_numbers
                 .iter()
                 .find(|(k, _)| k == &self.contract_key)
-                .map(|(_, n)| *n)
-                .unwrap_or_else(|| self.base_max + 1);
+                .map(|(_, n)| *n);
+            pc_target = base_number.unwrap_or_else(|| self.base_max + 1);
             let blob = self.blob_bytes(&pc_head, &self.contract_issue_path)?;
             let Some(cur_str) = issue_number_str(&blob) else {
                 return Err(self.contract_invalid("the issue file has no number header"));
             };
             let cur_num = self.check_issue_number(&cur_str)?;
+            if base_number.is_none()
+                && let Some((key, rel)) = self.local_number_owner(pc_target)?
+            {
+                let retry = String::from_utf8_lossy(&self.retry);
+                return Err(self.stop(
+                    &format!(
+                        "the pull request adds a new issue with number {pc_target}, which the local registry already uses for {key} at {rel}."
+                    ),
+                    &format!(
+                        "give the local issue another number or remove it, then run {retry} again"
+                    ),
+                    None,
+                ));
+            }
             if cur_num != pc_target {
                 pc_renumber = true;
             }

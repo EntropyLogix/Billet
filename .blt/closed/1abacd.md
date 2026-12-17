@@ -2,17 +2,21 @@
 id: "1abacd"
 number: 103
 title: "Make role sessions end with one short line"
-status: open
+status: closed
 priority: 2
 depends_on: ["50887669ec"]
-assignee: null
+assignee: "dev"
 defer_until: null
 created_at: "2026-12-05T20:30:13Z"
-updated_at: "2026-12-13T20:36:44Z"
-closed_at: null
+updated_at: "2026-12-17T06:06:16Z"
+closed_at: "2026-12-17T06:06:16Z"
 release: null
 claim_id: null
 ---
+
+## Closing Summary
+
+> Supervised role sessions end with one English line and Codex role sessions get low verbosity and no reasoning summary; B98 report B103 shows no sessions yet, so no before/after output token comparison
 
 A role session that the supervisor starts ends with a long chat message in the person's language (for example a list of changes after the handoff). Nobody reads it: the supervisor reads only `session wait` and `blt-loop status`, and the log is read only after a failure. These are output tokens for nothing.
 
@@ -32,6 +36,14 @@ A role session that the supervisor starts ends with a long chat message in the p
 ## History
 
 - 2026-12-13 20:36:44 UTC approved
+- 2026-12-17 05:18:49 UTC submitted for review by dev
+  summary: round 01: supervised roles end with one English line; Codex flags in command line; gates pass
+- 2026-12-17 05:49:53 UTC rework requested: round 01: see .blt/docs/1abacd/review/round-01/decision.md
+- 2026-12-17 05:56:12 UTC submitted for review by dev
+  summary: round 02: fix D1 supervised last-message rule and update prompt snapshots
+- 2026-12-17 06:06:16 UTC closed: accepted in round 02
 
 ## Notes
+
+- 2026-12-17 06:06:16 UTC closer: code commits: 93898d97c3110081d13607cabb3a573c08107a97 a14204399697bc55e11a4552b515748dbdb1232b
 

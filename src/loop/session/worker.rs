@@ -117,6 +117,13 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
         &dir,
         Some(&code_text),
     )?;
+    crate::stats::sync_in_worker(
+        &root,
+        &String::from_utf8_lossy(&docs),
+        &String::from_utf8_lossy(&field(&info, "id")),
+        &String::from_utf8_lossy(&field(&info, "role")),
+        &String::from_utf8_lossy(&field(&info, "round")),
+    );
     if value(&info, "role").as_deref() == Some("closer") && !state.question_pending(&root, &dir) {
         let issue_id = field(&info, "id");
         if !issue_id.is_empty() {

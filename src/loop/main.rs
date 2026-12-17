@@ -17,6 +17,7 @@ mod review_role;
 mod session;
 mod session_state;
 mod skill;
+mod stats;
 mod status;
 mod sync;
 #[cfg(test)]
@@ -212,6 +213,7 @@ fn run() -> io::Result<u8> {
         b"config" => config::run(rest, &self_path),
         b"invoke" => config::invoke(rest, &self_path),
         b"status" => status::run(rest, &self_path),
+        b"stats" => stats::run(rest, &self_path),
         b"report" => report::run(rest),
         b"navigate" => navigate::run(rest, &self_path),
         b"design" => contract_role::run(contract_role::Role::Design, rest, &self_path),

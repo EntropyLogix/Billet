@@ -585,6 +585,10 @@ fn counts(path: &Path, name: &str) -> (usize, Vec<(i64, i64)>) {
     (items.len(), seen.into_iter().collect())
 }
 
+pub(crate) fn priority_counts(path: &Path, name: &str) -> Vec<(i64, i64)> {
+    counts(path, name).1
+}
+
 pub fn tally(path: &Path, name: &str, noun: &str) -> String {
     let (total, list) = counts(path, name);
     if total == 0 {

@@ -25,7 +25,7 @@ audit, development) in role notes and documents, not in a status.
 | 5 | `/blt-loop close ID` after an accepted decision | the closer commits the code and merges it into `main`; then `blt-loop close ID --finish` deletes the issue's branch, closes the issue, and commits its `.blt` files on `main` |
 | 6 | optional, after close: `/blt-loop archive ID...` | the archivist writes `summary.md` for each closed issue, then runs `blt-loop archive --finish ID...`: it removes the other documents from the working tree (Git keeps them) and adds an archivist note; no commit |
 | 7 | optional: `/blt-loop audit ID...` | the archive auditor checks uncommitted summaries, writes no file, and adds an `archive-auditor` note |
-| 8 | `/blt-loop close ID...` (or commit by hand) | checks each `summary.md` and makes one `Archive issue documents` commit with only the documents directories and issue files |
+| 8 | `/blt-loop close ID...` (or commit by hand) | checks each `summary.md` and makes one `Archive issue documents` commit with only the documents directories, issue files and `.blt/stats.jsonl` |
 | 9 | optional, in a fork: `/blt-loop contribute ID` on a closed issue; after the merge, `blt-loop sync` | a pull request to upstream with the issue's commits and a new number; sync takes upstream work and gives new numbers to local issues |
 | all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5; step 0d when the designer or the architect writes the contract of large or risky work) | the person only answers questions and makes decisions |
 
@@ -205,6 +205,10 @@ file.
   `{"receive": {"ci_wait_seconds": 900}}` sets the most seconds receive
   waits for GitHub `ci`, a whole number from 1 to 2147483647; without it,
   1800.
+- `"stats"` is optional: `"on"` (also with no key) keeps round stats;
+  `"off"` writes no stats record, and `blt-loop stats` says that
+  collection is off. `blt-loop config` shows `Stats: on` or `Stats: off`
+  and sets it.
 
 `blt-loop config` sets the loop mode of the project, the profiles and
 note commits of the loop file, writes each file only after the person says
@@ -390,6 +394,33 @@ Proposals added: none
   The check is made for each file of the session. When one file cannot be
   read or is not JSON, the four token cells of the session are `n/a`. A
   JSON file with no answers gives `0`.
+
+### Stats
+
+`blt-loop stats [--by agent|role|issue] [--json]` shows round stats. It
+reads the registry file `.blt/stats.jsonl`, one JSON record for each issue,
+round and role. A record has the issue, round, role, agent and model (or
+`by hand`), start and end time, verdict, and findings and changes by
+priority. The records come from the round documents: designer, architect,
+contract auditor, developer, extra auditors and lead. A role session that
+blt-loop started (`work`, `session one`, `session start` or `navigate
+cruise`) gives the agent and model. A role started by hand gives `by hand`.
+
+`blt-loop stats` only reads: it writes no file. It shows the records of
+`.blt/stats.jsonl` and counts rounds not yet in that file from their round
+documents. The records are written when a blt-loop session ends and when
+the archive command runs. The archive command keeps `.blt/stats.jsonl`,
+so the records stay after the other documents are removed. The closer
+commit and the archive commit include `.blt/stats.jsonl` when it exists.
+With `"stats": "off"` in the loop file, nothing is written and the stats
+command says that collection is off.
+
+`--by agent` groups by agent and role, `--by role` by role and agent, and
+`--by issue` by issue, role and agent. Each row sums the distinct rounds,
+`rounds to acceptance` (the sum of the accepted round numbers for issues
+where the row has a record in the accepted round), findings by priority,
+changes by priority and time. `--json` prints the same rows as one JSON
+object.
 
 ## Roles from words
 

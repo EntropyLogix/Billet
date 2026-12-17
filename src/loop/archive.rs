@@ -721,6 +721,7 @@ fn finish_apply(run: &mut Run) -> u8 {
             fs::write(&planned, &bytes).map_err(|_| Vec::new())?;
             summary_problem(&run.archive, &planned, &issue, &issue.docs)?;
             signals.check()?;
+            crate::stats::sync_issue(&issue);
             docs_paths.push(issue.docs);
         }
         for path in &docs_paths {
@@ -1673,6 +1674,14 @@ pub(crate) fn close(
                     paths.push(rel);
                 }
             }
+        }
+    }
+    let stats_rel = PathBuf::from(&reg).join("stats.jsonl");
+    if root.join(&stats_rel).is_file() {
+        let rel = path_bytes(&stats_rel).into_owned();
+        if !paths.contains(&rel) {
+            issue_files.push(rel.clone());
+            paths.push(rel);
         }
     }
     if commit_apply(&registry, &archive, &docs, &issue_files, &paths) != 0 {

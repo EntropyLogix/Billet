@@ -112,6 +112,9 @@ what is open, what comes next. Do no role work unless asked.
 
 ## Issues
 
+- When you judge agents, read `blt-loop stats` for rounds, rounds to
+  acceptance, findings, changes and time. Keep quality notes in your
+  notes: false findings and missed faults, with issue links.
 - Run issues with `{{LOOP}} navigate cruise ID... [--profile NAME]`. It
   runs the developer, the lead audit and the closer. It stops before a
   designer, architect or contract audit step, after `changes needed`, or

@@ -38,6 +38,8 @@ pub const USAGE: &str = r#"Usage:
                                   with --show, only print the settings
   blt-loop status ID [ROUND]      rounds, verdicts, and the next step;
                                   with ROUND, that round's verdicts and findings
+  blt-loop stats [--by agent|role|issue] [--json]
+                                  round stats by agent, role or issue
   blt-loop report ID              run summary: sessions, time, tokens
   blt-loop navigate               navigator: long session with the person;
                                   keeps decisions and open threads in notes

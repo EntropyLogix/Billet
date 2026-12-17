@@ -721,6 +721,11 @@ limited to the project, and they have network access (see
 [`loop/README.md`](loop/README.md#supervisor)).
 Start the designer with `blt-loop design ID`, the architect with
 `blt-loop arch ID`, and the navigator with `blt-loop navigate`.
+`blt-loop stats [--by agent|role|issue] [--json]` shows round stats by
+agent, role or issue from `.blt/stats.jsonl` and the round documents not
+yet in that file. It only reads: it writes no file. The loop file `"stats"`
+setting can turn collection off (see
+[`loop/README.md`](loop/README.md#stats)).
 With the `"invoke"` setting of the person's loop file, an agent can also
 start a role when the person asks in words, in the same session or in a new
 one (see [`loop/README.md`](loop/README.md#roles-from-words)).

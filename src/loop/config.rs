@@ -410,10 +410,18 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
     for (key, _) in fields {
         if !matches!(
             key.as_str(),
-            "invoke" | "supervisor" | "navigator" | "receive" | "navigator_commit"
+            "invoke" | "supervisor" | "navigator" | "receive" | "navigator_commit" | "stats"
         ) {
             out.push(format!("unknown key {}", tojson(key)));
         }
+    }
+    if let Some(stats) = value.get("stats")
+        && !(stats.is("on") || stats.is("off"))
+    {
+        out.push(format!(
+            "stats: unknown value {}; use \"on\" or \"off\"",
+            stats.tojson()
+        ));
     }
     if let Some(receive) = value.get("receive") {
         match receive.fields() {
@@ -549,6 +557,18 @@ impl LoopFile {
         } else {
             "off"
         }
+    }
+
+    pub(crate) fn stats_on(&self) -> bool {
+        self.value
+            .as_ref()
+            .and_then(|value| value.get("stats"))
+            .and_then(J::str)
+            != Some("off")
+    }
+
+    pub(crate) fn stats_value(&self) -> &'static str {
+        if self.stats_on() { "on" } else { "off" }
     }
 }
 
@@ -926,6 +946,7 @@ fn settings_block(
     if !file.problems.is_empty() {
         parts_line(out, &[b"Invoke: off (the loop file is not valid)"])?;
         parts_line(out, &[b"Commit notes: off"])?;
+        parts_line(out, &[b"Stats: on"])?;
         if warning {
             parts_line(out, &[b"Warning: the notes are inside the project repository; commits go on its current branch."])?;
         }
@@ -947,6 +968,7 @@ fn settings_block(
         out,
         &[b"Commit notes: ", file.navigator_commit_value().as_bytes()],
     )?;
+    parts_line(out, &[b"Stats: ", file.stats_value().as_bytes()])?;
     if warning {
         parts_line(out, &[b"Warning: the notes are inside the project repository; commits go on its current branch."])?;
     }
@@ -1138,6 +1160,16 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn stats_setting_is_on_or_off() {
+        assert!(problems(r#"{"stats": "on"}"#).is_empty());
+        assert!(problems(r#"{"stats": "off"}"#).is_empty());
+        assert_eq!(
+            problems(r#"{"stats": "yes"}"#),
+            vec!["stats: unknown value \"yes\"; use \"on\" or \"off\""]
+        );
     }
 
     #[test]

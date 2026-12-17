@@ -1085,6 +1085,17 @@ fn commit_issue_files(ctx: &Close, extra: &[Vec<u8>]) -> CloseResult<Vec<u8>> {
             subject = format!("Close {}", ctx.issue.title).into_bytes();
         }
     }
+    let registry = crate::stats::registry_dir(&ctx.issue.root, ctx.issue.blt_dir.as_deref());
+    let stats_abs = registry.join("stats.jsonl");
+    if stats_abs.is_file() {
+        let stats_canon = crate::paths::canonical(&stats_abs).unwrap_or(stats_abs);
+        if let Ok(rel) = stats_canon.strip_prefix(&top) {
+            let bytes = path_bytes(rel).into_owned();
+            if !files.contains(&bytes) {
+                files.push(bytes);
+            }
+        }
+    }
     if files.is_empty() {
         return Err(1);
     }

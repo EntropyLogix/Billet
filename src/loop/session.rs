@@ -691,6 +691,9 @@ pub(crate) fn wait_session_end(run: &mut Run, dir: &Path) -> io::Result<()> {
         fs::write(dir.join("exit"), b"gone\n")?;
         set_value(&dir.join("info"), "ended", &billet::clock::now_iso())?;
         record_session(&run.issue.root, &run.issue.docs, dir, None)?;
+        let role = value(&dir.join("info"), "role").unwrap_or_default();
+        let round = value(&dir.join("info"), "round").unwrap_or_default();
+        crate::stats::sync_issue_role(&run.issue, &role, &round);
     }
     Ok(())
 }
@@ -1142,6 +1145,12 @@ fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8) {
     {
         return (Vec::new(), 2);
     }
+    if !dir.join("reported").exists() && exit_file.is_file() {
+        let info = dir.join("info");
+        let role = value(&info, "role").unwrap_or_default();
+        let round = value(&info, "round").unwrap_or_default();
+        crate::stats::sync_issue_role(&run.issue, &role, &round);
+    }
     let code = fs::read(&exit_file).unwrap_or_default();
     let code = String::from_utf8_lossy(&code)
         .trim_end_matches('\n')
@@ -1437,6 +1446,10 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
         fs::write(dir.join("exit"), b"stopped\n")?;
         set_value(&dir.join("info"), "ended", &billet::clock::now_iso())?;
         record_session(&run.issue.root, &run.issue.docs, &dir, None)?;
+        let info = dir.join("info");
+        let role = value(&info, "role").unwrap_or_default();
+        let round = value(&info, "round").unwrap_or_default();
+        crate::stats::sync_issue_role(&run.issue, &role, &round);
         let tmp = value(&dir.join("info"), "tmp").unwrap_or_default();
         if !tmp.is_empty() {
             let _ = fs::remove_dir_all(os_from_bytes(tmp.as_bytes()));

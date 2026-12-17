@@ -12166,7 +12166,7 @@ fn loop_config_role() {
     let out = loop_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nCommit notes: off\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
@@ -13392,6 +13392,277 @@ fn loop_cruise_uses_next_closer_after_a_limit_with_finish_left() {
     );
     assert_eq!(show_value(&s.main, &id)["status"], "closed");
     assert!(!s.status_next(&id).contains("--finish"));
+}
+
+#[cfg(unix)]
+fn stats_profile(dev: (&str, &str), lead: (&str, &str)) -> String {
+    let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
+    json!({
+        "supervisor": {
+            "default": "one",
+            "profiles": {
+                "one": {
+                    "designer": role("claude", "m-des", "low"),
+                    "architect": role("claude", "m-arc", "low"),
+                    "dev": role(dev.0, dev.1, "low"),
+                    "audit": {
+                        "lead": role(lead.0, lead.1, "high"),
+                        "extra": []
+                    },
+                    "closer": role("claude", "m-clo", "low")
+                }
+            }
+        }
+    })
+    .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_stats_keep_rounds_by_agent_after_archive() {
+    let s = cruise_setup(
+        "stats-archive",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Stats work");
+    let key = key_of(&s.main, &id);
+    let stop = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        stop.contains(&format!(
+            "Next: read .blt/docs/{key}/review/round-01/decision.md"
+        )),
+        "{stop}"
+    );
+    s.write_loop_file(&stats_profile(("codex", "m2"), ("codex", "m-lead2")));
+    let done = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        done.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed"
+        )),
+        "{done}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+
+    let start = s.ok(&["archive", &id], &[]);
+    archive_write_summaries(&s.main, &start);
+    s.ok(&["archive", "--finish", &id], &[]);
+    let docs = s.main.join(format!(".blt/docs/{key}"));
+    assert!(docs.join("summary.md").is_file());
+    assert!(!docs.join("review").exists());
+
+    let stats_file = s.main.join(".blt/stats.jsonl");
+    assert!(stats_file.is_file(), "stats file is kept after archive");
+    let lines = fs::read_to_string(&stats_file).unwrap();
+    let records: Vec<Value> = lines
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let record = |round: i64, role: &str| {
+        records
+            .iter()
+            .find(|r| r["issue"] == id && r["round"] == round && r["role"] == role)
+            .unwrap_or_else(|| panic!("no record for round {round} role {role}: {lines}"))
+    };
+    assert_eq!(record(1, "dev")["agent"], "claude");
+    assert_eq!(record(1, "dev")["model"], "m1");
+    assert_eq!(record(1, "lead")["agent"], "claude");
+    assert_eq!(record(2, "dev")["agent"], "codex");
+    assert_eq!(record(2, "dev")["model"], "m2");
+    assert_eq!(record(2, "lead")["agent"], "codex");
+    assert_eq!(record(2, "lead")["model"], "m-lead2");
+    assert_eq!(record(1, "lead")["changes"]["P1"], 1);
+    assert_eq!(record(1, "lead")["changes"]["P2"], 1);
+
+    let text = s.ok(&["stats", "--by", "agent"], &[]);
+    assert!(text.contains("claude") && text.contains("codex"), "{text}");
+    let out = s.ok(&["stats", "--by", "agent", "--json"], &[]);
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    let rows = parsed["rows"].as_array().unwrap();
+    let row = |agent: &str, role: &str| {
+        rows.iter()
+            .find(|r| r["agent"] == agent && r["role"] == role)
+            .unwrap_or_else(|| panic!("no row for {agent} {role}: {out}"))
+    };
+    assert_eq!(row("claude", "dev")["rounds"], 1);
+    assert_eq!(row("claude", "lead")["rounds"], 1);
+    assert_eq!(row("claude", "lead")["rounds_to_acceptance"], 0);
+    assert_eq!(row("claude", "lead")["changes"]["P1"], 1);
+    assert_eq!(row("claude", "lead")["changes"]["P2"], 1);
+    assert_eq!(row("codex", "dev")["rounds"], 1);
+    assert_eq!(row("codex", "dev")["rounds_to_acceptance"], 2);
+    assert_eq!(row("codex", "lead")["rounds"], 1);
+    assert_eq!(row("codex", "lead")["rounds_to_acceptance"], 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_stats_show_a_role_started_by_hand() {
+    let s = Supervised::new("stats-hand", &["claude"]);
+    let id = s.add("Hand stats");
+    let out = s.ok(&["dev", &id], &[]);
+    assert!(out.starts_with("Role:  developer\n"), "{out}");
+    assert!(
+        s.ok(&["config", "--show"], &[]).contains("\nStats: on\n"),
+        "config shows stats on"
+    );
+    let out = s.ok(&["stats", "--by", "agent"], &[]);
+    assert!(out.contains("by hand") && out.contains("dev"), "{out}");
+    let rows: Value = serde_json::from_str(&s.ok(&["stats", "--json"], &[])).unwrap();
+    assert_eq!(rows["rows"][0]["agent"], "by hand");
+    assert_eq!(rows["rows"][0]["role"], "dev");
+    assert_eq!(rows["rows"][0]["rounds"], 1);
+    assert!(
+        !s.main.join(".blt/stats.jsonl").exists(),
+        "stats writes no record"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_archive_keeps_stats_of_a_role_started_by_hand() {
+    let c = Closer::new("stats-archive-hand", "main/registry", false, false, false);
+    c.closed_by_hand();
+    closer_git(&c.root, &["add", ".blt"]);
+    closer_git(&c.root, &["commit", "-qm", "Close issue with documents"]);
+    let stats_file = c.root.join(".blt/stats.jsonl");
+    assert!(
+        !stats_file.exists(),
+        "no session or stats run wrote a record"
+    );
+    let start = c.loop_ok(&["archive", &c.id]);
+    archive_write_summaries(&c.root, &start);
+    let output = c.loop_ok(&["archive", "--finish", &c.id]);
+    assert!(output.contains(&format!("{}: archived", c.id)), "{output}");
+    assert!(stats_file.is_file(), "archive finish writes the stats file");
+    let text = fs::read_to_string(&stats_file).unwrap();
+    let records: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let dev = records
+        .iter()
+        .find(|r| r["issue"] == c.id && r["round"] == 1 && r["role"] == "dev")
+        .unwrap_or_else(|| panic!("no dev record: {text}"));
+    assert_eq!(dev["agent"], "by hand");
+    assert_eq!(dev["model"], "by hand");
+    assert!(!dev["started"].as_str().unwrap().is_empty());
+    assert!(!dev["ended"].as_str().unwrap().is_empty());
+    assert!(dev["findings"].is_object());
+    assert!(dev["changes"].is_object());
+    let out = c.loop_ok(&["stats", "--by", "agent"]);
+    assert!(out.contains("by hand") && out.contains("dev"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_stats_rewrite_keeps_unreadable_lines_and_unknown_fields() {
+    let c = Closer::new("stats-rewrite", "main/registry", false, false, false);
+    c.closed_by_hand();
+    closer_git(&c.root, &["add", ".blt"]);
+    closer_git(&c.root, &["commit", "-qm", "Close issue with documents"]);
+    let stats_file = c.root.join(".blt/stats.jsonl");
+    let stale = json!({
+        "issue": c.id,
+        "round": 1,
+        "role": "dev",
+        "agent": "old",
+        "model": "old",
+        "started": "2000-01-01T00:00:00Z",
+        "ended": "2000-01-01T00:00:01Z",
+        "verdict": "",
+        "findings": {},
+        "changes": {},
+        "extra": "keep"
+    });
+    fs::write(&stats_file, format!("garbage line\n{stale}\n")).unwrap();
+    let start = c.loop_ok(&["archive", &c.id]);
+    archive_write_summaries(&c.root, &start);
+    c.loop_ok(&["archive", "--finish", &c.id]);
+    let text = fs::read_to_string(&stats_file).unwrap();
+    assert!(text.lines().any(|line| line == "garbage line"), "{text}");
+    let records: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let dev = records
+        .iter()
+        .find(|r| r["issue"] == c.id && r["round"] == 1 && r["role"] == "dev")
+        .unwrap_or_else(|| panic!("no dev record: {text}"));
+    assert_eq!(dev["agent"], "by hand", "{text}");
+    assert_eq!(dev["extra"], "keep", "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_stats_only_reads_and_shows_unarchived_rounds() {
+    let c = Closer::new("stats-read-only", "main/registry", false, false, false);
+    c.closed_by_hand();
+    closer_git(&c.main, &["add", "-A"]);
+    closer_git(&c.main, &["commit", "-qm", "Close issue with documents"]);
+    let status =
+        |root: &Path| closer_git(root, &["status", "--porcelain", "--untracked-files=all"]);
+    assert_eq!(status(&c.main), "");
+    let stats_file = c.root.join(".blt/stats.jsonl");
+    assert!(!stats_file.exists());
+    let out = c.loop_ok(&["stats", "--by", "agent"]);
+    assert!(out.contains("by hand") && out.contains("dev"), "{out}");
+    let rows: Value = serde_json::from_str(&c.loop_ok(&["stats", "--json"])).unwrap();
+    let rows = rows["rows"].as_array().unwrap();
+    let dev = rows
+        .iter()
+        .find(|r| r["agent"] == "by hand" && r["role"] == "dev")
+        .unwrap_or_else(|| panic!("no dev row: {rows:?}"));
+    assert_eq!(dev["rounds"], 1);
+    assert_eq!(status(&c.main), "", "stats writes no file");
+    assert!(!stats_file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_stats_off_writes_no_record_and_says_off() {
+    let s = Supervised::new("stats-off", &["claude"]);
+    s.write_loop_file(r#"{"stats": "off"}"#);
+    let id = s.add("Off stats");
+    s.ok(&["dev", &id], &[]);
+    let file = s.main.join(".blt/stats.jsonl");
+    assert!(!file.exists(), "stats off writes no record");
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(shown.contains("\nStats: off\n"), "{shown}");
+    let out = s.ok(&["stats"], &[]);
+    assert_eq!(
+        out,
+        format!(
+            "Stats collection: off (loop file {}).\n",
+            s.loop_file().display()
+        )
+    );
+    assert!(!file.exists(), "stats off writes no record");
+    let json: Value = serde_json::from_str(&s.ok(&["stats", "--json"], &[])).unwrap();
+    assert_eq!(json["collection"], "off");
+    assert_eq!(json["rows"], json!([]));
+    assert!(!file.exists(), "stats --json off writes no record");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_role_texts_name_stats_and_quality_notes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let nav = fs::read_to_string(root.join("loop/roles/navigator.md")).unwrap();
+    assert!(nav.contains("`blt-loop stats`"), "{nav}");
+    assert!(
+        nav.contains("false findings") && nav.contains("missed faults"),
+        "{nav}"
+    );
+    let config = fs::read_to_string(root.join("loop/roles/config.md")).unwrap();
+    assert!(config.contains("\"stats\""), "{config}");
+    assert!(config.contains("Stats:"), "{config}");
+    let readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
+    assert!(readme.contains("blt-loop stats [--by agent|role|issue] [--json]"));
+    assert!(readme.contains("\"stats\""));
 }
 
 #[cfg(unix)]
@@ -15164,11 +15435,11 @@ fn loop_file_with_invoke_and_without_supervisor() {
     let id = add(&s.main, "Invoke file");
     s.write_loop_file(r#"{"invoke": "here"}"#);
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: here\nCommit notes: off\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: here\nCommit notes: off\nStats: on\nProfile: none: "
     )));
     s.write_loop_file("{}");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: off (not set)\nCommit notes: off\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile: none: "
     )));
     s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")).replacen(
         "{",
@@ -15176,13 +15447,13 @@ fn loop_file_with_invoke_and_without_supervisor() {
         1,
     ));
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: session\nCommit notes: off\nProfile mixed (default), rounds: 3\n"
+        "\nLoop file: {file}\nInvoke: session\nCommit notes: off\nStats: on\nProfile mixed (default), rounds: 3\n"
     )));
     s.write_loop_file(r#"{"invoke": "always"}"#);
     let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
     assert!(
         s.ok(&["config"], &[])
-            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
+            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
     );
     s.refused(
         &["work", &id],
@@ -17890,7 +18161,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nCommit notes: off\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
             file.display()
         )),
         "{out}"
@@ -17908,7 +18179,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}\nInvoke: off (not set)\nCommit notes: off\nProfile mixed (default), rounds: 3\n",
+            "\nLoop file: {}\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile mixed (default), rounds: 3\n",
             file.display()
         )),
         "{out}"
@@ -17920,7 +18191,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     );
     s.write_loop_file("[]");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
+        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
         file.display()
     )));
 
@@ -22500,7 +22771,7 @@ fn loop_config_show_prints_the_settings() {
         (
             None,
             format!(
-                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nCommit notes: off\n{none}Problems: none\n"
+                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nCommit notes: off\nStats: on\n{none}Problems: none\n"
             ),
         ),
         (
@@ -22509,7 +22780,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nCommit notes: off\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -22522,7 +22793,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: here\nCommit notes: off\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: here\nCommit notes: off\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -22534,7 +22805,7 @@ fn loop_config_show_prints_the_settings() {
                 )
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\nCommit notes: off\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
+                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nStats: on\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
             ),
         ),
         (
@@ -22543,7 +22814,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "codex")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nCommit notes: off\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
                 solo.strip_suffix("  closer     claude, haiku, low\n")
                     .unwrap(),
                 skill.display()
@@ -22552,7 +22823,7 @@ fn loop_config_show_prints_the_settings() {
         (
             Some(r#"{"invoke": "session"}"#.to_string()),
             format!(
-                "{mode}Loop file: {file}\nInvoke: session\nCommit notes: off\n{none}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: session\nCommit notes: off\nStats: on\n{none}Problems: none\n"
             ),
         ),
     ];
@@ -23182,15 +23453,22 @@ fn loop_archives_closed_issue_documents() {
     let second_prefix = format!("{}.blt/docs/{}/", c.prefix, second_key);
     let first_issue_path = format!("{}.blt/closed/{}.md", c.prefix, c.key);
     let second_issue_path = format!("{}.blt/closed/{second_key}.md", c.prefix);
+    let stats_path = format!("{}.blt/stats.jsonl", c.prefix);
     for line in changed.lines().filter(|line| !line.is_empty()) {
         let (kind, path) = line.split_once('\t').unwrap();
         let is_issue = path == first_issue_path || path == second_issue_path;
+        let is_stats = path == stats_path;
         assert!(
-            path.starts_with(&first_prefix) || path.starts_with(&second_prefix) || is_issue,
+            path.starts_with(&first_prefix)
+                || path.starts_with(&second_prefix)
+                || is_issue
+                || is_stats,
             "{changed}"
         );
         if is_issue {
             assert_eq!(kind, "M", "{changed}");
+        } else if is_stats {
+            assert_eq!(kind, "A", "{changed}");
         } else {
             let summary = path == format!("{first_prefix}summary.md")
                 || path == format!("{second_prefix}summary.md");
@@ -23201,7 +23479,8 @@ fn loop_archives_closed_issue_documents() {
         changed.contains(&format!("A\t{first_prefix}summary.md"))
             && changed.contains(&format!("A\t{second_prefix}summary.md"))
             && changed.contains(&format!("M\t{first_issue_path}"))
-            && changed.contains(&format!("M\t{second_issue_path}")),
+            && changed.contains(&format!("M\t{second_issue_path}"))
+            && changed.contains(&format!("A\t{stats_path}")),
         "{changed}"
     );
     assert_eq!(
@@ -32200,7 +32479,7 @@ fn loop_report_states_and_refusals() {
     assert!(o.stdout.is_empty());
     assert!(!o.stderr.is_empty());
     assert!(
-        loop_ok(&r.main, &["--help"]).contains("findings\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigate ")
+        loop_ok(&r.main, &["--help"]).contains("findings\n  blt-loop stats [--by agent|role|issue] [--json]\n                                  round stats by agent, role or issue\n  blt-loop report ID              run summary: sessions, time, tokens\n  blt-loop navigate ")
     );
 }
 

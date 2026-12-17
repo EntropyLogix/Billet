@@ -24444,6 +24444,103 @@ fn loop_archive_rejects_commit_with_outside_hook_changes() {
 
 #[cfg(unix)]
 #[test]
+fn loop_archive_commit_uses_linked_worktree_config() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = archive_repo("loop-archive-linked-config");
+    let (id, main_docs) = archive_closed(&d, "Archive linked config");
+    closer_git(&d, &["add", "."]);
+    closer_git(&d, &["commit", "-qm", "Seed documents"]);
+    let base = fs::canonicalize(&*d).unwrap();
+    let linked = base.with_file_name("linked");
+    closer_git(
+        &d,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    closer_git(&d, &["config", "extensions.worktreeConfig", "true"]);
+    closer_git(
+        &linked,
+        &["config", "--worktree", "user.name", "Linked Author"],
+    );
+    closer_git(
+        &linked,
+        &[
+            "config",
+            "--worktree",
+            "user.email",
+            "linked@example.invalid",
+        ],
+    );
+    let hooks = linked.join("hooks");
+    fs::create_dir(&hooks).unwrap();
+    let marker = base.with_file_name("linked-hook-ran");
+    let hook = hooks.join("pre-commit");
+    fs::write(
+        &hook,
+        format!("#!/bin/sh\nprintf linked > '{}'\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    closer_git(
+        &linked,
+        &["config", "--worktree", "core.hooksPath", "hooks"],
+    );
+    let old_head = closer_git(&linked, &["rev-parse", "HEAD"]);
+    let docs_rel = main_docs.strip_prefix(&*d).unwrap().to_str().unwrap();
+    let linked_docs = linked.join(docs_rel);
+    let blt_dir = linked.join(".blt");
+    let run = |args: &[&str]| {
+        loop_command(&linked, args, true)
+            .env("BLT_DIR", &blt_dir)
+            .output()
+            .unwrap()
+    };
+    let start = loop_checked_ok(run(&["archive", &id]), &["archive", &id]);
+    archive_write_summaries(&linked, &start);
+    loop_checked_ok(
+        run(&["archive", "--finish", &id]),
+        &["archive", "--finish", &id],
+    );
+    let output = loop_checked_ok(run(&["close", &id]), &["close", &id]);
+    assert!(
+        output.contains(&format!("{id}: archive committed")),
+        "{output}"
+    );
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "linked");
+    let summary = fs::read(linked_docs.join("summary.md")).unwrap();
+    assert_eq!(archive_names(&linked_docs), vec!["summary.md".to_string()]);
+    assert_eq!(
+        closer_git(
+            &linked,
+            &["log", "-1", "--format=%an <%ae>%n%cn <%ce>%n%s%n%P"]
+        ),
+        format!(
+            "Linked Author <linked@example.invalid>\nLinked Author <linked@example.invalid>\nArchive issue documents\n{old_head}"
+        )
+    );
+    assert_eq!(
+        closer_git(
+            &linked,
+            &["ls-tree", "-r", "--name-only", "HEAD", "--", docs_rel]
+        ),
+        format!("{docs_rel}/summary.md\n")
+    );
+    assert_eq!(
+        closer_git(&linked, &["show", &format!("HEAD:{docs_rel}/summary.md")]).into_bytes(),
+        summary
+    );
+    assert_eq!(closer_git(&d, &["rev-parse", "HEAD"]), old_head);
+    assert_eq!(archive_names(&main_docs), vec!["old.md".to_string()]);
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_archive_rejects_newline_in_explicit_id() {
     let d = archive_repo("loop-archive-newline-id");
     let (first, first_docs) = archive_closed(&d, "Archive newline one");

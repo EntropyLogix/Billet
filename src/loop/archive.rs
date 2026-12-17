@@ -1201,6 +1201,63 @@ fn candidate_match(archive: &status::Archive, root: &Path, docs: &str, commit: &
     file_hash.is_some() && file_hash == saved
 }
 
+fn worktree_config_args(root: &Path) -> Option<Vec<OsString>> {
+    let enabled = archive_git_output(
+        root,
+        &[
+            OsStr::new("config"),
+            OsStr::new("--bool"),
+            OsStr::new("--get"),
+            OsStr::new("extensions.worktreeConfig"),
+        ],
+    )?;
+    if !enabled.status.success() {
+        return (enabled.status.code() == Some(1) && enabled.stdout.is_empty()).then(Vec::new);
+    }
+    if issue::strip_git_terminator(&enabled.stdout) != b"true" {
+        return Some(Vec::new());
+    }
+    let listed = match archive_git_output(
+        root,
+        &[
+            OsStr::new("config"),
+            OsStr::new("--worktree"),
+            OsStr::new("--includes"),
+            OsStr::new("-z"),
+            OsStr::new("--get-regexp"),
+            OsStr::new("^"),
+        ],
+    ) {
+        Some(out) if out.status.success() => out.stdout,
+        Some(out) if out.status.code() == Some(1) && out.stdout.is_empty() => {
+            return Some(Vec::new());
+        }
+        _ => return None,
+    };
+    let mut args = Vec::new();
+    for entry in listed.split(|byte| *byte == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let (key, value) = match entry.iter().position(|byte| *byte == b'\n') {
+            Some(at) => (&entry[..at], Some(&entry[at + 1..])),
+            None => (entry, None),
+        };
+        let section = key.split(|byte| *byte == b'.').next().unwrap_or(key);
+        if section.eq_ignore_ascii_case(b"include") || section.eq_ignore_ascii_case(b"includeif") {
+            continue;
+        }
+        let mut parameter = key.to_vec();
+        if let Some(value) = value {
+            parameter.push(b'=');
+            parameter.extend_from_slice(value);
+        }
+        args.push(OsString::from("-c"));
+        args.push(os_from_bytes(&parameter));
+    }
+    Some(args)
+}
+
 fn candidate(
     registry: &Registry,
     archive: &status::Archive,
@@ -1209,6 +1266,7 @@ fn candidate(
     issue_files: &[Vec<u8>],
     paths: &[Vec<u8>],
 ) -> Option<Vec<u8>> {
+    let worktree_config = worktree_config_args(registry.root)?;
     let git = |args: &[&OsStr]| {
         let mut cmd = issue::command("git", registry.root).ok()?;
         cmd.env("GIT_DIR", crate::paths::plain(commit_dir).as_os_str())
@@ -1220,6 +1278,7 @@ fn candidate(
                 "GIT_INDEX_FILE",
                 crate::paths::plain(&commit_dir.join("index")).as_os_str(),
             )
+            .args(&worktree_config)
             .args(args)
             .stderr(Stdio::inherit());
         cmd.output().ok()
@@ -1256,6 +1315,7 @@ fn candidate(
             "GIT_INDEX_FILE",
             crate::paths::plain(&commit_dir.join("index")).as_os_str(),
         )
+        .args(&worktree_config)
         .args(["commit", "--quiet", "-m", "Archive issue documents"])
         .stdout(Stdio::from(io::stderr()))
         .stderr(Stdio::from(io::stderr()));
@@ -1407,13 +1467,6 @@ fn commit_apply(
         common_bytes.push(b'\n');
         fs::write(tmp.join("commit").join("commondir"), &common_bytes).map_err(|_| Vec::new())?;
         fs::write(tmp.join("commit").join("HEAD"), &head).map_err(|_| Vec::new())?;
-        if git_dir.join("config.worktree").is_file() {
-            fs::copy(
-                git_dir.join("config.worktree"),
-                tmp.join("commit").join("config.worktree"),
-            )
-            .map_err(|_| Vec::new())?;
-        }
         let Some(new_commit) = candidate(
             registry,
             archive,

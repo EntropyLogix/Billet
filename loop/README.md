@@ -382,11 +382,15 @@ Proposals added: none
   each answer, once for each message id); `codex` reads
   `~/.codex/sessions/.../rollout-*-SESSION.jsonl` (`token_usage_record`
   lines, or the `token_count` totals in an older file). `CLAUDE_CONFIG_DIR`
-  and `CODEX_HOME` move these places. `opencode` reads the `step_finish`
-  events in the session log: `tokens.input`; `tokens.output` plus
-  `tokens.reasoning`; `tokens.cache.read`; and `tokens.cache.write`.
-  `agy` and Devin show `n/a` in the four token cells: B100 adds the `agy`
-  tokens and B101 the Devin tokens.
+  and `CODEX_HOME` move these places. `agy` reads
+  `$ANTIGRAVITY_APP_DATA_DIR/brain/SESSION/.system_generated/logs/transcript.jsonl`
+  (or `transcript_full.jsonl`; `~/.gemini/antigravity-cli/...` when the
+  variable is not set): `PLANNER_RESPONSE` lines with `input_tokens`,
+  `output_tokens` (thinking is in it), and `cache_read_tokens`; no cache
+  write field. `opencode` reads the `step_finish` events in the session log:
+  `tokens.input`; `tokens.output` plus `tokens.reasoning`;
+  `tokens.cache.read`; and `tokens.cache.write`. Devin shows `n/a` in the
+  four token cells: B101 adds the Devin tokens.
 - Under the table: one line for each contract audit and review round with
   its verdict and its findings by priority, the number of questions to the
   person, the sessions that failed or started again, the code commit

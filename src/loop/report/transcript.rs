@@ -69,6 +69,27 @@ fn files(agent: &str, sid: &str) -> Vec<PathBuf> {
             out.extend(glob_all(&base.join("archived_sessions"), &[rollout]));
             out.into_iter().filter(|p| p.is_file()).collect()
         }
+        "agy" => {
+            let base = env::var_os("ANTIGRAVITY_APP_DATA_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(env::var_os("HOME").unwrap_or_default())
+                        .join(".gemini")
+                        .join("antigravity-cli")
+                });
+            let logs = base
+                .join("brain")
+                .join(sid)
+                .join(".system_generated")
+                .join("logs");
+            ["transcript.jsonl", "transcript_full.jsonl"]
+                .into_iter()
+                .map(|name| logs.join(name))
+                .find(|path| path.is_file())
+                .into_iter()
+                .collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -251,6 +272,36 @@ fn codex(lines: &[&str], win: Option<&[(i64, i64)]>) -> Option<Vec<Record>> {
     Some(out)
 }
 
+fn agy(lines: &[&str]) -> Option<Vec<Record>> {
+    let mut out = Vec::new();
+    for line in lines {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if !v.is_object() {
+            continue;
+        }
+        if v.get("type") != Some(&Value::String("PLANNER_RESPONSE".to_string())) {
+            continue;
+        }
+        let t = match v.get("created_at").or_else(|| v.get("timestamp")) {
+            Some(Value::String(text)) => epoch(text)?,
+            Some(Value::Null) | None | Some(Value::Bool(false)) => 0,
+            Some(other) => epoch(&other.to_string())?,
+        };
+        out.push(Record {
+            t,
+            i: usage(&v, "input_tokens"),
+            o: usage(&v, "output_tokens"),
+            r: usage(&v, "cache_read_tokens"),
+            w: None,
+            model: v.get("model").and_then(Value::as_str).map(str::to_string),
+            effort: None,
+        });
+    }
+    Some(out)
+}
+
 fn opt_sum(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a + b),
@@ -392,6 +443,7 @@ fn tokens_from(
     let records = match agent {
         "claude" => claude(&refs)?,
         "codex" => codex(&refs, win)?,
+        "agy" => agy(&refs)?,
         _ => return None,
     };
     Some(summarize(records, win))

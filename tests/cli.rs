@@ -32520,6 +32520,16 @@ impl Report {
         .unwrap();
     }
 
+    fn agy(&self, sid: &str, text: &str) {
+        let dir = self
+            .d
+            .join("agy/brain")
+            .join(sid)
+            .join(".system_generated/logs");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("transcript.jsonl"), text).unwrap();
+    }
+
     fn context(&self, time: &str, model: &str, effort: &str) -> Value {
         json!({"timestamp": time, "type": "turn_context", "payload": {"model": model, "effort": effort}})
     }
@@ -32535,6 +32545,7 @@ impl Report {
         command
             .env("CLAUDE_CONFIG_DIR", self.d.join("claude"))
             .env("CODEX_HOME", self.d.join("codex"))
+            .env("ANTIGRAVITY_APP_DATA_DIR", self.d.join("agy"))
             .env("XDG_STATE_HOME", self.d.join("xdg"));
         command
     }
@@ -32801,6 +32812,93 @@ fn loop_report_shows_n_a_and_sums_with_a_plus() {
             "",
         ],
         "{out}"
+    );
+}
+
+#[cfg(unix)]
+const AGY_SAMPLE: &str = include_str!("fixtures/agy/transcript.jsonl");
+
+#[cfg(unix)]
+#[test]
+fn loop_report_reads_agy_tokens() {
+    let r = Report::new("reportagy");
+    let role = "agy-role";
+    let sup = "agy-sup";
+    r.agy(role, AGY_SAMPLE);
+    let full =
+        r.d.join("agy/brain")
+            .join(sup)
+            .join(".system_generated/logs");
+    fs::create_dir_all(&full).unwrap();
+    fs::write(full.join("transcript_full.jsonl"), AGY_SAMPLE).unwrap();
+    r.write_sessions(&[
+        json!({
+            "role": "supervisor", "round": "", "auditor": "", "agent": "agy", "model": "",
+            "effort": "", "session": sup, "started": "2026-12-17T06:41:00Z",
+            "part_started": "2026-12-17T06:41:00Z", "run": "2026-12-17T06:41:00Z",
+            "ended": "", "exit": "", "question": ""
+        }),
+        json!({
+            "role": "dev", "round": "01", "auditor": "", "agent": "agy",
+            "model": "gemini-4-neon-xhigh", "effort": "", "session": role,
+            "started": "2026-12-17T06:41:10Z",
+            "part_started": "2026-12-17T06:41:10Z",
+            "run": "2026-12-17T06:41:00Z", "ended": "2026-12-17T06:41:30Z",
+            "exit": "0", "question": ""
+        }),
+    ]);
+    let out = r.text();
+    assert_eq!(
+        out,
+        format!(
+            "Run of {}: 1 review round, 2 sessions, wall time 30s, active 20s, waiting 0s, other 10s\n\nRole        Round  Sessions  Agent  Model                Effort  Time  Input  Output  Cache read  Cache write\ndev         01            1  agy    gemini-4-neon-xhigh  -        20s  10.4k      78           0          n/a\nsupervisor  -             1  agy    gemini-4-neon-xhigh  n/a        -  10.4k      78           0          n/a\nTotal                     2                                       20s  20.8k     156           0          n/a\n\nround 01: no decision\nquestions to the person: 0\nsessions failed or started again: 0\ncommit: none\nProposals added: none\n",
+            r.id
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_counts_agy_supervisor_only_inside_its_run() {
+    let r = Report::new("reportagywindow");
+    let role = "agy-role";
+    let sup = "agy-sup";
+    r.agy(role, AGY_SAMPLE);
+    let inside = AGY_SAMPLE.lines().last().unwrap();
+    let before = json!({
+        "step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-17T06:40:59Z", "model": "gemini-4-neon-xhigh",
+        "input_tokens": 1, "cache_read_tokens": 2, "output_tokens": 3
+    });
+    let after = json!({
+        "step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-17T06:41:31Z", "model": "gemini-4-neon-xhigh",
+        "input_tokens": 100, "cache_read_tokens": 200, "output_tokens": 300
+    });
+    r.agy(sup, &format!("{before}\n{inside}\n{after}\n"));
+    r.write_sessions(&[
+        json!({
+            "role": "supervisor", "round": "", "auditor": "", "agent": "agy", "model": "",
+            "effort": "", "session": sup, "started": "2026-12-17T06:41:00Z",
+            "part_started": "2026-12-17T06:41:00Z", "run": "2026-12-17T06:41:00Z",
+            "ended": "", "exit": "", "question": ""
+        }),
+        json!({
+            "role": "dev", "round": "01", "auditor": "", "agent": "agy",
+            "model": "gemini-4-neon-xhigh", "effort": "", "session": role,
+            "started": "2026-12-17T06:41:10Z",
+            "part_started": "2026-12-17T06:41:10Z",
+            "run": "2026-12-17T06:41:00Z", "ended": "2026-12-17T06:41:30Z",
+            "exit": "0", "question": ""
+        }),
+    ]);
+    let out = r.text();
+    assert_eq!(
+        out,
+        format!(
+            "Run of {}: 1 review round, 2 sessions, wall time 30s, active 20s, waiting 0s, other 10s\n\nRole        Round  Sessions  Agent  Model                Effort  Time  Input  Output  Cache read  Cache write\ndev         01            1  agy    gemini-4-neon-xhigh  -        20s  10.4k      78           0          n/a\nsupervisor  -             1  agy    gemini-4-neon-xhigh  n/a        -  10.4k      78           0          n/a\nTotal                     2                                       20s  20.8k     156           0          n/a\n\nround 01: no decision\nquestions to the person: 0\nsessions failed or started again: 0\ncommit: none\nProposals added: none\n",
+            r.id
+        )
     );
 }
 

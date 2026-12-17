@@ -1,5 +1,6 @@
 use crate::config;
 use crate::issue::{self, Issue};
+use crate::report;
 use crate::session::{self, Form, Run, Setting};
 use crate::status::{self, NextStep};
 use crate::{close, contract_role, fingerprint, os_from_bytes, path_bytes, quote, text};
@@ -984,6 +985,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     let mut out = io::stdout().lock();
     let mut table: Option<Vec<u8>> = None;
+    let mut closed: Vec<(String, report::Stats)> = Vec::new();
     let result = (|| -> io::Result<u8> {
         for id in &ids {
             let id_os = os_from_bytes(id);
@@ -994,6 +996,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             if let Some(code) = check_running(&run, &mut out)? {
                 return Ok(code);
             }
+            let mut closed_now = false;
             loop {
                 match status::next_step_kind(&run.issue, &run.loop_name) {
                     NextStep::Closed => break,
@@ -1112,16 +1115,29 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                             &ids,
                             profile.as_deref(),
                         )? {
-                            Ok(true) => break,
+                            Ok(true) => {
+                                closed_now = true;
+                                break;
+                            }
                             Ok(false) => return Ok(0),
                             Err(code) => return Ok(code),
                         }
                     }
                 }
             }
+            if closed_now {
+                let report = report::render(&run.issue);
+                out.write_all(&report.text)?;
+                closed.push((run.issue.id.clone(), report.stats));
+            }
         }
         Ok(0)
     })();
+    if closed.len() > 1 {
+        for (id, stats) in &closed {
+            writeln!(out, "{}", stats.line(id))?;
+        }
+    }
     out.flush()?;
     result
 }

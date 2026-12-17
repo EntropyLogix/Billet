@@ -693,8 +693,11 @@ matches the handoff, and runs the lead audit. After a decision with
 `changes needed` it stops and prints the verdict, the number of changes
 by priority, the decision path and `Next:`: read the decision, then run
 the same cruise command again. After `accepted` it runs the closer and
-waits until the issue is closed, then takes the next issue; it closes one
-issue at a time. Every step prints one line: role, agent, round, result.
+waits until the issue is closed; it closes one issue at a time. After an
+issue closes, cruise prints the output of `blt-loop report ID` as it is,
+then takes the next issue. When a run closes more than one issue, at its
+end it prints one line for each closed issue: ID, review rounds, sessions,
+wall time. Every step prints one line: role, agent, round, result.
 Agent logs are in the loop state folder, not in the repository. Cruise
 changes no decision, handoff or contract, makes no commit except by the
 closer, and pushes nothing. Run the same command after a stop; it goes on

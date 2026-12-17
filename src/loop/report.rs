@@ -798,37 +798,49 @@ fn report_commit(issue: &Issue, state: &SessionState, out: &mut Vec<u8>) {
     }
 }
 
-fn no_sessions(issue: &Issue) -> io::Result<u8> {
+pub(crate) struct Stats {
+    rounds: i64,
+    sessions: usize,
+    wall: i64,
+}
+
+impl Stats {
+    pub(crate) fn line(&self, id: &str) -> String {
+        format!(
+            "Closed {id}: {}, {}, wall time {}",
+            plural(self.rounds, "review round", "review rounds"),
+            plural(self.sessions as i64, "session", "sessions"),
+            clock(self.wall),
+        )
+    }
+}
+
+pub(crate) struct Report {
+    pub text: Vec<u8>,
+    pub stats: Stats,
+}
+
+fn no_sessions(issue: &Issue) -> Report {
     let mut out = format!("Run of {}: no sessions yet\n", issue.id);
     if issue.rounds > 0 {
         out.push('\n');
         report_verdicts(issue, issue.rounds, &mut out);
     }
-    io::stdout().write_all(out.as_bytes()).map(|_| 0)
+    Report {
+        text: out.into_bytes(),
+        stats: Stats {
+            rounds: issue.rounds,
+            sessions: 0,
+            wall: 0,
+        },
+    }
 }
 
-pub fn run(args: &[OsString]) -> io::Result<u8> {
-    let here = match issue::working_dir_and_tools() {
-        Ok(path) => path,
-        Err(code) => return Ok(code),
-    };
-    if args.len() != 1 {
-        return refuse(b"usage: blt-loop report ID");
-    }
-    {
-        let id = args[0].as_encoded_bytes();
-        if id.is_empty() || id[0] == b'-' || id.iter().any(|b| b.is_ascii_whitespace()) {
-            return refuse(b"usage: blt-loop report ID");
-        }
-    }
-    let issue = match issue::load(args[0].as_os_str(), &here) {
-        Ok(issue) => issue,
-        Err(code) => return Ok(code),
-    };
-    let state = SessionState::new(&issue);
+pub(crate) fn render(issue: &Issue) -> Report {
+    let state = SessionState::new(issue);
     let sessions = issue.path("sessions.jsonl");
     if !sessions.is_file() {
-        return no_sessions(&issue);
+        return no_sessions(issue);
     }
     let bytes = fs::read(&sessions).unwrap_or_default();
     let mut rows = Vec::new();
@@ -847,14 +859,25 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
     }
     let running_n = running_keys.len();
     let Some(mut lines) = report_data(&rows, &running_keys) else {
-        return no_sessions(&issue);
+        return no_sessions(issue);
     };
     if lines.is_empty() {
-        return no_sessions(&issue);
+        return no_sessions(issue);
     }
+    let mut stats = Stats {
+        rounds: issue.rounds,
+        sessions: 0,
+        wall: 0,
+    };
     for line in &mut lines {
-        if let Line::Head { rounds, .. } = line {
-            *rounds = (*rounds).max(issue.rounds as f64);
+        match line {
+            Line::Head { rounds, wall, .. } => {
+                *rounds = (*rounds).max(issue.rounds as f64);
+                stats.rounds = *rounds as i64;
+                stats.wall = *wall;
+            }
+            Line::Session { .. } => stats.sessions += 1,
+            _ => {}
         }
     }
     let mut logs_by_session = BTreeMap::<String, std::path::PathBuf>::new();
@@ -879,7 +902,6 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
     let mut cells: Vec<Option<[Option<i64>; 4]>> = Vec::with_capacity(lines.len());
     let mut meta: Vec<Option<(Option<String>, Option<String>)>> = Vec::with_capacity(lines.len());
     let mut failures = Vec::new();
-    let mut rounds = 0f64;
     for line in &lines {
         match line {
             Line::Session {
@@ -907,8 +929,7 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
                 meta.push(tokens.as_ref().map(|t| (t.model.clone(), t.effort.clone())));
                 cells.push(tokens.map(|t| t.counts));
             }
-            Line::Head { rounds: r, .. } => {
-                rounds = *r;
+            Line::Head { .. } => {
                 cells.push(None);
                 meta.push(None);
             }
@@ -921,15 +942,36 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
     }
     let mut out = table(&issue.id, running_n, &lines, &cells, &meta);
     out.push('\n');
-    report_verdicts(&issue, rounds as i64, &mut out);
-    report_questions(&issue, &mut out);
+    report_verdicts(issue, stats.rounds, &mut out);
+    report_questions(issue, &mut out);
     report_failures(&failures, &mut out);
-    let mut out = out.into_bytes();
-    report_commit(&issue, &state, &mut out);
-    let added = crate::proposals::added(&issue);
-    out.extend_from_slice(&crate::proposals::line(&added));
-    out.push(b'\n');
-    io::stdout().write_all(&out).map(|_| 0)
+    let mut text = out.into_bytes();
+    report_commit(issue, &state, &mut text);
+    let added = crate::proposals::added(issue);
+    text.extend_from_slice(&crate::proposals::line(&added));
+    text.push(b'\n');
+    Report { text, stats }
+}
+
+pub fn run(args: &[OsString]) -> io::Result<u8> {
+    let here = match issue::working_dir_and_tools() {
+        Ok(path) => path,
+        Err(code) => return Ok(code),
+    };
+    if args.len() != 1 {
+        return refuse(b"usage: blt-loop report ID");
+    }
+    {
+        let id = args[0].as_encoded_bytes();
+        if id.is_empty() || id[0] == b'-' || id.iter().any(|b| b.is_ascii_whitespace()) {
+            return refuse(b"usage: blt-loop report ID");
+        }
+    }
+    let issue = match issue::load(args[0].as_os_str(), &here) {
+        Ok(issue) => issue,
+        Err(code) => return Ok(code),
+    };
+    io::stdout().write_all(&render(&issue).text).map(|_| 0)
 }
 
 #[cfg(test)]

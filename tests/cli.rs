@@ -12827,6 +12827,8 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
         "{first}"
     );
     assert!(!first.contains("Step: closer"), "{first}");
+    assert!(!first.contains("Run of "), "{first}");
+    assert!(!first.contains("Closed "), "{first}");
     assert_eq!(show_value(&s.main, &id)["status"], "claimed");
     let sessions = cruise_state_sessions(&s, &key);
     assert!(sessions.join("01/log").is_file(), "{sessions:?}");
@@ -12857,6 +12859,14 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
         )),
         "{second}"
     );
+    let report = s.ok(&["report", &id], &[]);
+    assert!(
+        second.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n{report}"
+        )),
+        "{second}"
+    );
+    assert!(!second.contains(&format!("Closed {id}:")), "{second}");
     assert_eq!(show_value(&s.main, &id)["status"], "closed");
 }
 
@@ -12899,6 +12909,80 @@ fn loop_cruise_accepts_closes_and_takes_the_next_issue() {
         .find(&format!("Step: dev {second},"))
         .expect("second dev");
     assert!(first_close < second_dev, "{out}");
+}
+
+#[cfg(unix)]
+fn report_end_line(id: &str, report: &str) -> String {
+    let header = report.lines().next().unwrap();
+    let rest = header
+        .strip_prefix(&format!("Run of {id}: "))
+        .expect("report header");
+    let fields = rest.split(", active ").next().expect("report times");
+    format!("Closed {id}: {fields}")
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_prints_the_report_after_each_close_and_end_lines() {
+    let s = cruise_setup(
+        "cruise-report",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Cruise report first");
+    let second = s.add("Cruise report second");
+    let out = s.ok(&["navigate", "cruise", &first, &second], &[]);
+    let mut end = String::new();
+    let mut positions = Vec::new();
+    for id in [&first, &second] {
+        let close = format!("Step: closer {id}, agent claude, round 01, closed\n");
+        let report = s.ok(&["report", id], &[]);
+        let close_at = out.find(&close).expect("close line");
+        let report_at = out
+            .find(&format!("{close}{report}"))
+            .expect("report after close")
+            + close.len();
+        positions.push((close_at, report_at, report.len()));
+        end.push_str(&report_end_line(id, &report));
+        end.push('\n');
+    }
+    let second_dev = out
+        .find(&format!("Step: dev {second},"))
+        .expect("second dev");
+    let (first_close, first_report, first_report_len) = positions[0];
+    let (second_close, second_report, second_report_len) = positions[1];
+    assert!(first_close < first_report, "{out}");
+    assert!(first_report + first_report_len <= second_dev, "{out}");
+    assert!(
+        second_dev < second_close && second_close < second_report,
+        "{out}"
+    );
+    assert!(out.ends_with(&end), "{out}");
+    assert!(second_report + second_report_len < out.len(), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_prints_no_report_when_it_stops_before_a_close() {
+    let s = cruise_setup(
+        "cruise-no-report",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise no report");
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: lead {id}, agent claude, round 01, changes needed\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("Run of "), "{out}");
+    assert!(!out.contains("Closed "), "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "claimed");
 }
 
 #[cfg(unix)]
@@ -13101,6 +13185,15 @@ fn loop_cruise_run_again_goes_past_a_closed_issue() {
         )),
         "{run1}"
     );
+    let report1 = s.ok(&["report", &first], &[]);
+    assert!(
+        run1.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n{report1}"
+        )),
+        "{run1}"
+    );
+    assert!(!run1.contains(&format!("Run of {second}:")), "{run1}");
+    assert!(!run1.contains("Closed "), "{run1}");
     assert_eq!(show_value(&s.main, &first)["status"], "closed");
     assert_eq!(show_value(&s.main, &second)["status"], "claimed");
 
@@ -13125,6 +13218,14 @@ fn loop_cruise_run_again_goes_past_a_closed_issue() {
         )),
         "{run2}"
     );
+    let report2 = s.ok(&["report", &second], &[]);
+    assert!(
+        run2.contains(&format!(
+            "Step: closer {second}, agent claude, round 02, closed\n{report2}"
+        )),
+        "{run2}"
+    );
+    assert!(!run2.contains("Closed "), "{run2}");
     assert_eq!(show_value(&s.main, &second)["status"], "closed");
 }
 

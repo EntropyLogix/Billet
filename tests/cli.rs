@@ -11704,6 +11704,11 @@ impl Closer {
     }
 
     fn session_ok(&self, args: &[&str], env: &[(&str, &str)]) -> String {
+        if args.first() == Some(&"work") {
+            let mut command = self.session_cmd(args, env);
+            command.env("BLT_LOOP_INTERNAL", "1");
+            return loop_checked_ok(command.output().unwrap(), args);
+        }
         loop_checked_ok(self.session_cmd(args, env).output().unwrap(), args)
     }
 
@@ -12586,6 +12591,122 @@ impl Supervised {
     fn wait_for(&self, id: &str, env: &[(&str, &str)]) -> String {
         self.ok(&["session", "wait", id, "--timeout", "30"], env)
     }
+
+    fn legacy_ok(&self, args: &[&str], env: &[(&str, &str)]) -> String {
+        let mut env = env.to_vec();
+        env.push(("BLT_LOOP_INTERNAL", "1"));
+        self.ok(args, &env)
+    }
+}
+
+#[cfg(unix)]
+fn tagged_test_pids(root: &Path) -> Vec<u32> {
+    let marker = format!("FAKE_DIR={}", root.to_string_lossy());
+    let mut pids = Vec::new();
+    if Path::new("/proc").is_dir() {
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                if pid == std::process::id() {
+                    continue;
+                }
+                let Ok(environ) = fs::read(entry.path().join("environ")) else {
+                    continue;
+                };
+                if environ
+                    .split(|byte| *byte == 0)
+                    .any(|item| item == marker.as_bytes())
+                {
+                    pids.push(pid);
+                }
+            }
+        }
+    } else if let Ok(output) = Command::new("ps")
+        .args(["eww", "-A", "-o", "pid=,command="])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let line = line.trim_start();
+            let mut parts = line.splitn(2, char::is_whitespace);
+            let Some(pid) = parts.next().and_then(|p| p.parse::<u32>().ok()) else {
+                continue;
+            };
+            if parts.next().is_some_and(|rest| rest.contains(&marker)) {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
+}
+
+#[cfg(unix)]
+fn engine_pids(root: &Path) -> Vec<u32> {
+    let mut pids = Vec::new();
+    for pid in tagged_test_pids(root) {
+        let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
+            continue;
+        };
+        if cmdline
+            .split(|byte| *byte == 0)
+            .any(|arg| arg == b"_engine")
+        {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
+#[cfg(unix)]
+fn kill_pid(pid: u32, signal: i32) {
+    use std::os::raw::c_int;
+    unsafe extern "C" {
+        fn kill(pid: c_int, sig: c_int) -> c_int;
+    }
+    if let Ok(pid) = c_int::try_from(pid)
+        && pid > 1
+    {
+        unsafe { kill(pid, signal) };
+    }
+}
+
+#[cfg(unix)]
+fn cleanup_test_processes(root: &Path) {
+    for pid in engine_pids(root) {
+        stop_process_group(pid);
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let left = tagged_test_pids(root);
+        if left.is_empty() {
+            break;
+        }
+        for pid in left {
+            kill_pid(pid, 15);
+        }
+        if Instant::now() >= deadline {
+            for pid in tagged_test_pids(root) {
+                kill_pid(pid, 9);
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Supervised {
+    fn drop(&mut self) {
+        cleanup_test_processes(&self.root);
+        let left = engine_pids(&self.root);
+        if !std::thread::panicking() {
+            assert!(
+                left.is_empty(),
+                "engine processes of this test still run: {left:?}"
+            );
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -12663,10 +12784,10 @@ fn loop_work_without_a_loop_file() {
         &CLAUDE_SESSION,
         "--profile needs the loop file ",
     );
-    let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
         out.starts_with(&format!(
-            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n",
+            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nStops:   the supervisor asks the person; it answers only the preparation and the auditors\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n",
             s.main.display()
         )),
         "{out}"
@@ -12676,21 +12797,19 @@ fn loop_work_without_a_loop_file() {
         "{out}"
     );
     assert!(
-        out.contains(&format!("`blt-loop session start {id} dev`")),
+        out.contains(&format!("`blt-loop session wait {id}`")),
         "{out}"
     );
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
-        format!("Proposed: ask a person to approve {id} (`blt approve {id}`) and wait."),
-        "Open, or claimed by the designer, the architect or the contract auditor, and the header has no `Preparation:` line: decide if the designer is needed"
-            .to_owned(),
-        format!("Run the chosen roles not yet done with `blt-loop session start {id} design` and `blt-loop session start {id} arch`, designer first, then go to step 2."),
-        "If `Next:` names the designer or the architect, run that role first.".to_owned(),
-        "Before the first session, tell the person the `Profile:` line of the header: the profile and why blt-loop chose it.".to_owned(),
+        "blt-loop runs one engine that starts every role in its own new session; you do no role's work.".to_owned(),
+        format!("Run `blt-loop session wait {id}`. It blocks for up to about 9 minutes."),
+        "Tell the person the `Profile:` line of the header: the profile and why blt-loop chose it.".to_owned(),
+        "`changes needed` is not a stop in `work`: the engine starts the developer of the next round at once.".to_owned(),
     ] {
         assert!(prose.contains(&rule), "supervisor lacks {rule:?}: {out}");
     }
-    assert!(!prose.contains("Then ask a person to approve"), "{out}");
+    assert!(!prose.contains("session start"), "{out}");
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
     assert!(
         out.starts_with("Step: 01-dev (claude, default model, default effort)\nStarted: 01-dev (claude, default model, default effort), process group "),
@@ -12706,7 +12825,7 @@ fn loop_work_without_a_loop_file() {
     assert!(!calls[0].1.contains(&"--effort".to_string()), "{calls:?}");
 
     let other = add(&s.main, "Codex work");
-    let out = s.ok(&["work", &other], &[("CODEX_THREAD_ID", "t1")]);
+    let out = s.legacy_ok(&["work", &other], &[("CODEX_THREAD_ID", "t1")]);
     assert!(
         out.contains(
             "\nProfile: none: every role runs in codex with its default model and effort;"
@@ -12720,7 +12839,7 @@ fn loop_work_without_a_loop_file() {
 fn loop_work_lists_proposals_added_by_roles() {
     let s = Supervised::new("swork-proposals", &["claude"]);
     let id = add(&s.main, "Supervised work");
-    let start = s.ok(&["work", &id], &CLAUDE_SESSION);
+    let start = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     assert!(start.contains("\nProposals added: none\n"), "{start}");
     let added = s.root.join("proposal.txt");
     fs::write(
@@ -12750,17 +12869,37 @@ fn loop_work_lists_proposals_added_by_roles() {
 const CRUISE_AGENT: &str = r#"#!/bin/sh
 name=$(basename "$0")
 text=
-for a in "$@"; do text=$a; done
+system=
+prev=
+for a in "$@"; do
+  [ "$prev" = --append-system-prompt ] && system=$a
+  text=$a
+  prev=$a
+done
 first=$(printf '%s\n' "$text" | head -n 1)
 set -- $first
 cmd=$2
 id=$3
-case $cmd in
-  dev) role=dev ;;
-  audit) role=lead ;;
-  close) role=closer ;;
-  *) echo "unknown role $cmd" >&2; exit 1 ;;
-esac
+extra=$5
+if printf '%s\n' "$text" | grep -q '^The person answered'; then
+  all=$(printf '%s\n%s' "$text" "$system")
+  id=$(printf '%s\n' "$all" | sed -n 's/.*started this session for \([^ ]*\) with blt-loop.*/\1/p' | head -n 1)
+  role=$(printf '%s\n' "$all" | sed -n 's/.*questions\/[0-9]*-\([a-z-]*\)\.md.*/\1/p' | head -n 1)
+else
+  case $cmd in
+    dev) role=dev ;;
+    audit)
+      if [ "${CRUISE_EXTRA:-}" = 1 ] || printf '%s\n' "$*" | grep -q -- '--extra'; then role=audit-extra
+      else
+        json=$(blt show "$id" --json 2>/dev/null || true)
+        if printf '%s' "$json" | grep -q '"status":"review"'; then role=lead; else role=contract-audit; fi
+      fi ;;
+    close) role=closer ;;
+    design) role=designer ;;
+    arch) role=architect ;;
+    *) echo "unknown role $cmd" >&2; exit 1 ;;
+  esac
+fi
 if [ -n "${FAKE_DIR:-}" ]; then
   printf '%s %s %s\n' "$role" "$name" "$id" >>"$FAKE_DIR/cruise-calls"
 fi
@@ -12776,10 +12915,108 @@ for pair in ${CRUISE_QUOTED_LIMIT:-}; do
     exit 0
   fi
 done
+for pair in ${CRUISE_FAIL_ALWAYS:-}; do
+  if [ "$pair" = "$role:$name" ]; then
+    echo "the selected model is not available" >&2
+    exit 1
+  fi
+done
+for pair in ${CRUISE_FAIL_ONCE:-}; do
+  if [ "$pair" = "$role:$name" ] && [ ! -e "$FAKE_DIR/fail-once-$role-$name" ]; then
+    touch "$FAKE_DIR/fail-once-$role-$name"
+    echo "network error" >&2
+    exit 1
+  fi
+done
+for pair in ${CRUISE_SLEEP:-}; do
+  case $pair in
+    "$role":*) sleep "${pair#*:}" ;;
+  esac
+done
+for pair in ${CRUISE_HOLD:-}; do
+  case $pair in
+    "$role":*)
+      if [ -n "${CRUISE_HOLD_FILE:-}" ]; then
+        touch "$CRUISE_HOLD_FILE"
+      fi
+      sleep "${pair#*:}"
+      if [ -n "${CRUISE_HOLD_FILE:-}" ]; then
+        rm -f "$CRUISE_HOLD_FILE"
+      fi
+      ;;
+  esac
+done
+if [ -n "${CRUISE_QUESTION_ROLE:-}" ] && [ "$role" = "$CRUISE_QUESTION_ROLE" ] && [ ! -e "$FAKE_DIR/question-asked-$role" ] && ! printf '%s\n' "$text" | grep -q '^The person answered'; then
+  touch "$FAKE_DIR/question-asked-$role"
+  q=$(printf '%s\n%s' "$text" "$system" | sed -n 's/.*`\([^`]*questions\/[^`]*\)`.*/\1/p' | head -n 1)
+  printf '## Question\n\nWhich one?\n' >>"$q"
+  exit 0
+fi
 case $role in
+  designer)
+    blt claim "$id" --by designer --force >/dev/null 2>&1 || true
+    blt note "$id" --by designer "design ready: done" >/dev/null
+    blt unclaim "$id" >/dev/null 2>&1 || true
+    ;;
+  architect)
+    blt claim "$id" --by architect --force >/dev/null 2>&1 || true
+    blt note "$id" --by architect "contract ready: done" >/dev/null
+    blt unclaim "$id" >/dev/null 2>&1 || true
+    ;;
+  contract-audit)
+    docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
+    verdict=${CRUISE_CA_VERDICT:-no findings}
+    if [ -n "${CRUISE_CA_CHANGES_ONCE:-}" ] && [ ! -e "$FAKE_DIR/ca-changed" ]; then
+      touch "$FAKE_DIR/ca-changed"
+      verdict="changes needed"
+    fi
+    mkdir -p "$docs"
+    printf '# Contract audit: %s\n\n## Verdict\n\n%s\n\n## Findings\n' "$id" "$verdict" >"$docs/contract-audit.md"
+    if [ "$verdict" = "changes needed" ]; then
+      owner=${CRUISE_CA_OWNER:-designer}
+      if [ "$owner" = "none" ]; then
+        printf '\n### CA1 (P2) Gap\n' >>"$docs/contract-audit.md"
+      else
+        printf '\n### CA1 (P2) Gap\n\n- Owner: %s\n' "$owner" >>"$docs/contract-audit.md"
+      fi
+      blt claim "$id" --by contract-auditor --force >/dev/null 2>&1 || true
+    else
+      blt unclaim "$id" >/dev/null 2>&1 || true
+    fi
+    blt note "$id" --by contract-auditor "contract audit: $verdict" >/dev/null
+    ;;
+  audit-extra)
+    docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
+    rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
+    round=$(basename "$rounddir" | sed 's/^round-//')
+    if [ -n "${CRUISE_EXTRA_BARRIER:-}" ]; then
+      touch "$FAKE_DIR/extra-$extra-started"
+      n=0
+      while [ "$n" -lt 80 ]; do
+        count=$(ls "$FAKE_DIR"/extra-*-started 2>/dev/null | wc -l | tr -d ' ')
+        [ "$count" -ge "$CRUISE_EXTRA_BARRIER" ] && break
+        sleep 0.05
+        n=$((n + 1))
+      done
+      count=$(ls "$FAKE_DIR"/extra-*-started 2>/dev/null | wc -l | tr -d ' ')
+      if [ "$count" -lt "$CRUISE_EXTRA_BARRIER" ]; then
+        echo "extras did not run at the same time" >&2
+        exit 1
+      fi
+    fi
+    verdict=${CRUISE_EXTRA_VERDICT:-no findings}
+    printf '# Audit: %s, round %s (auditor %s)\n\n## Verdict\n\n%s\n\n## Code state\n\nok\n\n## Findings\n' "$id" "$round" "$extra" "$verdict" >"$rounddir/audit-$extra.md"
+    ;;
   dev)
     docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
     rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
+    round=$(basename "$rounddir" | sed 's/^round-//')
+    for item in ${CRUISE_LIMIT_ROUND:-}; do
+      if [ "$item" = "dev:$name:$round" ]; then
+        echo "usage limit reached" >&2
+        exit 0
+      fi
+    done
     handoff="$rounddir/handoff.md"
     wt=$(sed -n 's/^Worktree: //p' "$handoff" | tail -n 1)
     [ -n "$wt" ] || wt=$(pwd)
@@ -12792,6 +13029,12 @@ case $role in
     docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
     rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
     round=$(basename "$rounddir" | sed 's/^round-//')
+    for item in ${CRUISE_LIMIT_ROUND:-}; do
+      if [ "$item" = "lead:$name:$round" ]; then
+        echo "usage limit reached" >&2
+        exit 0
+      fi
+    done
     verdict=${CRUISE_VERDICT:-accepted}
     if [ "$round" = 01 ] && [ -n "${CRUISE_VERDICT_R01:-}" ]; then verdict=$CRUISE_VERDICT_R01; fi
     if [ "$round" = 02 ] && [ -n "${CRUISE_VERDICT_R02:-}" ]; then verdict=$CRUISE_VERDICT_R02; fi
@@ -12841,6 +13084,12 @@ EOF
       skip_finish=
       for pair in ${CRUISE_SKIP_FINISH:-}; do
         if [ "$pair" = "$role:$name" ]; then skip_finish=1; fi
+      done
+      for pair in ${CRUISE_SKIP_FINISH_ONCE:-}; do
+        if [ "$pair" = "$role:$name" ] && [ ! -e "$FAKE_DIR/skipped-once-$name" ]; then
+          touch "$FAKE_DIR/skipped-once-$name"
+          skip_finish=1
+        fi
       done
       if [ -n "$skip_finish" ]; then
         blt close "$id" --reason "accepted" --summary "done" >/dev/null
@@ -12918,6 +13167,45 @@ fn cruise_setup_with(name: &str, agents: &[&str], dev: &str, closer: &str) -> Su
 }
 
 #[cfg(unix)]
+fn cruise_prepare(s: &Supervised, id: &str) {
+    s.blt_ok(&[
+        "note",
+        id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+}
+
+#[cfg(unix)]
+fn cruise_wait_until(
+    s: &Supervised,
+    first: &[&str],
+    env: &[(&str, &str)],
+    done: impl Fn(&str) -> bool,
+) -> String {
+    let mut initial = env.to_vec();
+    initial.push(("BLT_LOOP_WAIT", "1"));
+    let mut all = s.ok(first, &initial);
+    for _ in 0..20 {
+        if done(&all) {
+            break;
+        }
+        let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        all.push_str(&out);
+        if out.trim().is_empty() {
+            break;
+        }
+    }
+    all
+}
+
+#[cfg(unix)]
+fn cruise_finish(s: &Supervised, first: &[&str], env: &[(&str, &str)]) -> String {
+    cruise_wait_until(s, first, env, |out| out.contains("Next: none\n"))
+}
+
+#[cfg(unix)]
 fn cruise_state_sessions(s: &Supervised, key: &str) -> PathBuf {
     let state = s.root.join("state/blt-loop");
     let mut found = None;
@@ -12937,6 +13225,7 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
     let s = cruise_setup("cruise-changes", &["claude", "codex"], dev);
     let id = s.add("Cruise changes");
     let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
     let shown = s.ok(&["config", "--show"], &[]);
     assert!(
         shown.contains("\n  dev        claude, m1, low\n  dev        codex, m2, low\n"),
@@ -12947,6 +13236,20 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
         &[("CRUISE_VERDICT_R01", "changes needed")],
     );
     let decision = format!(".blt/docs/{key}/review/round-01/decision.md");
+    assert!(first.contains("Run:     cruise started "), "{first}");
+    assert!(
+        first.contains(
+            "Stops:   the navigator answers within its work contract; else it asks the person\n"
+        ),
+        "{first}"
+    );
+    assert!(first.contains(&format!("Added:   {id}\n")), "{first}");
+    assert!(
+        first.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{first}"
+    );
     assert!(
         first.contains(&format!(
             "Step: dev {id}, agent claude, round 01, handoff written\n"
@@ -12960,22 +13263,21 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
         "{first}"
     );
     assert!(
-        first.contains("Verdict: changes needed, 2 changes (P1: 1, P2: 1)\n"),
-        "{first}"
-    );
-    assert!(
-        first.contains(&format!("Decision: {decision}\n")),
-        "{first}"
-    );
-    assert!(
         first.contains(&format!(
-            "Next: read {decision}, then run blt-loop navigate cruise {id} again\n"
+            "Stop: {id} round 01: changes needed: P1 1, P2 1\n  Decision: {decision}\n  Answer:   blt-loop answer {id} rework --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
         )),
         "{first}"
     );
+    assert!(
+        first.contains(&format!("  {id}  stop: changes needed\n")),
+        "{first}"
+    );
+    assert!(
+        first.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
+        "{first}"
+    );
     assert!(!first.contains("Step: closer"), "{first}");
-    assert!(!first.contains("Run of "), "{first}");
-    assert!(!first.contains("Closed "), "{first}");
+    assert!(!first.contains("Run ended:"), "{first}");
     assert_eq!(show_value(&s.main, &id)["status"], "claimed");
     let sessions = cruise_state_sessions(&s, &key);
     assert!(sessions.join("01/log").is_file(), "{sessions:?}");
@@ -12983,11 +13285,20 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
     assert!(
         !s.main
             .join(format!(".blt/docs/{key}/review/round-01/log"))
-            .exists(),
-        "agent log must stay out of the repository"
+            .exists()
     );
 
-    let second = s.ok(&["navigate", "cruise", &id], &[]);
+    let answer = s.ok(
+        &["answer", &id, "rework", "--reason", "only P2 changes"],
+        &[],
+    );
+    assert!(
+        answer.contains(&format!(
+            "Answer: {id} changes needed round 01: rework (note by navigator)\nNext: run blt-loop navigate cruise again\n"
+        )),
+        "{answer}"
+    );
+    let second = s.ok(&["navigate", "cruise"], &[]);
     assert!(
         second.contains(&format!(
             "Step: dev {id}, agent claude, round 02, handoff written\n"
@@ -13013,7 +13324,12 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
         )),
         "{second}"
     );
-    assert!(!second.contains(&format!("Closed {id}:")), "{second}");
+    assert!(
+        second.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{second}"
+    );
+    assert!(second.contains(&format!("Closed {id}: ")), "{second}");
+    assert!(second.ends_with("Next: none\n"), "{second}");
     assert_eq!(show_value(&s.main, &id)["status"], "closed");
 }
 
@@ -13027,7 +13343,9 @@ fn loop_cruise_accepts_closes_and_takes_the_next_issue() {
     );
     let first = s.add("Cruise first");
     let second = s.add("Cruise second");
-    let out = s.ok(&["navigate", "cruise", &first, &second], &[]);
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = cruise_finish(&s, &["navigate", "cruise", &first, &second], &[]);
     for id in [&first, &second] {
         assert!(
             out.contains(&format!(
@@ -13056,6 +13374,7 @@ fn loop_cruise_accepts_closes_and_takes_the_next_issue() {
         .find(&format!("Step: dev {second},"))
         .expect("second dev");
     assert!(first_close < second_dev, "{out}");
+    assert!(out.ends_with("Next: none\n"), "{out}");
 }
 
 #[cfg(unix)]
@@ -13078,8 +13397,10 @@ fn loop_cruise_prints_the_report_after_each_close_and_end_lines() {
     );
     let first = s.add("Cruise report first");
     let second = s.add("Cruise report second");
-    let out = s.ok(&["navigate", "cruise", &first, &second], &[]);
-    let mut end = String::new();
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = cruise_finish(&s, &["navigate", "cruise", &first, &second], &[]);
+    let mut end = String::from("Run ended: 2 issues: 2 closed, 0 stopped\n");
     let mut positions = Vec::new();
     for id in [&first, &second] {
         let close = format!("Step: closer {id}, agent claude, round 01, closed\n");
@@ -13093,6 +13414,7 @@ fn loop_cruise_prints_the_report_after_each_close_and_end_lines() {
         end.push_str(&report_end_line(id, &report));
         end.push('\n');
     }
+    end.push_str("Next: none\n");
     let second_dev = out
         .find(&format!("Step: dev {second},"))
         .expect("second dev");
@@ -13110,6 +13432,219 @@ fn loop_cruise_prints_the_report_after_each_close_and_end_lines() {
 
 #[cfg(unix)]
 #[test]
+fn loop_cruise_wait_that_sees_the_last_close_prints_the_end() {
+    let s = cruise_setup(
+        "cruise-wait-last-close",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise wait last");
+    cruise_prepare(&s, &id);
+    let close = format!("Step: closer {id}, agent claude, round 01, closed\n");
+    let env = [("BLT_LOOP_WAIT", "30"), ("BLT_LOOP_TEST_CLOSE_PAUSE", "1")];
+    let mut out = s.ok(&["navigate", "cruise", &id], &env);
+    for _ in 0..10 {
+        if out.contains(&close) {
+            break;
+        }
+        out = s.ok(&["navigate", "cruise"], &env);
+    }
+    assert!(out.contains(&close), "{out}");
+    assert!(
+        out.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_stops_at_a_close_while_another_issue_runs() {
+    let s = cruise_setup(
+        "cruise-wait-first-close",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Cruise wait first");
+    let second = s.add("Cruise wait second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let close = format!("Step: closer {first}, agent claude, round 01, closed\n");
+    let env = [("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "30")];
+    let mut out = s.ok(&["navigate", "cruise", &first, &second], &env);
+    for _ in 0..10 {
+        if out.contains(&close) {
+            break;
+        }
+        out = s.ok(&["navigate", "cruise"], &env);
+    }
+    assert!(out.contains(&close), "{out}");
+    assert!(!out.contains("Run ended:"), "{out}");
+    assert!(!out.contains(&format!("Step: closer {second},")), "{out}");
+    assert!(!out.ends_with("Next: none\n"), "{out}");
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains("Run ended: 2 issues: 2 closed, 0 stopped\n"),
+        "{rest}"
+    );
+}
+
+#[cfg(unix)]
+fn session_wait_until(s: &Supervised, id: &str, line: &str, env: &[(&str, &str)]) -> String {
+    let deadline = std::time::Instant::now() + Duration::from_secs(90);
+    loop {
+        let out = s.ok(&["session", "wait", id, "--timeout", "30"], env);
+        if out.contains(line) || std::time::Instant::now() >= deadline {
+            return out;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_session_wait_that_sees_the_last_close_prints_the_end() {
+    let s = cruise_setup(
+        "cruise-session-wait-last-close",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Session wait last");
+    cruise_prepare(&s, &id);
+    let close = format!("Step: closer {id}, agent claude, round 01, closed\n");
+    let env = [("BLT_LOOP_WAIT", "1"), ("BLT_LOOP_TEST_CLOSE_PAUSE", "1")];
+    s.ok(&["navigate", "cruise", &id], &env);
+    let out = session_wait_until(&s, &id, &close, &env);
+    assert!(out.contains(&close), "{out}");
+    assert!(
+        out.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_session_wait_that_sees_the_last_close_of_another_issue_prints_the_end() {
+    let s = cruise_setup(
+        "cruise-session-wait-other-close",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Session wait first");
+    let second = s.add("Session wait second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let first_close = format!("Step: closer {first}, agent claude, round 01, closed\n");
+    let second_close = format!("Step: closer {second}, agent claude, round 01, closed\n");
+    let env = [("BLT_LOOP_WAIT", "1"), ("BLT_LOOP_TEST_CLOSE_PAUSE", "1")];
+    s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+    );
+    let out = session_wait_until(&s, &first, &first_close, &env);
+    assert!(out.contains(&first_close), "{out}");
+    assert!(!out.contains(&second_close), "{out}");
+    let out = session_wait_until(&s, &first, &second_close, &env);
+    assert!(out.contains(&second_close), "{out}");
+    assert!(
+        out.contains("Run ended: 2 issues: 2 closed, 0 stopped\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+}
+
+#[cfg(unix)]
+fn close_gate_setup(name: &str) -> (Supervised, String, String, PathBuf) {
+    let s = cruise_setup(
+        name,
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Gate first");
+    let second = s.add("Gate second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let gate = s.root.join("close-gate");
+    fs::create_dir_all(&gate).unwrap();
+    (s, first, second, gate)
+}
+
+#[cfg(unix)]
+fn close_gate_env<'a>(gate: &'a str, second: &'a str) -> [(&'a str, &'a str); 5] {
+    [
+        ("BLT_LOOP_WAIT", "1"),
+        ("CRUISE_SLEEP", "dev:3"),
+        ("BLT_LOOP_TEST_CLOSE_PAUSE", "1"),
+        ("BLT_LOOP_TEST_CLOSE_GATE", gate),
+        ("BLT_LOOP_TEST_CLOSE_GATE_ID", second),
+    ]
+}
+
+#[cfg(unix)]
+fn wait_for_close_gate(gate: &Path) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    while !gate.join("ready").is_file() {
+        assert!(std::time::Instant::now() < deadline, "close gate not ready");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!gate.join("open").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_that_takes_the_last_close_after_the_peek_prints_the_end() {
+    let (s, first, second, gate) = close_gate_setup("cruise-wait-take-last-close");
+    let gate_text = gate.to_str().unwrap().to_string();
+    let env = close_gate_env(&gate_text, &second);
+    let first_close = format!("Step: closer {first}, agent claude, round 01, closed\n");
+    let second_close = format!("Step: closer {second}, agent claude, round 01, closed\n");
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+    );
+    assert!(!out.contains(&first_close), "{out}");
+    wait_for_close_gate(&gate);
+    let wait_env = [
+        ("BLT_LOOP_WAIT", "30"),
+        ("BLT_LOOP_TEST_CLOSE_GATE", &gate_text),
+    ];
+    let out = s.ok(&["navigate", "cruise"], &wait_env);
+    assert!(gate.join("open").is_file());
+    assert!(out.contains(&first_close), "{out}");
+    assert!(out.contains(&second_close), "{out}");
+    assert!(
+        out.contains("Run ended: 2 issues: 2 closed, 0 stopped\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_session_wait_that_takes_the_last_close_after_the_peek_prints_the_end() {
+    let (s, first, second, gate) = close_gate_setup("cruise-session-wait-take-last-close");
+    let gate_text = gate.to_str().unwrap().to_string();
+    let env = close_gate_env(&gate_text, &second);
+    let second_close = format!("Step: closer {second}, agent claude, round 01, closed\n");
+    s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+    );
+    wait_for_close_gate(&gate);
+    let wait_env = [("BLT_LOOP_TEST_CLOSE_GATE", gate_text.as_str())];
+    let out = s.ok(&["session", "wait", &first, "--timeout", "30"], &wait_env);
+    assert!(gate.join("open").is_file());
+    assert!(out.contains(&second_close), "{out}");
+    assert!(
+        out.contains("Run ended: 2 issues: 2 closed, 0 stopped\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_cruise_prints_no_report_when_it_stops_before_a_close() {
     let s = cruise_setup(
         "cruise-no-report",
@@ -13117,6 +13652,7 @@ fn loop_cruise_prints_no_report_when_it_stops_before_a_close() {
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
     let id = s.add("Cruise no report");
+    cruise_prepare(&s, &id);
     let out = s.ok(
         &["navigate", "cruise", &id],
         &[("CRUISE_VERDICT_R01", "changes needed")],
@@ -13127,8 +13663,14 @@ fn loop_cruise_prints_no_report_when_it_stops_before_a_close() {
         )),
         "{out}"
     );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 01: changes needed: P1 1, P2 1\n"
+        )),
+        "{out}"
+    );
     assert!(!out.contains("Run of "), "{out}");
-    assert!(!out.contains("Closed "), "{out}");
+    assert!(!out.contains("Run ended:"), "{out}");
     assert_eq!(show_value(&s.main, &id)["status"], "claimed");
 }
 
@@ -13138,7 +13680,9 @@ fn loop_cruise_uses_the_next_agent_after_a_usage_limit() {
     let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
     let s = cruise_setup("cruise-limit-next", &["claude", "codex"], dev);
     let id = s.add("Cruise limit next");
-    let out = s.ok(
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
         &["navigate", "cruise", &id],
         &[("CRUISE_LIMIT", "dev:claude")],
     );
@@ -13169,6 +13713,7 @@ fn loop_cruise_stops_when_all_agents_are_limited() {
     let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
     let s = cruise_setup("cruise-all-limit", &["claude", "codex"], dev);
     let id = s.add("Cruise all limit");
+    cruise_prepare(&s, &id);
     let out = s.ok(
         &["navigate", "cruise", &id],
         &[("CRUISE_LIMIT", "dev:claude dev:codex")],
@@ -13186,11 +13731,19 @@ fn loop_cruise_stops_when_all_agents_are_limited() {
         "{out}"
     );
     assert!(
-        out.contains("Stop: dev round 01: no agent left; agents tried: claude, codex\n"),
+        out.contains(&format!("Stop: {id} round 01: no agent left\n")),
+        "{out}"
+    );
+    assert!(out.contains("  Agents tried: claude, codex\n"), "{out}");
+    assert!(out.contains("  Log: "), "{out}");
+    assert!(
+        out.contains(&format!(
+            "  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
         "{out}"
     );
     assert!(
-        out.contains("Next: the navigator shows the logs to the person and asks what to do\n"),
+        out.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
         "{out}"
     );
     assert!(!out.contains("Step: lead"), "{out}");
@@ -13232,21 +13785,26 @@ fn loop_cruise_stops_on_a_fingerprint_mismatch() {
         .unwrap()
         .to_string();
     fs::write(Path::new(&worktree).join("code.txt"), "changed\n").unwrap();
+    cruise_prepare(&s, &id);
     let out = s.ok(&["navigate", "cruise", &id], &[]);
     let rel = format!(".blt/docs/{key}/review/round-01/handoff.md");
     assert!(
-        out.contains(&format!("Fingerprint mismatch: {rel}\n")),
+        out.contains(&format!("Stop: {id} round 01: fingerprint\n")),
         "{out}"
     );
     assert!(
-        out.contains(&format!("  handoff: {fingerprint}\n")),
+        out.contains(&format!("  Handoff: {rel} ({fingerprint})\n")),
         "{out}"
     );
-    assert!(out.contains("  worktree: "), "{out}");
+    assert!(out.contains("  Worktree: "), "{out}");
     assert!(
-        out.contains(
-            "Next: the navigator shows the handoff and the worktree state to the person and asks what to do\n"
-        ),
+        out.contains(&format!(
+            "  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
         "{out}"
     );
     assert!(!out.contains("Step: lead"), "{out}");
@@ -13261,42 +13819,45 @@ fn loop_cruise_stops_before_designer_architect_or_contract_audit() {
         &["claude"],
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
-    let designer = s.add("Cruise designer");
-    s.blt_ok(&["claim", &designer, "--by", "designer"]);
-    let architect = s.add("Cruise architect");
-    s.blt_ok(&["claim", &architect, "--by", "architect"]);
-    let auditor = s.add("Cruise contract audit");
-    s.blt_ok(&["claim", &auditor, "--by", "contract-auditor"]);
-    for (id, command) in [
-        (&designer, "design"),
-        (&architect, "arch"),
-        (&auditor, "audit"),
-    ] {
-        let next = match command {
-            "design" => format!("Next: blt-loop design {id} (the designer continues)\n"),
-            "arch" => format!("Next: blt-loop arch {id} (the architect continues)\n"),
-            _ => format!("Next: blt-loop audit {id} (the contract auditor continues)\n"),
-        };
-        let out = s.ok(&["navigate", "cruise", id], &[]);
-        assert_eq!(out, next);
-    }
-    assert!(!s.root.join("cruise-calls").exists());
-    assert_eq!(
-        s.refused(
-            &["navigate", "cruise"],
-            &[],
-            "usage: blt-loop navigate cruise"
-        ),
-        "blt-loop: usage: blt-loop navigate cruise ID... [--profile NAME]\n"
-    );
-    let err = s.refused(
-        &["navigate", "cruise", &designer, "--profile", "gone"],
-        &[],
-        "--profile: no profile named \"gone\"",
-    );
+    let id = s.add("Cruise preparation roles");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer needed, architect needed, contract audit needed, auditors lead: big",
+    ]);
+    let out = cruise_finish(&s, &["navigate", "cruise", &id], &[]);
+    let designer = out
+        .find(&format!(
+            "Step: designer {id}, agent claude, round 00, design ready\n"
+        ))
+        .expect("designer");
+    let architect = out
+        .find(&format!(
+            "Step: architect {id}, agent claude, round 00, contract ready\n"
+        ))
+        .expect("architect");
+    let audit = out
+        .find(&format!(
+            "Step: contract-auditor {id}, agent claude, round 00, no findings\n"
+        ))
+        .expect("contract audit");
+    let dev = out
+        .find(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        ))
+        .expect("dev");
     assert!(
-        err.contains("\n- --profile: no profile named \"gone\"\n"),
-        "{err}"
+        designer < architect && architect < audit && audit < dev,
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    assert_eq!(
+        fs::read_to_string(s.root.join("cruise-calls")).unwrap(),
+        format!(
+            "designer claude {id}\narchitect claude {id}\ncontract-audit claude {id}\ndev claude {id}\nlead claude {id}\ncloser claude {id}\n"
+        )
     );
 }
 
@@ -13311,9 +13872,13 @@ fn loop_cruise_run_again_goes_past_a_closed_issue() {
     let first = s.add("Cruise again first");
     let second = s.add("Cruise again second");
     let key2 = key_of(&s.main, &second);
-    let run1 = s.ok(
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let run1 = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &first, &second],
         &[("CRUISE_CHANGES_ID", second.as_str())],
+        |out| out.contains("Next: answer each stop above"),
     );
     let decision = format!(".blt/docs/{key2}/review/round-01/decision.md");
     assert!(
@@ -13323,12 +13888,8 @@ fn loop_cruise_run_again_goes_past_a_closed_issue() {
         "{run1}"
     );
     assert!(
-        run1.contains("Verdict: changes needed, 2 changes (P1: 1, P2: 1)\n"),
-        "{run1}"
-    );
-    assert!(
         run1.contains(&format!(
-            "Next: read {decision}, then run blt-loop navigate cruise {first} {second} again\n"
+            "Stop: {second} round 01: changes needed: P1 1, P2 1\n  Decision: {decision}\n"
         )),
         "{run1}"
     );
@@ -13339,17 +13900,15 @@ fn loop_cruise_run_again_goes_past_a_closed_issue() {
         )),
         "{run1}"
     );
-    assert!(!run1.contains(&format!("Run of {second}:")), "{run1}");
-    assert!(!run1.contains("Closed "), "{run1}");
     assert_eq!(show_value(&s.main, &first)["status"], "closed");
     assert_eq!(show_value(&s.main, &second)["status"], "claimed");
-
-    let run2 = s.ok(&["navigate", "cruise", &first, &second], &[]);
+    let answer = s.ok(&["answer", &second, "rework", "--reason", "fix it"], &[]);
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let run2 = cruise_finish(&s, &["navigate", "cruise"], &[]);
     assert!(!run2.contains(&format!("close {first} --finish")), "{run2}");
-    assert!(!run2.contains(&format!(" {first},")), "{run2}");
     assert!(
-        run2.starts_with(&format!(
-            "Step: dev {second}, agent claude, round 02, handoff written\n"
+        run2.contains(&format!(
+            "Step: dev {second}, agent claude, round 02, started\n"
         )),
         "{run2}"
     );
@@ -13365,14 +13924,7 @@ fn loop_cruise_run_again_goes_past_a_closed_issue() {
         )),
         "{run2}"
     );
-    let report2 = s.ok(&["report", &second], &[]);
-    assert!(
-        run2.contains(&format!(
-            "Step: closer {second}, agent claude, round 02, closed\n{report2}"
-        )),
-        "{run2}"
-    );
-    assert!(!run2.contains("Closed "), "{run2}");
+    assert!(run2.ends_with("Next: none\n"), "{run2}");
     assert_eq!(show_value(&s.main, &second)["status"], "closed");
 }
 
@@ -13382,6 +13934,7 @@ fn loop_cruise_stops_not_done_when_limit_words_are_only_quoted() {
     let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
     let s1 = cruise_setup("cruise-quoted-prose", &["claude", "codex"], dev);
     let id1 = add(&s1.main, "Cruise quoted prose");
+    cruise_prepare(&s1, &id1);
     let out1 = s1.ok(
         &["navigate", "cruise", &id1],
         &[("CRUISE_QUOTED_LIMIT", "dev:claude")],
@@ -13392,9 +13945,13 @@ fn loop_cruise_stops_not_done_when_limit_words_are_only_quoted() {
         )),
         "{out1}"
     );
-    assert!(out1.contains("Log: "), "{out1}");
     assert!(
-        out1.contains("Next: the navigator shows the log to the person and asks what to do\n"),
+        out1.contains(&format!("Stop: {id1} round 01: failed\n")),
+        "{out1}"
+    );
+    assert!(out1.contains("  Log: "), "{out1}");
+    assert!(
+        out1.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
         "{out1}"
     );
     assert!(!out1.contains("usage limit"), "{out1}");
@@ -13408,6 +13965,7 @@ fn loop_cruise_stops_not_done_when_limit_words_are_only_quoted() {
     let dev2 = r#"[{"agent":"codex","model":"m1","effort":"low"},{"agent":"claude","model":"m2","effort":"low"}]"#;
     let s2 = cruise_setup("cruise-quoted-json", &["codex", "claude"], dev2);
     let id2 = add(&s2.main, "Cruise quoted json");
+    cruise_prepare(&s2, &id2);
     let out2 = s2.ok(
         &["navigate", "cruise", &id2],
         &[
@@ -13424,9 +13982,13 @@ fn loop_cruise_stops_not_done_when_limit_words_are_only_quoted() {
         )),
         "{out2}"
     );
-    assert!(out2.contains("Log: "), "{out2}");
     assert!(
-        out2.contains("Next: the navigator shows the log to the person and asks what to do\n"),
+        out2.contains(&format!("Stop: {id2} round 01: failed\n")),
+        "{out2}"
+    );
+    assert!(out2.contains("  Log: "), "{out2}");
+    assert!(
+        out2.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
         "{out2}"
     );
     assert!(!out2.contains("usage limit"), "{out2}");
@@ -13444,7 +14006,9 @@ fn loop_cruise_keeps_done_work_even_with_a_limit_message_in_the_log() {
     let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
     let s = cruise_setup("cruise-limit-done", &["claude", "codex"], dev);
     let id = s.add("Cruise limit after done");
-    let out = s.ok(
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
         &["navigate", "cruise", &id],
         &[("CRUISE_LIMIT_AFTER_DONE", "dev:claude")],
     );
@@ -13484,44 +14048,43 @@ fn loop_cruise_stops_when_closer_ends_without_closing() {
         &["claude"],
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
-    let first = s.add("Cruise closer first");
-    let second = s.add("Cruise closer second");
-    let out = s.ok(
-        &["navigate", "cruise", &first, &second],
-        &[("CRUISE_SKIP_CLOSE", "1")],
-    );
+    let id = s.add("Cruise closer first");
+    cruise_prepare(&s, &id);
+    let out = s.ok(&["navigate", "cruise", &id], &[("CRUISE_SKIP_CLOSE", "1")]);
     assert!(
         out.contains(&format!(
-            "Step: dev {first}, agent claude, round 01, handoff written\n"
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
         )),
         "{out}"
     );
     assert!(
         out.contains(&format!(
-            "Step: lead {first}, agent claude, round 01, accepted\n"
+            "Step: lead {id}, agent claude, round 01, accepted\n"
         )),
         "{out}"
     );
     assert!(
         out.contains(&format!(
-            "Step: closer {first}, agent claude, round 01, not done\n"
+            "Step: closer {id}, agent claude, round 01, not done\n"
         )),
         "{out}"
     );
     assert!(
         !out.contains(&format!(
-            "Step: closer {first}, agent claude, round 01, closed\n"
+            "Step: closer {id}, agent claude, round 01, closed\n"
         )),
         "{out}"
     );
-    assert!(out.contains("Log: "), "{out}");
     assert!(
-        out.contains("Next: the navigator shows the log to the person and asks what to do\n"),
+        out.contains(&format!("Stop: {id} round 01: failed\n")),
         "{out}"
     );
-    assert!(!out.contains(&format!("Step: dev {second},")), "{out}");
-    assert_eq!(show_value(&s.main, &first)["status"], "review");
-    assert_eq!(show_value(&s.main, &second)["status"], "open");
+    assert!(out.contains("  Log: "), "{out}");
+    assert!(
+        out.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "review");
 }
 
 #[cfg(unix)]
@@ -13533,9 +14096,9 @@ fn loop_cruise_closer_without_finish_is_not_done() {
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
     let first = s.add("Cruise finish pending first");
-    let second = s.add("Cruise finish pending second");
+    cruise_prepare(&s, &first);
     let out = s.ok(
-        &["navigate", "cruise", &first, &second],
+        &["navigate", "cruise", &first],
         &[("CRUISE_SKIP_FINISH", "closer:claude")],
     );
     assert!(
@@ -13550,14 +14113,30 @@ fn loop_cruise_closer_without_finish_is_not_done() {
         )),
         "{out}"
     );
-    assert!(out.contains("Log: "), "{out}");
     assert!(
-        out.contains("Next: the navigator shows the log to the person and asks what to do\n"),
+        out.contains(&format!("Stop: {first} round 01: failed\n")),
         "{out}"
     );
-    assert!(!out.contains(&format!("Step: dev {second},")), "{out}");
+    assert!(out.contains("  Log: "), "{out}");
+    assert!(
+        out.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
+        "{out}"
+    );
     assert_eq!(show_value(&s.main, &first)["status"], "closed");
-    assert_eq!(show_value(&s.main, &second)["status"], "open");
+    let status = s.ok(&["status", &first], &[]);
+    assert!(
+        status.contains(&format!("Stop: {first} round 01: failed\n")),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!("Next: blt-loop answer {first} again --reason TEXT, or blt-loop answer {first} stop --reason TEXT\n")),
+        "{status}"
+    );
+    let answer = s.ok(
+        &["answer", &first, "stop", "--reason", "finish by hand"],
+        &[],
+    );
+    assert!(answer.contains("note by navigator"), "{answer}");
     assert_eq!(
         s.status_next(&first),
         format!("Next: blt-loop close {first} --finish (commits the files of {first})")
@@ -13573,18 +14152,22 @@ fn loop_cruise_runs_closer_again_for_finish_left_on_a_closed_issue() {
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
     let first = s.add("Cruise finish again first");
-    let second = s.add("Cruise finish again second");
+    cruise_prepare(&s, &first);
     let run1 = s.ok(
-        &["navigate", "cruise", &first, &second],
-        &[("CRUISE_SKIP_FINISH", "closer:claude")],
+        &["navigate", "cruise", &first],
+        &[("CRUISE_SKIP_FINISH_ONCE", "closer:claude")],
     );
     assert!(
-        run1.contains(&format!(
-            "Step: closer {first}, agent claude, round 01, not done\n"
-        )),
+        run1.contains(&format!("Stop: {first} round 01: failed\n")),
         "{run1}"
     );
-    let run2 = s.ok(&["navigate", "cruise", &first, &second], &[]);
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+    let answer = s.ok(&["answer", &first, "again", "--reason", "finish it"], &[]);
+    assert!(
+        answer.contains("Next: run blt-loop navigate cruise again"),
+        "{answer}"
+    );
+    let run2 = cruise_finish(&s, &["navigate", "cruise"], &[]);
     assert!(
         run2.contains(&format!(
             "Step: closer {first}, agent claude, round 01, closed\n"
@@ -13592,19 +14175,11 @@ fn loop_cruise_runs_closer_again_for_finish_left_on_a_closed_issue() {
         "{run2}"
     );
     assert!(
-        run2.contains(&format!(
-            "Step: dev {second}, agent claude, round 01, handoff written\n"
-        )),
+        run2.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
         "{run2}"
     );
-    assert!(
-        run2.contains(&format!(
-            "Step: closer {second}, agent claude, round 01, closed\n"
-        )),
-        "{run2}"
-    );
+    assert!(run2.ends_with("Next: none\n"), "{run2}");
     assert_eq!(show_value(&s.main, &first)["status"], "closed");
-    assert_eq!(show_value(&s.main, &second)["status"], "closed");
     assert!(!s.status_next(&first).contains("--finish"));
 }
 
@@ -13619,7 +14194,9 @@ fn loop_cruise_uses_next_closer_after_a_limit_with_finish_left() {
         closer,
     );
     let id = s.add("Cruise closer limit finish");
-    let out = s.ok(
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
         &["navigate", "cruise", &id],
         &[
             ("CRUISE_SKIP_FINISH", "closer:claude"),
@@ -13643,29 +14220,6 @@ fn loop_cruise_uses_next_closer_after_a_limit_with_finish_left() {
 }
 
 #[cfg(unix)]
-fn stats_profile(dev: (&str, &str), lead: (&str, &str)) -> String {
-    let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
-    json!({
-        "supervisor": {
-            "default": "one",
-            "profiles": {
-                "one": {
-                    "designer": role("claude", "m-des", "low"),
-                    "architect": role("claude", "m-arc", "low"),
-                    "dev": role(dev.0, dev.1, "low"),
-                    "audit": {
-                        "lead": role(lead.0, lead.1, "high"),
-                        "extra": []
-                    },
-                    "closer": role("claude", "m-clo", "low")
-                }
-            }
-        }
-    })
-    .to_string()
-}
-
-#[cfg(unix)]
 #[test]
 fn loop_stats_keep_rounds_by_agent_after_archive() {
     let s = cruise_setup(
@@ -13673,23 +14227,59 @@ fn loop_stats_keep_rounds_by_agent_after_archive() {
         &["claude", "codex"],
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
+    let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
+    s.write_loop_file(
+        &json!({
+            "supervisor": {
+                "default": "one",
+                "profiles": {
+                    "one": {
+                        "designer": role("claude", "m-des", "low"),
+                        "architect": role("claude", "m-arc", "low"),
+                        "dev": [role("claude", "m1", "low"), role("codex", "m2", "low")],
+                        "audit": {
+                            "lead": [role("claude", "m-lead", "high"), role("codex", "m-lead2", "high")],
+                            "extra": []
+                        },
+                        "closer": role("claude", "m-clo", "low")
+                    }
+                }
+            }
+        })
+        .to_string(),
+    );
     let id = s.add("Stats work");
     let key = key_of(&s.main, &id);
-    let stop = s.ok(
-        &["navigate", "cruise", &id],
-        &[("CRUISE_VERDICT_R01", "changes needed")],
-    );
+    cruise_prepare(&s, &id);
+    let env = [
+        ("CRUISE_VERDICT_R01", "changes needed"),
+        ("CRUISE_LIMIT_ROUND", "dev:claude:02 lead:claude:02"),
+    ];
+    let stop = s.ok(&["navigate", "cruise", &id], &env);
     assert!(
         stop.contains(&format!(
-            "Next: read .blt/docs/{key}/review/round-01/decision.md"
+            "Stop: {id} round 01: changes needed: P1 1, P2 1\n  Decision: .blt/docs/{key}/review/round-01/decision.md\n"
         )),
         "{stop}"
     );
-    s.write_loop_file(&stats_profile(("codex", "m2"), ("codex", "m-lead2")));
-    let done = s.ok(&["navigate", "cruise", &id], &[]);
+    let answer = s.ok(&["answer", &id, "rework", "--reason", "again"], &[]);
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let done = cruise_finish(&s, &["navigate", "cruise"], &[]);
     assert!(
         done.contains(&format!(
-            "Step: closer {id}, agent claude, round 02, closed"
+            "Step: dev {id}, agent codex, round 02, handoff written\n"
+        )),
+        "{done}"
+    );
+    assert!(
+        done.contains(&format!(
+            "Step: lead {id}, agent codex, round 02, accepted\n"
+        )),
+        "{done}"
+    );
+    assert!(
+        done.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
         )),
         "{done}"
     );
@@ -13953,10 +14543,10 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
         r#"{"agent": "codex", "model": "m", "effort": "e"}"#,
         "codex",
     )));
-    let out = s.ok(&["work", &id, "--profile", "lone"], &[]);
+    let out = s.legacy_ok(&["work", &id, "--profile", "lone"], &[]);
     assert!(
         out.contains(
-            "\nProfile: lone (--profile)\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\nExtra auditors: 0\n"
+            "\nProfile: lone (--profile)\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\nStops:   the supervisor asks the person; it answers only the preparation and the auditors\nExtra auditors: 0\n"
         ),
         "a profile with \"extra\": [] and an uninstalled agent only in a profile that is not chosen: {out}"
     );
@@ -13973,10 +14563,10 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     fs::write(&fake, FAKE_AGENT).unwrap();
     set_mode(&fake, 0o755);
     s.install_skill("codex");
-    let out = s.ok(&["work", &id], &[]);
+    let out = s.legacy_ok(&["work", &id], &[]);
     assert!(
         out.contains("\nProfile: mixed (")
-            && out.contains("\n  lead       claude, opus, max\n  audit-2    codex, gpt-x, high\n  audit-3    claude, opus, xhigh\n  closer     claude, haiku, low\nExtra auditors: 2\n"),
+            && out.contains("\n  lead       claude, opus, max\n  audit-2    codex, gpt-x, high\n  audit-3    claude, opus, xhigh\n  closer     claude, haiku, low\nStops:   the supervisor asks the person; it answers only the preparation and the auditors\nExtra auditors: 2\n"),
         "the default profile, with extra auditors from two agents: {out}"
     );
 }
@@ -14012,7 +14602,7 @@ fn loop_work_takes_the_default_profile_of_the_agent() {
         header(&["work", &id], &codex),
         "Profile: x (default for codex)"
     );
-    let again = s.ok(&["work", &id], &CLAUDE_SESSION);
+    let again = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
         again.contains("\nProfile: x (default for codex)\n"),
         "an attached run keeps its profile and its reason: {again}"
@@ -14150,7 +14740,7 @@ fn loop_sessions_run_the_agents() {
         &[],
         &format!("{id} has no running supervisor run.\nNext: the person runs blt-loop work {id}\n"),
     );
-    s.ok(&["work", &id], &[]);
+    s.legacy_ok(&["work", &id], &[]);
     s.refused(
         &["session", "start", &id, "design"],
         &[],
@@ -14293,7 +14883,7 @@ fn loop_sessions_run_the_agents() {
     let pids = fs::read_to_string(s.root.join("pids")).unwrap();
     let pids: Vec<&str> = pids.split_whitespace().collect();
     assert_eq!(pids.len(), 2);
-    let out = s.ok(&["work", &id], &[]);
+    let out = s.legacy_ok(&["work", &id], &[]);
     assert!(
         out.contains(
             "\nRunning sessions: 01-dev (attached: wait for them, do not start them again)\n"
@@ -14319,7 +14909,7 @@ fn loop_sessions_run_the_agents() {
         "has no running supervisor run.",
     );
 
-    s.ok(&["work", &id], &[]);
+    s.legacy_ok(&["work", &id], &[]);
     s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "fail")]);
     let out = s.wait_for(&id, &[]);
     assert!(
@@ -14543,7 +15133,7 @@ fn loop_renamed_commands_refuse_without_work() {
         "architect",
         format!("session one {id} arch"),
     );
-    s.ok(&["work", &id], &[]);
+    s.legacy_ok(&["work", &id], &[]);
     renamed(
         &["session", "start", &id, "designer"],
         "designer",
@@ -14938,7 +15528,7 @@ fn loop_file_accepts_agy_and_its_empty_effort() {
         agy_profile("gem", ""),
         agy_profile("gem", "high")
     ));
-    let out = s.ok(&["work", &id], &[]);
+    let out = s.legacy_ok(&["work", &id], &[]);
     assert!(
         out.contains("\n  dev        agy, gem, default effort\n  lead       agy, gem, high\n"),
         "{out}"
@@ -14999,7 +15589,7 @@ fn loop_work_without_a_loop_file_in_agy_and_its_skill_check() {
         "{err}"
     );
     s.install_skill("agy-config");
-    let out = s.ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
+    let out = s.legacy_ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
     assert!(
         out.contains("\nProfile: none: every role runs in agy with its default model and effort;"),
         "{out}"
@@ -15012,7 +15602,7 @@ fn loop_work_without_a_loop_file_in_agy_and_its_skill_check() {
         "has no blt-loop skill",
     );
     s.install_skill("agy");
-    s.ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
+    s.legacy_ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
     s.ok(&["session", "stop", &id], &[]);
     s.refused(
         &["work", &id],
@@ -15042,7 +15632,7 @@ fn loop_sessions_run_agy() {
     let id = add(&s.main, "Agy question");
     let key = key_of(&s.main, &id);
     let docs = format!(".blt/docs/{key}");
-    s.ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
+    s.legacy_ok(&["work", &id], &[("ANTIGRAVITY_AGENT", "1")]);
     let out = s.ok(
         &["session", "start", &id, "dev"],
         &[("FAKE_ACT", "question")],
@@ -15123,7 +15713,7 @@ fn loop_sessions_run_agy() {
         ("plain", vec!["--model", "gem-low"]),
     ] {
         let id = add(&s.main, &format!("Agy {profile}"));
-        s.ok(&["work", &id, "--profile", profile], &[]);
+        s.legacy_ok(&["work", &id, "--profile", profile], &[]);
         let before = s.calls().len();
         s.ok(&["session", "start", &id, "dev"], &[]);
         assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
@@ -15135,7 +15725,7 @@ fn loop_sessions_run_agy() {
     }
 
     let id = add(&s.main, "Agy without id");
-    s.ok(&["work", &id], &[]);
+    s.legacy_ok(&["work", &id], &[]);
     let out = s.ok(
         &["session", "start", &id, "dev"],
         &[("FAKE_ACT", "question"), ("FAKE_NO_ID", "1")],
@@ -15254,7 +15844,7 @@ fn loop_work_without_a_loop_file_in_opencode_and_its_skill_check() {
     );
 
     s.install_skill("codex");
-    let out = s.ok(&["work", &id], &[("OPENCODE", "1")]);
+    let out = s.legacy_ok(&["work", &id], &[("OPENCODE", "1")]);
     assert!(
         out.contains(
             "\nProfile: none: every role runs in opencode with its default model and effort;"
@@ -15265,7 +15855,7 @@ fn loop_work_without_a_loop_file_in_opencode_and_its_skill_check() {
     fs::remove_dir_all(home.join(".agents")).unwrap();
 
     s.install_skill("claude");
-    let out = s.ok(&["work", &id], &[("OPENCODE", "1")]);
+    let out = s.legacy_ok(&["work", &id], &[("OPENCODE", "1")]);
     assert!(
         out.contains(
             "\nProfile: none: every role runs in opencode with its default model and effort;"
@@ -15276,7 +15866,7 @@ fn loop_work_without_a_loop_file_in_opencode_and_its_skill_check() {
     fs::remove_dir_all(home.join(".claude")).unwrap();
 
     s.install_skill("opencode");
-    let out = s.ok(&["work", &id], &[("OPENCODE", "1")]);
+    let out = s.legacy_ok(&["work", &id], &[("OPENCODE", "1")]);
     assert!(
         out.contains(
             "\nProfile: none: every role runs in opencode with its default model and effort;"
@@ -15298,7 +15888,7 @@ fn loop_work_without_a_loop_file_in_opencode_and_its_skill_check() {
 fn loop_sessions_run_opencode() {
     let s = Supervised::new("sopencode-session", &["opencode"]);
     let id = add(&s.main, "Opencode session");
-    let out = s.ok(
+    let out = s.legacy_ok(
         &["work", &id],
         &[("OPENCODE", "1"), ("OPENCODE_SESSION_ID", "ses-supervisor")],
     );
@@ -15322,7 +15912,7 @@ fn loop_sessions_run_opencode() {
         config.contains("\n  dev        opencode, provider/model, high\n"),
         "{config}"
     );
-    let out = s.ok(&["work", &id], &[]);
+    let out = s.legacy_ok(&["work", &id], &[]);
     assert!(out.contains("\nProfile: solo (default)\n"), "{out}");
     let out = s.ok(
         &["session", "start", &id, "dev"],
@@ -15406,7 +15996,7 @@ fn loop_sessions_run_opencode() {
     assert_eq!(cells, ["20", "16", "14", "4"], "{report}");
 
     let failed = add(&s.main, "Opencode fail");
-    s.ok(&["work", &failed], &[]);
+    s.legacy_ok(&["work", &failed], &[]);
     let out = s.ok(
         &["session", "start", &failed, "dev"],
         &[("FAKE_ACT", "fail")],
@@ -15423,7 +16013,7 @@ fn loop_sessions_run_opencode() {
     );
 
     let id = add(&s.main, "Opencode without id");
-    s.ok(&["work", &id], &[]);
+    s.legacy_ok(&["work", &id], &[]);
     let out = s.ok(
         &["session", "start", &id, "dev"],
         &[("FAKE_ACT", "question"), ("FAKE_NO_ID", "1")],
@@ -15455,7 +16045,7 @@ fn loop_sessions_run_opencode() {
     );
 
     let noise = add(&s.main, "Opencode noise");
-    s.ok(&["work", &noise], &[]);
+    s.legacy_ok(&["work", &noise], &[]);
     s.ok(
         &["session", "start", &noise, "dev"],
         &[("FAKE_BRACE_NOISE", "1")],
@@ -15546,7 +16136,7 @@ fn loop_work_without_a_loop_file_in_devin_and_its_skill_check() {
     }
 
     s.install_skill("codex");
-    let out = s.ok(&["work", &id], &devin_env);
+    let out = s.legacy_ok(&["work", &id], &devin_env);
     assert!(
         out.contains(
             "\nProfile: none: every role runs in devin with its default model and effort;"
@@ -15561,7 +16151,7 @@ fn loop_work_without_a_loop_file_in_devin_and_its_skill_check() {
     assert_eq!(supervisor["session"], "");
     s.ok(&["session", "stop", &id], &[]);
 
-    let out = s.ok(&["work", &id], &ai_env);
+    let out = s.legacy_ok(&["work", &id], &ai_env);
     assert!(
         out.contains("\nProfile: none: every role runs in devin"),
         "{out}"
@@ -15590,7 +16180,7 @@ fn loop_sessions_run_devin() {
         "{config}"
     );
     let devin_env = [("DEVIN_TRACEPARENT", "00-trace-devin")];
-    let out = s.ok(&["work", &id], &devin_env);
+    let out = s.legacy_ok(&["work", &id], &devin_env);
     assert!(
         out.contains("\nProfile: solo (default for devin)\n"),
         "{out}"
@@ -15688,7 +16278,7 @@ fn loop_sessions_run_devin() {
     assert_eq!(cells, ["n/a", "n/a", "n/a", "n/a"], "{report}");
 
     let failed = add(&s.main, "Devin fail");
-    s.ok(&["work", &failed], &devin_env);
+    s.legacy_ok(&["work", &failed], &devin_env);
     let out = s.ok(
         &["session", "start", &failed, "dev"],
         &[("FAKE_ACT", "fail")],
@@ -15705,7 +16295,7 @@ fn loop_sessions_run_devin() {
     );
 
     let id = add(&s.main, "Devin without id");
-    s.ok(&["work", &id], &devin_env);
+    s.legacy_ok(&["work", &id], &devin_env);
     let out = s.ok(
         &["session", "start", &id, "dev"],
         &[("FAKE_ACT", "question"), ("FAKE_NO_ID", "1")],
@@ -15796,7 +16386,7 @@ fn loop_session_starts_a_failed_role_again() {
     let id = add(&s.main, "Restart");
     let key = key_of(&s.main, &id);
     let docs = format!(".blt/docs/{key}");
-    s.ok(&["work", &id], &[]);
+    s.legacy_ok(&["work", &id], &[]);
 
     s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "fail")]);
     assert!(
@@ -16026,9 +16616,9 @@ fn loop_file_with_invoke_and_without_supervisor() {
         &[],
         &format!("blt-loop: the loop file {file} has no \"supervisor\" key, and blt-loop cannot tell which agent runs this session.\nNext: the person runs blt-loop config to choose the agent and model of each role\n"),
     );
-    let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
-        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n"),
+        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nStops:   the supervisor asks the person; it answers only the preparation and the auditors\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n"),
         "{out}"
     );
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
@@ -16271,7 +16861,7 @@ fn loop_session_one_runs_one_role() {
         &[],
         "has no extra auditor 5",
     );
-    let out = s.ok(&["work", &id], &[]);
+    let out = s.legacy_ok(&["work", &id], &[]);
     assert!(
         out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\n"),
         "{out}"
@@ -16427,7 +17017,7 @@ fn loop_session_one_ends_its_run_when_the_start_fails() {
 fn loop_session_does_not_start_a_gone_role_again() {
     let s = Supervised::new("sgone", &["claude"]);
     let id = add(&s.main, "Gone");
-    s.ok(&["work", &id], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     let out = s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "sleep")]);
     let pid = out
         .lines()
@@ -16472,7 +17062,7 @@ fn loop_sessions_that_end_together_both_stay_recorded() {
     let id = add(&s.main, "Parallel");
     let key = key_of(&s.main, &id);
     let docs = format!(".blt/docs/{key}");
-    s.ok(&["work", &id], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     let state = fs::read_dir(s.root.join("state/blt-loop"))
         .unwrap()
         .map(|e| e.unwrap().path().join(&key))
@@ -16554,11 +17144,11 @@ fn loop_status_shows_the_last_line_of_a_session() {
 fn loop_work_keeps_its_run_and_round_limit() {
     let s = Supervised::new("srounds", &["claude"]);
     let id = add(&s.main, "Rounds");
-    s.ok(&["work", &id, "--rounds", "1"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &id, "--rounds", "1"], &CLAUDE_SESSION);
     s.ok(&["session", "start", &id, "dev"], &[]);
     s.wait_for(&id, &[]);
     into_review(&s.main, &id);
-    let out = s.ok(&["work", &id, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &id, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 0 of 1, review rounds: 1 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16572,7 +17162,7 @@ fn loop_work_keeps_its_run_and_round_limit() {
         &[],
         &format!("the run of {id} reached its limit of 1 review rounds; the run is stopped.\nNext: show blt-loop status {id} to the person and ask what to do; a new run starts with blt-loop work {id}\n"),
     );
-    let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\n")
             && !out.contains("stopped at its"),
@@ -16625,7 +17215,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
 
     let still = add(&s.main, "Still has rounds");
     let still_key = key_of(&s.main, &still);
-    s.ok(&["work", &still, "--rounds", "2"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &still, "--rounds", "2"], &CLAUDE_SESSION);
     s.ok(&["session", "start", &still, "dev"], &[]);
     s.wait_for(&still, &[]);
     into_review(&s.main, &still);
@@ -16633,7 +17223,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     s.ok(&["session", "start", &still, "audit"], &[]);
     s.wait_for(&still, &[]);
     ok(&s.main, &["rework", &still, "--reason", "again"]);
-    let out = s.ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 0 of 2, review rounds: 1 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16643,7 +17233,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     s.ok(&["session", "start", &still, "dev"], &[]);
     s.wait_for(&still, &[]);
     into_review(&s.main, &still);
-    let out = s.ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 0 of 2, review rounds: 2 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16657,7 +17247,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
         &s.main,
         &["note", &still, "--by", "lead", "designer first: fix text"],
     );
-    let out = s.ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 0 of 2, review rounds: 2 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16666,7 +17256,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
 
     let id = add(&s.main, "At review limit");
     let key = key_of(&s.main, &id);
-    s.ok(&["work", &id, "--rounds", "1"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &id, "--rounds", "1"], &CLAUDE_SESSION);
     let old_started = run_value(&s, &key, "started");
     s.ok(&["session", "start", &id, "dev"], &[]);
     s.wait_for(&id, &[]);
@@ -16681,7 +17271,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
         "no profile named \"bogus\"",
     );
     assert_eq!(run_value(&s, &key, "state"), "running");
-    let out = s.ok(
+    let out = s.legacy_ok(
         &["work", &id, "--profile", "other", "--rounds", "4"],
         &CLAUDE_SESSION,
     );
@@ -16699,7 +17289,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
 
     let ca = add(&s.main, "Contract audit limit");
     let ca_key = key_of(&s.main, &ca);
-    s.ok(&["work", &ca, "--rounds", "2"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &ca, "--rounds", "2"], &CLAUDE_SESSION);
     s.ok(&["session", "start", &ca, "audit"], &[]);
     s.wait_for(&ca, &[]);
     write_ca(
@@ -16725,7 +17315,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
         &s.main,
         &["note", &ca, "--by", "architect", "contract ready: fixed 1"],
     );
-    let out = s.ok(&["work", &ca, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 1 of 2, review rounds: 0 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16755,7 +17345,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
         &s.main,
         &["claim", &ca, "--by", "contract-auditor", "--force"],
     );
-    let out = s.ok(&["work", &ca, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 2 of 2, review rounds: 0 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16770,7 +17360,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     );
     ok(&s.main, &["unclaim", &ca]);
     let old_ca_started = run_value(&s, &ca_key, "started");
-    let out = s.ok(
+    let out = s.legacy_ok(
         &["work", &ca, "--profile", "other", "--rounds", "5"],
         &CLAUDE_SESSION,
     );
@@ -16788,7 +17378,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
 
     let ok_ca = add(&s.main, "No findings at limit");
     let ok_ca_key = key_of(&s.main, &ok_ca);
-    s.ok(&["work", &ok_ca, "--rounds", "1"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &ok_ca, "--rounds", "1"], &CLAUDE_SESSION);
     s.ok(&["session", "start", &ok_ca, "audit"], &[]);
     s.wait_for(&ok_ca, &[]);
     write_ca(&s.main, &ok_ca, &ok_ca_key, "no findings", "");
@@ -16802,7 +17392,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
             "contract audit: no findings",
         ],
     );
-    let out = s.ok(&["work", &ok_ca, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &ok_ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16811,7 +17401,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
 
     let to_dev = add(&s.main, "Go to dev at limit");
     let to_dev_key = key_of(&s.main, &to_dev);
-    s.ok(&["work", &to_dev, "--rounds", "1"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &to_dev, "--rounds", "1"], &CLAUDE_SESSION);
     s.ok(&["session", "start", &to_dev, "audit"], &[]);
     s.wait_for(&to_dev, &[]);
     write_ca(
@@ -16841,7 +17431,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
             "contract audit: go to dev",
         ],
     );
-    let out = s.ok(&["work", &to_dev, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &to_dev, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16879,7 +17469,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
 
     let q_ca = add(&s.main, "Question at contract audit limit");
     let q_key = key_of(&s.main, &q_ca);
-    s.ok(&["work", &q_ca, "--rounds", "1"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &q_ca, "--rounds", "1"], &CLAUDE_SESSION);
     s.ok(
         &["session", "start", &q_ca, "audit"],
         &[("FAKE_ACT", "question")],
@@ -16890,7 +17480,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
         format!("00-contract-audit: question for the person in {question}\n")
     );
     s.ok(&["audit", &q_ca], &[]);
-    let out = s.ok(&["work", &q_ca, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &q_ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16908,7 +17498,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
 
     let prep_ca = add(&s.main, "Unfinished preparation at limit");
     let prep_key = key_of(&s.main, &prep_ca);
-    s.ok(&["work", &prep_ca, "--rounds", "1"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &prep_ca, "--rounds", "1"], &CLAUDE_SESSION);
     ok(
         &s.main,
         &[
@@ -16936,7 +17526,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
         &s.main,
         &["note", &prep_ca, "--by", "designer", "design ready: done"],
     );
-    let out = s.ok(&["work", &prep_ca, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &prep_ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -16953,7 +17543,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
         ],
     );
     let old_prep_started = run_value(&s, &prep_key, "started");
-    let out = s.ok(
+    let out = s.legacy_ok(
         &["work", &prep_ca, "--profile", "other", "--rounds", "5"],
         &CLAUDE_SESSION,
     );
@@ -16968,7 +17558,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
 
     let busy = add(&s.main, "Running session at limit");
     let busy_key = key_of(&s.main, &busy);
-    s.ok(&["work", &busy, "--rounds", "1"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &busy, "--rounds", "1"], &CLAUDE_SESSION);
     s.ok(&["session", "start", &busy, "dev"], &[]);
     s.wait_for(&busy, &[]);
     into_review(&s.main, &busy);
@@ -16978,7 +17568,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
         &[("FAKE_ACT", "sleep")],
     );
     ok(&s.main, &["rework", &busy, "--reason", "again"]);
-    let out = s.ok(&["work", &busy, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &busy, "--rounds", "5"], &CLAUDE_SESSION);
     s.ok(&["session", "stop", &busy], &[]);
     assert!(
         out.contains("\nRun:   attached to the run started ")
@@ -16989,7 +17579,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
 
     let pf = add(&s.main, "Partial fix at limit");
     let pf_key = key_of(&s.main, &pf);
-    s.ok(&["work", &pf, "--rounds", "1"], &CLAUDE_SESSION);
+    s.legacy_ok(&["work", &pf, "--rounds", "1"], &CLAUDE_SESSION);
     ok(
         &s.main,
         &["note", &pf, "--by", "designer", "design ready: initial"],
@@ -17021,7 +17611,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
         &s.main,
         &["note", &pf, "--by", "designer", "design ready: fixed CA1"],
     );
-    let out = s.ok(&["work", &pf, "--rounds", "5"], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &pf, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
             && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
@@ -17038,7 +17628,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
         ],
     );
     let old_pf_started = run_value(&s, &pf_key, "started");
-    let out = s.ok(
+    let out = s.legacy_ok(
         &["work", &pf, "--profile", "other", "--rounds", "5"],
         &CLAUDE_SESSION,
     );
@@ -17068,7 +17658,7 @@ fn loop_status_names_the_agent_of_each_document() {
             "preparation: the issue was already open",
         ],
     );
-    s.ok(&["work", &id], &[]);
+    s.legacy_ok(&["work", &id], &[]);
     s.ok(&["session", "start", &id, "dev"], &[]);
     s.wait_for(&id, &[]);
     let out = s.ok(&["dev", &id], &[]);
@@ -17168,15 +17758,13 @@ fn loop_session_starts_the_contract_auditor() {
         );
         next
     };
-    let out = s.ok(&["work", &id, "--profile", "other"], &[]);
+    let out = s.legacy_ok(&["work", &id, "--profile", "other"], &[]);
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
-        "contract audit <needed|not needed|done by hand>: <reason>\"`.".to_owned(),
-        format!("`blt-loop session start {id} audit`."),
-        "- `changes needed`, at contract audit N (or any later one): show the findings to the person and ask: one more audit, or go to the developer with the open findings as contract notes."
-            .to_owned(),
-        "then follow the `changes needed` rule above;".to_owned(),
-        "`--rounds` limits contract audits and review rounds, each on its own.".to_owned(),
+        "blt-loop runs one engine that starts every role in its own new session; you do no role's work.".to_owned(),
+        "a stop: read its block.".to_owned(),
+        "`contract audit limit`".to_owned(),
+        "`changes needed` is not a stop in `work`: the engine starts the developer of the next round at once.".to_owned(),
     ] {
         assert!(prose.contains(&rule), "supervisor lacks {rule:?}: {out}");
     }
@@ -17411,7 +17999,7 @@ fn loop_session_starts_the_contract_auditor() {
     let proposal = ok(&s.main, &["add", "Proposal", "--proposed"])
         .trim()
         .to_string();
-    s.ok(&["work", &proposal, "--profile", "lone"], &[]);
+    s.legacy_ok(&["work", &proposal, "--profile", "lone"], &[]);
     s.refused(
         &["session", "start", &proposal, "audit"],
         &[],
@@ -17429,7 +18017,7 @@ fn loop_next_step_omits_refused_optional_roles() {
     let id = add(&s.main, "Optional next");
     let key = key_of(&s.main, &id);
     let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
-    s.ok(&["work", &id, "--profile", "lone", "--rounds", "1"], &[]);
+    s.legacy_ok(&["work", &id, "--profile", "lone", "--rounds", "1"], &[]);
 
     s.ok(&["session", "start", &id, "arch"], &[("FAKE_ACT", "fail")]);
     assert!(
@@ -17512,7 +18100,7 @@ fn loop_next_step_omits_refused_optional_roles() {
     let id2 = add(&s.main, "Audit limit and go to dev");
     let key2 = key_of(&s.main, &id2);
     let report2 = s.main.join(format!(".blt/docs/{key2}/contract-audit.md"));
-    s.ok(&["work", &id2, "--profile", "lone", "--rounds", "1"], &[]);
+    s.legacy_ok(&["work", &id2, "--profile", "lone", "--rounds", "1"], &[]);
     s.ok(&["session", "start", &id2, "audit"], &[]);
     assert_eq!(
         s.wait_for(&id2, &[]),
@@ -17571,7 +18159,7 @@ fn loop_next_step_omits_refused_optional_roles() {
 
     let id3 = add(&s.main, "Stopped review run");
     into_review(&s.main, &id3);
-    s.ok(&["work", &id3, "--profile", "lone"], &[]);
+    s.legacy_ok(&["work", &id3, "--profile", "lone"], &[]);
     assert_eq!(
         s.status_next(&id3),
         format!("Next: blt-loop audit {id3} (the lead)")
@@ -17664,7 +18252,7 @@ fn loop_work_shows_preparation_done_by_hand() {
         note("contract-auditor", &format!("contract audit: {verdict}"));
     };
     let header = || {
-        let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+        let out = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
         out.split_once("\n--- instructions ---\n")
             .unwrap()
             .0
@@ -17748,7 +18336,7 @@ fn loop_work_shows_preparation_done_by_hand() {
     ));
     fs::create_dir_all(lone_report.parent().unwrap()).unwrap();
     fs::write(&lone_report, "## Verdict\n\nno findings\n").unwrap();
-    let out = s.ok(&["work", &lone], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &lone], &CLAUDE_SESSION);
     assert!(
         out.contains(
             "\nContract audit: no findings (no contract-auditor note: the order is not known)\n"
@@ -17757,17 +18345,12 @@ fn loop_work_shows_preparation_done_by_hand() {
     );
 
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let named = format!(" status {lone}` names that role.");
     for rule in [
-        named.as_str(),
-        "Open, or claimed by the designer, the architect or the contract auditor, and the header has no `Preparation:` line",
-        "A designer or architect with `reviewed` is done. Do not run it again, unless `Contract audit:` says `changes needed`, has no later note of that role, and `Next:` of `",
-        "names that role. If `Next:` says to change the contract by hand, show the findings to the person and ask what to do; do not run the contract audit again.",
-        "A contract audit with `no findings` or `accepted with notes` and no later designer or architect note is done.",
-        "A contract audit that ran and is not done is needed.",
-        "contract audit <needed|not needed|done by hand>: <reason>\"`.",
-        "run the roles that `Next:` of",
-        "If `Next:` says to change the contract by hand, show the findings to the person and ask what to do.",
+        "Use the header lines `Designer:`, `Architect:`, `Contract audit:` and the role notes.",
+        "Work already done is done: a designer or architect with `reviewed` is done, unless `Contract audit:` says `changes needed`, has no later note of that role, and `Next:` of",
+        "names that role. A contract audit with `no findings` or `accepted with notes` and no later designer or architect note is done.",
+        "`auditors`: choose `lead` or `extra` as in `preparation`, and answer with the command in the block and a reason.",
+        "a stop: read its block.",
     ] {
         assert!(prose.contains(rule), "supervisor lacks {rule:?}: {out}");
     }
@@ -18131,7 +18714,7 @@ fn loop_rounds_limits_each_loop() {
     };
 
     let id = add(&s.main, "Profile rounds");
-    let header = clean(&["work", &id]);
+    let header = s.legacy_ok(&["work", &id], &[]);
     assert!(
         header.contains("\nRun:   new; contract audits: 0 of 2, review rounds: 0 of 2\n"),
         "{header}"
@@ -18156,7 +18739,7 @@ fn loop_rounds_limits_each_loop() {
             "contract audit: one more audit",
         ],
     );
-    let header = s.ok(&["work", &id], &[]);
+    let header = s.legacy_ok(&["work", &id], &[]);
     assert!(
         header.contains("; contract audits: 2 of 3, review rounds: 0 of 2\n"),
         "{header}"
@@ -18168,14 +18751,14 @@ fn loop_rounds_limits_each_loop() {
     s.wait_for(&id, &[]);
 
     let flag = add(&s.main, "Flag rounds");
-    let header = s.ok(&["work", &flag, "--rounds", "1"], &[]);
+    let header = s.legacy_ok(&["work", &flag, "--rounds", "1"], &[]);
     assert!(
         header.contains("\nRun:   new; contract audits: 0 of 1, review rounds: 0 of 1\n"),
         "{header}"
     );
 
     let named = add(&s.main, "Named profile rounds");
-    let header = clean(&["work", &named, "--profile", "other"]);
+    let header = s.legacy_ok(&["work", &named, "--profile", "other"], &[]);
     assert!(
         header.contains("\nRun:   new; contract audits: 0 of 10, review rounds: 0 of 10\n")
             && header.contains("\nProfile: other ("),
@@ -18183,7 +18766,7 @@ fn loop_rounds_limits_each_loop() {
     );
 
     let to_dev = add(&s.main, "Go to dev");
-    let header = s.ok(&["work", &to_dev, "--rounds", "2"], &[]);
+    let header = s.legacy_ok(&["work", &to_dev, "--rounds", "2"], &[]);
     assert!(
         header.contains("\nRun:   new; contract audits: 0 of 2, review rounds: 0 of 2\n"),
         "{header}"
@@ -18262,7 +18845,7 @@ fn loop_status_audit_limit_ignores_one_runs() {
             "{status}"
         );
     }
-    let header = s.ok(&["work", &id], &[]);
+    let header = s.legacy_ok(&["work", &id], &[]);
     assert!(
         header.contains("\nRun:   new; contract audits: 2 of 3, review rounds: 0 of 3\n"),
         "{header}"
@@ -18270,7 +18853,7 @@ fn loop_status_audit_limit_ignores_one_runs() {
 
     let kept = add(&s.main, "Kept limit");
     let kept_key = key_of(&s.main, &kept);
-    let header = s.ok(&["work", &kept, "--rounds", "5"], &[]);
+    let header = s.legacy_ok(&["work", &kept, "--rounds", "5"], &[]);
     assert!(
         header.contains("\nRun:   new; contract audits: 0 of 5, review rounds: 0 of 5\n"),
         "{header}"
@@ -18383,14 +18966,14 @@ fn loop_contract_audit_limit_and_person_answer() {
         .unwrap();
     };
     let work_header = |issue: &str| {
-        let out = s.ok(&["work", issue], &[]);
+        let out = s.legacy_ok(&["work", issue], &[]);
         out.split_once("\n--- instructions ---\n")
             .unwrap()
             .0
             .to_owned()
     };
 
-    s.ok(&["work", &id], &[]);
+    s.legacy_ok(&["work", &id], &[]);
     s.ok(&["session", "start", &id, "audit"], &[("FAKE_ACT", "fail")]);
     assert!(
         s.wait_for(&id, &[])
@@ -18564,7 +19147,7 @@ fn loop_contract_audit_limit_and_person_answer() {
     let id_p3 = add(&s.main, "Accepted with notes flow");
     let key_p3 = key_of(&s.main, &id_p3);
     let docs_p3 = format!(".blt/docs/{key_p3}");
-    s.ok(&["work", &id_p3], &[]);
+    s.legacy_ok(&["work", &id_p3], &[]);
     s.ok(&["session", "start", &id_p3, "arch"], &[]);
     s.wait_for(&id_p3, &[]);
     s.ok(&["session", "start", &id_p3, "audit"], &[]);
@@ -18624,7 +19207,7 @@ fn loop_contract_audit_limit_and_person_answer() {
             ],
         );
     }
-    s.ok(&["work", &by_hand], &[]);
+    s.legacy_ok(&["work", &by_hand], &[]);
     s.refused(
         &["session", "start", &by_hand, "audit"],
         &[],
@@ -19053,11 +19636,17 @@ fn loop_closer_refuses_a_handoff_with_head_none() {
         )
     );
     assert!(!err.contains("fatal: Not a valid object name"), "{err}");
-    assert_eq!(
-        closer_git(&root, &["status", "--porcelain", "--untracked-files=all"]),
-        before,
-        "the refusal must not change the repository"
-    );
+    let after: String = closer_git(&root, &["status", "--porcelain", "--untracked-files=all"])
+        .lines()
+        .filter(|line| !line.contains("xdg/blt-loop/"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let before: String = before
+        .lines()
+        .filter(|line| !line.contains("xdg/blt-loop/"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(after, before, "the refusal must not change the repository");
     assert_eq!(
         fs::read(&handoff).unwrap(),
         handoff_before,
@@ -23875,7 +24464,8 @@ fn loop_shows_people_only_the_usage_forms() {
             "session answer ID QUESTION-FILE",
             "session stop ID",
             "session probe AGENT MODEL EFFORT",
-            "navigate cruise ID... [--profile NAME]",
+            "navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N]",
+            "navigate cruise stop [ID...]",
             "navigate make",
             "navigate place DIR",
             "navigate commit",
@@ -24171,19 +24761,25 @@ fn archive_check_git_show(cwd: &Path, summary: &str, want: &[(&str, &[u8])]) {
 
 #[cfg(unix)]
 fn archive_snapshot(d: &Path) -> (String, Vec<u8>, String) {
+    let status = closer_git(
+        d,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--ignored",
+            "--untracked-files=all",
+        ],
+    );
+    let status = status
+        .lines()
+        .filter(|line| !line.contains("xdg/blt-loop/"))
+        .map(|line| format!("{line}\n"))
+        .collect();
     (
         closer_git(d, &["rev-parse", "HEAD"]),
         fs::read(d.join(".git/index")).unwrap(),
-        closer_git(
-            d,
-            &[
-                "--no-optional-locks",
-                "status",
-                "--porcelain",
-                "--ignored",
-                "--untracked-files=all",
-            ],
-        ),
+        status,
     )
 }
 
@@ -34119,12 +34715,17 @@ fn loop_report_states_and_refusals() {
 fn loop_work_tells_the_supervisor_to_show_the_report() {
     let s = Supervised::new("sreportstep", &["claude"]);
     let id = add(&s.main, "Report step");
-    let out = s.ok(&["work", &id], &CLAUDE_SESSION);
+    let out = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    let step = format!(
-        "6. **Closer:** when the lead accepts, `blt-loop session start {id} close`. When it ends, tell the person the `Commit:` or `Not committed:` line that wait printed, if there is one, and show `blt-loop status {id}`. Then run `blt-loop report {id}` and put its exact output in a code block before `Next:`. If it fails, say so in one line and go on."
+    assert!(
+        prose.contains("It prints `Step:` lines, `Stop:` blocks and the closer `Commit:` or `Not committed:` line."),
+        "{out}"
     );
-    assert!(prose.contains(&step), "{out}");
+    assert!(
+        prose.contains("the end of the run: show the report in the output, then the end lines."),
+        "{out}"
+    );
+    let _ = id;
 }
 
 #[cfg(unix)]
@@ -34145,7 +34746,7 @@ fn loop_records_the_parts_the_run_and_the_supervisor() {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
     };
-    let work = s.ok(&["work", &id], &env);
+    let work = s.legacy_ok(&["work", &id], &env);
     assert!(
         work.contains("contract audits: 0 of 3, review rounds: 0 of 3"),
         "{work}"
@@ -34207,7 +34808,7 @@ fn loop_records_the_parts_the_run_and_the_supervisor() {
     }
 
     let before = s.ok(&["status", &id], &[]);
-    let again = s.ok(&["work", &id], &env);
+    let again = s.legacy_ok(&["work", &id], &env);
     assert!(
         again.contains("contract audits: 0 of 3, review rounds: 0 of 3"),
         "{again}"
@@ -45722,7 +46323,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate cruise ID... [--profile NAME] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+            "blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
         ),
         "{err}"
     );
@@ -54847,4 +55448,5359 @@ fn loop_navigator_dangling_legacy_move_id_reserved_for_open_and_move() {
             "{out}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_preparation_stops_and_answers() {
+    let s = cruise_setup(
+        "engine-prep",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Prep");
+    let key = key_of(&s.main, &id);
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "supervisor",
+        "preparation: the issue was already open",
+    ]);
+    let first = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        first.contains(&format!(
+            "Stop: {id} round 00: preparation\n  Designer: not reviewed\n  Architect: not reviewed\n  Contract audit: none\n  Preparation: "
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains("preparation: the issue was already open\n"),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!(
+            "  Answer:   blt-loop answer {id} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT\n"
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!("  {id}  stop: preparation\n")),
+        "{first}"
+    );
+    assert!(first.contains("Next: answer each stop above"));
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{status}"
+    );
+    assert!(status.contains(&format!(
+        "Next: blt-loop answer {id} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT\n"
+    )), "{status}");
+
+    let err = s.run(
+        &["answer", &id, "prepare", "designer=needed", "--reason", "x"],
+        &[],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: prepare needs designer=, architect=, contract-audit= and auditors=.\nNext: blt-loop answer {id} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT\n"
+        )
+    );
+    let err = s.run(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=maybe",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+            "--reason",
+            "x",
+        ],
+        &[],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: designer=maybe is not valid; use needed, no or done.\nNext: blt-loop answer {id} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT\n"
+        )
+    );
+    let err = s.run(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=needed",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+        ],
+        &[],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: --reason TEXT is needed.\nNext: blt-loop answer {id} prepare designer=needed architect=no contract-audit=no auditors=lead --reason TEXT\n"
+        )
+    );
+    let err = s.run(&["answer", &id, "rework", "--reason", "x"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: the stop of {id} (preparation) takes prepare, not rework.\nNext: blt-loop answer {id} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT\n"
+        )
+    );
+    let answer = s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=needed",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+            "--reason",
+            "the user sees a change",
+        ],
+        &[],
+    );
+    assert!(
+        answer.contains(&format!(
+            "Answer: {id} preparation round 00: prepare (note by navigator)\nNext: run blt-loop navigate cruise again\n"
+        )),
+        "{answer}"
+    );
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains("preparation: designer needed, architect not needed, contract audit not needed, auditors lead: the user sees a change"),
+        "{shown}"
+    );
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: designer {id}, agent claude, round 00, design ready\n"
+        )),
+        "{rest}"
+    );
+    assert!(!rest.contains(&format!("Step: architect {id}")), "{rest}");
+    assert!(
+        !rest.contains(&format!("Step: contract-auditor {id}")),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let _ = key;
+
+    let auditor = s.add("Auditors copy");
+    s.blt_ok(&[
+        "note",
+        &auditor,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect done by hand, contract audit needed: old",
+    ]);
+    let out = s.ok(&["navigate", "cruise", &auditor], &[]);
+    assert!(
+        out.contains(&format!(
+            "Stop: {auditor} round 00: auditors\n  Preparation: "
+        )),
+        "{out}"
+    );
+    let err = s.run(
+        &[
+            "answer",
+            &auditor,
+            "prepare",
+            "designer=no",
+            "auditors=lead",
+            "--reason",
+            "x",
+        ],
+        &[],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: the auditors stop of {auditor} takes only auditors=.\nNext: blt-loop answer {auditor} prepare auditors=lead|extra --reason TEXT\n"
+        )
+    );
+    let err = s.run(
+        &[
+            "answer",
+            &auditor,
+            "prepare",
+            "auditors=maybe",
+            "--reason",
+            "x",
+        ],
+        &[],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: auditors=maybe is not valid; use lead or extra.\nNext: blt-loop answer {auditor} prepare auditors=lead|extra --reason TEXT\n"
+        )
+    );
+    let answer = s.ok(
+        &[
+            "answer",
+            &auditor,
+            "prepare",
+            "auditors=extra",
+            "--reason",
+            "several reviews",
+        ],
+        &[],
+    );
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let shown = s.blt_ok(&["show", &auditor]);
+    assert!(
+        shown.contains("preparation: designer not needed, architect done by hand, contract audit needed, auditors extra: several reviews"),
+        "{shown}"
+    );
+    let out = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        out.contains(&format!(
+            "Step: contract-auditor {auditor}, agent claude, round 00, no findings\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &auditor)["status"], "closed");
+    let _ = key;
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_auditors_after_preparation_and_first_part() {
+    let s = cruise_setup(
+        "engine-auditors",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Already dev");
+    s.blt_ok(&["claim", &id, "--by", "dev"]);
+    let out = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 00: auditors\n  Preparation: none\n"
+        )),
+        "{out}"
+    );
+    let err = s.run(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=no",
+            "auditors=lead",
+            "--reason",
+            "x",
+        ],
+        &[],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: the auditors stop of {id} takes only auditors=.\nNext: blt-loop answer {id} prepare auditors=lead|extra --reason TEXT\n"
+        )
+    );
+    let answer = s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "auditors=lead",
+            "--reason",
+            "simple",
+        ],
+        &[],
+    );
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains("preparation: designer not asked, architect not asked, contract audit not asked, auditors lead: simple"),
+        "{shown}"
+    );
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+
+    let reason = s.add("Reason first part");
+    s.blt_ok(&[
+        "note", &reason, "--by", "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: architect needed later",
+    ]);
+    let out = cruise_finish(&s, &["navigate", "cruise", &reason], &[]);
+    assert!(!out.contains(&format!("Step: architect {reason}")), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: dev {reason}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &reason)["status"], "closed");
+
+    let old = s.add("Old reason");
+    s.blt_ok(&[
+        "note",
+        &old,
+        "--by",
+        "supervisor",
+        "preparation: designer needed, contract audit needed: architect not needed later",
+    ]);
+    let out = s.ok(&["navigate", "cruise", &old], &[]);
+    assert!(
+        out.contains(&format!("Stop: {old} round 00: preparation\n")),
+        "{out}"
+    );
+    assert!(out.contains("  Preparation: "), "{out}");
+    let stopped = s.ok(&["navigate", "cruise", "stop", &old], &[]);
+    assert!(stopped.contains(&format!("Stopped: {old} (")), "{stopped}");
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+
+    let close_step = s.add("Close step");
+    s.ok(&["dev", &close_step], &[]);
+    let key = key_of(&s.main, &close_step);
+    let handoff = round_handoff(&s.main, &close_step, 1);
+    let fingerprint = s.ok(&["fingerprint"], &[]).trim().to_string();
+    let text: String = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("Fingerprint:") {
+                format!("Fingerprint: {fingerprint}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&handoff, text).unwrap();
+    s.blt_ok(&["review", &close_step, "--summary", "round 01: done"]);
+    let decision = s
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+    fs::create_dir_all(decision.parent().unwrap()).unwrap();
+    fs::write(
+        &decision,
+        "# Decision\n\n## Verdict\n\naccepted\n\n## Changes\n",
+    )
+    .unwrap();
+    let out = cruise_finish(&s, &["navigate", "cruise", &close_step], &[]);
+    assert!(!out.contains("Stop: "), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: closer {close_step}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &close_step)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_not_ready_stops_and_again() {
+    let s = cruise_setup(
+        "engine-notready",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = ok(&s.main, &["add", "Proposed", "--proposed"])
+        .trim()
+        .to_string();
+    let out = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: not ready: proposed\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  Issue: {id} (proposed)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  By hand: a person approves it (blt approve {id})\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{out}"
+    );
+    assert!(out.contains(&format!("  {id}  stop: not ready\n")), "{out}");
+    assert!(
+        out.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n")
+    );
+    let err = s.run(&["answer", &id, "stop", "--reason", "later"], &[]);
+    assert!(
+        err.status.success(),
+        "{}",
+        String::from_utf8_lossy(&err.stderr)
+    );
+    let stopped = s.ok(&["navigate", "cruise"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+
+    let s2 = cruise_setup(
+        "engine-notready2",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let deferred = s2.add("Deferred");
+    s2.blt_ok(&["defer", &deferred, "--until", "2999-01-01"]);
+    let out = s2.ok(&["navigate", "cruise", &deferred], &[]);
+    assert!(
+        out.contains(&format!("Stop: {deferred} round 00: not ready: deferred\n")),
+        "{out}"
+    );
+
+    let claimed = add(&s2.main, "Claimed");
+    s2.blt_ok(&["claim", &claimed, "--by", "bob"]);
+    let out = s2.ok(&["navigate", "cruise", &claimed], &[]);
+    assert!(
+        out.contains(&format!(
+            "Stop: {claimed} round 00: not ready: claimed by bob\n"
+        )),
+        "{out}"
+    );
+    let shown = s2.blt_ok(&["show", &claimed]);
+    assert!(
+        !shown.contains("preparation: the issue was already claimed"),
+        "{shown}"
+    );
+
+    let blocker = s2.add("Blocker");
+    let blocked = s2.add("Blocked");
+    s2.blt_ok(&["dep", "add", &blocked, &blocker]);
+    let out = s2.ok(&["navigate", "cruise", &blocked], &[]);
+    assert!(
+        out.contains(&format!(
+            "Stop: {blocked} round 00: not ready: blocked by {blocker}\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  Issue: {blocked} (open)\n")),
+        "{out}"
+    );
+    let _ = blocked;
+    let _ = blocker;
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_not_ready_again_checks_after_fix() {
+    let s = cruise_setup(
+        "engine-notready-again",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = ok(&s.main, &["add", "Again", "--proposed"])
+        .trim()
+        .to_string();
+    let out = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: not ready: proposed\n")),
+        "{out}"
+    );
+    s.blt_ok(&["approve", &id]);
+    let ans = s.ok(&["answer", &id, "again", "--reason", "approved"], &[]);
+    assert!(
+        ans.contains(&format!(
+            "Answer: {id} not ready round 00: again (note by navigator)\n"
+        )),
+        "{ans}"
+    );
+    let out = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{out}"
+    );
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains("not ready round 00: again: approved"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("preparation: the issue was already claimed"),
+        "{shown}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains(&format!("Stopped: {id} (")), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_retries_and_failed_stop() {
+    let s = cruise_setup(
+        "engine-retry",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Retry once");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[("CRUISE_FAIL_ONCE", "dev:claude")],
+    );
+    let retry = format!("Step: dev {id}, agent claude, round 01, retry after exit code 1\n");
+    let retry_at = out.find(&retry).expect("retry step");
+    let handoff_at = out
+        .find(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        ))
+        .expect("handoff");
+    assert!(retry_at < handoff_at, "{out}");
+    assert_eq!(
+        out.matches(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        ))
+        .count(),
+        2,
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+
+    let s2 = cruise_setup(
+        "engine-failed",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let failed = s2.add("Always fail");
+    cruise_prepare(&s2, &failed);
+    let out = s2.ok(
+        &["navigate", "cruise", &failed],
+        &[("CRUISE_FAIL_ALWAYS", "dev:claude"), ("BLT_LOOP_WAIT", "2")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {failed}, agent claude, round 01, retry after exit code 1\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {failed}, agent claude, round 01, not done\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("Stop: {failed} round 01: failed\n")),
+        "{out}"
+    );
+    assert_eq!(out.matches("  Log: ").count(), 2, "{out}");
+    assert!(out.contains(&format!(
+        "  Answer:   blt-loop answer {failed} again --reason TEXT\n            blt-loop answer {failed} stop --reason TEXT\n"
+    )), "{out}");
+    assert_eq!(show_value(&s2.main, &failed)["status"], "claimed");
+    let calls = fs::read_to_string(s2.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev claude {failed}\n")).count(),
+        2,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_fingerprint_again_runs_lead() {
+    let s = cruise_setup(
+        "engine-fingerprint-again",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Fingerprint again");
+    let key = key_of(&s.main, &id);
+    s.ok(&["dev", &id], &[]);
+    let handoff = round_handoff(&s.main, &id, 1);
+    let fingerprint = s.ok(&["fingerprint"], &[]).trim().to_string();
+    let text: String = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("Fingerprint:") {
+                format!("Fingerprint: {fingerprint}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&handoff, text).unwrap();
+    s.blt_ok(&["review", &id, "--summary", "round 01: done"]);
+    let worktree = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("Worktree: "))
+        .unwrap()
+        .to_string();
+    let changed = Path::new(&worktree).join("code.txt");
+    let original = fs::read(&changed).ok();
+    fs::write(&changed, "changed\n").unwrap();
+    cruise_prepare(&s, &id);
+    let out = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: fingerprint\n")),
+        "{out}"
+    );
+    match original {
+        Some(bytes) => fs::write(&changed, bytes).unwrap(),
+        None => {
+            let _ = fs::remove_file(&changed);
+        }
+    }
+    let err = s.run(&["answer", &id, "again", "--reason", "restored"], &[]);
+    assert!(
+        err.status.success(),
+        "{}",
+        String::from_utf8_lossy(&err.stderr)
+    );
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: lead {id}, agent claude, round 01, accepted\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let _ = key;
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_contract_by_hand_and_audit_limit() {
+    let s = cruise_setup(
+        "engine-ca-hand",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Contract by hand");
+    let key = key_of(&s.main, &id);
+    s.blt_ok(&[
+        "note", &id, "--by", "navigator",
+        "preparation: designer not needed, architect not needed, contract audit needed, auditors lead: review contract",
+    ]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_CA_VERDICT", "changes needed")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: contract-auditor {id}, agent claude, round 00, changes needed\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 00: contract by hand: P2 1\n  Contract audit: .blt/docs/{key}/contract-audit.md\n  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{out}"
+    );
+    let stopped = s.ok(&["answer", &id, "stop", "--reason", "change by hand"], &[]);
+    assert!(stopped.contains("note by navigator"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+
+    let s2 = cruise_setup(
+        "engine-ca-limit",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id2 = s2.add("Contract audit limit");
+    let key2 = key_of(&s2.main, &id2);
+    s2.blt_ok(&["note", &id2, "--by", "designer", "design ready: done"]);
+    s2.blt_ok(&["note", &id2, "--by", "architect", "contract ready: done"]);
+    s2.blt_ok(&[
+        "note", &id2, "--by", "navigator",
+        "preparation: designer done by hand, architect done by hand, contract audit needed, auditors lead: check",
+    ]);
+    let out = s2.ok(
+        &["navigate", "cruise", &id2, "--rounds", "1"],
+        &[("CRUISE_CA_CHANGES_ONCE", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id2} round 00: contract audit limit\n  Contract audit: .blt/docs/{key2}/contract-audit.md\n  Count: 1 of 1\n  Answer:   blt-loop answer {id2} one-more-audit --reason TEXT\n            blt-loop answer {id2} go-to-dev --reason TEXT\n            blt-loop answer {id2} stop --reason TEXT\n"
+        )),
+        "{out}"
+    );
+    let answer = s2.ok(
+        &["answer", &id2, "one-more-audit", "--reason", "important"],
+        &[],
+    );
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let shown = s2.blt_ok(&["show", &id2]);
+    assert!(
+        shown.contains("contract audit: one more audit: important"),
+        "{shown}"
+    );
+    let rest = cruise_finish(&s2, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: contract-auditor {id2}, agent claude, round 00, no findings\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id2}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s2.main, &id2)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_extra_auditors_run_at_the_same_time() {
+    let s = cruise_setup(
+        "engine-extra",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
+    s.write_loop_file(
+        &json!({
+            "supervisor": {
+                "default": "one",
+                "profiles": {
+                    "one": {
+                        "designer": role("claude", "m-des", "low"),
+                        "architect": role("claude", "m-arc", "low"),
+                        "dev": role("claude", "m1", "low"),
+                        "audit": {
+                            "lead": role("claude", "m-lead", "high"),
+                            "extra": [role("claude", "m-e2", "low"), role("claude", "m-e3", "low")]
+                        },
+                        "closer": role("claude", "m-clo", "low")
+                    }
+                }
+            }
+        })
+        .to_string(),
+    );
+    let id = s.add("Extra auditors");
+    let key = key_of(&s.main, &id);
+    s.blt_ok(&[
+        "note", &id, "--by", "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[("CRUISE_EXTRA_BARRIER", "2")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: audit-2 {id}, agent claude, round 01, no findings\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: audit-3 {id}, agent claude, round 01, no findings\n"
+        )),
+        "{out}"
+    );
+    let lead_start = out
+        .find(&format!(
+            "Step: lead {id}, agent claude, round 01, started\n"
+        ))
+        .expect("lead started");
+    let last_extra = out
+        .find(&format!(
+            "Step: audit-3 {id}, agent claude, round 01, no findings\n"
+        ))
+        .expect("extra 3");
+    assert!(last_extra < lead_start, "{out}");
+    assert!(
+        s.main
+            .join(format!(".blt/docs/{key}/review/round-01/audit-2.md"))
+            .is_file()
+    );
+    assert!(
+        s.main
+            .join(format!(".blt/docs/{key}/review/round-01/audit-3.md"))
+            .is_file()
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_parallel_and_stop() {
+    let s = cruise_setup(
+        "engine-parallel",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Parallel first");
+    let second = s.add("Parallel second");
+    let third = s.add("Parallel third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            &second,
+            &third,
+            "--parallel",
+            "2",
+        ],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(out.contains("at the same time: 2 (--parallel)"), "{out}");
+    assert!(
+        out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {second}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {third}  waits for a free place\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains("Next: run blt-loop navigate cruise again\n"),
+        "{out}"
+    );
+    for id in [&first, &second] {
+        let handoff = round_handoff(&s.main, id, 1);
+        let worktree = fs::read_to_string(&handoff)
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("Worktree: "))
+            .expect("worktree recorded")
+            .to_string();
+        assert!(Path::new(&worktree).is_dir(), "{worktree}");
+    }
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(
+        stopped.contains(&format!(
+            "Stopped: {first} (dev, round 01, session ended)\n"
+        )),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains(&format!(
+            "Stopped: {second} (dev, round 01, session ended)\n"
+        )),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains(&format!("Stopped: {third} (")),
+        "{stopped}"
+    );
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    assert_eq!(show_value(&s.main, &first)["status"], "claimed");
+    assert_eq!(show_value(&s.main, &second)["status"], "claimed");
+    assert_eq!(show_value(&s.main, &third)["status"], "open");
+    let err = s.run(&["navigate", "cruise", &first], &[]);
+    assert!(!err.status.success() || String::from_utf8_lossy(&err.stdout).contains("Next: none"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_stop_of_one_issue_does_not_stop_others() {
+    let s = cruise_setup(
+        "engine-stop-one",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let stopped = s.add("Stops at changes");
+    let goes_on = s.add("Goes on");
+    cruise_prepare(&s, &stopped);
+    cruise_prepare(&s, &goes_on);
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &stopped, &goes_on],
+        &[
+            ("CRUISE_CHANGES_ID", stopped.as_str()),
+            ("BLT_LOOP_WAIT", "2"),
+        ],
+        |out| {
+            out.contains("Step: closer ")
+                && out.contains(&format!(
+                    "Step: closer {goes_on}, agent claude, round 01, closed\n"
+                ))
+        },
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {stopped} round 01: changes needed: P1 1, P2 1\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {goes_on}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &stopped)["status"], "claimed");
+    assert_eq!(show_value(&s.main, &goes_on)["status"], "closed");
+    let ans = s.ok(&["answer", &stopped, "stop", "--reason", "done"], &[]);
+    assert!(ans.contains("note by navigator"), "{ans}");
+    let end = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        end.contains("Run ended: 2 issues: 1 closed, 1 stopped\n"),
+        "{end}"
+    );
+    assert!(
+        end.contains(&format!(
+            "{stopped}  stopped: changes needed, round 01 (navigator: stop: done)\n"
+        )),
+        "{end}"
+    );
+    assert!(end.contains(&format!("Closed {goes_on}: ")), "{end}");
+    assert!(end.ends_with("Next: none\n"), "{end}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_role_question_stop_and_session_answer() {
+    let s = cruise_setup(
+        "engine-question",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Question");
+    let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", "2"), ("CRUISE_QUESTION_ROLE", "dev")],
+    );
+    let question = format!(".blt/docs/{key}/questions/01-dev.md");
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, question\n"
+        )),
+        "{out}"
+    );
+    assert!(out.contains(&format!(
+        "Stop: {id} round 01: question of the dev\n  Question: {question}\n  Answer:   blt-loop session answer {id} {question} (answer text on standard input)\n"
+    )), "{out}");
+    assert!(
+        out.contains(&format!("  {id}  dev, round 01, stop: question\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
+        "{out}"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!("Stop: {id} round 01: question of the dev\n")),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!(
+            "Next: blt-loop session answer {id} {question} (answer text on standard input)\n"
+        )),
+        "{status}"
+    );
+    let answer = s.answer(&id, &question, "Use the first one.");
+    assert!(answer.starts_with("Resumed: 01-dev "), "{answer}");
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    assert!(
+        fs::read_to_string(s.main.join(&question))
+            .unwrap()
+            .contains("## Answer\n\nUse the first one.\n")
+    );
+}
+
+#[cfg(unix)]
+fn accepted_review(s: &Supervised, id: &str) {
+    s.ok(&["dev", id], &[]);
+    let key = key_of(&s.main, id);
+    let handoff = round_handoff(&s.main, id, 1);
+    let fingerprint = s.ok(&["fingerprint"], &[]).trim().to_string();
+    let text: String = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("Fingerprint:") {
+                format!("Fingerprint: {fingerprint}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&handoff, text).unwrap();
+    s.blt_ok(&["review", id, "--summary", "round 01: done"]);
+    let decision = s
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+    fs::create_dir_all(decision.parent().unwrap()).unwrap();
+    fs::write(
+        &decision,
+        "# Decision\n\n## Verdict\n\naccepted\n\n## Changes\n",
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_restart_takes_over_running_session() {
+    let s = cruise_setup(
+        "engine-restart",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Restart cruise");
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {id}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    let hash_dir = fs::read_dir(s.root.join("state/blt-loop"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|dir| dir.join("cruise/driver.pid").is_file())
+        .unwrap();
+    let pid = fs::read_to_string(hash_dir.join("cruise/driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&pid), "{pid}");
+    for _ in 0..200 {
+        if gone(&pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&pid), "driver {pid} survived");
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        !rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev claude {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+
+    let w = cruise_setup(
+        "engine-restart-work",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let wid = w.add("Restart work");
+    w.blt_ok(&[
+        "note", &wid, "--by", "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    let header = w.ok(&["work", &wid], &[("CRUISE_SLEEP", "dev:3")]);
+    assert!(
+        header.contains("Stops:   the supervisor asks the person"),
+        "{header}"
+    );
+    let wait = w.ok(&["session", "wait", &wid, "--timeout", "1"], &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: dev {wid}, agent claude, round 01, started\n"
+        )),
+        "{wait}"
+    );
+    assert!(wait.contains("running\n"), "{wait}");
+    let key = key_of(&w.main, &wid);
+    let state = fs::read_dir(w.root.join("state/blt-loop"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join(&key))
+        .find(|dir| dir.is_dir())
+        .unwrap();
+    let wpid = fs::read_to_string(state.join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &wpid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&wpid), "{wpid}");
+    for _ in 0..200 {
+        if gone(&wpid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let rest = w.ok(&["session", "wait", &wid, "--timeout", "10"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {wid}, agent claude, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        !rest.contains(&format!(
+            "Step: dev {wid}, agent claude, round 01, started\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {wid}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{rest}"
+    );
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    assert_eq!(show_value(&w.main, &wid)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_round_limit_changes_needed_and_stop() {
+    let s = cruise_setup(
+        "engine-work-rounds",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Work rounds");
+    let key = key_of(&s.main, &id);
+    s.blt_ok(&[
+        "note", &id, "--by", "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    let header = s.ok(
+        &["work", &id, "--rounds", "1"],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        header.contains(&format!("Issue: {id} (open)\n")),
+        "{header}"
+    );
+    assert!(
+        header.contains("Run:   new; contract audits: 0 of 1, review rounds: 0 of 1\n"),
+        "{header}"
+    );
+    assert!(header.contains("Stops:   the supervisor asks the person; it answers only the preparation and the auditors\n"), "{header}");
+    let wait = s.ok(
+        &["session", "wait", &id, "--timeout", "10"],
+        &[("BLT_LOOP_WAIT", "2")],
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: lead {id}, agent claude, round 01, changes needed\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        !wait.contains("Stop: ") || !wait.contains(": changes needed"),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Stop: {id} round 01: round limit\n  Count: 1 of 1\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!("Next: blt-loop answer {id} one-more-round --reason TEXT, or blt-loop answer {id} stop --reason TEXT\n")),
+        "{wait}"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!("Stop: {id} round 01: round limit\n")),
+        "{status}"
+    );
+    let ans = s.ok(
+        &["answer", &id, "one-more-round", "--reason", "one more"],
+        &[],
+    );
+    assert!(
+        ans.contains(&format!("Answer: {id} round limit round 01: one-more-round (note by supervisor)\nNext: blt-loop session wait {id}\n")),
+        "{ans}"
+    );
+    let rest = s.ok(
+        &["session", "wait", &id, "--timeout", "10"],
+        &[("BLT_LOOP_WAIT", "2")],
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, started\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: lead {id}, agent claude, round 02, accepted\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
+        )),
+        "{rest}"
+    );
+    let report = s.ok(&["report", &id], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n{report}"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{rest}"
+    );
+    assert!(rest.contains(&format!("Closed {id}: ")), "{rest}");
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains("round limit round 01: one-more-round: one more"),
+        "{shown}"
+    );
+    let _ = key;
+
+    let s2 = cruise_setup(
+        "engine-work-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let stop_id = s2.add("Work stop");
+    s2.blt_ok(&[
+        "note", &stop_id, "--by", "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    s2.ok(
+        &["work", &stop_id, "--rounds", "1"],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    let wait = s2.ok(&["session", "wait", &stop_id, "--timeout", "10"], &[]);
+    assert!(
+        wait.contains(&format!("Stop: {stop_id} round 01: round limit\n")),
+        "{wait}"
+    );
+    let ans = s2.ok(
+        &[
+            "answer",
+            &stop_id,
+            "stop",
+            "--reason",
+            "the person ends the loop here",
+        ],
+        &[],
+    );
+    assert!(
+        ans.contains(&format!("Answer: {stop_id} round limit round 01: stop (note by supervisor)\nNext: blt-loop session wait {stop_id}\n")),
+        "{ans}"
+    );
+    let end = s2.ok(&["session", "wait", &stop_id, "--timeout", "10"], &[]);
+    assert!(
+        end.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{end}"
+    );
+    assert!(end.contains(&format!("{stop_id}  stopped: round limit, round 01 (supervisor: stop: the person ends the loop here)\n")), "{end}");
+    assert!(end.ends_with("Next: none\n"), "{end}");
+    let err = s2.run(&["answer", &stop_id, "again", "--reason", "x"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!("blt-loop: {stop_id} is not in a running run.\nNext: blt-loop status {stop_id}\n")
+    );
+    let again = s2.ok(&["session", "wait", &stop_id, "--timeout", "1"], &[]);
+    assert!(again.contains("No session of"), "{again}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_add_options_and_ended_read() {
+    let s = cruise_setup(
+        "engine-cruise-add",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Add first");
+    let second = s.add("Add second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = s.ok(
+        &["navigate", "cruise", &first],
+        &[("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    let err = s.run(&["navigate", "cruise", "--parallel", "2"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        "blt-loop: a cruise run is running; --parallel, --profile and --rounds apply to a new run.\nNext: run blt-loop navigate cruise again with no options, or blt-loop navigate cruise stop\n"
+    );
+    let added = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    let added_again = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        added_again.contains(&format!("Already in the run: {second}\n")),
+        "{added_again}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(
+        stopped.contains(&format!("Stopped: {first} (")),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains(&format!("Stopped: {second} (")),
+        "{stopped}"
+    );
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let ended = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        ended.contains("Run ended: 2 issues: 0 closed, 2 stopped\n"),
+        "{ended}"
+    );
+    assert!(ended.ends_with("Next: none\n"), "{ended}");
+    let usage = s.run(&["navigate", "cruise"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&usage.stderr),
+        "blt-loop: usage: blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] | blt-loop navigate cruise stop [ID...]\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_stop_writes_states_before_queue_change() {
+    let s = cruise_setup(
+        "engine-cruise-stop-order",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Stop order first");
+    let second = s.add("Stop order second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {second}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    install_test_bin(
+        &s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ -n \"${{BLT_TEST_STOP_DELAY:-}}\" ] && [ \"$1\" = \"show\" ]; then\n  sleep 1\nfi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+    let stopped = s.ok(
+        &["navigate", "cruise", "stop"],
+        &[("BLT_TEST_STOP_DELAY", "1")],
+    );
+    assert!(
+        stopped.contains(&format!("Stopped: {first} (")),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains(&format!("Stopped: {second} (")),
+        "{stopped}"
+    );
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let ended = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        ended.contains("Run ended: 2 issues: 0 closed, 2 stopped\n"),
+        "{ended}"
+    );
+    assert!(
+        ended.contains(&format!("{first}  stopped: stopped, round 01\n")),
+        "{ended}"
+    );
+    assert!(
+        ended.contains(&format!("{second}  stopped: stopped, round 01\n")),
+        "{ended}"
+    );
+    assert!(ended.ends_with("Next: none\n"), "{ended}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_parallel_profile_key_and_config_show() {
+    let s = cruise_setup(
+        "engine-parallel-profile",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profile = json!({
+        "supervisor": {
+            "default": "one",
+            "profiles": {
+                "one": {
+                    "rounds": 3,
+                    "parallel": 2,
+                    "designer": {"agent":"claude","model":"m-des","effort":"low"},
+                    "architect": {"agent":"claude","model":"m-arc","effort":"low"},
+                    "dev": {"agent":"claude","model":"m1","effort":"low"},
+                    "audit": {"lead": {"agent":"claude","model":"m-lead","effort":"high"}, "extra": []},
+                    "closer": {"agent":"claude","model":"m-clo","effort":"low"}
+                }
+            }
+        }
+    });
+    s.write_loop_file(&profile.to_string());
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("\nProfile one (default), rounds: 3, parallel: 2\n"),
+        "{shown}"
+    );
+    let first = s.add("Profile first");
+    let second = s.add("Profile second");
+    let third = s.add("Profile third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, &third],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(out.contains("at the same time: 2 (profile one)"), "{out}");
+    assert!(
+        out.contains(&format!("  {third}  waits for a free place\n")),
+        "{out}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+
+    for bad in ["0", "1.5", "\"3\"", "100"] {
+        let text = profile
+            .to_string()
+            .replace("\"parallel\":2", &format!("\"parallel\":{bad}"));
+        s.write_loop_file(&text);
+        let err = s.run(&["config", "--show"], &[]);
+        assert!(
+            String::from_utf8_lossy(&err.stdout)
+                .contains("supervisor.profiles.one.parallel: not a whole number from 1 to 99"),
+            "{bad}: {}",
+            String::from_utf8_lossy(&err.stdout)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_start_refused_while_run_holds_issue() {
+    let s = cruise_setup(
+        "engine-session-start-refused",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Held");
+    cruise_prepare(&s, &id);
+    s.ok(&["work", &id], &[("CRUISE_SLEEP", "dev:2")]);
+    let err = s.run(&["session", "start", &id, "dev"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: {id} is held by a running run; the run starts its roles.\nNext: blt-loop session wait {id}\n"
+        )
+    );
+    let stopped = s.ok(&["session", "stop", &id], &[]);
+    assert!(
+        stopped.contains(&format!("The run of {id} is stopped")),
+        "{stopped}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_lock_by_hand_waits_and_times_out() {
+    let s = Supervised::new("close-lock-hand", &["claude"]);
+    let first = s.add("Lock first");
+    let second = s.add("Lock second");
+    accepted_review(&s, &first);
+    accepted_review(&s, &second);
+    let show = s.ok(&["close", &first], &[]);
+    assert!(show.starts_with("Role:  closer\n"), "{show}");
+    let out = s.run(&["close", &second], &[("BLT_LOOP_CLOSE_WAIT", "0")]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("waits for the close of {first}\n")
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "blt-loop: {first} holds the close lock; the wait timed out.\nNext: blt-loop close {second} again\n"
+        )
+    );
+    let out_file = s.root.join("close-wait-out");
+    let err_file = s.root.join("close-wait-err");
+    let mut command = s.command(&["close", &second], &[("BLT_LOOP_CLOSE_WAIT", "30")]);
+    command
+        .stdout(Stdio::from(fs::File::create(&out_file).unwrap()))
+        .stderr(Stdio::from(fs::File::create(&err_file).unwrap()));
+    let mut child = command.spawn().unwrap();
+    let mut waited = false;
+    for _ in 0..200 {
+        let text = fs::read_to_string(&out_file).unwrap_or_default();
+        if text.contains(&format!("waits for the close of {first}\n")) {
+            waited = true;
+            break;
+        }
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let text = fs::read_to_string(&out_file).unwrap_or_default();
+    assert!(
+        waited || text.contains(&format!("waits for the close of {first}\n")),
+        "{text}"
+    );
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "second close did not wait"
+    );
+    s.blt_ok(&["rework", &first, "--reason", "again"]);
+    let status = child.wait().unwrap();
+    assert!(
+        status.success(),
+        "{}",
+        fs::read_to_string(&err_file).unwrap_or_default()
+    );
+    let text = fs::read_to_string(&out_file).unwrap();
+    assert!(
+        text.starts_with(&format!("waits for the close of {first}\nRole:  closer\n")),
+        "{text}"
+    );
+    assert_eq!(text.matches("waits for the close of").count(), 1, "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_lock_released_by_finish() {
+    let s = Supervised::new("close-lock-finish", &["claude"]);
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("commit.gpgsign", "false"),
+    ] {
+        let o = Command::new("git")
+            .args(["config", key, value])
+            .current_dir(&s.main)
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+    }
+    let id = s.add("Finish lock");
+    accepted_review(&s, &id);
+    s.ok(&["close", &id], &[]);
+    let lock = s
+        .root
+        .join("state/blt-loop")
+        .read_dir()
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("close.lock"))
+        .find(|path| path.is_file())
+        .expect("by hand close lock");
+    assert!(
+        fs::read_to_string(&lock)
+            .unwrap()
+            .starts_with("kind=by hand\n"),
+        "lock record"
+    );
+    let out = s.ok(&["close", &id, "--finish", "--summary", "done"], &[]);
+    assert!(out.contains("Close Finish lock\n"), "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    assert!(!lock.exists(), "finish frees the by hand lock");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_closer_waits_for_close_lock() {
+    let s = cruise_setup(
+        "engine-close-wait",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Waiting closer");
+    let holder = s.add("Holder");
+    cruise_prepare(&s, &first);
+    accepted_review(&s, &holder);
+    let show = s.ok(&["close", &holder], &[]);
+    assert!(show.starts_with("Role:  closer\n"), "{show}");
+    let out = s.ok(&["navigate", "cruise", &first], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        out.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, waits for the close of {holder}\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {first}  waits for the close of {holder}\n")),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &first)["status"], "review");
+    s.blt_ok(&["rework", &holder, "--reason", "again"]);
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+}
+
+#[cfg(unix)]
+fn engine_stop_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| line.starts_with("Step: ") || line.starts_with("Stop: "))
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(unix)]
+fn engine_run_scenario(scenario: &str, mode: &str) -> String {
+    let name = format!("mode-{scenario}-{mode}");
+    let dev_list = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let single = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    let s = if scenario == "no_agent_left" || scenario == "usage_limit_next" {
+        cruise_setup(&name, &["claude", "codex"], dev_list)
+    } else {
+        cruise_setup(&name, &["claude"], single)
+    };
+    let mut env: Vec<(&str, &str)> = Vec::new();
+    let mut extra: Vec<&str> = Vec::new();
+    let id = match scenario {
+        "not_ready" => ok(&s.main, &["add", "Scenario", "--proposed"])
+            .trim()
+            .to_string(),
+        _ => s.add("Scenario"),
+    };
+    match scenario {
+        "preparation" => {}
+        "auditors" => {
+            s.blt_ok(&[
+                "note", &id, "--by", "navigator",
+                "preparation: designer not needed, architect not needed, contract audit not needed: old",
+            ]);
+        }
+        "not_ready" => {}
+        "question" => {
+            cruise_prepare(&s, &id);
+            env.push(("CRUISE_QUESTION_ROLE", "dev"));
+        }
+        "contract_by_hand" => {
+            s.blt_ok(&[
+                "note", &id, "--by", "navigator",
+                "preparation: designer not needed, architect not needed, contract audit needed, auditors lead: check",
+            ]);
+            env.push(("CRUISE_CA_VERDICT", "changes needed"));
+        }
+        "contract_audit_limit" => {
+            s.blt_ok(&["note", &id, "--by", "designer", "design ready: done"]);
+            s.blt_ok(&["note", &id, "--by", "architect", "contract ready: done"]);
+            s.blt_ok(&[
+                "note", &id, "--by", "navigator",
+                "preparation: designer done by hand, architect done by hand, contract audit needed, auditors lead: check",
+            ]);
+            env.push(("CRUISE_CA_CHANGES_ONCE", "1"));
+            extra.push("--rounds");
+            extra.push("1");
+        }
+        "fingerprint" => {
+            s.ok(&["dev", &id], &[]);
+            let key = key_of(&s.main, &id);
+            let handoff = round_handoff(&s.main, &id, 1);
+            let fingerprint = s.ok(&["fingerprint"], &[]).trim().to_string();
+            let text: String = fs::read_to_string(&handoff)
+                .unwrap()
+                .lines()
+                .map(|line| {
+                    if line.starts_with("Fingerprint:") {
+                        format!("Fingerprint: {fingerprint}")
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
+            fs::write(&handoff, text).unwrap();
+            s.blt_ok(&["review", &id, "--summary", "round 01: done"]);
+            let worktree = fs::read_to_string(&handoff)
+                .unwrap()
+                .lines()
+                .find_map(|line| line.strip_prefix("Worktree: "))
+                .unwrap()
+                .to_string();
+            fs::write(Path::new(&worktree).join("code.txt"), "changed\n").unwrap();
+            cruise_prepare(&s, &id);
+            let _ = key;
+        }
+        "failed" => {
+            cruise_prepare(&s, &id);
+            env.push(("CRUISE_FAIL_ALWAYS", "dev:claude"));
+        }
+        "no_agent_left" => {
+            cruise_prepare(&s, &id);
+            env.push(("CRUISE_LIMIT", "dev:claude dev:codex"));
+        }
+        "usage_limit_next" => {
+            cruise_prepare(&s, &id);
+            env.push(("CRUISE_LIMIT", "dev:claude"));
+        }
+        "round_limit" => {}
+        "accepted_closed" => {
+            cruise_prepare(&s, &id);
+        }
+        "changes_needed" => {
+            cruise_prepare(&s, &id);
+            env.push(("CRUISE_VERDICT_R01", "changes needed"));
+            extra.push("--rounds");
+            extra.push("2");
+        }
+        _ => panic!("scenario {scenario}"),
+    }
+    let mut all = String::new();
+    if mode == "work" {
+        let mut args = vec!["work", id.as_str()];
+        args.extend(extra.iter().copied());
+        all.push_str(&s.ok(&args, &env));
+    } else {
+        let mut args = vec!["navigate", "cruise", id.as_str()];
+        args.extend(extra.iter().copied());
+        let mut init_env = env.clone();
+        init_env.push(("BLT_LOOP_WAIT", "1"));
+        all.push_str(&s.ok(&args, &init_env));
+    }
+    let mut answered = false;
+    let done = |text: &str, answered: bool| -> bool {
+        if text.contains("Next: none\n") {
+            return true;
+        }
+        if !text.contains("\nStop: ") {
+            return false;
+        }
+        if scenario == "round_limit" && !answered {
+            return false;
+        }
+        scenario != "round_limit"
+            || text
+                .lines()
+                .any(|line| line.starts_with("Stop: ") && line.contains("round limit"))
+    };
+    for _ in 0..20 {
+        if done(&all, answered) {
+            break;
+        }
+        let out = if mode == "work" {
+            s.ok(
+                &["session", "wait", &id, "--timeout", "2"],
+                &[("BLT_LOOP_WAIT", "1")],
+            )
+        } else {
+            s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")])
+        };
+        all.push_str(&out);
+        if scenario == "round_limit"
+            && !answered
+            && all.contains(&format!("Stop: {id} round 00: preparation"))
+        {
+            let key = key_of(&s.main, &id);
+            let run = fs::read_dir(s.root.join("state/blt-loop"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path().join(&key).join("run"))
+                .find(|path| path.is_file())
+                .expect("run file");
+            let text = fs::read_to_string(&run).unwrap();
+            let text = text
+                .lines()
+                .filter(|line| !line.starts_with("base=") && !line.starts_with("limit="))
+                .map(|line| format!("{line}\n"))
+                .collect::<String>();
+            fs::write(&run, format!("{text}base=-1\nlimit=1\n")).unwrap();
+            s.ok(
+                &[
+                    "answer",
+                    &id,
+                    "prepare",
+                    "designer=no",
+                    "architect=no",
+                    "contract-audit=no",
+                    "auditors=lead",
+                    "--reason",
+                    "small",
+                ],
+                &[],
+            );
+            answered = true;
+        }
+        if done(&all, answered) {
+            break;
+        }
+    }
+    all
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_modes_same_steps_and_stops() {
+    let scenarios = [
+        "preparation",
+        "auditors",
+        "not_ready",
+        "question",
+        "contract_by_hand",
+        "contract_audit_limit",
+        "fingerprint",
+        "failed",
+        "no_agent_left",
+        "usage_limit_next",
+        "round_limit",
+        "accepted_closed",
+    ];
+    for scenario in scenarios {
+        let work_out = engine_run_scenario(scenario, "work");
+        let cruise_out = engine_run_scenario(scenario, "cruise");
+        let work = engine_stop_lines(&work_out);
+        let cruise = engine_stop_lines(&cruise_out);
+        assert_eq!(
+            work, cruise,
+            "scenario {scenario}\nwork:\n{work_out}\ncruise:\n{cruise_out}"
+        );
+        assert!(
+            !work.is_empty(),
+            "scenario {scenario} produced no steps or stops"
+        );
+        let expected = match scenario {
+            "preparation" => "Stop: B1 round 00: preparation",
+            "auditors" => "Stop: B1 round 00: auditors",
+            "not_ready" => "Stop: B1 round 00: not ready: proposed",
+            "question" => "Stop: B1 round 01: question of the dev",
+            "contract_by_hand" => "Stop: B1 round 00: contract by hand: P2 1",
+            "contract_audit_limit" => "Stop: B1 round 00: contract audit limit",
+            "fingerprint" => "Stop: B1 round 01: fingerprint",
+            "failed" => "Stop: B1 round 01: failed",
+            "no_agent_left" => "Stop: B1 round 01: no agent left",
+            "usage_limit_next" => "Step: dev B1, agent codex, round 01, handoff written",
+            "round_limit" => "Stop: B1 round 00: round limit",
+            "accepted_closed" => "Step: closer B1, agent claude, round 01, closed",
+            _ => "",
+        };
+        assert!(
+            work.iter().any(|line| line == expected),
+            "scenario {scenario}: {work_out}"
+        );
+    }
+    let work_out = engine_run_scenario("changes_needed", "work");
+    let cruise_out = engine_run_scenario("changes_needed", "cruise");
+    let work = engine_stop_lines(&work_out);
+    let cruise = engine_stop_lines(&cruise_out);
+    let lead_changed = "Step: lead B1, agent claude, round 01, changes needed".to_string();
+    let dev_next = "Step: dev B1, agent claude, round 02, started".to_string();
+    let cruise_changed = "Stop: B1 round 01: changes needed: P1 1, P2 1".to_string();
+    assert!(
+        cruise.iter().any(|line| line == &cruise_changed),
+        "{cruise_out}"
+    );
+    assert!(
+        !work.iter().any(|line| line == &cruise_changed),
+        "work must not stop at changes needed: {work_out}"
+    );
+    let at = work
+        .iter()
+        .position(|line| line == &lead_changed)
+        .expect("work lead changes needed");
+    assert_eq!(work.get(at + 1), Some(&dev_next), "{work_out}");
+
+    let accepted = engine_stop_lines(&engine_run_scenario("accepted_closed", "work"));
+    assert_eq!(
+        accepted,
+        vec![
+            "Step: dev B1, agent claude, round 01, started",
+            "Step: dev B1, agent claude, round 01, handoff written",
+            "Step: lead B1, agent claude, round 01, started",
+            "Step: lead B1, agent claude, round 01, accepted",
+            "Step: closer B1, agent claude, round 01, started",
+            "Step: closer B1, agent claude, round 01, closed",
+        ]
+    );
+    let failed = engine_stop_lines(&engine_run_scenario("failed", "work"));
+    assert!(
+        failed
+            .contains(&"Step: dev B1, agent claude, round 01, retry after exit code 1".to_string()),
+        "{failed:?}"
+    );
+    assert!(
+        failed.contains(&"Stop: B1 round 01: failed".to_string()),
+        "{failed:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_last_preparation_note_by_navigator_counts() {
+    let s = cruise_setup(
+        "engine-last-prep",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Last note");
+    s.blt_ok(&[
+        "note", &id, "--by", "supervisor",
+        "preparation: designer needed, architect not needed, contract audit not needed, auditors lead: old",
+    ]);
+    s.blt_ok(&[
+        "note", &id, "--by", "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: new",
+    ]);
+    let status = s.ok(&["status", &id], &[]);
+    assert!(status.contains("Preparation: navigator "), "{status}");
+    let out = cruise_finish(&s, &["navigate", "cruise", &id], &[]);
+    assert!(!out.contains(&format!("Step: designer {id}")), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_answer_refusals_and_cruise_stop_named() {
+    let s = cruise_setup(
+        "engine-answer-refusals",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("No stop answer");
+    cruise_prepare(&s, &id);
+    let header = s.ok(&["work", &id], &[("CRUISE_SLEEP", "dev:3")]);
+    assert!(header.contains("Role:  supervisor"), "{header}");
+    let started = s.ok(&["session", "wait", &id, "--timeout", "1"], &[]);
+    assert!(
+        started.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{started}"
+    );
+    let err = s.run(&["answer", &id, "stop", "--reason", "x"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!("blt-loop: {id} has no stop to answer.\nNext: blt-loop status {id}\n")
+    );
+    let again = s.ok(&["work", &id], &[]);
+    assert!(
+        again.contains("Run:   attached to the run started "),
+        "{again}"
+    );
+    let stopped = s.ok(&["session", "stop", &id], &[]);
+    assert!(stopped.contains("is stopped"), "{stopped}");
+    let _ = s.ok(&["session", "wait", &id, "--timeout", "1"], &[]);
+
+    let s2 = cruise_setup(
+        "engine-stop-named",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s2.add("Named first");
+    let second = s2.add("Named second");
+    cruise_prepare(&s2, &first);
+    cruise_prepare(&s2, &second);
+    let out = s2.ok(
+        &["navigate", "cruise", &first, &second],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    let stopped = s2.ok(&["navigate", "cruise", "stop", &first], &[]);
+    assert!(
+        stopped.contains(&format!(
+            "Stopped: {first} (dev, round 01, session ended)\n"
+        )),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains("Next: run blt-loop navigate cruise again\n"),
+        "{stopped}"
+    );
+    let rest = cruise_finish(&s2, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {second}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("Run ended: 2 issues: 1 closed, 1 stopped\n"),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s2.main, &first)["status"], "claimed");
+    assert_eq!(show_value(&s2.main, &second)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cross_mode_refusals() {
+    let s = cruise_setup(
+        "engine-cross-refuse",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let working = s.add("Working issue");
+    cruise_prepare(&s, &working);
+    s.ok(&["work", &working], &[("CRUISE_SLEEP", "dev:3")]);
+    let out = s.run(&["navigate", "cruise", &working], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "blt-loop: {working} has a running run or session; cruise starts no second one.\nNext: wait for it with blt-loop session wait {working}, or stop it with blt-loop session stop {working}\n"
+        )
+    );
+    let state = fs::read_dir(s.root.join("state/blt-loop"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.join("cruise").exists());
+    assert!(state.is_none(), "refused cruise must start no run");
+    let stopped = s.ok(&["session", "stop", &working], &[]);
+    assert!(stopped.contains("is stopped"), "{stopped}");
+    let _ = s.ok(&["session", "wait", &working, "--timeout", "1"], &[]);
+
+    let cruising = s.add("Cruising issue");
+    cruise_prepare(&s, &cruising);
+    let out = s.ok(
+        &["navigate", "cruise", &cruising],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {cruising}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    let err = s.run(&["work", &cruising], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: {cruising} has a running run or session; work starts no second one.\nNext: wait for it with blt-loop session wait {cruising}, or stop it with blt-loop session stop {cruising}\n"
+        )
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop", &cruising], &[]);
+    assert!(
+        stopped.contains(&format!("Stopped: {cruising} (")),
+        "{stopped}"
+    );
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_answer_rejects_keys_on_other_stops() {
+    let s = cruise_setup(
+        "engine-answer-keys",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Keys");
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 01: changes needed: P1 1, P2 1\n"
+        )),
+        "{out}"
+    );
+    let err = s.run(&["answer", &id, "rework", "foo=bar", "--reason", "x"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&err.stderr),
+        format!(
+            "blt-loop: changes needed takes no keys.\nNext: blt-loop answer {id} rework --reason TEXT, or blt-loop answer {id} stop --reason TEXT\n"
+        )
+    );
+    let ans = s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);
+    assert!(ans.contains("note by navigator"), "{ans}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_contract_audit_runs_designer_and_architect_fixes() {
+    let s = cruise_setup(
+        "engine-ca-both",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Contract fixes");
+    s.blt_ok(&["note", &id, "--by", "designer", "design ready: done"]);
+    s.blt_ok(&["note", &id, "--by", "architect", "contract ready: done"]);
+    s.blt_ok(&[
+        "note", &id, "--by", "navigator",
+        "preparation: designer done by hand, architect done by hand, contract audit needed, auditors lead: check",
+    ]);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[("CRUISE_CA_CHANGES_ONCE", "1"), ("CRUISE_CA_OWNER", "none")],
+    );
+    let designer = out
+        .find(&format!(
+            "Step: designer {id}, agent claude, round 00, design ready\n"
+        ))
+        .expect("designer");
+    let architect = out
+        .find(&format!(
+            "Step: architect {id}, agent claude, round 00, contract ready\n"
+        ))
+        .expect("architect");
+    let audit_again = out
+        .rfind(&format!(
+            "Step: contract-auditor {id}, agent claude, round 00, no findings\n"
+        ))
+        .expect("second audit");
+    assert!(designer < architect && architect < audit_again, "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+fn state_root_of(s: &Supervised) -> PathBuf {
+    let base = s.root.join("state/blt-loop");
+    fs::read_dir(&base)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_dir())
+        .expect("state root")
+}
+
+#[cfg(unix)]
+fn state_dir_of(s: &Supervised, id: &str) -> PathBuf {
+    state_root_of(s).join(key_of(&s.main, id))
+}
+
+#[cfg(unix)]
+fn stop_mark(occurrence: &str) -> String {
+    format!("# blt-loop stop {occurrence}\n")
+}
+
+#[cfg(unix)]
+fn assert_no_stop_mark(output: &str) {
+    assert!(
+        !output
+            .lines()
+            .any(|line| line.starts_with("# blt-loop stop ")),
+        "{output}"
+    );
+}
+
+#[cfg(unix)]
+fn replace_occurrence(stop: &str, occurrence: &str) -> String {
+    let marker = "\"occurrence\":\"";
+    let at = stop.find(marker).unwrap() + marker.len();
+    let end = stop[at..].find('"').unwrap() + at;
+    format!("{}{occurrence}{}", &stop[..at], &stop[end..])
+}
+
+#[cfg(unix)]
+fn close_lock_file(s: &Supervised) -> PathBuf {
+    state_root_of(s).join("close.lock")
+}
+
+#[cfg(unix)]
+fn cruise_dir(s: &Supervised) -> PathBuf {
+    state_root_of(s).join("cruise")
+}
+
+#[cfg(unix)]
+fn install_test_bin(s: &Supervised, name: &str, body: &str) {
+    let path = s.root.join("bin").join(name);
+    fs::write(&path, body).unwrap();
+    set_mode(&path, 0o755);
+}
+
+#[cfg(unix)]
+fn shell_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\'', "'\\''")
+}
+
+#[cfg(unix)]
+fn real_git() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .expect("git")
+}
+
+#[cfg(unix)]
+fn wait_for_path(path: &Path, label: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if path.exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("{label}: {} did not appear", path.display());
+}
+
+#[cfg(unix)]
+fn install_show_marker(s: &Supervised, marker: &Path) {
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    let marker = shell_path(marker);
+    install_test_bin(
+        s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = show ]; then\n  '{exe}' \"$@\"\n  rc=$?\n  touch '{marker}'\n  exit $rc\nfi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+}
+
+#[cfg(unix)]
+fn assert_no_session_running(s: &Supervised, id: &str) {
+    let sessions = state_dir_of(s, id).join("sessions");
+    let Ok(entries) = fs::read_dir(&sessions) else {
+        return;
+    };
+    for entry in entries {
+        let dir = entry.unwrap().path();
+        let pid = fs::read_to_string(dir.join("pid")).unwrap_or_default();
+        if let Ok(pid) = pid.trim().parse::<u32>() {
+            assert!(gone(&pid.to_string()), "session process {pid} still runs");
+        }
+        let exit = fs::read_to_string(dir.join("exit")).unwrap_or_default();
+        assert_eq!(exit.trim(), "stopped", "{dir:?}");
+    }
+}
+
+#[cfg(unix)]
+fn install_claim_wait(s: &Supervised) {
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    install_test_bin(
+        s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ -n \"${{BLT_TEST_CLAIM_WAIT:-}}\" ] && [ \"$1\" = \"claim\" ]; then\n  touch \"$FAKE_DIR/claim-wait-started\"\n  while [ ! -e \"$FAKE_DIR/claim-wait-release\" ]; do sleep 0.05; done\nfi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+}
+
+#[cfg(unix)]
+fn install_failing_rework_wrapper(s: &Supervised) {
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    install_test_bin(
+        s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = \"rework\" ]; then\n  echo rework >> \"$FAKE_DIR/rework-calls\"\n  echo \"rework failed\" >&2\n  exit 2\nfi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_wait_on_cruise_issue_starts_no_work_driver() {
+    let s = cruise_setup(
+        "engine-wait-cruise",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Wait cruise");
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        first.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{first}"
+    );
+    let wait = s.ok(&["session", "wait", &id, "--timeout", "1"], &[]);
+    assert!(
+        wait.contains("running\n") || wait.contains("navigate cruise again\n"),
+        "{wait}"
+    );
+    assert!(
+        !state_dir_of(&s, &id).join("driver.pid").exists(),
+        "work driver started for a cruise issue"
+    );
+    for pid in engine_pids(&s.root) {
+        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let args: Vec<String> = cmdline
+            .split(|byte| *byte == 0)
+            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+            .collect();
+        assert!(
+            !args.iter().any(|arg| arg == "work"),
+            "work engine for a cruise issue: {args:?}"
+        );
+    }
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[("CRUISE_SLEEP", "dev:2")]);
+    assert!(
+        rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{rest}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    for role in ["dev", "lead", "closer"] {
+        assert_eq!(
+            calls.matches(&format!("{role} claude {id}\n")).count(),
+            1,
+            "{calls}"
+        );
+    }
+    let report = s.ok(&["report", &id], &[]);
+    assert!(
+        report.starts_with(&format!("Run of {id}: 1 review round, 3 sessions")),
+        "{report}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_wait_restarts_cruise_driver() {
+    let s = cruise_setup(
+        "engine-wait-restart-cruise",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Wait restarts cruise");
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:4"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        first.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{first}"
+    );
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&pid), "{pid}");
+    for _ in 0..200 {
+        if gone(&pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&pid), "driver {pid} survived");
+    let rest = s.ok(&["session", "wait", &id, "--timeout", "15"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{rest}"
+    );
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    for role in ["dev", "lead", "closer"] {
+        assert_eq!(
+            calls.matches(&format!("{role} claude {id}\n")).count(),
+            1,
+            "{calls}"
+        );
+    }
+    assert!(
+        !state_dir_of(&s, &id).join("driver.pid").exists(),
+        "work driver started for a cruise issue"
+    );
+    for pid in engine_pids(&s.root) {
+        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let args: Vec<String> = cmdline
+            .split(|byte| *byte == 0)
+            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+            .collect();
+        assert!(
+            !args.iter().any(|arg| arg == "work"),
+            "work engine for a cruise issue: {args:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_stop_removes_cruise_queue_id() {
+    let s = cruise_setup(
+        "engine-session-stop-queue",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Session stop first");
+    let second = s.add("Session stop second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {second}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    let stopped = s.ok(&["session", "stop", &first], &[]);
+    assert!(
+        stopped.contains(&format!(
+            "The run of {first} is stopped; a new run starts with blt-loop work {first} or blt-loop navigate cruise {first}\n"
+        )),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains(&format!(
+            "Next: blt-loop work {first}, or blt-loop navigate cruise {first}\n"
+        )),
+        "{stopped}"
+    );
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert!(!queue.lines().any(|line| line == first), "{queue}");
+    assert!(queue.lines().any(|line| line == second), "{queue}");
+    let header = s.ok(&["work", &first], &[("CRUISE_SLEEP", "dev:30")]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let work_wait = s.ok(&["session", "wait", &first, "--timeout", "1"], &[]);
+    assert!(
+        work_wait.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{work_wait}"
+    );
+    let stopped_work = s.ok(&["session", "stop", &first], &[]);
+    assert!(stopped_work.contains("is stopped"), "{stopped_work}");
+    let _ = s.ok(&["session", "wait", &first, "--timeout", "2"], &[]);
+    let readd = s.ok(
+        &["navigate", "cruise", &first],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(readd.contains(&format!("Added:   {first}\n")), "{readd}");
+    assert!(
+        !readd.contains(&format!("Already in the run: {first}")),
+        "{readd}"
+    );
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert!(queue.lines().any(|line| line == first), "{queue}");
+    let stopped_all = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped_all.contains("Next: none\n"), "{stopped_all}");
+    let ended = s.ok(&["navigate", "cruise"], &[]);
+    assert!(ended.contains("Run ended:"), "{ended}");
+    assert!(ended.ends_with("Next: none\n"), "{ended}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_answer_stop_removes_cruise_queue_id() {
+    let s = cruise_setup(
+        "engine-answer-stop-queue",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let idle = s
+        .blt_ok(&["add", "Answer stop not ready", "--proposed"])
+        .trim()
+        .to_string();
+    let running = s.add("Answer stop running");
+    cruise_prepare(&s, &running);
+    let out = s.ok(
+        &["navigate", "cruise", &idle, &running, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!("Stop: {idle} round 00: not ready: proposed\n")),
+        "{out}"
+    );
+    let answer = s.ok(&["answer", &idle, "stop", "--reason", "leave it"], &[]);
+    assert!(
+        answer.contains("Answer: ")
+            && answer.contains("Next: run blt-loop navigate cruise again\n"),
+        "{answer}"
+    );
+    let _ = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert!(!queue.lines().any(|line| line == idle), "{queue}");
+    assert!(queue.lines().any(|line| line == running), "{queue}");
+    let header = s.ok(&["work", &idle], &[]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let work_wait = s.ok(&["session", "wait", &idle, "--timeout", "5"], &[]);
+    assert!(
+        work_wait.contains(&format!("Stop: {idle} round 00: not ready: proposed\n")),
+        "{work_wait}"
+    );
+    let _ = s.ok(&["session", "stop", &idle], &[]);
+    let _ = s.ok(&["session", "wait", &idle, "--timeout", "2"], &[]);
+    let readd = s.ok(
+        &["navigate", "cruise", &idle],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(readd.contains(&format!("Added:   {idle}\n")), "{readd}");
+    assert!(
+        !readd.contains(&format!("Already in the run: {idle}")),
+        "{readd}"
+    );
+    let stopped_all = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped_all.contains("Next: none\n"), "{stopped_all}");
+    let ended = s.ok(&["navigate", "cruise"], &[]);
+    assert!(ended.ends_with("Next: none\n"), "{ended}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_add_dedupes_ids() {
+    let s = cruise_setup(
+        "engine-cruise-add-dedupe",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Dedupe first");
+    let second = s.add("Dedupe second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = s.ok(
+        &["navigate", "cruise", &first],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    let added = s.ok(
+        &["navigate", "cruise", &second, &second],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    assert!(
+        !added.contains(&format!("Already in the run: {second}")),
+        "{added}"
+    );
+    assert!(
+        !added.contains(&format!("Added:   {second}, {second}")),
+        "{added}"
+    );
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert_eq!(
+        queue.lines().filter(|line| *line == second).count(),
+        1,
+        "{queue}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_stop_reports_role_and_round_without_session() {
+    let s = cruise_setup(
+        "engine-cruise-stop-empty",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Stop at preparation");
+    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{out}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    let line = stopped
+        .lines()
+        .find(|line| line.starts_with(&format!("Stopped: {id} (")))
+        .unwrap_or_else(|| panic!("no Stopped line: {stopped}"));
+    assert!(!line.contains("(, round ,"), "{line}");
+    assert!(line.contains(", round 00, "), "{line}");
+    let role = line
+        .trim_start_matches(&format!("Stopped: {id} ("))
+        .strip_suffix(')')
+        .and_then(|body| body.split(", round ").next())
+        .unwrap_or_default();
+    assert!(!role.is_empty(), "{line}");
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_prints_stop_block_when_event_is_lost() {
+    let s = cruise_setup(
+        "engine-cruise-lost-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Lost cruise stop");
+    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{out}"
+    );
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&pid), "{pid}");
+    for _ in 0..200 {
+        if gone(&pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&pid), "driver {pid} survived");
+    fs::write(cruise_dir(&s).join("events"), b"").unwrap();
+    let _ = fs::remove_file(cruise_dir(&s).join("events.offset"));
+    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        wait.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "  Answer:   blt-loop answer {id} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT\n"
+        )),
+        "{wait}"
+    );
+    assert!(wait.contains("Next: answer each stop above"), "{wait}");
+    assert_no_stop_mark(&wait);
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!(
+            "  Answer:   blt-loop answer {id} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT\n"
+        )),
+        "{status}"
+    );
+    assert_no_stop_mark(&status);
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_prints_repeated_stop_block_when_event_is_lost() {
+    let s = cruise_setup(
+        "engine-cruise-lost-repeat",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = ok(&s.main, &["add", "Lost repeated stop", "--proposed"])
+        .trim()
+        .to_string();
+    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    let block = format!("Stop: {id} round 00: not ready: proposed\n");
+    assert!(out.contains(&block), "{out}");
+    let state_dir = state_dir_of(&s, &id);
+    let saved_stop = fs::read(state_dir.join("stop")).unwrap();
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&pid), "{pid}");
+    for _ in 0..200 {
+        if gone(&pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&pid), "driver {pid} survived");
+    let answer = s.ok(
+        &["answer", &id, "again", "--reason", "still proposed"],
+        &[("BLT_LOOP_INTERNAL", "1")],
+    );
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let saved_stop = String::from_utf8(saved_stop).unwrap();
+    let changed_stop = replace_occurrence(&saved_stop, "new-occurrence");
+    fs::write(state_dir.join("stop"), changed_stop).unwrap();
+    let _ = fs::remove_file(state_dir.join("answer"));
+    let events = fs::read(cruise_dir(&s).join("events")).unwrap();
+    assert!(
+        String::from_utf8_lossy(&events).contains(&block),
+        "old stop block not in events"
+    );
+    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert_eq!(wait.matches(&block).count(), 1, "{wait}");
+    assert!(
+        wait.contains(&format!(
+            "  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{wait}"
+    );
+    assert!(wait.contains("Next: answer each stop above"), "{wait}");
+    assert_no_stop_mark(&wait);
+    let events_after = fs::read(cruise_dir(&s).join("events")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&events_after)
+            .matches(&block)
+            .count(),
+        2,
+        "new stop block not appended"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert_eq!(status.matches(&block).count(), 1, "{status}");
+    assert!(
+        status.contains(&format!(
+            "  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{status}"
+    );
+    assert_no_stop_mark(&status);
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_stop_block_between_append_and_marker_prints_once() {
+    let s = cruise_setup(
+        "engine-cruise-append-before-marker",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = ok(&s.main, &["add", "Append before marker", "--proposed"])
+        .trim()
+        .to_string();
+    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    let first_line = format!("Stop: {id} round 00: not ready: proposed\n");
+    assert!(out.contains(&first_line), "{out}");
+    let state_dir = state_dir_of(&s, &id);
+    let stop_file = state_dir.join("stop");
+    let stop = fs::read_to_string(&stop_file).unwrap();
+    let changed = replace_occurrence(&stop, "new-occurrence");
+    fs::write(&stop_file, changed).unwrap();
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&pid), "{pid}");
+    for _ in 0..200 {
+        if gone(&pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&pid), "driver {pid} survived");
+    let _ = fs::remove_file(state_dir.join("stop-event"));
+    let events_path = cruise_dir(&s).join("events");
+    let raw = fs::read(&events_path).unwrap();
+    let raw_text = String::from_utf8(raw).unwrap();
+    let visible_at = raw_text.find(&first_line).expect("first stop line");
+    let mut record = stop_mark("new-occurrence").into_bytes();
+    let visible = raw_text.as_bytes()[visible_at..].to_vec();
+    record.extend_from_slice(&visible);
+    let before = raw_text.len();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&events_path)
+        .unwrap()
+        .write_all(&record)
+        .unwrap();
+    let appended = fs::read(&events_path).unwrap();
+    assert_eq!(appended.len(), before + record.len(), "events not appended");
+    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert_eq!(wait.matches(&first_line).count(), 1, "{wait}");
+    assert!(
+        wait.contains(&format!(
+            "  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{wait}"
+    );
+    assert!(wait.contains("Next: answer each stop above"), "{wait}");
+    assert_no_stop_mark(&wait);
+    assert_eq!(
+        fs::read(&events_path).unwrap(),
+        appended,
+        "second stop block appended"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert_eq!(status.matches(&first_line).count(), 1, "{status}");
+    assert!(
+        status.contains(&format!(
+            "  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{status}"
+    );
+    assert_no_stop_mark(&status);
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_repeated_stop_block_appended_and_printed_once() {
+    let s = cruise_setup(
+        "engine-repeated-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = ok(&s.main, &["add", "Repeated stop", "--proposed"])
+        .trim()
+        .to_string();
+    let block = format!("Stop: {id} round 00: not ready: proposed\n");
+    let first = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    assert_eq!(first.matches(&block).count(), 1, "{first}");
+    assert_no_stop_mark(&first);
+    let events_path = cruise_dir(&s).join("events");
+    let first_events = fs::read(&events_path).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&first_events)
+            .matches(&block)
+            .count(),
+        1
+    );
+    let answer = s.ok(&["answer", &id, "again", "--reason", "still proposed"], &[]);
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let started = Instant::now();
+    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "waited for timeout: {wait}"
+    );
+    assert_eq!(wait.matches(&block).count(), 1, "{wait}");
+    assert!(
+        wait.contains(&format!(
+            "  Answer:   blt-loop answer {id} again --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{wait}"
+    );
+    assert!(wait.contains("Next: answer each stop above"), "{wait}");
+    assert_no_stop_mark(&wait);
+    let second_events = fs::read(&events_path).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&second_events)
+            .matches(&block)
+            .count(),
+        2,
+        "repeated stop block not appended"
+    );
+    let again = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert_eq!(again.matches(&block).count(), 0, "{again}");
+    assert!(again.contains("Next: answer each stop above"), "{again}");
+    assert_no_stop_mark(&again);
+    let status = s.ok(&["status", &id], &[]);
+    assert_eq!(status.matches(&block).count(), 1, "{status}");
+    assert_no_stop_mark(&status);
+
+    let work_id = ok(&s.main, &["add", "Repeated work stop", "--proposed"])
+        .trim()
+        .to_string();
+    let work_block = format!("Stop: {work_id} round 00: not ready: proposed\n");
+    let header = s.ok(&["work", &work_id], &[]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let first_work = s.ok(&["session", "wait", &work_id, "--timeout", "5"], &[]);
+    assert_eq!(first_work.matches(&work_block).count(), 1, "{first_work}");
+    assert_no_stop_mark(&first_work);
+    let work_events_path = state_dir_of(&s, &work_id).join("events");
+    let first_work_events = fs::read(&work_events_path).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&first_work_events)
+            .matches(&work_block)
+            .count(),
+        1
+    );
+    let work_answer = s.ok(
+        &["answer", &work_id, "again", "--reason", "still proposed"],
+        &[],
+    );
+    assert!(work_answer.contains("note by supervisor"), "{work_answer}");
+    let started = Instant::now();
+    let work_wait = s.ok(&["session", "wait", &work_id, "--timeout", "5"], &[]);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "waited for timeout: {work_wait}"
+    );
+    assert_eq!(work_wait.matches(&work_block).count(), 1, "{work_wait}");
+    assert_no_stop_mark(&work_wait);
+    let work_status = s.ok(&["status", &work_id], &[]);
+    assert_eq!(work_status.matches(&work_block).count(), 1, "{work_status}");
+    assert_no_stop_mark(&work_status);
+    let second_work_events = fs::read(&work_events_path).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&second_work_events)
+            .matches(&work_block)
+            .count(),
+        2,
+        "repeated work stop block not appended"
+    );
+
+    let _ = s.ok(&["session", "stop", &work_id], &[]);
+    let _ = s.ok(&["session", "wait", &work_id, "--timeout", "5"], &[]);
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_closer_question_releases_close_lock() {
+    let s = cruise_setup(
+        "engine-closer-question-lock",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Closer question lock first");
+    let second = s.add("Closer question lock second");
+    accepted_review(&s, &first);
+    accepted_review(&s, &second);
+    let first_key = key_of(&s.main, &first);
+    let question = format!(".blt/docs/{first_key}/questions/01-closer.md");
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second],
+        &[("CRUISE_QUESTION_ROLE", "closer"), ("BLT_LOOP_WAIT", "2")],
+    );
+    assert!(
+        out.contains(&format!("Stop: {first} round 01: question of the closer\n")),
+        "{out}"
+    );
+    assert!(out.contains(&format!("  Question: {question}\n")), "{out}");
+    let mut all = out;
+    for _ in 0..20 {
+        if all.contains(&format!(
+            "Step: closer {second}, agent claude, round 01, closed\n"
+        )) {
+            break;
+        }
+        let more = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        all.push_str(&more);
+    }
+    assert!(
+        !all.contains(&format!("waits for the close of {first}")),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!(
+            "Step: closer {second}, agent claude, round 01, closed\n"
+        )),
+        "{all}"
+    );
+    assert_eq!(show_value(&s.main, &second)["status"], "closed");
+    assert_eq!(show_value(&s.main, &first)["status"], "review");
+    let answer = s.answer(&first, &question, "yes, resolve it");
+    assert!(answer.starts_with("Resumed: 01-closer "), "{answer}");
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_stop_removes_id_and_modes_refuse_live_runs() {
+    let s = cruise_setup(
+        "engine-stop-readd",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Read first");
+    let second = s.add("Read second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {second}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop", &first], &[]);
+    assert!(
+        stopped.contains(&format!(
+            "Stopped: {first} (dev, round 01, session ended)\n"
+        )),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains("Next: run blt-loop navigate cruise again\n"),
+        "{stopped}"
+    );
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert!(!queue.lines().any(|line| line == first), "{queue}");
+    let readd = s.ok(
+        &["navigate", "cruise", &first],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(readd.contains(&format!("Added:   {first}\n")), "{readd}");
+    assert!(
+        readd.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{readd}"
+    );
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+
+    let s2 = cruise_setup(
+        "engine-stop-work",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let a = s2.add("Work after stop");
+    let b = s2.add("Other cruise issue");
+    cruise_prepare(&s2, &a);
+    cruise_prepare(&s2, &b);
+    let out = s2.ok(
+        &["navigate", "cruise", &a, &b, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!("  {a}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    let stopped = s2.ok(&["navigate", "cruise", "stop", &a], &[]);
+    assert!(
+        stopped.contains("Next: run blt-loop navigate cruise again\n"),
+        "{stopped}"
+    );
+    let queue = fs::read_to_string(cruise_dir(&s2).join("queue")).unwrap();
+    assert!(!queue.lines().any(|line| line == a), "{queue}");
+    let header = s2.ok(&["work", &a], &[("CRUISE_SLEEP", "dev:2")]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let wait = s2.ok(
+        &["session", "wait", &a, "--timeout", "10"],
+        &[("BLT_LOOP_WAIT", "2")],
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: dev {a}, agent claude, round 01, handoff written\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: closer {a}, agent claude, round 01, closed\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{wait}"
+    );
+    let calls = fs::read_to_string(s2.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("lead claude {a}\n")).count(),
+        1,
+        "{calls}"
+    );
+    assert_eq!(
+        calls.matches(&format!("closer claude {a}\n")).count(),
+        1,
+        "{calls}"
+    );
+    let _ = s2.run(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_reopen_new_run_reports_again_and_new_stats() {
+    let s = cruise_setup(
+        "engine-reopen",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Reopen run");
+    cruise_prepare(&s, &id);
+    let first = cruise_finish(&s, &["navigate", "cruise", &id], &[]);
+    assert!(
+        first.contains(&format!("Run of {id}: 1 review round")),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!("Closed {id}: 1 review round")),
+        "{first}"
+    );
+    s.blt_ok(&["reopen", &id, "--reason", "again"]);
+    let second = cruise_finish(&s, &["navigate", "cruise", &id], &[]);
+    assert!(
+        second.contains(&format!("Run of {id}: 2 review rounds")),
+        "{second}"
+    );
+    assert!(
+        second.contains(&format!("Closed {id}: 2 review rounds")),
+        "{second}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_stop_has_no_failed_stop() {
+    let s = cruise_setup(
+        "engine-stop-clean",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Stop cleanly");
+    cruise_prepare(&s, &id);
+    let _ = s.ok(&["work", &id], &[("CRUISE_SLEEP", "dev:4")]);
+    let wait = s.ok(&["session", "wait", &id, "--timeout", "1"], &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{wait}"
+    );
+    let stopped = s.ok(&["session", "stop", &id], &[]);
+    assert!(stopped.contains("Stopped: 01-dev"), "{stopped}");
+    assert!(stopped.contains("is stopped"), "{stopped}");
+    let after = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    assert!(!after.contains("Stop: "), "{after}");
+    assert!(!after.contains("failed"), "{after}");
+    assert!(
+        after.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{after}"
+    );
+    assert!(
+        after.contains(&format!("{id}  stopped: stopped, round 01\n")),
+        "{after}"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(!status.contains("Stop: "), "{status}");
+    assert!(!status.contains("failed"), "{status}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_failed_rework_gives_failed_stop() {
+    let s = cruise_setup(
+        "engine-rework-fail-work",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Work rework fails");
+    cruise_prepare(&s, &id);
+    install_failing_rework_wrapper(&s);
+    let _ = s.ok(
+        &["work", &id, "--rounds", "2"],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: lead {id}, agent claude, round 01, changes needed\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{wait}"
+    );
+    assert!(wait.contains("Log: blt failed: rework failed"), "{wait}");
+    let calls = || {
+        fs::read_to_string(s.root.join("rework-calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let count = calls();
+    assert!(count <= 2, "rework calls: {count}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(calls(), count, "failed rework looped");
+    let _ = s.ok(&["answer", &id, "again", "--reason", "try again"], &[]);
+    let retry = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    assert!(
+        retry.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{retry}"
+    );
+    assert_eq!(calls(), count + 1, "work answer again did not retry rework");
+    let retry_count = calls();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        calls(),
+        retry_count,
+        "work failed rework retried more than once"
+    );
+    let _ = s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);
+    let _ = s.ok(&["session", "wait", &id, "--timeout", "2"], &[]);
+
+    let s2 = cruise_setup(
+        "engine-rework-fail-answer",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id2 = s2.add("Answer rework fails");
+    cruise_prepare(&s2, &id2);
+    install_failing_rework_wrapper(&s2);
+    let out = s2.ok(
+        &["navigate", "cruise", &id2],
+        &[
+            ("CRUISE_VERDICT_R01", "changes needed"),
+            ("BLT_LOOP_WAIT", "2"),
+        ],
+    );
+    assert!(
+        out.contains(&format!("Stop: {id2} round 01: changes needed")),
+        "{out}"
+    );
+    let answer = s2.ok(&["answer", &id2, "rework", "--reason", "please fix"], &[]);
+    assert!(
+        answer.contains(&format!(
+            "Answer: {id2} changes needed round 01: rework (note by navigator)\n"
+        )),
+        "{answer}"
+    );
+    let failed = s2.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        failed.contains(&format!("Stop: {id2} round 01: failed\n")),
+        "{failed}"
+    );
+    assert!(
+        failed.contains("Log: blt failed: rework failed"),
+        "{failed}"
+    );
+    let shown = s2.blt_ok(&["show", &id2]);
+    assert!(
+        shown.contains("changes needed round 01: rework: please fix"),
+        "{shown}"
+    );
+    let calls2 = || {
+        fs::read_to_string(s2.root.join("rework-calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let count2 = calls2();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(calls2(), count2, "failed answer rework looped");
+    let _ = s2.ok(&["answer", &id2, "again", "--reason", "try again"], &[]);
+    let retry2 = s2.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        retry2.contains(&format!("Stop: {id2} round 01: failed\n")),
+        "{retry2}"
+    );
+    assert_eq!(
+        calls2(),
+        count2 + 1,
+        "cruise answer again did not retry rework"
+    );
+    let retry_count2 = calls2();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        calls2(),
+        retry_count2,
+        "cruise failed rework retried more than once"
+    );
+    let _ = s2.ok(&["answer", &id2, "stop", "--reason", "done"], &[]);
+    let _ = s2.ok(&["navigate", "cruise"], &[]);
+
+    let s3 = cruise_setup(
+        "engine-rework-fail-lead",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id3 = s3.add("Lead rework fails");
+    let key = key_of(&s3.main, &id3);
+    s3.blt_ok(&["claim", &id3, "--by", "dev"]);
+    s3.blt_ok(&["review", &id3, "--summary", "round 01: done"]);
+    let decision = s3
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+    fs::create_dir_all(decision.parent().unwrap()).unwrap();
+    fs::write(
+        &decision,
+        "# Decision\n\n## Verdict\n\nchanges needed\n\n## Changes\n",
+    )
+    .unwrap();
+    s3.blt_ok(&[
+        "note",
+        &id3,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    install_failing_rework_wrapper(&s3);
+    let _ = s3.ok(&["work", &id3, "--rounds", "2"], &[]);
+    let wait3 = s3.ok(&["session", "wait", &id3, "--timeout", "5"], &[]);
+    assert!(
+        wait3.contains(&format!("Stop: {id3} round 01: failed\n")),
+        "{wait3}"
+    );
+    assert!(wait3.contains("Log: blt failed: rework failed"), "{wait3}");
+    let calls3 = || {
+        fs::read_to_string(s3.root.join("rework-calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let count3 = calls3();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(calls3(), count3, "lead rework failed looped");
+    let _ = s3.ok(&["answer", &id3, "stop", "--reason", "done"], &[]);
+    let _ = s3.ok(&["session", "wait", &id3, "--timeout", "2"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_answered_issue_goes_first() {
+    let s = cruise_setup(
+        "engine-answered-first",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let holder = s.add("Holder place");
+    let sleeper = s.add("Sleeper place");
+    cruise_prepare(&s, &holder);
+    cruise_prepare(&s, &sleeper);
+    let out = s.ok(
+        &["navigate", "cruise", &holder, &sleeper, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:10"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!("  {holder}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    let waiting = s.add("Waiting not started");
+    let answered = s.add("Answered new");
+    cruise_prepare(&s, &waiting);
+    cruise_prepare(&s, &answered);
+    let _ = s.ok(
+        &["navigate", "cruise", &waiting, &answered],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&pid), "{pid}");
+    for _ in 0..200 {
+        if gone(&pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&pid), "driver {pid} survived");
+    let stopped = s.ok(&["navigate", "cruise", "stop", &sleeper], &[]);
+    assert!(
+        stopped.contains("Next: run blt-loop navigate cruise again\n"),
+        "{stopped}"
+    );
+    fs::write(state_dir_of(&s, &answered).join("engine"), "answered=1\n").unwrap();
+    let out = s.ok(
+        &["navigate", "cruise"],
+        &[("CRUISE_SLEEP", "dev:10"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {answered}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!(
+            "Step: dev {waiting}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {waiting}  waits for a free place\n")),
+        "{out}"
+    );
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_closer_question_stop_and_session_answer() {
+    let s = cruise_setup(
+        "engine-closer-question",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Closer question");
+    let key = key_of(&s.main, &id);
+    accepted_review(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_QUESTION_ROLE", "closer"), ("BLT_LOOP_WAIT", "2")],
+    );
+    let question = format!(".blt/docs/{key}/questions/01-closer.md");
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: question of the closer\n")),
+        "{out}"
+    );
+    assert!(out.contains(&format!("  Question: {question}\n")), "{out}");
+    assert!(
+        out.contains(&format!(
+            "  Answer:   blt-loop session answer {id} {question} (answer text on standard input)\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {id}  closer, round 01, stop: question\n")),
+        "{out}"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!(
+            "Next: blt-loop session answer {id} {question} (answer text on standard input)\n"
+        )),
+        "{status}"
+    );
+    let answer = s.answer(&id, &question, "yes, resolve it");
+    assert!(answer.starts_with("Resumed: 01-closer "), "{answer}");
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_auditors_stop_for_review_without_full_note() {
+    let s = cruise_setup(
+        "engine-auditors-review",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Review no full note");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "supervisor",
+        "preparation: the issue was already claimed",
+    ]);
+    s.blt_ok(&["claim", &id, "--by", "dev"]);
+    s.blt_ok(&["review", &id, "--summary", "round 01: done"]);
+    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: auditors\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains("  Preparation: ")
+            && out.contains("preparation: the issue was already claimed"),
+        "{out}"
+    );
+    let answer = s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "auditors=lead",
+            "--reason",
+            "small",
+        ],
+        &[],
+    );
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains("preparation: designer not asked, architect not asked, contract audit not asked, auditors lead: small"),
+        "{shown}"
+    );
+    let _ = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_go_to_dev_answer() {
+    let s = cruise_setup(
+        "engine-go-to-dev",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Go to dev answer");
+    let key = key_of(&s.main, &id);
+    s.blt_ok(&["note", &id, "--by", "designer", "design ready: done"]);
+    s.blt_ok(&["note", &id, "--by", "architect", "contract ready: done"]);
+    s.blt_ok(&[
+        "note", &id, "--by", "navigator",
+        "preparation: designer done by hand, architect done by hand, contract audit needed, auditors lead: check",
+    ]);
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--rounds", "1"],
+        &[("CRUISE_CA_CHANGES_ONCE", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 00: contract audit limit\n  Contract audit: .blt/docs/{key}/contract-audit.md\n  Count: 1 of 1\n"
+        )),
+        "{out}"
+    );
+    let answer = s.ok(
+        &[
+            "answer",
+            &id,
+            "go-to-dev",
+            "--reason",
+            "developer can do it",
+        ],
+        &[],
+    );
+    assert!(
+        answer.contains(&format!(
+            "Answer: {id} contract audit limit round 00: go-to-dev (note by navigator)\n"
+        )),
+        "{answer}"
+    );
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains("contract audit: go to dev: developer can do it"),
+        "{shown}"
+    );
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_worktree_preparation_runs_one_at_a_time() {
+    let s = cruise_setup(
+        "engine-dev-prepare-lock",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let git = shell_path(&real_git());
+    install_test_bin(
+        &s,
+        "git",
+        &format!(
+            "#!/bin/sh\nis_wt=0\nprev=\"\"\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"worktree\" ] && [ \"$arg\" = \"add\" ]; then is_wt=1; fi\n  prev=\"$arg\"\ndone\nif [ \"$is_wt\" = \"1\" ]; then\n  if ! mkdir \"$FAKE_DIR/wt-active\" 2>/dev/null; then\n    printf 'overlap\\n' >> \"$FAKE_DIR/wt-overlap\"\n  fi\n  sleep 1\n  rmdir \"$FAKE_DIR/wt-active\" 2>/dev/null\nfi\nexec '{git}' \"$@\"\n"
+        ),
+    );
+    let first = s.add("Parallel prep one");
+    let second = s.add("Parallel prep two");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let _ = s.ok(&["work", &first], &[("CRUISE_SLEEP", "lead:20")]);
+    let _ = s.ok(&["work", &second], &[("CRUISE_SLEEP", "lead:20")]);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if round_handoff(&s.main, &first, 1).is_file()
+            && round_handoff(&s.main, &second, 1).is_file()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !s.root.join("wt-overlap").exists(),
+        "worktree preparations overlapped"
+    );
+    for id in [&first, &second] {
+        let handoff = round_handoff(&s.main, id, 1);
+        assert!(handoff.is_file(), "missing handoff for {id}");
+        let worktree = fs::read_to_string(&handoff)
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("Worktree: "))
+            .unwrap_or_else(|| panic!("no worktree for {id}"))
+            .to_string();
+        assert!(Path::new(&worktree).is_dir(), "{worktree}");
+    }
+    let _ = s.ok(&["session", "stop", &first], &[]);
+    let _ = s.ok(&["session", "stop", &second], &[]);
+    let _ = s.ok(&["session", "wait", &first, "--timeout", "2"], &[]);
+    let _ = s.ok(&["session", "wait", &second, "--timeout", "2"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_forms_take_and_wait_for_close_lock() {
+    let s = Supervised::new("close-forms-lock", &["claude"]);
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("commit.gpgsign", "false"),
+    ] {
+        let o = Command::new("git")
+            .args(["config", key, value])
+            .current_dir(&s.main)
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+    }
+    let holder = s.add("Close lock holder");
+    let subject = s.add("Close lock subject");
+    let other = s.add("Close lock other");
+    accepted_review(&s, &holder);
+    accepted_review(&s, &subject);
+    accepted_review(&s, &other);
+    let forms = |id: &str| -> Vec<Vec<String>> {
+        vec![
+            vec!["close".to_string(), id.to_string()],
+            vec![
+                "close".to_string(),
+                id.to_string(),
+                "--check-base".to_string(),
+            ],
+            vec![
+                "close".to_string(),
+                id.to_string(),
+                "--gates-passed".to_string(),
+                "abc123".to_string(),
+            ],
+            vec!["close".to_string(), id.to_string(), "--rebase".to_string()],
+            vec![
+                "close".to_string(),
+                id.to_string(),
+                "--approve-conflict".to_string(),
+                "deadbeef:cafe".to_string(),
+            ],
+            vec!["close".to_string(), id.to_string(), "--finish".to_string()],
+            vec![
+                "close".to_string(),
+                id.to_string(),
+                "--finish-conflict".to_string(),
+            ],
+        ]
+    };
+    let mut lock = None;
+    for args in forms(&subject) {
+        if let Some(path) = &lock {
+            let _ = fs::remove_file(path);
+        }
+        let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
+        let _ = s.run(&args_ref, &[]);
+        let path = close_lock_file(&s);
+        let content =
+            fs::read_to_string(&path).unwrap_or_else(|_| panic!("no close lock after {args:?}"));
+        assert_eq!(
+            content,
+            format!("kind=by hand\nid={subject}\npid=\n"),
+            "{args:?}"
+        );
+        lock = Some(path);
+    }
+    let lock = lock.expect("close lock");
+    assert_eq!(show_value(&s.main, &subject)["status"], "review");
+    let _ = fs::remove_file(&lock);
+    let _ = s.run(&["close", &holder], &[]);
+    assert_eq!(
+        fs::read_to_string(&lock).unwrap(),
+        format!("kind=by hand\nid={holder}\npid=\n")
+    );
+    for args in forms(&other) {
+        let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = s.run(&args_ref, &[("BLT_LOOP_CLOSE_WAIT", "0")]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("waits for the close of {holder}\n"),
+            "{args:?}"
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains(&format!(
+                "blt-loop: {holder} holds the close lock; the wait timed out.\nNext: blt-loop close {other}"
+            )),
+            "{args:?}: {err}"
+        );
+        assert!(err.ends_with("again\n"), "{args:?}: {err}");
+        assert_eq!(
+            fs::read_to_string(&lock).unwrap(),
+            format!("kind=by hand\nid={holder}\npid=\n")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_archive_forms_take_and_wait_for_close_lock() {
+    let s = Supervised::new("close-archive-lock", &["claude"]);
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("commit.gpgsign", "false"),
+    ] {
+        let o = Command::new("git")
+            .args(["config", key, value])
+            .current_dir(&s.main)
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+    }
+    let git = shell_path(&real_git());
+    install_test_bin(
+        &s,
+        "git",
+        &format!(
+            "#!/bin/sh\nif [ -n \"${{SLOW_GIT:-}}\" ]; then\n  case \" $* \" in\n    *\" commit \"*) touch \"$FAKE_DIR/archive-started\"; sleep 2 ;;\n  esac\nfi\nexec '{git}' \"$@\"\n"
+        ),
+    );
+    let holder = s.add("Archive lock holder");
+    let holder2 = s.add("Archive lock holder two");
+    accepted_review(&s, &holder);
+    accepted_review(&s, &holder2);
+    let mut archived = Vec::new();
+    for title in [
+        "Archive one",
+        "Archive two",
+        "Archive three",
+        "Archive four",
+    ] {
+        let id = s.add(title);
+        s.blt_ok(&["close", &id, "--reason", "done"]);
+        let docs = s.main.join(format!(".blt/docs/{}", key_of(&s.main, &id)));
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(docs.join("old.md"), format!("{title}\n")).unwrap();
+        archived.push(id);
+    }
+    closer_git(&s.main, &["add", ".blt"]);
+    closer_git(&s.main, &["commit", "-qm", "Seed archive documents"]);
+    let start = s.ok(
+        &[
+            "archive",
+            &archived[0],
+            &archived[1],
+            &archived[2],
+            &archived[3],
+        ],
+        &[],
+    );
+    archive_write_summaries(&s.main, &start);
+    let finish = s.ok(
+        &[
+            "archive",
+            "--finish",
+            &archived[0],
+            &archived[1],
+            &archived[2],
+            &archived[3],
+        ],
+        &[],
+    );
+    assert!(!finish.is_empty(), "{finish}");
+    let _ = s.ok(&["close", &holder], &[]);
+    let lock = close_lock_file(&s);
+    assert_eq!(
+        fs::read_to_string(&lock).unwrap(),
+        format!("kind=by hand\nid={holder}\npid=\n")
+    );
+    let single = s.run(&["close", &archived[0]], &[("BLT_LOOP_CLOSE_WAIT", "0")]);
+    assert_eq!(single.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&single.stdout),
+        format!("waits for the close of {holder}\n")
+    );
+    assert!(
+        String::from_utf8_lossy(&single.stderr).contains(&format!(
+            "blt-loop: {holder} holds the close lock; the wait timed out.\nNext: blt-loop close {} again\n",
+            archived[0]
+        )),
+        "{}",
+        String::from_utf8_lossy(&single.stderr)
+    );
+    let multiple = s.run(
+        &["close", &archived[1], &archived[2]],
+        &[("BLT_LOOP_CLOSE_WAIT", "0")],
+    );
+    assert_eq!(multiple.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&multiple.stdout),
+        format!("waits for the close of {holder}\n")
+    );
+    assert!(
+        String::from_utf8_lossy(&multiple.stderr).contains(&format!(
+            "blt-loop: {holder} holds the close lock; the wait timed out.\nNext: blt-loop close {} {} again\n",
+            archived[1], archived[2]
+        )),
+        "{}",
+        String::from_utf8_lossy(&multiple.stderr)
+    );
+    let out_file = s.root.join("archive-single-out");
+    let err_file = s.root.join("archive-single-err");
+    let mut command = s.command(
+        &["close", &archived[0]],
+        &[("BLT_LOOP_CLOSE_WAIT", "30"), ("SLOW_GIT", "1")],
+    );
+    command
+        .stdout(Stdio::from(fs::File::create(&out_file).unwrap()))
+        .stderr(Stdio::from(fs::File::create(&err_file).unwrap()));
+    let mut child = command.spawn().unwrap();
+    let mut waited = false;
+    for _ in 0..200 {
+        let text = fs::read_to_string(&out_file).unwrap_or_default();
+        if text.contains(&format!("waits for the close of {holder}\n")) {
+            waited = true;
+            break;
+        }
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        waited,
+        "{}",
+        fs::read_to_string(&out_file).unwrap_or_default()
+    );
+    assert!(child.try_wait().unwrap().is_none(), "archive did not wait");
+    s.blt_ok(&["rework", &holder, "--reason", "again"]);
+    let mut held = false;
+    for _ in 0..200 {
+        if let Ok(text) = fs::read_to_string(&lock)
+            && text.starts_with(&format!("kind=archive\nid={}\n", archived[0]))
+        {
+            held = true;
+            break;
+        }
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(held, "archive lock record not held");
+    let status = child.wait().unwrap();
+    assert!(
+        status.success(),
+        "{}",
+        fs::read_to_string(&err_file).unwrap_or_default()
+    );
+    let text = fs::read_to_string(&out_file).unwrap();
+    assert!(
+        text.contains(&format!("{}: archive committed", archived[0])),
+        "{text}"
+    );
+    assert!(!lock.exists(), "archive frees the lock");
+    let _ = s.ok(&["close", &holder2], &[]);
+    let out_file2 = s.root.join("archive-multi-out");
+    let err_file2 = s.root.join("archive-multi-err");
+    let mut command2 = s.command(
+        &["close", &archived[1], &archived[2]],
+        &[("BLT_LOOP_CLOSE_WAIT", "30"), ("SLOW_GIT", "1")],
+    );
+    command2
+        .stdout(Stdio::from(fs::File::create(&out_file2).unwrap()))
+        .stderr(Stdio::from(fs::File::create(&err_file2).unwrap()));
+    let mut child2 = command2.spawn().unwrap();
+    let mut waited2 = false;
+    for _ in 0..200 {
+        let text = fs::read_to_string(&out_file2).unwrap_or_default();
+        if text.contains(&format!("waits for the close of {holder2}\n")) {
+            waited2 = true;
+            break;
+        }
+        if child2.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        waited2,
+        "{}",
+        fs::read_to_string(&out_file2).unwrap_or_default()
+    );
+    assert!(
+        child2.try_wait().unwrap().is_none(),
+        "multiple archive did not wait"
+    );
+    s.blt_ok(&["rework", &holder2, "--reason", "again"]);
+    let mut held2 = false;
+    for _ in 0..200 {
+        if let Ok(text) = fs::read_to_string(&lock)
+            && text.starts_with(&format!("kind=archive\nid={}\n", archived[1]))
+        {
+            held2 = true;
+            break;
+        }
+        if child2.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(held2, "multiple archive lock record not held");
+    let status2 = child2.wait().unwrap();
+    assert!(
+        status2.success(),
+        "{}",
+        fs::read_to_string(&err_file2).unwrap_or_default()
+    );
+    assert!(!lock.exists(), "multiple archive frees the lock");
+    fs::write(
+        &lock,
+        format!("kind=archive\nid={}\npid=999999\n", archived[0]),
+    )
+    .unwrap();
+    let stale = s.ok(&["close", &archived[3]], &[]);
+    assert!(!stale.contains("waits for the close"), "{stale}");
+    assert!(!lock.exists(), "stale archive lock cleared");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_lock_free_when_driver_is_gone() {
+    let s = cruise_setup(
+        "engine-close-lock-gone",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let running = s.add("Driver gone closer");
+    let other = s.add("Other close");
+    accepted_review(&s, &running);
+    accepted_review(&s, &other);
+    let out = s.ok(
+        &["navigate", "cruise", &running],
+        &[("CRUISE_SLEEP", "closer:10"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {running}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    let lock = close_lock_file(&s);
+    let record = fs::read_to_string(&lock).unwrap_or_default();
+    assert!(
+        record.starts_with(&format!("kind=run\nid={running}\npid=")),
+        "{record}"
+    );
+    let driver_pid = record
+        .lines()
+        .find_map(|line| line.strip_prefix("pid="))
+        .unwrap()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &driver_pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&driver_pid), "{driver_pid}");
+    for _ in 0..200 {
+        if gone(&driver_pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&driver_pid), "driver {driver_pid} survived");
+    let sessions = state_dir_of(&s, &running).join("sessions");
+    for entry in fs::read_dir(&sessions).unwrap() {
+        let dir = entry.unwrap().path();
+        let pid = fs::read_to_string(dir.join("pid")).unwrap_or_default();
+        if let Ok(pid) = pid.trim().parse::<u32>() {
+            stop_process_group(pid);
+        }
+    }
+    assert_eq!(show_value(&s.main, &running)["status"], "review");
+    let out = s.ok(&["close", &other], &[("BLT_LOOP_CLOSE_WAIT", "0")]);
+    assert!(out.starts_with("Role:  closer\n"), "{out}");
+    assert_eq!(
+        fs::read_to_string(&lock).unwrap(),
+        format!("kind=by hand\nid={other}\npid=\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_invalid_stop_file_is_treated_as_missing() {
+    let s = cruise_setup(
+        "engine-bad-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Bad stop file");
+    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{out}"
+    );
+    let stop_file = state_dir_of(&s, &id).join("stop");
+    fs::write(&stop_file, b"").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut recovered = false;
+    while Instant::now() < deadline {
+        let status = s.ok(&["status", &id], &[]);
+        if status.contains(&format!("Stop: {id} round 00: preparation\n")) {
+            recovered = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(recovered, "driver did not write the stop again");
+    assert!(!fs::read(&stop_file).unwrap().is_empty());
+    let answer = s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=no",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+            "--reason",
+            "recovered",
+        ],
+        &[],
+    );
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let _ = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    let end = s.ok(&["navigate", "cruise"], &[]);
+    assert!(end.contains("Next: none\n"), "{end}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_empty_queue_ends_and_start_is_all_or_nothing() {
+    let s = cruise_setup(
+        "engine-empty-queue",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Empty queue");
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&pid));
+    for _ in 0..200 {
+        if gone(&pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&pid), "driver {pid} survived");
+    fs::remove_file(cruise_dir(&s).join("queue")).unwrap();
+    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(ended.contains("Run ended: "), "{ended}");
+    assert!(ended.contains("Next: none\n"), "{ended}");
+    assert!(!cruise_dir(&s).exists(), "ended cruise dir stayed");
+
+    let s2 = cruise_setup(
+        "engine-empty-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id2 = s2.add("Empty queue stop");
+    cruise_prepare(&s2, &id2);
+    let _ = s2.ok(
+        &["navigate", "cruise", &id2],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let pid2 = fs::read_to_string(cruise_dir(&s2).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed2 = Command::new("kill")
+        .args(["-KILL", "--", &pid2])
+        .status()
+        .unwrap();
+    assert!(killed2.success() || gone(&pid2));
+    for _ in 0..200 {
+        if gone(&pid2) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(gone(&pid2), "driver {pid2} survived");
+    fs::remove_file(cruise_dir(&s2).join("queue")).unwrap();
+    let stopped = s2.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let read = s2.ok(&["navigate", "cruise"], &[]);
+    assert!(read.contains("Run ended: "), "{read}");
+    assert!(read.contains("Next: none\n"), "{read}");
+    assert!(!cruise_dir(&s2).exists(), "stopped empty run stayed");
+
+    let s3 = cruise_setup(
+        "engine-start-atomic",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s3.add("Atomic first");
+    let second = s3.add("Atomic second");
+    cruise_prepare(&s3, &first);
+    cruise_prepare(&s3, &second);
+    let _ = s3.ok(
+        &["navigate", "cruise", &first],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let _ = s3.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = s3.ok(&["navigate", "cruise"], &[]);
+    let cruise = cruise_dir(&s3);
+    fs::create_dir_all(cruise.join("queue")).unwrap();
+    let out = s3.run(&["navigate", "cruise", &second], &[]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        !cruise.join("settings").is_file(),
+        "failed start left a running run"
+    );
+    fs::remove_dir_all(cruise.join("queue")).unwrap();
+    let out = s3.ok(
+        &["navigate", "cruise", &second],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(out.contains(&format!("Added:   {second}\n")), "{out}");
+    let _ = s3.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+fn engine_run_paused(name: &str, mode: &str, hold: &str) -> (Supervised, String, String) {
+    let s = cruise_setup(
+        name,
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Paused accepted");
+    cruise_prepare(&s, &id);
+    let pause_path = s.root.join("pause-file");
+    let pause = pause_path.to_string_lossy().into_owned();
+    let env = [
+        ("BLT_LOOP_TEST_PAUSE_FILE", pause.as_str()),
+        ("CRUISE_HOLD", hold),
+        ("CRUISE_HOLD_FILE", pause.as_str()),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let mut out = if mode == "work" {
+        s.ok(&["work", &id], &env)
+    } else {
+        s.ok(&["navigate", "cruise", &id], &env)
+    };
+    for _ in 0..30 {
+        if out.contains("Next: none\n") {
+            break;
+        }
+        let more = if mode == "work" {
+            s.ok(
+                &["session", "wait", &id, "--timeout", "2"],
+                &[("BLT_LOOP_WAIT", "1")],
+            )
+        } else {
+            s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")])
+        };
+        out.push_str(&more);
+    }
+    (s, id, out)
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_end_in_window_does_not_start_role_twice() {
+    for (mode, hold) in [("work", "dev:1 closer:1"), ("cruise", "lead:1 closer:1")] {
+        let name = format!("engine-pause-{mode}");
+        let (s, id, out) = engine_run_paused(&name, mode, hold);
+        for role in ["dev", "lead", "closer"] {
+            let started = format!("Step: {role} {id}, agent claude, round 01, started\n");
+            assert_eq!(out.matches(&started).count(), 1, "{mode}: {out}");
+        }
+        assert!(
+            out.contains(&format!(
+                "Step: closer {id}, agent claude, round 01, closed\n"
+            )),
+            "{mode}: {out}"
+        );
+        let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+        for role in ["dev", "lead", "closer"] {
+            assert_eq!(
+                calls.matches(&format!("{role} claude {id}\n")).count(),
+                1,
+                "{mode}: {calls}"
+            );
+        }
+        assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
+    let single = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    for round in 0..3 {
+        let s = cruise_setup(
+            &format!("engine-stop-role-cruise-{round}"),
+            &["claude"],
+            single,
+        );
+        let id = s.add("Stop role start cruise");
+        cruise_prepare(&s, &id);
+        install_claim_wait(&s);
+        let out = s.ok(
+            &["navigate", "cruise", &id],
+            &[("BLT_TEST_CLAIM_WAIT", "1"), ("BLT_LOOP_WAIT", "0")],
+        );
+        assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+        wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+        let state = state_dir_of(&s, &id);
+        let stopped = std::thread::scope(|scope| {
+            let releaser = scope.spawn(|| {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < deadline {
+                    let run = fs::read_to_string(state.join("run")).unwrap_or_default();
+                    if run.lines().any(|line| line == "state=stopped") {
+                        fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                panic!("stopped state did not appear");
+            });
+            let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+            releaser.join().unwrap();
+            stopped
+        });
+        assert!(stopped.contains(&format!("Stopped: {id} (")), "{stopped}");
+        assert!(stopped.contains("Next: none\n"), "{stopped}");
+        let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+        assert!(
+            ended.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+            "{ended}"
+        );
+        assert!(!ended.contains("Step: "), "{ended}");
+        assert!(ended.ends_with("Next: none\n"), "{ended}");
+        assert!(
+            !s.root.join("cruise-calls").exists(),
+            "agent stub was called"
+        );
+        let sessions = state.join("sessions");
+        if sessions.is_dir() {
+            assert_eq!(fs::read_dir(&sessions).unwrap().count(), 0, "{sessions:?}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_stop_while_role_starts_starts_no_session() {
+    let single = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    for round in 0..3 {
+        let s = cruise_setup(
+            &format!("engine-stop-role-work-{round}"),
+            &["claude"],
+            single,
+        );
+        let id = s.add("Stop role start work");
+        cruise_prepare(&s, &id);
+        install_claim_wait(&s);
+        let header = s.ok(&["work", &id], &[("BLT_TEST_CLAIM_WAIT", "1")]);
+        assert!(header.contains("Role:  supervisor\n"), "{header}");
+        wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+        let stopped = s.ok(&["session", "stop", &id], &[]);
+        assert!(stopped.contains("is stopped"), "{stopped}");
+        fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+        let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+        assert!(
+            wait.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+            "{wait}"
+        );
+        assert!(!wait.contains("Step: "), "{wait}");
+        assert!(!wait.contains("Stop: "), "{wait}");
+        assert!(wait.ends_with("Next: none\n"), "{wait}");
+        assert!(
+            !s.root.join("cruise-calls").exists(),
+            "agent stub was called"
+        );
+        let sessions = state_dir_of(&s, &id).join("sessions");
+        if sessions.is_dir() {
+            assert_eq!(fs::read_dir(&sessions).unwrap().count(), 0, "{sessions:?}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_typed_ids_at_stop_match_loaded_id() {
+    let s = cruise_setup(
+        "engine-cruise-typed-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Typed id stop");
+    let number = id.trim_start_matches('B').to_string();
+    let lower = id.to_lowercase();
+    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{out}"
+    );
+    let state = state_dir_of(&s, &id);
+    let stop_before = fs::read(state.join("stop")).unwrap();
+    let added = s.ok(&["navigate", "cruise", &number], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        added.contains(&format!("Already in the run: {id}\n")),
+        "{added}"
+    );
+    assert!(!added.contains("Added:"), "{added}");
+    assert_eq!(
+        fs::read_to_string(cruise_dir(&s).join("queue")).unwrap(),
+        format!("{id}\n")
+    );
+    assert_eq!(fs::read(state.join("stop")).unwrap(), stop_before);
+    let added_lower = s.ok(&["navigate", "cruise", &lower], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        added_lower.contains(&format!("Already in the run: {id}\n")),
+        "{added_lower}"
+    );
+    assert!(!added_lower.contains("Added:"), "{added_lower}");
+    assert_eq!(
+        fs::read_to_string(cruise_dir(&s).join("queue")).unwrap(),
+        format!("{id}\n")
+    );
+    assert_eq!(fs::read(state.join("stop")).unwrap(), stop_before);
+    assert!(
+        !s.root.join("cruise-calls").exists(),
+        "agent stub was called"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop", &number], &[]);
+    assert!(stopped.contains(&format!("Stopped: {id} (")), "{stopped}");
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let ended = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        ended.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{ended}"
+    );
+    assert!(ended.ends_with("Next: none\n"), "{ended}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_typed_id_with_running_session_is_already_in_run() {
+    let s = cruise_setup(
+        "engine-cruise-typed-running",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Typed id running");
+    let number = id.trim_start_matches('B').to_string();
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    let added = s.ok(&["navigate", "cruise", &number], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        added.contains(&format!("Already in the run: {id}\n")),
+        "{added}"
+    );
+    assert!(!added.contains("Added:"), "{added}");
+    assert!(!added.contains("starts no second one"), "{added}");
+    assert!(
+        added.contains(&format!("  {id}  dev, round 01, running (claude)\n")),
+        "{added}"
+    );
+    assert_eq!(
+        fs::read_to_string(cruise_dir(&s).join("queue")).unwrap(),
+        format!("{id}\n")
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop", &number], &[]);
+    assert!(
+        stopped.contains(&format!("Stopped: {id} (dev, round 01, session ended)\n")),
+        "{stopped}"
+    );
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let ended = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        ended.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{ended}"
+    );
+    assert!(ended.ends_with("Next: none\n"), "{ended}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev claude {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_new_run_typed_ids_add_once() {
+    let s = cruise_setup(
+        "engine-cruise-typed-new",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Typed id new run");
+    let number = id.trim_start_matches('B').to_string();
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id, &number],
+        &[("CRUISE_SLEEP", "dev:4"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let added_line = first
+        .lines()
+        .find(|line| line.starts_with("Added:   "))
+        .unwrap_or_else(|| panic!("no Added line: {first}"));
+    assert_eq!(added_line, format!("Added:   {id}"), "{first}");
+    assert_eq!(
+        fs::read_to_string(cruise_dir(&s).join("queue")).unwrap(),
+        format!("{id}\n")
+    );
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    let all = format!("{first}{rest}");
+    assert!(
+        all.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{all}"
+    );
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    for role in ["dev", "lead", "closer"] {
+        assert_eq!(
+            calls.matches(&format!("{role} claude {id}\n")).count(),
+            1,
+            "{calls}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_shorter_events_file_reads_from_start() {
+    let s = cruise_setup(
+        "engine-events-removed",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Events removed");
+    let header = s.ok(&["work", &id], &[]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let stop = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    assert!(
+        stop.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{stop}"
+    );
+    let state = state_dir_of(&s, &id);
+    let events_path = state.join("events");
+    assert!(fs::metadata(&events_path).unwrap().len() > 0);
+    fs::remove_file(&events_path).unwrap();
+    let answer = s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=no",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+            "--reason",
+            "small",
+        ],
+        &[],
+    );
+    assert!(answer.contains("note by supervisor"), "{answer}");
+    let mut out = String::new();
+    for _ in 0..20 {
+        let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+        out.push_str(&wait);
+        if wait.contains("Next: none\n") {
+            break;
+        }
+    }
+    let expected: Vec<String> = vec![
+        format!("Step: dev {id}, agent claude, round 01, started"),
+        format!("Step: dev {id}, agent claude, round 01, handoff written"),
+        format!("Step: lead {id}, agent claude, round 01, started"),
+        format!("Step: lead {id}, agent claude, round 01, accepted"),
+        format!("Step: closer {id}, agent claude, round 01, started"),
+        format!("Step: closer {id}, agent claude, round 01, closed"),
+    ];
+    let steps: Vec<String> = out
+        .lines()
+        .filter(|line| line.starts_with("Step: "))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(steps, expected, "{out}");
+    let report = s.ok(&["report", &id], &[]);
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n{report}"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_contract_audit_limit_from_status_audit_step() {
+    let s = cruise_setup(
+        "engine-ca-limit-status",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Contract audit limit status");
+    let key = key_of(&s.main, &id);
+    let docs = s.main.join(format!(".blt/docs/{key}"));
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(
+        docs.join("contract-audit.md"),
+        format!("# Contract audit: {id}\n\n## Verdict\n\nno findings\n\n## Findings\n"),
+    )
+    .unwrap();
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit needed, auditors lead: check",
+    ]);
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "contract-auditor",
+        "contract audit: no findings",
+    ]);
+    s.blt_ok(&["claim", &id, "--by", "contract-auditor"]);
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!("Next: blt-loop audit {id}")),
+        "{status}"
+    );
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--rounds", "1"],
+        &[("BLT_LOOP_WAIT", "2")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 00: contract audit limit\n  Contract audit: .blt/docs/{key}/contract-audit.md\n  Count: 1 of 1\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!("Step: contract-auditor {id}")),
+        "{out}"
+    );
+    let answer = s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let end = s.ok(&["navigate", "cruise"], &[]);
+    assert!(end.ends_with("Next: none\n"), "{end}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_accepted_closed_repeat_runs_have_one_start_per_role() {
+    let mut handles = Vec::new();
+    for _ in 0..16 {
+        handles.push(std::thread::spawn(|| {
+            for _ in 0..10 {
+                let out = engine_run_scenario("accepted_closed", "work");
+                let lines = engine_stop_lines(&out);
+                for role in ["dev", "lead", "closer"] {
+                    let started = format!("Step: {role} B1, agent claude, round 01, started");
+                    assert_eq!(
+                        lines.iter().filter(|line| **line == started).count(),
+                        1,
+                        "{out}"
+                    );
+                }
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_stop_keeps_closed_issue_closed() {
+    let single = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    for explicit in [false, true] {
+        let s = cruise_setup(
+            &format!("engine-cruise-stop-closed-{explicit}"),
+            &["claude"],
+            single,
+        );
+        let first = s.add("Closed first");
+        let second = s.add("Stopped second");
+        cruise_prepare(&s, &first);
+        let mut all = s.ok(
+            &["navigate", "cruise", &first, &second],
+            &[("BLT_LOOP_WAIT", "1")],
+        );
+        for _ in 0..30 {
+            if all.contains(&format!("Stop: {second} round 00: preparation\n")) {
+                break;
+            }
+            all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+        }
+        assert!(
+            all.contains(&format!(
+                "Step: closer {first}, agent claude, round 01, closed\n"
+            )),
+            "{all}"
+        );
+        assert!(
+            all.contains(&format!("Stop: {second} round 00: preparation\n")),
+            "{all}"
+        );
+        let stopped = if explicit {
+            let first_stop = s.ok(&["navigate", "cruise", "stop", &first], &[]);
+            assert!(
+                !first_stop.contains(&format!("Stopped: {first}")),
+                "{first_stop}"
+            );
+            assert!(
+                !first_stop.contains(&format!("Stopped: {second}")),
+                "{first_stop}"
+            );
+            assert!(
+                first_stop.contains("Next: run blt-loop navigate cruise again\n"),
+                "{first_stop}"
+            );
+            let second_stop = s.ok(&["navigate", "cruise", "stop"], &[]);
+            assert!(
+                !second_stop.contains(&format!("Stopped: {first}")),
+                "{second_stop}"
+            );
+            second_stop
+        } else {
+            s.ok(&["navigate", "cruise", "stop"], &[])
+        };
+        assert!(!stopped.contains(&format!("Stopped: {first}")), "{stopped}");
+        assert!(
+            stopped.contains(&format!("Stopped: {second} (")),
+            "{stopped}"
+        );
+        assert!(stopped.contains("Next: none\n"), "{stopped}");
+        let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+        assert!(
+            ended.contains("Run ended: 2 issues: 1 closed, 1 stopped\n"),
+            "{ended}"
+        );
+        assert!(ended.contains(&format!("Closed {first}: ")), "{ended}");
+        assert!(
+            ended.contains(&format!("{second}  stopped: stopped, round 00\n")),
+            "{ended}"
+        );
+        assert!(!ended.contains(&format!("{first}  stopped")), "{ended}");
+        assert!(ended.ends_with("Next: none\n"), "{ended}");
+        assert_eq!(show_value(&s.main, &first)["status"], "closed");
+        let state = state_dir_of(&s, &first);
+        assert!(!state.join("stopped").exists(), "{}", state.display());
+        assert!(
+            fs::read_to_string(state.join("run"))
+                .unwrap()
+                .contains("state=closed\n")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_stop_in_launch_window_stops_session() {
+    let s = cruise_setup(
+        "engine-stop-launch-cruise",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Stop launch cruise");
+    cruise_prepare(&s, &id);
+    let marker = s.root.join("launch-paused");
+    let marker_text = marker.to_string_lossy().into_owned();
+    let _ = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE", &marker_text),
+            ("CRUISE_SLEEP", "dev:30"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    wait_for_path(&marker, "launch pause");
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(
+        stopped.contains(&format!("Stopped: {id} (dev, round 01, session ended)\n")),
+        "{stopped}"
+    );
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    assert_no_session_running(&s, &id);
+    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+    assert!(
+        ended.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{ended}"
+    );
+    assert!(ended.ends_with("Next: none\n"), "{ended}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_stop_in_launch_window_stops_session() {
+    let s = cruise_setup(
+        "engine-stop-launch-work",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Stop launch work");
+    cruise_prepare(&s, &id);
+    let marker = s.root.join("launch-paused");
+    let marker_text = marker.to_string_lossy().into_owned();
+    let header = s.ok(
+        &["work", &id],
+        &[
+            ("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE", &marker_text),
+            ("CRUISE_SLEEP", "dev:30"),
+        ],
+    );
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    wait_for_path(&marker, "launch pause");
+    let stopped = s.ok(&["session", "stop", &id], &[]);
+    assert!(stopped.contains("Stopped: 01-dev\n"), "{stopped}");
+    assert!(
+        stopped.contains(&format!("The run of {id} is stopped")),
+        "{stopped}"
+    );
+    assert_no_session_running(&s, &id);
+    let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(
+        wait.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{wait}"
+    );
+    assert!(wait.ends_with("Next: none\n"), "{wait}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_queued_issue_is_read_again_before_decision() {
+    let s = cruise_setup(
+        "engine-queued-reload",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Queued first");
+    let second = s.add("Queued second");
+    cruise_prepare(&s, &first);
+    let hold = s.root.join("first-dev-hold");
+    let hold_text = hold.to_string_lossy().into_owned();
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second],
+        &[
+            ("CRUISE_HOLD", "dev:4"),
+            ("CRUISE_HOLD_FILE", &hold_text),
+            ("BLT_LOOP_WAIT", "0"),
+        ],
+    );
+    assert!(
+        out.contains(&format!("Added:   {first}, {second}\n")),
+        "{out}"
+    );
+    wait_for_path(&hold, "first dev hold");
+    s.blt_ok(&[
+        "note",
+        &second,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    let mut all = out;
+    for _ in 0..30 {
+        if all.contains("Next: none\n") {
+            break;
+        }
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    assert!(!all.contains(&format!("Stop: {second}")), "{all}");
+    assert!(
+        all.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!(
+            "Step: closer {second}, agent claude, round 01, closed\n"
+        )),
+        "{all}"
+    );
+    assert!(
+        all.contains("Run ended: 2 issues: 2 closed, 0 stopped\n"),
+        "{all}"
+    );
+    assert!(all.ends_with("Next: none\n"), "{all}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_role_start_reads_issue_again_after_preparation() {
+    let single = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    for mode in ["work", "cruise"] {
+        let s = cruise_setup(
+            &format!("engine-role-start-reload-{mode}"),
+            &["claude"],
+            single,
+        );
+        let id = s.add("Role start reload");
+        cruise_prepare(&s, &id);
+        install_claim_wait(&s);
+        if mode == "work" {
+            let header = s.ok(&["work", &id], &[("BLT_TEST_CLAIM_WAIT", "1")]);
+            assert!(header.contains("Role:  supervisor\n"), "{header}");
+        } else {
+            let out = s.ok(
+                &["navigate", "cruise", &id],
+                &[("BLT_TEST_CLAIM_WAIT", "1"), ("BLT_LOOP_WAIT", "0")],
+            );
+            assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+        }
+        wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+        s.blt_ok(&[
+            "note",
+            &id,
+            "--by",
+            "navigator",
+            "preparation: designer not needed, architect not needed, contract audit not needed: no auditors",
+        ]);
+        fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+        let mut all = String::new();
+        for _ in 0..20 {
+            let out = if mode == "work" {
+                s.ok(
+                    &["session", "wait", &id, "--timeout", "1"],
+                    &[("BLT_LOOP_WAIT", "1")],
+                )
+            } else {
+                s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")])
+            };
+            all.push_str(&out);
+            if all.contains(&format!("Stop: {id} round 00: auditors\n")) {
+                break;
+            }
+        }
+        assert!(
+            all.contains(&format!("Stop: {id} round 00: auditors\n")),
+            "{mode}: {all}"
+        );
+        assert!(all.contains("Preparation: "), "{mode}: {all}");
+        assert!(all.contains("no auditors"), "{mode}: {all}");
+        assert!(!all.contains(&format!("Step: dev {id}")), "{mode}: {all}");
+        assert!(
+            !s.root.join("cruise-calls").exists(),
+            "{mode}: agent stub was called"
+        );
+        if mode == "work" {
+            let stopped = s.ok(&["session", "stop", &id], &[]);
+            assert!(stopped.contains("is stopped"), "{stopped}");
+            let end = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+            assert!(end.ends_with("Next: none\n"), "{end}");
+        } else {
+            let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+            assert!(stopped.contains("Next: none\n"), "{stopped}");
+            let end = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+            assert!(end.ends_with("Next: none\n"), "{end}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_close_wait_reads_issue_again() {
+    let s = cruise_setup(
+        "engine-close-reload",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let target = s.add("Close reload target");
+    let holder = s.add("Close reload holder");
+    accepted_review(&s, &target);
+    accepted_review(&s, &holder);
+    let show = s.ok(&["close", &holder], &[]);
+    assert!(show.starts_with("Role:  closer\n"), "{show}");
+    let header = s.ok(&["work", &target], &[]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let wait = s.ok(
+        &["session", "wait", &target, "--timeout", "2"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: closer {target}, agent claude, round 01, waits for the close of {holder}\n"
+        )),
+        "{wait}"
+    );
+    s.blt_ok(&["rework", &target, "--reason", "again"]);
+    let mut all = String::new();
+    for _ in 0..10 {
+        let out = s.ok(
+            &["session", "wait", &target, "--timeout", "1"],
+            &[("BLT_LOOP_WAIT", "1")],
+        );
+        all.push_str(&out);
+        if all.contains(&format!("Stop: {target} round 01: auditors\n")) {
+            break;
+        }
+    }
+    assert!(
+        all.contains(&format!("Stop: {target} round 01: auditors\n")),
+        "{all}"
+    );
+    let stopped = s.ok(&["session", "stop", &target], &[]);
+    assert!(stopped.contains("is stopped"), "{stopped}");
+    let end = s.ok(&["session", "wait", &target, "--timeout", "10"], &[]);
+    assert!(
+        end.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{end}"
+    );
+    assert!(end.ends_with("Next: none\n"), "{end}");
+    s.blt_ok(&["rework", &holder, "--reason", "again"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_by_hand_reads_issue_again_after_lock_wait() {
+    let s = Supervised::new("close-lock-stale-read", &["claude"]);
+    let first = s.add("Stale lock first");
+    let second = s.add("Stale lock second");
+    accepted_review(&s, &first);
+    accepted_review(&s, &second);
+    let show = s.ok(&["close", &first], &[]);
+    assert!(show.starts_with("Role:  closer\n"), "{show}");
+    let out_file = s.root.join("stale-close-out");
+    let err_file = s.root.join("stale-close-err");
+    let mut command = s.command(&["close", &second], &[("BLT_LOOP_CLOSE_WAIT", "30")]);
+    command
+        .stdout(Stdio::from(fs::File::create(&out_file).unwrap()))
+        .stderr(Stdio::from(fs::File::create(&err_file).unwrap()));
+    let mut child = command.spawn().unwrap();
+    let mut waited = false;
+    for _ in 0..200 {
+        let text = fs::read_to_string(&out_file).unwrap_or_default();
+        if text.contains(&format!("waits for the close of {first}\n")) {
+            waited = true;
+            break;
+        }
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(waited, "second close did not wait");
+    s.blt_ok(&["rework", &second, "--reason", "again"]);
+    s.blt_ok(&["rework", &first, "--reason", "again"]);
+    let status = child.wait().unwrap();
+    let out = fs::read_to_string(&out_file).unwrap_or_default();
+    let err = fs::read_to_string(&err_file).unwrap_or_default();
+    assert!(!status.success(), "stdout: {out}\nstderr: {err}");
+    assert!(
+        err.contains(&format!(
+            "{second} is claimed: the closer works on an issue in review whose last decision is accepted."
+        )),
+        "{err}"
+    );
+    assert!(!out.contains("Role:  closer"), "{out}");
+}
+
+#[cfg(unix)]
+fn close_form_reads_issue_again_after_lock_wait(name: &str, form: &[&str]) {
+    let s = Supervised::new(name, &["claude"]);
+    let first = s.add("Stale lock first");
+    let second = s.add("Stale lock second");
+    accepted_review(&s, &first);
+    accepted_review(&s, &second);
+    let show = s.ok(&["close", &first], &[]);
+    assert!(show.starts_with("Role:  closer\n"), "{show}");
+    let out_file = s.root.join("stale-close-out");
+    let err_file = s.root.join("stale-close-err");
+    let mut args = vec!["close", second.as_str()];
+    args.extend_from_slice(form);
+    let mut command = s.command(&args, &[("BLT_LOOP_CLOSE_WAIT", "30")]);
+    command
+        .stdout(Stdio::from(fs::File::create(&out_file).unwrap()))
+        .stderr(Stdio::from(fs::File::create(&err_file).unwrap()));
+    let mut child = command.spawn().unwrap();
+    let mut waited = false;
+    for _ in 0..200 {
+        let text = fs::read_to_string(&out_file).unwrap_or_default();
+        if text.contains(&format!("waits for the close of {first}\n")) {
+            waited = true;
+            break;
+        }
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(waited, "{form:?} did not wait");
+    s.blt_ok(&["rework", &second, "--reason", "again"]);
+    s.blt_ok(&["rework", &first, "--reason", "again"]);
+    let status = child.wait().unwrap();
+    let out = fs::read_to_string(&out_file).unwrap_or_default();
+    let err = fs::read_to_string(&err_file).unwrap_or_default();
+    assert!(!status.success(), "stdout: {out}\nstderr: {err}");
+    assert!(
+        err.contains(&format!(
+            "blt-loop: {second} is claimed: the closer works on an issue in review whose last decision is accepted.\nNext: blt-loop dev {second}\n"
+        )),
+        "{form:?}\nstdout: {out}\nstderr: {err}"
+    );
+    assert_eq!(
+        show_value(&s.main, &second)["status"],
+        "claimed",
+        "{form:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_finish_reads_issue_again_after_lock_wait() {
+    close_form_reads_issue_again_after_lock_wait(
+        "close-lock-stale-finish",
+        &["--finish", "--summary", "done"],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_rebase_reads_issue_again_after_lock_wait() {
+    close_form_reads_issue_again_after_lock_wait("close-lock-stale-rebase", &["--rebase"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_close_check_base_reads_issue_again_after_lock_wait() {
+    close_form_reads_issue_again_after_lock_wait("close-lock-stale-check-base", &["--check-base"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_stop_reads_issue_again_under_lock() {
+    let s = cruise_setup(
+        "engine-cruise-stop-reload",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise stop reload");
+    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{out}"
+    );
+    let marker = s.root.join("stop-show");
+    install_show_marker(&s, &marker);
+    let lock_path = state_dir_of(&s, &id).join("issue.lock");
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    lock_file.lock().unwrap();
+    let stopped = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| s.ok(&["navigate", "cruise", "stop", &id], &[]));
+        wait_for_path(&marker, "stop command load");
+        s.blt_ok(&["note", &id, "--by", "navigator", "designer first: wait"]);
+        drop(lock_file);
+        handle.join().unwrap()
+    });
+    assert!(
+        stopped.contains(&format!(
+            "Stopped: {id} (designer, round 00, not running)\n"
+        )),
+        "{stopped}"
+    );
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+    assert!(
+        ended.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{ended}"
+    );
+    assert!(ended.ends_with("Next: none\n"), "{ended}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_stop_reads_issue_again_under_lock() {
+    let s = cruise_setup(
+        "engine-session-stop-reload",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Session stop reload");
+    let header = s.ok(&["work", &id], &[]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let stop = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    assert!(
+        stop.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{stop}"
+    );
+    let marker = s.root.join("stop-show");
+    install_show_marker(&s, &marker);
+    let lock_path = state_dir_of(&s, &id).join("issue.lock");
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    lock_file.lock().unwrap();
+    let stopped = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| s.ok(&["session", "stop", &id], &[]));
+        wait_for_path(&marker, "stop command load");
+        s.blt_ok(&["claim", &id, "--by", "dev"]);
+        s.blt_ok(&["review", &id, "--summary", "round 01: done"]);
+        drop(lock_file);
+        handle.join().unwrap()
+    });
+    assert!(
+        stopped.contains(&format!("No session of {id} was running.\n")),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains(&format!("The run of {id} is stopped")),
+        "{stopped}"
+    );
+    let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(
+        wait.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!("{id}  stopped: stopped, round 01\n")),
+        "{wait}"
+    );
+    assert!(wait.ends_with("Next: none\n"), "{wait}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_answer_reads_issue_again_under_lock() {
+    let s = cruise_setup(
+        "engine-answer-reload",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Answer reload");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer needed, architect not needed, contract audit not needed: old",
+    ]);
+    let header = s.ok(&["work", &id], &[("CRUISE_SLEEP", "dev:30")]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let stop = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    assert!(
+        stop.contains(&format!("Stop: {id} round 00: auditors\n")),
+        "{stop}"
+    );
+    assert!(stop.contains("designer needed"), "{stop}");
+    let marker = s.root.join("answer-show");
+    install_show_marker(&s, &marker);
+    let lock_path = state_dir_of(&s, &id).join("issue.lock");
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    lock_file.lock().unwrap();
+    let answer = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| {
+            s.ok(
+                &[
+                    "answer",
+                    &id,
+                    "prepare",
+                    "auditors=lead",
+                    "--reason",
+                    "fresh",
+                ],
+                &[],
+            )
+        });
+        wait_for_path(&marker, "answer command load");
+        s.blt_ok(&[
+            "note",
+            &id,
+            "--by",
+            "navigator",
+            "preparation: designer not needed, architect not needed, contract audit not needed: newer",
+        ]);
+        drop(lock_file);
+        handle.join().unwrap()
+    });
+    assert!(answer.contains("note by supervisor"), "{answer}");
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains(
+            "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: fresh"
+        ),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains(
+            "preparation: designer needed, architect not needed, contract audit not needed, auditors lead: fresh"
+        ),
+        "{shown}"
+    );
+    let _ = s.ok(&["session", "stop", &id], &[]);
+    let end = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(end.ends_with("Next: none\n"), "{end}");
 }

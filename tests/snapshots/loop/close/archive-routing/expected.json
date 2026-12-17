@@ -1,6 +1,16 @@
 [
   {
-    "files": {},
+    "files": {
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/close.guard": {
+        "file": ""
+      }
+    },
     "status": 2,
     "stderr": "blt-loop: the summary of B6 must begin with \"# Archive: B6\" and have only the template headings, in order\nNext: fix .blt/docs/600000000f/summary.md, then run blt-loop close B6 again\n",
     "stdout": ""

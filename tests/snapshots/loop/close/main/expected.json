@@ -3,6 +3,18 @@
     "files": {
       "work/.blt/docs/100000000a/review/round-01/handoff.md": {
         "file": "# Handoff: B1, round 01\n\nWorktree: <case>/work\nBranch: main\n\nFingerprint: HEAD <commit:init> diff 53f69a242fb6 untracked a800744459f6\nChange: c7a1c8283603a861b9a3ecb8fe986d1e395e9aac\nFile: code.txt\nFile: new.txt\n"
+      },
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/close.guard": {
+        "file": ""
+      },
+      "xdg/state/blt-loop/1111111111111111/close.lock": {
+        "file": "kind=by hand\nid=B1\npid=\n"
       }
     },
     "status": 0,
@@ -29,14 +41,19 @@
       "work/.blt/open/100000000a.md": null,
       "work/.git/refs/heads/main": {
         "file": "<commit:close>\n"
-      }
+      },
+      "xdg/state/blt-loop/1111111111111111/close.lock": null
     },
     "status": 0,
     "stderr": "",
     "stdout": "B1: finished\nClosed: B1 (accepted in round 01)\nCommit: <commit:close> Close Code change\nProposals added: none\nNext: optional: blt-loop archive B1\n"
   },
   {
-    "files": {},
+    "files": {
+      "xdg/state/blt-loop/1111111111111111/close.lock": {
+        "file": "kind=by hand\nid=B1\npid=\n"
+      }
+    },
     "status": 2,
     "stderr": "blt-loop: B1 is closed and its registry files are committed: the closer has nothing left to do.\nNext: optional: blt-loop archive B1\n",
     "stdout": ""

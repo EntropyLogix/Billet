@@ -1,0 +1,1778 @@
+use crate::close_lock;
+use crate::engine::{self, CruisePaths, Mode, Stop, StoppedInfo};
+use crate::issue::{self, Issue};
+use crate::report;
+use crate::session::{self, Run};
+use crate::session_state::{SessionState, set_value};
+use crate::status;
+use crate::{fingerprint, os_from_bytes, path_bytes};
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+struct IssueState {
+    id: String,
+    issue: Issue,
+    queue_ids: Vec<String>,
+}
+
+struct Driver {
+    mode: Mode,
+    root: PathBuf,
+    blt_dir: Option<Vec<u8>>,
+    loop_name: Vec<u8>,
+    self_path: PathBuf,
+    paths: Option<CruisePaths>,
+    parallel: usize,
+    issues: Vec<IssueState>,
+}
+
+pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    let Some((mode, rest)) = args.split_first() else {
+        return Ok(2);
+    };
+    let driver = match mode.as_encoded_bytes() {
+        b"work" => {
+            let Some(id) = rest.first() else {
+                return Ok(2);
+            };
+            let here = issue::working_dir_and_tools().map_err(|_| io::Error::other("cwd"))?;
+            let (root, blt_dir) = issue::locate(&here).map_err(|_| io::Error::other("locate"))?;
+            let issue = issue::load_at(id.as_os_str(), root.clone(), blt_dir.clone())
+                .map_err(|_| io::Error::other("load issue"))?;
+            let state = SessionState::new(&issue);
+            engine::driver_write_pid(&engine::work_pid_path(&state))?;
+            Driver {
+                mode: Mode::Work,
+                root: issue.root.clone(),
+                blt_dir: issue.blt_dir.clone(),
+                loop_name: issue::loop_name(self_path),
+                self_path: self_path.to_path_buf(),
+                paths: None,
+                parallel: 1,
+                issues: vec![IssueState {
+                    id: issue.id.clone(),
+                    issue,
+                    queue_ids: Vec::new(),
+                }],
+            }
+        }
+        b"cruise" => {
+            let here = issue::working_dir_and_tools().map_err(|_| io::Error::other("cwd"))?;
+            let (root, blt_dir) = issue::locate(&here).map_err(|_| io::Error::other("locate"))?;
+            let paths = CruisePaths::new(&root);
+            engine::driver_write_pid(&paths.pid)?;
+            let settings = engine::read_settings(&paths.settings);
+            let parallel = engine::setting_value(&settings, "parallel")
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=99).contains(n))
+                .unwrap_or(1);
+            Driver {
+                mode: Mode::Cruise,
+                root: root.clone(),
+                blt_dir: blt_dir.clone(),
+                loop_name: issue::loop_name(self_path),
+                self_path: self_path.to_path_buf(),
+                paths: Some(paths),
+                parallel,
+                issues: Vec::new(),
+            }
+        }
+        _ => return Ok(2),
+    };
+    driver.run()?;
+    Ok(0)
+}
+
+impl Driver {
+    fn run(mut self) -> io::Result<()> {
+        loop {
+            let ended = match self.mode {
+                Mode::Work => self.tick_work()?,
+                Mode::Cruise => self.tick_cruise()?,
+            };
+            if ended {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn tick_work(&mut self) -> io::Result<bool> {
+        if self.issues.is_empty() {
+            return Ok(true);
+        }
+        let state = SessionState::new(&self.issues[0].issue);
+        let events = engine::work_events_path(&state);
+        self.drive_issue(0, &events)?;
+        let state = SessionState::new(&self.issues[0].issue);
+        let run_state = state.run_state();
+        if matches!(run_state.as_str(), "closed" | "stopped" | "ended") {
+            let end = engine::work_end_path(&state);
+            if !end.is_file() {
+                let ids = vec![self.issues[0].id.clone()];
+                let out = self.end_events(&ids)?;
+                engine::append_events(&events, &out)?;
+                fs::write(&end, b"1\n")?;
+            }
+            if run_state != "ended" {
+                set_value(&state.run_file, "state", "ended")?;
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn tick_cruise(&mut self) -> io::Result<bool> {
+        let paths = self
+            .paths
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| io::Error::other("cruise paths"))?;
+        let (ids, roster) = engine::with_queue_lock(&paths, || {
+            (engine::read_queue(&paths), engine::read_roster(&paths))
+        })?;
+        for queued in &ids {
+            if self
+                .issues
+                .iter()
+                .any(|item| &item.id == queued || item.queue_ids.iter().any(|id| id == queued))
+            {
+                continue;
+            }
+            let issue = issue::load_at(OsStr::new(queued), self.root.clone(), self.blt_dir.clone())
+                .map_err(|_| io::Error::other("load issue"))?;
+            let canonical = issue.id.clone();
+            if let Some(existing) = self.issues.iter_mut().find(|item| item.id == canonical) {
+                existing.queue_ids.push(queued.clone());
+            } else {
+                self.issues.push(IssueState {
+                    id: canonical,
+                    issue,
+                    queue_ids: vec![queued.clone()],
+                });
+            }
+        }
+        self.issues.retain_mut(|item| {
+            item.queue_ids.retain(|id| ids.contains(id));
+            !item.queue_ids.is_empty()
+        });
+        self.issues.sort_by_key(|item| {
+            item.queue_ids
+                .iter()
+                .filter_map(|queued| ids.iter().position(|id| id == queued))
+                .min()
+                .unwrap_or(usize::MAX)
+        });
+        let events = paths.events.clone();
+        for item in &self.issues {
+            let state = SessionState::new(&item.issue);
+            let Some(stop) = engine::read_stop(&state) else {
+                continue;
+            };
+            let block = engine::render_stop_block(&item.id, &stop);
+            if !engine::stop_block_announced(&state, &stop, &events, &block) {
+                engine::append_stop_block(&state, &events, &item.id, &stop)?;
+            }
+        }
+        if self.issues.is_empty() {
+            self.finish_cruise(&paths, &roster, &events)?;
+            return Ok(true);
+        }
+        let count = self.issues.len();
+        let mut active_places = 0usize;
+        for idx in 0..count {
+            let state = SessionState::new(&self.issues[idx].issue);
+            if self.issue_active_place(&state)? {
+                active_places += 1;
+            }
+        }
+        for idx in 0..count {
+            let state = SessionState::new(&self.issues[idx].issue);
+            if self.issue_terminal(&state) || self.issue_at_stop(&state) {
+                continue;
+            }
+            if self.issue_has_running(&state) {
+                continue;
+            }
+            if engine::answer_path(&state).is_file() {
+                continue;
+            }
+            let was_active = self.issue_active_place(&state)?;
+            let waiting = self.issue_waiting_close(&state);
+            if waiting && active_places >= self.parallel {
+                continue;
+            }
+            if !was_active && !waiting {
+                continue;
+            }
+            self.drive_issue(idx, &events)?;
+            let after = SessionState::new(&self.issues[idx].issue);
+            let now_active = self.issue_active_place(&after)?;
+            if was_active && !now_active {
+                active_places = active_places.saturating_sub(1);
+            } else if !was_active && now_active {
+                active_places += 1;
+            }
+        }
+        let mut candidates: Vec<usize> = Vec::new();
+        for idx in 0..count {
+            let state = SessionState::new(&self.issues[idx].issue);
+            if self.issue_terminal(&state) || self.issue_at_stop(&state) {
+                continue;
+            }
+            if self.issue_has_running(&state) {
+                continue;
+            }
+            if self.issue_active_place(&state)? {
+                continue;
+            }
+            if self.issue_waiting_close(&state) {
+                continue;
+            }
+            candidates.push(idx);
+        }
+        candidates.sort_by_key(|&idx| {
+            let state = SessionState::new(&self.issues[idx].issue);
+            let answered = self.issue_answered(&state);
+            (if answered { 0 } else { 1 }, idx)
+        });
+        let mut free = self.parallel.saturating_sub(active_places);
+        for idx in candidates {
+            if free == 0 {
+                break;
+            }
+            let state = SessionState::new(&self.issues[idx].issue);
+            if self.issue_terminal(&state) || self.issue_at_stop(&state) {
+                continue;
+            }
+            self.drive_issue(idx, &events)?;
+            let after = SessionState::new(&self.issues[idx].issue);
+            if self.issue_active_place(&after)? {
+                free = free.saturating_sub(1);
+            }
+        }
+        let mut all_terminal = true;
+        for idx in 0..count {
+            let state = SessionState::new(&self.issues[idx].issue);
+            if !self.issue_terminal(&state) {
+                all_terminal = false;
+            }
+        }
+        if all_terminal {
+            self.finish_cruise(&paths, &roster, &events)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn finish_cruise(
+        &self,
+        paths: &CruisePaths,
+        roster: &[String],
+        events: &Path,
+    ) -> io::Result<()> {
+        if !paths.end.is_file() {
+            let out = self.end_events(roster)?;
+            engine::append_events(events, &out)?;
+            fs::write(&paths.end, b"1\n")?;
+        }
+        Ok(())
+    }
+
+    fn issue_terminal(&self, state: &SessionState) -> bool {
+        matches!(state.run_state().as_str(), "closed" | "stopped" | "ended")
+    }
+
+    fn issue_at_stop(&self, state: &SessionState) -> bool {
+        engine::read_stop(state).is_some() && !engine::answer_path(state).is_file()
+    }
+
+    fn issue_has_running(&self, state: &SessionState) -> bool {
+        state
+            .session_dirs()
+            .iter()
+            .any(|dir| state.session_running(dir))
+    }
+
+    fn issue_waiting_close(&self, state: &SessionState) -> bool {
+        engine::progress_get(state, "waiting-close").is_some_and(|value| !value.is_empty())
+            && !self.issue_has_running(state)
+    }
+
+    fn issue_answered(&self, state: &SessionState) -> bool {
+        engine::answer_path(state).is_file()
+            || engine::progress_get(state, "answered").as_deref() == Some("1")
+    }
+
+    fn issue_active_place(&self, state: &SessionState) -> io::Result<bool> {
+        if self.issue_terminal(state) {
+            return Ok(false);
+        }
+        if self.issue_at_stop(state) {
+            return Ok(false);
+        }
+        if self.issue_waiting_close(state) {
+            return Ok(false);
+        }
+        if engine::answer_path(state).is_file() {
+            return Ok(false);
+        }
+        let started = !state.session_dirs().is_empty()
+            || engine::progress_get(state, "started").as_deref() == Some("1");
+        Ok(started)
+    }
+
+    fn end_events(&self, ids: &[String]) -> io::Result<Vec<u8>> {
+        let mut closed = Vec::new();
+        let mut stopped = Vec::new();
+        for id in ids {
+            let issue =
+                match issue::load_at(OsStr::new(id), self.root.clone(), self.blt_dir.clone()) {
+                    Ok(issue) => issue,
+                    Err(_) => {
+                        if let Some(item) = self.issues.iter().find(|item| &item.id == id) {
+                            item.issue.clone()
+                        } else {
+                            continue;
+                        }
+                    }
+                };
+            let state = SessionState::new(&issue);
+            match state.run_state().as_str() {
+                "closed" => closed.push((id.clone(), issue, state)),
+                "stopped" => stopped.push((id.clone(), state)),
+                _ => {}
+            }
+        }
+        let total = closed.len() + stopped.len();
+        let mut out = Vec::new();
+        let noun = if total == 1 { "issue" } else { "issues" };
+        out.extend_from_slice(
+            format!(
+                "Run ended: {total} {noun}: {} closed, {} stopped\n",
+                closed.len(),
+                stopped.len()
+            )
+            .as_bytes(),
+        );
+        for (id, issue, state) in &closed {
+            if let Ok(line) = fs::read_to_string(engine::statsline_path(state)) {
+                out.extend_from_slice(line.trim_end_matches('\n').as_bytes());
+                out.push(b'\n');
+            } else {
+                let result = report::render(issue);
+                out.extend_from_slice(result.stats.line(id).as_bytes());
+                out.push(b'\n');
+            }
+        }
+        for (id, state) in &stopped {
+            if let Some(info) = engine::read_stopped(state) {
+                if info.answer.is_empty() {
+                    out.extend_from_slice(
+                        format!("{id}  stopped: {}, round {}\n", info.kind, info.round).as_bytes(),
+                    );
+                } else {
+                    out.extend_from_slice(
+                        format!(
+                            "{id}  stopped: {}, round {} ({}: {}: {})\n",
+                            info.kind, info.round, info.signer, info.answer, info.reason
+                        )
+                        .as_bytes(),
+                    );
+                }
+            } else {
+                out.extend_from_slice(format!("{id}  stopped\n").as_bytes());
+            }
+        }
+        Ok(out)
+    }
+
+    fn reload_issue(&mut self, idx: usize) -> io::Result<()> {
+        let issue = self.issues[idx].issue.clone();
+        let reloaded = issue::load_at(
+            OsStr::new(&issue.id),
+            issue.root.clone(),
+            issue.blt_dir.clone(),
+        )
+        .map_err(|_| io::Error::other("load issue"))?;
+        self.issues[idx].issue = reloaded;
+        Ok(())
+    }
+
+    fn pause_after_completed(&self) {
+        let Some(path) = std::env::var_os("BLT_LOOP_TEST_PAUSE_FILE") else {
+            return;
+        };
+        if std::path::Path::new(&path).is_file() {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+    }
+
+    fn pause_before_launch(&self) {
+        let Some(path) = std::env::var_os("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE") else {
+            return;
+        };
+        let _ = fs::write(PathBuf::from(path), b"1\n");
+        std::thread::sleep(Duration::from_millis(2500));
+    }
+
+    fn drive_issue(&mut self, idx: usize, events: &Path) -> io::Result<()> {
+        let state = SessionState::new(&self.issues[idx].issue);
+        let mut lock = engine::IssueLock::new(&state)?;
+        loop {
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
+            if self.issue_terminal(&state) {
+                return Ok(());
+            }
+            if engine::answer_path(&state).is_file() {
+                self.process_answer(idx, events)?;
+                return Ok(());
+            }
+            if engine::read_stop(&state).is_some() {
+                return Ok(());
+            }
+            self.process_completed(idx, events)?;
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
+            if self.issue_terminal(&state) {
+                return Ok(());
+            }
+            if engine::read_stop(&state).is_some() {
+                return Ok(());
+            }
+            if engine::answer_path(&state).is_file() {
+                self.process_answer(idx, events)?;
+                return Ok(());
+            }
+            self.pause_after_completed();
+            if self.issue_has_running(&state) {
+                return Ok(());
+            }
+            let unprocessed = state
+                .session_dirs()
+                .into_iter()
+                .any(|dir| !state.session_running(&dir) && !dir.join("engine_done").is_file());
+            if unprocessed {
+                continue;
+            }
+            self.reload_issue(idx)?;
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
+            if self.issue_terminal(&state) || engine::read_stop(&state).is_some() {
+                return Ok(());
+            }
+            if engine::answer_path(&state).is_file() {
+                self.process_answer(idx, events)?;
+                return Ok(());
+            }
+            return self.decide_and_act(idx, events, &mut lock);
+        }
+    }
+
+    fn process_answer(&mut self, idx: usize, events: &Path) -> io::Result<()> {
+        self.reload_issue(idx)?;
+        let issue = self.issues[idx].issue.clone();
+        let state = SessionState::new(&issue);
+        let Some(answer) = engine::read_answer(&state) else {
+            return Ok(());
+        };
+        engine::clear_answer(&state);
+        engine::clear_stop(&state);
+        if answer.answer != "stop" {
+            engine::progress_set(&state, "answered", "1")?;
+        }
+        match answer.answer.as_str() {
+            "again" => {
+                if answer.stop_kind == "failed" && answer.stop_role.as_deref() == Some("rework") {
+                    let round = if answer.stop_round.is_empty() {
+                        format!("{:02}", issue.rounds)
+                    } else {
+                        answer.stop_round.clone()
+                    };
+                    self.rework_issue(idx, events, &round)?;
+                    return Ok(());
+                }
+                if matches!(answer.stop_kind.as_str(), "failed" | "no agent left")
+                    && let Some(role) = &answer.stop_role
+                {
+                    engine::progress_set(
+                        &state,
+                        &format!("next-{role}-{}", answer.stop_round),
+                        "0",
+                    )?;
+                    engine::progress_set(
+                        &state,
+                        &format!("retry-{role}-{}", answer.stop_round),
+                        "0",
+                    )?;
+                    if role == "closer" {
+                        let _ = close_lock::release_run(&issue.root, &issue.id);
+                    }
+                }
+                self.reload_issue(idx)?;
+            }
+            "one-more-round" => {
+                let old = issue::value(&state.run_file, "limit").unwrap_or_default();
+                let next = old.parse::<i64>().unwrap_or(3) + 1;
+                set_value(&state.run_file, "limit", &next.to_string())?;
+                self.reload_issue(idx)?;
+            }
+            "rework" => {
+                if issue.status == "review" {
+                    let round = if answer.stop_round.is_empty() {
+                        format!("{:02}", issue.rounds)
+                    } else {
+                        answer.stop_round.clone()
+                    };
+                    self.rework_issue(idx, events, &round)?;
+                } else {
+                    self.reload_issue(idx)?;
+                }
+            }
+            "one-more-audit" | "go-to-dev" | "prepare" => {
+                self.reload_issue(idx)?;
+            }
+            "stop" => {
+                let info = StoppedInfo {
+                    kind: answer.stop_kind.clone(),
+                    round: answer.stop_round.clone(),
+                    signer: self.mode.signer().to_string(),
+                    answer: "stop".to_string(),
+                    reason: answer.reason.clone(),
+                };
+                engine::write_stopped(&state, &info)?;
+                set_value(&state.run_file, "state", "stopped")?;
+                engine::progress_set(&state, "waiting-close", "")?;
+                if self.mode == Mode::Cruise {
+                    engine::remove_from_cruise_queue(&issue.root, &issue.id)?;
+                }
+                let _ = close_lock::release_run(&issue.root, &issue.id);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn rework_issue(&mut self, idx: usize, events: &Path, round: &str) -> io::Result<()> {
+        let issue = self.issues[idx].issue.clone();
+        let state = SessionState::new(&issue);
+        let reason = format!(
+            "round {round}: see {}/review/round-{round}/decision.md",
+            issue.docs
+        );
+        match engine::run_blt(&issue, &["rework", &issue.id, "--reason", &reason]) {
+            Ok(()) => self.reload_issue(idx),
+            Err(error) => {
+                let detail = error.to_string().replace('\n', "; ");
+                let mut stop = engine::answer_stop(
+                    &issue,
+                    &self.loop_name,
+                    "failed",
+                    "",
+                    round,
+                    vec![format!("Log: {detail}")],
+                    &["again", "stop"],
+                );
+                stop.role = Some("rework".to_string());
+                self.stop_issue(&issue, &state, events, &stop)
+            }
+        }
+    }
+
+    fn process_completed(&mut self, idx: usize, events: &Path) -> io::Result<()> {
+        loop {
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
+            if self.issue_terminal(&state) || engine::read_stop(&state).is_some() {
+                return Ok(());
+            }
+            let dirs = state.session_dirs();
+            let Some(dir) = dirs
+                .into_iter()
+                .find(|dir| !state.session_running(dir) && !dir.join("engine_done").is_file())
+            else {
+                return Ok(());
+            };
+            if fs::read(dir.join("exit"))
+                .map(|bytes| String::from_utf8_lossy(&bytes).trim() == "stopped")
+                .unwrap_or(false)
+            {
+                self.mark_done(&dir)?;
+                continue;
+            }
+            let info = dir.join("info");
+            let role = issue::value(&info, "role").unwrap_or_default();
+            let round = issue::value(&info, "round").unwrap_or_default();
+            let agent = issue::value(&info, "agent").unwrap_or_default();
+            let entry = issue::value(&info, "entry")
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(0);
+            let notes_before = issue::value(&info, "notes_before")
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(0);
+            self.reload_issue(idx)?;
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
+            let question_pending = state.question_pending(&issue.root, &dir);
+            if question_pending {
+                let question = issue::value(&info, "question").unwrap_or_default();
+                let line = step_text(
+                    engine::role_label(&role),
+                    &issue.id,
+                    &agent,
+                    &round,
+                    "question",
+                );
+                engine::append_events(events, line.as_bytes())?;
+                let mut stop = engine::question_stop(
+                    &issue,
+                    &self.loop_name,
+                    engine::role_label(&role),
+                    &round,
+                    &question,
+                );
+                engine::write_stop(&state, &mut stop)?;
+                engine::append_stop_block(&state, events, &issue.id, &stop)?;
+                if role == "closer" {
+                    let _ = close_lock::release_run(&issue.root, &issue.id);
+                }
+                return Ok(());
+            }
+            if let Some(result) = role_done(&issue, &role, &round, notes_before, &self.loop_name) {
+                self.mark_done(&dir)?;
+                let line = step_text(
+                    engine::role_label(&role),
+                    &issue.id,
+                    &agent,
+                    &round,
+                    &result,
+                );
+                if role == "closer" {
+                    let _ = close_lock::release_run(&issue.root, &issue.id);
+                }
+                if role == "closer" && result == "closed" {
+                    let mut bytes = line.into_bytes();
+                    if !engine::reported_path(&state).is_file() {
+                        let rendered = report::render(&issue);
+                        bytes.extend_from_slice(&rendered.text);
+                        fs::write(
+                            engine::statsline_path(&state),
+                            format!("{}\n", rendered.stats.line(&issue.id)),
+                        )?;
+                        fs::write(engine::reported_path(&state), b"1\n")?;
+                    }
+                    if let Ok(result_text) = fs::read_to_string(dir.join("result")) {
+                        for result_line in result_text.lines() {
+                            if result_line.starts_with("Commit: ")
+                                || result_line.starts_with("Not committed: ")
+                            {
+                                bytes.extend_from_slice(result_line.as_bytes());
+                                bytes.push(b'\n');
+                            }
+                        }
+                    }
+                    gate_close(&issue.id);
+                    engine::append_events(events, &bytes)?;
+                    pause_after_close_write();
+                    set_value(&state.run_file, "state", "closed")?;
+                    pause_after_close_write();
+                    engine::progress_set(&state, "waiting-close", "")?;
+                    return Ok(());
+                }
+                engine::append_events(events, line.as_bytes())?;
+                if role == "lead" && result == "changes needed" {
+                    if self.mode == Mode::Cruise {
+                        let decision_rel = format!(
+                            "{}/review/{}/decision.md",
+                            issue.docs,
+                            status::round_name(issue.rounds)
+                        );
+                        let decision_path = issue.path(&format!(
+                            "review/{}/decision.md",
+                            status::round_name(issue.rounds)
+                        ));
+                        let detail = count_detail(&decision_path, "Changes");
+                        let mut stop = engine::answer_stop(
+                            &issue,
+                            &self.loop_name,
+                            "changes needed",
+                            &detail,
+                            &round,
+                            vec![format!("Decision: {decision_rel}")],
+                            &["rework", "stop"],
+                        );
+                        engine::write_stop(&state, &mut stop)?;
+                        engine::append_stop_block(&state, events, &issue.id, &stop)?;
+                        return Ok(());
+                    }
+                    if issue.status == "review" {
+                        self.rework_issue(idx, events, &round)?;
+                    }
+                }
+                continue;
+            }
+            let log = dir.join("log");
+            let table = fs::read(&state.roles_file).unwrap_or_default();
+            {
+                if crate::usage::usage_limit(&log) {
+                    let line = step_text(
+                        engine::role_label(&role),
+                        &issue.id,
+                        &agent,
+                        &round,
+                        "usage limit",
+                    );
+                    engine::append_events(events, line.as_bytes())?;
+                    self.mark_done(&dir)?;
+                    if role == "closer" {
+                        let _ = close_lock::release_run(&issue.root, &issue.id);
+                    }
+                    let next = entry + 1;
+                    engine::progress_set(
+                        &state,
+                        &format!("next-{role}-{round}"),
+                        &next.to_string(),
+                    )?;
+                    let lookup = if role == "contract-audit" {
+                        "lead"
+                    } else {
+                        role.as_str()
+                    };
+                    let settings = engine::table_settings(&table, lookup);
+                    if next >= settings.len() {
+                        let tried = settings
+                            .iter()
+                            .map(|setting| setting.agent.clone())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let mut lines = vec![format!("Agents tried: {tried}")];
+                        for log in role_logs(&state, &role, &round) {
+                            lines.push(format!(
+                                "Log: {}",
+                                String::from_utf8_lossy(&path_bytes(&log))
+                            ));
+                        }
+                        let mut stop = engine::answer_stop(
+                            &issue,
+                            &self.loop_name,
+                            "no agent left",
+                            "",
+                            &round,
+                            lines,
+                            &["again", "stop"],
+                        );
+                        stop.role = Some(role.clone());
+                        engine::write_stop(&state, &mut stop)?;
+                        engine::append_stop_block(&state, events, &issue.id, &stop)?;
+                        return Ok(());
+                    }
+                    continue;
+                }
+            }
+            let exit_text = fs::read(dir.join("exit"))
+                .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+                .unwrap_or_default();
+            let code = exit_text.parse::<i32>().ok();
+            let non_zero = code.is_some_and(|code| code != 0);
+            if non_zero {
+                let retry_key = format!("retry-{role}-{round}");
+                if engine::progress_get(&state, &retry_key).as_deref() != Some("1") {
+                    engine::progress_set(&state, &retry_key, "1")?;
+                    let line = step_text(
+                        engine::role_label(&role),
+                        &issue.id,
+                        &agent,
+                        &round,
+                        &format!("retry after exit code {}", code.unwrap_or_default()),
+                    );
+                    engine::append_events(events, line.as_bytes())?;
+                    self.mark_done(&dir)?;
+                    if role == "closer" {
+                        let _ = close_lock::release_run(&issue.root, &issue.id);
+                    }
+                    continue;
+                }
+            }
+            let line = step_text(
+                engine::role_label(&role),
+                &issue.id,
+                &agent,
+                &round,
+                "not done",
+            );
+            engine::append_events(events, line.as_bytes())?;
+            let mut lines = Vec::new();
+            for log in role_logs(&state, &role, &round) {
+                lines.push(format!(
+                    "Log: {}",
+                    String::from_utf8_lossy(&path_bytes(&log))
+                ));
+            }
+            let mut stop = engine::answer_stop(
+                &issue,
+                &self.loop_name,
+                "failed",
+                "",
+                &round,
+                lines,
+                &["again", "stop"],
+            );
+            stop.role = Some(role.clone());
+            engine::write_stop(&state, &mut stop)?;
+            engine::append_stop_block(&state, events, &issue.id, &stop)?;
+            self.mark_done(&dir)?;
+            if role == "closer" {
+                let _ = close_lock::release_run(&issue.root, &issue.id);
+            }
+            return Ok(());
+        }
+    }
+
+    fn mark_done(&self, dir: &Path) -> io::Result<()> {
+        fs::write(dir.join("engine_done"), b"1\n")
+    }
+
+    fn contract_fix_role(&self, issue: &Issue, state: &SessionState) -> Option<&'static str> {
+        if issue.rounds != 0 || status::contract_verdict(issue) != "changes needed" {
+            return None;
+        }
+        if state.contract_audit_decision(issue) == "go to dev" {
+            return None;
+        }
+        let authors = status::contract_authors(issue);
+        if authors.is_empty() {
+            return None;
+        }
+        let owners = status::finding_owners(issue);
+        let required: &[&str] = match authors {
+            "designer" => &["designer"],
+            "architect" => &["architect"],
+            _ => match owners {
+                "designer" => &["designer"],
+                "architect" => &["architect"],
+                _ => &["designer", "architect"],
+            },
+        };
+        let mut designer_done = false;
+        let mut architect_done = false;
+        for line in issue.notes.split_terminator('\n') {
+            let Some((_, who, _)) = issue::note_fields(line) else {
+                continue;
+            };
+            match who {
+                "contract-auditor" => {
+                    designer_done = false;
+                    architect_done = false;
+                }
+                "designer" => designer_done = true,
+                "architect" => architect_done = true,
+                _ => {}
+            }
+        }
+        for role in required {
+            let done = if *role == "designer" {
+                designer_done
+            } else {
+                architect_done
+            };
+            if !done {
+                return Some(role);
+            }
+        }
+        None
+    }
+
+    fn decide_and_act(
+        &mut self,
+        idx: usize,
+        events: &Path,
+        lock: &mut engine::IssueLock,
+    ) -> io::Result<()> {
+        let issue = self.issues[idx].issue.clone();
+        let state = SessionState::new(&issue);
+        let kind_next = status::next_step_kind(&issue, &self.loop_name);
+        if issue.status == "closed" && kind_next == status::NextStep::Closed {
+            if !engine::reported_path(&state).is_file() {
+                let rendered = report::render(&issue);
+                engine::append_events(events, &rendered.text)?;
+                fs::write(
+                    engine::statsline_path(&state),
+                    format!("{}\n", rendered.stats.line(&issue.id)),
+                )?;
+                fs::write(engine::reported_path(&state), b"1\n")?;
+            }
+            set_value(&state.run_file, "state", "closed")?;
+            let _ = close_lock::release_run(&issue.root, &issue.id);
+            return Ok(());
+        }
+        let detail_not_ready = if issue.status == "proposed" {
+            Some("proposed".to_string())
+        } else if !issue.deferred.is_empty() && matches!(issue.status.as_str(), "open" | "claimed")
+        {
+            Some("deferred".to_string())
+        } else if issue.status == "claimed"
+            && !matches!(
+                issue.assignee.as_str(),
+                "dev" | "designer" | "architect" | "contract-auditor"
+            )
+        {
+            Some(format!(
+                "claimed by {}",
+                if issue.assignee.is_empty() {
+                    "(no name)"
+                } else {
+                    issue.assignee.as_str()
+                }
+            ))
+        } else if issue.status == "open" && !issue.blockers.is_empty() {
+            Some(format!("blocked by {}", issue.blockers.join(", ")))
+        } else {
+            None
+        };
+        if let Some(detail) = detail_not_ready {
+            self.not_ready(&issue, &state, events, &detail)?;
+            return Ok(());
+        }
+        let close_step = matches!(
+            kind_next,
+            status::NextStep::Close | status::NextStep::Finish
+        );
+        if !close_step {
+            let prep = status::preparation_note(&issue.notes);
+            let full = prep
+                .as_ref()
+                .is_some_and(|prepared| status::preparation_is_full(prepared));
+            if !full {
+                let holder = status::contract_holder(&issue);
+                if issue.status == "open" || !holder.is_empty() {
+                    let (_, designer, architect) = crate::review_role::lineage(&issue);
+                    let mut lines = vec![match designer {
+                        Some(note) => format!("Designer: reviewed ({note})"),
+                        None => "Designer: not reviewed".to_string(),
+                    }];
+                    lines.push(match architect {
+                        Some(note) => format!("Architect: reviewed ({note})"),
+                        None => "Architect: not reviewed".to_string(),
+                    });
+                    lines.push(format!("Contract audit: {}", contract_audit_state(&issue)));
+                    if let Some(prepared) = &prep {
+                        lines.push(format!("Preparation: {prepared}"));
+                    }
+                    let stop = engine::answer_stop(
+                        &issue,
+                        &self.loop_name,
+                        "preparation",
+                        "",
+                        &format!("{:02}", issue.rounds),
+                        lines,
+                        &["prepare"],
+                    );
+                    self.stop_issue(&issue, &state, events, &stop)?;
+                    return Ok(());
+                }
+                if issue.status == "review"
+                    || (issue.status == "claimed" && issue.assignee == "dev")
+                {
+                    let stop = engine::answer_stop(
+                        &issue,
+                        &self.loop_name,
+                        "auditors",
+                        "",
+                        &format!("{:02}", issue.rounds),
+                        vec![format!(
+                            "Preparation: {}",
+                            prep.as_deref().unwrap_or("none")
+                        )],
+                        &["prepare"],
+                    );
+                    self.stop_issue(&issue, &state, events, &stop)?;
+                    return Ok(());
+                }
+            } else if let Some(prepared) = &prep
+                && status::prepared_auditors(prepared).is_none()
+            {
+                let stop = engine::answer_stop(
+                    &issue,
+                    &self.loop_name,
+                    "auditors",
+                    "",
+                    &format!("{:02}", issue.rounds),
+                    vec![format!("Preparation: {prepared}")],
+                    &["prepare"],
+                );
+                self.stop_issue(&issue, &state, events, &stop)?;
+                return Ok(());
+            }
+        }
+        if let Some(role) = self.contract_fix_role(&issue, &state) {
+            self.start_named_role(idx, role, events, lock)?;
+            return Ok(());
+        }
+        match kind_next {
+            status::NextStep::Other => {
+                let next = status::next_step(&issue, &self.loop_name);
+                let next_text = String::from_utf8_lossy(&next);
+                if status::contract_verdict(&issue) == "changes needed"
+                    && next_text.starts_with("change the contract by hand")
+                {
+                    let rel = format!("{}/contract-audit.md", issue.docs);
+                    let path = issue.path("contract-audit.md");
+                    let detail = count_detail(&path, "Findings");
+                    let stop = engine::answer_stop(
+                        &issue,
+                        &self.loop_name,
+                        "contract by hand",
+                        &detail,
+                        &format!("{:02}", issue.rounds),
+                        vec![format!("Contract audit: {rel}")],
+                        &["again", "stop"],
+                    );
+                    self.stop_issue(&issue, &state, events, &stop)?;
+                    return Ok(());
+                }
+                self.not_ready(&issue, &state, events, "other")?;
+                Ok(())
+            }
+            status::NextStep::Design => {
+                self.start_named_role(idx, "designer", events, lock)?;
+                Ok(())
+            }
+            status::NextStep::Arch => {
+                self.start_named_role(idx, "architect", events, lock)?;
+                Ok(())
+            }
+            status::NextStep::ContractAudit => {
+                if let Some(limit) = self.contract_audit_limit_reached(&issue, &state) {
+                    self.contract_audit_limit(&issue, &state, events, limit)?;
+                    return Ok(());
+                }
+                self.start_named_role(idx, "contract-audit", events, lock)?;
+                Ok(())
+            }
+            status::NextStep::Dev => {
+                if let Some(prepared) = status::preparation_note(&issue.notes) {
+                    let designer_choice = status::preparation_choice(&prepared, "designer");
+                    if designer_choice == "needed"
+                        && issue::role_note("designer", &issue.notes).is_none()
+                    {
+                        self.start_named_role(idx, "designer", events, lock)?;
+                        return Ok(());
+                    }
+                    let architect_choice = status::preparation_choice(&prepared, "architect");
+                    if architect_choice == "needed"
+                        && issue::role_note("architect", &issue.notes).is_none()
+                    {
+                        self.start_named_role(idx, "architect", events, lock)?;
+                        return Ok(());
+                    }
+                    if contract_audit_is_next(&issue, &state) {
+                        if let Some(limit) = self.contract_audit_limit_reached(&issue, &state) {
+                            self.contract_audit_limit(&issue, &state, events, limit)?;
+                            return Ok(());
+                        }
+                        self.start_named_role(idx, "contract-audit", events, lock)?;
+                        return Ok(());
+                    }
+                }
+                if let Some(limit_text) = issue::value(&state.run_file, "limit")
+                    && !limit_text.is_empty()
+                    && let Ok(limit) = limit_text.parse::<i64>()
+                    && state
+                        .run_rounds(&issue)
+                        .is_some_and(|rounds| rounds >= limit)
+                    && !contract_audit_is_next(&issue, &state)
+                {
+                    let stop = engine::answer_stop(
+                        &issue,
+                        &self.loop_name,
+                        "round limit",
+                        "",
+                        &format!("{:02}", issue.rounds),
+                        vec![format!("Count: {limit} of {limit}")],
+                        &["one-more-round", "stop"],
+                    );
+                    self.stop_issue(&issue, &state, events, &stop)?;
+                    return Ok(());
+                }
+                self.start_named_role(idx, "dev", events, lock)?;
+                Ok(())
+            }
+            status::NextStep::Lead => {
+                let decision_rel = format!(
+                    "{}/review/{}/decision.md",
+                    issue.docs,
+                    status::round_name(issue.rounds)
+                );
+                let decision_path = issue.path(&format!(
+                    "review/{}/decision.md",
+                    status::round_name(issue.rounds)
+                ));
+                let verdict = if decision_path.is_file() {
+                    issue::verdict(&decision_path)
+                } else {
+                    "in progress".to_string()
+                };
+                if verdict == "changes needed" {
+                    if self.mode == Mode::Cruise {
+                        let detail = count_detail(&decision_path, "Changes");
+                        let stop = engine::answer_stop(
+                            &issue,
+                            &self.loop_name,
+                            "changes needed",
+                            &detail,
+                            &format!("{:02}", issue.rounds),
+                            vec![format!("Decision: {decision_rel}")],
+                            &["rework", "stop"],
+                        );
+                        self.stop_issue(&issue, &state, events, &stop)?;
+                        return Ok(());
+                    }
+                    if issue.status == "review" {
+                        let round = format!("{:02}", issue.rounds);
+                        self.rework_issue(idx, events, &round)?;
+                    }
+                    return Ok(());
+                }
+                let prepared = status::preparation_note(&issue.notes);
+                let choice = prepared
+                    .as_deref()
+                    .and_then(status::prepared_auditors)
+                    .unwrap_or("lead");
+                if choice == "extra" {
+                    let table = fs::read(&state.roles_file).unwrap_or_default();
+                    let extras = engine::extra_role_keys(&table);
+                    let mut pending = Vec::new();
+                    for key in extras {
+                        let n = key.strip_prefix("audit-").unwrap_or_default();
+                        let path = issue.path(&format!(
+                            "review/{}/audit-{n}.md",
+                            status::round_name(issue.rounds)
+                        ));
+                        let valid = path.is_file()
+                            && !matches!(
+                                issue::verdict(&path).as_str(),
+                                "in progress" | "missing Verdict section" | "unrecognized verdict"
+                            );
+                        if !valid {
+                            pending.push(key);
+                        }
+                    }
+                    if !pending.is_empty() {
+                        if let Some(stop) = self.fingerprint_stop(&issue) {
+                            self.stop_issue(&issue, &state, events, &stop)?;
+                            return Ok(());
+                        }
+                        for key in pending {
+                            self.start_named_role(idx, &key, events, lock)?;
+                        }
+                        return Ok(());
+                    }
+                }
+                if let Some(stop) = self.fingerprint_stop(&issue) {
+                    self.stop_issue(&issue, &state, events, &stop)?;
+                    return Ok(());
+                }
+                self.start_named_role(idx, "lead", events, lock)?;
+                Ok(())
+            }
+            status::NextStep::Close | status::NextStep::Finish => {
+                let holder = close_lock::busy_holder(
+                    &issue.root,
+                    issue.blt_dir.as_deref(),
+                    &self.loop_name,
+                    &issue.id,
+                )?;
+                if let Some(holder) = holder {
+                    let table = fs::read(&state.roles_file).unwrap_or_default();
+                    let settings = engine::table_settings(&table, "closer");
+                    let round = format!("{:02}", issue.rounds);
+                    let entry = engine::progress_get(&state, &format!("next-closer-{round}"))
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    let agent = settings
+                        .get(entry)
+                        .or_else(|| settings.first())
+                        .map(|setting| setting.agent.clone())
+                        .unwrap_or_default();
+                    let marker = format!("{round}|{agent}|{holder}");
+                    if engine::progress_get(&state, "waiting-close").as_deref()
+                        != Some(marker.as_str())
+                    {
+                        let line = format!(
+                            "Step: closer {}, agent {agent}, round {round}, waits for the close of {holder}\n",
+                            issue.id
+                        );
+                        engine::append_events(events, line.as_bytes())?;
+                        engine::progress_set(&state, "waiting-close", &marker)?;
+                    }
+                    return Ok(());
+                }
+                match close_lock::acquire_run(
+                    &issue.root,
+                    issue.blt_dir.as_deref(),
+                    &self.loop_name,
+                    &issue.id,
+                    std::process::id(),
+                )? {
+                    close_lock::Acquire::Busy(holder) => {
+                        let table = fs::read(&state.roles_file).unwrap_or_default();
+                        let settings = engine::table_settings(&table, "closer");
+                        let round = format!("{:02}", issue.rounds);
+                        let entry = engine::progress_get(&state, &format!("next-closer-{round}"))
+                            .and_then(|value| value.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        let agent = settings
+                            .get(entry)
+                            .or_else(|| settings.first())
+                            .map(|setting| setting.agent.clone())
+                            .unwrap_or_default();
+                        let marker = format!("{round}|{agent}|{holder}");
+                        if engine::progress_get(&state, "waiting-close").as_deref()
+                            != Some(marker.as_str())
+                        {
+                            let line = format!(
+                                "Step: closer {}, agent {agent}, round {round}, waits for the close of {holder}\n",
+                                issue.id
+                            );
+                            engine::append_events(events, line.as_bytes())?;
+                            engine::progress_set(&state, "waiting-close", &marker)?;
+                        }
+                    }
+                    close_lock::Acquire::Taken => {
+                        engine::progress_set(&state, "waiting-close", "")?;
+                        self.start_named_role(idx, "closer", events, lock)?;
+                    }
+                }
+                Ok(())
+            }
+            status::NextStep::Closed => {
+                set_value(&state.run_file, "state", "closed")?;
+                Ok(())
+            }
+        }
+    }
+
+    fn not_ready(
+        &self,
+        issue: &Issue,
+        state: &SessionState,
+        events: &Path,
+        detail: &str,
+    ) -> io::Result<()> {
+        let first = if issue.assignee.is_empty() {
+            format!("Issue: {} ({})", issue.id, issue.status)
+        } else {
+            format!("Issue: {} ({}, {})", issue.id, issue.status, issue.assignee)
+        };
+        let next = status::next_step(issue, &self.loop_name);
+        let next_text = if next.is_empty() {
+            "none".to_string()
+        } else {
+            String::from_utf8_lossy(&next).into_owned()
+        };
+        let stop = engine::answer_stop(
+            issue,
+            &self.loop_name,
+            "not ready",
+            detail,
+            &format!("{:02}", issue.rounds),
+            vec![first, format!("By hand: {next_text}")],
+            &["again", "stop"],
+        );
+        self.stop_issue(issue, state, events, &stop)
+    }
+
+    fn stop_issue(
+        &self,
+        issue: &Issue,
+        state: &SessionState,
+        events: &Path,
+        stop: &Stop,
+    ) -> io::Result<()> {
+        let mut stored = stop.clone();
+        engine::write_stop(state, &mut stored)?;
+        engine::progress_set(state, "answered", "0")?;
+        engine::append_stop_block(state, events, &issue.id, &stored)?;
+        if stop.kind == "fingerprint" {
+            engine::progress_set(state, "waiting-close", "")?;
+        }
+        Ok(())
+    }
+
+    fn contract_audit_limit_reached(&self, issue: &Issue, state: &SessionState) -> Option<i64> {
+        if !contract_audit_is_next(issue, state) {
+            return None;
+        }
+        let limit = state.contract_audit_limit(issue);
+        let count = state.contract_audit_count(issue);
+        (count >= limit).then_some(limit)
+    }
+
+    fn contract_audit_limit(
+        &self,
+        issue: &Issue,
+        state: &SessionState,
+        events: &Path,
+        limit: i64,
+    ) -> io::Result<()> {
+        let rel = format!("{}/contract-audit.md", issue.docs);
+        let stop = engine::answer_stop(
+            issue,
+            &self.loop_name,
+            "contract audit limit",
+            "",
+            &format!("{:02}", issue.rounds),
+            vec![
+                format!("Contract audit: {rel}"),
+                format!("Count: {limit} of {limit}"),
+            ],
+            &["one-more-audit", "go-to-dev", "stop"],
+        );
+        self.stop_issue(issue, state, events, &stop)
+    }
+
+    fn fingerprint_stop(&self, issue: &Issue) -> Option<Stop> {
+        let rel = format!(
+            "{}/review/{}/handoff.md",
+            issue.docs,
+            status::round_name(issue.rounds)
+        );
+        let path = issue.root.join(&rel);
+        let recorded = if path.is_file() {
+            issue::recorded_fingerprint(&path)
+        } else {
+            None
+        };
+        let recorded_text = match &recorded {
+            Some(value) => String::from_utf8_lossy(value).into_owned(),
+            None if path.is_file() => "no fingerprint".to_string(),
+            None => "missing".to_string(),
+        };
+        let code = status::recorded(&path, "Worktree")
+            .unwrap_or_else(|| path_bytes(&issue.root).into_owned());
+        let code_path = issue.root.join(os_from_bytes(&code));
+        let worktree_text = if !code_path.is_dir() {
+            format!("{} (missing)", String::from_utf8_lossy(&code))
+        } else {
+            let current = match fingerprint::at(&code_path) {
+                fingerprint::FingerprintAt::Found(value) => {
+                    String::from_utf8_lossy(&value).into_owned()
+                }
+                _ => "unavailable".to_string(),
+            };
+            format!("{} ({current})", String::from_utf8_lossy(&code))
+        };
+        let ok = recorded.is_some() && code_path.is_dir() && {
+            let current = match fingerprint::at(&code_path) {
+                fingerprint::FingerprintAt::Found(value) => value,
+                _ => Vec::new(),
+            };
+            recorded.as_deref() == Some(current.as_slice())
+        };
+        if ok {
+            return None;
+        }
+        Some(engine::answer_stop(
+            issue,
+            &self.loop_name,
+            "fingerprint",
+            "",
+            &format!("{:02}", issue.rounds),
+            vec![
+                format!("Handoff: {rel} ({recorded_text})"),
+                format!("Worktree: {worktree_text}"),
+            ],
+            &["again", "stop"],
+        ))
+    }
+
+    fn start_named_role(
+        &mut self,
+        idx: usize,
+        role_key: &str,
+        events: &Path,
+        lock: &mut engine::IssueLock,
+    ) -> io::Result<()> {
+        let issue = self.issues[idx].issue.clone();
+        let state = SessionState::new(&issue);
+        if self.issue_terminal(&state)
+            || engine::read_stop(&state).is_some()
+            || engine::answer_path(&state).is_file()
+        {
+            return Ok(());
+        }
+        let round = role_round(&issue, role_key);
+        let progress_key = format!("next-{role_key}-{round}");
+        let entry = engine::progress_get(&state, &progress_key)
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        let table = fs::read(&state.roles_file).unwrap_or_default();
+        let lookup = if role_key == "contract-audit" {
+            "lead"
+        } else {
+            role_key
+        };
+        let settings = engine::table_settings(&table, lookup);
+        if settings.is_empty() || entry >= settings.len() {
+            let mut stop = engine::answer_stop(
+                &issue,
+                &self.loop_name,
+                "failed",
+                "",
+                &round,
+                vec!["Log: none".to_string()],
+                &["again", "stop"],
+            );
+            stop.role = Some(role_key.to_string());
+            self.stop_issue(&issue, &state, events, &stop)?;
+            return Ok(());
+        }
+        let setting = settings[entry].clone();
+        let notes_before = note_count(&issue.notes, role_key);
+        let extra_number = role_key.strip_prefix("audit-").map(str::to_string);
+        let self_path = self.self_path.clone();
+        let mut run = Run::from_issue(issue.clone(), &self_path);
+        lock.release();
+        let prepared = session::prepare_engine_role(
+            &mut run,
+            role_key,
+            setting,
+            entry,
+            notes_before,
+            extra_number.as_deref(),
+        )?;
+        lock.acquire(&state)?;
+        self.reload_issue(idx)?;
+        let fresh = self.issues[idx].issue.clone();
+        let state = SessionState::new(&fresh);
+        if self.issue_terminal(&state)
+            || engine::read_stop(&state).is_some()
+            || engine::answer_path(&state).is_file()
+            || !same_issue_decision(&issue, &fresh, role_key)
+        {
+            return Ok(());
+        }
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(_) => {
+                let mut stop = engine::answer_stop(
+                    &fresh,
+                    &self.loop_name,
+                    "failed",
+                    "",
+                    &round,
+                    vec!["Log: none".to_string()],
+                    &["again", "stop"],
+                );
+                stop.role = Some(role_key.to_string());
+                self.stop_issue(&fresh, &state, events, &stop)?;
+                return Ok(());
+            }
+        };
+        run.issue = fresh.clone();
+        self.pause_before_launch();
+        let started = match session::launch_engine_role(&run, &prepared)? {
+            Ok(started) => started,
+            Err(_) => {
+                let mut stop = engine::answer_stop(
+                    &fresh,
+                    &self.loop_name,
+                    "failed",
+                    "",
+                    &round,
+                    vec!["Log: none".to_string()],
+                    &["again", "stop"],
+                );
+                stop.role = Some(role_key.to_string());
+                self.stop_issue(&fresh, &state, events, &stop)?;
+                return Ok(());
+            }
+        };
+        self.issues[idx].issue = fresh;
+        let line = format!(
+            "Step: {} {}, agent {}, round {}, started\n",
+            engine::role_label(role_key),
+            issue.id,
+            started.agent,
+            started.round
+        );
+        engine::append_events(events, line.as_bytes())?;
+        engine::progress_set(
+            &state,
+            &format!("next-{role_key}-{}", started.round),
+            &entry.to_string(),
+        )?;
+        engine::progress_set(&state, "last-role", role_key)?;
+        engine::progress_set(&state, "last-round", &started.round)?;
+        engine::progress_set(&state, "last-agent", &started.agent)?;
+        engine::progress_set(&state, "answered", "0")?;
+        engine::progress_set(&state, "started", "1")?;
+        Ok(())
+    }
+}
+
+fn same_issue_decision(before: &Issue, after: &Issue, role_key: &str) -> bool {
+    if before.id != after.id
+        || before.key != after.key
+        || before.title != after.title
+        || before.deferred != after.deferred
+        || before.docs != after.docs
+        || before.notes != after.notes
+        || before.depends_on != after.depends_on
+        || before.blockers != after.blockers
+        || before.rounds != after.rounds
+        || before.reopen_rounds != after.reopen_rounds
+    {
+        return false;
+    }
+    if before.status == after.status && before.assignee == after.assignee {
+        return true;
+    }
+    role_key == "dev"
+        && after.status == "claimed"
+        && after.assignee == "dev"
+        && (before.status == "open"
+            || (before.status == "claimed"
+                && matches!(before.assignee.as_str(), "dev" | "contract-auditor")))
+}
+
+fn step_text(role: &str, id: &str, agent: &str, round: &str, result: &str) -> String {
+    format!("Step: {role} {id}, agent {agent}, round {round}, {result}\n")
+}
+
+fn role_round(issue: &Issue, role_key: &str) -> String {
+    match role_key {
+        "designer" | "architect" | "contract-audit" => format!("{:02}", issue.rounds),
+        "dev" => format!("{:02}", issue.rounds + 1),
+        _ => format!("{:02}", issue.rounds),
+    }
+}
+
+fn note_author(role_key: &str) -> &str {
+    match role_key {
+        "contract-audit" => "contract-auditor",
+        other => other,
+    }
+}
+
+fn note_count(notes: &str, role_key: &str) -> usize {
+    let author = note_author(role_key);
+    notes
+        .split_terminator('\n')
+        .filter(|line| issue::note_fields(line).is_some_and(|(_, who, _)| who == author))
+        .count()
+}
+
+fn role_done(
+    issue: &Issue,
+    role: &str,
+    round: &str,
+    notes_before: usize,
+    loop_name: &[u8],
+) -> Option<String> {
+    match role {
+        "dev" => (issue.status == "review").then(|| "handoff written".to_string()),
+        "lead" => {
+            let path = issue.path(&format!("review/round-{round}/decision.md"));
+            if !path.is_file() {
+                return None;
+            }
+            let verdict = issue::verdict(&path);
+            matches!(verdict.as_str(), "accepted" | "changes needed").then_some(verdict)
+        }
+        "closer" => (issue.status == "closed" && !status::close_finish_pending(issue, loop_name))
+            .then(|| "closed".to_string()),
+        "designer" => {
+            let count = note_count(&issue.notes, "designer");
+            (count > notes_before
+                && issue.assignee != "designer"
+                && issue::role_note("designer", &issue.notes).is_some())
+            .then(|| "design ready".to_string())
+        }
+        "architect" => {
+            let count = note_count(&issue.notes, "architect");
+            (count > notes_before
+                && issue.assignee != "architect"
+                && issue::role_note("architect", &issue.notes).is_some())
+            .then(|| "contract ready".to_string())
+        }
+        "contract-audit" => {
+            let count = note_count(&issue.notes, "contract-auditor");
+            let verdict = status::contract_verdict(issue);
+            if !matches!(
+                verdict.as_str(),
+                "no findings" | "accepted with notes" | "changes needed"
+            ) {
+                return None;
+            }
+            if count <= notes_before {
+                return None;
+            }
+            if verdict != "changes needed" && issue.assignee == "contract-auditor" {
+                return None;
+            }
+            Some(verdict)
+        }
+        key if key.starts_with("audit-") => {
+            let n = key.strip_prefix("audit-").unwrap_or_default();
+            let path = issue.path(&format!("review/round-{round}/audit-{n}.md"));
+            if !path.is_file() {
+                return None;
+            }
+            let verdict = issue::verdict(&path);
+            (!matches!(
+                verdict.as_str(),
+                "in progress" | "missing Verdict section" | "unrecognized verdict"
+            ))
+            .then_some(verdict)
+        }
+        _ => None,
+    }
+}
+
+fn role_logs(state: &SessionState, role: &str, round: &str) -> Vec<PathBuf> {
+    let mut logs = Vec::new();
+    for dir in state.session_dirs() {
+        let info = dir.join("info");
+        if issue::value(&info, "role").as_deref() != Some(role)
+            || issue::value(&info, "round").as_deref() != Some(round)
+        {
+            continue;
+        }
+        let log = dir.join("log");
+        if log.is_file() {
+            logs.push(log);
+        }
+    }
+    logs
+}
+
+fn count_detail(path: &Path, section: &str) -> String {
+    issue::priority_counts(path, section)
+        .into_iter()
+        .map(|(priority, count)| format!("P{priority} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn contract_audit_state(issue: &Issue) -> String {
+    let file = issue.path("contract-audit.md");
+    if !file.is_file() {
+        return "none".to_string();
+    }
+    let verdict = status::contract_verdict(issue);
+    let mut at = String::new();
+    let mut designer = false;
+    let mut architect = false;
+    for line in issue.notes.split_terminator('\n') {
+        let Some((stamp, who, _)) = issue::note_fields(line) else {
+            continue;
+        };
+        match who {
+            "contract-auditor" => {
+                at = stamp.to_string();
+                designer = false;
+                architect = false;
+            }
+            "designer" => designer = true,
+            "architect" => architect = true,
+            _ => {}
+        }
+    }
+    if at.is_empty() {
+        return format!("{verdict} (no contract-auditor note: the order is not known)");
+    }
+    let later = match (designer, architect) {
+        (true, true) => "s: designer, architect",
+        (true, false) => ": designer",
+        (false, true) => ": architect",
+        (false, false) => "",
+    };
+    if later.is_empty() {
+        format!("{verdict} (contract-auditor {at}); no later designer or architect note")
+    } else {
+        format!("{verdict} (contract-auditor {at}); later note{later}")
+    }
+}
+
+fn contract_audit_is_next(issue: &Issue, state: &SessionState) -> bool {
+    if issue.rounds != 0 {
+        return false;
+    }
+    if !matches!(issue.status.as_str(), "open" | "claimed") {
+        return false;
+    }
+    let holder = status::contract_holder(issue);
+    if !issue.deferred.is_empty() && (issue.status == "open" || !holder.is_empty()) {
+        return false;
+    }
+    if !status::pending_first(&issue.notes).is_empty() {
+        return false;
+    }
+    if state.contract_audit_decision(issue) == "go to dev" {
+        return false;
+    }
+    if holder == "contract-auditor" {
+        return status::contract_verdict(issue) != "changes needed";
+    }
+    if !(holder.is_empty() && issue.status == "open") {
+        return false;
+    }
+    let prep = status::preparation_note(&issue.notes);
+    let mut prep_audit = "";
+    if let Some(prep) = &prep {
+        prep_audit = status::prepared_audit(prep);
+        if crate::review_role::prepared_for("designer", prep) == "needed, not reviewed"
+            && issue::role_note("designer", &issue.notes).is_none()
+        {
+            return false;
+        }
+        if crate::review_role::prepared_for("architect", prep) == "needed, not reviewed"
+            && issue::role_note("architect", &issue.notes).is_none()
+        {
+            return false;
+        }
+    }
+    if prep_audit == "not needed" {
+        return false;
+    }
+    match status::contract_verdict(issue).as_str() {
+        "changes needed" => {
+            status::contract_authors(issue) != "designer architect"
+                || status::finding_owners(issue) == "designer"
+                || !contract_audit_state(issue).contains("later note: designer")
+        }
+        "no findings" | "accepted with notes" => {
+            if prep_audit != "needed" {
+                return false;
+            }
+            contract_audit_state(issue).contains("later note")
+        }
+        _ => prep_audit == "needed",
+    }
+}
+
+fn gate_close(id: &str) {
+    let Some(dir) = std::env::var_os("BLT_LOOP_TEST_CLOSE_GATE").map(PathBuf::from) else {
+        return;
+    };
+    if std::env::var_os("BLT_LOOP_TEST_CLOSE_GATE_ID").as_deref() != Some(OsStr::new(id)) {
+        return;
+    }
+    let _ = fs::write(dir.join("ready"), b"1\n");
+    let started = std::time::Instant::now();
+    while !dir.join("open").is_file() && started.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn pause_after_close_write() {
+    if std::env::var_os("BLT_LOOP_TEST_CLOSE_PAUSE").is_some() {
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+}

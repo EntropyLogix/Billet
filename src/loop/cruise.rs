@@ -1,922 +1,359 @@
 use crate::config;
 use crate::issue::{self, Issue};
-use crate::report;
-use crate::session::{self, Form, Run, Setting};
-use crate::status::{self, NextStep};
-use crate::{close, contract_role, fingerprint, os_from_bytes, path_bytes, quote, text};
-use serde_json::{Map, Value};
-use std::borrow::Cow;
+use crate::session::{self, Form, Run};
+use crate::session_state::{SessionState, set_value};
+use crate::{close, close_lock, engine, status, text};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, Write};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
-const USAGE: &[u8] = b"usage: blt-loop navigate cruise ID... [--profile NAME]";
+const USAGE: &[u8] = b"usage: blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] | blt-loop navigate cruise stop [ID...]";
 
 fn deny(message: &[u8], lines: &[Vec<u8>]) -> u8 {
     close::refuse_lines(message, lines)
 }
 
-#[derive(Clone, Copy)]
-enum Role {
-    Dev,
-    Lead,
-    Closer,
+struct Options {
+    ids: Vec<String>,
+    profile: Option<String>,
+    parallel: Option<String>,
+    rounds: Option<String>,
 }
 
-impl Role {
-    fn label(self) -> &'static str {
-        match self {
-            Role::Dev => "dev",
-            Role::Lead => "lead",
-            Role::Closer => "closer",
+fn parse_options(args: &[OsString]) -> Result<Options, u8> {
+    let mut options = Options {
+        ids: Vec::new(),
+        profile: None,
+        parallel: None,
+        rounds: None,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_encoded_bytes();
+        match arg {
+            b"--profile" | b"--parallel" | b"--rounds" => {
+                if index + 1 >= args.len() {
+                    return Err(deny(USAGE, &[]));
+                }
+                let value = args[index + 1].as_encoded_bytes();
+                if value.is_empty() {
+                    return Err(deny(USAGE, &[]));
+                }
+                let text = String::from_utf8_lossy(value).into_owned();
+                match arg {
+                    b"--profile" => {
+                        if options.profile.is_some() {
+                            return Err(deny(USAGE, &[]));
+                        }
+                        options.profile = Some(text);
+                    }
+                    b"--parallel" => {
+                        if options.parallel.is_some() {
+                            return Err(deny(USAGE, &[]));
+                        }
+                        let bad = value.is_empty()
+                            || value.starts_with(b"0")
+                            || !value.iter().all(|b| b.is_ascii_digit());
+                        let parsed = text.parse::<u32>().ok();
+                        if bad || parsed.is_none_or(|n| !(1..=99).contains(&n)) {
+                            return Err(deny(
+                                USAGE,
+                                &[b"N is a whole number from 1 to 99.".to_vec()],
+                            ));
+                        }
+                        options.parallel = Some(text);
+                    }
+                    _ => {
+                        if options.rounds.is_some() {
+                            return Err(deny(USAGE, &[]));
+                        }
+                        let bad = value.is_empty()
+                            || value.starts_with(b"0")
+                            || !value.iter().all(|b| b.is_ascii_digit());
+                        if bad || text.parse::<u64>().is_err() {
+                            return Err(deny(USAGE, &[b"N is a whole number from 1.".to_vec()]));
+                        }
+                        options.rounds = Some(text);
+                    }
+                }
+                index += 2;
+            }
+            _ if arg.starts_with(b"-") => return Err(deny(USAGE, &[])),
+            _ => {
+                options.ids.push(String::from_utf8_lossy(arg).into_owned());
+                index += 1;
+            }
         }
     }
+    Ok(options)
+}
 
-    fn session(self) -> &'static str {
-        match self {
-            Role::Dev => "dev",
-            Role::Lead => "audit",
-            Role::Closer => "close",
-        }
+fn pretty_time(started: &str) -> String {
+    if started.len() >= 16 && started.as_bytes().get(10) == Some(&b'T') {
+        format!("{} {} UTC", &started[..10], &started[11..16])
+    } else {
+        started.to_string()
     }
 }
 
-fn step_line(
-    out: &mut impl Write,
-    role: Role,
-    id: &str,
-    agent: &str,
-    round: &str,
-    result: &str,
-) -> io::Result<()> {
-    writeln!(
-        out,
-        "Step: {} {id}, agent {agent}, round {round}, {result}",
-        role.label()
+fn role_label(role: &str) -> &str {
+    engine::role_label(role)
+}
+
+fn busy_issue(issue: &Issue) -> Option<u8> {
+    let state = SessionState::new(issue);
+    let active_run = state.run_state() == "running";
+    let running = state
+        .session_dirs()
+        .iter()
+        .any(|dir| state.session_running(dir));
+    if !active_run && !running {
+        return None;
+    }
+    if active_run && state.run_kind() == "cruise" && !running {
+        return None;
+    }
+    let message = format!(
+        "{} has a running run or session; cruise starts no second one.",
+        issue.id
+    );
+    let next = format!(
+        "Next: wait for it with blt-loop session wait {}, or stop it with blt-loop session stop {}",
+        issue.id, issue.id
+    )
+    .into_bytes();
+    Some(deny(message.as_bytes(), &[next]))
+}
+
+fn load_issue(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Result<Issue, u8> {
+    issue::load_at(
+        OsStr::new(id),
+        root.to_path_buf(),
+        blt_dir.map(<[u8]>::to_vec),
     )
 }
 
-fn write_next(out: &mut impl Write, step: &[u8]) -> io::Result<()> {
-    out.write_all(b"Next: ")?;
-    if step.is_empty() || step == b"none" {
-        out.write_all(b"none")?;
-    } else {
-        out.write_all(step)?;
-    }
-    out.write_all(b"\n")
+fn read_settings(path: &Path) -> Vec<(String, String)> {
+    engine::read_settings(path)
 }
 
-fn cruise_command(
+fn write_queue(paths: &engine::CruisePaths, ids: &[String]) -> io::Result<()> {
+    engine::with_queue_lock(paths, || engine::write_queue(paths, ids))?
+}
+
+fn append_queue(paths: &engine::CruisePaths, add: &[String]) -> io::Result<Vec<String>> {
+    engine::with_queue_lock(paths, || -> io::Result<Vec<String>> {
+        let mut ids = engine::read_queue(paths);
+        let mut roster = engine::read_roster(paths);
+        let mut already = Vec::new();
+        for id in add {
+            if ids.contains(id) {
+                already.push(id.clone());
+            } else {
+                ids.push(id.clone());
+                if !roster.contains(id) {
+                    roster.push(id.clone());
+                }
+            }
+        }
+        engine::write_roster(paths, &roster)?;
+        engine::write_queue(paths, &ids)?;
+        Ok(already)
+    })?
+}
+
+fn new_issue_state(
     issue: &Issue,
-    loop_name: &[u8],
-    ids: &[Vec<u8>],
-    profile: Option<&str>,
-) -> Vec<u8> {
-    let mut out = issue::loop_command(issue, loop_name);
-    out.extend_from_slice(b" navigate cruise");
+    roles: &session::Roles,
+    table: &[u8],
+    limit: &str,
+    started: &str,
+) -> io::Result<()> {
+    engine::reset_issue_state(issue, "cruise", table, roles, limit, started)
+}
+
+fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Option<String> {
+    let issue = load_issue(root, blt_dir, id).ok()?;
+    let state = SessionState::new(&issue);
+    match state.run_state().as_str() {
+        "closed" => return Some(format!("  {id}  closed")),
+        "stopped" | "ended" => return Some(format!("  {id}  stopped")),
+        _ => {}
+    }
+    if let Some(stop) = engine::read_stop(&state) {
+        if stop.is_question() {
+            return Some(format!(
+                "  {id}  {}, round {}, stop: question",
+                role_label(stop.question_role()),
+                stop.round
+            ));
+        }
+        return Some(format!("  {id}  stop: {}", stop.short_kind()));
+    }
+    for dir in state.session_dirs() {
+        if state.session_running(&dir) {
+            let info = dir.join("info");
+            let role = issue::value(&info, "role").unwrap_or_default();
+            let round = issue::value(&info, "round").unwrap_or_default();
+            let agent = issue::value(&info, "agent").unwrap_or_default();
+            return Some(format!(
+                "  {id}  {}, round {round}, running ({agent})",
+                role_label(&role)
+            ));
+        }
+    }
+    if let Some(waiting) = engine::progress_get(&state, "waiting-close")
+        && !waiting.is_empty()
+        && let Some(holder) = waiting.rsplit('|').next()
+    {
+        return Some(format!("  {id}  waits for the close of {holder}"));
+    }
+    if state.session_dirs().is_empty()
+        && engine::progress_get(&state, "started").as_deref() != Some("1")
+    {
+        return Some(format!("  {id}  waits for a free place"));
+    }
+    let role = engine::progress_get(&state, "last-role").unwrap_or_default();
+    let round = engine::progress_get(&state, "last-round").unwrap_or_default();
+    let agent = engine::progress_get(&state, "last-agent").unwrap_or_default();
+    if role.is_empty() {
+        Some(format!("  {id}  waits for a free place"))
+    } else {
+        Some(format!(
+            "  {id}  {}, round {round}, running ({agent})",
+            role_label(&role)
+        ))
+    }
+}
+
+fn open_stops(root: &Path, blt_dir: Option<&[u8]>, ids: &[String]) -> bool {
     for id in ids {
-        out.push(b' ');
-        out.extend_from_slice(&quote(id, true));
-    }
-    if let Some(profile) = profile {
-        out.extend_from_slice(b" --profile ");
-        out.extend_from_slice(&quote(profile.as_bytes(), true));
-    }
-    out
-}
-
-fn table_settings(table: &[u8], role: Role) -> Vec<Setting> {
-    let mut out = Vec::new();
-    for line in text::lines(table) {
-        let mut fields = line.split(|b| *b == b'\t');
-        if fields.next() != Some(role.label().as_bytes()) {
-            continue;
-        }
-        out.push(Setting {
-            agent: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
-            model: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
-            effort: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
-        });
-    }
-    out
-}
-
-fn role_settings(
-    run: &Run,
-    table: &mut Option<Vec<u8>>,
-    file: &config::LoopFile,
-    profile: Option<&str>,
-    role: Role,
-    ids: &[Vec<u8>],
-) -> Result<Vec<Setting>, u8> {
-    if table.is_none() {
-        let mut next = b"Next: install what is missing, then run ".to_vec();
-        next.extend_from_slice(&cruise_command(&run.issue, &run.loop_name, ids, profile));
-        next.extend_from_slice(b" again");
-        let roles = session::choose_roles(run, file, profile, &next, Form::Cruise)?;
-        *table = Some(roles.table);
-    }
-    let settings = table_settings(table.as_ref().map(Vec::as_slice).unwrap_or_default(), role);
-    if settings.is_empty() {
-        let message = format!("the profile has no {} entry", role.label());
-        let code = crate::refuse(message.as_bytes(), None).unwrap_or(2);
-        return Err(code);
-    }
-    Ok(settings)
-}
-
-fn check_running(run: &Run, out: &mut impl Write) -> io::Result<Option<u8>> {
-    let active_run = run.state().run_state() == "running";
-    let running = run
-        .state()
-        .session_dirs()
-        .iter()
-        .any(|dir| run.state().session_running(dir));
-    if !active_run && !running {
-        return Ok(None);
-    }
-    let _ = out.flush();
-    let message = format!(
-        "{} has a running run or session; cruise starts no second one.",
-        run.issue.id
-    );
-    let code = close::refuse_lines(message.as_bytes(), &[session::wait_or_stop(run)]);
-    Ok(Some(code))
-}
-
-fn reload(run: &mut Run) -> Result<(), u8> {
-    run.issue = contract_role::reload(&run.issue, OsStr::new(&run.issue.id))?;
-    Ok(())
-}
-
-fn role_done(run: &Run, role: Role, round: &str) -> Option<String> {
-    match role {
-        Role::Dev => (run.issue.status == "review").then(|| "handoff written".to_string()),
-        Role::Lead => {
-            let path = run.issue.path(&format!("review/round-{round}/decision.md"));
-            if !path.is_file() {
-                return None;
-            }
-            let verdict = issue::verdict(&path);
-            (!matches!(verdict.as_str(), "in progress" | "unrecognized verdict")).then_some(verdict)
-        }
-        Role::Closer => (run.issue.status == "closed"
-            && !status::close_finish_pending(&run.issue, &run.loop_name))
-        .then(|| "closed".to_string()),
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LineKind {
-    UsageLimit,
-    ErrorOther,
-    ContinuationHint,
-    Normal,
-}
-
-fn strip_ansi(raw: &str) -> Cow<'_, str> {
-    if !raw.contains('\x1b') {
-        return Cow::Borrowed(raw);
-    }
-    let bytes = raw.as_bytes();
-    let mut out = String::with_capacity(raw.len());
-    let mut i = 0;
-    let mut last = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
-            out.push_str(&raw[last..i]);
-            i += 2;
-            while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
-                if !bytes[i].is_ascii() {
-                    break;
-                }
-                i += 1;
-            }
-            if i < bytes.len() && (0x40..=0x7e).contains(&bytes[i]) {
-                i += 1;
-            }
-            last = i;
-        } else {
-            i += 1;
-        }
-    }
-    out.push_str(&raw[last..]);
-    Cow::Owned(out)
-}
-
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-fn starts_with_phrase(s: &str, phrase: &str) -> bool {
-    let Some(rest) = s.strip_prefix(phrase) else {
-        return false;
-    };
-    rest.as_bytes().first().is_none_or(|b| !is_word_byte(*b))
-}
-
-fn phrase_position(s: &str, phrase: &str) -> Option<usize> {
-    let bytes = s.as_bytes();
-    let mut from = 0;
-    while let Some(pos) = s[from..].find(phrase) {
-        let start = from + pos;
-        let end = start + phrase.len();
-        let left_ok = start == 0 || !is_word_byte(bytes[start - 1]);
-        let right_ok = end == bytes.len() || !is_word_byte(bytes[end]);
-        if left_ok && right_ok {
-            return Some(start);
-        }
-        from = start + 1;
-        while from < bytes.len() && !s.is_char_boundary(from) {
-            from += 1;
-        }
-    }
-    None
-}
-
-fn has_phrase(s: &str, phrase: &str) -> bool {
-    phrase_position(s, phrase).is_some()
-}
-
-fn prefix_window(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
-fn has_limit_or_quota(rest: &str) -> bool {
-    let window = prefix_window(rest, 48);
-    has_phrase(window, "limit") || has_phrase(window, "quota")
-}
-
-fn limit_statement_rest(lower: &str) -> Option<&str> {
-    const PERSONAL_PREFIXES: &[&str] = &[
-        "you've hit your ",
-        "you have hit your ",
-        "you hit your ",
-        "hit your ",
-        "you've reached your ",
-        "you have reached your ",
-        "you reached your ",
-        "reached your ",
-        "you've exceeded your ",
-        "you have exceeded your ",
-        "you exceeded your ",
-        "exceeded your ",
-    ];
-    for prefix in PERSONAL_PREFIXES {
-        if let Some(rest) = lower.strip_prefix(prefix)
-            && has_limit_or_quota(rest)
-        {
-            let window = prefix_window(rest, 48);
-            for word in ["limit", "quota"] {
-                if let Some(pos) = phrase_position(window, word) {
-                    return Some(&rest[pos + word.len()..]);
-                }
-            }
-        }
-    }
-    const SUBJECTS: &[&str] = &[
-        "claude ai ",
-        "claude ",
-        "codex ",
-        "agy ",
-        "api ",
-        "your account ",
-        "your ",
-        "individual ",
-        "account ",
-        "workspace ",
-        "organization ",
-        "org ",
-        "model ",
-        "server ",
-        "service ",
-    ];
-    let mut rest = lower;
-    for _ in 0..2 {
-        let Some(next) = SUBJECTS
-            .iter()
-            .find_map(|subject| rest.strip_prefix(subject))
-        else {
-            break;
-        };
-        rest = next;
-    }
-    const STATEMENTS: &[&str] = &[
-        "usage limit reached",
-        "usage limit exceeded",
-        "usage limit hit",
-        "usage limit exhausted",
-        "rate limit reached",
-        "rate limit exceeded",
-        "rate limit hit",
-        "rate limited",
-        "rate-limit reached",
-        "rate-limit exceeded",
-        "rate-limited",
-        "rate_limit_error",
-        "rate_limit_exceeded",
-        "ratelimiterror",
-        "usage quota exceeded",
-        "usage quota exhausted",
-        "usage quota reached",
-        "quota exceeded",
-        "quota exhausted",
-        "quota reached",
-        "quota has been exceeded",
-        "quota has been exhausted",
-        "usage cap reached",
-        "usage cap exceeded",
-        "limit reached",
-        "limit exceeded",
-        "limit has been reached",
-        "limit has been exceeded",
-        "too many requests",
-        "429 too many requests",
-        "credit balance is too low",
-        "insufficient credits",
-        "insufficient credit",
-        "insufficient balance",
-        "insufficient quota",
-        "out of usage credits",
-        "out of credits",
-        "out of quota",
-        "out of tokens",
-        "resource_exhausted",
-        "resource exhausted",
-        "overloaded_error",
-        "is overloaded",
-        "is at capacity",
-        "is over capacity",
-        "has run out of credits",
-        "has run out of quota",
-    ];
-    STATEMENTS.iter().find_map(|phrase| {
-        if starts_with_phrase(rest, phrase) {
-            Some(&rest[phrase.len()..])
-        } else {
-            None
-        }
-    })
-}
-
-fn starts_with_limit_statement(lower: &str) -> bool {
-    limit_statement_rest(lower).is_some()
-}
-
-fn error_message_is_usage_limit(text: &str) -> bool {
-    let lower = text.trim_start().to_ascii_lowercase();
-    if starts_with_limit_statement(&lower) {
-        return true;
-    }
-    const PHRASES: &[&str] = &[
-        "rate_limit_error",
-        "rate_limit_exceeded",
-        "ratelimiterror",
-        "overloaded_error",
-        "resource_exhausted",
-        "resource exhausted",
-        "insufficient_quota",
-        "usage_limit_exceeded",
-        "quota_exceeded",
-        "usage limit reached",
-        "usage limit exceeded",
-        "usage limit hit",
-        "usage limit exhausted",
-        "rate limit reached",
-        "rate limit exceeded",
-        "rate limit hit",
-        "rate limited",
-        "rate-limit reached",
-        "rate-limit exceeded",
-        "rate-limited",
-        "exceeded your rate limit",
-        "per-minute rate limit",
-        "exceeded your current quota",
-        "quota reached",
-        "quota exceeded",
-        "quota exhausted",
-        "quota has been exceeded",
-        "quota has been exhausted",
-        "usage quota exceeded",
-        "usage quota exhausted",
-        "too many requests",
-        "usage cap reached",
-        "usage cap exceeded",
-        "credit balance is too low",
-        "out of usage credits",
-        "out of credits",
-        "out of quota",
-        "out of tokens",
-        "insufficient credits",
-        "insufficient credit",
-        "insufficient balance",
-        "insufficient quota",
-        "api is overloaded",
-        "server is overloaded",
-        "service is overloaded",
-        "model is overloaded",
-        "system is overloaded",
-        "temporarily overloaded",
-        "at capacity",
-        "over capacity",
-    ];
-    if PHRASES.iter().any(|phrase| has_phrase(&lower, phrase)) {
-        return true;
-    }
-    for prefix in ["hit your ", "reached your ", "exceeded your "] {
-        let mut from = 0;
-        while let Some(pos) = lower[from..].find(prefix) {
-            let start = from + pos;
-            if (start == 0 || !is_word_byte(lower.as_bytes()[start - 1]))
-                && has_limit_or_quota(&lower[start + prefix.len()..])
-            {
+        if let Ok(issue) = load_issue(root, blt_dir, id) {
+            let state = SessionState::new(&issue);
+            if engine::read_stop(&state).is_some() {
                 return true;
             }
-            from = start + 1;
-            while from < lower.len() && !lower.is_char_boundary(from) {
-                from += 1;
+        }
+    }
+    false
+}
+
+fn issue_table(root: &Path, blt_dir: Option<&[u8]>, paths: &engine::CruisePaths) -> Vec<u8> {
+    let mut out = b"Issues:\n".to_vec();
+    let ids = engine::with_queue_lock(paths, || engine::read_queue(paths)).unwrap_or_default();
+    for id in ids {
+        if let Some(row) = table_row(root, blt_dir, &id) {
+            out.extend_from_slice(row.as_bytes());
+            out.push(b'\n');
+        }
+    }
+    out
+}
+
+fn wait_cruise(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    paths: &engine::CruisePaths,
+    loop_name: &[u8],
+    prefix: &[u8],
+) -> io::Result<u8> {
+    let timeout = Duration::from_secs(engine::wait_seconds());
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    let mut ended = loop {
+        if paths.end.is_file() {
+            seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
+            break true;
+        }
+        let timed_out = started.elapsed() >= timeout;
+        let (new, _) = engine::peek_new_events(&paths.events, &paths.offset)?;
+        let mut all = seen.clone();
+        all.extend_from_slice(&new);
+        let is_stop = has_stop_line(&all);
+        if is_stop || !engine::closed_ids(&all).is_empty() || timed_out {
+            if !is_stop && !timed_out && engine::run_end_due(root, blt_dir, paths, &all, None) {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
             }
-        }
-    }
-    false
-}
-
-fn json_object_is_usage_limit(map: &Map<String, Value>) -> bool {
-    if map
-        .get("status")
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.eq_ignore_ascii_case("resource_exhausted"))
-    {
-        return true;
-    }
-    for key in ["type", "code"] {
-        if map.get(key).and_then(Value::as_str).is_some_and(|s| {
-            let lower = s.to_ascii_lowercase();
-            matches!(
-                lower.as_str(),
-                "rate_limit_error"
-                    | "rate_limit_exceeded"
-                    | "overloaded_error"
-                    | "insufficient_quota"
-                    | "usage_limit_exceeded"
-                    | "quota_exceeded"
-                    | "resource_exhausted"
-            )
-        }) {
-            return true;
-        }
-    }
-    for key in ["error_code", "status_code", "http_status"] {
-        if let Some(value) = map.get(key)
-            && (matches!(value.as_i64(), Some(429 | 529))
-                || matches!(value.as_str(), Some("429" | "529")))
-        {
-            return true;
-        }
-    }
-    for key in ["message", "short_error", "result", "detail", "error"] {
-        if map
-            .get(key)
-            .and_then(Value::as_str)
-            .is_some_and(error_message_is_usage_limit)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn json_error_is_usage_limit(map: &Map<String, Value>) -> bool {
-    let mut current = Some(map);
-    for _ in 0..3 {
-        let Some(obj) = current else {
-            break;
-        };
-        if json_object_is_usage_limit(obj) {
-            return true;
-        }
-        current = obj.get("error").and_then(Value::as_object);
-    }
-    false
-}
-
-fn classify_json_event(map: &Map<String, Value>) -> LineKind {
-    let is_error = match map.get("type").and_then(Value::as_str) {
-        Some("error" | "turn.failed") => true,
-        Some("result") => map.get("is_error").and_then(Value::as_bool) == Some(true),
-        Some(_) => false,
-        None => {
-            map.get("error").is_some_and(|v| !v.is_null())
-                || map.get("short_error").is_some_and(|v| !v.is_null())
-                || map.get("error_code").is_some_and(|v| !v.is_null())
-                || map.get("status").and_then(Value::as_str).is_some_and(|s| {
-                    s.eq_ignore_ascii_case("resource_exhausted") || s.eq_ignore_ascii_case("error")
-                })
-        }
-    };
-    if !is_error {
-        return LineKind::Normal;
-    }
-    if json_error_is_usage_limit(map) {
-        LineKind::UsageLimit
-    } else {
-        LineKind::ErrorOther
-    }
-}
-
-fn parse_http_status(text: &str) -> Option<(u16, &str)> {
-    let trimmed = text.trim_start();
-    let bytes = trimmed.as_bytes();
-    let (digits, rest) = if trimmed.starts_with('(') {
-        if bytes.len() < 5 || bytes[4] != b')' {
-            return None;
-        }
-        (&bytes[1..4], &trimmed[5..])
-    } else {
-        if bytes.len() < 3 {
-            return None;
-        }
-        (&bytes[..3], &trimmed[3..])
-    };
-    if !digits.iter().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    if let Some(next) = rest.as_bytes().first()
-        && !matches!(next, b' ' | b'\t' | b':' | b'-')
-    {
-        return None;
-    }
-    let code = std::str::from_utf8(digits).ok()?.parse::<u16>().ok()?;
-    Some((code, rest))
-}
-
-fn classify_error_tail(tail: &str) -> LineKind {
-    let tail = tail.trim_start();
-    if tail.starts_with('{')
-        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(tail)
-    {
-        return if json_error_is_usage_limit(&map) {
-            LineKind::UsageLimit
-        } else {
-            LineKind::ErrorOther
-        };
-    }
-    if error_message_is_usage_limit(tail) {
-        LineKind::UsageLimit
-    } else {
-        LineKind::ErrorOther
-    }
-}
-
-fn classify_api_error_tail(tail: &str) -> LineKind {
-    if let Some((code, rest)) = parse_http_status(tail) {
-        if matches!(code, 429 | 529) {
-            return LineKind::UsageLimit;
-        }
-        return classify_error_tail(rest.trim_start_matches([' ', '\t', ':', '-']));
-    }
-    classify_error_tail(tail)
-}
-
-fn classify_http_line(lower: &str) -> Option<LineKind> {
-    for prefix in [
-        "http/1.1 429",
-        "http/2 429",
-        "http 429",
-        "http/1.1 529",
-        "http/2 529",
-        "http 529",
-    ] {
-        let Some(rest) = lower.strip_prefix(prefix) else {
-            continue;
-        };
-        if let Some(next) = rest.as_bytes().first()
-            && is_word_byte(*next)
-        {
-            continue;
-        }
-        let trimmed = rest.trim_start();
-        if trimmed.is_empty()
-            || trimmed
-                .strip_prefix(':')
-                .is_some_and(|after| after.trim().is_empty() || error_message_is_usage_limit(after))
-            || error_message_is_usage_limit(trimmed)
-        {
-            return Some(LineKind::UsageLimit);
-        }
-        return None;
-    }
-    None
-}
-
-fn strip_ascii_prefix<'a>(line: &'a str, lower: &str, prefix: &str) -> Option<&'a str> {
-    lower.starts_with(prefix).then(|| &line[prefix.len()..])
-}
-
-fn is_continuation_hint(lower: &str) -> bool {
-    const HINTS: &[&str] = &[
-        "resets ",
-        "reset at ",
-        "reset in ",
-        "your limit will reset",
-        "limit resets ",
-        "try again ",
-        "please try again",
-        "please upgrade",
-        "upgrade your ",
-        "to continue, upgrade",
-        "http://",
-        "https://",
-        "see http",
-        "visit http",
-    ];
-    HINTS.iter().any(|prefix| lower.starts_with(prefix))
-}
-
-fn plain_limit_line(lower: &str) -> bool {
-    let Some(rest) = limit_statement_rest(lower) else {
-        return false;
-    };
-    let rest = rest.trim_start_matches(|c: char| {
-        c.is_whitespace() || c.is_ascii_punctuation() || matches!(c, '·' | '•' | '—' | '–' | '…')
-    });
-    if rest.is_empty() || rest.chars().all(|c| c.is_ascii_digit()) {
-        return true;
-    }
-    is_continuation_hint(&rest.to_ascii_lowercase())
-}
-
-fn classify_plain_line(line: &str) -> LineKind {
-    let lower = line.to_ascii_lowercase();
-    if let Some(tail) = strip_ascii_prefix(line, &lower, "api error:") {
-        return classify_api_error_tail(tail);
-    }
-    for prefix in ["fatal error:", "fatal:", "error:"] {
-        if let Some(tail) = strip_ascii_prefix(line, &lower, prefix) {
-            return classify_error_tail(tail);
-        }
-    }
-    for prefix in ["claude ai:", "claude:", "codex:", "agy:"] {
-        if let Some(tail) = strip_ascii_prefix(line, &lower, prefix) {
-            let trimmed = tail.trim_start();
-            let trimmed_lower = trimmed.to_ascii_lowercase();
-            if let Some(api_tail) = strip_ascii_prefix(trimmed, &trimmed_lower, "api error:") {
-                return classify_api_error_tail(api_tail);
+            if !is_stop && !timed_out {
+                engine::pause_before_take(&paths.events);
             }
-            for nested in ["fatal error:", "fatal:", "error:"] {
-                if let Some(nested_tail) = strip_ascii_prefix(trimmed, &trimmed_lower, nested) {
-                    return classify_error_tail(nested_tail);
+            seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
+            if paths.end.is_file() {
+                seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
+                break true;
+            }
+            if !timed_out
+                && !has_stop_line(&seen)
+                && engine::run_end_due(root, blt_dir, paths, &seen, None)
+            {
+                continue;
+            }
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    if !ended && paths.end.is_file() {
+        seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
+        ended = true;
+    }
+    let events = seen;
+    let mut out = Vec::new();
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(&events);
+    let ids = engine::with_queue_lock(paths, || engine::read_queue(paths)).unwrap_or_default();
+    for id in &ids {
+        if let Ok(issue) = load_issue(root, blt_dir, id) {
+            let state = SessionState::new(&issue);
+            if let Some(stop) = engine::read_stop(&state) {
+                let block = engine::render_stop_block(id, &stop);
+                if !engine::stop_block_announced(&state, &stop, &paths.events, &block)
+                    && !engine::bytes_contain(&events, &block)
+                {
+                    out.extend_from_slice(&block);
                 }
             }
-            return classify_error_tail(trimmed);
         }
     }
-    if let Some(kind) = classify_http_line(&lower) {
-        return kind;
-    }
-    if plain_limit_line(&lower) {
-        return LineKind::UsageLimit;
-    }
-    if is_continuation_hint(&lower) {
-        return LineKind::ContinuationHint;
-    }
-    LineKind::Normal
-}
-
-fn classify_log_line(raw: &str) -> LineKind {
-    let cleaned = strip_ansi(raw);
-    let line = cleaned.trim_end();
-    if line.is_empty() || line.starts_with(' ') || line.starts_with('\t') {
-        return LineKind::Normal;
-    }
-    if line.starts_with('{') {
-        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(line) else {
-            return LineKind::Normal;
-        };
-        return classify_json_event(&map);
-    }
-    if let Some(rest) = line.strip_prefix("AGY_ERROR:") {
-        return classify_error_tail(rest);
-    }
-    classify_plain_line(line)
-}
-
-fn usage_limit_bytes(bytes: &[u8], truncated_head: bool) -> bool {
-    let bytes = if truncated_head {
-        let Some(pos) = bytes.iter().position(|b| *b == b'\n') else {
-            return false;
-        };
-        &bytes[pos + 1..]
+    let loop_cmd = String::from_utf8_lossy(loop_name).into_owned();
+    if ended {
+        out.extend_from_slice(b"Next: none\n");
+    } else if open_stops(root, blt_dir, &ids) {
+        out.extend_from_slice(&issue_table(root, blt_dir, paths));
+        out.extend_from_slice(
+            format!("Next: answer each stop above, then run {loop_cmd} navigate cruise again\n")
+                .as_bytes(),
+        );
     } else {
-        bytes
-    };
-    let text = String::from_utf8_lossy(bytes);
-    let lines: Vec<&str> = text
-        .lines()
-        .map(str::trim_end)
-        .filter(|line| !line.is_empty())
-        .collect();
-    for line in lines.iter().rev().take(4) {
-        match classify_log_line(line) {
-            LineKind::UsageLimit => return true,
-            LineKind::ErrorOther | LineKind::ContinuationHint => continue,
-            LineKind::Normal => return false,
-        }
+        out.extend_from_slice(&issue_table(root, blt_dir, paths));
+        out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
     }
-    false
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&out)?;
+    stdout.flush()?;
+    drop(stdout);
+    if ended {
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+    Ok(0)
 }
 
-fn usage_limit(log: &Path) -> bool {
-    const USAGE_LIMIT_TAIL: u64 = 64 * 1024;
-    let Ok(mut file) = fs::File::open(log) else {
-        return false;
-    };
-    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
-    let truncated_head = len > USAGE_LIMIT_TAIL;
-    if file
-        .seek(SeekFrom::Start(len.saturating_sub(USAGE_LIMIT_TAIL)))
-        .is_err()
-    {
-        return false;
-    }
-    let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).is_err() {
-        return false;
-    }
-    usage_limit_bytes(&bytes, truncated_head)
+fn has_stop_line(events: &[u8]) -> bool {
+    text::lines(events).any(|line| line.starts_with(b"Stop: "))
 }
 
-fn write_path_line(out: &mut impl Write, label: &[u8], path: &Path) -> io::Result<()> {
-    out.write_all(label)?;
-    out.write_all(&path_bytes(path))?;
-    out.write_all(b"\n")
-}
-
-fn run_role(
-    run: &mut Run,
-    role: Role,
-    settings: &[Setting],
-    out: &mut impl Write,
-    ids: &[Vec<u8>],
-    profile: Option<&str>,
-) -> io::Result<Result<bool, u8>> {
-    let mut tried = Vec::new();
-    let mut logs: Vec<PathBuf> = Vec::new();
-    let mut round = String::new();
-    for setting in settings {
-        let agent = setting.agent.clone();
-        tried.push(agent.clone());
-        let started = match session::start_cruise_role(run, role.session(), setting.clone())? {
-            Ok(started) => started,
-            Err(code) => return Ok(Err(code)),
-        };
-        round = started.round.clone();
-        session::wait_session_end(run, &started.dir)?;
-        let question = run.state().question_pending(&run.issue.root, &started.dir);
-        let question_path = issue::value(&started.dir.join("info"), "question").unwrap_or_default();
-        let log = started.dir.join("log");
-        logs.push(log.clone());
-        if let Err(code) = reload(run) {
-            return Ok(Err(code));
-        }
-        if let Some(result) = role_done(run, role, &started.round) {
-            step_line(out, role, &run.issue.id, &agent, &started.round, &result)?;
-            return Ok(Ok(true));
-        }
-        if question {
-            step_line(out, role, &run.issue.id, &agent, &started.round, "question")?;
-            if !question_path.is_empty() {
-                writeln!(out, "Question: {question_path}")?;
-            }
-            let loop_cmd = issue::loop_command(&run.issue, &run.loop_name);
-            write!(
-                out,
-                "Next: the navigator shows the question in {question_path} to the person, then answers it with "
-            )?;
-            out.write_all(&loop_cmd)?;
-            write!(
-                out,
-                " session answer {} {question_path}, waits with ",
-                run.issue.id
-            )?;
-            out.write_all(&loop_cmd)?;
-            write!(out, " session wait {}, then runs ", run.issue.id)?;
-            out.write_all(&cruise_command(&run.issue, &run.loop_name, ids, profile))?;
-            writeln!(out, " again")?;
-            return Ok(Ok(false));
-        }
-        if usage_limit(&log) {
-            step_line(
-                out,
-                role,
-                &run.issue.id,
-                &agent,
-                &started.round,
-                "usage limit",
-            )?;
-            continue;
-        }
-        step_line(out, role, &run.issue.id, &agent, &started.round, "not done")?;
-        write_path_line(out, b"Log: ", &log)?;
-        writeln!(
-            out,
-            "Next: the navigator shows the log to the person and asks what to do"
-        )?;
-        return Ok(Ok(false));
-    }
-    writeln!(
-        out,
-        "Stop: {} round {}: no agent left; agents tried: {}",
-        role.label(),
-        round,
-        tried.join(", ")
-    )?;
-    if !logs.is_empty() {
-        out.write_all(b"Logs: ")?;
-        for (index, log) in logs.iter().enumerate() {
-            if index > 0 {
-                out.write_all(b", ")?;
-            }
-            out.write_all(&path_bytes(log))?;
-        }
-        out.write_all(b"\n")?;
-    }
-    writeln!(
-        out,
-        "Next: the navigator shows the logs to the person and asks what to do"
-    )?;
-    Ok(Ok(false))
-}
-
-fn fingerprint_ok(run: &mut Run, out: &mut impl Write) -> io::Result<bool> {
-    let rel = format!(
-        "{}/review/{}/handoff.md",
-        run.issue.docs,
-        status::round_name(run.issue.rounds)
-    );
-    let path = run.issue.root.join(&rel);
-    let recorded = if path.is_file() {
-        issue::recorded_fingerprint(&path)
-    } else {
-        None
-    };
-    let Some(recorded) = recorded else {
-        writeln!(out, "Fingerprint mismatch: {rel}")?;
-        if path.is_file() {
-            writeln!(out, "  handoff: no fingerprint")?;
-        } else {
-            writeln!(out, "  handoff: missing")?;
-        }
-        writeln!(
-            out,
-            "Next: the navigator shows the handoff to the person and asks what to do"
-        )?;
-        return Ok(false);
-    };
-    let code = status::recorded(&path, "Worktree")
-        .unwrap_or_else(|| path_bytes(&run.issue.root).into_owned());
-    let code_path = run.issue.root.join(os_from_bytes(&code));
-    if !code_path.is_dir() {
-        writeln!(out, "Fingerprint mismatch: {rel}")?;
-        out.write_all(b"  worktree: ")?;
-        out.write_all(&code)?;
-        out.write_all(b" (missing)\n")?;
-        writeln!(
-            out,
-            "Next: the navigator shows the handoff to the person and asks what to do"
-        )?;
-        return Ok(false);
-    }
-    let current = match fingerprint::at(&code_path) {
-        fingerprint::FingerprintAt::Found(current) => current,
-        _ => Vec::new(),
-    };
-    if recorded == current {
-        return Ok(true);
-    }
-    writeln!(out, "Fingerprint mismatch: {rel}")?;
-    out.write_all(b"  handoff: ")?;
-    out.write_all(&recorded)?;
-    out.write_all(b"\n  worktree: ")?;
-    if current.is_empty() {
-        out.write_all(b"unavailable")?;
-    } else {
-        out.write_all(&current)?;
-    }
-    out.write_all(b"\n")?;
-    writeln!(
-        out,
-        "Next: the navigator shows the handoff and the worktree state to the person and asks what to do"
-    )?;
-    Ok(false)
+fn ended_run_read(paths: &engine::CruisePaths) -> io::Result<()> {
+    let events = engine::consume_events(&paths.events, &paths.offset)?;
+    let mut out = events;
+    out.extend_from_slice(b"Next: none\n");
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&out)?;
+    stdout.flush()?;
+    drop(stdout);
+    let _ = fs::remove_dir_all(&paths.dir);
+    Ok(())
 }
 
 pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
@@ -926,31 +363,16 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     if first.as_encoded_bytes() != b"cruise" {
         return crate::refuse(USAGE, None);
     }
-    let mut ids: Vec<Vec<u8>> = Vec::new();
-    let mut profile: Option<String> = None;
-    let mut index = 0;
-    while index < rest.len() {
-        let arg = rest[index].as_encoded_bytes();
-        if arg == b"--profile" {
-            if profile.is_some() || index + 1 >= rest.len() {
-                return crate::refuse(USAGE, None);
-            }
-            let value = rest[index + 1].as_encoded_bytes();
-            if value.is_empty() {
-                return crate::refuse(USAGE, None);
-            }
-            profile = Some(String::from_utf8_lossy(value).into_owned());
-            index += 2;
-        } else if arg.is_empty() || arg.starts_with(b"-") {
-            return crate::refuse(USAGE, None);
-        } else {
-            ids.push(arg.to_vec());
-            index += 1;
-        }
+    if rest
+        .first()
+        .is_some_and(|arg| arg.as_encoded_bytes() == b"stop")
+    {
+        return stop_command(&rest[1..], self_path);
     }
-    if ids.is_empty() {
-        return crate::refuse(USAGE, None);
-    }
+    let options = match parse_options(rest) {
+        Ok(options) => options,
+        Err(code) => return Ok(code),
+    };
     let here = match issue::working_dir_and_tools() {
         Ok(here) => here,
         Err(code) => return Ok(code),
@@ -960,6 +382,96 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Err(code) => return Ok(code),
     };
     let loop_name = issue::loop_name(self_path);
+    let paths = engine::CruisePaths::new(&root);
+    if paths.end.is_file() {
+        ended_run_read(&paths)?;
+        if options.ids.is_empty() {
+            return Ok(0);
+        }
+    }
+    let run_exists = paths.settings.is_file() && !paths.end.is_file();
+    if run_exists {
+        let any_option =
+            options.profile.is_some() || options.parallel.is_some() || options.rounds.is_some();
+        if any_option {
+            let message =
+                b"a cruise run is running; --parallel, --profile and --rounds apply to a new run.";
+            let mut next = b"Next: run ".to_vec();
+            next.extend_from_slice(&loop_name);
+            next.extend_from_slice(
+                b" navigate cruise again with no options, or blt-loop navigate cruise stop",
+            );
+            return Ok(deny(message, &[next]));
+        }
+        let mut prefix = Vec::new();
+        if !options.ids.is_empty() {
+            let settings = read_settings(&paths.settings);
+            let roles = session::Roles {
+                table: fs::read(&paths.roles).unwrap_or_default(),
+                chosen: engine::setting_value(&settings, "profile"),
+                why: engine::setting_value(&settings, "profile_why"),
+                file: engine::setting_value(&settings, "file").into_bytes(),
+                rounds: Some(engine::setting_value(&settings, "rounds")),
+                parallel: Some(engine::setting_value(&settings, "parallel")),
+            };
+            let limit = engine::setting_value(&settings, "rounds");
+            let started = engine::setting_value(&settings, "started");
+            let mut to_add = Vec::new();
+            let mut already = Vec::new();
+            let mut closed = Vec::new();
+            let mut seen = Vec::new();
+            let queue = engine::with_queue_lock(&paths, || engine::read_queue(&paths))?;
+            for typed in &options.ids {
+                let issue = match load_issue(&root, blt_dir.as_deref(), typed) {
+                    Ok(issue) => issue,
+                    Err(code) => return Ok(code),
+                };
+                let id = issue.id.clone();
+                if seen.contains(&id) {
+                    continue;
+                }
+                seen.push(id.clone());
+                if queue.contains(&id) {
+                    already.push(id);
+                    continue;
+                }
+                if issue.status == "closed" {
+                    closed.push(id);
+                    continue;
+                }
+                if let Some(code) = busy_issue(&issue) {
+                    return Ok(code);
+                }
+                to_add.push((id, issue));
+            }
+            let new_ids: Vec<String> = to_add.iter().map(|(id, _)| id.clone()).collect();
+            if !new_ids.is_empty() {
+                for (_, issue) in &to_add {
+                    new_issue_state(issue, &roles, &roles.table, &limit, &started)?;
+                }
+                let duplicated = append_queue(&paths, &new_ids)?;
+                for id in duplicated {
+                    if !already.contains(&id) {
+                        already.push(id);
+                    }
+                }
+            }
+            for id in &already {
+                prefix.extend_from_slice(format!("Already in the run: {id}\n").as_bytes());
+            }
+            for id in &closed {
+                prefix.extend_from_slice(format!("Closed, not added: {id}\n").as_bytes());
+            }
+            if !new_ids.is_empty() {
+                prefix.extend_from_slice(format!("Added:   {}\n", new_ids.join(", ")).as_bytes());
+            }
+        }
+        engine::ensure_cruise_driver(&root, blt_dir.as_deref())?;
+        return wait_cruise(&root, blt_dir.as_deref(), &paths, &loop_name, &prefix);
+    }
+    if options.ids.is_empty() {
+        return crate::refuse(USAGE, None);
+    }
     let project = config::read_project(&root, blt_dir.as_deref());
     if !project.problems.is_empty() {
         let mut message = project.shown.clone();
@@ -969,7 +481,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         next.extend_from_slice(b" config, or corrects the section by hand");
         return Ok(deny(&message, &[project.problems.clone(), next]));
     }
-    let file = config::read_loop_file(&root, profile.as_deref().unwrap_or(""));
+    let file = config::read_loop_file(&root, options.profile.as_deref().unwrap_or(""));
     if !file.problems.is_empty() {
         let mut message = b"the loop file ".to_vec();
         message.extend_from_slice(&file.path);
@@ -983,279 +495,339 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         lines.push(next);
         return Ok(deny(&message, &lines));
     }
-    let mut out = io::stdout().lock();
-    let mut table: Option<Vec<u8>> = None;
-    let mut closed: Vec<(String, report::Stats)> = Vec::new();
-    let result = (|| -> io::Result<u8> {
-        for id in &ids {
-            let id_os = os_from_bytes(id);
-            let mut run = match Run::load(&id_os, &here, self_path) {
-                Ok(run) => run,
-                Err(code) => return Ok(code),
-            };
-            if let Some(code) = check_running(&run, &mut out)? {
-                return Ok(code);
-            }
-            let mut closed_now = false;
-            loop {
-                match status::next_step_kind(&run.issue, &run.loop_name) {
-                    NextStep::Closed => break,
-                    NextStep::Design
-                    | NextStep::Arch
-                    | NextStep::ContractAudit
-                    | NextStep::Other => {
-                        let step = status::next_step(&run.issue, &run.loop_name);
-                        write_next(&mut out, &step)?;
-                        return Ok(0);
-                    }
-                    NextStep::Dev => {
-                        let settings = match role_settings(
-                            &run,
-                            &mut table,
-                            &file,
-                            profile.as_deref(),
-                            Role::Dev,
-                            &ids,
-                        ) {
-                            Ok(settings) => settings,
-                            Err(code) => return Ok(code),
-                        };
-                        match run_role(
-                            &mut run,
-                            Role::Dev,
-                            &settings,
-                            &mut out,
-                            &ids,
-                            profile.as_deref(),
-                        )? {
-                            Ok(true) => continue,
-                            Ok(false) => return Ok(0),
-                            Err(code) => return Ok(code),
-                        }
-                    }
-                    NextStep::Lead => {
-                        if !fingerprint_ok(&mut run, &mut out)? {
-                            return Ok(0);
-                        }
-                        let settings = match role_settings(
-                            &run,
-                            &mut table,
-                            &file,
-                            profile.as_deref(),
-                            Role::Lead,
-                            &ids,
-                        ) {
-                            Ok(settings) => settings,
-                            Err(code) => return Ok(code),
-                        };
-                        match run_role(
-                            &mut run,
-                            Role::Lead,
-                            &settings,
-                            &mut out,
-                            &ids,
-                            profile.as_deref(),
-                        )? {
-                            Ok(false) => return Ok(0),
-                            Err(code) => return Ok(code),
-                            Ok(true) => {}
-                        }
-                        let decision_rel = format!(
-                            "{}/review/{}/decision.md",
-                            run.issue.docs,
-                            status::round_name(run.issue.rounds)
-                        );
-                        let decision_path = run.issue.root.join(&decision_rel);
-                        let verdict = issue::verdict(&decision_path);
-                        if verdict == "changes needed" {
-                            let counts = issue::tally(&decision_path, "Changes", "change");
-                            let counts = if counts.is_empty() {
-                                ", 0 changes".to_string()
-                            } else {
-                                counts
-                            };
-                            writeln!(out, "Verdict: changes needed{counts}")?;
-                            writeln!(out, "Decision: {decision_rel}")?;
-                            out.write_all(b"Next: read ")?;
-                            out.write_all(decision_rel.as_bytes())?;
-                            out.write_all(b", then run ")?;
-                            out.write_all(&cruise_command(
-                                &run.issue,
-                                &run.loop_name,
-                                &ids,
-                                profile.as_deref(),
-                            ))?;
-                            writeln!(out, " again")?;
-                            return Ok(0);
-                        }
-                        if verdict == "accepted" {
-                            continue;
-                        }
-                        let step = status::next_step(&run.issue, &run.loop_name);
-                        write_next(&mut out, &step)?;
-                        return Ok(0);
-                    }
-                    NextStep::Close | NextStep::Finish => {
-                        let settings = match role_settings(
-                            &run,
-                            &mut table,
-                            &file,
-                            profile.as_deref(),
-                            Role::Closer,
-                            &ids,
-                        ) {
-                            Ok(settings) => settings,
-                            Err(code) => return Ok(code),
-                        };
-                        match run_role(
-                            &mut run,
-                            Role::Closer,
-                            &settings,
-                            &mut out,
-                            &ids,
-                            profile.as_deref(),
-                        )? {
-                            Ok(true) => {
-                                closed_now = true;
-                                break;
-                            }
-                            Ok(false) => return Ok(0),
-                            Err(code) => return Ok(code),
-                        }
-                    }
-                }
-            }
-            if closed_now {
-                let report = report::render(&run.issue);
-                out.write_all(&report.text)?;
-                closed.push((run.issue.id.clone(), report.stats));
-            }
+    let mut to_add = Vec::new();
+    let mut closed = Vec::new();
+    let mut seen = Vec::new();
+    for typed in &options.ids {
+        let issue = match load_issue(&root, blt_dir.as_deref(), typed) {
+            Ok(issue) => issue,
+            Err(code) => return Ok(code),
+        };
+        let id = issue.id.clone();
+        if seen.contains(&id) {
+            continue;
         }
-        Ok(0)
-    })();
-    if closed.len() > 1 {
-        for (id, stats) in &closed {
-            writeln!(out, "{}", stats.line(id))?;
+        seen.push(id.clone());
+        if issue.status == "closed" {
+            closed.push(id);
+            continue;
         }
+        if let Some(code) = busy_issue(&issue) {
+            return Ok(code);
+        }
+        to_add.push(issue);
     }
-    out.flush()?;
-    result
+    let mut out_header = Vec::new();
+    for id in &closed {
+        out_header.extend_from_slice(format!("Closed, not added: {id}\n").as_bytes());
+    }
+    if to_add.is_empty() {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(&out_header)?;
+        stdout.write_all(b"Next: none\n")?;
+        stdout.flush()?;
+        return Ok(0);
+    }
+    let chosen_profile = options.profile.clone();
+    let first_run = Run::from_issue(to_add[0].clone(), self_path);
+    let roles = match session::choose_roles(
+        &first_run,
+        &file,
+        chosen_profile.as_deref(),
+        b"Next: install what is missing, then run this command again",
+        Form::Cruise,
+    ) {
+        Ok(roles) => roles,
+        Err(code) => return Ok(code),
+    };
+    let limit = options
+        .rounds
+        .clone()
+        .or_else(|| roles.rounds.clone())
+        .unwrap_or_else(|| "3".to_string());
+    let parallel = options
+        .parallel
+        .clone()
+        .or_else(|| roles.parallel.clone())
+        .unwrap_or_else(|| "1".to_string());
+    let parallel_source = if options.parallel.is_some() {
+        "--parallel".to_string()
+    } else if roles.parallel.is_some() {
+        format!("profile {}", roles.chosen)
+    } else {
+        "default".to_string()
+    };
+    let rounds_source = if options.rounds.is_some() {
+        "--rounds".to_string()
+    } else if roles.rounds.is_some() {
+        format!("profile {}", roles.chosen)
+    } else {
+        "default".to_string()
+    };
+    fs::create_dir_all(&paths.dir)?;
+    let started = billet::clock::now_iso();
+    fs::write(&paths.roles, &roles.table)?;
+    let ids: Vec<String> = to_add.iter().map(|issue| issue.id.clone()).collect();
+    for name in [
+        "events",
+        "events.offset",
+        "events.guard",
+        "end",
+        "driver.pid",
+    ] {
+        let _ = fs::remove_file(paths.dir.join(name));
+    }
+    write_queue(&paths, &ids)?;
+    engine::write_roster(&paths, &ids)?;
+    for issue in &to_add {
+        new_issue_state(issue, &roles, &roles.table, &limit, &started)?;
+    }
+    let settings = vec![
+        ("started".to_string(), started.clone()),
+        ("profile".to_string(), roles.chosen.clone()),
+        ("profile_why".to_string(), roles.why.clone()),
+        (
+            "file".to_string(),
+            String::from_utf8_lossy(&roles.file).into_owned(),
+        ),
+        ("parallel".to_string(), parallel.clone()),
+        ("rounds".to_string(), limit.clone()),
+    ];
+    engine::write_settings(&paths.settings, &settings)?;
+    let mut header = Vec::new();
+    header.extend_from_slice(
+        format!(
+            "Run:     cruise started {}; at the same time: {parallel} ({parallel_source}); review rounds: {limit} ({rounds_source})\n",
+            pretty_time(&started)
+        )
+        .as_bytes(),
+    );
+    if !roles.chosen.is_empty() {
+        let why = if roles.why.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", roles.why)
+        };
+        header.extend_from_slice(format!("Profile: {}{why}\n", roles.chosen).as_bytes());
+    } else {
+        let agent = text::lines(&roles.table)
+            .next()
+            .and_then(|line| line.split(|b| *b == b'\t').nth(1))
+            .unwrap_or_default();
+        header.extend_from_slice(b"Profile: none: every role runs in ");
+        header.extend_from_slice(agent);
+        header.extend_from_slice(b" with its default model and effort\n");
+    }
+    header.extend_from_slice(
+        b"Stops:   the navigator answers within its work contract; else it asks the person\n",
+    );
+    header.extend_from_slice(format!("Added:   {}\n", ids.join(", ")).as_bytes());
+    let mut prefix = out_header;
+    prefix.extend_from_slice(&header);
+    engine::ensure_cruise_driver(&root, blt_dir.as_deref())?;
+    wait_cruise(&root, blt_dir.as_deref(), &paths, &loop_name, &prefix)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::usage_limit_bytes;
-
-    #[test]
-    fn usage_limit_matches_real_agent_limit_messages() {
-        assert!(usage_limit_bytes(b"usage limit reached\n", false));
-        assert!(usage_limit_bytes(
-            b"You've hit your 5-hour limit \xc2\xb7 resets 10:10am (Europe/Warsaw) \xc2\xb7 out of usage credits\n",
-            false,
-        ));
-        assert!(usage_limit_bytes(
-            b"You've hit your 5-hour limit \xc2\xb7 resets 8:40pm (Europe/Warsaw)\n",
-            false,
-        ));
-        assert!(usage_limit_bytes(
-            br#"API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Too many requests"}}"#,
-            false,
-        ));
-        assert!(usage_limit_bytes(b"API Error: 529 Overloaded\n", false));
-        assert!(usage_limit_bytes(
-            b"error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 41m42s.\nAGY_ERROR: {\"short_error\":\"RESOURCE_EXHAUSTED (code 429): Individual quota reached.\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429}\n",
-            false,
-        ));
-        assert!(usage_limit_bytes(
-            br#"{"type":"turn.failed","error":{"message":"You've hit your usage limit for today."}}"#,
-            false,
-        ));
-        assert!(usage_limit_bytes(
-            br#"{"type":"result","is_error":true,"result":"RESOURCE_EXHAUSTED: quota exceeded"}"#,
-            false,
-        ));
-        assert!(usage_limit_bytes(
-            b"Usage limit reached.\nResets at 3pm.\n",
-            false,
-        ));
-        assert!(usage_limit_bytes(
-            b"\x1b[31mError: rate limit exceeded\x1b[0m\n",
-            false,
-        ));
+fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    let mut ids = Vec::new();
+    for arg in args {
+        let bytes = arg.as_encoded_bytes();
+        if bytes.starts_with(b"-") || bytes.is_empty() {
+            return Ok(deny(USAGE, &[]));
+        }
+        ids.push(String::from_utf8_lossy(bytes).into_owned());
     }
-
-    #[test]
-    fn usage_limit_ignores_quoted_prose_tool_output_and_other_errors() {
-        assert!(!usage_limit_bytes(
-            b"Read the issue: the next agent is used after a usage limit. I stop here to ask the person first.\n",
-            false,
-        ));
-        assert!(!usage_limit_bytes(
-            b"The agent quoted \"usage limit reached\" in its notes.\n",
-            false,
-        ));
-        assert!(!usage_limit_bytes(
-            b"usage limit reached\nNow I finished reading the issue.\n",
-            false,
-        ));
-        assert!(!usage_limit_bytes(
-            br#"{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"usage limit reached\n"}}"#,
-            false,
-        ));
-        assert!(!usage_limit_bytes(
-            br#"{"type":"item.completed","item":{"type":"agent_message","text":"usage limit reached"}}"#,
-            false,
-        ));
-        assert!(!usage_limit_bytes(
-            br#"{"type":"result","is_error":false,"result":"usage limit reached"}"#,
-            false,
-        ));
-        assert!(!usage_limit_bytes(b"    usage limit reached\n", false));
-        assert!(!usage_limit_bytes(
-            b"error[E0425]: cannot find value `usage_limit` in this scope\n",
-            false,
-        ));
-        assert!(!usage_limit_bytes(b"Error: invalid API key\n", false));
-        assert!(!usage_limit_bytes(
-            br#"API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
-            false,
-        ));
-        assert!(!usage_limit_bytes(
-            b"AGY_ERROR: {\"status\":\"INVALID_ARGUMENT\",\"error_code\":400}\n",
-            false,
-        ));
-        assert!(!usage_limit_bytes(b"usage limit reached", true));
+    let here = match issue::working_dir_and_tools() {
+        Ok(here) => here,
+        Err(code) => return Ok(code),
+    };
+    let (root, blt_dir) = match issue::locate(&here) {
+        Ok(found) => found,
+        Err(code) => return Ok(code),
+    };
+    let loop_name = issue::loop_name(self_path);
+    let paths = engine::CruisePaths::new(&root);
+    if !paths.settings.is_file() || paths.end.is_file() {
+        let mut next = b"Next: run ".to_vec();
+        next.extend_from_slice(&loop_name);
+        next.extend_from_slice(b" navigate cruise ID...");
+        return Ok(deny(b"no cruise run is running.", &[next]));
     }
-
-    #[test]
-    fn usage_limit_ignores_agent_prose_that_starts_with_limit_words() {
-        assert!(!usage_limit_bytes(
-            b"Rate limited requests now get a clear message; I could not finish the handoff.\n",
-            false,
-        ));
-        assert!(!usage_limit_bytes(
-            b"Usage limit reached means the agent stops before its handoff.\n",
-            false,
-        ));
-        assert!(usage_limit_bytes(
-            b"Claude AI usage limit reached|1765900000\n",
-            false,
-        ));
-        assert!(usage_limit_bytes(
-            b"Rate limited. Please try again later.\n",
-            false,
-        ));
+    let stop_all = ids.is_empty();
+    let given = if stop_all {
+        Vec::new()
+    } else {
+        let mut given = Vec::new();
+        for typed in &ids {
+            let issue = match load_issue(&root, blt_dir.as_deref(), typed) {
+                Ok(issue) => issue,
+                Err(code) => return Ok(code),
+            };
+            if !given.contains(&issue.id) {
+                given.push(issue.id);
+            }
+        }
+        given
+    };
+    let targets = engine::with_queue_lock(&paths, || {
+        let queue = engine::read_queue(&paths);
+        if stop_all {
+            queue
+        } else {
+            given
+                .iter()
+                .filter(|id| queue.contains(id))
+                .cloned()
+                .collect()
+        }
+    })?;
+    let mut issues = Vec::new();
+    for id in &targets {
+        if issues.iter().any(|(existing, _)| existing == id) {
+            continue;
+        }
+        if let Ok(issue) = load_issue(&root, blt_dir.as_deref(), id) {
+            issues.push((id.clone(), issue));
+        }
     }
-
-    #[test]
-    fn usage_limit_ignores_non_error_json_event_with_limit_words() {
-        assert!(!usage_limit_bytes(
-            br#"{"type":"agent_message","message":"usage limit reached"}"#,
-            false,
-        ));
-        assert!(!usage_limit_bytes(
-            br#"{"type":"agent_message","result":"usage limit reached"}"#,
-            false,
-        ));
+    let mut order: Vec<usize> = (0..issues.len()).collect();
+    order.sort_by(|&a, &b| issues[a].0.cmp(&issues[b].0));
+    let mut locks: Vec<Option<engine::IssueLock>> = (0..issues.len()).map(|_| None).collect();
+    for idx in order {
+        let state = SessionState::new(&issues[idx].1);
+        locks[idx] = Some(engine::IssueLock::new(&state)?);
     }
+    let mut planned: Vec<Option<(String, String)>> = (0..issues.len()).map(|_| None).collect();
+    for idx in 0..issues.len() {
+        let id = issues[idx].0.clone();
+        let Ok(fresh) = load_issue(&root, blt_dir.as_deref(), &id) else {
+            continue;
+        };
+        issues[idx].1 = fresh;
+        let issue = issues[idx].1.clone();
+        let state = SessionState::new(&issue);
+        let queued = engine::with_queue_lock(&paths, || -> io::Result<bool> {
+            Ok(engine::read_queue(&paths)
+                .iter()
+                .any(|item| item == &issue.id))
+        })??;
+        if !queued {
+            continue;
+        }
+        if matches!(state.run_state().as_str(), "closed" | "stopped" | "ended") {
+            continue;
+        }
+        let mut role = String::new();
+        let mut round = String::new();
+        for dir in state.session_dirs() {
+            if state.session_running(&dir) {
+                let info = dir.join("info");
+                role = issue::value(&info, "role").unwrap_or_default();
+                round = issue::value(&info, "round").unwrap_or_default();
+            }
+        }
+        if role.is_empty() {
+            role = engine::progress_get(&state, "last-role").unwrap_or_default();
+            round = engine::progress_get(&state, "last-round").unwrap_or_default();
+        }
+        if round.is_empty() {
+            round = format!("{:02}", issue.rounds);
+        }
+        if role.is_empty() {
+            role = match status::next_step_kind(&issue, &loop_name) {
+                status::NextStep::Design => "designer",
+                status::NextStep::Arch => "architect",
+                status::NextStep::ContractAudit => "contract-auditor",
+                status::NextStep::Dev => "dev",
+                status::NextStep::Lead => "lead",
+                status::NextStep::Close | status::NextStep::Finish => "closer",
+                status::NextStep::Closed | status::NextStep::Other => "none",
+            }
+            .to_string();
+        }
+        let info = engine::StoppedInfo {
+            kind: "stopped".to_string(),
+            round: round.clone(),
+            signer: "navigator".to_string(),
+            answer: String::new(),
+            reason: String::new(),
+        };
+        engine::write_stopped(&state, &info)?;
+        set_value(&state.run_file, "state", "stopped")?;
+        engine::clear_stop(&state);
+        engine::clear_answer(&state);
+        engine::progress_set(&state, "waiting-close", "")?;
+        let _ = close_lock::release_run(&issue.root, &issue.id);
+        planned[idx] = Some((role, round));
+    }
+    let mut entries = Vec::new();
+    for (idx, (id, issue)) in issues.iter().enumerate() {
+        let Some((mut role, mut round)) = planned[idx].clone() else {
+            continue;
+        };
+        let stopped = session::stop_sessions_of(issue)?;
+        if let Some((stopped_role, stopped_round)) = stopped.last() {
+            role = stopped_role.clone();
+            round = stopped_round.clone();
+        }
+        let phrase = if stopped.is_empty() {
+            "not running"
+        } else {
+            "session ended"
+        };
+        entries.push((id.clone(), role, round, phrase));
+    }
+    let remaining_queue = engine::with_queue_lock(&paths, || -> io::Result<Vec<String>> {
+        let queue = engine::read_queue(&paths);
+        let remaining: Vec<String> = queue
+            .into_iter()
+            .filter(|id| !targets.contains(id))
+            .collect();
+        engine::write_queue(&paths, &remaining)?;
+        Ok(remaining)
+    })??;
+    drop(locks);
+    let mut out = Vec::new();
+    for (id, role, round, phrase) in entries {
+        out.extend_from_slice(
+            format!(
+                "Stopped: {id} ({}, round {round}, {phrase})\n",
+                role_label(&role)
+            )
+            .as_bytes(),
+        );
+    }
+    let remaining = remaining_queue.iter().any(|id| {
+        load_issue(&root, blt_dir.as_deref(), id)
+            .ok()
+            .map(|issue| {
+                !matches!(
+                    SessionState::new(&issue).run_state().as_str(),
+                    "closed" | "stopped" | "ended"
+                )
+            })
+            .unwrap_or(false)
+    });
+    if !remaining && !paths.end.is_file() {
+        engine::ensure_cruise_driver(&root, blt_dir.as_deref())?;
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(2) && !paths.end.is_file() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    if remaining {
+        out.extend_from_slice(
+            format!(
+                "Next: run {} navigate cruise again\n",
+                String::from_utf8_lossy(&loop_name)
+            )
+            .as_bytes(),
+        );
+    } else {
+        out.extend_from_slice(b"Next: none\n");
+    }
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&out)?;
+    stdout.flush()?;
+    Ok(0)
 }

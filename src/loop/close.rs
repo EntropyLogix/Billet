@@ -9,7 +9,9 @@ pub(crate) use proof::accepted_tree;
 
 use crate::issue::{self, Issue};
 use crate::session_state::SessionState;
-use crate::{config, contract_role, os_from_bytes, path_bytes, proposals, quote, status, text};
+use crate::{
+    close_lock, config, contract_role, os_from_bytes, path_bytes, proposals, quote, status, text,
+};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
@@ -1560,6 +1562,73 @@ pub(crate) fn session_commit(args: &[OsString], self_path: &Path) -> io::Result<
     }
 }
 
+fn lock_command(issue: &Issue, loop_name: &[u8], args: &[OsString]) -> Vec<u8> {
+    let mut out = issue::loop_command(issue, loop_name);
+    out.extend_from_slice(b" close");
+    for arg in args {
+        out.push(b' ');
+        out.extend_from_slice(&quote(arg.as_encoded_bytes(), true));
+    }
+    out.extend_from_slice(b" again");
+    out
+}
+
+fn take_close_lock(
+    issue: &Issue,
+    loop_name: &[u8],
+    kind: &str,
+    holder: &str,
+    args: &[OsString],
+) -> CloseResult<()> {
+    let next = lock_command(issue, loop_name, args);
+    let timeout = close_lock::wait_duration();
+    let result = close_lock::acquire_wait(
+        &issue.root,
+        issue.blt_dir.as_deref(),
+        loop_name,
+        kind,
+        holder,
+        std::process::id(),
+        timeout,
+        &mut |id| {
+            let mut out = io::stdout().lock();
+            let _ = writeln!(out, "{}", close_lock::wait_line(id));
+            let _ = out.flush();
+        },
+    )
+    .map_err(|error| {
+        let _ = error;
+        2u8
+    })?;
+    match result {
+        Ok(()) => Ok(()),
+        Err(holder) => {
+            let mut line = b"Next: ".to_vec();
+            line.extend_from_slice(&next);
+            Err(refuse_lines(
+                format!("{holder} holds the close lock; the wait timed out.").as_bytes(),
+                &[line],
+            ))
+        }
+    }
+}
+
+fn reload_close_issue(issue: &Issue) -> Result<Issue, u8> {
+    issue::load_at(
+        OsStr::new(&issue.id),
+        issue.root.clone(),
+        issue.blt_dir.clone(),
+    )
+}
+
+fn archive_close_locked(args: &[OsString], issue: &Issue, loop_name: &[u8]) -> io::Result<u8> {
+    take_close_lock(issue, loop_name, "archive", &issue.id, args)
+        .map_err(|_| io::Error::other("lock"))?;
+    let result = crate::archive::close(args, &issue.root, issue.blt_dir.as_deref(), loop_name);
+    let _ = close_lock::release_archive(&issue.root, &issue.id, std::process::id());
+    result
+}
+
 fn close_finish(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let mut finish_id: Option<&OsStr> = None;
     let mut finish_flag = None;
@@ -1601,12 +1670,26 @@ fn close_finish(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(loaded) => loaded,
         Err(code) => return Ok(code),
     };
-    let mut ctx = Close::new(issue, loop_name, self_path);
+    match take_close_lock(&issue, &loop_name, "by hand", &issue.id, args) {
+        Ok(()) => {}
+        Err(code) => return Ok(code),
+    }
+    let fresh = match reload_close_issue(&issue) {
+        Ok(fresh) => fresh,
+        Err(code) => {
+            let _ = close_lock::release_by_hand(&issue.root, &issue.id);
+            return Ok(code);
+        }
+    };
+    let mut ctx = Close::new(fresh, loop_name, self_path);
     if finish_flag == Some(b"--finish-conflict") {
         ctx.conflict_mode = Some(ConflictMode::Finish);
     }
     match finish_run(&mut ctx, finish_summary, false) {
-        Ok(()) => Ok(0),
+        Ok(()) => {
+            let _ = close_lock::release_by_hand(&ctx.issue.root, &ctx.issue.id);
+            Ok(0)
+        }
         Err(code) => Ok(code),
     }
 }
@@ -1655,7 +1738,18 @@ fn close_rebase_entry(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(loaded) => loaded,
         Err(code) => return Ok(code),
     };
-    let mut ctx = Close::new(issue, loop_name, self_path);
+    match take_close_lock(&issue, &loop_name, "by hand", &issue.id, args) {
+        Ok(()) => {}
+        Err(code) => return Ok(code),
+    }
+    let fresh = match reload_close_issue(&issue) {
+        Ok(fresh) => fresh,
+        Err(code) => {
+            let _ = close_lock::release_by_hand(&issue.root, &issue.id);
+            return Ok(code);
+        }
+    };
+    let mut ctx = Close::new(fresh, loop_name, self_path);
     match conflict::rebase(&mut ctx, key.as_deref()) {
         Ok(()) => Ok(0),
         Err(code) => Ok(code),
@@ -1708,7 +1802,18 @@ fn close_gate_entry(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(loaded) => loaded,
         Err(code) => return Ok(code),
     };
-    let mut ctx = Close::new(issue, loop_name, self_path);
+    match take_close_lock(&issue, &loop_name, "by hand", &issue.id, args) {
+        Ok(()) => {}
+        Err(code) => return Ok(code),
+    }
+    let fresh = match reload_close_issue(&issue) {
+        Ok(fresh) => fresh,
+        Err(code) => {
+            let _ = close_lock::release_by_hand(&issue.root, &issue.id);
+            return Ok(code);
+        }
+    };
+    let mut ctx = Close::new(fresh, loop_name, self_path);
     match gates::gate_command(&mut ctx, flag, &gate_check) {
         Ok(()) => Ok(0),
         Err(code) => Ok(code),
@@ -2031,21 +2136,27 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         let Some((issue, loop_name)) = first else {
             return Ok(refuse_lines(b"usage: blt-loop close ID...", &[]));
         };
-        return crate::archive::close(args, &issue.root, issue.blt_dir.as_deref(), &loop_name);
+        return archive_close_locked(args, &issue, &loop_name);
     }
     let (issue, loop_name) = match load_close(args[0].as_os_str(), self_path) {
         Ok(loaded) => loaded,
         Err(code) => return Ok(code),
     };
     if issue.status == "closed" && status::archive_state(&issue) == "uncommitted" {
-        return crate::archive::close(
-            &[OsString::from(&issue.id)],
-            &issue.root,
-            issue.blt_dir.as_deref(),
-            &loop_name,
-        );
+        return archive_close_locked(args, &issue, &loop_name);
     }
-    let mut ctx = Close::new(issue, loop_name, self_path);
+    match take_close_lock(&issue, &loop_name, "by hand", &issue.id, args) {
+        Ok(()) => {}
+        Err(code) => return Ok(code),
+    }
+    let fresh = match reload_close_issue(&issue) {
+        Ok(fresh) => fresh,
+        Err(code) => {
+            let _ = close_lock::release_by_hand(&issue.root, &issue.id);
+            return Ok(code);
+        }
+    };
+    let mut ctx = Close::new(fresh, loop_name, self_path);
     match show(&mut ctx) {
         Ok(()) => Ok(0),
         Err(code) => Ok(code),

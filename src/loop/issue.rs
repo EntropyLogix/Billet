@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[derive(Clone)]
 pub struct Issue {
     pub id: String,
     pub key: String,
@@ -19,6 +20,7 @@ pub struct Issue {
     pub docs: String,
     pub notes: String,
     pub depends_on: Vec<String>,
+    pub blockers: Vec<String>,
     #[allow(dead_code)]
     pub history: String,
     pub rounds: i64,
@@ -326,6 +328,18 @@ fn decode_issue(bytes: &[u8], root: PathBuf, blt_dir: Option<Vec<u8>>) -> Issue 
         depends_on: info
             .as_ref()
             .and_then(|info| info.get("depends_on"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        blockers: info
+            .as_ref()
+            .and_then(|info| info.get("readiness"))
+            .and_then(|readiness| readiness.get("blockers"))
             .and_then(Value::as_array)
             .map(|items| {
                 items

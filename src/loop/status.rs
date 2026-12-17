@@ -88,12 +88,18 @@ fn last_step(notes: &str) -> &str {
     step
 }
 
-pub(crate) fn prepared_audit(prepared: &str) -> &str {
-    let choices = prepared
+pub(crate) fn preparation_choices(prepared: &str) -> &str {
+    let rest = prepared
         .split_once("preparation: ")
         .map(|(_, rest)| rest)
         .unwrap_or(prepared);
-    let choices = choices.split(':').next().unwrap_or(choices);
+    rest.split_once(": ")
+        .map(|(choices, _)| choices)
+        .unwrap_or(rest)
+}
+
+pub(crate) fn prepared_audit(prepared: &str) -> &str {
+    let choices = preparation_choices(prepared);
     if choices.contains("contract audit not needed") {
         "not needed"
     } else if choices.contains("contract audit done by hand") {
@@ -105,11 +111,68 @@ pub(crate) fn prepared_audit(prepared: &str) -> &str {
     }
 }
 
+const PREPARATION_VALUES: &[&str] = &["needed", "not needed", "done by hand", "not asked"];
+
+fn has_preparation_choice(choices: &str, role: &str, value: &str) -> bool {
+    choices.contains(&format!("{role} {value}"))
+}
+
+pub(crate) fn preparation_choice(prepared: &str, role: &str) -> &'static str {
+    let choices = preparation_choices(prepared);
+    for &value in PREPARATION_VALUES {
+        if has_preparation_choice(choices, role, value) {
+            return match value {
+                "needed" => "needed",
+                "not needed" => "not needed",
+                "done by hand" => "done by hand",
+                _ => "not asked",
+            };
+        }
+    }
+    "none"
+}
+
+pub(crate) fn preparation_is_full(prepared: &str) -> bool {
+    let choices = preparation_choices(prepared);
+    ["designer", "architect", "contract audit"]
+        .iter()
+        .all(|role| {
+            PREPARATION_VALUES
+                .iter()
+                .any(|value| has_preparation_choice(choices, role, value))
+        })
+}
+
+pub(crate) fn prepared_auditors(prepared: &str) -> Option<&'static str> {
+    let choices = preparation_choices(prepared);
+    if choices.contains("auditors lead") {
+        Some("lead")
+    } else if choices.contains("auditors extra") {
+        Some("extra")
+    } else {
+        None
+    }
+}
+
 pub(crate) fn preparation_note(notes: &str) -> Option<String> {
     notes.split_terminator('\n').rev().find_map(|line| {
         let (stamp, who, text) = note_fields(line)?;
-        (who == "supervisor" && text.starts_with("preparation: "))
+        (matches!(who, "supervisor" | "navigator") && text.starts_with("preparation: "))
             .then(|| format!("{stamp}: {text}"))
+    })
+}
+
+pub(crate) fn preparation_signer(notes: &str) -> Option<&'static str> {
+    notes.split_terminator('\n').rev().find_map(|line| {
+        let (_, who, text) = note_fields(line)?;
+        if !text.starts_with("preparation: ") {
+            return None;
+        }
+        match who {
+            "supervisor" => Some("supervisor"),
+            "navigator" => Some("navigator"),
+            _ => None,
+        }
     })
 }
 
@@ -1112,6 +1175,12 @@ impl<'a> Status<'a> {
     }
 
     fn status_next(&mut self, out: &mut Vec<u8>) {
+        if let Some(stop) = crate::engine::read_stop(self.state()) {
+            out.push(b'\n');
+            out.extend_from_slice(&crate::engine::render_stop_block(&self.issue.id, &stop));
+            out.extend_from_slice(&crate::engine::stop_next_line(&stop));
+            return;
+        }
         let line = self.next_line();
         if !line.is_empty() {
             out.push(b'\n');
@@ -1255,7 +1324,8 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     out.extend_from_slice(b")\n");
     if let Some(prepared) = preparation_note(&issue.notes) {
-        out.extend_from_slice(format!("Preparation: supervisor {prepared}\n").as_bytes());
+        let signer = preparation_signer(&issue.notes).unwrap_or("supervisor");
+        out.extend_from_slice(format!("Preparation: {signer} {prepared}\n").as_bytes());
         out.extend_from_slice(
             format!("Contract audit decision: {}\n", prepared_audit(&prepared)).as_bytes(),
         );
@@ -1398,9 +1468,49 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::recorded;
+    use super::{
+        preparation_choice, preparation_choices, preparation_is_full, preparation_note,
+        prepared_audit, prepared_auditors, recorded,
+    };
     use crate::issue::TestDir;
+    use crate::review_role::prepared_for;
     use std::fs;
+
+    #[test]
+    fn preparation_choices_read_only_the_text_before_the_reason() {
+        let note =
+            "preparation: designer needed, contract audit needed: architect not needed later";
+        assert_eq!(
+            preparation_choices(note),
+            "designer needed, contract audit needed"
+        );
+        assert_eq!(prepared_for("designer", note), "needed, not reviewed");
+        assert_eq!(prepared_for("architect", note), "not reviewed, not asked");
+        assert_eq!(prepared_audit(note), "needed");
+        assert!(!preparation_is_full(note));
+        assert_eq!(preparation_choice(note, "designer"), "needed");
+        assert_eq!(preparation_choice(note, "architect"), "none");
+        assert_eq!(prepared_auditors(note), None);
+        let full = "preparation: designer done by hand, architect not asked, contract audit not needed, auditors extra: reason: with colon";
+        assert!(preparation_is_full(full));
+        assert_eq!(prepared_for("designer", full), "done by hand");
+        assert_eq!(prepared_for("architect", full), "not reviewed, not asked");
+        assert_eq!(prepared_audit(full), "not needed");
+        assert_eq!(preparation_choice(full, "architect"), "not asked");
+        assert_eq!(prepared_auditors(full), Some("extra"));
+        let stamped = "2026-01-01 00:00:00: preparation: designer needed, architect not needed, contract audit needed, auditors lead: reason";
+        assert!(preparation_is_full(stamped));
+        assert_eq!(prepared_auditors(stamped), Some("lead"));
+        let notes = format!(
+            "- 2026-01-01 00:00:00 UTC supervisor: {note}\n- 2026-01-02 00:00:00 UTC navigator: {full}\n"
+        );
+        assert_eq!(
+            preparation_note(&notes).as_deref(),
+            Some(
+                "2026-01-02 00:00:00: preparation: designer done by hand, architect not asked, contract audit not needed, auditors extra: reason: with colon"
+            )
+        );
+    }
 
     #[test]
     fn recorded_treats_an_empty_value_like_a_missing_key() {

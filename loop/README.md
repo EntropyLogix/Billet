@@ -64,172 +64,100 @@ lead. The issue stays in review until close. No role runs accept.
 
 ## Supervisor
 
-`blt-loop work ID [--profile NAME] [--rounds N]` makes the agent in the
-person's session the supervisor of one issue. It starts every role in a
-new, clean, non-interactive session (`claude`, `codex`, `agy`, `opencode`
-or `devin`), waits for it, gives its questions to the person, and gives
-the answers back to the same session. The loop by hand stays as it is.
+`blt-loop work ID [--profile NAME] [--rounds N]` runs the loop of one issue
+in one background engine. The agent in the person's session is the
+supervisor: it starts no role. It waits with `blt-loop session wait ID`,
+shows stops to the person and answers them. In `work`, the supervisor
+chooses only the preparation (designer, architect, contract audit) and the
+auditors; every other stop goes to the person. The same engine runs cruise;
+the two modes differ only in who answers a stop and in `changes needed`
+(see [Navigator](#navigator)).
 
-In Devin, the shell tool moves a command with no output to the background
-after about 10 seconds. The supervisor waits for the same `session wait`
-command with `get_output` until it ends, so a wait of up to about 9
-minutes works.
+- `work` prints a header with the profile, roles, limits and a `Stops:`
+  line, then returns. The engine runs in the background for each run and
+  goes on after a restart from the state of the issue. If its process is
+  gone, the next `session wait ID`, `answer` or `navigate cruise` starts it
+  again and takes over sessions that still run. A run that ended is never
+  started again.
+- The agent or model of each role comes from the person's loop file:
+  `$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
+  Windows `%APPDATA%\blt\loop.json`. A profile has every role and
+  optional keys `"rounds"` and `"parallel"`; each entry has `agent`
+  (`claude`, `codex`, `agy`, `opencode` or `devin`), `model` and `effort`.
+  A role may be one entry or a list of entries. On a usage limit the engine
+  takes the next entry of the role's list in both modes; on another non-zero
+  exit it starts the same role once more in that round, then stops with
+  `failed`. Use `blt-loop config --show` to see the file; problems are
+  listed all at once. Without the file, every role runs in the agent of the
+  supervisor session with its default model and effort, and one extra
+  auditor runs. `--profile NAME` chooses another profile for one run.
+- `"rounds"` limits review rounds and contract audits, each on its own;
+  `--rounds N` comes before it; without both, 3. `"parallel"` (1 to 99)
+  limits issues that run at the same time in cruise; `--parallel N` comes
+  before it; without both, 1. Only cruise reads it.
 
-- A proposal waits until a person approves it. For an open issue, or one
-  claimed by the designer, the architect or the contract auditor, the
-  supervisor decides if the designer, the architect and the contract
-  audit are needed, records it with
-  `blt note ID --by supervisor "preparation: designer ..., architect ..., contract audit ...: <reason>"`,
-  runs them, and starts the developer without waiting for approval.
-  `blt-loop dev ID` and `blt-loop status ID` show that note and the
-  contract audit decision, and the developer does not ask about it again.
-- The `work` header shows the work done before the run, also by hand:
-  `Designer:` and `Architect:` with `reviewed (NOTE)` or `not reviewed`,
-  and `Contract audit:` with the verdict of `contract-audit.md`, the time
-  of the contract auditor note, and the designer or architect notes that
-  are later than it, or `none`. With no `Preparation:` line, a designer or
-  architect that reviewed the issue is done; it runs again only when a
-  later contract audit says `changes needed` and `Next:` names it. When
-  `Next:` says to change the contract by hand, the supervisor shows the
-  findings to the person and asks what to do. A contract audit with
-  `no findings` or `accepted with notes` that is later than every
-  designer and architect note is done. The note says what was done by
-  hand, for example
-  `preparation: designer not needed, architect done by hand, contract audit needed: <reason>`.
-- The contract audit is needed when the designer or the architect writes
-  the contract of large or risky work. It runs after them, before the
-  developer, at most N times for one issue (see `--rounds` below). With
-  `changes needed` before audit N, the supervisor runs the roles that
-  `Next:` names, then the contract audit again; when `Next:` says to
-  change the contract by hand, it asks the person. After `changes needed`
-  at audit N, it asks the person: one more audit (`blt note ID --by supervisor "contract audit: one
-  more audit"`), or go to the developer with the open findings as contract
-  notes (`blt note ID --by supervisor "contract audit: go to dev"`). Only
-  an answer to this question lets it go on. The developer starts after
-  `no findings`, `accepted with notes`, or that `go to dev` note.
-- In each round it runs the lead alone, or first every extra auditor of
-  the profile (large or risky work), and says why. Rework rounds run the
-  same auditors.
-- `--rounds N` limits each loop on its own: at most N contract audits
-  for the issue, and at most N review rounds in one run. Without
-  `--rounds`, N is `"rounds"` of the profile; without that, 3. After N
-  review rounds, it stops and asks the person. A new `work` after a stop
-  starts a new count of review rounds. The `work` header shows both
-  counts, for example `contract audits: 1 of 3, review rounds: 0 of 3`.
-- Before the first session, it tells the person the profile and why it was
-  chosen. The `work` header prints `Planned roles: ...`, and each role
-  session prints a `Step:` line before it starts.
-- A proposal that a role adds has status `proposed` in `.blt/open/` and
-  `created_at` after the loop started. The closer commits its file with the
-  issue files. The `work` header, the closer and `blt-loop report ID` print
-  `Proposals added: B7, B9`, or `Proposals added: none`.
-- It never changes code, reports, decisions or the description.
+At a `preparation` stop the supervisor decides, from the header lines
+`Designer:`, `Architect:`, `Contract audit:` and `Next:` of `blt-loop
+status ID`:
+- the designer is needed when the user sees a change;
+- the architect is needed for large or unclear work;
+- the contract audit is needed when the designer or the architect writes
+  the contract of large or risky work; not for small, clear work or when
+  neither runs;
+- the auditors are `extra` (every extra auditor of the profile at once,
+  then the lead) for large or risky work, else `lead`. Every rework round
+  runs the same auditors.
 
-The agent, model and effort of each role come from the person's loop file:
-`$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
-Windows `%APPDATA%\blt\loop.json`. `work`, `config`, `invoke`, `receive`,
-`navigate` and `session one` read it. Its top-level keys `"invoke"` (see
-[Roles from words](#roles-from-words)), `"supervisor"`, `"navigator"`,
-`"navigator_commit"` and `"receive"` are all optional; `{}` is a valid
-file.
+Work already done is done: a designer or architect with `reviewed` is
+done, unless `Contract audit:` says `changes needed`, has no later note of
+that role, and `Next:` names that role. A contract audit with `no
+findings` or `accepted with notes` and no later designer or architect note
+is done; any other contract audit is needed. The answer uses `blt-loop answer ID ANSWER [KEY=VALUE...] --reason TEXT`
+with `prepare`, the keys `designer=needed|no|done`, `architect=...`,
+`contract-audit=...`, `auditors=lead|extra`, and the reason. It writes the
+note `preparation: designer ..., architect ..., contract audit ..., auditors ...: REASON`;
+the last note by `supervisor` or `navigator` counts, and only the text
+between `preparation: ` and the first `: ` is read. At an `auditors` stop
+only `auditors=A` is allowed; its answer copies the three choices, or
+writes `not asked` for them after preparation.
 
-```json
-{
-  "supervisor": {
-    "default": "mixed",
-    "profiles": {
-      "mixed": {
-        "rounds": 3,
-        "designer":  {"agent": "claude",   "model": "model-main",   "effort": "high"},
-        "architect": {"agent": "claude",   "model": "model-main",   "effort": "max"},
-        "dev":       {"agent": "opencode", "model": "provider/model", "effort": "medium"},
-        "audit": {
-          "lead":  {"agent": "claude", "model": "model-main", "effort": "max"},
-          "extra": [
-            {"agent": "codex",  "model": "model-codex", "effort": "high"},
-            {"agent": "claude", "model": "model-alt",   "effort": "high"}
-          ]
-        },
-        "closer":    {"agent": "claude",   "model": "model-fast",   "effort": "low"}
-      }
-    }
-  }
-}
-```
+The contract audit runs after the designer and the architect, at most N
+times for one issue. After `changes needed` before the limit the engine
+runs the role that `Next:` names, then the contract audit again; when
+`Next:` says to change the contract by hand the run stops with `contract by
+hand`. At the limit it stops with `contract audit limit`; `one-more-audit`
+and `go-to-dev` write the notes `contract audit: one more audit` and
+`contract audit: go to dev`. The developer starts after `no findings`,
+`accepted with notes` or that `go to dev` note.
 
-- A profile has every role, and each entry has `agent` (`claude`,
-  `codex`, `agy`, `opencode` or `devin`), `model` and `effort`. For
-  `opencode`, `model` is `provider/model` and `effort` is its variant. For
-  `devin`, `model` is a model UID or family name from `devin models list`;
-  Devin has no effort option, so `effort` is ignored. There are no
-  defaults in code and nothing is taken from another profile or role.
-  Only for `agy` may `effort` be `""`: then the session gets no `--effort`
-  and the model uses its own level. Use it for a model name with a level
-  and for an Orchestrator model, which do not take `--effort`. For
-  `devin`, `effort` may also be `""`. The key stays required.
-- A role may be one entry or a list of entries of this form. The first
-  entry is used. Cruise uses the next entry when the role ends with a
-  usage limit message from the agent and its work is not done (no handoff,
-  or no decision); `work` and `session one` use the first entry. An entry
-  may also give `agent` as a non-empty list of agent names, with one
-  `model` and `effort` for them. See [Navigator](#navigator).
-- `audit.extra[i]` is extra auditor `i + 2` (`audit-2.md`, ...). `[]`
-  means the lead alone.
-- `"rounds"` is optional: the limit of each loop of `work` with this
-  profile, a whole number from 1 to 9999; without it, 3. `--rounds N`
-  comes before it. `config --show` shows it after the profile name, for
-  example `Profile mixed (default), rounds: 3`.
-- `default` is a profile name, or an object that maps an agent to a profile,
-  for example `"default": {"claude": "claude", "opencode": "opencode", "codex": "codex", "agy": "agy", "devin": "devin"}`.
-  Keys are `claude`, `codex`, `agy`, `opencode`, `devin` and `*`. Without
-  `--profile`, `work` takes the profile of the agent of its own session.
-  With no
-  entry for that agent, or when blt-loop cannot tell the agent, it takes the
-  `*` profile; with none, it refuses and names the agent. `--profile NAME`
-  chooses another profile for one run. The `Profile:` line of `work` says
-  why: `Profile: codex (default for codex)`, `Profile: other (--profile)`.
-  `config --show` shows the map: `Profile codex (default for codex), rounds: 3`.
-- The supervisor is not in the file: the person chooses its model in their
-  own session.
-- `work` checks the whole file first and lists every problem at once. For
-  the chosen profile it also checks that each agent is on PATH and has the
-  blt-loop skill: `claude` in `~/.claude/skills/blt-loop/`, `codex` and
-  `devin` in `~/.agents/skills/blt-loop/`, `agy` in
-  `~/.gemini/antigravity-cli/skills/blt-loop/` or
-  `~/.gemini/config/skills/blt-loop/`, and `opencode` in
-  `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/blt-loop/` (OpenCode also
-  finds the `~/.claude` and `~/.agents` copies). Model names are passed to
-  the agent as they are; `effort` is ignored for `devin`.
-- Without the file, or without `"supervisor"`, every role runs in the agent of the supervisor
-  (`claude` when `CLAUDECODE=1`, `codex` when `CODEX_THREAD_ID` is set,
-  `agy` when `ANTIGRAVITY_AGENT=1`, `opencode` when `OPENCODE=1` or
-  `OPENCODE_SESSION_ID` is set, `devin` when `DEVIN_TRACEPARENT` is set or
-  `AI_AGENT` starts with `devin`),
-  with that agent's default model and effort, and one extra auditor. When
-  blt-loop cannot tell the agent, `work` refuses and names `blt-loop config`.
-  `--profile NAME` needs `"supervisor"`.
-- `"navigator_commit"` is optional: `"on"` makes the navigator commit its
-  notes after each edit; `"off"` (also with no key) does not. `blt-loop
-  config` shows it and warns when the notes are inside the project
-  repository, because the commits go on its current branch.
-- `"receive"` holds `blt-loop receive N` settings:
-  `{"receive": {"ci_wait_seconds": 900}}` sets the most seconds receive
-  waits for GitHub `ci`, a whole number from 1 to 2147483647; without it,
-  1800.
-- `"stats"` is optional: `"on"` (also with no key) keeps round stats;
-  `"off"` writes no stats record, and `blt-loop stats` says that
-  collection is off. `blt-loop config` shows `Stats: on` or `Stats: off`
-  and sets it.
+Before the lead audit the engine checks that the worktree fingerprint
+matches the handoff. With `auditors extra` it starts every extra auditor
+at once, then the lead. After `accepted` it runs the closer under one
+close lock for the project. A close by hand takes the same lock and waits
+for it; the waiting command prints `waits for the close of ID` once and
+refuses at the end of the wait with `Next:` to run the same command again.
+Closes run one at a time in the project, also between `work` and cruise.
+After a close the engine prints the report and the end lines. After N
+review rounds and the next step the developer, the engine stops with
+`round limit`; `one-more-round` raises the limit of the run by one; `stop`
+leaves the run. In `work`, `changes needed` is not a stop: the engine
+starts the developer of the next round at once.
 
-`blt-loop config` sets the loop mode of the project, the profiles and
-note commits of the loop file, writes each file only after the person says
-yes to it, and tests each new agent, model and effort with one real probe.
+Every stop prints a `Stop:` block with its kind, lines and exact answer
+commands. Role questions and closer conflicts keep
+`blt-loop session answer ID QUESTION-FILE`; every other stop uses
+`blt-loop answer ID ANSWER [KEY=VALUE...] --reason TEXT` with `--reason`
+required. An answer writes
+a note by `supervisor` in `work` and by `navigator` in cruise.
+`blt-loop status ID` at a stop prints the block and `Next:` is its answer.
 
-`blt-loop config [--show]`: with `--show` it only prints the settings that
-`work` uses: the loop mode, the loop file, `invoke`, the agent, model and
-effort of each role in each profile, and every problem of the file and of
-its agents. It starts no role and writes no file. The header of
-`blt-loop config` shows the same lines.
+The `work` header shows where the issue is, also by hand: `Designer:`,
+`Architect:`, `Contract audit:`, `Preparation:` when present, and
+`Proposals added:`. `--rounds` limits review rounds and contract audits
+of a run; a new `work` after a stop or end starts a new run. While a run
+holds the issue, `session start` is refused with `Next: blt-loop session
+wait ID`; a role started by hand is refused as today. The loop by hand
+does not change.
 
 Role sessions:
 
@@ -257,7 +185,7 @@ Role sessions:
   resumes the same session (`agy --conversation ID`,
   `opencode --session ID`, `devin --resume ID`); without the id
   `session answer` refuses.
-- Each session of `work` and of `session one` starts with the explicit skill call of its role (for
+- Each session of `work`, cruise, and `session one` starts with the explicit skill call of its role (for
   example `/blt-loop dev ID`, `$blt-loop dev ID`, `@blt-loop dev ID` or
   `/agents:blt-loop dev ID`) and the text of `roles/supervised.md` (for
   `claude` as `--append-system-prompt`; for `codex`, `agy`, `opencode` and
@@ -331,12 +259,18 @@ Agents use these internal forms; people do not need them:
   runs, `work`, `session start` and a second `session one` of the issue
   are refused. The run ends when `session wait` reports its session
   ended, or with `session stop`.
-- `blt-loop session wait ID`: wait up to about 9 minutes; print each
-  session that ended (with its exit code, and for a closer session its
-  `Commit:` or `Not committed:` line when present), asks a question, or
-  still runs. When it returns a question for the person, blt-loop rings
-  the terminal bell and shows a desktop notification where the system has
-  one.
+- `blt-loop session wait ID`: for a `work` engine run, wait up to about 9
+  minutes and print every `Step:`, `Stop:` block and report event since
+  the last call; it ends with `running` (wait again), a stop (answer it)
+  or the end lines of the run. For a run with no engine (loop by hand) it
+  prints the sessions that ended or ask a question as before. When it
+  returns a question for the person, blt-loop rings the terminal bell and
+  shows a desktop notification where the system has one.
+- `blt-loop answer ID ANSWER [KEY=VALUE...] --reason TEXT`: answer a stop
+  that is not a role question and write its note by `supervisor` or
+  `navigator`: `prepare`, `rework`, `one-more-round`, `one-more-audit`,
+  `go-to-dev`, `again` or `stop`. It refuses a wrong answer, a missing
+  reason, or bad keys or values.
 - `blt-loop session answer ID QUESTION-FILE`: add the answer from standard
   input and resume the session.
 - `blt-loop session stop ID`: kill the process group of each running
@@ -730,37 +664,46 @@ the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so.
 
-`blt-loop navigate cruise ID... [--profile NAME]` runs issues one after
-another from the status of each issue. For each issue it reads
-`blt-loop status ID`. If the next step is a designer, architect or contract
-audit, it stops with `Next:` for the navigator. If the next step is the
-developer, it runs the developer, checks that the worktree fingerprint
-matches the handoff, and runs the lead audit. After a decision with
-`changes needed` it stops and prints the verdict, the number of changes
-by priority, the decision path and `Next:`: read the decision, then run
-the same cruise command again. After `accepted` it runs the closer and
-waits until the issue is closed; it closes one issue at a time. After an
-issue closes, cruise prints the output of `blt-loop report ID` as it is,
-then takes the next issue. When a run closes more than one issue, at its
-end it prints one line for each closed issue: ID, review rounds, sessions,
-wall time. Every step prints one line: role, agent, round, result.
-Agent logs are in the loop state folder, not in the repository. Cruise
-changes no decision, handoff or contract, makes no commit except by the
-closer, and pushes nothing. Run the same command after a stop; it goes on
-from the state that `blt-loop status ID` gives.
+`blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N]`
+runs issues in the background engine, in the cruise mode of
+`work`. The command starts a run or adds issues to the running one, waits
+up to about 9 minutes, prints every event since the last call, the
+`Issues:` table and `Next:`. Run it again with no options to wait again;
+`Next:` says `run blt-loop navigate cruise again`, or `answer each stop
+above, then run ... again`, or `none` at the end of the run. A run that
+ended with events not yet read prints them and the end lines once, then is
+gone. `--profile`, `--parallel` and `--rounds` on a running run are refused.
+An issue with a running `work` run or session is refused as today. Every
+step prints one line: role, agent, round, result. Agent logs are in the
+loop state folder, not in the repository.
 
-Cruise uses the `supervisor` profiles, as `work` does; `--profile NAME`
-chooses one for the run, else it takes the default profile of its agent.
-A role of a profile may be a list of entries. Cruise starts with the
-first agent. When the role ends with a usage limit message from the agent
-and its work is not done (no handoff, or no decision), cruise starts the
-next agent. When no agent is left, it stops with the role, the agents
-tried and `Next:`. Example: with issues B1 and B2 and profile `one`
-(where `dev` is `[{"agent": "codex", "model": "m1", "effort": "high"},
-{"agent": "claude", "model": "m2", "effort": "high"}]`), run:
+Cruise runs up to N issues at the same time: `--parallel N`, else the
+profile key `"parallel"` (1 to 99), else 1. An issue at a stop or waiting
+for the close lock takes no place; an issue with a new answer goes before
+issues that did not start. A stop of one issue does not stop the others.
+Closes run one at a time in the project, also a close by hand. Cruise runs
+the same roles as `work`: the preparation roles the preparation note says,
+the developer, the extra auditors (all at once, then the lead) when the
+note says `auditors extra`, the lead, and the closer. On a usage limit it
+takes the next agent entry; on another failure it starts the role once
+more, then stops with `failed`.
+
+Cruise stops at a role question, the preparation and auditors choices, a
+contract audit limit, a conflict at close, and `changes needed`. Every
+other stop that is not a role question is answered with
+`blt-loop answer ID ANSWER [KEY=VALUE...] --reason TEXT`; a role question
+or closer conflict keeps `blt-loop session answer ID QUESTION-FILE`. `blt-loop navigate cruise stop [ID...]` stops the running sessions of those issues (all without IDs)
+and takes them out of the run. Until the work contract (B189) exists, the
+navigator asks the person at every stop. After `changes needed`, read the
+decision and put findings outside the contract into other issues before
+answering. Cruise changes no decision, handoff or contract, makes no
+commit except by the closer, and pushes nothing. Example: with issues B1
+and B2 and profile `one` (where `dev` is `[{"agent": "codex", "model":
+"m1", "effort": "high"}, {"agent": "claude", "model": "m2", "effort":
+"high"}]`), run:
 
 ```sh
-blt-loop navigate cruise B1 B2 --profile one
+blt-loop navigate cruise B1 B2 --profile one --parallel 2
 ```
 
 `blt-loop navigate save [INSTRUCTION]` reads the transcript of the current

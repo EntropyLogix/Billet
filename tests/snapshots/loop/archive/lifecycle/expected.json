@@ -51,6 +51,15 @@
     "files": {
       "work/.git/refs/heads/main": {
         "file": "<commit:main>\n"
+      },
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/close.guard": {
+        "file": ""
       }
     },
     "status": 0,
@@ -64,7 +73,11 @@
     "stdout": "Issue: B5 (closed)\nArchived: yes\nRead:  .blt/docs/500000000e/summary.md (archive summary)\n\nNext: none\n"
   },
   {
-    "files": {},
+    "files": {
+      "xdg/state/blt-loop/1111111111111111/close.lock": {
+        "file": "kind=by hand\nid=B5\npid=\n"
+      }
+    },
     "status": 2,
     "stderr": "blt-loop: B5 is closed, and the last decision (round 01) is not accepted: missing.\nNext: none\n",
     "stdout": ""

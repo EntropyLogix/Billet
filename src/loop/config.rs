@@ -307,7 +307,14 @@ fn profile(p: &str, value: &J, out: &mut Vec<String>) {
     for (key, _) in fields {
         if !matches!(
             key.as_str(),
-            "designer" | "architect" | "dev" | "audit" | "closer" | "rounds" | "supervisor"
+            "designer"
+                | "architect"
+                | "dev"
+                | "audit"
+                | "closer"
+                | "rounds"
+                | "parallel"
+                | "supervisor"
         ) {
             out.push(format!("{p}: unknown key {}", tojson(key)));
         }
@@ -316,6 +323,11 @@ fn profile(p: &str, value: &J, out: &mut Vec<String>) {
         && !whole(rounds, 9999.0)
     {
         out.push(format!("{p}.rounds: not a whole number from 1 to 9999"));
+    }
+    if let Some(parallel) = value.get("parallel")
+        && !whole(parallel, 99.0)
+    {
+        out.push(format!("{p}.parallel: not a whole number from 1 to 99"));
     }
     for role in ["designer", "architect", "dev", "audit", "closer"] {
         if !value.has(role) {
@@ -864,7 +876,15 @@ fn profile_rows<'a>(out: &mut impl Write, supervisor: &'a J) -> io::Result<BTree
             None => String::new(),
         };
         let rounds = item.get("rounds").and_then(J::num).unwrap_or(3.0).floor();
-        let _ = writeln!(table, "profile\tProfile {name}{mark}, rounds: {rounds}");
+        let parallel = item
+            .get("parallel")
+            .and_then(J::num)
+            .map(|n| format!(", parallel: {}", n.floor()))
+            .unwrap_or_default();
+        let _ = writeln!(
+            table,
+            "profile\tProfile {name}{mark}, rounds: {rounds}{parallel}"
+        );
         let (rows, more) = profile_table(item);
         table.push_str(&rows);
         agents.extend(more);

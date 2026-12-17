@@ -156,13 +156,30 @@
     "stdout": ""
   },
   {
-    "files": {},
+    "files": {
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/close.guard": {
+        "file": ""
+      },
+      "xdg/state/blt-loop/1111111111111111/close.lock": {
+        "file": "kind=by hand\nid=B1\npid=\n"
+      }
+    },
     "status": 2,
     "stderr": "blt-loop: B1 is closed, and the last decision (round 01) is not accepted: missing.\nNext: optional: blt-loop archive B1\n",
     "stdout": ""
   },
   {
-    "files": {},
+    "files": {
+      "xdg/state/blt-loop/1111111111111111/close.lock": {
+        "file": "kind=by hand\nid=B4\npid=\n"
+      }
+    },
     "status": 2,
     "stderr": "blt-loop: B4 is closed, and the last decision (round 01) is not accepted: missing.\nNext: none\n",
     "stdout": ""

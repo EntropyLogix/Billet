@@ -1,0 +1,1386 @@
+mod driver;
+
+use crate::issue::{self, Issue};
+use crate::session::{self, Run, Setting};
+use crate::session_state::{self, SessionState};
+use crate::{os_from_bytes, text};
+use serde_json::{Value, json};
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Work,
+    Cruise,
+}
+
+impl Mode {
+    pub(crate) fn signer(self) -> &'static str {
+        match self {
+            Mode::Work => "supervisor",
+            Mode::Cruise => "navigator",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct CruisePaths {
+    pub(crate) dir: PathBuf,
+    pub(crate) settings: PathBuf,
+    pub(crate) queue: PathBuf,
+    pub(crate) roster: PathBuf,
+    pub(crate) roles: PathBuf,
+    pub(crate) events: PathBuf,
+    pub(crate) offset: PathBuf,
+    pub(crate) end: PathBuf,
+    pub(crate) pid: PathBuf,
+    pub(crate) lock: PathBuf,
+}
+
+impl CruisePaths {
+    pub(crate) fn new(root: &Path) -> CruisePaths {
+        let hash_dir = session_state::state_root()
+            .join("blt-loop")
+            .join(session_state::root_hash(root).unwrap_or_default());
+        Self::from_hash_dir(&hash_dir)
+    }
+
+    pub(crate) fn from_hash_dir(hash_dir: &Path) -> CruisePaths {
+        let dir = hash_dir.join("cruise");
+        CruisePaths {
+            settings: dir.join("settings"),
+            queue: dir.join("queue"),
+            roster: dir.join("roster"),
+            roles: dir.join("roles"),
+            events: dir.join("events"),
+            offset: dir.join("events.offset"),
+            end: dir.join("end"),
+            pid: dir.join("driver.pid"),
+            lock: dir.join("driver.lock"),
+            dir,
+        }
+    }
+}
+
+pub(crate) fn stop_path(state: &SessionState) -> PathBuf {
+    state.dir.join("stop")
+}
+
+pub(crate) fn answer_path(state: &SessionState) -> PathBuf {
+    state.dir.join("answer")
+}
+
+pub(crate) fn stop_event_path(state: &SessionState) -> PathBuf {
+    state.dir.join("stop-event")
+}
+
+pub(crate) fn work_events_path(state: &SessionState) -> PathBuf {
+    state.dir.join("events")
+}
+
+pub(crate) fn work_offset_path(state: &SessionState) -> PathBuf {
+    state.dir.join("events.offset")
+}
+
+pub(crate) fn work_end_path(state: &SessionState) -> PathBuf {
+    state.dir.join("end")
+}
+
+pub(crate) fn work_pid_path(state: &SessionState) -> PathBuf {
+    state.dir.join("driver.pid")
+}
+
+pub(crate) fn work_lock_path(state: &SessionState) -> PathBuf {
+    state.dir.join("driver.lock")
+}
+
+fn issue_lock_path(state: &SessionState) -> PathBuf {
+    state.dir.join("issue.lock")
+}
+
+pub(crate) fn lock_issue(state: &SessionState) -> io::Result<File> {
+    fs::create_dir_all(&state.dir)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(issue_lock_path(state))?;
+    file.lock()?;
+    Ok(file)
+}
+
+pub(crate) struct IssueLock(Option<File>);
+
+impl IssueLock {
+    pub(crate) fn new(state: &SessionState) -> io::Result<IssueLock> {
+        let mut lock = IssueLock(None);
+        lock.acquire(state)?;
+        Ok(lock)
+    }
+
+    pub(crate) fn acquire(&mut self, state: &SessionState) -> io::Result<()> {
+        if self.0.is_none() {
+            self.0 = Some(lock_issue(state)?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn release(&mut self) {
+        self.0 = None;
+    }
+}
+
+fn progress_path(state: &SessionState) -> PathBuf {
+    state.dir.join("engine")
+}
+
+pub(crate) fn progress_get(state: &SessionState, key: &str) -> Option<String> {
+    let bytes = fs::read(progress_path(state)).ok()?;
+    let prefix = format!("{key}=");
+    let mut found = None;
+    for line in text::lines(&bytes) {
+        if let Some(value) = line.strip_prefix(prefix.as_bytes()) {
+            found = Some(String::from_utf8_lossy(value).into_owned());
+        }
+    }
+    found
+}
+
+pub(crate) fn progress_set(state: &SessionState, key: &str, value: &str) -> io::Result<()> {
+    fs::create_dir_all(&state.dir)?;
+    let path = progress_path(state);
+    let bytes = fs::read(&path).unwrap_or_default();
+    let prefix = format!("{key}=");
+    let mut out = Vec::new();
+    for line in text::lines(&bytes) {
+        if !line.starts_with(prefix.as_bytes()) {
+            out.extend_from_slice(line);
+            out.push(b'\n');
+        }
+    }
+    out.extend_from_slice(prefix.as_bytes());
+    out.extend_from_slice(value.as_bytes());
+    out.push(b'\n');
+    let tmp = state.dir.join("engine.loop-tmp");
+    fs::write(&tmp, out)?;
+    fs::rename(&tmp, &path)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Stop {
+    pub kind: String,
+    pub detail: String,
+    pub round: String,
+    pub lines: Vec<String>,
+    pub answers: Vec<String>,
+    pub commands: Vec<String>,
+    pub next: String,
+    pub question: Option<String>,
+    pub role: Option<String>,
+    pub occurrence: String,
+}
+
+impl Stop {
+    pub(crate) fn is_question(&self) -> bool {
+        self.kind.starts_with("question of the ")
+    }
+
+    pub(crate) fn short_kind(&self) -> String {
+        if self.is_question() {
+            "question".to_string()
+        } else {
+            self.kind.clone()
+        }
+    }
+
+    pub(crate) fn question_role(&self) -> &str {
+        self.kind
+            .strip_prefix("question of the ")
+            .unwrap_or_default()
+    }
+
+    fn to_value(&self) -> Value {
+        json!({
+            "kind": self.kind,
+            "detail": self.detail,
+            "round": self.round,
+            "lines": self.lines,
+            "answers": self.answers,
+            "commands": self.commands,
+            "next": self.next,
+            "question": self.question,
+            "role": self.role,
+            "occurrence": self.occurrence,
+        })
+    }
+
+    fn from_value(value: &Value) -> Option<Stop> {
+        let strings = |key: &str| -> Vec<String> {
+            value
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|item| item.as_str().unwrap_or_default().to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let str_field = |key: &str| -> String {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let kind = str_field("kind");
+        if kind.is_empty() {
+            return None;
+        }
+        Some(Stop {
+            kind,
+            detail: str_field("detail"),
+            round: str_field("round"),
+            lines: strings("lines"),
+            answers: strings("answers"),
+            commands: strings("commands"),
+            next: str_field("next"),
+            question: value
+                .get("question")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            role: value
+                .get("role")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            occurrence: str_field("occurrence"),
+        })
+    }
+}
+
+pub(crate) fn read_stop(state: &SessionState) -> Option<Stop> {
+    let bytes = fs::read(stop_path(state)).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    Stop::from_value(&value)
+}
+
+static STOP_OCCURRENCE: AtomicU64 = AtomicU64::new(0);
+
+fn new_stop_occurrence() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let seq = STOP_OCCURRENCE.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{nanos}-{seq}", std::process::id())
+}
+
+pub(crate) fn write_stop(state: &SessionState, stop: &mut Stop) -> io::Result<()> {
+    fs::create_dir_all(&state.dir)?;
+    stop.occurrence = new_stop_occurrence();
+    let tmp = state.dir.join("stop.loop-tmp");
+    let bytes = serde_json::to_vec(&stop.to_value()).map_err(io::Error::other)?;
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, stop_path(state))?;
+    let _ = fs::remove_file(stop_event_path(state));
+    Ok(())
+}
+
+pub(crate) fn clear_stop(state: &SessionState) {
+    let _ = fs::remove_file(stop_path(state));
+    let _ = fs::remove_file(stop_event_path(state));
+}
+
+fn read_stop_marker(state: &SessionState) -> Option<(String, u64, u64)> {
+    let bytes = fs::read(stop_event_path(state)).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let occurrence = value.get("occurrence")?.as_str()?.to_string();
+    let start = value.get("start")?.as_u64()?;
+    let end = value.get("end")?.as_u64()?;
+    Some((occurrence, start, end))
+}
+
+fn write_stop_marker(state: &SessionState, stop: &Stop, start: u64, end: u64) -> io::Result<()> {
+    fs::create_dir_all(&state.dir)?;
+    let value = json!({"occurrence": stop.occurrence, "start": start, "end": end});
+    let tmp = state.dir.join("stop-event.loop-tmp");
+    fs::write(&tmp, serde_json::to_vec(&value).map_err(io::Error::other)?)?;
+    fs::rename(&tmp, stop_event_path(state))
+}
+
+pub(crate) fn stop_block_announced(
+    state: &SessionState,
+    stop: &Stop,
+    events: &Path,
+    block: &[u8],
+) -> bool {
+    if stop.occurrence.is_empty() || block.is_empty() {
+        return false;
+    }
+    let Some((occurrence, start, end)) = read_stop_marker(state) else {
+        return false;
+    };
+    if occurrence != stop.occurrence || end < start {
+        return false;
+    }
+    let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
+        return false;
+    };
+    if end - start != block.len() {
+        return false;
+    }
+    let Ok(bytes) = fs::read(events) else {
+        return false;
+    };
+    end <= bytes.len() && &bytes[start..end] == block
+}
+
+const STOP_MARK_PREFIX: &[u8] = b"# blt-loop stop ";
+
+fn stop_mark_line(stop: &Stop) -> Vec<u8> {
+    let mut line = Vec::with_capacity(STOP_MARK_PREFIX.len() + stop.occurrence.len() + 1);
+    line.extend_from_slice(STOP_MARK_PREFIX);
+    line.extend_from_slice(stop.occurrence.as_bytes());
+    line.push(b'\n');
+    line
+}
+
+fn find_stop_block(events: &Path, stop: &Stop, block: &[u8]) -> Option<u64> {
+    if stop.occurrence.is_empty() {
+        return None;
+    }
+    let bytes = fs::read(events).ok()?;
+    let mark = stop_mark_line(stop);
+    let mut from = 0;
+    while from < bytes.len() {
+        let rel = bytes[from..]
+            .windows(mark.len())
+            .position(|window| window == mark.as_slice())?;
+        let index = from + rel;
+        let line_start = index == 0 || bytes[index - 1] == b'\n';
+        let block_start = index + mark.len();
+        let block_end = block_start.checked_add(block.len())?;
+        if line_start && block_end <= bytes.len() && &bytes[block_start..block_end] == block {
+            return Some(block_start as u64);
+        }
+        from = index + 1;
+    }
+    None
+}
+
+fn strip_stop_marks(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let end = rest
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(rest.len(), |index| index + 1);
+        let line = &rest[..end];
+        if !line.starts_with(STOP_MARK_PREFIX) {
+            out.extend_from_slice(line);
+        }
+        rest = &rest[end..];
+    }
+    out
+}
+
+pub(crate) fn append_stop_block(
+    state: &SessionState,
+    events: &Path,
+    id: &str,
+    stop: &Stop,
+) -> io::Result<()> {
+    let block = render_stop_block(id, stop);
+    if stop.occurrence.is_empty() || block.is_empty() {
+        return Ok(());
+    }
+    if stop_block_announced(state, stop, events, &block) {
+        return Ok(());
+    }
+    if let Some(start) = find_stop_block(events, stop, &block) {
+        write_stop_marker(state, stop, start, start + block.len() as u64)?;
+        return Ok(());
+    }
+    let mark = stop_mark_line(stop);
+    let mut record = Vec::with_capacity(mark.len() + block.len());
+    record.extend_from_slice(&mark);
+    record.extend_from_slice(&block);
+    let current = fs::metadata(events).map(|meta| meta.len()).unwrap_or(0);
+    let start = current + mark.len() as u64;
+    write_stop_marker(state, stop, start, start + block.len() as u64)?;
+    append_events(events, &record)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AnswerFile {
+    pub answer: String,
+    pub reason: String,
+    pub keys: Vec<(String, String)>,
+    pub stop_kind: String,
+    pub stop_round: String,
+    pub stop_role: Option<String>,
+}
+
+pub(crate) fn read_answer(state: &SessionState) -> Option<AnswerFile> {
+    let bytes = fs::read(answer_path(state)).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let answer = value.get("answer")?.as_str()?.to_string();
+    let reason = value
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let str_field = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let keys = value
+        .get("keys")
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(AnswerFile {
+        answer,
+        reason,
+        keys,
+        stop_kind: str_field("stop_kind"),
+        stop_round: str_field("stop_round"),
+        stop_role: value
+            .get("stop_role")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
+}
+
+pub(crate) fn write_answer(state: &SessionState, answer: &AnswerFile) -> io::Result<()> {
+    fs::create_dir_all(&state.dir)?;
+    let keys: serde_json::Map<String, Value> = answer
+        .keys
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+        .collect();
+    let value = json!({
+        "answer": answer.answer,
+        "reason": answer.reason,
+        "keys": Value::Object(keys),
+        "stop_kind": answer.stop_kind,
+        "stop_round": answer.stop_round,
+        "stop_role": answer.stop_role,
+    });
+    let tmp = state.dir.join("answer.loop-tmp");
+    fs::write(&tmp, serde_json::to_vec(&value).map_err(io::Error::other)?)?;
+    fs::rename(&tmp, answer_path(state))
+}
+
+pub(crate) fn clear_answer(state: &SessionState) {
+    let _ = fs::remove_file(answer_path(state));
+}
+
+pub(crate) fn render_stop_block(id: &str, stop: &Stop) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(format!("Stop: {id} round {}: {}", stop.round, stop.kind).as_bytes());
+    if !stop.detail.is_empty() {
+        out.extend_from_slice(b": ");
+        out.extend_from_slice(stop.detail.as_bytes());
+    }
+    out.push(b'\n');
+    for line in &stop.lines {
+        out.extend_from_slice(b"  ");
+        out.extend_from_slice(line.as_bytes());
+        out.push(b'\n');
+    }
+    for (index, command) in stop.commands.iter().enumerate() {
+        if index == 0 {
+            out.extend_from_slice(b"  Answer:   ");
+        } else {
+            out.extend_from_slice(b"            ");
+        }
+        out.extend_from_slice(command.as_bytes());
+        out.push(b'\n');
+    }
+    out
+}
+
+pub(crate) fn stop_next_line(stop: &Stop) -> Vec<u8> {
+    let mut out = b"Next: ".to_vec();
+    out.extend_from_slice(stop.next.as_bytes());
+    out.push(b'\n');
+    out
+}
+
+pub(crate) fn loop_command_owned(issue: &Issue, loop_name: &[u8]) -> String {
+    String::from_utf8_lossy(&issue::loop_command(issue, loop_name)).into_owned()
+}
+
+pub(crate) fn answer_stop(
+    issue: &Issue,
+    loop_name: &[u8],
+    kind: &str,
+    detail: &str,
+    round: &str,
+    lines: Vec<String>,
+    answers: &[&str],
+) -> Stop {
+    let loop_cmd = loop_command_owned(issue, loop_name);
+    let commands: Vec<String> = answers
+        .iter()
+        .map(|answer| match (kind, *answer) {
+            ("preparation", "prepare") => format!(
+                "{loop_cmd} answer {} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT",
+                issue.id
+            ),
+            ("auditors", "prepare") => format!(
+                "{loop_cmd} answer {} prepare auditors=lead|extra --reason TEXT",
+                issue.id
+            ),
+            _ => format!("{loop_cmd} answer {} {answer} --reason TEXT", issue.id),
+        })
+        .collect();
+    let next = commands.join(", or ");
+    Stop {
+        kind: kind.to_string(),
+        detail: detail.to_string(),
+        round: round.to_string(),
+        lines,
+        answers: answers.iter().map(|a| (*a).to_string()).collect(),
+        commands,
+        next,
+        question: None,
+        role: None,
+        occurrence: String::new(),
+    }
+}
+
+pub(crate) fn question_stop(
+    issue: &Issue,
+    loop_name: &[u8],
+    role: &str,
+    round: &str,
+    question: &str,
+) -> Stop {
+    let loop_cmd = loop_command_owned(issue, loop_name);
+    let command = format!(
+        "{loop_cmd} session answer {} {question} (answer text on standard input)",
+        issue.id
+    );
+    Stop {
+        kind: format!("question of the {role}"),
+        detail: String::new(),
+        round: round.to_string(),
+        lines: vec![format!("Question: {question}")],
+        answers: Vec::new(),
+        commands: vec![command.clone()],
+        next: command,
+        question: Some(question.to_string()),
+        role: None,
+        occurrence: String::new(),
+    }
+}
+
+pub(crate) fn bytes_contain(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+pub(crate) fn append_events(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let guard_path = path.with_extension("guard");
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&guard_path)?;
+    guard.lock()?;
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    file.write_all(bytes)?;
+    file.flush()
+}
+
+fn bytes_hash(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn read_offset(path: &Path) -> (u64, Option<u64>) {
+    let bytes = fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.lines();
+    let offset = lines
+        .next()
+        .and_then(|line| line.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let hash = lines
+        .next()
+        .and_then(|line| line.trim().parse::<u64>().ok());
+    (offset, hash)
+}
+
+fn write_offset(path: &Path, offset: u64, hash: u64) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("loop-tmp");
+    fs::write(&tmp, format!("{offset}\n{hash}\n"))?;
+    fs::rename(&tmp, path)
+}
+
+fn new_events(bytes: &[u8], offset: u64, hash: Option<u64>) -> Vec<u8> {
+    let start = usize::try_from(offset).unwrap_or(usize::MAX);
+    if start > bytes.len()
+        || hash.is_some_and(|hash| hash != bytes_hash(&bytes[..start.min(bytes.len())]))
+    {
+        return strip_stop_marks(bytes);
+    }
+    if start == bytes.len() {
+        return Vec::new();
+    }
+    strip_stop_marks(&bytes[start..])
+}
+
+pub(crate) fn peek_new_events(path: &Path, offset_path: &Path) -> io::Result<(Vec<u8>, u64)> {
+    let guard_path = path.with_extension("guard");
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&guard_path)?;
+    guard.lock()?;
+    let (offset, hash) = read_offset(offset_path);
+    let bytes = fs::read(path).unwrap_or_default();
+    let new = new_events(&bytes, offset, hash);
+    Ok((new, bytes.len() as u64))
+}
+
+pub(crate) fn consume_events(path: &Path, offset_path: &Path) -> io::Result<Vec<u8>> {
+    let guard_path = path.with_extension("guard");
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&guard_path)?;
+    guard.lock()?;
+    let (offset, hash) = read_offset(offset_path);
+    let bytes = fs::read(path).unwrap_or_default();
+    let new = new_events(&bytes, offset, hash);
+    write_offset(offset_path, bytes.len() as u64, bytes_hash(&bytes))?;
+    Ok(new)
+}
+
+pub(crate) fn write_note(issue: &Issue, by: &str, note: &str) -> io::Result<()> {
+    let mut cmd = issue::command("blt", &issue.root)?;
+    cmd.args([
+        OsStr::new("note"),
+        OsStr::new(&issue.id),
+        OsStr::new("--by"),
+        OsStr::new(by),
+        OsStr::new(note),
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::piped());
+    if let Some(dir) = &issue.blt_dir {
+        cmd.env("BLT_DIR", os_from_bytes(dir));
+    }
+    let out = cmd.output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "blt note failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+}
+
+pub(crate) fn role_label(role_key: &str) -> &str {
+    match role_key {
+        "contract-audit" => "contract-auditor",
+        other => other,
+    }
+}
+
+pub(crate) fn table_settings(table: &[u8], key: &str) -> Vec<Setting> {
+    let mut out = Vec::new();
+    for line in text::lines(table) {
+        let mut fields = line.split(|b| *b == b'\t');
+        if fields.next() != Some(key.as_bytes()) {
+            continue;
+        }
+        out.push(Setting {
+            agent: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
+            model: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
+            effort: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
+        });
+    }
+    out
+}
+
+pub(crate) fn extra_role_keys(table: &[u8]) -> Vec<String> {
+    let mut keys: Vec<(u64, String)> = Vec::new();
+    for line in text::lines(table) {
+        let role = String::from_utf8_lossy(line.split(|b| *b == b'\t').next().unwrap_or_default())
+            .into_owned();
+        if let Some(rest) = role.strip_prefix("audit-")
+            && let Ok(n) = rest.parse::<u64>()
+            && !keys.iter().any(|(_, existing)| existing == &role)
+        {
+            keys.push((n, role));
+        }
+    }
+    keys.sort();
+    keys.into_iter().map(|(_, key)| key).collect()
+}
+
+pub(crate) fn reset_issue_state(
+    issue: &Issue,
+    kind: &str,
+    table: &[u8],
+    roles: &session::Roles,
+    limit: &str,
+    started: &str,
+) -> io::Result<()> {
+    let state = SessionState::new(issue);
+    fs::create_dir_all(&state.dir)?;
+    fs::write(&state.roles_file, table)?;
+    let sessions = state.dir.join("sessions");
+    match fs::symlink_metadata(&sessions) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(&sessions)?,
+        Ok(_) => fs::remove_file(&sessions)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    for name in [
+        "stop",
+        "stop-event",
+        "answer",
+        "engine",
+        "events",
+        "events.offset",
+        "events.guard",
+        "end",
+        "driver.pid",
+        "driver.lock",
+        "dev-prepare.lock",
+        "reported",
+        "statsline",
+        "stopped",
+    ] {
+        let _ = fs::remove_file(state.dir.join(name));
+    }
+    let mut text_out = Vec::new();
+    text_out.extend_from_slice(b"state=running\nkind=");
+    text_out.extend_from_slice(kind.as_bytes());
+    text_out.extend_from_slice(b"\nengine=1\nprofile=");
+    text_out.extend_from_slice(roles.chosen.as_bytes());
+    text_out.extend_from_slice(b"\nwhy=");
+    text_out.extend_from_slice(roles.why.as_bytes());
+    text_out.extend_from_slice(b"\nfile=");
+    text_out.extend_from_slice(&roles.file);
+    text_out.extend_from_slice(b"\nlimit=");
+    text_out.extend_from_slice(limit.as_bytes());
+    text_out.extend_from_slice(b"\nbase=");
+    text_out.extend_from_slice(issue.rounds.to_string().as_bytes());
+    text_out.extend_from_slice(b"\naudits=");
+    text_out.extend_from_slice(limit.as_bytes());
+    text_out.extend_from_slice(b"\nstarted=");
+    text_out.extend_from_slice(started.as_bytes());
+    text_out.push(b'\n');
+    fs::write(&state.run_file, text_out)
+}
+
+pub(crate) fn pause_before_take(events: &Path) {
+    let Some(dir) = env::var_os("BLT_LOOP_TEST_CLOSE_GATE").map(PathBuf::from) else {
+        return;
+    };
+    let open = dir.join("open");
+    if !dir.join("ready").is_file() || open.is_file() {
+        return;
+    }
+    let size = || fs::metadata(events).map(|meta| meta.len()).unwrap_or(0);
+    let before = size();
+    let _ = fs::write(&open, b"1\n");
+    let started = std::time::Instant::now();
+    while size() <= before && started.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+pub(crate) fn wait_seconds() -> u64 {
+    env::var("BLT_LOOP_WAIT")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(540)
+}
+
+pub(crate) fn read_pid(path: &Path) -> Option<u32> {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| text.trim().parse::<u32>().ok())
+}
+
+pub(crate) fn running_pid(path: &Path) -> Option<u32> {
+    let pid = read_pid(path)?;
+    session_state::pid_running(pid.to_string().as_bytes()).then_some(pid)
+}
+
+fn write_own_pid(path: &Path) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("loop-tmp");
+    fs::write(&tmp, format!("{}\n", std::process::id()))?;
+    fs::rename(&tmp, path)
+}
+
+fn start_driver_locked(
+    args: &[OsString],
+    cwd: &Path,
+    pid_file: &Path,
+    lock_file: &Path,
+    end_file: &Path,
+    blt_dir: Option<&[u8]>,
+) -> io::Result<()> {
+    if let Some(parent) = lock_file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_file)?;
+    guard.lock()?;
+    if end_file.is_file() {
+        return Ok(());
+    }
+    if running_pid(pid_file).is_some() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(pid_file);
+    session::process::detach(args, cwd, pid_file, blt_dir)?;
+    Ok(())
+}
+
+fn internal_skip_driver() -> bool {
+    env::var_os("BLT_LOOP_INTERNAL").as_deref() == Some(OsStr::new("1"))
+}
+
+pub(crate) fn ensure_work_driver(run: &Run) -> io::Result<()> {
+    let state = run.state();
+    if state.run_state() == "ended" || state.run_kind() == "cruise" || internal_skip_driver() {
+        return Ok(());
+    }
+    let args = vec![
+        OsString::from("_engine"),
+        OsString::from("work"),
+        OsString::from(&run.issue.id),
+    ];
+    start_driver_locked(
+        &args,
+        &run.issue.root,
+        &work_pid_path(state),
+        &work_lock_path(state),
+        &work_end_path(state),
+        run.issue.blt_dir.as_deref(),
+    )
+}
+
+pub(crate) fn ensure_cruise_driver(root: &Path, blt_dir: Option<&[u8]>) -> io::Result<()> {
+    if internal_skip_driver() {
+        return Ok(());
+    }
+    let paths = CruisePaths::new(root);
+    let args = vec![OsString::from("_engine"), OsString::from("cruise")];
+    start_driver_locked(&args, root, &paths.pid, &paths.lock, &paths.end, blt_dir)
+}
+
+pub(crate) fn run_driver(args: &[OsString], self_path: &Path) -> io::Result<u8> {
+    driver::run(args, self_path)
+}
+
+pub(crate) fn driver_write_pid(path: &Path) -> io::Result<()> {
+    write_own_pid(path)
+}
+
+pub(crate) fn read_settings(path: &Path) -> Vec<(String, String)> {
+    let bytes = fs::read(path).unwrap_or_default();
+    let mut out = Vec::new();
+    for line in text::lines(&bytes) {
+        if let Some(pos) = line.iter().position(|b| *b == b'=') {
+            out.push((
+                String::from_utf8_lossy(&line[..pos]).into_owned(),
+                String::from_utf8_lossy(&line[pos + 1..]).into_owned(),
+            ));
+        }
+    }
+    out
+}
+
+pub(crate) fn write_settings(path: &Path, settings: &[(String, String)]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = Vec::new();
+    for (key, value) in settings {
+        out.extend_from_slice(key.as_bytes());
+        out.push(b'=');
+        out.extend_from_slice(value.as_bytes());
+        out.push(b'\n');
+    }
+    let tmp = path.with_extension("loop-tmp");
+    fs::write(&tmp, out)?;
+    fs::rename(&tmp, path)
+}
+
+pub(crate) fn setting_value(settings: &[(String, String)], key: &str) -> String {
+    settings
+        .iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+}
+
+fn read_ids(path: &Path) -> Vec<String> {
+    let bytes = fs::read(path).unwrap_or_default();
+    text::lines(&bytes)
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+fn write_ids(path: &Path, ids: &[String]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = Vec::new();
+    for id in ids {
+        out.extend_from_slice(id.as_bytes());
+        out.push(b'\n');
+    }
+    let tmp = path.with_extension("loop-tmp");
+    fs::write(&tmp, out)?;
+    fs::rename(&tmp, path)
+}
+
+pub(crate) fn cruise_issues_remain(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    paths: &CruisePaths,
+    done: &[&[u8]],
+) -> bool {
+    let ids = with_queue_lock(paths, || read_queue(paths)).unwrap_or_default();
+    ids.iter().any(|id| {
+        !done.contains(&id.as_bytes())
+            && issue::load_at(
+                OsStr::new(id),
+                root.to_path_buf(),
+                blt_dir.map(<[u8]>::to_vec),
+            )
+            .ok()
+            .is_some_and(|issue| {
+                !matches!(
+                    SessionState::new(&issue).run_state().as_str(),
+                    "closed" | "stopped" | "ended"
+                )
+            })
+    })
+}
+
+pub(crate) fn closed_ids(events: &[u8]) -> Vec<&[u8]> {
+    text::lines(events)
+        .filter(|line| line.ends_with(b", closed"))
+        .filter_map(|line| line.strip_prefix(b"Step: closer "))
+        .filter_map(|rest| rest.split(|byte| *byte == b',').next())
+        .collect()
+}
+
+pub(crate) fn run_end_due(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    paths: &CruisePaths,
+    events: &[u8],
+    own: Option<&[u8]>,
+) -> bool {
+    let mut done = closed_ids(events);
+    done.extend(own);
+    !done.is_empty() && !cruise_issues_remain(root, blt_dir, paths, &done)
+}
+
+pub(crate) fn read_queue(paths: &CruisePaths) -> Vec<String> {
+    read_ids(&paths.queue)
+}
+
+pub(crate) fn read_roster(paths: &CruisePaths) -> Vec<String> {
+    read_ids(&paths.roster)
+}
+
+pub(crate) fn with_queue_lock<T>(paths: &CruisePaths, f: impl FnOnce() -> T) -> io::Result<T> {
+    fs::create_dir_all(&paths.dir)?;
+    let guard_path = paths.dir.join("queue.guard");
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&guard_path)?;
+    guard.lock()?;
+    Ok(f())
+}
+
+pub(crate) fn write_queue(paths: &CruisePaths, ids: &[String]) -> io::Result<()> {
+    write_ids(&paths.queue, ids)
+}
+
+pub(crate) fn write_roster(paths: &CruisePaths, ids: &[String]) -> io::Result<()> {
+    write_ids(&paths.roster, ids)
+}
+
+pub(crate) fn in_live_cruise_run(issue: &Issue, state: &SessionState) -> bool {
+    let Some(hash_dir) = state.dir.parent() else {
+        return false;
+    };
+    let paths = CruisePaths::from_hash_dir(hash_dir);
+    if !paths.settings.is_file() || paths.end.is_file() {
+        return false;
+    }
+    with_queue_lock(&paths, || read_queue(&paths))
+        .map(|ids| ids.iter().any(|id| id == &issue.id))
+        .unwrap_or(false)
+}
+
+pub(crate) fn remove_from_cruise_queue(root: &Path, id: &str) -> io::Result<()> {
+    let paths = CruisePaths::new(root);
+    if !paths.settings.is_file() || paths.end.is_file() {
+        return Ok(());
+    }
+    with_queue_lock(&paths, || -> io::Result<()> {
+        let mut ids = read_queue(&paths);
+        if ids.iter().any(|item| item == id) {
+            ids.retain(|item| item != id);
+            write_queue(&paths, &ids)?;
+        }
+        Ok(())
+    })?
+}
+
+pub(crate) struct StoppedInfo {
+    pub kind: String,
+    pub round: String,
+    pub signer: String,
+    pub answer: String,
+    pub reason: String,
+}
+
+pub(crate) fn stopped_path(state: &SessionState) -> PathBuf {
+    state.dir.join("stopped")
+}
+
+pub(crate) fn write_stopped(state: &SessionState, info: &StoppedInfo) -> io::Result<()> {
+    fs::create_dir_all(&state.dir)?;
+    let value = json!({
+        "kind": info.kind,
+        "round": info.round,
+        "signer": info.signer,
+        "answer": info.answer,
+        "reason": info.reason,
+    });
+    let tmp = state.dir.join("stopped.loop-tmp");
+    fs::write(&tmp, serde_json::to_vec(&value).map_err(io::Error::other)?)?;
+    fs::rename(&tmp, stopped_path(state))
+}
+
+pub(crate) fn read_stopped(state: &SessionState) -> Option<StoppedInfo> {
+    let bytes = fs::read(stopped_path(state)).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let field = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    Some(StoppedInfo {
+        kind: field("kind"),
+        round: field("round"),
+        signer: field("signer"),
+        answer: field("answer"),
+        reason: field("reason"),
+    })
+}
+
+pub(crate) fn statsline_path(state: &SessionState) -> PathBuf {
+    state.dir.join("statsline")
+}
+
+pub(crate) fn reported_path(state: &SessionState) -> PathBuf {
+    state.dir.join("reported")
+}
+
+pub(crate) fn run_blt(issue: &Issue, args: &[&str]) -> io::Result<()> {
+    let mut cmd = issue::command("blt", &issue.root)?;
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    if let Some(dir) = &issue.blt_dir {
+        cmd.env("BLT_DIR", os_from_bytes(dir));
+    }
+    let out = cmd.output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "blt failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+}
+
+pub(crate) fn wait_work(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
+    if run.state().run_kind() == "cruise" {
+        return wait_cruise_issue(run, timeout_secs);
+    }
+    let state_dir = run.state().dir.clone();
+    let state = SessionState {
+        dir: state_dir.clone(),
+        run_file: state_dir.join("run"),
+        roles_file: state_dir.join("roles"),
+    };
+    let events_path = work_events_path(&state);
+    let offset_path = work_offset_path(&state);
+    let end_path = work_end_path(&state);
+    if state.run_state() == "ended" && !end_path.is_file() {
+        let mut out = io::stdout().lock();
+        writeln!(
+            out,
+            "No session of {} is running or waiting to be reported.",
+            run.issue.id
+        )?;
+        return Ok(0);
+    }
+    let timeout = std::time::Duration::from_secs(timeout_secs);
+    let started = std::time::Instant::now();
+    let mut ended = false;
+    let mut saw_stop = false;
+    loop {
+        if end_path.is_file() {
+            ended = true;
+            break;
+        }
+        let (new, _) = peek_new_events(&events_path, &offset_path)?;
+        if !new.is_empty() && text::lines(&new).any(|line| line.starts_with(b"Stop: ")) {
+            saw_stop = true;
+            break;
+        }
+        if read_stop(&state).is_some() {
+            break;
+        }
+        if running_pid(&work_pid_path(&state)).is_none() && !end_path.is_file() {
+            ensure_work_driver(run)?;
+        }
+        if started.elapsed() >= timeout {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if end_path.is_file() {
+        ended = true;
+    }
+    let events = consume_events(&events_path, &offset_path)?;
+    let mut out = Vec::new();
+    out.extend_from_slice(&events);
+    if ended {
+        out.extend_from_slice(b"Next: none\n");
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(&out)?;
+        stdout.flush()?;
+        drop(stdout);
+        write_ended_run_file(&state)?;
+        for name in [
+            "stop",
+            "stop-event",
+            "answer",
+            "engine",
+            "events",
+            "events.offset",
+            "events.guard",
+            "end",
+            "driver.pid",
+            "driver.lock",
+            "reported",
+            "statsline",
+            "stopped",
+        ] {
+            let _ = fs::remove_file(state_dir.join(name));
+        }
+        return Ok(0);
+    }
+    let stop = read_stop(&state);
+    let loop_cmd = loop_command_owned(&run.issue, &run.loop_name);
+    if let Some(stop) = stop {
+        if !text::lines(&events).any(|line| line.starts_with(b"Stop: ")) {
+            out.extend_from_slice(&render_stop_block(&run.issue.id, &stop));
+        }
+        out.extend_from_slice(&stop_next_line(&stop));
+    } else if saw_stop {
+        out.extend_from_slice(
+            format!("Next: {loop_cmd} session wait {}\n", run.issue.id).as_bytes(),
+        );
+    } else {
+        out.extend_from_slice(b"running\n");
+        out.extend_from_slice(
+            format!("Next: {loop_cmd} session wait {}\n", run.issue.id).as_bytes(),
+        );
+    }
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&out)?;
+    stdout.flush()?;
+    Ok(0)
+}
+
+fn wait_cruise_issue(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
+    let state = SessionState {
+        dir: run.state().dir.clone(),
+        run_file: run.state().run_file.clone(),
+        roles_file: run.state().roles_file.clone(),
+    };
+    let paths = CruisePaths::new(&run.issue.root);
+    let offset_path = work_offset_path(&state);
+    let timeout = std::time::Duration::from_secs(timeout_secs);
+    let started = std::time::Instant::now();
+    let own = run.issue.id.as_bytes();
+    let stop_prefix = format!("Stop: {} ", run.issue.id);
+    let own_stop =
+        |events: &[u8]| text::lines(events).any(|line| line.starts_with(stop_prefix.as_bytes()));
+    let own_final = |events: &[u8]| {
+        matches!(state.run_state().as_str(), "closed" | "stopped" | "ended")
+            || closed_ids(events).contains(&own)
+    };
+    let root = run.issue.root.clone();
+    let blt_dir = run.issue.blt_dir.clone();
+    let end_due = |events: &[u8]| run_end_due(&root, blt_dir.as_deref(), &paths, events, Some(own));
+    let mut seen = Vec::new();
+    let mut saw_stop = false;
+    let mut ended = loop {
+        if paths.end.is_file() {
+            seen.extend(consume_events(&paths.events, &offset_path)?);
+            break true;
+        }
+        let timed_out = started.elapsed() >= timeout;
+        let (new, _) = peek_new_events(&paths.events, &offset_path)?;
+        let mut all = seen.clone();
+        all.extend_from_slice(&new);
+        let stopped = read_stop(&state).is_some() || own_stop(&all);
+        let other_runs = !stopped && own_final(&all) && !end_due(&all);
+        if stopped || other_runs || timed_out {
+            if !stopped && !timed_out {
+                pause_before_take(&paths.events);
+            }
+            seen.extend(consume_events(&paths.events, &offset_path)?);
+            if paths.end.is_file() {
+                seen.extend(consume_events(&paths.events, &offset_path)?);
+                break true;
+            }
+            saw_stop = own_stop(&seen);
+            if !timed_out
+                && !saw_stop
+                && read_stop(&state).is_none()
+                && own_final(&seen)
+                && end_due(&seen)
+            {
+                continue;
+            }
+            break false;
+        }
+        if running_pid(&paths.pid).is_none() && !paths.end.is_file() {
+            ensure_cruise_driver(&run.issue.root, run.issue.blt_dir.as_deref())?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    if !ended && paths.end.is_file() {
+        seen.extend(consume_events(&paths.events, &offset_path)?);
+        ended = true;
+    }
+    let loop_cmd = loop_command_owned(&run.issue, &run.loop_name);
+    let mut out = seen;
+    if ended {
+        out.extend_from_slice(b"Next: none\n");
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(&out)?;
+        stdout.flush()?;
+        drop(stdout);
+        let _ = fs::remove_dir_all(&paths.dir);
+        return Ok(0);
+    }
+    if let Some(stop) = read_stop(&state) {
+        if !text::lines(&out).any(|line| line.starts_with(b"Stop: ")) {
+            out.extend_from_slice(&render_stop_block(&run.issue.id, &stop));
+        }
+        out.extend_from_slice(&stop_next_line(&stop));
+    } else if saw_stop {
+        out.extend_from_slice(
+            format!("Next: {loop_cmd} session wait {}\n", run.issue.id).as_bytes(),
+        );
+    } else if matches!(state.run_state().as_str(), "closed" | "stopped" | "ended") {
+        out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
+    } else {
+        out.extend_from_slice(b"running\n");
+        out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
+    }
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&out)?;
+    stdout.flush()?;
+    Ok(0)
+}
+
+fn write_ended_run_file(state: &SessionState) -> io::Result<()> {
+    let mut lines = Vec::new();
+    if state.run_file.is_file() {
+        let bytes = fs::read(&state.run_file)?;
+        for line in text::lines(&bytes) {
+            if !line.starts_with(b"state=") {
+                lines.extend_from_slice(line);
+                lines.push(b'\n');
+            }
+        }
+    }
+    lines.extend_from_slice(b"state=ended\n");
+    fs::write(&state.run_file, lines)
+}

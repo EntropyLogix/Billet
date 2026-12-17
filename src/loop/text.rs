@@ -26,12 +26,17 @@ pub const USAGE: &str = r#"Usage:
                                   --no-audit: take without audit, only
                                   when the person said so
   blt-loop work ID [--profile NAME] [--rounds N]
-                                  supervisor: run the whole loop for one issue;
+                                  supervisor: run the whole loop for one issue
+                                  in one background engine;
                                   --profile NAME: that profile; else the
                                   default of your agent (loop file);
                                   N limits contract audits and review rounds,
                                   each on its own (default: "rounds" of the
                                   profile, else 3)
+  blt-loop answer ID ANSWER [KEY=VALUE...] --reason TEXT
+                                  answer a stop of a run: prepare, rework,
+                                  one-more-round, one-more-audit, go-to-dev,
+                                  again or stop
   blt-loop archive ID...          archivist: sum up closed issues, remove other docs
   blt-loop config [--show]        configurator: the project's worktrees and
                                   the agent and model of each role;
@@ -64,9 +69,14 @@ Internal forms, for agents, not for people:
     blt-loop session answer ID QUESTION-FILE
     blt-loop session stop ID
     blt-loop session probe AGENT MODEL EFFORT
-    blt-loop navigate cruise ID... [--profile NAME]
-                                  navigator: run dev, lead audit and closer
-                                  in order; stop after each lead decision
+    blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N]
+                                  navigator: run the loop in one background
+                                  engine; waits, prints events, stops and
+                                  Next; --parallel N runs up to N issues at
+                                  the same time; --rounds N sets the limits
+    blt-loop navigate cruise stop [ID...]
+                                  navigator: stop the running sessions of
+                                  those issues and take them out of the run
     blt-loop navigate make
     blt-loop navigate place DIR
     blt-loop navigate commit

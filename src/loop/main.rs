@@ -1,9 +1,12 @@
 mod accept;
+mod answer;
 mod archive;
 mod close;
+mod close_lock;
 mod config;
 mod contract_role;
 mod cruise;
+mod engine;
 mod fingerprint;
 mod issue;
 mod jq_text;
@@ -26,6 +29,7 @@ mod test_git;
 mod text;
 #[cfg(unix)]
 mod unix;
+mod usage;
 mod version;
 mod work;
 
@@ -229,6 +233,8 @@ fn run() -> io::Result<u8> {
         b"receive" => receive::run(rest, &self_path),
         b"work" => work::run(rest, &self_path),
         b"session" => session::run(rest, &self_path),
+        b"answer" => answer::run(rest, &self_path),
+        b"_engine" => engine::run_driver(rest, &self_path),
         b"designer" => renamed(command, b"design", rest, &self_path),
         b"architect" => renamed(command, b"arch", rest, &self_path),
         b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),

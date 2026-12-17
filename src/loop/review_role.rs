@@ -513,11 +513,12 @@ fn contract_notes_ids(issue: &Issue) -> String {
 }
 
 pub(crate) fn prepared_for(role: &str, prepared: &str) -> &'static str {
-    if prepared.contains(&format!("{role} not needed")) {
+    let choices = status::preparation_choices(prepared);
+    if choices.contains(&format!("{role} not needed")) {
         "not needed"
-    } else if prepared.contains(&format!("{role} done by hand")) {
+    } else if choices.contains(&format!("{role} done by hand")) {
         "done by hand"
-    } else if prepared.contains(&format!("{role} needed")) {
+    } else if choices.contains(&format!("{role} needed")) {
         "needed, not reviewed"
     } else {
         "not reviewed, not asked"

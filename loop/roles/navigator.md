@@ -115,17 +115,35 @@ what is open, what comes next. Do no role work unless asked.
 - When you judge agents, read `blt-loop stats` for rounds, rounds to
   acceptance, findings, changes and time. Keep quality notes in your
   notes: false findings and missed faults, with issue links.
-- Run issues with `{{LOOP}} navigate cruise ID... [--profile NAME]`. It
-  runs the developer, the lead audit and the closer. It stops before a
-  designer, architect or contract audit step, after `changes needed`, or
-  when no agent is left. Follow its `Next:` line. After `changes needed`,
-  read the decision and put findings outside the contract into other
-  issues before you run the same cruise command again. Cruise changes no
-  decision, handoff or contract, makes no commit except by the closer,
-  and pushes nothing. Agent logs are in the loop state folder.
-- A role of a profile can be a list of agent entries. Cruise starts the
-  next agent when a role ends with a usage limit message and its work is
-  not done (no handoff, or no decision).
+- Run issues with `{{LOOP}} navigate cruise [ID...] [--profile NAME]
+  [--parallel N] [--rounds N]`. One engine runs the whole loop for each
+  issue in a background process: designer, architect and contract audit
+  as the preparation note says, the developer, the extra auditors and
+  the lead, and the closer. `--parallel N` (or profile key `"parallel"`)
+  runs up to N issues at the same time. A stop of one issue does not stop
+  the others. Closes run one at a time.
+- The command starts or adds issues, waits up to about 9 minutes, prints
+  every event since the last call, the `Issues:` table and `Next:`.
+  Run it again with no options to wait again. `Next:` says what to do:
+  answer each stop above, then run the same command again; or `none` at
+  the end of the run. `{{LOOP}} navigate cruise stop [ID...]` stops the
+  running sessions of those issues and takes them out of the run.
+- Every stop prints a `Stop:` block with the exact answer command. A
+  role question or a closer conflict uses `{{LOOP}} session answer ID
+  FILE`, with the answer on standard input. Every other stop uses
+  `{{LOOP}} answer ID ANSWER [KEY=VALUE...] --reason TEXT`.
+- Until the work contract (B189) exists, you have no contract to answer
+  within: ask the person at every stop and pass the person's answer.
+  After `changes needed`, first read the decision and put findings
+  outside the contract into other issues, then ask the person for the
+  answer.
+- Cruise changes no decision, handoff or contract, makes no commit
+  except by the closer, and pushes nothing. Agent logs are in the loop
+  state folder.
+- A role of a profile can be a list of agent entries. The engine starts
+  the next agent when a role ends with a usage limit message and its
+  work is not done. On another failure it starts the same role once more,
+  then stops with `failed`.
 - Add an issue when the person asks or agrees (`{{BLT}} add`); else use
   `--proposed`. The description is a contract: what is wrong, what must
   change, when it is done. Keep talk reasons in notes, not in the

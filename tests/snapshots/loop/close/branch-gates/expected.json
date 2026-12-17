@@ -3,6 +3,18 @@
     "files": {
       "work/.blt/docs/100000000a/review/round-01/handoff.md": {
         "file": "# Handoff: B1, round 01\n\nWorktree: <case>/code\nBranch: b1\n\nFingerprint: HEAD <commit:b1> diff e69de29bb2d1 untracked e69de29bb2d1\nChange: c7a1c8283603a861b9a3ecb8fe986d1e395e9aac\nChange base: <commit:init>\nChange tree: fd955c9a324423ff884547cb1710abbbd61dbefd\n"
+      },
+      "xdg/state/blt-loop": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111": {
+        "directory": true
+      },
+      "xdg/state/blt-loop/1111111111111111/close.guard": {
+        "file": ""
+      },
+      "xdg/state/blt-loop/1111111111111111/close.lock": {
+        "file": "kind=by hand\nid=B1\npid=\n"
       }
     },
     "status": 0,
@@ -89,7 +101,8 @@
       "work/.git/refs/heads/main": {
         "file": "<commit:close>\n"
       },
-      "work/.git/worktrees/code/loop-close-gates-100000000a-01": null
+      "work/.git/worktrees/code/loop-close-gates-100000000a-01": null,
+      "xdg/state/blt-loop/1111111111111111/close.lock": null
     },
     "status": 0,
     "stderr": "",

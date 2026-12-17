@@ -1,7 +1,7 @@
 use crate::issue::{self, value};
 use crate::session::{self, Run};
 use crate::session_state::{self, set_value};
-use crate::{close, config, proposals, review_role, status, text};
+use crate::{close, config, engine, proposals, review_role, status, text};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -269,6 +269,16 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let mut attached = false;
     let mut stopped_run = String::new();
     let mut stopped_reason = String::new();
+    let engine_run = value(&run.state().run_file, "engine").as_deref() == Some("1");
+    if (run.state().run_state() == "running" && run.state().run_kind() == "cruise")
+        || engine::in_live_cruise_run(&run.issue, run.state())
+    {
+        let message = format!(
+            "{} has a running run or session; work starts no second one.",
+            run.issue.id
+        );
+        return Ok(deny(message.as_bytes(), &[session::wait_or_stop(&run)]));
+    }
     if run.state().run_state() == "running" && run.state().run_kind() == "one" {
         return Ok(deny(
             format!(
@@ -279,18 +289,25 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             &[session::wait_or_stop(&run)],
         ));
     }
-    if run.state().run_state() == "running" && run.state().roles_file.is_file() {
-        let mut active = false;
-        for dir in run.state().session_dirs() {
-            if run.state().session_running(&dir)
-                || run.state().question_pending(&run.issue.root, &dir)
-            {
-                active = true;
+    if run.state().run_state() == "running"
+        && run.state().run_kind() == "work"
+        && run.state().roles_file.is_file()
+    {
+        if !engine_run {
+            let mut active = false;
+            for dir in run.state().session_dirs() {
+                if run.state().session_running(&dir)
+                    || run.state().question_pending(&run.issue.root, &dir)
+                {
+                    active = true;
+                }
             }
-        }
-        if !active && let Some(reason) = work_limit_stop(&run) {
-            stopped_run = value(&run.state().run_file, "started").unwrap_or_default();
-            stopped_reason = reason;
+            if !active && let Some(reason) = work_limit_stop(&run) {
+                stopped_run = value(&run.state().run_file, "started").unwrap_or_default();
+                stopped_reason = reason;
+            } else {
+                attached = true;
+            }
         } else {
             attached = true;
         }
@@ -389,6 +406,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         out.extend_from_slice(&run.loop_name);
         out.extend_from_slice(b" config\n");
     }
+    out.extend_from_slice(
+        b"Stops:   the supervisor asks the person; it answers only the preparation and the auditors\n",
+    );
     let table = fs::read(&run.state().roles_file).unwrap_or_default();
     let extras = text::lines(&table)
         .filter(|line| line.starts_with(b"audit-"))
@@ -448,5 +468,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         ],
     )?;
     stdout.flush()?;
+    drop(stdout);
+    engine::ensure_work_driver(&run)?;
     Ok(0)
 }

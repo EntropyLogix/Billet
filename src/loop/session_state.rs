@@ -299,7 +299,7 @@ impl SessionState {
             if let Some((_, who, text)) = note_fields(line) {
                 match who {
                     "contract-auditor" if text.starts_with("contract audit: ") => decision = "",
-                    "supervisor" if text.starts_with("contract audit: ") => {
+                    "supervisor" | "navigator" if text.starts_with("contract audit: ") => {
                         let rest = &text["contract audit: ".len()..];
                         for (name, tag) in [
                             ("one more audit", "one more audit"),
@@ -371,7 +371,7 @@ impl SessionState {
             .split_terminator('\n')
             .filter(|line| {
                 note_fields(line).is_some_and(|(_, who, text)| {
-                    who == "supervisor"
+                    matches!(who, "supervisor" | "navigator")
                         && text
                             .strip_prefix("contract audit: one more audit")
                             .is_some_and(|after| {
@@ -595,6 +595,7 @@ mod tests {
             docs: "docs".to_string(),
             notes: String::new(),
             depends_on: Vec::new(),
+            blockers: Vec::new(),
             history: String::new(),
             rounds: 1,
             reopen_rounds: 0,

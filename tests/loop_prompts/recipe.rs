@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-pub const TOOLS: &[&str] = &["blt", "git", "gh", "claude", "codex", "agy", "opencode"];
+pub const TOOLS: &[&str] = &[
+    "blt", "git", "gh", "claude", "codex", "agy", "opencode", "devin",
+];
 
 pub struct Recipe {
     pub unix_only: bool,

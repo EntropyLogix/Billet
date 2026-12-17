@@ -66,9 +66,14 @@ lead. The issue stays in review until close. No role runs accept.
 
 `blt-loop work ID [--profile NAME] [--rounds N]` makes the agent in the
 person's session the supervisor of one issue. It starts every role in a
-new, clean, non-interactive session (`claude`, `codex`, `agy` or `opencode`), waits for it, gives its questions to
-the person, and gives the answers back to the same session. The loop by
-hand stays as it is.
+new, clean, non-interactive session (`claude`, `codex`, `agy`, `opencode`
+or `devin`), waits for it, gives its questions to the person, and gives
+the answers back to the same session. The loop by hand stays as it is.
+
+In Devin, the shell tool moves a command with no output to the background
+after about 10 seconds. The supervisor waits for the same `session wait`
+command with `get_output` until it ends, so a wait of up to about 9
+minutes works.
 
 - A proposal waits until a person approves it. For an open issue, or one
   claimed by the designer, the architect or the contract auditor, the
@@ -153,13 +158,15 @@ file.
 ```
 
 - A profile has every role, and each entry has `agent` (`claude`,
-  `codex`, `agy` or `opencode`), `model` and `effort`. For `opencode`,
-  `model` is `provider/model` and `effort` is its variant. There are no
+  `codex`, `agy`, `opencode` or `devin`), `model` and `effort`. For
+  `opencode`, `model` is `provider/model` and `effort` is its variant. For
+  `devin`, `model` is a model UID or family name from `devin models list`;
+  Devin has no effort option, so `effort` is ignored. There are no
   defaults in code and nothing is taken from another profile or role.
   Only for `agy` may `effort` be `""`: then the session gets no `--effort`
   and the model uses its own level. Use it for a model name with a level
-  and for an Orchestrator model, which do not take `--effort`. The key
-  stays required.
+  and for an Orchestrator model, which do not take `--effort`. For
+  `devin`, `effort` may also be `""`. The key stays required.
 - A role may be one entry or a list of entries of this form. The first
   entry is used. Cruise uses the next entry when the role ends with a
   usage limit message from the agent and its work is not done (no handoff,
@@ -173,9 +180,10 @@ file.
   comes before it. `config --show` shows it after the profile name, for
   example `Profile mixed (default), rounds: 3`.
 - `default` is a profile name, or an object that maps an agent to a profile,
-  for example `"default": {"claude": "claude", "opencode": "opencode", "codex": "codex", "agy": "agy"}`.
-  Keys are `claude`, `codex`, `agy`, `opencode` and `*`. Without `--profile`, `work`
-  takes the profile of the agent of its own session. With no
+  for example `"default": {"claude": "claude", "opencode": "opencode", "codex": "codex", "agy": "agy", "devin": "devin"}`.
+  Keys are `claude`, `codex`, `agy`, `opencode`, `devin` and `*`. Without
+  `--profile`, `work` takes the profile of the agent of its own session.
+  With no
   entry for that agent, or when blt-loop cannot tell the agent, it takes the
   `*` profile; with none, it refuses and names the agent. `--profile NAME`
   chooses another profile for one run. The `Profile:` line of `work` says
@@ -185,17 +193,18 @@ file.
   own session.
 - `work` checks the whole file first and lists every problem at once. For
   the chosen profile it also checks that each agent is on PATH and has the
-  blt-loop skill: `claude` in `~/.claude/skills/blt-loop/`, `codex` in
-  `~/.agents/skills/blt-loop/`, `agy` in
+  blt-loop skill: `claude` in `~/.claude/skills/blt-loop/`, `codex` and
+  `devin` in `~/.agents/skills/blt-loop/`, `agy` in
   `~/.gemini/antigravity-cli/skills/blt-loop/` or
   `~/.gemini/config/skills/blt-loop/`, and `opencode` in
   `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/blt-loop/` (OpenCode also
-  finds the `~/.claude` and `~/.agents` copies). Model and effort names are
-  passed to the agent as they are.
+  finds the `~/.claude` and `~/.agents` copies). Model names are passed to
+  the agent as they are; `effort` is ignored for `devin`.
 - Without the file, or without `"supervisor"`, every role runs in the agent of the supervisor
   (`claude` when `CLAUDECODE=1`, `codex` when `CODEX_THREAD_ID` is set,
   `agy` when `ANTIGRAVITY_AGENT=1`, `opencode` when `OPENCODE=1` or
-  `OPENCODE_SESSION_ID` is set),
+  `OPENCODE_SESSION_ID` is set, `devin` when `DEVIN_TRACEPARENT` is set or
+  `AI_AGENT` starts with `devin`),
   with that agent's default model and effort, and one extra auditor. When
   blt-loop cannot tell the agent, `work` refuses and names `blt-loop config`.
   `--profile NAME` needs `"supervisor"`.
@@ -231,21 +240,28 @@ Role sessions:
   (every tool call is approved; the `agy` denylist still applies).
   `opencode run --auto --format json --model M#E` with the prompt `@blt-loop ROLE ID`
   (every tool call that is not denied is approved).
+  `devin --process-model in-process --permission-mode dangerous --respect-workspace-trust false --model M --export FILE -p TEXT`
+  with a prompt that starts with `/agents:blt-loop dev ID`
+  (every tool call is approved; Devin has no effort option).
   `claude`, `codex` and `agy` get `--add-dir` for Root, the code worktree
-  and the session's own temporary directory. `opencode` runs in Root and
-  has no `--add-dir`. These permissions are fixed in the code. Codex gets
-  no network. `agy` and `opencode` are not limited to these directories,
-  unlike `claude` and `codex`: they can write any file the person can
-  write, and they have network access, unlike `codex`.
-- blt-loop reads the session id of `codex` (`thread_id`), `agy` (the
-  first `conversation_id`) and `opencode` (`sessionID`) from the log when
-  the session ends. An answer resumes the same session (`agy --conversation ID`,
-  `opencode --session ID`); without the id `session answer` refuses.
+  and the session's own temporary directory. `opencode` and `devin` run in
+  Root and have no `--add-dir`. These permissions are fixed in the code.
+  Codex gets no network. `agy`, `opencode` and `devin` are not limited to
+  these directories, unlike `claude` and `codex`: they can write any file
+  the person can write, and they have network access, unlike `codex`.
+- Each role session writes its standard output and error to `log` in its
+  folder in the loop state folder. blt-loop reads the session id of
+  `codex` (`thread_id`), `agy` (the first `conversation_id`) and
+  `opencode` (`sessionID`) from the log, and of `devin` from its
+  `--export` file (`session_id`), when the session ends. An answer
+  resumes the same session (`agy --conversation ID`,
+  `opencode --session ID`, `devin --resume ID`); without the id
+  `session answer` refuses.
 - Each session of `work` and of `session one` starts with the explicit skill call of its role (for
-  example `/blt-loop dev ID`, `$blt-loop dev ID` or `@blt-loop dev ID`) and
-  the text of `roles/supervised.md` (for `claude` as
-  `--append-system-prompt`; for `codex`, `agy` and `opencode` after the
-  call, with an empty line between them). A role that needs the person
+  example `/blt-loop dev ID`, `$blt-loop dev ID`, `@blt-loop dev ID` or
+  `/agents:blt-loop dev ID`) and the text of `roles/supervised.md` (for
+  `claude` as `--append-system-prompt`; for `codex`, `agy`, `opencode` and
+  `devin` after the call, with an empty line between them). A role that needs the person
   writes its question in `.blt/docs/KEY/questions/NN-ROLE.md` and ends;
   the answer is added to the same file, and the same session goes on.
   A role started this way gets `roles/supervised-role.md` after its role
@@ -259,8 +275,9 @@ Role sessions:
   last line is its current state. `started` is the first start;
   `part_started` is the start of the part that the line ends, and `run` is
   the start of the `work` or `session one` run. `work` also adds a line
-  with role `supervisor` and the session id of its own agent (not for an
-  agent that blt-loop does not know). When a closer session ends without a
+  with role `supervisor` and the session id of its own agent when it is
+  known (Devin has no session id in its environment, so its line has
+  none). When a closer session ends without a
   pending question and the issue is closed with uncommitted files,
   blt-loop commits the issue files once (if only the commit is left) and
   saves `Commit: HASH SUBJECT` or `Not committed: TEXT`, without changing

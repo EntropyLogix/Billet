@@ -63,7 +63,11 @@ struct AuditRole {
 }
 
 fn own_agent() -> &'static str {
-    if env::var_os("CLAUDECODE").as_deref() == Some(OsStr::new("1")) {
+    if env::var_os("DEVIN_TRACEPARENT").is_some_and(|v| !v.is_empty())
+        || env::var_os("AI_AGENT").is_some_and(|v| v.as_encoded_bytes().starts_with(b"devin"))
+    {
+        "devin"
+    } else if env::var_os("CLAUDECODE").as_deref() == Some(OsStr::new("1")) {
         "claude"
     } else if env::var_os("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty()) {
         "codex"

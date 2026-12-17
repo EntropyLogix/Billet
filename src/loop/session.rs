@@ -115,7 +115,11 @@ fn need_run(run: &Run) -> Result<(), u8> {
 }
 
 pub(crate) fn own_agent() -> String {
-    if env::var_os("CLAUDECODE").as_deref() == Some(OsStr::new("1")) {
+    if env::var_os("DEVIN_TRACEPARENT").is_some_and(|v| !v.is_empty())
+        || env::var_os("AI_AGENT").is_some_and(|v| v.as_encoded_bytes().starts_with(b"devin"))
+    {
+        "devin".to_string()
+    } else if env::var_os("CLAUDECODE").as_deref() == Some(OsStr::new("1")) {
         "claude".to_string()
     } else if env::var_os("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty()) {
         "codex".to_string()
@@ -843,6 +847,11 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
             "call",
             format!("@blt-loop {}", role.call).as_bytes(),
         ),
+        "devin" => info_field(
+            &mut info,
+            "call",
+            format!("/agents:blt-loop {}", role.call).as_bytes(),
+        ),
         _ => info_field(
             &mut info,
             "call",
@@ -1369,10 +1378,15 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
         );
     }
     let agent = value(&info, "agent").unwrap_or_default();
-    let needs_sid = matches!(agent.as_str(), "codex" | "agy" | "opencode");
+    let needs_sid = matches!(agent.as_str(), "codex" | "agy" | "opencode" | "devin");
     if needs_sid && value(&info, "sid").unwrap_or_default().is_empty() {
+        let source = if agent == "devin" {
+            "export file"
+        } else {
+            "log"
+        };
         let message = format!(
-            "the {agent} session id of {} is not in its log, so blt-loop cannot resume it.",
+            "the {agent} session id of {} is not in its {source}, so blt-loop cannot resume it.",
             run.state().session_name(&found)
         )
         .into_bytes();
@@ -1517,9 +1531,13 @@ fn session_probe(rest: &[OsString]) -> io::Result<u8> {
         model: String::from_utf8_lossy(rest[1].as_encoded_bytes()).into_owned(),
         effort: String::from_utf8_lossy(rest[2].as_encoded_bytes()).into_owned(),
     };
-    if !matches!(agent.as_str(), "claude" | "codex" | "agy" | "opencode") {
+    if !matches!(
+        agent.as_str(),
+        "claude" | "codex" | "agy" | "opencode" | "devin"
+    ) {
         return crate::refuse(
-            format!("unsupported agent \"{agent}\"; use claude, codex, agy or opencode").as_bytes(),
+            format!("unsupported agent \"{agent}\"; use claude, codex, agy, opencode or devin")
+                .as_bytes(),
             None,
         );
     }
@@ -1541,7 +1559,7 @@ fn session_probe(rest: &[OsString]) -> io::Result<u8> {
     let dirs = vec![path_bytes(&tmp).into_owned()];
     let prompt =
         b"Run this shell command: printf '%s-%s' blt-loop probe-ok\nThen reply with its output only.";
-    let args = process::agent_args(&setting, false, sid.as_bytes(), &dirs, b"", prompt);
+    let args = process::agent_args(&setting, false, sid.as_bytes(), &dirs, b"", prompt, None);
     let result = process::launch_captured(&args, &tmp, &tmp);
     let _ = fs::remove_dir_all(&tmp);
     let result = result?;

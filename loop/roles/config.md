@@ -47,13 +47,16 @@ issue in progress keeps the worktree its handoff records.
   a new session") come before the value.
 - `supervisor` is optional. With no `supervisor`, every role runs in the
   agent of the person's session, with its default model and effort.
-- A profile has every role. Each entry has `agent` (`claude`, `codex`, `agy`
-  or `opencode`), `model` and `effort`, and no other key. Nothing is taken
-  from another profile or role. For `opencode`, `model` is `provider/model`
-  and `effort` is its variant.
-- For `agy` only, `effort` may be `""`: no `--effort`, and the model uses
-  its own level. Use it when the model name has a level (for example
-  `-low`) or is an Orchestrator model; these do not take `--effort`.
+- A profile has every role. Each entry has `agent` (`claude`, `codex`, `agy`,
+  `opencode` or `devin`), `model` and `effort`, and no other key. Nothing is
+  taken from another profile or role. For `opencode`, `model` is
+  `provider/model` and `effort` is its variant. For `devin`, `model` is a
+  model UID or family name from `devin models list`; Devin has no effort
+  option, so `effort` is ignored.
+- For `agy` and `devin`, `effort` may be `""`. For `agy`, the session gets
+  no `--effort` and the model uses its own level. Use it when the model
+  name has a level (for example `-low`) or is an Orchestrator model; these
+  do not take `--effort`. Devin never gets `--effort`.
 - `extra` lists the extra auditors, numbered from 2. `[]` means the lead
   alone.
 - `rounds` is optional, a whole number from 1 to 9999: the limit of contract
@@ -61,9 +64,9 @@ issue in progress keeps the worktree its handoff records.
   is 3. `--rounds N` comes before it.
 - `default` is a profile name, or an object that maps an agent to a profile:
   `{"claude": "main", "opencode": "other", "*": "main"}`. Keys are
-  `claude`, `codex`, `agy`, `opencode` and `*`. `work` takes the profile of the agent of its own
-  session, else the `*` profile; with neither, it refuses. `--profile NAME`
-  chooses another for one run.
+  `claude`, `codex`, `agy`, `opencode`, `devin` and `*`. `work` takes the
+  profile of the agent of its own session, else the `*` profile; with
+  neither, it refuses. `--profile NAME` chooses another for one run.
 - `navigator_commit` is optional: `"on"` commits the navigator notes
   after each notes edit; `"off"` (also with no key) does not. When the
   notes are inside the project repository, the header warns that the
@@ -100,12 +103,13 @@ issue in progress keeps the worktree its handoff records.
    are.
 6. Profile: make one only when the person wants one; a file with only
    `"invoke"` is valid. Ask its name, and the agent, model and effort of
-   each role, how many extra auditors with which agents, and `rounds`
-   (no key means 3). Do not make up model names: you may propose one, and
-   the person says yes to each. With two or more profiles, ask which
-   profile each agent takes (`default` as an object, `*` for the rest).
-   Keep the loop file's `navigator` (including `model`), `receive`,
-   `navigator_commit` and `stats` keys as they are.
+   each role (for `devin`, `effort` is ignored; use `""`), how many extra
+   auditors with which agents, and `rounds` (no key means 3). Do not make
+   up model names: you may propose one, and the person says yes to each.
+   With two or more profiles, ask which profile each agent takes
+   (`default` as an object, `*` for the rest). Keep the loop file's
+   `navigator` (including `model`), `receive`, `navigator_commit` and
+   `stats` keys as they are.
 7. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.
@@ -114,7 +118,8 @@ issue in progress keeps the worktree its handoff records.
    `{{BLT}} check`.
 9. For each changed profile, run one probe for each different agent,
    model and effort: `{{LOOP}} session probe AGENT MODEL EFFORT`, or
-   `{{LOOP}} session probe agy MODEL ""` for an empty effort. Give
+   `{{LOOP}} session probe agy MODEL ""`, or
+   `{{LOOP}} session probe devin MODEL ""` for an empty effort. Give
    each result. A failed probe means the agent refused the model or
    effort, or cannot run commands here; show its output.
 

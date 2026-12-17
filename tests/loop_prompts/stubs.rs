@@ -57,7 +57,7 @@ pub fn install(
     exe: &Path,
     stubs: &BTreeMap<String, Vec<StubReply>>,
 ) -> Result<(), String> {
-    let mut names: Vec<&str> = vec!["gh", "claude", "codex", "agy", "opencode"];
+    let mut names: Vec<&str> = vec!["gh", "claude", "codex", "agy", "opencode", "devin"];
     for tool in stubs.keys() {
         if !names.contains(&tool.as_str()) {
             names.push(tool);

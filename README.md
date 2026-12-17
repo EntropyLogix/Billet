@@ -715,8 +715,8 @@ machine, run `loop/install.sh --alias NAME`; see [Installation
 details](#installation-details). In Google
 Antigravity (`agy`), start a role with `/blt-loop dev ID`; in OpenCode, use
 `@blt-loop dev ID`. `blt-loop work ID` can run role sessions in `claude`,
-`codex`, `agy` or `opencode`; `agy` and `opencode` role sessions are not
-limited to the project, and they have network access (see
+`codex`, `agy`, `opencode` or `devin`; `agy`, `opencode` and `devin` role
+sessions are not limited to the project, and they have network access (see
 [`loop/README.md`](loop/README.md#supervisor)).
 Start the designer with `blt-loop design ID`, the architect with
 `blt-loop arch ID`, and the navigator with `blt-loop navigate`.

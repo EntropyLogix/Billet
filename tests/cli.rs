@@ -8701,6 +8701,8 @@ fn loop_command_at(program: &Path, dir: &Path, args: &[&str], command_on_path: b
         .env_remove("ANTIGRAVITY_APP_DATA_DIR")
         .env_remove("OPENCODE")
         .env_remove("OPENCODE_SESSION_ID")
+        .env_remove("AI_AGENT")
+        .env_remove("DEVIN_TRACEPARENT")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("CODEX_HOME")
@@ -11685,6 +11687,7 @@ impl Closer {
                 && !entry.join("codex").exists()
                 && !entry.join("agy").exists()
                 && !entry.join("opencode").exists()
+                && !entry.join("devin").exists()
         }));
         command
             .env("PATH", test_paths::join(entries))
@@ -12337,9 +12340,11 @@ printf '%s\0' "$@" >"$call.tmp" && mv "$call.tmp" "$call"
 resume=no
 text=
 prev=
+export_path=
 for a in "$@"; do
     [ "$prev" = --append-system-prompt ] && text=$a
-    if [ "$a" = -r ] || [ "$a" = resume ] || [ "$a" = --conversation ]; then resume=yes; fi
+    [ "$prev" = --export ] && export_path=$a
+    if [ "$a" = -r ] || [ "$a" = resume ] || [ "$a" = --conversation ] || [ "$a" = --resume ]; then resume=yes; fi
     prev=$a
 done
 if [ "$name" = codex ]; then
@@ -12355,6 +12360,9 @@ if [ "$name" = opencode ]; then
     text=$prev
     [ -n "${FAKE_BRACE_NOISE:-}" ] && printf '{not json\n'
     [ -n "${FAKE_NO_ID:-}" ] || printf '{"type":"step_start","sessionID":"ses-%s"}\n' "$$"
+fi
+if [ "$name" = devin ]; then
+    text=$prev
 fi
 act=${FAKE_ACT:-done}
 [ "$resume" = yes ] && act=${FAKE_RESUME:-done}
@@ -12392,6 +12400,9 @@ case $act in
     *) [ "$name" = opencode ] || echo done ;;
 esac
 status=$?
+if [ "$name" = devin ] && [ -n "$export_path" ] && [ -z "${FAKE_NO_ID:-}" ] && [ "$act" != fail ] && [ "$act" != probe ] && [ "$act" != sleep ]; then
+    printf '{"schema_version":"ATIF-v1.7","session_id":"devin-%s"}\n' "$$" >"$export_path"
+fi
 if [ "$name" = opencode ] && [ "$act" != fail ] && [ "$act" != probe ] && [ "$act" != sleep ]; then
     if [ -n "${FAKE_NO_ID:-}" ]; then
         printf '{"type":"text","part":{"type":"text","text":"done"}}\n'
@@ -12465,6 +12476,7 @@ impl Supervised {
                 && !entry.join("codex").exists()
                 && !entry.join("agy").exists()
                 && !entry.join("opencode").exists()
+                && !entry.join("devin").exists()
         }));
         command
             .env("PATH", test_paths::join(entries))
@@ -13916,7 +13928,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let err = s.refused(&["work", &id, "--profile", "nope"], &[], "is not valid:");
     assert!(
         err.contains(&format!(
-            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\" or \"opencode\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
             file.display()
         )),
         "{err}"
@@ -13931,7 +13943,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     s.refused(
         &["work", &id, "--profile", "nope"],
         &[],
-        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\" or \"opencode\"\n- --profile: no profile named \"nope\"\n",
+        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"\n- --profile: no profile named \"nope\"\n",
     );
     s.write_loop_file(&mixed_loop_file(&profile_json("", "nobody")));
     s.refused(&["work", &id], &[], "unsupported agent \"nobody\"");
@@ -14102,7 +14114,7 @@ fn loop_work_takes_the_default_profile_of_the_agent() {
     s.refused(
         &["work", &id],
         &[],
-        "- supervisor.default: unknown agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"*\"\n- supervisor.default.codex: no profile named \"gone\"\n- supervisor.default.agy: not a text\n",
+        "- supervisor.default: unknown agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"*\"\n- supervisor.default.codex: no profile named \"gone\"\n- supervisor.default.agy: not a text\n",
     );
     s.write_loop_file(&agent_map_file("{}"));
     s.refused(&["work", &id], &[], "\n- supervisor.default: no entry\n");
@@ -14902,6 +14914,22 @@ fn opencode_profile(dev_model: &str, dev_effort: &str) -> String {
 }
 
 #[cfg(unix)]
+fn devin_profile(dev_model: &str, dev_effort: &str) -> String {
+    format!(
+        r#"{{
+      "designer":  {{"agent": "devin", "model": "model-devin", "effort": ""}},
+      "architect": {{"agent": "devin", "model": "model-devin", "effort": ""}},
+      "dev":       {{"agent": "devin", "model": "{dev_model}", "effort": "{dev_effort}"}},
+      "audit": {{
+        "lead":  {{"agent": "devin", "model": "model-devin", "effort": "high"}},
+        "extra": []
+      }},
+      "closer":    {{"agent": "devin", "model": "model-devin", "effort": ""}}
+    }}"#
+    )
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_file_accepts_agy_and_its_empty_effort() {
     let s = Supervised::new("sagy-file", &["claude", "codex", "agy"]);
@@ -14946,7 +14974,7 @@ fn loop_file_accepts_agy_and_its_empty_effort() {
     s.refused(
         &["work", &id],
         &[],
-        "- supervisor.profiles.p.audit.lead.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\" or \"opencode\"\n",
+        "- supervisor.profiles.p.audit.lead.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"\n",
     );
 }
 
@@ -15187,7 +15215,7 @@ fn loop_probe_runs_agy() {
     s.refused(
         &["session", "probe", "gemini", "gem", "high"],
         &[],
-        "unsupported agent \"gemini\"; use claude, codex, agy or opencode",
+        "unsupported agent \"gemini\"; use claude, codex, agy, opencode or devin",
     );
 }
 
@@ -15490,6 +15518,269 @@ fn loop_probe_runs_opencode() {
         "{:?}",
         calls[0]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_without_a_loop_file_in_devin_and_its_skill_check() {
+    let s = Supervised::new("sdevin-nofile", &[]);
+    let fake = s.root.join("bin/devin");
+    fs::write(&fake, FAKE_AGENT).unwrap();
+    set_mode(&fake, 0o755);
+    let id = add(&s.main, "Devin work");
+    let home = s.root.join("home");
+    let devin_env = [("DEVIN_TRACEPARENT", "00-trace-devin")];
+    let ai_env = [("AI_AGENT", "devin_3000_17_20_agent")];
+    for env in [&devin_env[..], &ai_env[..]] {
+        let err = s.refused(
+            &["work", &id],
+            env,
+            "the agent of this session cannot run the roles:",
+        );
+        assert!(
+            err.contains(&format!(
+                "\n- agent devin has no blt-loop skill ({}/.agents/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n",
+                home.display()
+            )),
+            "{err}"
+        );
+    }
+
+    s.install_skill("codex");
+    let out = s.ok(&["work", &id], &devin_env);
+    assert!(
+        out.contains(
+            "\nProfile: none: every role runs in devin with its default model and effort;"
+        ),
+        "{out}"
+    );
+    let docs = format!(".blt/docs/{}", key_of(&s.main, &id));
+    let sessions = fs::read_to_string(s.main.join(&docs).join("sessions.jsonl")).unwrap();
+    let supervisor: Value = serde_json::from_str(sessions.lines().last().unwrap()).unwrap();
+    assert_eq!(supervisor["role"], "supervisor");
+    assert_eq!(supervisor["agent"], "devin");
+    assert_eq!(supervisor["session"], "");
+    s.ok(&["session", "stop", &id], &[]);
+
+    let out = s.ok(&["work", &id], &ai_env);
+    assert!(
+        out.contains("\nProfile: none: every role runs in devin"),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+
+    fs::remove_dir_all(home.join(".agents")).unwrap();
+    s.refused(&["work", &id], &devin_env, "has no blt-loop skill");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sessions_run_devin() {
+    let s = Supervised::new("sdevin-session", &["devin"]);
+    let id = add(&s.main, "Devin profile");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    s.write_loop_file(&format!(
+        r#"{{"supervisor": {{"default": {{"devin": "solo"}}, "profiles": {{"solo": {}}}}}}}"#,
+        devin_profile("model-devin", "high")
+    ));
+    let config = s.ok(&["config", "--show"], &[]);
+    assert!(
+        config.contains("\nProfile solo (default for devin), rounds: 3\n")
+            && config.contains("\n  dev        devin, model-devin, high\n"),
+        "{config}"
+    );
+    let devin_env = [("DEVIN_TRACEPARENT", "00-trace-devin")];
+    let out = s.ok(&["work", &id], &devin_env);
+    assert!(
+        out.contains("\nProfile: solo (default for devin)\n"),
+        "{out}"
+    );
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question")],
+    );
+    assert!(
+        out.starts_with("Step: 01-dev (devin, model-devin, high)\nStarted: 01-dev (devin, model-devin, high), process group "),
+        "{out}"
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("01-dev: question for the person in {question}\n")
+    );
+    let out = s.answer(&id, &question, "Yes.");
+    assert!(
+        out.starts_with("Resumed: 01-dev (devin, model-devin, high)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+    let calls: Vec<Vec<String>> = s
+        .calls()
+        .into_iter()
+        .filter(|(a, _)| a == "devin")
+        .map(|(_, args)| args)
+        .collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let head = [
+        "--process-model",
+        "in-process",
+        "--permission-mode",
+        "dangerous",
+        "--respect-workspace-trust",
+        "false",
+        "--model",
+        "model-devin",
+        "--export",
+    ];
+    let start = &calls[0];
+    assert_eq!(start[..head.len()], head.map(String::from));
+    assert!(start[head.len()].ends_with("/export.json"), "{start:?}");
+    assert!(!start.contains(&"--effort".to_string()), "{start:?}");
+    assert_eq!(start[start.len() - 2], "-p");
+    let prompt = start.last().unwrap();
+    assert!(
+        prompt.starts_with(&format!(
+            "/agents:blt-loop dev {id}\n\n# Supervised session\n"
+        )),
+        "{prompt}"
+    );
+    let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
+    let first: Value = sessions
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|l| l["role"] != "supervisor")
+        .unwrap();
+    let sid = first["session"].as_str().unwrap().to_string();
+    assert!(
+        sid.starts_with("devin-"),
+        "the export session id: {sessions}"
+    );
+    let resume = &calls[1];
+    let mut expected = start[..start.len() - 2].to_vec();
+    expected.push("--resume".to_string());
+    expected.push(sid.clone());
+    expected.push("-p".to_string());
+    assert_eq!(resume[..resume.len() - 1], expected[..]);
+    let text = prompt.split_once("\n\n").unwrap().1;
+    assert_eq!(
+        resume.last().unwrap(),
+        &format!(
+            "The person answered your question. Read the answer at the end of {question}, then go on with your role.\n\n{text}"
+        )
+    );
+    let log =
+        fs::read_to_string(Path::new(&start[head.len()]).parent().unwrap().join("log")).unwrap();
+    assert!(log.contains("done"), "{log}");
+    let last: Value = serde_json::from_str(sessions.lines().last().unwrap()).unwrap();
+    assert_eq!(last["agent"], "devin");
+    assert_eq!(last["session"], Value::String(sid.clone()));
+
+    let report = s.ok(&["report", &id], &[]);
+    let row = report
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("dev"))
+        .unwrap_or_else(|| panic!("{report}"));
+    let cells: Vec<&str> = row.split_whitespace().skip(7).collect();
+    assert_eq!(cells, ["n/a", "n/a", "n/a", "n/a"], "{report}");
+
+    let failed = add(&s.main, "Devin fail");
+    s.ok(&["work", &failed], &devin_env);
+    let out = s.ok(
+        &["session", "start", &failed, "dev"],
+        &[("FAKE_ACT", "fail")],
+    );
+    assert!(out.starts_with("Step: 01-dev "), "{out}");
+    let waited = s.wait_for(&failed, &[]);
+    assert!(
+        waited.starts_with("01-dev: ended, exit code 1\n"),
+        "{waited}"
+    );
+    assert!(
+        waited.contains("There's an issue with the selected model"),
+        "{waited}"
+    );
+
+    let id = add(&s.main, "Devin without id");
+    s.ok(&["work", &id], &devin_env);
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question"), ("FAKE_NO_ID", "1")],
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert!(
+        s.wait_for(&id, &[])
+            .contains("01-dev: question for the person in ")
+    );
+    let o = s
+        .command(&["session", "answer", &id, &question], &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            let _ = child.stdin.take().unwrap().write_all(b"Yes.");
+            child.wait_with_output()
+        })
+        .unwrap();
+    loop_checked_refused(
+        o,
+        &["session", "answer"],
+        "the devin session id of 01-dev is not in its export file, so blt-loop cannot resume it.\nNext: show the log ",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_probe_runs_devin() {
+    let s = Supervised::new("sdevin-probe", &["devin"]);
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "devin", "model-devin", "high"],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe devin, model-devin, high: ok\n"
+    );
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "devin", "model-devin", ""],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe devin, model-devin, default effort: ok\n"
+    );
+    let calls: Vec<Vec<String>> = s.calls().into_iter().map(|(_, a)| a).collect();
+    assert_eq!(calls.len(), 2);
+    let head = [
+        "--process-model",
+        "in-process",
+        "--permission-mode",
+        "dangerous",
+        "--respect-workspace-trust",
+        "false",
+        "--model",
+        "model-devin",
+    ];
+    for call in &calls {
+        assert_eq!(call[..head.len()], head.map(String::from));
+        assert_eq!(call[head.len()], "-p");
+        assert_eq!(call.len(), head.len() + 2);
+        assert!(!call.contains(&"--effort".to_string()));
+        assert!(!call.contains(&"--export".to_string()));
+        assert!(
+            call.last()
+                .unwrap()
+                .contains("printf '%s-%s' blt-loop probe-ok"),
+            "{call:?}"
+        );
+    }
 }
 
 #[cfg(unix)]

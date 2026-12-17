@@ -86,7 +86,10 @@ the profile and why blt-loop chose it.
    block before `Next:`. If it fails, say so in one line and go on.
 
 After each start, run `{{LOOP}} session wait {{ID}}`. It blocks for up to
-about 9 minutes. Do not poll in another way.
+about 9 minutes. In Devin, the shell tool moves a command with no output
+to the background after about 10 seconds: keep waiting for that same
+command with `get_output` until it ends, and do not start `session wait`
+again. In other agents, do not poll in another way.
 
 ## Results of wait
 

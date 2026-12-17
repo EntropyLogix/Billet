@@ -31,6 +31,13 @@ fn scan_sid(log: &Path, key: &str) -> Option<String> {
     None
 }
 
+fn scan_export_sid(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let row = serde_json::from_slice::<serde_json::Value>(&bytes).ok()?;
+    let found = row.get("session_id").and_then(|v| v.as_str())?;
+    (!found.is_empty()).then(|| found.to_string())
+}
+
 pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
     let (dir, mode) = match args {
         [dir, mode, ..] => (PathBuf::from(dir), mode.clone()),
@@ -87,20 +94,35 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
         effort: String::from_utf8_lossy(&effort).into_owned(),
     };
     let resumed = mode.as_encoded_bytes() == b"resume";
-    let args = process::agent_args(&setting, resumed, &sid, &dirs, &system, &prompt);
+    let export =
+        (setting.agent == "devin").then(|| path_bytes(&dir.join("export.json")).into_owned());
+    let args = process::agent_args(
+        &setting,
+        resumed,
+        &sid,
+        &dirs,
+        &system,
+        &prompt,
+        export.as_deref(),
+    );
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(dir.join("log"))?;
     let code = process::launch_logged(&args, &root, Path::new(&os_from_bytes(&tmp)), &log)?;
     if sid.is_empty() {
-        let keys: &[&str] = match setting.agent.as_str() {
-            "codex" => &["thread_id"],
-            "agy" => &["conversation_id"],
-            "opencode" => &["sessionID", "session_id"],
-            _ => &[],
+        let found = if setting.agent == "devin" {
+            scan_export_sid(&dir.join("export.json"))
+        } else {
+            let keys: &[&str] = match setting.agent.as_str() {
+                "codex" => &["thread_id"],
+                "agy" => &["conversation_id"],
+                "opencode" => &["sessionID", "session_id"],
+                _ => &[],
+            };
+            keys.iter().find_map(|key| scan_sid(&dir.join("log"), key))
         };
-        if let Some(found) = keys.iter().find_map(|key| scan_sid(&dir.join("log"), key)) {
+        if let Some(found) = found {
             set_value(&info, "sid", &found)?;
             sid = found.into_bytes();
         }

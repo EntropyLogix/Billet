@@ -235,16 +235,16 @@ fn entry_one(p: &str, value: &J, out: &mut Vec<String>) {
         },
     }
     text(p, value, "model", out);
-    let agy_empty = !agents.is_empty()
-        && agents.iter().all(|agent| *agent == "agy")
+    let no_effort_empty = !agents.is_empty()
+        && agents.iter().all(|agent| matches!(*agent, "agy" | "devin"))
         && value.get("effort").is_some_and(|e| e.is(""));
-    if !agy_empty {
+    if !no_effort_empty {
         text(p, value, "effort", out);
     }
     for agent in agents {
-        if !matches!(agent, "claude" | "codex" | "agy" | "opencode") {
+        if !matches!(agent, "claude" | "codex" | "agy" | "opencode" | "devin") {
             out.push(format!(
-                "{p}.agent: unsupported agent {}; use \"claude\", \"codex\", \"agy\" or \"opencode\"",
+                "{p}.agent: unsupported agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"",
                 tojson(agent)
             ));
         }
@@ -376,10 +376,10 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
             for (agent, name) in entries {
                 if !matches!(
                     agent.as_str(),
-                    "claude" | "codex" | "agy" | "opencode" | "*"
+                    "claude" | "codex" | "agy" | "opencode" | "devin" | "*"
                 ) {
                     out.push(format!(
-                        "supervisor.default: unknown agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"*\"",
+                        "supervisor.default: unknown agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"*\"",
                         tojson(agent)
                     ));
                 } else if name.str().is_none_or(str::is_empty) {
@@ -735,7 +735,7 @@ fn skill_file(agent: &str, root: &Path) -> Option<Vec<u8>> {
             base.extend_from_slice(b"/skills/blt-loop/SKILL.md");
             base
         }
-        "codex" => {
+        "codex" | "devin" => {
             let mut out = home()?;
             out.extend_from_slice(b"/.agents/skills/blt-loop/SKILL.md");
             out
@@ -1135,7 +1135,7 @@ mod tests {
                 r#"{"supervisor": {"default": "p", "profiles": {"p": {"designer": {"agent": "agy", "model": "m", "effort": ""}, "architect": {"agent": "x", "model": "m", "effort": "e"}, "dev": {"agent": "claude", "model": "m", "effort": "e"}, "audit": {"lead": {"agent": "codex", "model": "m", "effort": "e"}, "extra": []}, "closer": {"agent": "claude", "model": "m", "effort": "e"}}}}}"#
             ),
             vec![
-                "supervisor.profiles.p.architect.agent: unsupported agent \"x\"; use \"claude\", \"codex\", \"agy\" or \"opencode\""
+                "supervisor.profiles.p.architect.agent: unsupported agent \"x\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\""
             ]
         );
         assert_eq!(
@@ -1177,6 +1177,20 @@ mod tests {
         let text = r#"{"supervisor": {"default": {"opencode": "p"}, "profiles": {"p": {"designer": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "architect": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "dev": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "audit": {"lead": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "extra": []}, "closer": {"agent": "opencode", "model": "provider/model", "effort": "high"}}}}}"#;
         assert!(problems(text).is_empty());
         assert!(problems(&text.replace("opencode", "claude")).is_empty());
+    }
+
+    #[test]
+    fn devin_is_a_known_profile_agent_without_effort() {
+        let text = r#"{"supervisor": {"default": {"devin": "p"}, "profiles": {"p": {"designer": {"agent": "devin", "model": "model-devin", "effort": ""}, "architect": {"agent": "devin", "model": "model-devin", "effort": "high"}, "dev": {"agent": "devin", "model": "model-devin", "effort": ""}, "audit": {"lead": {"agent": "devin", "model": "model-devin", "effort": ""}, "extra": []}, "closer": {"agent": "devin", "model": "model-devin", "effort": "low"}}}}}"#;
+        assert!(problems(text).is_empty());
+        let mixed = text.replace(
+            r#""agent": "devin", "model": "model-devin", "effort": """#,
+            r#""agent": ["claude", "devin"], "model": "model-devin", "effort": """#,
+        );
+        assert_eq!(
+            problems(&mixed)[0],
+            "supervisor.profiles.p.designer.effort: not a text"
+        );
     }
 
     #[test]

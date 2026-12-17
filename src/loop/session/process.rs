@@ -106,11 +106,12 @@ pub(crate) fn agent_args(
     dirs: &[Vec<u8>],
     system: &[u8],
     prompt: &[u8],
+    export: Option<&[u8]>,
 ) -> Vec<OsString> {
     let agent = setting.agent.as_str();
     let model = setting.model.as_bytes();
     let effort = setting.effort.as_bytes();
-    if !matches!(agent, "claude" | "codex" | "agy" | "opencode") {
+    if !matches!(agent, "claude" | "codex" | "agy" | "opencode" | "devin") {
         return Vec::new();
     }
     let mut args: Vec<OsString> = Vec::new();
@@ -232,6 +233,33 @@ pub(crate) fn agent_args(
                 prompt.extend_from_slice(b"\n\n");
                 prompt.extend_from_slice(system);
             }
+            push(&mut args, &prompt);
+        }
+        "devin" => {
+            push(&mut args, b"--process-model");
+            push(&mut args, b"in-process");
+            push(&mut args, b"--permission-mode");
+            push(&mut args, b"dangerous");
+            push(&mut args, b"--respect-workspace-trust");
+            push(&mut args, b"false");
+            if !model.is_empty() {
+                push(&mut args, b"--model");
+                push(&mut args, model);
+            }
+            if let Some(export) = export {
+                push(&mut args, b"--export");
+                push(&mut args, export);
+            }
+            if resumed {
+                push(&mut args, b"--resume");
+                push(&mut args, sid);
+            }
+            let mut prompt = prompt.to_vec();
+            if !system.is_empty() {
+                prompt.extend_from_slice(b"\n\n");
+                prompt.extend_from_slice(system);
+            }
+            push(&mut args, b"-p");
             push(&mut args, &prompt);
         }
         _ => {

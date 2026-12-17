@@ -173,7 +173,7 @@ fn renamed(old: &OsStr, new: &[u8], args: &[OsString], path: &Path) -> io::Resul
 fn run() -> io::Result<u8> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let internal = env::var_os("BLT_LOOP_INTERNAL").as_deref() == Some(OsStr::new("1"));
-    if internal && args == [OsStr::new("--version")] {
+    if args == [OsStr::new("--version")] {
         writeln!(
             io::stdout().lock(),
             "blt-loop {}",

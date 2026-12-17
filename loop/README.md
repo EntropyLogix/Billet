@@ -907,11 +907,9 @@ that the commits go on its current branch. The configurator keeps the
 `install.sh` of Billet installs blt-loop with `blt` (add `--no-loop` to skip
 it). With Homebrew, run the `Next:` command that `brew` prints, after
 `brew install` and after each `brew upgrade blt`. On Windows, `install.ps1`
-puts `loop` in `$Dir\loop` and prints a `Next: sh '…/loop/install.sh'` command:
-run it in Git Bash. If `loop/install.sh` stops with
-`refusing to replace …: it is not a blt-loop link`, remove
-`~/.local/bin/blt-loop` and run it again. WSL has no such limit: in WSL, use
-`install.sh`.
+installs `blt.exe`, `blt-loop.exe`, and the skill for all agents, in the same
+places as `loop/install.sh`. Windows needs no Git Bash. `-NoLoop` skips
+blt-loop, and `-Alias NAME` installs a short alias skill.
 
 `loop/install.sh` from a clone (or from the copy in
 `~/.local/share/blt/loop/`) is one more way. Requirements: `blt`, `git`,
@@ -919,7 +917,9 @@ and a POSIX shell. The installer checks them and says how to get a missing one;
 it installs nothing else. In a clone it also needs the `blt-loop` command
 installed next to `blt` with the same version; run
 `cargo install --path . --locked` in the checkout first. The installer is a
-POSIX shell script; on Windows run it from Git Bash or WSL.
+POSIX shell script; on Windows it runs from Git Bash or WSL. If it stops with
+`refusing to replace …: it is not a blt-loop link`, remove
+`~/.local/bin/blt-loop` and run it again.
 
 ```sh
 loop/install.sh                   # Claude Code, Codex, Devin, Antigravity, and OpenCode

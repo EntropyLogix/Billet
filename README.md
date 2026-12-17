@@ -48,13 +48,10 @@ sh "$(brew --prefix)/share/blt/loop/install.sh"
 
 Add `--alias NAME` to `loop/install.sh` to install a short alias skill.
 
-With PowerShell, on Windows: it installs `blt.exe` and puts the blt-loop files
-in `$Dir\loop` (by default `%LOCALAPPDATA%\Programs\blt\loop`). Then run the
-`Next:` command that it prints, in Git Bash (add `-NoLoop` to skip blt-loop,
-or `-Alias NAME` to install a short alias skill).
-If `loop/install.sh` stops with `refusing to replace …: it
-is not a blt-loop link`, remove `~/.local/bin/blt-loop` and run it again. WSL
-has no such limit: in WSL, use the shell installer.
+With PowerShell, on Windows: it installs `blt.exe`, `blt-loop.exe`, and the
+blt-loop skill for all agents. Windows needs no Git Bash. By default they go in
+`%LOCALAPPDATA%\Programs\blt`. Add `-NoLoop` to skip blt-loop, or `-Alias NAME`
+to install a short alias skill.
 
 ```powershell
 irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
@@ -138,12 +135,14 @@ agent, the name of another installed skill, or not a valid skill name. It
 installs nothing when the checksum does not match.
 
 On Windows, the installer accepts `-Version X.Y.Z` or `-Dir C:\Tools\blt` to
-select a release or install directory, and `-Alias NAME` to add that option
-to the printed `Next:` command. It verifies `SHA256SUMS` before it
-writes `blt.exe` and adds the directory to the user `PATH` when needed. The
+select a release or install directory, and `-Alias NAME` to install a short
+alias skill. It verifies `SHA256SUMS` before it writes `blt.exe` and
+`blt-loop.exe` and adds the directory to the user `PATH` when needed. The
 `blt-<version>-<target>.zip` archive contains `blt.exe`, `LICENSE`,
-`licenses/`, and `loop/`. The installer puts `loop` in `$Dir\loop` and prints
-the Git Bash command that installs blt-loop; `-NoLoop` skips both.
+`licenses/`, and `loop/`. The installer puts `loop/bin/loop.exe` in the
+blt-loop skill for all agents, in the same places as `loop/install.sh`, and
+puts `blt-loop.exe` next to `blt.exe`. It needs no Git Bash. `-NoLoop` skips
+`blt-loop.exe` and the skill.
 
 With Cargo and Rust 1.89 or newer, each of these commands installs `blt` and
 `blt-loop`:

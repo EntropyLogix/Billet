@@ -8603,7 +8603,6 @@ fn grouped_list_shows_reasons_of_proposed_and_claimed_issues() {
     assert_eq!(row["readiness"]["blockers"], json!([open_blocker]));
 }
 
-#[cfg(unix)]
 fn loop_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_blt-loop"))
 }
@@ -26775,6 +26774,57 @@ fn sha256_of(path: &Path) -> String {
     String::from_utf8(o.stdout).unwrap()[..64].to_string()
 }
 
+#[cfg(windows)]
+fn sha256_of(path: &Path) -> String {
+    let o = Command::new("pwsh")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-FileHash -LiteralPath $env:BLT_TEST_HASH_FILE -Algorithm SHA256).Hash.ToLowerInvariant()",
+        ])
+        .env("BLT_TEST_HASH_FILE", path)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap().trim().to_string()
+}
+
+fn make_zip(stage: &Path, folder: &str, archive: &Path) {
+    #[cfg(unix)]
+    {
+        let o = Command::new("zip")
+            .current_dir(stage)
+            .arg("-q")
+            .arg("-r")
+            .arg(archive)
+            .arg(folder)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    #[cfg(windows)]
+    {
+        let o = Command::new("pwsh")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Compress-Archive -LiteralPath $env:BLT_TEST_ZIP_SOURCE -DestinationPath $env:BLT_TEST_ZIP_DESTINATION -Force",
+            ])
+            .env("BLT_TEST_ZIP_SOURCE", stage.join(folder))
+            .env("BLT_TEST_ZIP_DESTINATION", archive)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn release_metadata_check_matches_package_lock_readme_and_tag() {
@@ -30044,7 +30094,6 @@ fn loop_install_uninstall_without_blt_on_path_from_checkout() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn powershell_install_script_validates_alias_before_writes() {
     if !on_path("pwsh") {
@@ -30064,19 +30113,11 @@ fn powershell_install_script_validates_alias_before_writes() {
         fs::create_dir_all(staged.join("loop/bin")).unwrap();
         fs::write(staged.join("blt.exe"), "blt exe\n").unwrap();
         copy_tree(&root.join("loop"), &staged.join("loop"));
-        fs::copy(loop_binary(), staged.join("loop/bin/loop")).unwrap();
-        set_mode(&staged.join("loop/bin/loop"), 0o755);
+        fs::copy(loop_binary(), staged.join("loop/bin/loop.exe")).unwrap();
+        set_mode(&staged.join("loop/bin/loop.exe"), 0o755);
         fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
         let archive = download.join(format!("{name}.zip"));
-        let o = Command::new("zip")
-            .current_dir(d.join("stage"))
-            .arg("-q")
-            .arg("-r")
-            .arg(&archive)
-            .arg(&name)
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        make_zip(&d.join("stage"), &name, &archive);
         sums.push_str(&format!("{}  {}.zip\n", sha256_of(&archive), name));
     }
     fs::write(download.join("SHA256SUMS"), sums).unwrap();
@@ -30153,28 +30194,32 @@ fn powershell_install_script_validates_alias_before_writes() {
     fs::create_dir_all(&foreign).unwrap();
     fs::write(foreign.join("SKILL.md"), "other\n").unwrap();
     let script = root.join("install.ps1");
+    let runner = d.join("runner.ps1");
+    fs::write(
+        &runner,
+        "Set-Variable HOME -Value $env:BLT_TEST_HOME -Force\n\
+         $PSNativeCommandArgumentPassing = $env:BLT_TEST_NATIVE_MODE\n\
+         & $env:BLT_TEST_INSTALL_SCRIPT -Version $env:BLT_TEST_VERSION -Dir $env:BLT_TEST_DIR -Alias $env:BLT_TEST_ALIAS\n\
+         exit $LASTEXITCODE\n",
+    )
+    .unwrap();
     let run = |alias: Option<&str>, bin: &Path| {
-        let mut args: Vec<std::ffi::OsString> = vec![
-            "-NoProfile".into(),
-            "-NonInteractive".into(),
-            "-File".into(),
-            script.clone().into_os_string(),
-            "-Version".into(),
-            version.into(),
-            "-Dir".into(),
-            bin.as_os_str().to_os_string(),
-        ];
-        if let Some(alias) = alias {
-            args.push("-Alias".into());
-            args.push(alias.into());
-        }
-        Command::new("pwsh")
-            .args(args)
+        let mut command = Command::new("pwsh");
+        command
+            .args(["-NoProfile", "-NonInteractive", "-File"])
+            .arg(&runner)
+            .env("BLT_TEST_HOME", &home)
+            .env("BLT_TEST_NATIVE_MODE", "Standard")
+            .env("BLT_TEST_INSTALL_SCRIPT", &script)
+            .env("BLT_TEST_VERSION", version)
+            .env("BLT_TEST_DIR", bin)
+            .env("BLT_TEST_ALIAS", alias.unwrap_or_default())
             .env("HOME", &home)
+            .env("USERPROFILE", &home)
             .env("BLT_RELEASES_URL", format!("http://127.0.0.1:{port}"))
             .env_remove("CLAUDE_CONFIG_DIR")
-            .output()
-            .unwrap()
+            .env_remove("XDG_CONFIG_HOME");
+        command.output().unwrap()
     };
     let bin = d.join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -30188,31 +30233,27 @@ fn powershell_install_script_validates_alias_before_writes() {
                 .map(|component| component.as_os_str());
             first != Some(std::ffi::OsStr::new(".cache"))
                 && first != Some(std::ffi::OsStr::new(".local"))
+                && first != Some(std::ffi::OsStr::new("AppData"))
         });
         entries
     };
     let before_home = home_tree(&home);
     let before_bin = tree_bytes_b23(&bin);
-    let runner = d.join("runner.ps1");
-    fs::write(
-        &runner,
-        "$PSNativeCommandArgumentPassing = $env:BLT_TEST_NATIVE_MODE\n\
-         & $env:BLT_TEST_INSTALL_SCRIPT -Version $env:BLT_TEST_VERSION -Dir $env:BLT_TEST_DIR -Alias $env:BLT_TEST_ALIAS\n\
-         exit $LASTEXITCODE\n",
-    )
-    .unwrap();
     for (mode, alias) in [("Legacy", "\"bl\""), ("Standard", "\"bl\"")] {
         let o = Command::new("pwsh")
             .args(["-NoProfile", "-NonInteractive", "-File"])
             .arg(&runner)
+            .env("BLT_TEST_HOME", &home)
             .env("BLT_TEST_NATIVE_MODE", mode)
             .env("BLT_TEST_INSTALL_SCRIPT", &script)
             .env("BLT_TEST_VERSION", version)
             .env("BLT_TEST_DIR", &bin)
             .env("BLT_TEST_ALIAS", alias)
             .env("HOME", &home)
+            .env("USERPROFILE", &home)
             .env("BLT_RELEASES_URL", format!("http://127.0.0.1:{port}"))
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap();
         assert_eq!(o.status.code(), Some(1), "{mode}: {o:?}");
@@ -30259,40 +30300,319 @@ fn powershell_install_script_validates_alias_before_writes() {
     }
     let valid_bin = d.join("valid-bin");
     let o = run(Some("bl"), &valid_bin);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let out = String::from_utf8_lossy(&o.stdout);
     assert!(
-        out.contains("Next: sh '") && out.contains("--alias='bl'"),
+        o.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!out.contains("Next:") && !out.contains("Git Bash"), "{out}");
+    assert!(
+        out.contains("installed blt-loop for Codex and Devin"),
         "{out}"
     );
     assert!(valid_bin.join("blt.exe").is_file());
-    assert!(valid_bin.join("loop/install.sh").is_file());
-    assert!(!home.join(".claude/skills/bl").exists());
+    assert!(valid_bin.join("blt-loop.exe").is_file());
+    for root in [
+        ".claude/skills",
+        ".agents/skills",
+        ".gemini/antigravity-cli/skills",
+        ".gemini/config/skills",
+        ".config/opencode/skills",
+    ] {
+        assert!(
+            home.join(root).join("blt-loop/SKILL.md").is_file(),
+            "{root}"
+        );
+        assert!(home.join(root).join("bl/SKILL.md").is_file(), "{root}");
+    }
     let legacy_bin = d.join("legacy-bin");
     let o = Command::new("pwsh")
         .args(["-NoProfile", "-NonInteractive", "-File"])
         .arg(&runner)
+        .env("BLT_TEST_HOME", &home)
         .env("BLT_TEST_NATIVE_MODE", "Legacy")
         .env("BLT_TEST_INSTALL_SCRIPT", &script)
         .env("BLT_TEST_VERSION", version)
         .env("BLT_TEST_DIR", &legacy_bin)
         .env("BLT_TEST_ALIAS", "bl")
         .env("HOME", &home)
+        .env("USERPROFILE", &home)
         .env("BLT_RELEASES_URL", format!("http://127.0.0.1:{port}"))
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
     stop_server.store(true, Ordering::SeqCst);
     server.join().unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!out.contains("Next:") && !out.contains("Git Bash"), "{out}");
+    assert!(legacy_bin.join("blt.exe").is_file());
+    assert!(legacy_bin.join("blt-loop.exe").is_file());
+    assert!(home.join(".claude/skills/bl/SKILL.md").is_file());
+}
+
+#[test]
+fn powershell_install_script_installs_blt_loop_without_git_bash() {
+    if !on_path("pwsh") {
+        eprintln!("pwsh is not installed; skipping the PowerShell installer probe");
+        return;
+    }
+    let pwsh = {
+        let names: &[&str] = if cfg!(windows) {
+            &["pwsh.exe", "pwsh"]
+        } else {
+            &["pwsh"]
+        };
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .flat_map(|entry| names.iter().map(move |name| entry.join(name)))
+            .find(|candidate| candidate.is_file());
+        found.expect("pwsh is on PATH")
+    };
+    let d = dir("ps1install");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version = env!("CARGO_PKG_VERSION");
+    let target = if cfg!(target_arch = "aarch64") {
+        "aarch64-pc-windows-msvc"
+    } else {
+        "x86_64-pc-windows-msvc"
+    };
+    let name = format!("blt-{version}-{target}");
+    let download = d.join(format!("releases/download/v{version}"));
+    fs::create_dir_all(&download).unwrap();
+    let staged = d.join("stage").join(&name);
+    fs::create_dir_all(staged.join("loop/bin")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_blt"), staged.join("blt.exe")).unwrap();
+    copy_tree(&root.join("loop"), &staged.join("loop"));
+    fs::copy(loop_binary(), staged.join("loop/bin/loop.exe")).unwrap();
+    set_mode(&staged.join("loop/bin/loop.exe"), 0o755);
+    fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
+    let archive = download.join(format!("{name}.zip"));
+    make_zip(&d.join("stage"), &name, &archive);
+    fs::write(
+        download.join("SHA256SUMS"),
+        format!("{}  {}.zip\n", sha256_of(&archive), name),
+    )
+    .unwrap();
+    let sums_bytes = fs::read(download.join("SHA256SUMS")).unwrap();
+    let archive_bytes = fs::read(&archive).unwrap();
+    let sums_url = format!("/download/v{version}/SHA256SUMS");
+    let archive_url = format!("/download/v{version}/{name}.zip");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop_server = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server_stop = stop_server.clone();
+    let server = std::thread::spawn(move || {
+        while !server_stop.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 1024];
+                    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        let Ok(size) = stream.read(&mut buffer) else {
+                            break;
+                        };
+                        if size == 0 {
+                            break;
+                        }
+                        request.extend_from_slice(&buffer[..size]);
+                    }
+                    let first = String::from_utf8_lossy(&request);
+                    let path = first
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("");
+                    let body: &[u8] = if path == sums_url {
+                        &sums_bytes
+                    } else if path == archive_url {
+                        &archive_bytes
+                    } else {
+                        stream
+                            .write_all(
+                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            )
+                            .expect("write 404 response");
+                        continue;
+                    };
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    stream
+                        .write_all(header.as_bytes())
+                        .expect("write response header");
+                    stream.write_all(body).expect("write response body");
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let clean_path = d.join("no-git-bash");
+    fs::create_dir_all(&clean_path).unwrap();
+    let script = root.join("install.ps1");
+    let runner = d.join("runner.ps1");
+    fs::write(
+        &runner,
+        "Set-Variable HOME -Value $env:BLT_TEST_HOME -Force\n\
+         $installArgs = @{ Version = $env:BLT_TEST_VERSION; Dir = $env:BLT_TEST_DIR }\n\
+         if ($env:BLT_TEST_NOLOOP -eq '1') { $installArgs.NoLoop = $true }\n\
+         & $env:BLT_TEST_INSTALL_SCRIPT @installArgs\n\
+         exit $LASTEXITCODE\n",
+    )
+    .unwrap();
+    let install = |home: &Path, bin: &Path, noloop: bool| {
+        Command::new(&pwsh)
+            .args(["-NoProfile", "-NonInteractive", "-File"])
+            .arg(&runner)
+            .env("BLT_TEST_HOME", home)
+            .env("BLT_TEST_VERSION", version)
+            .env("BLT_TEST_DIR", bin)
+            .env("BLT_TEST_NOLOOP", if noloop { "1" } else { "" })
+            .env("BLT_TEST_INSTALL_SCRIPT", &script)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("BLT_RELEASES_URL", format!("http://127.0.0.1:{port}"))
+            .env("PATH", &clean_path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap()
+    };
+    let home = d.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let bin = d.join("bin");
+    let o = install(&home, &bin, false);
+    assert!(
+        o.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(
-        out.contains("Next: sh '") && out.contains("--alias='bl'"),
+        out.contains("installed blt-loop for Claude Code")
+            && out.contains("installed blt-loop for Codex and Devin")
+            && out.contains("installed blt-loop for Google Antigravity CLI")
+            && out.contains("installed blt-loop for Antigravity 2.0")
+            && out.contains("installed blt-loop for OpenCode"),
         "{out}"
     );
-    assert!(legacy_bin.join("blt.exe").is_file());
-    assert!(legacy_bin.join("loop/install.sh").is_file());
-    assert!(!home.join(".claude/skills/bl").exists());
+    assert!(!out.contains("Git Bash") && !out.contains("Next:"), "{out}");
+    assert!(bin.join("blt.exe").is_file());
+    assert!(bin.join("blt-loop.exe").is_file());
+    assert_eq!(
+        fs::read(bin.join("blt.exe")).unwrap(),
+        fs::read(env!("CARGO_BIN_EXE_blt")).unwrap()
+    );
+    assert_eq!(
+        fs::read(bin.join("blt-loop.exe")).unwrap(),
+        fs::read(loop_binary()).unwrap()
+    );
+    for skill_root in [
+        ".claude/skills",
+        ".agents/skills",
+        ".gemini/antigravity-cli/skills",
+        ".gemini/config/skills",
+        ".config/opencode/skills",
+    ] {
+        let skill = home.join(skill_root).join("blt-loop");
+        for file in [
+            "SKILL.md",
+            "README.md",
+            "agents/openai.yaml",
+            "VERSION",
+            "SOURCE",
+            "bin/loop.exe",
+        ] {
+            assert!(
+                skill.join(file).is_file(),
+                "{} lacks {file}",
+                skill.display()
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(skill.join("VERSION")).unwrap(),
+            format!("{version}\n")
+        );
+        assert_eq!(
+            fs::read(skill.join("bin/loop.exe")).unwrap(),
+            fs::read(loop_binary()).unwrap()
+        );
+    }
+    let run_version = |program: &Path| {
+        let o = Command::new(program)
+            .arg("--version")
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "{}: {}\n{}",
+            program.display(),
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let blt_version = run_version(&bin.join("blt.exe"));
+    let loop_version = run_version(&bin.join("blt-loop.exe"));
+    assert_eq!(blt_version, format!("blt {version}\n"));
+    assert_eq!(loop_version, format!("blt-loop {version}\n"));
+    assert_eq!(
+        loop_version.strip_prefix("blt-loop "),
+        blt_version.strip_prefix("blt ")
+    );
+    let skill_loop = home.join(".claude/skills/blt-loop/bin/loop.exe");
+    assert_eq!(run_version(&skill_loop), format!("blt-loop {version}\n"));
+
+    let noloop_home = d.join("home-noloop");
+    fs::create_dir_all(&noloop_home).unwrap();
+    let noloop_bin = d.join("bin-noloop");
+    let o = install(&noloop_home, &noloop_bin, true);
+    stop_server.store(true, Ordering::SeqCst);
+    server.join().unwrap();
+    assert!(
+        o.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!out.contains("blt-loop") && !out.contains("Next:"), "{out}");
+    assert!(noloop_bin.join("blt.exe").is_file());
+    assert!(!noloop_bin.join("blt-loop.exe").exists());
+    for root in [".claude", ".agents", ".gemini", ".config/opencode"] {
+        assert!(!noloop_home.join(root).exists(), "-NoLoop changed {root}");
+    }
+}
+
+#[test]
+fn loop_version_flag_prints_the_package_version() {
+    let o = Command::new(loop_binary())
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        format!("blt-loop {}\n", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 #[test]

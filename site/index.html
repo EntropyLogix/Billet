@@ -296,7 +296,7 @@
       </div>
       <div class="loop-install">
         <p class="eyebrow">Install blt-loop</p>
-        <p>blt-loop is part of Billet. The shell installer installs it with blt; it needs git. Add <code>--no-loop</code> to skip it. With Homebrew or PowerShell, run the Next: command that the installer prints (on Windows, in Git Bash; WSL uses the shell installer).</p>
+        <p>blt-loop is part of Billet. The shell installer installs it with blt; it needs git. Add <code>--no-loop</code> to skip it. With Homebrew, run the Next: command that the installer prints; WSL uses the shell installer. On Windows, PowerShell installs blt-loop with no Git Bash.</p>
         <div class="code-block"><code>curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh</code></div>
       </div>
     </section>
@@ -311,7 +311,7 @@ curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh
 <span class="muted"># Homebrew: then run the Next: command that brew prints</span>
 brew install entropylogix/tap/blt
 
-<span class="muted"># PowerShell: then run the Next: command in Git Bash</span>
+<span class="muted"># PowerShell: blt, blt-loop, and the skill; no Git Bash</span>
 irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
 
 <span class="muted"># Cargo: blt only</span>

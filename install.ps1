@@ -16,6 +16,23 @@ if ($aliasGiven -and $NoLoop) {
 $releases = if ($env:BLT_RELEASES_URL) { $env:BLT_RELEASES_URL.TrimEnd('/') } else { 'https://github.com/EntropyLogix/Billet/releases' }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('blt-install-' + [guid]::NewGuid().ToString('N'))
 
+function Invoke-LoopSkill {
+    param([string]$Binary, [string[]]$SkillArguments)
+    $previousInternal = $env:BLT_LOOP_INTERNAL
+    $env:BLT_LOOP_INTERNAL = '1'
+    try {
+        $PSNativeCommandUseErrorActionPreference = $false
+        & $Binary @SkillArguments
+        $script:skillExitCode = $LASTEXITCODE
+    } finally {
+        if ($null -eq $previousInternal) {
+            Remove-Item Env:BLT_LOOP_INTERNAL -ErrorAction SilentlyContinue
+        } else {
+            $env:BLT_LOOP_INTERNAL = $previousInternal
+        }
+    }
+}
+
 try {
     New-Item -ItemType Directory -Path $work | Out-Null
     $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
@@ -67,13 +84,11 @@ try {
     $binary = Get-ChildItem -Path $extract -Filter blt.exe -Recurse -File | Select-Object -First 1
     if (-not $binary) { throw "$archive does not contain blt.exe" }
 
+    $loopRoot = Join-Path $binary.DirectoryName 'loop'
+    $loopBinary = Join-Path $loopRoot 'bin/loop.exe'
+    $loopPresent = Test-Path -LiteralPath $loopBinary
     if ($aliasGiven) {
-        $loopRoot = Join-Path $binary.DirectoryName 'loop'
-        $loopBinary = Join-Path $loopRoot 'bin/loop.exe'
-        if (-not (Test-Path -LiteralPath $loopBinary)) {
-            $loopBinary = Join-Path $loopRoot 'bin/loop'
-        }
-        if (-not (Test-Path -LiteralPath $loopBinary)) {
+        if (-not $loopPresent) {
             Write-Output "refusing alias `"$Alias`": blt-loop binary is missing from the archive"
             Write-Output 'Next: install.ps1 -Alias NAME'
             exit 1
@@ -90,20 +105,11 @@ try {
         if ($env:CLAUDE_CONFIG_DIR) {
             $skillArgs += "--claude-config-dir=$env:CLAUDE_CONFIG_DIR"
         }
-        $previousInternal = $env:BLT_LOOP_INTERNAL
-        $env:BLT_LOOP_INTERNAL = '1'
-        try {
-            $PSNativeCommandUseErrorActionPreference = $false
-            & $loopBinary @skillArgs
-            $code = $LASTEXITCODE
-        } finally {
-            if ($null -eq $previousInternal) {
-                Remove-Item Env:BLT_LOOP_INTERNAL -ErrorAction SilentlyContinue
-            } else {
-                $env:BLT_LOOP_INTERNAL = $previousInternal
-            }
+        if ($env:XDG_CONFIG_HOME) {
+            $skillArgs += "--xdg-config-home=$env:XDG_CONFIG_HOME"
         }
-        if ($code -ne 0) { exit $code }
+        Invoke-LoopSkill $loopBinary $skillArgs
+        if ($script:skillExitCode -ne 0) { exit $script:skillExitCode }
     }
 
     $destination = Join-Path $Dir 'blt.exe'
@@ -121,19 +127,36 @@ try {
     Write-Output "installed blt $Version to $destination"
 
     if (-not $NoLoop) {
-        $loopSource = Join-Path $binary.DirectoryName 'loop'
-        if (-not (Test-Path -LiteralPath (Join-Path $loopSource 'install.sh'))) {
+        if (-not $loopPresent -or -not (Test-Path -LiteralPath (Join-Path $loopRoot 'SKILL.md'))) {
             Write-Output "blt $Version has no blt-loop; install blt-loop from a newer release or from a clone"
         } else {
-            $loopDir = Join-Path $Dir 'loop'
-            $staged = Join-Path $Dir ('.loop-' + [guid]::NewGuid().ToString('N'))
-            Copy-Item -LiteralPath $loopSource -Destination $staged -Recurse
-            if (Test-Path -LiteralPath $loopDir) { Remove-Item -LiteralPath $loopDir -Recurse -Force }
-            Move-Item -LiteralPath $staged -Destination $loopDir
-            $script = (Join-Path $loopDir 'install.sh').Replace('\', '/').Replace("'", "'\''")
-            $aliasArgs = if ($aliasGiven) { " --alias='$Alias'" } else { '' }
-            Write-Output 'To install blt-loop, run this in Git Bash:'
-            Write-Output "Next: sh '$script'$aliasArgs"
+            $skillArgs = @(
+                '__skill', 'install',
+                "--home=$HOME",
+                '--agents=claude,codex,agy,opencode',
+                "--source=$loopRoot",
+                "--binary=$loopBinary",
+                '--binary-name=loop.exe',
+                "--version=$Version",
+                '--source-installer=https://github.com/EntropyLogix/Billet#install'
+            )
+            if ($env:CLAUDE_CONFIG_DIR) {
+                $skillArgs += "--claude-config-dir=$env:CLAUDE_CONFIG_DIR"
+            }
+            if ($env:XDG_CONFIG_HOME) {
+                $skillArgs += "--xdg-config-home=$env:XDG_CONFIG_HOME"
+            }
+            if ($aliasGiven) {
+                $skillArgs += "--alias-file=$aliasPath"
+                $skillArgs += '--next=install.ps1 -Alias NAME'
+            }
+            Invoke-LoopSkill $loopBinary $skillArgs
+            if ($script:skillExitCode -ne 0) { exit $script:skillExitCode }
+            $loopDestination = Join-Path $Dir 'blt-loop.exe'
+            $tempLoop = Join-Path $Dir ('.blt-loop-' + [guid]::NewGuid().ToString('N') + '.exe')
+            Copy-Item -LiteralPath $loopBinary -Destination $tempLoop
+            Move-Item -Force -LiteralPath $tempLoop -Destination $loopDestination
+            Write-Output "installed blt-loop to $loopDestination"
         }
     }
 } finally {

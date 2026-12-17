@@ -1080,7 +1080,6 @@ fn git_repo(dir: &Path, args: &[&str]) {
     }
 }
 
-#[cfg(unix)]
 fn tree_bytes_b23(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -14167,7 +14166,6 @@ fn loop_sessions_run_the_agents() {
         &[("FAKE_ACT", "question"), ("FAKE_ENV_LOG", &env_log_text)],
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
-    assert_eq!(fs::read_to_string(&env_log).unwrap(), "1\n");
     assert!(
         out.starts_with("Step: 00-designer (claude, opus, high)\nStarted: 00-designer (claude, opus, high), process group "),
         "{out}"
@@ -14181,6 +14179,7 @@ fn loop_sessions_run_the_agents() {
         s.wait_for(&id, &[]),
         format!("00-designer: question for the person in {question}\n")
     );
+    assert_eq!(fs::read_to_string(&env_log).unwrap(), "1\n");
     s.refused(&["session", "answer", &id, "nope.md"], &[], "no session of");
     let out = s.answer(&id, &question, "Use the first one.");
     assert!(

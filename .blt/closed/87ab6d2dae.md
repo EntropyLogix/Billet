@@ -2,17 +2,21 @@
 id: "87ab6d2dae"
 number: 181
 title: "Stop a new-group test child on billet-mac in output_with_limit"
-status: open
+status: closed
 priority: 1
 depends_on: []
-assignee: null
+assignee: "dev"
 defer_until: null
 created_at: "2026-12-16T14:46:25Z"
-updated_at: "2026-12-16T14:49:22Z"
-closed_at: null
+updated_at: "2026-12-17T05:12:27Z"
+closed_at: "2026-12-17T05:12:27Z"
 release: null
 claim_id: null
 ---
+
+## Closing Summary
+
+> Run output_with_limit commands in a new session and stop new-group children by session ID.
 
 ## Problem
 
@@ -32,6 +36,11 @@ Find why the cleanup does not stop a child in a new process group on that Mac, a
 ## History
 
 - 2026-12-16 14:49:22 UTC approved
+- 2026-12-17 04:59:22 UTC submitted for review by dev
+  summary: round 01: kill new-group test children by session on macOS
+- 2026-12-17 05:12:27 UTC closed: accepted in round 01
 
 ## Notes
+
+- 2026-12-17 05:12:27 UTC closer: code commits: a3c68bd71859fba210965bcf12a89648cb95888e 30570c378301884cec3878facec7e84d6b2beb74
 

@@ -57,7 +57,7 @@ pub(crate) fn build_changes_comment(number: &str, key: &str, findings: &[String]
     }
     let reason = shquote(&format!("Pull request #{number} needs changes"));
     let check_reopen = format!(
-        "( issue_json=$(blt show {key} --json) && issue_status=$(printf '%s\\n' \"$issue_json\" | jq -er '.status') && {{ [ \"$issue_status\" != closed ] || blt reopen {key} --reason {reason}; }} )"
+        "( issue_json=$(blt show {key} --json) && case \"${{issue_json%%,\\\"priority\\\":*}}\" in *'\"status\":\"closed\"'*) blt reopen {key} --reason {reason};; esac )"
     );
     let mut cmds = vec!["blt-loop sync".to_string(), check_reopen];
     for f in findings {

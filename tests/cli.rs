@@ -42436,17 +42436,9 @@ fn receive_finding(place: &str, problem: &str, expected: &str) -> String {
 
 #[cfg(unix)]
 fn run_receive_comment_blt(fork: &Path, cmds: &str) {
-    let tools = dir("receive-comment-tools");
-    let jq = tools.join("jq");
-    fs::write(
-        &jq,
-        "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = -er ] && [ \"$2\" = .status ] || exit 2\nexec fixture-json status /dev/stdin\n",
-    )
-    .unwrap();
-    set_mode(&jq, 0o755);
+    assert!(!cmds.contains("jq"), "{cmds}");
     let blt_bin_dir = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
     let mut entries = vec![
-        test_paths::path_entry(&tools),
         test_paths::path_entry(fork_tools_dir()),
         blt_bin_dir.to_path_buf(),
     ];
@@ -42506,6 +42498,7 @@ fn loop_receive_changes_comment_uses_the_issue_key_after_sync() {
     assert_eq!(lines.next(), Some("blt-loop sync"));
     let sync = f.ok(&["sync"]);
     assert!(sync.contains(&format!("B2 ({}) -> B3", made.key)), "{sync}");
+    assert_eq!(show_value(&f.fork, "B3")["status"], "closed");
     let cmds = lines.by_ref().take(3).collect::<Vec<_>>().join("\n");
     run_receive_comment_blt(&f.fork, &cmds);
     assert_eq!(show_value(&f.fork, "B2"), upstream);

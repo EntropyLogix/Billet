@@ -1,13 +1,15 @@
 use super::audit::{ExtractedFinding, extract_findings};
-use super::preflight::check_whole_id;
+use super::preflight::{check_whole_id, path_inside_root, paths_overlap};
 use super::{Receive, ReceiveErr, safe_line, valid_iso8601_utc, valid_sha};
 use crate::json::{self, J};
-use crate::{path_bytes, quote};
+use crate::{os_from_bytes, path_bytes, quote};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::thread;
 use std::time::{Duration, Instant};
+
+type TreeEntries = std::collections::BTreeMap<Vec<u8>, (Vec<u8>, Vec<u8>)>;
 
 enum RunIdentity {
     Match,
@@ -1111,6 +1113,212 @@ impl Receive {
         Ok(())
     }
 
+    fn changed_paths_between(&self, a: &str, b: &str) -> Result<Vec<Vec<u8>>, ReceiveErr> {
+        let out = self.git_run(
+            &self.main,
+            &[
+                OsString::from("diff"),
+                OsString::from("--name-only"),
+                OsString::from("-z"),
+                OsString::from("--no-renames"),
+                OsString::from("--no-ext-diff"),
+                OsString::from("--no-textconv"),
+                OsString::from(a),
+                OsString::from(b),
+                OsString::from("--"),
+            ],
+            None,
+        )?;
+        if out.code == 124 {
+            return Err(self.timed_out("git"));
+        }
+        if out.code != 0 {
+            return Err(self.ff_stop(
+                &format!("git diff failed: {}", safe_line(&out.stderr)),
+                None,
+            ));
+        }
+        Ok(out
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|path| !path.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect())
+    }
+
+    fn nested_roots_for(&self, paths: &[Vec<u8>]) -> Result<Option<Vec<Vec<u8>>>, ReceiveErr> {
+        let mut roots: BTreeSet<Vec<u8>> = BTreeSet::new();
+        for path in paths {
+            for index in 0..path.len() {
+                if path[index] != b'/' || index == 0 {
+                    continue;
+                }
+                let prefix = &path[..index];
+                if self.is_nested_checkout_root(prefix)? {
+                    roots.insert(prefix.to_vec());
+                }
+            }
+            if self.is_nested_checkout_root(path)? {
+                let trimmed = path.strip_suffix(b"/").unwrap_or(path);
+                roots.insert(trimmed.to_vec());
+            }
+        }
+        let roots: Vec<Vec<u8>> = roots.into_iter().collect();
+        for root in &roots {
+            for path in paths {
+                if paths_overlap(path, root) && !path_inside_root(path, root) {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(roots))
+    }
+
+    fn tree_entries(&self, rev: &str) -> Result<Option<TreeEntries>, ReceiveErr> {
+        let out = self.git_run(
+            &self.main,
+            &[
+                OsString::from("ls-tree"),
+                OsString::from("-r"),
+                OsString::from("-z"),
+                OsString::from(rev),
+            ],
+            None,
+        )?;
+        if out.code == 124 {
+            return Err(self.timed_out("git"));
+        }
+        if out.code != 0 {
+            return Ok(None);
+        }
+        let mut entries = std::collections::BTreeMap::new();
+        for record in out.stdout.split(|b| *b == 0) {
+            if record.is_empty() {
+                continue;
+            }
+            let Some(tab) = record.iter().position(|b| *b == b'\t') else {
+                return Ok(None);
+            };
+            let mut fields = record[..tab].split(|b| *b == b' ');
+            let (Some(mode), Some(_kind), Some(oid), None) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                return Ok(None);
+            };
+            entries.insert(record[tab + 1..].to_vec(), (mode.to_vec(), oid.to_vec()));
+        }
+        Ok(Some(entries))
+    }
+
+    fn seed_nested_for_merge(
+        &self,
+        fetched: &str,
+        roots: &[Vec<u8>],
+    ) -> Result<Option<Vec<Vec<u8>>>, ReceiveErr> {
+        if roots.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let Some(new_entries) = self.tree_entries(fetched)? else {
+            return Ok(None);
+        };
+        let Some(old_entries) = self.tree_entries(&self.main_tip)? else {
+            return Ok(None);
+        };
+        let mut seeds: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = Vec::new();
+        for (path, (mode, oid)) in &new_entries {
+            if !roots.iter().any(|root| path_inside_root(path, root)) {
+                continue;
+            }
+            if old_entries.get(path) == Some(&(mode.clone(), oid.clone())) {
+                continue;
+            }
+            seeds.push((mode.clone(), oid.clone(), path.clone()));
+        }
+        for path in old_entries.keys() {
+            if !roots.iter().any(|root| path_inside_root(path, root)) {
+                continue;
+            }
+            if !new_entries.contains_key(path) {
+                return Ok(None);
+            }
+        }
+        if seeds.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let mut index_info = Vec::new();
+        for (mode, oid, path) in &seeds {
+            index_info.extend_from_slice(mode);
+            index_info.push(b' ');
+            index_info.extend_from_slice(oid);
+            index_info.extend_from_slice(b" 0\t");
+            index_info.extend_from_slice(path);
+            index_info.push(0);
+        }
+        let out = self.git_run(
+            &self.main,
+            &[
+                OsString::from("update-index"),
+                OsString::from("-z"),
+                OsString::from("--index-info"),
+            ],
+            Some(&index_info),
+        )?;
+        if out.code == 124 {
+            return Err(self.timed_out("git"));
+        }
+        if out.code != 0 {
+            return Ok(None);
+        }
+        let paths: Vec<Vec<u8>> = seeds.iter().map(|(_, _, path)| path.clone()).collect();
+        if !self.set_nested_skip(&paths, true)? {
+            self.clean_seeded_paths(&paths);
+            return Ok(None);
+        }
+        Ok(Some(paths))
+    }
+
+    fn set_nested_skip(&self, paths: &[Vec<u8>], skip: bool) -> Result<bool, ReceiveErr> {
+        let mut input = Vec::new();
+        for path in paths {
+            input.extend_from_slice(path);
+            input.push(0);
+        }
+        let flag = if skip {
+            "--skip-worktree"
+        } else {
+            "--no-skip-worktree"
+        };
+        let out = self.git_run(
+            &self.main,
+            &[
+                OsString::from("update-index"),
+                OsString::from(flag),
+                OsString::from("-z"),
+                OsString::from("--stdin"),
+            ],
+            Some(&input),
+        )?;
+        if out.code == 124 {
+            return Err(self.timed_out("git"));
+        }
+        Ok(out.code == 0)
+    }
+
+    fn clean_seeded_paths(&self, paths: &[Vec<u8>]) {
+        for path in paths {
+            let _ = self.git_run(
+                &self.main,
+                &[
+                    OsString::from("update-index"),
+                    OsString::from("--force-remove"),
+                    OsString::from("--"),
+                    os_from_bytes(path),
+                ],
+                None,
+            );
+        }
+    }
+
     pub(crate) fn fast_forward_main(&self) -> Result<(), ReceiveErr> {
         self.check_main_ff(None, None)?;
         let fetch_out = self.git_run(
@@ -1163,16 +1371,27 @@ impl Receive {
             Some((&self.audit_base, &self.candidate)),
             Some((&self.main_tip, &fetched)),
         )?;
+        let incoming = self.changed_paths_between(&self.main_tip, &fetched)?;
+        let Some(roots) = self.nested_roots_for(&incoming)? else {
+            return Err(self.ff_stop("main has changes that are not committed.", None));
+        };
+        let Some(seeded) = self.seed_nested_for_merge(&fetched, &roots)? else {
+            return Err(self.ff_stop("main has changes that are not committed.", None));
+        };
         let merge_out = self.git_run(
             &self.main,
             &["merge".into(), "--ff-only".into(), fetched.clone().into()],
             None,
         )?;
         if merge_out.code != 0 {
+            self.clean_seeded_paths(&seeded);
             return Err(self.ff_stop(
                 &format!("the fast-forward failed: {}", safe_line(&merge_out.stderr)),
                 None,
             ));
+        }
+        if !seeded.is_empty() && !self.set_nested_skip(&seeded, false)? {
+            return Err(self.ff_stop("the nested checkout could not be left as it was.", None));
         }
         println!("Main: fast-forwarded to {fetched}");
         Ok(())

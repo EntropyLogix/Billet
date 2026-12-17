@@ -60,81 +60,6 @@ pub(super) fn gitlink_handoff(ctx: &Close) -> u8 {
     gitlink_refusal(ctx)
 }
 
-pub(super) enum Gitlink {
-    Found,
-    Clear,
-    Failed,
-}
-
-pub(super) fn gitlink_index(worktree: &Path) -> Gitlink {
-    let Some(out) = git::out(
-        worktree,
-        &[OsStr::new("ls-files"), OsStr::new("--unmerged")],
-    ) else {
-        return Gitlink::Failed;
-    };
-    if !out.status.success() {
-        return Gitlink::Failed;
-    }
-    if text::lines(&out.stdout).any(|line| line.starts_with(b"160000 ")) {
-        return Gitlink::Found;
-    }
-    Gitlink::Clear
-}
-
-fn gitlink_change(main: &Path, a: &[u8], b: &[u8]) -> Gitlink {
-    let Some(out) = git::out(
-        main,
-        &[
-            OsStr::new("diff-tree"),
-            OsStr::new("-r"),
-            OsStr::new("--raw"),
-            OsStr::new("--no-renames"),
-            OsStr::new("--ignore-submodules=none"),
-            os_from_bytes(a).as_os_str(),
-            os_from_bytes(b).as_os_str(),
-            OsStr::new("--"),
-            OsStr::new("."),
-            OsStr::new(CODE_EXCLUDE),
-        ],
-    ) else {
-        return Gitlink::Failed;
-    };
-    if !out.status.success() {
-        return Gitlink::Failed;
-    }
-    let octal = |s: &[u8]| s.len() == 6 && s.iter().all(|b| (b'0'..=b'7').contains(b));
-    let found = text::lines(&out.stdout).any(|line| {
-        let Some(rest) = line.strip_prefix(b":") else {
-            return false;
-        };
-        if let Some(rest) = rest.strip_prefix(b"160000 ") {
-            return rest.len() > 6 && octal(&rest[..6]) && rest[6] == b' ';
-        }
-        rest.len() > 13 && octal(&rest[..6]) && rest[6] == b' ' && rest[7..].starts_with(b"160000 ")
-    });
-    if found {
-        Gitlink::Found
-    } else {
-        Gitlink::Clear
-    }
-}
-
-pub(super) fn check_gitlink_change(ctx: &Close, a: &[u8], b: &[u8]) -> CloseResult<()> {
-    match gitlink_change(&ctx.main, a, b) {
-        Gitlink::Found => Err(gitlink_handoff(ctx)),
-        Gitlink::Clear => Ok(()),
-        Gitlink::Failed => Err(refuse_lines(
-            &format!(
-                "the change of {} could not be checked for gitlinks.",
-                ctx.issue.id
-            )
-            .into_bytes(),
-            &[format!("Next: a person checks the git error for {}", ctx.issue.id).into_bytes()],
-        )),
-    }
-}
-
 fn conflict_snapshot(
     git_dir: &Path,
     worktree: &Path,
@@ -627,11 +552,6 @@ pub(super) fn rebase(ctx: &mut Close, key: Option<&[u8]>) -> CloseResult<()> {
         }
     }
     if key.is_some() {
-        check_gitlink_change(
-            ctx,
-            &ctx.conflict_old_base.clone(),
-            &ctx.conflict_old_tip.clone(),
-        )?;
         ctx.conflict_attempt = super::gates::new_gate_check(&ctx.conflict_file).map_err(|_| {
             conflict_refusal(
                 ctx,
@@ -715,49 +635,6 @@ pub(super) fn rebase(ctx: &mut Close, key: Option<&[u8]>) -> CloseResult<()> {
         &ctx.conflict_onto,
     )
     .unwrap_or_default();
-    if rebase_dir.is_dir() {
-        match gitlink_index(&ctx.worktree_path) {
-            Gitlink::Clear => {}
-            index => {
-                let aborted = git::git(&ctx.worktree_path)
-                    .and_then(|mut cmd| {
-                        if !ctx.conflict_attempt.is_empty() {
-                            cmd.env("GIT_REFLOG_ACTION", &reflog_action);
-                        }
-                        cmd.args([OsStr::new("rebase"), OsStr::new("--abort")])
-                            .stdout(Stdio::from(std::io::stderr()))
-                            .status()
-                            .ok()
-                    })
-                    .is_some_and(|status| status.success());
-                if !aborted {
-                    return Err(refuse_lines(
-                        &format!("the rebase of {} could not be aborted.", ctx.issue.id)
-                            .into_bytes(),
-                        &[format!(
-                            "Next: a person checks git status in {}",
-                            String::from_utf8_lossy(&quote(&ctx.worktree, false))
-                        )
-                        .into_bytes()],
-                    ));
-                }
-                if matches!(index, Gitlink::Found) {
-                    return Err(gitlink_handoff(ctx));
-                }
-                return Err(refuse_lines(
-                    &format!(
-                        "the conflicts of {} could not be checked for gitlinks.",
-                        ctx.issue.id
-                    )
-                    .into_bytes(),
-                    &[
-                        format!("Next: a person checks the git error for {}", ctx.issue.id)
-                            .into_bytes(),
-                    ],
-                ));
-            }
-        }
-    }
     let current_onto = git::silent(
         &ctx.main,
         &[
@@ -861,13 +738,6 @@ pub(super) fn rebase(ctx: &mut Close, key: Option<&[u8]>) -> CloseResult<()> {
             &format!("the target of {} moved during the rebase.", ctx.issue.id).into_bytes(),
             &[retry_next],
         ));
-    }
-    if !ctx.conflict_old_base.is_empty() {
-        check_gitlink_change(
-            ctx,
-            &ctx.conflict_old_base.clone(),
-            &ctx.conflict_old_tip.clone(),
-        )?;
     }
     let mut err = std::io::stderr().lock();
     let _ = err.write_all(b"Conflict key: ");
@@ -1197,12 +1067,13 @@ pub(super) fn checks(ctx: &mut Close, tip: &[u8]) -> CloseResult<()> {
             None,
         ));
     }
-    check_gitlink_change(
+    super::proof::check_gitlinks_range(
         ctx,
+        &candidate,
         &ctx.conflict_old_base.clone(),
         &ctx.conflict_old_tip.clone(),
+        &ctx.conflict_onto.clone(),
     )?;
-    check_gitlink_change(ctx, &ctx.conflict_onto.clone(), &candidate.clone())?;
     if ctx.issue.status == "review" {
         match ctx.conflict_mode {
             Some(ConflictMode::Gate) | Some(ConflictMode::Finish) => {}

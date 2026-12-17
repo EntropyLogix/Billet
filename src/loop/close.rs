@@ -113,6 +113,7 @@ pub(super) struct Close {
     main_gate_state: Vec<u8>,
     main_gate_file: PathBuf,
     main_gates: Gates,
+    main_gitlink_move: bool,
     handoff: String,
     decision: String,
     recorded: Vec<u8>,
@@ -162,6 +163,7 @@ impl Close {
             main_gate_state: Vec::new(),
             main_gate_file: PathBuf::new(),
             main_gates: Gates::StillValid,
+            main_gitlink_move: false,
             handoff: String::new(),
             decision: String::new(),
             recorded: Vec::new(),
@@ -487,26 +489,6 @@ impl Close {
                     if conflict::conflict_file(self, ".gitlink").exists() {
                         return Err(conflict::gitlink_refusal(self));
                     }
-                    match conflict::gitlink_index(&self.worktree_path) {
-                        conflict::Gitlink::Found => {
-                            return Err(conflict::gitlink_handoff(self));
-                        }
-                        conflict::Gitlink::Clear => {}
-                        conflict::Gitlink::Failed => {
-                            return Err(refuse_lines(
-                                &format!(
-                                    "the conflicts of {} could not be checked for gitlinks.",
-                                    self.issue.id
-                                )
-                                .into_bytes(),
-                                &[format!(
-                                    "Next: a person checks the git error for {}",
-                                    self.issue.id
-                                )
-                                .into_bytes()],
-                            ));
-                        }
-                    }
                     return Err(refuse_lines(
                         &format!(
                             "the rebase of {} is not finished in {}.",
@@ -683,6 +665,7 @@ impl Close {
                 ));
             }
             self.last = 3;
+            self.main_gitlink_move = false;
             proof::main_code(self)?;
             if self.issue.status == "closed" {
                 self.start = 3;
@@ -694,6 +677,12 @@ impl Close {
                 .into_bytes();
             } else {
                 proof::main_gate_status(self)?;
+                if self.main_gitlink_move
+                    && self.main_gated != self.main_head
+                    && self.found_tip.is_empty()
+                {
+                    self.main_gates = Gates::RunAgain;
+                }
             }
             let mut files = Vec::new();
             for file in proof::accepted_list(self) {
@@ -1260,7 +1249,7 @@ fn finish_run(ctx: &mut Close, summary: Option<Vec<u8>>, from_session: bool) -> 
                 } else {
                     close_base
                 };
-                conflict::check_gitlink_change(ctx, &close_base, &close_tip)?;
+                proof::check_gitlinks(ctx, &close_tip, &close_base)?;
             }
         }
         let merged_start = if ctx.steps == Steps::Main { 2 } else { 4 };

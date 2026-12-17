@@ -43,6 +43,106 @@ pub(super) fn accepted_joined(ctx: &Close) -> Vec<u8> {
     git::joined(&accepted_list(ctx).join(&b"\n"[..]))
 }
 
+pub(super) fn audited_gitlink_refs(ctx: &Close) -> (Vec<u8>, Vec<u8>) {
+    let base = closer_line(ctx, "Change base");
+    let base = if base.is_empty() {
+        ctx.base.clone()
+    } else {
+        base
+    };
+    let tip = closer_line(ctx, "Change tree");
+    let tip = if tip.is_empty() {
+        ctx.head0.clone()
+    } else {
+        tip
+    };
+    (base, tip)
+}
+
+pub(super) fn check_gitlinks_range(
+    ctx: &Close,
+    merged: &[u8],
+    audited_base: &[u8],
+    audited_tip: &[u8],
+    main_target: &[u8],
+) -> CloseResult<()> {
+    match git::gitlink_proof(&ctx.main, merged, audited_base, audited_tip, main_target) {
+        git::GitlinkProof::Clear => Ok(()),
+        git::GitlinkProof::Refused => Err(super::conflict::gitlink_handoff(ctx)),
+        git::GitlinkProof::Failed => Err(refuse_lines(
+            &format!("the gitlinks of {} could not be checked.", ctx.issue.id).into_bytes(),
+            &[format!("Next: a person checks the git error for {}", ctx.issue.id).into_bytes()],
+        )),
+    }
+}
+
+pub(super) fn check_gitlinks(ctx: &Close, merged: &[u8], main_target: &[u8]) -> CloseResult<()> {
+    let (base, tip) = audited_gitlink_refs(ctx);
+    check_gitlinks_range(ctx, merged, &base, &tip, main_target)
+}
+
+fn fingerprint_token(recorded: &[u8], name: &[u8]) -> Option<Vec<u8>> {
+    let mut tokens = recorded
+        .split(|b| b.is_ascii_whitespace())
+        .filter(|token| !token.is_empty());
+    while let Some(token) = tokens.next() {
+        if token == name {
+            return tokens.next().map(<[u8]>::to_vec);
+        }
+    }
+    None
+}
+
+fn worktree_diff_matches_recorded(ctx: &Close, base: &[u8]) -> bool {
+    let Some(out) = git::out(
+        &ctx.main,
+        &[
+            OsStr::new("diff"),
+            OsStr::new("--binary"),
+            OsStr::new("--ignore-submodules=none"),
+            os_from_bytes(base).as_os_str(),
+            OsStr::new("--"),
+            OsStr::new("."),
+            OsStr::new(CODE_EXCLUDE),
+        ],
+    ) else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let Some(hashed) = git::hash_stdin(
+        &ctx.main,
+        &[OsStr::new("hash-object"), OsStr::new("--stdin")],
+        &out.stdout,
+    ) else {
+        return false;
+    };
+    let Some(token) = fingerprint_token(&ctx.recorded, b"diff") else {
+        return false;
+    };
+    hashed.starts_with(&token)
+}
+
+pub(super) fn main_moved_gitlinks(ctx: &Close, merged_tree: &[u8], main_head: &[u8]) -> bool {
+    let accepted = worktree_diff_matches_recorded(ctx, main_head);
+    let Some(merged) = git::gitlinks(&ctx.main, merged_tree) else {
+        return false;
+    };
+    if merged.is_empty() {
+        return true;
+    }
+    let Some(main_links) = git::gitlinks(&ctx.main, main_head) else {
+        return false;
+    };
+    if accepted {
+        return true;
+    }
+    merged
+        .iter()
+        .all(|(path, oid)| main_links.get(path) == Some(oid))
+}
+
 fn store_change(
     ctx: &Close,
     change: &[u8],
@@ -876,8 +976,15 @@ pub(super) fn main_code(ctx: &mut Close) -> CloseResult<()> {
     {
         main_forward = true;
         let tree = git::worktree_tree(&ctx.main, &ctx.main_head).unwrap_or_default();
-        if git::has_gitlink(&ctx.main, &[ctx.head0.clone(), ctx.main_head.clone(), tree]) {
-            main_forward = false;
+        if git::has_gitlink(
+            &ctx.main,
+            &[ctx.head0.clone(), ctx.main_head.clone(), tree.clone()],
+        ) {
+            if main_moved_gitlinks(ctx, &tree, &ctx.main_head) {
+                ctx.main_gitlink_move = true;
+            } else {
+                main_forward = false;
+            }
         }
     }
     let recorded_rest = ctx.recorded.strip_prefix(b"HEAD ").unwrap_or(&ctx.recorded);

@@ -55,6 +55,45 @@ fn diff_hash(mut diff: Command, mut hash_cmd: Command) -> (Vec<u8>, bool) {
     (hashed, ok)
 }
 
+fn nested_worktree_root(top: &Path, full: &[u8]) -> bool {
+    let Some(trimmed) = full.strip_suffix(b"/") else {
+        return false;
+    };
+    if trimmed.is_empty() {
+        return false;
+    }
+    let root = top.join(os_from_bytes(trimmed));
+    let is_dir = std::fs::symlink_metadata(&root)
+        .map(|meta| meta.file_type().is_dir() && !meta.file_type().is_symlink())
+        .unwrap_or(false);
+    if !is_dir {
+        return false;
+    }
+    let Ok(resolved) = crate::paths::canonical(&root) else {
+        return false;
+    };
+    let git = on_path("git", Some(&root)).unwrap_or_else(|| PathBuf::from("git"));
+    let run = |args: &[&str]| -> Option<Vec<u8>> {
+        let out = Command::new(&git)
+            .current_dir(&root)
+            .args(args)
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        out.status.success().then(|| strip_lf(out.stdout))
+    };
+    let Some(toplevel) = run(&["rev-parse", "--show-toplevel"]) else {
+        return false;
+    };
+    let Ok(toplevel_abs) = std::fs::canonicalize(PathBuf::from(os_from_bytes(&toplevel))) else {
+        return false;
+    };
+    if toplevel_abs != resolved {
+        return false;
+    }
+    run(&["rev-parse", "--verify", "-q", "HEAD^{commit}"]).is_some_and(|head| !head.is_empty())
+}
+
 fn shown_path(path: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(path)
         && !text
@@ -177,23 +216,28 @@ fn fingerprint_in(top: &Path, warn: bool, checked: bool) -> Option<Vec<u8>> {
                 return None;
             }
         }
-        let check_blob = checked && !has_lf;
+        let nested = checked && !has_lf && nested_worktree_root(top, full);
+        let check_blob = checked && !has_lf && !nested;
         for line in entry.split_inclusive(|b| matches!(*b, 0 | b'\n')) {
             let Some((&(0 | b'\n'), path)) = line.split_last() else {
                 break;
             };
-            let mut blob_cmd = cmd();
-            if warn || checked {
-                blob_cmd.stderr(Stdio::null());
-            }
-            let out = blob_cmd
-                .args(["hash-object", "--"])
-                .arg(os_from_bytes(path))
-                .output();
-            let blob = match out {
-                Ok(out) if out.status.success() || !check_blob => strip_lf(out.stdout),
-                Err(_) if !check_blob => Vec::new(),
-                _ => return None,
+            let blob = if nested {
+                Vec::new()
+            } else {
+                let mut blob_cmd = cmd();
+                if warn || checked {
+                    blob_cmd.stderr(Stdio::null());
+                }
+                let out = blob_cmd
+                    .args(["hash-object", "--"])
+                    .arg(os_from_bytes(path))
+                    .output();
+                match out {
+                    Ok(out) if out.status.success() || !check_blob => strip_lf(out.stdout),
+                    Err(_) if !check_blob => Vec::new(),
+                    _ => return None,
+                }
             };
             untracked.extend_from_slice(&blob);
             untracked.push(b' ');

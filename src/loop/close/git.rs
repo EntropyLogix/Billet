@@ -1,5 +1,6 @@
 use super::{CODE_EXCLUDE, CloseResult};
 use crate::{issue, os_from_bytes};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -355,6 +356,82 @@ pub(super) fn has_gitlink(repo: &Path, trees: &[Vec<u8>]) -> bool {
         }
     }
     false
+}
+
+pub(super) fn gitlinks(repo: &Path, rev: &[u8]) -> Option<BTreeMap<Vec<u8>, Vec<u8>>> {
+    let out = out(
+        repo,
+        &[
+            OsStr::new("ls-tree"),
+            OsStr::new("-r"),
+            OsStr::new("-z"),
+            os_from_bytes(rev).as_os_str(),
+        ],
+    )?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut links = BTreeMap::new();
+    for entry in out.stdout.split(|b| *b == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let tab = entry.iter().position(|b| *b == b'\t')?;
+        let head = &entry[..tab];
+        let path = &entry[tab + 1..];
+        let mut fields = head.split(|b| *b == b' ');
+        let mode = fields.next()?;
+        let _kind = fields.next()?;
+        let oid = fields.next()?;
+        if fields.next().is_some() || mode != b"160000" {
+            continue;
+        }
+        if path.split(|b| *b == b'/').any(|part| part == b".blt") {
+            continue;
+        }
+        links.insert(path.to_vec(), oid.to_vec());
+    }
+    Some(links)
+}
+
+pub(super) enum GitlinkProof {
+    Clear,
+    Refused,
+    Failed,
+}
+
+pub(super) fn gitlink_proof(
+    repo: &Path,
+    merged: &[u8],
+    audited_base: &[u8],
+    audited_tip: &[u8],
+    main_target: &[u8],
+) -> GitlinkProof {
+    let Some(merged) = gitlinks(repo, merged) else {
+        return GitlinkProof::Failed;
+    };
+    if merged.is_empty() {
+        return GitlinkProof::Clear;
+    }
+    let Some(main) = gitlinks(repo, main_target) else {
+        return GitlinkProof::Failed;
+    };
+    let Some(base) = gitlinks(repo, audited_base) else {
+        return GitlinkProof::Failed;
+    };
+    let Some(tip) = gitlinks(repo, audited_tip) else {
+        return GitlinkProof::Failed;
+    };
+    for (path, oid) in &merged {
+        if main.get(path) == Some(oid) {
+            continue;
+        }
+        if tip.get(path) == Some(oid) && base.get(path) != Some(oid) {
+            continue;
+        }
+        return GitlinkProof::Refused;
+    }
+    GitlinkProof::Clear
 }
 
 pub(super) fn joined(text: &[u8]) -> Vec<u8> {

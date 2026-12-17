@@ -5,6 +5,7 @@ use crate::session_state::pid_running;
 use crate::{os_from_bytes, path_bytes, quote};
 use std::collections::BTreeSet;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,7 +62,7 @@ pub(crate) fn path_issue_key(path: &[u8]) -> Option<String> {
     valid_key(key).then(|| key.to_string())
 }
 
-fn paths_overlap(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn paths_overlap(a: &[u8], b: &[u8]) -> bool {
     let b = b.strip_suffix(b"/").unwrap_or(b);
     if a == b {
         return true;
@@ -77,6 +78,11 @@ fn paths_overlap(a: &[u8], b: &[u8]) -> bool {
         return true;
     }
     false
+}
+
+pub(crate) fn path_inside_root(path: &[u8], root: &[u8]) -> bool {
+    let root = root.strip_suffix(b"/").unwrap_or(root);
+    path.len() > root.len() && path.starts_with(root) && path[root.len()] == b'/'
 }
 
 fn value_of(path: &Path, key: &str) -> String {
@@ -97,6 +103,63 @@ fn check_cntrl(s: &str) -> bool {
 }
 
 impl Receive {
+    pub(crate) fn is_nested_checkout_root(&self, rel: &[u8]) -> Result<bool, ReceiveErr> {
+        let rel = rel.strip_suffix(b"/").unwrap_or(rel);
+        if rel.is_empty() {
+            return Ok(false);
+        }
+        let root_path = self.main.join(os_from_bytes(rel));
+        let meta = match fs::symlink_metadata(&root_path) {
+            Ok(meta) => meta,
+            Err(_) => return Ok(false),
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Ok(false);
+        }
+        if fs::symlink_metadata(root_path.join(".git")).is_err() {
+            return Ok(false);
+        }
+        let Ok(canon_root) = crate::paths::canonical(&root_path) else {
+            return Ok(false);
+        };
+        let out = self.git_run(
+            &root_path,
+            &[
+                OsString::from("rev-parse"),
+                OsString::from("--show-toplevel"),
+            ],
+            None,
+        )?;
+        if out.code == 124 {
+            return Err(self.timed_out("git"));
+        }
+        if out.code != 0 {
+            return Ok(false);
+        }
+        let top_text = String::from_utf8_lossy(&out.stdout);
+        let top_line = top_text.trim_end_matches('\n').trim_end_matches('\r');
+        let Ok(top_canon) = crate::paths::canonical(Path::new(top_line)) else {
+            return Ok(false);
+        };
+        if top_canon != canon_root {
+            return Ok(false);
+        }
+        let head = self.git_run(
+            &root_path,
+            &[
+                OsString::from("rev-parse"),
+                OsString::from("--verify"),
+                OsString::from("-q"),
+                OsString::from("HEAD^{commit}"),
+            ],
+            None,
+        )?;
+        if head.code == 124 {
+            return Err(self.timed_out("git"));
+        }
+        Ok(head.code == 0 && !head.stdout.iter().all(u8::is_ascii_whitespace))
+    }
+
     fn acquire_hold(&mut self) -> Result<(), ReceiveErr> {
         let billet = self.main.join(".blt");
         let command = String::from_utf8_lossy(&self.retry).into_owned();
@@ -684,6 +747,7 @@ impl Receive {
         if local.is_empty() {
             return Ok(());
         }
+        let mut nested_paths: BTreeSet<Vec<u8>> = BTreeSet::new();
         for entry in &local {
             if entry.len() < 4 {
                 return Err(self.main_changes_stop(ff));
@@ -693,7 +757,25 @@ impl Receive {
                 return Err(self.main_changes_stop(ff));
             }
             let path = &entry[3..];
-            let Some(key) = path_issue_key(path) else {
+            let key = path_issue_key(path);
+            let nested =
+                xy == b"??" && path.ends_with(b"/") && self.is_nested_checkout_root(path)?;
+            if nested {
+                if key.as_ref().is_some_and(|key| pr_keys.contains(key)) {
+                    return Err(self.main_changes_stop(ff));
+                }
+                let overlap = all_paths.iter().any(|p| paths_overlap(p, path));
+                if overlap
+                    && !all_paths
+                        .iter()
+                        .all(|p| !paths_overlap(p, path) || path_inside_root(p, path))
+                {
+                    return Err(self.main_changes_stop(ff));
+                }
+                nested_paths.insert(path.to_vec());
+                continue;
+            }
+            let Some(key) = key else {
                 return Err(self.main_changes_stop(ff));
             };
             if pr_keys.contains(&key) || all_paths.iter().any(|p| paths_overlap(p, path)) {
@@ -704,6 +786,9 @@ impl Receive {
         for entry in &local {
             let xy = entry.get(..2).unwrap_or_default();
             let path = &entry[3..];
+            if nested_paths.contains(path) {
+                continue;
+            }
             if matches!(xy, b"D " | b" D" | b"MD" | b"TD")
                 && (path.starts_with(b".blt/open/") || path.starts_with(b".blt/closed/"))
                 && let Some(key) = path_issue_key(path)
@@ -716,6 +801,9 @@ impl Receive {
         for entry in &local {
             let xy = entry.get(..2).unwrap_or_default();
             let path = &entry[3..];
+            if nested_paths.contains(path) {
+                continue;
+            }
             if (xy.starts_with(b"A")
                 || xy.starts_with(b" A")
                 || xy.starts_with(b"??")

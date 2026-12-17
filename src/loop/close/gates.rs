@@ -213,6 +213,7 @@ pub(super) fn gate_command(ctx: &mut Close, flag: &[u8], check: &[u8]) -> CloseR
     .ok_or(2)?;
     let save_failed = gate_state_failed(ctx, &gs_file);
     if flag == b"--check-base" {
+        super::proof::check_gitlinks(ctx, &ctx.branch_tip, &gs_new)?;
         let diff_status = if git::has_gitlink(
             &ctx.worktree_path,
             &[
@@ -330,6 +331,7 @@ pub(super) fn gate_command(ctx: &mut Close, flag: &[u8], check: &[u8]) -> CloseR
             .into_bytes()],
         ));
     }
+    super::proof::check_gitlinks(ctx, &ctx.branch_tip, &gs_new)?;
     save_gate_state(&gs_file, &[&gs_new])
         .map_err(|_| refuse_lines(&save_failed, &[b"Next: run this command again".to_vec()]))?;
     println!("Gates: saved");

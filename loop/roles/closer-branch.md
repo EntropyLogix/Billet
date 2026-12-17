@@ -31,22 +31,16 @@ Do the steps below in this order. Never use `--force` or `-D`.
 or conflict changed, show the new conflict as `Next:` says and wait for
 a new yes; fix nothing first.
 
-At each rebase conflict, before editing or staging, run
-`git ls-files --unmerged` in {{WORKTREE}}. If a line starts with `160000`, run
-`{{CLOSE_COMMAND}} --check-base` before ending the rebase; it saves the
-stop for this round and refuses. Follow its `Next:` line and do not end
-the rebase if saving failed. If the fix would change a gitlink
-(submodule), stop and hand it to the person. In either case, do not run
-gates, merge, or finish.
-
 After `--approve-conflict` prints `Conflict: approval saved`, fix the
 files in {{WORKTREE}} (keep both sides where possible), `git add` them,
 and run `git -c rerere.enabled=false rebase --continue`. If another
-conflict stops it, run the gitlink check above first. Go on only if the
-person's yes in this session covers that fix; else ask and wait for yes,
-then fix it and continue the same rebase. Do not run `--approve-conflict`
-during the rebase. If you abort, return to step 2 and get a new yes
-before any fix.
+conflict stops it, stop before the fix. Go on only if the person's yes in
+this session covers that fix; else ask and wait for yes, then fix it and
+continue the same rebase. Do not run `--approve-conflict` during the
+rebase. If you abort, return to step 2 and get a new yes before any fix.
+For a gitlink (submodule), use a commit from the accepted change or from
+{{MAIN_BRANCH}}. If the fix would use another gitlink, stop; blt-loop
+refuses and gives the case to the person.
 
 After the rebase, run `{{CLOSE_COMMAND}} --check-base` and run the gates
 in {{WORKTREE}}. If a gate fails, stop without saving a pass or merging.

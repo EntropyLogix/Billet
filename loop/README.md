@@ -618,7 +618,9 @@ checks the request out, the audit roles read the diff and never run pull
 request code. Ordinary code outside `.blt/` does not stop the run. When
 the head is behind upstream it rebases.
 Local changes in `main` can stay if they are in the files of other issues
-and do not overlap the files to take. A loop in a linked worktree for
+and do not overlap the files to take. A nested checkout in `main` can
+stay when its paths overlap the files to take: receive updates the other
+paths and leaves the nested checkout as it is. A loop in a linked worktree for
 another issue can keep running. Receive checks again before it updates
 local `main`.
 If the issue is new or proposed in the base, receive shows its title and
@@ -1174,7 +1176,9 @@ for that issue only, to do these steps without asking, in this order:
   `Gates: run again` when files outside `.blt` changed between them, else
   `Gates: still valid`; when the base moved it lists the new commits of
   the main checkout's branch. A submodule (a gitlink) in any of these
-  trees or in the worktree always gives `Gates: run again`. After the gates pass,
+  trees or in the worktree always gives `Gates: run again`. The closer
+  goes on only when each gitlink in the merged code is one in the audited
+  diff or on main; else it refuses. After the gates pass,
   run the `Save the pass` command from that check. It saves the checked
   base for the next check and refuses if a new check took its place or
   the branch tip changed. When the merge fails because that branch moved
@@ -1190,7 +1194,9 @@ for that issue only, to do these steps without asking, in this order:
   new HEADs or in any new commit's diff from its first parent (an empty
   tree for a root commit). Otherwise it says `Gates: still valid`. With a
   submodule (a gitlink) in the old or new HEAD or in the worktree, a moved
-  HEAD is not accepted: the closer refuses as it did before.
+  HEAD runs the gates again on the merged code. The closer goes on only
+  when each gitlink in the merged code is one in the audited diff or on
+  main; else it refuses as before.
   On `run again` the closer runs the repository's gates in the main
   checkout before the steps and stops when one fails. After they pass,
   run the `Save the pass` command from that check.
@@ -1253,12 +1259,10 @@ the main checkout's branch moved after the approval and before the merge,
 or the saved lines
 do not match, the gate check or the finish refuses and the closer stops.
 If a conflict, the accepted change, or the fix touches a gitlink
-(submodule), the closer stops and gives the case to the person. At a
-later gitlink conflict, run `blt-loop close ID --check-base` before the
-rebase ends to save the stop for this round. The stop stays after the
-rebase ends, even if the fix does not move the link. The gate commands
-refuse, and neither finish form writes a report, removes the worktree
-or branch, or closes the issue.
+(submodule), the closer goes on only when each gitlink in the merged code
+is one in the audited diff or on main. Else it refuses and gives the case
+to the person. The gate commands then refuse, and neither finish form
+writes a report, removes the worktree or branch, or closes the issue.
 
 When the closer stopped, `blt-loop close ID` again prints only the steps
 from the first one that is not done; it finds them from git and Billet

@@ -19195,10 +19195,46 @@ fn closer_add_submodule_in(root: &Path, repo: &Path, module: &str) {
 
 #[cfg(unix)]
 #[test]
-fn loop_closer_main_refuses_a_forward_move_with_a_submodule() {
+fn loop_closer_main_runs_the_gates_on_a_forward_move_with_a_submodule() {
     let mut c = Closer::new("closer-main-submodule", "main", false, false, false);
     closer_add_submodule(&c, "deps/lib");
     c.record_fingerprint();
+    closer_git(&c.main, &["add", &c.other_file]);
+    closer_git(&c.main, &["commit", "-qm", "registry only"]);
+    let out = c.close();
+    assert!(
+        out.contains("the diff and untracked files match the handoff")
+            && out.contains("registry only")
+            && out.contains("Gates: run again\n"),
+        "{out}"
+    );
+    assert!(c.shell(&c.main, "true").status.success());
+    let saved = c.gate_command(&out, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    let out = c.close();
+    assert!(out.contains("Gates: still valid\n"), "{out}");
+    for (n, command) in c.steps(&out) {
+        c.run_step(n, &command);
+    }
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_main_refuses_a_forward_move_with_an_unproved_gitlink() {
+    let mut c = Closer::new(
+        "closer-main-submodule-unproved",
+        "main",
+        false,
+        false,
+        false,
+    );
+    closer_add_submodule(&c, "deps/lib");
+    c.record_fingerprint();
+    let sub = c.main.join("deps/lib");
+    fs::write(sub.join("lib.txt"), "changed\n").unwrap();
+    closer_git(&sub, &["commit", "-qam", "Move the submodule"]);
+    closer_git(&c.main, &["config", "diff.ignoreSubmodules", "all"]);
     closer_git(&c.main, &["add", &c.other_file]);
     closer_git(&c.main, &["commit", "-qm", "registry only"]);
     let handoff = fs::read(c.round().join("handoff.md")).unwrap();
@@ -19223,6 +19259,31 @@ fn loop_closer_branch_runs_the_gates_again_with_a_submodule() {
     assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
     let check = c.loop_ok(&["close", &c.id, "--check-base"]);
     assert!(check.starts_with("Gates: run again\n"), "{check}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_branch_finishes_a_move_with_a_submodule() {
+    let c = Closer::new("closer-branch-submodule-finish", "main", false, true, false);
+    closer_add_submodule(&c, "deps/lib");
+    let out = c.close();
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    c.run_step(2, &steps[1].1);
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(check.starts_with("Gates: run again\n"), "{check}");
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    c.run_step(3, &steps[2].1);
+    c.run_step(4, &steps[3].1);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["ls-tree", "main", "deps/lib"])
+            .split_whitespace()
+            .nth(2),
+        Some(closer_git(&c.main, &["rev-parse", "main:deps/lib"]).trim())
+    );
 }
 
 #[cfg(unix)]
@@ -19632,7 +19693,62 @@ fn loop_closer_conflict_with_approval_finishes_and_records_fix() {
 
 #[cfg(unix)]
 #[test]
-fn loop_closer_conflict_gitlink_stop_hands_off_to_person() {
+fn loop_closer_branch_finishes_an_accepted_gitlink_change() {
+    let mut c = Closer::new("closer-branch-gitlink-accepted", "main", false, true, false);
+    let tree = closer_git(&c.main, &["rev-parse", "HEAD^{tree}"]);
+    let tree = tree.trim();
+    let base = closer_git(&c.main, &["commit-tree", tree, "-m", "Submodule base"]);
+    let issue = closer_git(
+        &c.main,
+        &[
+            "commit-tree",
+            tree,
+            "-p",
+            base.trim(),
+            "-m",
+            "Submodule issue side",
+        ],
+    );
+    fs::create_dir(c.main.join("module")).unwrap();
+    fs::write(
+        c.main.join(".gitmodules"),
+        "[submodule \"module\"]\n\tpath = module\n\turl = ./not-used\n",
+    )
+    .unwrap();
+    closer_git(&c.main, &["add", ".gitmodules"]);
+    closer_stage_gitlink(&c.main, "module", &base);
+    closer_git(&c.main, &["commit", "-qm", "Add base gitlink"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    closer_stage_gitlink(&c.code, "module", &issue);
+    closer_git(&c.code, &["commit", "-qm", "Move issue gitlink"]);
+    c.record_fingerprint();
+    fs::write(c.main.join("main-moved.txt"), "moved\n").unwrap();
+    closer_git(&c.main, &["add", "main-moved.txt"]);
+    closer_git(&c.main, &["commit", "-qm", "Move main"]);
+    let out = c.close();
+    let steps = c.steps(&out);
+    c.run_step(1, &steps[0].1);
+    c.run_step(2, &steps[1].1);
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(
+        check.starts_with("Gates: run again\n") && check.contains("--gates-passed"),
+        "{check}"
+    );
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    c.run_step(3, &steps[2].1);
+    c.run_step(4, &steps[3].1);
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["ls-tree", "main", "module"]),
+        format!("160000 commit {}\tmodule\n", issue.trim())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_gitlink_fix_from_main_finishes() {
     let mut c = Closer::new("closer-conflict-gitlink-stop", "main", false, true, false);
     let tree = closer_git(&c.main, &["rev-parse", "HEAD^{tree}"]);
     let tree = tree.trim();
@@ -19693,30 +19809,129 @@ fn loop_closer_conflict_gitlink_stop_hands_off_to_person() {
         "",
         "the accepted change does not move the gitlink as a whole"
     );
-    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
     closer_stage_gitlink(&c.main, "module", &target);
     closer_git(&c.main, &["commit", "-qm", "Change target gitlink"]);
-    let err = loop_checked_refused(
-        c.shell(&c.d, &steps[1].1),
-        &["close", "--rebase"],
-        "touches a gitlink (submodule)",
-    );
-    assert!(err.contains("Merge conflict in module"), "{err}");
-    assert!(err.contains("\nNext: a person "), "{err}");
+    let key = closer_rebase_conflict(&c, &steps[1].1, "module");
+    let approved = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
     assert!(
-        !err.contains("Conflict key:") && !err.contains("--approve-conflict"),
-        "{err}"
+        approved.contains("Conflict: approval saved\n"),
+        "{approved}"
     );
-    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
+    let unmerged = closer_git(&c.code, &["ls-files", "--unmerged"]);
+    assert!(
+        unmerged
+            .lines()
+            .any(|line| line.starts_with("160000 ") && line.ends_with("\tmodule")),
+        "{unmerged}"
+    );
+    for _ in 0..2 {
+        let _ = c.shell(&c.code, "git -c rerere.enabled=false rebase --skip");
+    }
     assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
-    assert!(!closer_conflict_state(&c).exists());
-    closer_git(&c.main, &["merge", "--no-ff", "-qm", "Merge b1", "b1"]);
-    assert_closer_gitlink_finish_refuses(&c);
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(
+        check.starts_with("Gates: run again\n") && check.contains("--gates-passed"),
+        "{check}"
+    );
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
+    closer_git(&c.main, &["merge", "--ff-only", "b1"]);
+    let out = c.loop_ok(&["close", &c.id, "--finish-conflict", "--summary", "done"]);
+    assert!(out.contains("B1: finished\n"), "{out}");
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["ls-tree", "main", "module"]),
+        format!("160000 commit {}\tmodule\n", target.trim())
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn loop_closer_conflict_later_gitlink_stop_stays_after_rebase() {
+fn loop_closer_conflict_gitlink_fix_back_to_base_hands_off_to_person() {
+    let mut c = Closer::new(
+        "closer-conflict-gitlink-back-to-base",
+        "main",
+        false,
+        true,
+        false,
+    );
+    let tree = closer_git(&c.main, &["rev-parse", "HEAD^{tree}"]);
+    let tree = tree.trim();
+    let base = closer_git(&c.main, &["commit-tree", tree, "-m", "Submodule base"]);
+    let issue = closer_git(
+        &c.main,
+        &[
+            "commit-tree",
+            tree,
+            "-p",
+            base.trim(),
+            "-m",
+            "Submodule issue side",
+        ],
+    );
+    let target = closer_git(
+        &c.main,
+        &[
+            "commit-tree",
+            tree,
+            "-p",
+            base.trim(),
+            "-m",
+            "Submodule target side",
+        ],
+    );
+    fs::create_dir(c.main.join("module")).unwrap();
+    fs::write(
+        c.main.join(".gitmodules"),
+        "[submodule \"module\"]\n\tpath = module\n\turl = ./not-used\n",
+    )
+    .unwrap();
+    closer_git(&c.main, &["add", ".gitmodules"]);
+    closer_stage_gitlink(&c.main, "module", &base);
+    closer_git(&c.main, &["commit", "-qm", "Add base gitlink"]);
+    closer_git(&c.code, &["merge", "--ff-only", "main"]);
+    closer_stage_gitlink(&c.code, "module", &issue);
+    closer_git(&c.code, &["commit", "-qm", "Move issue gitlink"]);
+    closer_stage_gitlink(&c.code, "module", &base);
+    closer_git(&c.code, &["commit", "-qm", "Restore base gitlink"]);
+    c.record_fingerprint();
+    let steps = c.steps(&c.close());
+    c.run_step(1, &steps[0].1);
+    closer_stage_gitlink(&c.main, "module", &target);
+    closer_git(&c.main, &["commit", "-qm", "Change target gitlink"]);
+    let key = closer_rebase_conflict(&c, &steps[1].1, "module");
+    let approved = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
+    assert!(
+        approved.contains("Conflict: approval saved\n"),
+        "{approved}"
+    );
+    let saved = fs::read(closer_conflict_state(&c)).unwrap();
+    closer_stage_gitlink(&c.code, "module", &base);
+    let continued = c.shell(
+        &c.code,
+        "GIT_EDITOR=true git -c rerere.enabled=false rebase --continue",
+    );
+    assert!(continued.status.success(), "{continued:?}");
+    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
+    assert_eq!(
+        closer_git(&c.code, &["ls-tree", "HEAD", "module"]),
+        format!("160000 commit {}\tmodule\n", base.trim())
+    );
+    let err = loop_checked_refused(
+        c.blt_loop(&["close", &c.id, "--check-base"]),
+        &["close", "--check-base"],
+        "touches a gitlink (submodule)",
+    );
+    assert!(err.contains("\nNext: a person "), "{err}");
+    assert_eq!(fs::read(closer_conflict_state(&c)).unwrap(), saved);
+    assert!(!c.round().join("conflict-fix.diff").exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_closer_conflict_later_gitlink_fix_from_main_finishes() {
     let mut c = Closer::new("closer-conflict-later-gitlink", "main", false, true, false);
     let tree = closer_git(&c.main, &["rev-parse", "HEAD^{tree}"]);
     let base = closer_git(
@@ -19800,45 +20015,35 @@ fn loop_closer_conflict_later_gitlink_stop_stays_after_rebase() {
             .any(|line| line.starts_with("160000 ") && line.ends_with("\tmodule")),
         "{unmerged}"
     );
-    let (_, gitlink_step) = role
-        .split_once("If a line starts with `160000`, run")
-        .expect("the role records a gitlink stop");
-    let handoff_command = gitlink_step.split('`').nth(1).unwrap();
-    assert!(
-        handoff_command.ends_with(" --check-base"),
-        "{handoff_command}"
-    );
-    let err = loop_checked_refused(
-        c.shell(&c.d, handoff_command),
-        &["close", "--check-base"],
-        "touches a gitlink (submodule)",
-    );
-    assert!(err.contains("\nNext: a person "), "{err}");
-    assert_eq!(closer_git(&c.code, &["ls-files", "--unmerged"]), unmerged);
-
-    let skipped = c.shell(&c.code, "git -c rerere.enabled=false rebase --skip");
-    assert!(!skipped.status.success(), "{skipped:?}");
+    let _ = c.shell(&c.code, "git -c rerere.enabled=false rebase --skip");
     closer_git(&c.code, &["-c", "rerere.enabled=false", "rebase", "--skip"]);
     assert_no_link_change("main");
-    for args in [
-        vec!["close", &c.id, "--check-base"],
-        vec!["close", &c.id, "--gates-passed", "Unused"],
-    ] {
-        let err = loop_checked_refused(c.blt_loop(&args), &args, "touches a gitlink (submodule)");
-        assert!(err.contains("\nNext: a person "), "{err}");
-    }
-    assert_eq!(
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(
+        check.starts_with("Gates: run again\n") && check.contains("--gates-passed"),
+        "{check}"
+    );
+    assert_ne!(
         fs::read(state).unwrap(),
         approval,
-        "no gate check or pass is saved"
+        "the gate check updates the saved state"
     );
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
     closer_git(&c.main, &["merge", "--ff-only", "b1"]);
-    assert_closer_gitlink_finish_refuses(&c);
+    let out = c.loop_ok(&["close", &c.id, "--finish-conflict", "--summary", "done"]);
+    assert!(out.contains("B1: finished\n"), "{out}");
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["ls-tree", "main", "module"]),
+        format!("160000 commit {}\tmodule\n", target.trim())
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn loop_closer_conflict_text_stop_with_accepted_gitlink_hands_off_to_person() {
+fn loop_closer_conflict_text_fix_with_accepted_gitlink_finishes() {
     let mut c = Closer::new(
         "closer-conflict-gitlink-accepted",
         "main",
@@ -19880,25 +20085,12 @@ fn loop_closer_conflict_text_stop_with_accepted_gitlink_hands_off_to_person() {
     closer_git(&c.main, &["commit", "-qm", "main side"]);
     closer_git(&c.main, &["config", "diff.ignoreSubmodules", "all"]);
     closer_git(&c.main, &["config", "submodule.module.ignore", "all"]);
-    let tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
-    let err = loop_checked_refused(
-        c.shell(&c.d, &steps[1].1),
-        &["close", "--rebase"],
-        "touches a gitlink (submodule)",
-    );
-    assert!(err.contains("Merge conflict in code.txt"), "{err}");
-    assert!(!err.contains("Merge conflict in module"), "{err}");
-    assert!(err.contains("\nNext: a person "), "{err}");
+    let key = closer_rebase_conflict(&c, &steps[1].1, "code.txt");
+    let approved = c.loop_ok(&["close", &c.id, "--approve-conflict", &key]);
     assert!(
-        !err.contains("Conflict key:") && !err.contains("--approve-conflict"),
-        "{err}"
+        approved.contains("Conflict: approval saved\n"),
+        "{approved}"
     );
-    assert_eq!(closer_git(&c.code, &["rev-parse", "HEAD"]), tip);
-    assert_eq!(closer_git(&c.code, &["status", "--porcelain"]), "");
-    assert!(!closer_conflict_state(&c).exists());
-
-    let o = c.shell(&c.code, "git rebase --merge main");
-    assert!(!o.status.success(), "{o:?}");
     fs::write(c.code.join("code.txt"), "main side\nb\n").unwrap();
     closer_git(&c.code, &["add", "code.txt"]);
     let continued = c.shell(
@@ -19906,8 +20098,26 @@ fn loop_closer_conflict_text_stop_with_accepted_gitlink_hands_off_to_person() {
         "GIT_EDITOR=true git -c rerere.enabled=false rebase --continue",
     );
     assert!(continued.status.success(), "{continued:?}");
+    let check = c.loop_ok(&["close", &c.id, "--check-base"]);
+    assert!(
+        check.starts_with("Gates: run again\n") && check.contains("--gates-passed"),
+        "{check}"
+    );
+    assert!(c.shell(&c.code, "true").status.success());
+    let saved = c.gate_command(&check, "--gates-passed");
+    assert_eq!(String::from_utf8(saved.stdout).unwrap(), "Gates: saved\n");
     closer_git(&c.main, &["merge", "--ff-only", "b1"]);
-    assert_closer_gitlink_finish_refuses(&c);
+    let out = c.loop_ok(&["close", &c.id, "--finish-conflict", "--summary", "done"]);
+    assert!(out.contains("B1: finished\n"), "{out}");
+    assert_eq!(show_value(&c.root, &c.id)["status"], "closed");
+    assert_eq!(
+        closer_git(&c.main, &["show", "main:code.txt"]),
+        "main side\nb\n"
+    );
+    assert_eq!(
+        closer_git(&c.main, &["ls-tree", "main", "module"]),
+        format!("160000 commit {}\tmodule\n", issue.trim())
+    );
 }
 
 #[cfg(unix)]
@@ -37832,6 +38042,10 @@ if [ "$1" = -C ] && [ "$3" = ls-remote ] && [ -f "$GH_DIR/move-after-fork-read" 
         rm -f "$GH_DIR/move-after-fork-read" "$GH_DIR/fork-read-seen"
     exit $?
 fi
+if [ "$1" = -C ] && [ "$3" = merge ] && [ -f "$GH_DIR/nested-merge-index" ]; then
+    doc=$(cat "$GH_DIR/nested-merge-index") || exit 1
+    "$real" -C "$2" ls-files -v -- "$doc" > "$GH_DIR/nested-merge-seen" || exit 1
+fi
 if [ "$1" = -C ] && [ "$3" = commit ] && [ "$4" = --only ] && [ "$5" = -m ] &&
     [ -f "$GH_DIR/renumber-date" ]; then
     case $6 in
@@ -39968,7 +40182,7 @@ fn loop_receive_checks_upstream_paths_but_only_pr_issue_keys() {
 }
 
 #[cfg(unix)]
-fn receive_nested_checkout_conflict(late: bool) {
+fn receive_nested_checkout_conflict(late: bool, ignore_dir: bool) {
     let f = Fork::new(&format!("receive-nested-checkout-{late}"));
     f.receive_setup();
     let pr_id = f.owner_issue("Incoming issue");
@@ -39977,7 +40191,6 @@ fn receive_nested_checkout_conflict(late: bool) {
     let other_key = key_of(&f.owner, &other_id);
     let nested = format!(".blt/docs/{other_key}/nested");
     let doc = format!("{nested}/deep/local.md");
-    let local_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
     fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
     let upstream_doc = f.fork.join(&doc);
     fs::create_dir_all(upstream_doc.parent().unwrap()).unwrap();
@@ -40002,9 +40215,14 @@ printf 'nested base\n' >"$owner/$nested/deep/local.md"
 git -C "$owner/$nested" add -- deep/local.md
 git -C "$owner/$nested" -c user.name=Test -c user.email=t@t -c commit.gpgsign=false commit -qm 'Add local document'
 printf 'local draft\n' >"$owner/$nested/deep/local.md"
+if [ "$#" -ge 3 ] && [ "$3" = ignored ]; then
+printf '\n/%s/\n' "$nested" >>"$owner/.git/info/exclude"
+test -z "$(git -C "$owner" status --porcelain=v1 --untracked-files=all)"
+else
 printf '\n/%s/deep/local.md\n' "$nested" >>"$owner/.git/info/exclude"
 test "$(git -C "$owner" status --porcelain=v1 --untracked-files=all)" = "?? $nested/"
 git -C "$owner" check-ignore -q -- "$nested/deep/local.md"
+fi
 "#,
         ),
     )
@@ -40016,51 +40234,261 @@ git -C "$owner" check-ignore -q -- "$nested/deep/local.md"
             .arg(&setup)
             .arg(&f.owner)
             .arg(f.d.join("rbin/fixture-json"))
+            .arg(if ignore_dir { "ignored" } else { "file" })
             .output()
             .unwrap();
         assert!(o.status.success(), "{o:?}");
     }
+    let nested_status_before = if late {
+        String::new()
+    } else {
+        fork_git(
+            &f.owner.join(&nested),
+            &["status", "--porcelain", "--untracked-files=all"],
+        )
+    };
+    let nested_head_before = if late {
+        String::new()
+    } else {
+        fork_git(&f.owner.join(&nested), &["rev-parse", "HEAD"])
+    };
     let o = f.receive(&["receive", "7", "--no-audit"], None);
     let out = String::from_utf8_lossy(&o.stdout);
     let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{out}{err}");
+    assert!(out.contains("Merged: #7\n"), "{out}{err}");
+    assert!(
+        out.contains(&format!("Main: fast-forwarded to {sha}\n")),
+        "{out}{err}"
+    );
+    assert_eq!(
+        fork_git(&f.owner, &["rev-parse", "HEAD"]).trim(),
+        sha,
+        "local main is the merged head"
+    );
+    assert_eq!(fork_git(&f.upstream, &["rev-parse", "main"]).trim(), sha);
     assert_eq!(fs::read(f.owner.join(&doc)).unwrap(), b"local draft\n");
-    assert_eq!(o.status.code(), Some(2), "{out}{err}");
+    assert_eq!(
+        fork_git(
+            &f.owner.join(&nested),
+            &["status", "--porcelain", "--untracked-files=all"]
+        ),
+        if late {
+            " M deep/local.md\n".to_string()
+        } else {
+            nested_status_before
+        },
+        "the nested checkout keeps its working state"
+    );
+    if !late {
+        assert_eq!(
+            fork_git(&f.owner.join(&nested), &["rev-parse", "HEAD"]),
+            nested_head_before,
+            "the nested checkout keeps its commit"
+        );
+    }
+    assert_eq!(
+        fork_git(&f.owner.join(&nested), &["show", "HEAD:deep/local.md"]),
+        "nested base\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_takes_nested_checkout_before_merge() {
+    receive_nested_checkout_conflict(false, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_takes_an_ignored_nested_checkout() {
+    receive_nested_checkout_conflict(false, true);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_takes_nested_checkout_before_fast_forward() {
+    receive_nested_checkout_conflict(true, false);
+}
+
+#[cfg(unix)]
+fn receive_start_nested_checkout(f: &Fork, nested: &str) {
+    let setup = f.d.join("make-nested-checkout");
+    fs::write(
+        &setup,
+        format!(
+            r#"set -eu
+owner=$1
+nested='{nested}'
+mkdir -p "$owner/$nested/deep"
+git -C "$owner/$nested" init -q
+git -C "$owner/$nested" config user.name t
+git -C "$owner/$nested" config user.email t@t
+git -C "$owner/$nested" config commit.gpgsign false
+printf 'nested base\n' >"$owner/$nested/deep/local.md"
+git -C "$owner/$nested" add -- deep/local.md
+git -C "$owner/$nested" commit -qm 'Add local document'
+printf 'local draft\n' >"$owner/$nested/deep/local.md"
+printf '\n/%s/deep/local.md\n' "$nested" >>"$owner/.git/info/exclude"
+"#
+        ),
+    )
+    .unwrap();
+    let o = Command::new("sh")
+        .arg(&setup)
+        .arg(&f.owner)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    disable_git_maintenance(&f.owner.join(nested));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_sets_skip_worktree_for_the_nested_merge() {
+    let f = Fork::new("receive-nested-skip-worktree");
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    let other_id = f.owner_issue("Other local issue");
+    let other_key = key_of(&f.owner, &other_id);
+    let nested = format!(".blt/docs/{other_key}/nested");
+    let doc = format!("{nested}/deep/local.md");
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let upstream_doc = f.fork.join(&doc);
+    fs::create_dir_all(upstream_doc.parent().unwrap()).unwrap();
+    fs::write(&upstream_doc, "upstream draft\n").unwrap();
+    f.commit_all(&f.fork, "Add upstream document");
+    fork_git(&f.fork, &["push", "-q", "upstream", "HEAD:main"]);
+    let sha = receive_pr_editing(&f, &pr_key);
+    receive_start_nested_checkout(&f, &nested);
+    let nested_head_before = fork_git(&f.owner.join(&nested), &["rev-parse", "HEAD"]);
+    let nested_status_before = fork_git(
+        &f.owner.join(&nested),
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    fs::write(f.d.join("nested-merge-index"), format!("{doc}\n")).unwrap();
+    let o = f.receive(&["receive", "7", "--no-audit"], None);
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{out}{err}");
+    assert!(out.contains("Merged: #7\n"), "{out}{err}");
+    assert!(
+        out.contains(&format!("Main: fast-forwarded to {sha}\n")),
+        "{out}{err}"
+    );
+    assert_eq!(
+        fs::read_to_string(f.d.join("nested-merge-seen")).unwrap(),
+        format!("S {doc}\n"),
+        "the merge sees the skip-worktree flag on the seeded path"
+    );
+    assert_eq!(
+        fork_git(&f.owner, &["ls-files", "-v", "--", &doc]),
+        format!("H {doc}\n"),
+        "the skip-worktree flag is cleared after the merge"
+    );
+    assert_eq!(fs::read(f.owner.join(&doc)).unwrap(), b"local draft\n");
+    assert_eq!(
+        fork_git(
+            &f.owner.join(&nested),
+            &["status", "--porcelain", "--untracked-files=all"]
+        ),
+        nested_status_before
+    );
+    assert_eq!(
+        fork_git(&f.owner.join(&nested), &["rev-parse", "HEAD"]),
+        nested_head_before
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_refuses_a_pr_path_that_overlaps_a_nested_root() {
+    let f = Fork::new("receive-nested-overlap");
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    fork_git(&f.fork, &["pull", "-q", "--rebase", "upstream", "main"]);
+    let sha = f.pr_branch("work", |dir| {
+        let path = dir.join(format!(".blt/open/{pr_key}.md"));
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("{text}\nPR note\n")).unwrap();
+        fs::write(dir.join("nested"), "from pull request\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "completed", json!("success"))]);
+    receive_start_nested_checkout(&f, "nested");
+    let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    let nested_head_before = fork_git(&f.owner.join("nested"), &["rev-parse", "HEAD"]);
+    let nested_status_before = fork_git(
+        &f.owner.join("nested"),
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
     assert!(
         err.contains("main has changes that are not committed."),
         "{err}"
     );
-    assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), local_before);
-    assert_eq!(f.d.join("merge-called").exists(), late);
-    assert_eq!(out.contains("Merged: #7\n"), late, "{out}");
-    let remote_after = fork_git(&f.upstream, &["rev-parse", "main"]);
-    if late {
-        assert_eq!(remote_after.trim(), sha);
-        assert!(err.contains("Verdict: merged\n"), "{err}");
-        assert!(
-            err.lines().any(|line| line.starts_with("Next: ")
-                && line.ends_with("git pull --ff-only origin refs/heads/main")),
-            "{err}"
-        );
-    } else {
-        assert_eq!(remote_after, remote_before);
-        assert!(err.contains("Verdict: not merged\n"), "{err}");
-        assert!(
-            err.contains("Next: commit or stash them, then run "),
-            "{err}"
-        );
-    }
+    assert!(!out.contains("Merged:"), "{out}");
+    assert!(!f.d.join("merge-called").exists());
+    assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        fs::read(f.owner.join("nested/deep/local.md")).unwrap(),
+        b"local draft\n"
+    );
+    assert_eq!(
+        fork_git(&f.owner.join("nested"), &["rev-parse", "HEAD"]),
+        nested_head_before
+    );
+    assert_eq!(
+        fork_git(
+            &f.owner.join("nested"),
+            &["status", "--porcelain", "--untracked-files=all"]
+        ),
+        nested_status_before
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn loop_receive_checks_nested_checkout_before_merge() {
-    receive_nested_checkout_conflict(false);
-}
-
-#[cfg(unix)]
-#[test]
-fn loop_receive_checks_nested_checkout_before_fast_forward() {
-    receive_nested_checkout_conflict(true);
+fn loop_receive_refuses_a_pr_key_in_a_nested_root_path() {
+    let f = Fork::new("receive-nested-pr-key");
+    f.receive_setup();
+    let pr_id = f.owner_issue("Incoming issue");
+    let pr_key = key_of(&f.owner, &pr_id);
+    receive_pr_editing(&f, &pr_key);
+    let nested = format!(".blt/docs/{pr_key}/nested");
+    receive_start_nested_checkout(&f, &nested);
+    let head_before = fork_git(&f.owner, &["rev-parse", "HEAD"]);
+    let nested_dir = f.owner.join(&nested);
+    let nested_head_before = fork_git(&nested_dir, &["rev-parse", "HEAD"]);
+    let nested_status_before = fork_git(
+        &nested_dir,
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
+    assert!(
+        err.contains("main has changes that are not committed."),
+        "{err}"
+    );
+    assert!(!out.contains("Merged:"), "{out}");
+    assert!(!f.d.join("merge-called").exists());
+    assert_eq!(fork_git(&f.owner, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        fs::read(nested_dir.join("deep/local.md")).unwrap(),
+        b"local draft\n"
+    );
+    assert_eq!(
+        fork_git(&nested_dir, &["rev-parse", "HEAD"]),
+        nested_head_before
+    );
+    assert_eq!(
+        fork_git(
+            &nested_dir,
+            &["status", "--porcelain", "--untracked-files=all"]
+        ),
+        nested_status_before
+    );
 }
 
 #[cfg(unix)]
@@ -49445,6 +49873,62 @@ fn loop_fingerprint_lf_keeps_old_handoff_closeable() {
         "{close}"
     );
     assert!(close.contains("\nStart: step 1 of 4\n"), "{close}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_lists_an_untracked_nested_repository() {
+    let c = Closer::new("accept-nested-repo", "main", false, true, false);
+    c.close();
+    let nested = c.code.join("nested");
+    fs::create_dir(&nested).unwrap();
+    closer_git(&nested, &["init", "-q", "-b", "main"]);
+    closer_git(&nested, &["commit", "--allow-empty", "-qm", "Start"]);
+    let o = blt_loop(&c.code, &["fingerprint"]);
+    assert_eq!(o.status.code(), Some(0));
+    let public = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(public, format!("{}\n", fp_expected(&c.code)));
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("warning: untracked nested/ is part of the handoff code"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let git_dir = PathBuf::from(closer_git(&c.code, &["rev-parse", "--absolute-git-dir"]).trim());
+    let index = git_dir.join("index");
+    let before = fs::read(&index).unwrap();
+    let out = c.loop_ok(&[
+        "accept",
+        &c.id,
+        "--reason",
+        "add nested repository",
+        "--no-audit",
+    ]);
+    assert!(
+        out.starts_with("accepted change after round 01: add nested repository (round 02)\n"),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read(&index).unwrap(),
+        before,
+        "the real index stays the same"
+    );
+    let status = closer_git(&c.code, &["status", "--porcelain", "--untracked-files=all"]);
+    assert!(status.lines().any(|line| line == "?? nested/"), "{status}");
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    let handoff = fs::read_to_string(round2.join("handoff.md")).unwrap();
+    let changes = handoff
+        .split("## Changes\n\n")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert_eq!(changes, "A nested", "{handoff}");
+    assert_eq!(
+        closer_git(&c.code, &["ls-files", "--stage", "--", "nested"]),
+        ""
+    );
 }
 
 #[cfg(unix)]

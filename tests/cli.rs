@@ -324,6 +324,32 @@ fn tagged_processes(tag: &str) -> Vec<u32> {
 }
 
 #[cfg(unix)]
+fn session_pids(session: u32) -> Vec<u32> {
+    unsafe extern "C" {
+        fn getsid(pid: i32) -> i32;
+    }
+    let Ok(session) = i32::try_from(session) else {
+        return Vec::new();
+    };
+    let Ok(output) = Command::new("ps").args(["-A", "-o", "pid="]).output() else {
+        return Vec::new();
+    };
+    let mut pids = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Ok(pid) = line.trim().parse::<u32>() else {
+            continue;
+        };
+        let Ok(raw) = i32::try_from(pid) else {
+            continue;
+        };
+        if unsafe { getsid(raw) } == session {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
+#[cfg(unix)]
 fn stop_processes(child: &mut std::process::Child, tag: Option<&str>) {
     unsafe extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
@@ -339,9 +365,17 @@ fn stop_processes(child: &mut std::process::Child, tag: Option<&str>) {
             }
         }
     }
+    fn add_session(tree: &mut Vec<u32>, session: u32) {
+        for p in session_pids(session) {
+            if !tree.contains(&p) {
+                tree.push(p);
+            }
+        }
+    }
     let pid = child.id();
     let mut tree = descendant_pids(pid);
     add_tagged(&mut tree, tag);
+    add_session(&mut tree, pid);
     unsafe {
         kill(-(pid as i32), SIGTERM);
         kill(pid as i32, SIGTERM);
@@ -364,6 +398,7 @@ fn stop_processes(child: &mut std::process::Child, tag: Option<&str>) {
         std::thread::sleep(Duration::from_millis(5));
     }
     add_tagged(&mut tree, tag);
+    add_session(&mut tree, pid);
     if !gone(&pid.to_string()) {
         for p in descendant_pids(pid) {
             if !tree.contains(&p) {
@@ -382,6 +417,7 @@ fn stop_processes(child: &mut std::process::Child, tag: Option<&str>) {
         i += 1;
     }
     add_tagged(&mut tree, tag);
+    add_session(&mut tree, pid);
     unsafe {
         kill(-(pid as i32), SIGKILL);
         kill(pid as i32, SIGKILL);
@@ -437,6 +473,21 @@ fn wait_thread_finished<T>(handle: &std::thread::JoinHandle<T>, limit: Duration)
 }
 
 #[cfg(unix)]
+fn start_new_session(command: &mut Command) {
+    unsafe {
+        command.pre_exec(|| {
+            unsafe extern "C" {
+                fn setsid() -> i32;
+            }
+            if setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(unix)]
 fn output_with_limit(
     mut command: Command,
     input: Option<&str>,
@@ -456,8 +507,8 @@ fn output_with_limit(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
+        .stderr(Stdio::piped());
+    start_new_session(&mut command);
     let mut child = command.spawn().unwrap();
     let mut stdin_thread = input.map(|text| {
         let mut stdin = child.stdin.take().unwrap();

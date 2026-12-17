@@ -597,7 +597,7 @@ impl Nav {
                 return Err(self.foreign(&item));
             }
         }
-        if !(is_file(&i) && is_file(&o) && is_dir(&t)) {
+        if !(is_file(&i) && is_file(&o) && (!exists(&t) || plain_dir(&t))) {
             return Err(self.foreign(&entry));
         }
         if !self.has_chapters || full {
@@ -1448,7 +1448,7 @@ impl Nav {
         if !plain_file(&o) {
             return Err(self.foreign(&o));
         }
-        if !plain_dir(&t) {
+        if exists(&t) && !plain_dir(&t) {
             return Err(self.foreign(&t));
         }
         Ok(())

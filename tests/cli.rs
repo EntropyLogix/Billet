@@ -45197,6 +45197,230 @@ fn loop_navigator_keeps_topics_threads_and_an_index() {
 
 #[cfg(unix)]
 #[test]
+fn loop_navigator_opens_notes_without_empty_topics_folders() {
+    let (plain, _git) = Navigator::new("navtopicsplain");
+    let (cloned, _git) = Navigator::new("navtopicscloned");
+    let plain_notes = plain.main.join(".navigator");
+    let cloned_notes = cloned.main.join(".navigator");
+    for n in [&plain, &cloned] {
+        n.ok(&["make"]);
+        n.ok(&["chapter", "auth", "Auth area"]);
+        n.ok(&["chapter", "billing", "Billing area"]);
+    }
+    for dir in [
+        cloned_notes.join("topics"),
+        cloned_notes.join("chapters/auth/topics"),
+        cloned_notes.join("chapters/billing/topics"),
+    ] {
+        fs::remove_dir(&dir).unwrap();
+    }
+    assert!(plain_notes.join("topics").is_dir());
+    assert!(!cloned_notes.join("topics").exists());
+    assert!(!cloned_notes.join("chapters/auth/topics").exists());
+    assert!(!cloned_notes.join("chapters/billing/topics").exists());
+
+    let normalized = |n: &Navigator, out: String| {
+        out.replace(&n.main.display().to_string(), "<root>")
+            .replace(&n.home.display().to_string(), "<home>")
+    };
+    let run = |args: &[&str]| {
+        let expected = normalized(&plain, plain.ok(args));
+        let out = normalized(&cloned, cloned.ok(args));
+        assert_eq!(out, expected, "{args:?}");
+        out
+    };
+    let out = run(&[]);
+    assert!(out.contains("--- index (general) ---"), "{out}");
+    assert!(out.contains("Topics:\n- none\n"), "{out}");
+    run(&["find", "anything"]);
+    for args in [
+        &["show", "chapter", "auth"][..],
+        &["show", "chapter", "billing"][..],
+        &["use", "auth"][..],
+        &["show", "chapter", "general"][..],
+        &["topic", "general.plan", "Plan work"][..],
+        &["decide", "general.plan", "Keep one plan"][..],
+        &["open", "general.plan", "Check plan"][..],
+        &["done", "general.T1"][..],
+        &["move", "general.plan", "billing"][..],
+        &["show", "billing.plan"][..],
+        &["topic", "auth.tokens", "Token notes"][..],
+        &["decide", "auth.tokens", "Use tokens"][..],
+        &["open", "auth.tokens", "Rotate tokens"][..],
+        &["done", "auth.T1"][..],
+        &[][..],
+    ] {
+        run(args);
+    }
+    assert!(cloned_notes.join("topics").is_dir());
+    assert!(
+        cloned_notes
+            .join("chapters/auth/topics/tokens.md")
+            .is_file()
+    );
+    assert!(
+        cloned_notes
+            .join("chapters/billing/topics/plan.md")
+            .is_file()
+    );
+    let relative_files = |root: &Path| {
+        nav_files(root)
+            .into_iter()
+            .map(|(path, bytes)| (path.strip_prefix(root).unwrap().to_path_buf(), bytes))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(relative_files(&cloned_notes), relative_files(&plain_notes));
+    assert!(nav_leftovers(&cloned_notes).is_empty());
+    assert!(nav_journals(&[&cloned_notes]).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_refuses_topics_that_is_not_a_plain_folder() {
+    let foreign = |notes: &Path, rel: &str| {
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+            notes.join(rel).display()
+        )
+    };
+
+    let (n, _git) = Navigator::new("navtopicfile");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    let topics = notes.join("topics");
+    fs::remove_dir(&topics).unwrap();
+    fs::write(&topics, "not a folder\n").unwrap();
+    let before = nav_files(&notes);
+    for args in [
+        &[][..],
+        &["make"][..],
+        &["show", "chapter", "general"][..],
+        &["topic", "plan"][..],
+    ] {
+        assert_eq!(n.refused(args), foreign(&notes, "topics"), "{args:?}");
+        assert_eq!(nav_files(&notes), before, "{args:?}");
+    }
+
+    let (n, _git) = Navigator::new("navchaptertopicfile");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["chapter", "auth", "Auth area"]);
+    let topics = notes.join("chapters/auth/topics");
+    fs::remove_dir(&topics).unwrap();
+    fs::write(&topics, "not a folder\n").unwrap();
+    let before = nav_files(&notes);
+    for args in [
+        &[][..],
+        &["use", "auth"][..],
+        &["show", "chapter", "auth"][..],
+        &["topic", "auth.plan"][..],
+        &["decide", "auth.plan", "x"][..],
+    ] {
+        assert_eq!(
+            n.refused(args),
+            foreign(&notes, "chapters/auth/topics"),
+            "{args:?}"
+        );
+        assert_eq!(nav_files(&notes), before, "{args:?}");
+    }
+
+    let (n, _git) = Navigator::new("navtopicsymlink");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    let topics = notes.join("topics");
+    fs::remove_dir(&topics).unwrap();
+    let target = n.main.join("general-topics");
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &topics).unwrap();
+    let before = nav_files(&notes);
+    for args in [
+        &[][..],
+        &["make"][..],
+        &["show", "chapter", "general"][..],
+        &["topic", "plan"][..],
+    ] {
+        assert_eq!(n.refused(args), foreign(&notes, "topics"), "{args:?}");
+        assert_eq!(nav_files(&notes), before, "{args:?}");
+    }
+
+    let (n, _git) = Navigator::new("navchaptertopicsymlink");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["chapter", "auth", "Auth area"]);
+    let topics = notes.join("chapters/auth/topics");
+    fs::remove_dir(&topics).unwrap();
+    let target = n.main.join("chapter-topics");
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &topics).unwrap();
+    let before = nav_files(&notes);
+    for args in [
+        &[][..],
+        &["use", "auth"][..],
+        &["show", "chapter", "auth"][..],
+        &["topic", "auth.plan"][..],
+        &["decide", "auth.plan", "x"][..],
+    ] {
+        assert_eq!(
+            n.refused(args),
+            foreign(&notes, "chapters/auth/topics"),
+            "{args:?}"
+        );
+        assert_eq!(nav_files(&notes), before, "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_refuses_declared_topic_without_topics_folder() {
+    let foreign = |notes: &Path, rel: &str| {
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+            notes.join(rel).display()
+        )
+    };
+
+    let (n, _git) = Navigator::new("navmissinggeneraltopics");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "plan"]);
+    fs::remove_dir_all(notes.join("topics")).unwrap();
+    let before = nav_files(&notes);
+    for args in [
+        &[][..],
+        &["show", "chapter", "general"][..],
+        &["topic", "other"][..],
+    ] {
+        assert_eq!(
+            n.refused(args),
+            foreign(&notes, "topics/plan.md"),
+            "{args:?}"
+        );
+        assert_eq!(nav_files(&notes), before, "{args:?}");
+    }
+
+    let (n, _git) = Navigator::new("navmissingchaptertopics");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["chapter", "auth", "Auth area"]);
+    n.ok(&["topic", "auth.plan"]);
+    fs::remove_dir_all(notes.join("chapters/auth/topics")).unwrap();
+    let before = nav_files(&notes);
+    for args in [
+        &["show", "chapter", "auth"][..],
+        &["use", "auth"][..],
+        &["topic", "auth.other"][..],
+    ] {
+        assert_eq!(
+            n.refused(args),
+            foreign(&notes, "chapters/auth/topics/plan.md"),
+            "{args:?}"
+        );
+        assert_eq!(nav_files(&notes), before, "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_navigator_writes_new_items_on_their_own_line() {
     let (n, _git) = Navigator::new("navappend");
     n.ok(&["make"]);

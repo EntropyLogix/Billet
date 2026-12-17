@@ -163,12 +163,22 @@ impl Nav {
         cat(&[&chap.dir, b"/topics/", name, b".md"])
     }
 
-    fn write_topic(&self, batch: &mut Batch, chap: &Chapter, name: &[u8]) {
+    fn need_topics_dir(&self, batch: &mut Batch, dir: &[u8]) -> R<()> {
+        let tdir = join(dir, b"topics");
+        batch.mkdir_p(
+            &tdir,
+            vec![cat(&[b"cannot make ", &self.show(&tdir), b"."])],
+        )
+    }
+
+    fn write_topic(&self, batch: &mut Batch, chap: &Chapter, name: &[u8]) -> R<()> {
+        self.need_topics_dir(batch, &chap.dir)?;
         batch.write(
             self.topic_file(chap, name),
             model::topic_bytes(name, &chap.topics[name]),
         );
         batch.write(join(&chap.dir, b"index.md"), model::index_bytes(chap));
+        Ok(())
     }
 
     pub(super) fn topic(&mut self, raw: &[u8], text: Option<Vec<u8>>) -> R<()> {
@@ -207,7 +217,7 @@ impl Nav {
                     self.open_scope(&chap, &ch, Some(&name))?;
                     chap.topics.get_mut(&name).expect("topic exists").summary = Some(text.clone());
                     meta.legacy.remove(&key(&ch, &name));
-                    self.write_topic(&mut batch, &chap, &name);
+                    self.write_topic(&mut batch, &chap, &name)?;
                     self.stage_meta(&mut batch, &meta);
                     self.commit(&batch)?;
                     self.emit(&cat(&[b"Topic ", &label, b" updated: ", &text, b"\n"]));
@@ -233,7 +243,7 @@ impl Nav {
                     legacy: false,
                 },
             );
-            self.write_topic(&mut batch, &chap, &name);
+            self.write_topic(&mut batch, &chap, &name)?;
             if chap.threads.values().any(|t| t.orphan && t.topic == name) {
                 self.stage_thread_files(&mut batch, &chap);
             }
@@ -300,7 +310,7 @@ impl Nav {
             replaced_by: None,
         }));
         let mut batch = Batch::new();
-        self.write_topic(&mut batch, &chap, &topic);
+        self.write_topic(&mut batch, &chap, &topic)?;
         self.stage_meta(&mut batch, &meta);
         self.commit(&batch)?;
         let n = n.to_string();
@@ -472,7 +482,7 @@ impl Nav {
         });
         meta.legacy.remove(&key(&ch, &name));
         let mut batch = Batch::new();
-        self.write_topic(&mut batch, &chap, &name);
+        self.write_topic(&mut batch, &chap, &name)?;
         self.stage_meta(&mut batch, &meta);
         self.commit(&batch)?;
         self.emit(&cat(&[b"Closed topic ", &label, b"\n"]));
@@ -507,7 +517,7 @@ impl Nav {
         d.closed = Some(today());
         meta.legacy.remove(&key(&ch, &topic));
         let mut batch = Batch::new();
-        self.write_topic(&mut batch, &chap, &topic);
+        self.write_topic(&mut batch, &chap, &topic)?;
         self.stage_meta(&mut batch, &meta);
         self.commit(&batch)?;
         self.emit(&cat(&[
@@ -581,7 +591,7 @@ impl Nav {
                 t.closed = None;
                 meta.legacy.remove(&key(&ch, &name));
                 let mut batch = Batch::new();
-                self.write_topic(&mut batch, &chap, &name);
+                self.write_topic(&mut batch, &chap, &name)?;
                 self.stage_meta(&mut batch, &meta);
                 self.commit(&batch)?;
                 self.emit(&cat(&[b"Reopened topic ", &label, b"\n"]));
@@ -647,7 +657,7 @@ impl Nav {
                 }
                 meta.legacy.remove(&key(&ch, &topic));
                 let mut batch = Batch::new();
-                self.write_topic(&mut batch, &chap, &topic);
+                self.write_topic(&mut batch, &chap, &topic)?;
                 self.stage_meta(&mut batch, &meta);
                 self.commit(&batch)?;
                 self.emit(&cat(&[
@@ -845,7 +855,7 @@ impl Nav {
                     b".\n",
                 ]));
                 let mut batch = Batch::new();
-                self.write_topic(&mut batch, &chap, &topic);
+                self.write_topic(&mut batch, &chap, &topic)?;
                 self.stage_meta(&mut batch, &meta);
                 self.commit(&batch)?;
             }
@@ -1083,7 +1093,7 @@ impl Nav {
             meta.legacy.remove(&key(&fch, &ft));
             meta.legacy.remove(&key(&tch, &tt));
             let mut batch = Batch::new();
-            self.write_topic(&mut batch, &from_chap, &ft);
+            self.write_topic(&mut batch, &from_chap, &ft)?;
             batch.write(
                 self.topic_file(&from_chap, &tt),
                 model::topic_bytes(&tt, &from_chap.topics[&tt]),
@@ -1108,7 +1118,7 @@ impl Nav {
             meta.legacy.remove(&key(&fch, &ft));
             meta.legacy.remove(&key(&tch, &tt));
             let mut batch = Batch::new();
-            self.write_topic(&mut batch, &from_chap, &ft);
+            self.write_topic(&mut batch, &from_chap, &ft)?;
             batch.write(
                 self.topic_file(&to_chap, &tt),
                 model::topic_bytes(&tt, &to_chap.topics[&tt]),
@@ -1329,6 +1339,7 @@ impl Nav {
             ]));
         }
         let mut batch = Batch::new();
+        self.need_topics_dir(&mut batch, &to_dir)?;
         let moved = source.topics.remove(&topic).expect("topic exists");
         dest.topics.insert(topic.clone(), moved);
         batch

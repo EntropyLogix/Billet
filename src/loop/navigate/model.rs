@@ -1000,7 +1000,13 @@ pub(super) fn scan(dir: &[u8], chapters: &[Vec<u8>]) -> Result<Meta, Vec<u8>> {
         } else {
             cat(&[dir, b"/chapters/", ch, b"/topics"])
         };
-        let files = glob_md(&tdir).map_err(|_| tdir.clone())?;
+        let files = if !exists(&tdir) {
+            Vec::new()
+        } else if !plain_dir(&tdir) {
+            return Err(tdir);
+        } else {
+            glob_md(&tdir).map_err(|_| tdir.clone())?
+        };
         for file in &files {
             let item = join(&tdir, file);
             let stem = &file[..file.len() - 3];
@@ -1140,10 +1146,13 @@ pub(super) fn load(
     };
     let (mut threads, has_history) = load_threads(dir, foreign, checked.as_deref_mut())?;
     let tdir = join(dir, b"topics");
-    if !plain_dir(&tdir) {
+    let files = if !exists(&tdir) {
+        Vec::new()
+    } else if !plain_dir(&tdir) {
         return Err(foreign(&tdir));
-    }
-    let files = glob_md(&tdir).map_err(|_| read_failed(&tdir))?;
+    } else {
+        glob_md(&tdir).map_err(|_| read_failed(&tdir))?
+    };
     for file in &files {
         let stem = &file[..file.len() - 3];
         let item = join(&tdir, file);

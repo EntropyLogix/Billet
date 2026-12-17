@@ -463,20 +463,7 @@ impl SessionState {
     }
 
     pub(crate) fn question_pending(&self, root: &Path, dir: &Path) -> bool {
-        let info = dir.join("info");
-        let Some(question) = value(&info, "question") else {
-            return false;
-        };
-        let path = root.join(&question);
-        let Ok(data) = fs::read(&path) else {
-            return false;
-        };
-        let answered = fs::read(dir.join("answered")).unwrap_or_default();
-        let mut end = answered.len();
-        while end > 0 && answered[end - 1] == b'\n' {
-            end -= 1;
-        }
-        cksum(&data).as_bytes() != &answered[..end]
+        question_pending(root, dir)
     }
 
     pub(crate) fn run_rounds(&self, issue: &Issue) -> Option<i64> {
@@ -505,6 +492,82 @@ impl SessionState {
     pub fn closer_session_running(&self) -> bool {
         self.closer_session_running_except(None)
     }
+}
+
+pub(crate) fn question_pending(root: &Path, dir: &Path) -> bool {
+    let info = dir.join("info");
+    let Some(question) = value(&info, "question") else {
+        return false;
+    };
+    let path = root.join(&question);
+    let Ok(data) = fs::read(&path) else {
+        return false;
+    };
+    let answered = fs::read(dir.join("answered")).unwrap_or_default();
+    let mut end = answered.len();
+    while end > 0 && answered[end - 1] == b'\n' {
+        end -= 1;
+    }
+    cksum(&data).as_bytes() != &answered[..end]
+}
+
+pub(crate) struct Waiting {
+    pub(crate) id: String,
+    pub(crate) question: String,
+}
+
+fn id_order(id: &str) -> (String, u64) {
+    let digits = id.bytes().rev().take_while(u8::is_ascii_digit).count();
+    let split = id.len() - digits;
+    let number = id[split..].parse::<u64>().unwrap_or(u64::MAX);
+    (id[..split].to_string(), number)
+}
+
+pub(crate) fn waiting_questions(root: &Path) -> Vec<Waiting> {
+    let mut waiting = Vec::new();
+    let hash = root_hash(root).unwrap_or_default();
+    let base = state_root().join("blt-loop");
+    let base = if hash.is_empty() {
+        base
+    } else {
+        base.join(hash)
+    };
+    let Ok(keys) = fs::read_dir(&base) else {
+        return waiting;
+    };
+    for key in keys.flatten() {
+        let Ok(sessions) = fs::read_dir(key.path().join("sessions")) else {
+            continue;
+        };
+        let mut dirs: Vec<PathBuf> = sessions
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|dir| dir.join("info").is_file())
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            if session_running(&dir) || !question_pending(root, &dir) {
+                continue;
+            }
+            let info = dir.join("info");
+            let Some(id) = value(&info, "id").filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            let Some(question) = value(&info, "question").filter(|question| !question.is_empty())
+            else {
+                continue;
+            };
+            waiting.push(Waiting { id, question });
+        }
+    }
+    waiting.sort_by(|a, b| {
+        id_order(&a.id)
+            .cmp(&id_order(&b.id))
+            .then_with(|| a.id.cmp(&b.id))
+            .then_with(|| a.question.cmp(&b.question))
+    });
+    waiting.dedup_by(|a, b| a.id == b.id && a.question == b.question);
+    waiting
 }
 
 #[cfg(test)]

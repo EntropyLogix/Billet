@@ -2,7 +2,7 @@ use crate::issue::{
     self, Issue, command, git_run, items, loop_command, loop_name, made_by, note_fields,
     role_command, role_note, section, summary, verdict,
 };
-use crate::session_state::SessionState;
+use crate::session_state::{self, SessionState};
 use crate::{fingerprint, os_from_bytes, path_bytes};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -1184,18 +1184,43 @@ fn round_detail(out: &mut Vec<u8>, issue: &Issue, wanted: i64) {
     }
 }
 
+fn list_waiting(here: &Path) -> io::Result<u8> {
+    let root = match issue::locate(here) {
+        Ok((root, _)) => root,
+        Err(code) => return Ok(code),
+    };
+    let waiting = session_state::waiting_questions(&root);
+    let mut out = io::stdout().lock();
+    if waiting.is_empty() {
+        writeln!(out, "No loop waits for the person.")?;
+    } else {
+        for item in waiting {
+            writeln!(
+                out,
+                "{}: question for the person in {}",
+                item.id, item.question
+            )?;
+        }
+    }
+    out.flush()?;
+    Ok(0)
+}
+
 pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let here = match issue::working_dir_and_tools() {
         Ok(path) => path,
         Err(code) => return Ok(code),
     };
+    if args.is_empty() {
+        return list_waiting(&here);
+    }
     if !(args.len() == 1 || args.len() == 2) {
-        return refuse(b"usage: blt-loop status ID [ROUND]");
+        return refuse(b"usage: blt-loop status [ID [ROUND]]");
     }
     if args.len() == 2 {
         let round = args[1].as_encoded_bytes();
         if round.is_empty() || !round.iter().all(|b| b.is_ascii_digit()) {
-            return refuse(b"usage: blt-loop status ID [ROUND]");
+            return refuse(b"usage: blt-loop status [ID [ROUND]]");
         }
     }
     let issue = match issue::load(args[0].as_os_str(), &here) {

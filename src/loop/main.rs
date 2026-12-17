@@ -16,6 +16,7 @@ mod report;
 mod review_role;
 mod session;
 mod session_state;
+mod signal;
 mod skill;
 mod stats;
 mod status;

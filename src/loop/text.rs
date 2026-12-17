@@ -36,7 +36,9 @@ pub const USAGE: &str = r#"Usage:
   blt-loop config [--show]        configurator: the project's worktrees and
                                   the agent and model of each role;
                                   with --show, only print the settings
-  blt-loop status ID [ROUND]      rounds, verdicts, and the next step;
+  blt-loop status [ID [ROUND]]    rounds, verdicts, and the next step;
+                                  with no ID, the loops that wait for the
+                                  person, with the question file;
                                   with ROUND, that round's verdicts and findings
   blt-loop stats [--by agent|role|issue] [--json]
                                   round stats by agent, role or issue

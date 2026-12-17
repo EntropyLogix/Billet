@@ -154,7 +154,7 @@
       }
     },
     "status": 0,
-    "stderr": "",
+    "stderr": "\u0007",
     "stdout": "01-dev: running\n01-lead: ended, stopped by blt-loop session stop\n01-audit-2: ended, the process is gone without an exit code\n  log: <case>/xdg/state/blt-loop/1111111111111111/k2/sessions/03/log, its end:\n01-audit-3: ended, exit code 7\n  log: <case>/xdg/state/blt-loop/1111111111111111/k2/sessions/04/log, its end:\n    log line 03\n    log line 04\n    log line 05\n    log line 06\n    log line 07\n    log line 08\n    log line 09\n    log line 10\n    log line 11\n    log line 12\n01-designer: question for the person in .blt/docs/k2/questions/05-des.md\n01-architect: ended, exit code 0\n"
   },
   {

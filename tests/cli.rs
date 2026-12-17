@@ -9001,7 +9001,10 @@ fn loop_review_loop() {
             open_next(&id)
         ),
     );
-    loop_refused(&sub, &["status"], "usage: blt-loop status ID [ROUND]");
+    assert_eq!(
+        loop_ok(&sub, &["status"]),
+        "No loop waits for the person.\n"
+    );
     loop_refused(
         &sub,
         &["status", &id, "1"],
@@ -9717,7 +9720,7 @@ fn loop_review_loop() {
         vec!["status", &id, ""],
         vec!["status", &id, "1", "2"],
     ] {
-        loop_refused(&sub, &args, "usage: blt-loop status ID [ROUND]\n");
+        loop_refused(&sub, &args, "usage: blt-loop status [ID [ROUND]]\n");
     }
     set_verdict(&a2, "changes needed");
     assert!(
@@ -18357,6 +18360,203 @@ fn loop_status_shows_the_maker_of_each_round() {
     assert!(
         status.contains("/round-02\n  handoff: present [codex, gpt-x, high]\n"),
         "{status}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_status_lists_the_loops_that_wait_for_the_person() {
+    let s = Supervised::new("swaiting", &["claude"]);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    assert_eq!(s.ok(&["status"], &[]), "No loop waits for the person.\n");
+    let other = Supervised::new("swaiting-other", &["claude"]);
+    other.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    let other_id = other.add("Other");
+    let other_docs = format!(".blt/docs/{}", key_of(&other.main, &other_id));
+    let other_question = format!("{other_docs}/questions/01-dev.md");
+    let state = s.root.join("state");
+    let run_other = |args: &[&str], env: &[(&str, &str)]| {
+        let mut command = other.command(args, env);
+        command.env("XDG_STATE_HOME", &state);
+        command.output().unwrap()
+    };
+    let out = loop_checked_ok(
+        run_other(
+            &["session", "one", &other_id, "dev"],
+            &[("FAKE_ACT", "question")],
+        ),
+        &["session", "one", &other_id, "dev"],
+    );
+    assert!(
+        out.contains(&format!("\nQuestion file: {other_question}\n")),
+        "{out}"
+    );
+    assert_eq!(
+        loop_checked_ok(
+            run_other(&["session", "wait", &other_id, "--timeout", "30"], &[]),
+            &["session", "wait", &other_id, "--timeout", "30"],
+        ),
+        format!("01-dev: question for the person in {other_question}\n")
+    );
+    assert_eq!(
+        loop_checked_ok(run_other(&["status"], &[]), &["status"]),
+        format!("{other_id}: question for the person in {other_question}\n")
+    );
+    let other_path = s.main.join(&other_question);
+    fs::create_dir_all(other_path.parent().unwrap()).unwrap();
+    fs::write(&other_path, "## Question\n\nWhich one?\n").unwrap();
+    assert_eq!(s.ok(&["status"], &[]), "No loop waits for the person.\n");
+    let ids: Vec<String> = (1..=10).map(|n| s.add(&format!("Wait {n}"))).collect();
+    let first = ids[1].clone();
+    let second = ids[9].clone();
+    assert_eq!((first.as_str(), second.as_str()), ("B2", "B10"));
+    let first_docs = format!(".blt/docs/{}", key_of(&s.main, &first));
+    let second_docs = format!(".blt/docs/{}", key_of(&s.main, &second));
+    let first_question = format!("{first_docs}/questions/01-dev.md");
+    let second_question = format!("{second_docs}/questions/01-dev.md");
+    for (id, question) in [
+        (first.as_str(), first_question.as_str()),
+        (second.as_str(), second_question.as_str()),
+    ] {
+        let out = s.ok(&["session", "one", id, "dev"], &[("FAKE_ACT", "question")]);
+        assert!(
+            out.contains(&format!("\nQuestion file: {question}\n")),
+            "{out}"
+        );
+        assert_eq!(
+            s.wait_for(id, &[]),
+            format!("01-dev: question for the person in {question}\n")
+        );
+    }
+    assert_eq!(
+        s.ok(&["status"], &[]),
+        format!(
+            "{first}: question for the person in {first_question}\n{second}: question for the person in {second_question}\n"
+        )
+    );
+    s.answer(&first, &first_question, "Yes.");
+    assert_eq!(
+        s.ok(&["status"], &[]),
+        format!("{second}: question for the person in {second_question}\n")
+    );
+    s.wait_for(&first, &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_status_does_not_list_a_running_session_with_a_question() {
+    let s = Supervised::new("swaiting-running", &["claude"]);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    let id = s.add("Running");
+    let docs = format!(".blt/docs/{}", key_of(&s.main, &id));
+    let question = format!("{docs}/questions/01-dev.md");
+    let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "sleep")]);
+    assert!(
+        out.contains(&format!("\nQuestion file: {question}\n")),
+        "{out}"
+    );
+    let pids = s.root.join("pids");
+    for _ in 0..200 {
+        if fs::read_to_string(&pids).is_ok_and(|text| text.split_whitespace().count() == 2) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        fs::read_to_string(&pids).is_ok_and(|text| text.split_whitespace().count() == 2),
+        "sleep session did not record its pids: {out}"
+    );
+    fs::write(s.main.join(&question), "## Question\n\nWhich one?\n").unwrap();
+    assert_eq!(s.ok(&["status"], &[]), "No loop waits for the person.\n");
+    s.ok(&["session", "stop", &id], &[]);
+    assert_eq!(
+        s.ok(&["status"], &[]),
+        format!("{id}: question for the person in {question}\n")
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_session_wait_signals_a_question() {
+    let s = Supervised::new("ssignal", &["claude"]);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    let id = s.add("Signal");
+    let docs = format!(".blt/docs/{}", key_of(&s.main, &id));
+    let question = format!("{docs}/questions/01-dev.md");
+    let (tool, expected) = if cfg!(target_os = "macos") {
+        (
+            "osascript",
+            vec![
+                "-e".to_string(),
+                format!(
+                    "display notification \"{id}: question for the person in {question}\" with title \"blt-loop\""
+                ),
+            ],
+        )
+    } else {
+        (
+            "notify-send",
+            vec![
+                "blt-loop".to_string(),
+                format!("{id}: question for the person in {question}"),
+            ],
+        )
+    };
+    let notifier = s.root.join("bin").join(tool);
+    fs::write(
+        &notifier,
+        "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$FAKE_DIR/notify.tmp\" && mv \"$FAKE_DIR/notify.tmp\" \"$FAKE_DIR/notify\"\n",
+    )
+    .unwrap();
+    set_mode(&notifier, 0o755);
+    let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "question")]);
+    assert!(
+        out.contains(&format!("\nQuestion file: {question}\n")),
+        "{out}"
+    );
+    let out = s.run(&["session", "wait", &id, "--timeout", "30"], &[]);
+    assert!(
+        out.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("01-dev: question for the person in {question}\n")
+    );
+    assert_eq!(out.stderr, b"\x07");
+    let notify = s.root.join("notify");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !notify.is_file() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the signal command did not run"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let delivered = fs::read(&notify).unwrap();
+    let delivered: Vec<String> = delivered
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect();
+    assert_eq!(delivered, expected);
+    fs::remove_file(&notify).unwrap();
+    s.answer(&id, &question, "Yes.");
+    let out = s.run(&["session", "wait", &id, "--timeout", "30"], &[]);
+    assert!(
+        out.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "01-dev: ended, exit code 0\n"
+    );
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+    assert!(
+        !s.root.join("notify").exists(),
+        "no desktop notification without a question"
     );
 }
 

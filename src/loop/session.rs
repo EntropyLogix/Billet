@@ -1142,10 +1142,10 @@ fn last_lines(data: &[u8], count: usize) -> Vec<Vec<u8>> {
     all.into_iter().rev().take(count).rev().collect()
 }
 
-fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8) {
+fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8, Option<String>) {
     let name = run.state().session_name(dir);
     if run.state().session_running(dir) {
-        return (format!("{name}: running\n").into_bytes(), 1);
+        return (format!("{name}: running\n").into_bytes(), 1, None);
     }
     let exit_file = dir.join("exit");
     if !exit_file.is_file()
@@ -1153,7 +1153,7 @@ fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8) {
             || set_value(&dir.join("info"), "ended", &billet::clock::now_iso()).is_err()
             || record_session(&run.issue.root, &run.issue.docs, dir, None).is_err())
     {
-        return (Vec::new(), 2);
+        return (Vec::new(), 2, None);
     }
     if !dir.join("reported").exists() && exit_file.is_file() {
         let info = dir.join("info");
@@ -1171,22 +1171,23 @@ fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8) {
         let mark = format!("question {}", session_state::cksum(&data));
         let reported = fs::read(dir.join("reported")).unwrap_or_default();
         if String::from_utf8_lossy(&reported).trim_end_matches('\n') == mark {
-            return (Vec::new(), 2);
+            return (Vec::new(), 2, None);
         }
         if fs::write(dir.join("reported"), format!("{mark}\n")).is_err() {
-            return (Vec::new(), 2);
+            return (Vec::new(), 2, None);
         }
         return (
             format!("{name}: question for the person in {question}\n").into_bytes(),
             0,
+            Some(question),
         );
     }
     let reported = fs::read(dir.join("reported")).unwrap_or_default();
     if String::from_utf8_lossy(&reported).trim_end_matches('\n') == "ended" {
-        return (Vec::new(), 2);
+        return (Vec::new(), 2, None);
     }
     if fs::write(dir.join("reported"), b"ended\n").is_err() {
-        return (Vec::new(), 2);
+        return (Vec::new(), 2, None);
     }
     let mut out = Vec::new();
     match code.as_str() {
@@ -1229,16 +1230,16 @@ fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8) {
         if run.issue.status == "closed"
             && set_value(&run.state().run_file, "state", "ended").is_err()
         {
-            return (out, 2);
+            return (out, 2, None);
         }
     }
     if run.state().run_kind() == "one"
         && run.state().run_state() == "running"
         && set_value(&run.state().run_file, "state", "ended").is_err()
     {
-        return (out, 2);
+        return (out, 2, None);
     }
-    (out, 0)
+    (out, 0, None)
 }
 
 fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
@@ -1266,13 +1267,17 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
     loop {
         let mut news = false;
         let mut running = false;
+        let mut questions = Vec::new();
         let mut lines = Vec::new();
         for dir in run.state().session_dirs() {
-            let (out, state) = session_report(&mut run, &dir);
+            let (out, state, question) = session_report(&mut run, &dir);
             match state {
                 0 => news = true,
                 1 => running = true,
                 _ => {}
+            }
+            if let Some(question) = question {
+                questions.push(question);
             }
             if !out.is_empty() {
                 lines.extend_from_slice(&out);
@@ -1298,7 +1303,12 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
                 out.write_all(&next)?;
                 out.write_all(b"\n")?;
             }
-            return out.flush().map(|_| 0);
+            out.flush()?;
+            drop(out);
+            for question in &questions {
+                crate::signal::question(&run.issue.id, question);
+            }
+            return Ok(0);
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
     }

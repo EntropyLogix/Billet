@@ -40,19 +40,20 @@ Start each role in a new session for each round and keep that session for the
 round. After the lead accepts a round, the person starts the closer; it
 closes the issue.
 
-`blt-loop status ID` shows the contract audit and its verdict, when
-present, before the first review round. For an archived issue, it shows
-the summary under `Read:`. For a closed issue that is not archived and
-has issue files not committed, it lists them under `Uncommitted:`, and
-`Next:` is `blt-loop close ID --finish`; when a closer session is
-running, it says that blt-loop commits them when that closer session
-ends. For each review round, it shows the developer handoff, each audit
-report, and the decision, with its verdict and the number of findings or
-changes by priority. It ends with a `Next:` line that names the next step
-and its command. `blt-loop status ID ROUND` shows one round in full: the
-paths of its documents, each full verdict, and the titles of the findings
-and changes. `blt-loop flow` prints this person-facing loop. Every role
-ends its work with this `Next:` line.
+`blt-loop status` with no ID lists the issues whose loop waits for the
+person, with the question file. `blt-loop status ID` shows the contract
+audit and its verdict, when present, before the first review round. For
+an archived issue, it shows the summary under `Read:`. For a closed issue
+that is not archived and has issue files not committed, it lists them
+under `Uncommitted:`, and `Next:` is `blt-loop close ID --finish`; when a
+closer session is running, it says that blt-loop commits them when that
+closer session ends. For each review round, it shows the developer
+handoff, each audit report, and the decision, with its verdict and the
+number of findings or changes by priority. It ends with a `Next:` line
+that names the next step and its command. `blt-loop status ID ROUND`
+shows one round in full: the paths of its documents, each full verdict,
+and the titles of the findings and changes. `blt-loop flow` prints this
+person-facing loop. Every role ends its work with this `Next:` line.
 
 Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`.
 To accept a round with no lead decision, use `--no-audit`. If code
@@ -311,7 +312,9 @@ Agents use these internal forms; people do not need them:
 - `blt-loop session wait ID`: wait up to about 9 minutes; print each
   session that ended (with its exit code, and for a closer session its
   `Commit:` or `Not committed:` line when present), asks a question, or
-  still runs.
+  still runs. When it returns a question for the person, blt-loop rings
+  the terminal bell and shows a desktop notification where the system has
+  one.
 - `blt-loop session answer ID QUESTION-FILE`: add the answer from standard
   input and resume the session.
 - `blt-loop session stop ID`: kill the process group of each running

@@ -1,7 +1,7 @@
 use super::{Nav, R, cat, deny};
 use crate::session;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
@@ -837,6 +837,65 @@ fn find_codex(sid: Option<&str>, current_dir: &Path) -> Option<PathBuf> {
         .or_else(|| files.into_iter().next())
 }
 
+fn find_agy(sid: Option<&str>, current_dir: &Path) -> Option<PathBuf> {
+    let base = env::var_os("ANTIGRAVITY_APP_DATA_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env::var_os("HOME").unwrap_or_default())
+                .join(".gemini")
+                .join("antigravity-cli")
+        });
+    let brain = base.join("brain");
+    if let Some(sid) = sid {
+        let logs = brain.join(sid).join(".system_generated").join("logs");
+        return ["transcript.jsonl", "transcript_full.jsonl"]
+            .into_iter()
+            .map(|name| logs.join(name))
+            .find(|path| path.is_file());
+    }
+    let mut files = Vec::new();
+    collect_agy(&brain, &mut files);
+    if files.is_empty() {
+        return None;
+    }
+    sort_newest(&mut files);
+    if files.len() == 1 {
+        return files.into_iter().next();
+    }
+    let current = current_dir.to_string_lossy();
+    files
+        .iter()
+        .find(|path| file_mentions(path, &current))
+        .cloned()
+        .or_else(|| files.into_iter().next())
+}
+
+fn collect_agy(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+        let logs = path.join(".system_generated").join("logs");
+        let compact = logs.join("transcript.jsonl");
+        let full = logs.join("transcript_full.jsonl");
+        if compact.is_file() {
+            out.push(compact);
+        } else if full.is_file() {
+            out.push(full);
+        } else {
+            collect_agy(&path, out);
+        }
+    }
+}
+
 fn collect_jsonl(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -917,6 +976,258 @@ fn parse_codex(path: &Path, data: &mut Session) -> io::Result<()> {
             "event_msg" => parse_codex_event_msg(&value, data),
             _ => {}
         }
+    }
+    Ok(())
+}
+
+struct AgyCall {
+    name: String,
+    command: Option<String>,
+}
+
+fn unquote_arg(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    if text.len() >= 2
+        && text.starts_with('"')
+        && text.ends_with('"')
+        && let Ok(inner) = serde_json::from_str::<String>(text)
+    {
+        return Some(inner);
+    }
+    Some(text.to_string())
+}
+
+fn arg_json(value: &Value) -> Option<Value> {
+    match value {
+        Value::String(_) => serde_json::from_str::<Value>(&unquote_arg(value)?).ok(),
+        Value::Array(_) | Value::Object(_) => Some(value.clone()),
+        _ => None,
+    }
+}
+
+fn parse_agy_steps(value: &Value) -> Option<Vec<Task>> {
+    let steps = value.as_array()?;
+    Some(
+        steps
+            .iter()
+            .enumerate()
+            .map(|(index, item)| Task {
+                id: (index + 1).to_string(),
+                subject: item
+                    .get("title")
+                    .or_else(|| item.get("subject"))
+                    .or_else(|| item.get("step"))
+                    .or_else(|| item.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                status: item
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("pending")
+                    .to_string(),
+            })
+            .collect(),
+    )
+}
+
+fn parse_agy_call(block: &Value, data: &mut Session) -> AgyCall {
+    let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+    let input = block
+        .get("args")
+        .or_else(|| block.get("input"))
+        .unwrap_or(&Value::Null);
+    let mut command = None;
+    match name {
+        "run_command" | "shell" => {
+            if let Some(line) = input
+                .get("CommandLine")
+                .or_else(|| input.get("command"))
+                .and_then(unquote_arg)
+            {
+                data.add_issues(&line);
+                command = Some(line);
+            }
+        }
+        "edit_file" | "write_file" | "write_to_file" | "replace_file_content" => {
+            if let Some(path) = input
+                .get("Path")
+                .or_else(|| input.get("TargetFile"))
+                .and_then(unquote_arg)
+            {
+                data.add_file(&path);
+            }
+        }
+        "update_steps" => {
+            if let Some(tasks) = input
+                .get("steps")
+                .or_else(|| input.get("plan"))
+                .and_then(arg_json)
+                .and_then(|value| parse_agy_steps(&value))
+            {
+                data.set_plan(tasks);
+            }
+        }
+        "manage_task" => {
+            if input.get("Action").and_then(unquote_arg).as_deref() == Some("kill")
+                && let Some(id) = input.get("TaskId").and_then(unquote_arg)
+            {
+                data.end_background(&[&id]);
+            }
+        }
+        _ => {}
+    }
+    AgyCall {
+        name: name.to_string(),
+        command,
+    }
+}
+
+fn parse_agy_background_start(text: &str) -> Option<(String, Option<String>)> {
+    let marker = "Tool is running as a background task with task id: ";
+    let pos = text.find(marker)?;
+    let rest = &text[pos + marker.len()..];
+    let id = rest.lines().next()?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let description = text
+        .find("Task Description: ")
+        .map(|at| {
+            let rest = &text[at + "Task Description: ".len()..];
+            let end = rest
+                .find("\nTask logs are available at:")
+                .or_else(|| rest.find("\nLog output:"))
+                .unwrap_or(rest.len());
+            rest[..end].trim().to_string()
+        })
+        .filter(|text| !text.is_empty());
+    Some((id.to_string(), description))
+}
+
+fn end_agy_tasks(text: &str, data: &mut Session) {
+    let mut rest = text;
+    while let Some(pos) = rest.find("Task id \"") {
+        let after = &rest[pos + "Task id \"".len()..];
+        if let Some(end) = after.find('"') {
+            let id = &after[..end];
+            let tail = &after[end + 1..];
+            if tail.starts_with(" finished")
+                || tail.starts_with(" cancelled")
+                || tail.starts_with(" stopped")
+                || tail.starts_with(" was stopped")
+            {
+                data.end_background(&[id]);
+            }
+        }
+        rest = after;
+    }
+    rest = text;
+    while let Some(pos) = rest.find("Task \"") {
+        let after = &rest[pos + "Task \"".len()..];
+        if let Some(end) = after.find('"') {
+            let id = &after[..end];
+            let tail = after[end + 1..].trim_start().to_ascii_lowercase();
+            if tail.starts_with("cancelled")
+                || tail.starts_with("canceled")
+                || tail.starts_with("stopped")
+                || tail.starts_with("was stopped")
+                || tail.starts_with("finished")
+                || tail.starts_with("killed")
+            {
+                data.end_background(&[id]);
+            }
+        }
+        rest = after;
+    }
+    rest = text;
+    while let Some(pos) = rest.find("Task: ") {
+        let after = &rest[pos + "Task: ".len()..];
+        let mut lines = after.lines();
+        if let Some(id) = lines.next().map(str::trim).filter(|id| !id.is_empty())
+            && let Some(status) = lines
+                .find_map(|line| line.strip_prefix("Status: "))
+                .map(str::trim)
+            && !status.eq_ignore_ascii_case("RUNNING")
+        {
+            data.end_background(&[id]);
+        }
+        rest = after;
+    }
+}
+
+fn apply_agy_output(text: &str, call: Option<&AgyCall>, data: &mut Session) {
+    if let Some((id, described)) = parse_agy_background_start(text) {
+        let command = call
+            .filter(|call| matches!(call.name.as_str(), "run_command" | "shell"))
+            .and_then(|call| call.command.clone())
+            .filter(|command| !command.trim().is_empty())
+            .or(described)
+            .unwrap_or_default();
+        data.start_background(&[id], &command);
+    }
+    end_agy_tasks(text, data);
+}
+
+fn parse_agy(path: &Path, data: &mut Session) -> io::Result<()> {
+    let file = fs::File::open(path)?;
+    let mut pending: VecDeque<AgyCall> = VecDeque::new();
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if !value.is_object() {
+            continue;
+        }
+        let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
+        let ts = value
+            .get("created_at")
+            .or_else(|| value.get("timestamp"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        match kind {
+            "USER_INPUT" => {
+                if let Some(content) = value.get("content").and_then(Value::as_str) {
+                    let text = extract_tag(content, "<USER_REQUEST>", "</USER_REQUEST>")
+                        .unwrap_or(content);
+                    data.add_exchange(text, ts);
+                }
+            }
+            "PLANNER_RESPONSE" => {
+                if let Some(content) = value.get("content").and_then(Value::as_str) {
+                    data.add_reply(None, content);
+                }
+                if let Some(calls) = value.get("tool_calls").and_then(Value::as_array) {
+                    for block in calls {
+                        pending.push_back(parse_agy_call(block, data));
+                    }
+                }
+            }
+            "GENERIC" | "ERROR_MESSAGE" => {
+                let call = pending.pop_front();
+                if let Some(content) = value.get("content").and_then(Value::as_str) {
+                    apply_agy_output(content, call.as_ref(), data);
+                }
+            }
+            "SYSTEM_MESSAGE" => {
+                if let Some(content) = value.get("content").and_then(Value::as_str) {
+                    end_agy_tasks(content, data);
+                }
+            }
+            _ => {}
+        }
+    }
+    if data.sid.is_none()
+        && let Some(sid) = path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+    {
+        data.sid = Some(sid.to_string());
     }
     Ok(())
 }
@@ -1818,7 +2129,7 @@ impl Nav {
         } else {
             agent
         };
-        if agent != "claude" && agent != "codex" {
+        if !matches!(agent.as_str(), "claude" | "codex" | "agy") {
             let message =
                 format!("no session reader for {agent}; the state is in the open threads");
             return Err(deny(&[
@@ -1833,19 +2144,17 @@ impl Nav {
             ]));
         }
         let current_dir = env::current_dir().unwrap_or_else(|_| self.root_path.clone());
-        let env_sid = if agent == "claude" {
-            env::var("CLAUDE_CODE_SESSION_ID")
-                .ok()
-                .filter(|sid| !sid.trim().is_empty())
-        } else {
-            env::var("CODEX_THREAD_ID")
-                .ok()
-                .filter(|sid| !sid.trim().is_empty())
-        };
-        let transcript = if agent == "claude" {
-            find_claude(env_sid.as_deref(), &current_dir)
-        } else {
-            find_codex(env_sid.as_deref(), &current_dir)
+        let env_sid = match agent.as_str() {
+            "claude" => env::var("CLAUDE_CODE_SESSION_ID"),
+            "agy" => env::var("ANTIGRAVITY_CONVERSATION_ID"),
+            _ => env::var("CODEX_THREAD_ID"),
+        }
+        .ok()
+        .filter(|sid| !sid.trim().is_empty());
+        let transcript = match agent.as_str() {
+            "claude" => find_claude(env_sid.as_deref(), &current_dir),
+            "agy" => find_agy(env_sid.as_deref(), &current_dir),
+            _ => find_codex(env_sid.as_deref(), &current_dir),
         };
         let Some(transcript) = transcript else {
             return Err(deny(&[
@@ -1858,10 +2167,10 @@ impl Nav {
             ]));
         };
         let mut data = Session::default();
-        let parsed = if agent == "claude" {
-            parse_claude(&transcript, &mut data)
-        } else {
-            parse_codex(&transcript, &mut data)
+        let parsed = match agent.as_str() {
+            "claude" => parse_claude(&transcript, &mut data),
+            "agy" => parse_agy(&transcript, &mut data),
+            _ => parse_codex(&transcript, &mut data),
         };
         if let Err(error) = parsed {
             let message = format!(

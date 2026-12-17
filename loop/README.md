@@ -718,10 +718,13 @@ blt-loop navigate cruise B1 B2 --profile one
 ```
 
 `blt-loop navigate save [INSTRUCTION]` reads the transcript of the current
-Claude Code or Codex session and saves a short text in the loop state
-folder (`${XDG_STATE_HOME:-~/.local/state}/blt-loop/`), not in the
-repository or the notes. The text has the session ID, working folder,
-branch, files changed in the session, issue IDs that shell commands named,
+Claude Code, Codex or Antigravity (`agy`) session and saves a short text in
+the loop state folder (`${XDG_STATE_HOME:-~/.local/state}/blt-loop/`), not
+in the repository or the notes. For `agy`, the transcript is
+`$ANTIGRAVITY_APP_DATA_DIR/brain/ID/.system_generated/logs/transcript.jsonl`
+(`~/.gemini/antigravity-cli/...` when the variable is not set). The text
+has the session ID, working folder, branch, files changed in the session,
+issue IDs that shell commands named,
 background tasks that had not ended at save time with their commands, the
 last state of the task list, the last exchanges between the person and the
 agent (no tool output), and the INSTRUCTION. The new session checks the

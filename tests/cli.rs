@@ -8591,6 +8591,7 @@ fn loop_command_at(program: &Path, dir: &Path, args: &[&str], command_on_path: b
         .env_remove("CODEX_THREAD_ID")
         .env_remove("ANTIGRAVITY_AGENT")
         .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_APP_DATA_DIR")
         .env_remove("OPENCODE")
         .env_remove("OPENCODE_SESSION_ID")
         .env_remove("CLAUDE_CONFIG_DIR")
@@ -45831,6 +45832,133 @@ fn loop_navigator_save_and_load_codex_session() {
 
 #[cfg(unix)]
 #[test]
+fn loop_navigator_save_and_load_agy_session() {
+    let (n, _git) = Navigator::new("navsaveagy");
+    n.ok(&["make"]);
+    let main = n.main.to_string_lossy().to_string();
+    let agy = n.home.join("agy");
+    let transcript = agy.join("brain/a1/.system_generated/logs/transcript.jsonl");
+    let lines = vec![
+        json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-16T10:00:00Z",
+            "content": "<USER_REQUEST>\n/blt-loop navigate\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nSECRET_AGY_METADATA\n</ADDITIONAL_METADATA>"
+        }),
+        json!({
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-16T10:00:01Z",
+            "tool_calls": [
+                {"name": "edit_file", "args": {"Path": format!("\"{main}/src/agy.rs\"")}},
+                {"name": "write_file", "args": {"Path": format!("\"{main}/lib/other.rs\"")}},
+                {"name": "update_steps", "args": {"steps": "[{\"status\":\"completed\",\"title\":\"check the notes\"},{\"status\":\"in_progress\",\"title\":\"write the notes\"}]"}},
+                {"name": "run_command", "args": {"CommandLine": "\"blt note B34 work\""}}
+            ]
+        }),
+        json!({"step_index": 2, "type": "GENERIC", "content": "OK"}),
+        json!({"step_index": 3, "type": "GENERIC", "content": "OK"}),
+        json!({"step_index": 4, "type": "GENERIC", "content": "OK"}),
+        json!({
+            "step_index": 5,
+            "type": "GENERIC",
+            "content": "Created At: 2026-12-16T11:00:00+01:00\nCompleted At: 2026-12-16T11:00:01+01:00\nCommand exited with code 0.\n\nCommand output:\nSECRET_AGY_OUTPUT"
+        }),
+        json!({
+            "step_index": 6,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-16T10:00:02Z",
+            "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "\"sleep 100\""}},
+                {"name": "run_command", "args": {"CommandLine": "\"echo done\""}}
+            ]
+        }),
+        json!({
+            "step_index": 7,
+            "type": "GENERIC",
+            "content": "Created At: 2026-12-16T11:00:02+01:00\nTool is running as a background task with task id: a1/task1\nTask Description: sleep 100\nTask logs are available at: file:///x\nLog output:\nsecret-bg-output"
+        }),
+        json!({
+            "step_index": 8,
+            "type": "GENERIC",
+            "content": "Created At: 2026-12-16T11:00:03+01:00\nTool is running as a background task with task id: a1/task2\nTask Description: echo done\nTask logs are available at: file:///x\nLog output:\nsecret-bg-output"
+        }),
+        json!({
+            "step_index": 9,
+            "type": "SYSTEM_MESSAGE",
+            "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-16T10:00:04Z sender=a1/task2 priority=MESSAGE_PRIORITY_HIGH content=Task id \"a1/task2\" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>"
+        }),
+        json!({
+            "step_index": 10,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-16T10:00:05Z",
+            "content": "agy reply"
+        }),
+    ];
+    nav_write_jsonl(&transcript, &lines);
+    let before = tree_bytes_b23(&n.main);
+    let env = [
+        ("ANTIGRAVITY_AGENT", "1"),
+        ("ANTIGRAVITY_CONVERSATION_ID", "a1"),
+        ("ANTIGRAVITY_APP_DATA_DIR", agy.to_str().unwrap()),
+    ];
+    let (code, out, err) = nav_run_env(&n, &["save", "continue agy"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("Saved navigator state 1: "), "{out}");
+    assert_eq!(
+        tree_bytes_b23(&n.main),
+        before,
+        "save changed the project or notes"
+    );
+    let mut found = Vec::new();
+    files_named(&n.home.join(".state"), "1.txt", &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let saved = fs::read_to_string(&found[0]).unwrap();
+    let (code, out, err) = nav_run_env(&n, &["load"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("INSTRUCTION: continue agy\n"), "{out}");
+    let (code, out, err) = nav_run_env(&n, &["load", "1"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(out, saved);
+    for needle in [
+        "Session ID: a1",
+        &format!("Working folder: {main}"),
+        "Branch: main",
+        "src/agy.rs",
+        "lib/other.rs",
+        "B34",
+        "/blt-loop navigate",
+        "agy reply",
+        "[completed] check the notes",
+        "[in_progress] write the notes",
+        "sleep 100",
+        "INSTRUCTION: continue agy",
+    ] {
+        assert!(out.contains(needle), "missing {needle:?}: {out}");
+    }
+    assert!(
+        out.contains("/blt-loop navigate\n\n### Agent (last response in this turn)\nagy reply"),
+        "{out}"
+    );
+    assert!(!out.contains("echo done"), "{out}");
+    assert!(!out.contains("SECRET_AGY_OUTPUT"), "{out}");
+    assert!(!out.contains("SECRET_AGY_METADATA"), "{out}");
+    assert!(!out.contains("secret-bg-output"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_navigator_save_lists_background_tasks_task_state_and_slash_reply() {
     let (n, _git) = Navigator::new("navsavebackground");
     n.ok(&["make"]);
@@ -45951,11 +46079,13 @@ fn loop_navigator_save_lists_background_tasks_task_state_and_slash_reply() {
 #[test]
 fn loop_navigator_save_refuses_other_agents_and_lists_none() {
     let (n, _git) = Navigator::new("navsaveother");
-    let (code, out, err) = nav_run_env(&n, &["save"], &[("ANTIGRAVITY_AGENT", "1")]);
+    let (code, out, err) = nav_run_env(&n, &["save"], &[("OPENCODE", "1")]);
     assert_eq!(code, Some(2), "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(
-        err.starts_with("blt-loop: no session reader for agy; the state is in the open threads\n"),
+        err.starts_with(
+            "blt-loop: no session reader for opencode; the state is in the open threads\n"
+        ),
         "{err}"
     );
     assert!(err.lines().any(|line| line.starts_with("Next: ")), "{err}");

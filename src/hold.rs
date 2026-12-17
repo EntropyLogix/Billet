@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = ".hold.tmp-hold";
@@ -145,12 +146,6 @@ impl Guard {
 }
 
 pub fn acquire(billet: &Path, command: &str) -> Result<Guard, String> {
-    if let Some(State::Active(record)) = state(billet)? {
-        return Err(format!(
-            "a number hold is active: {} since {} (process {})",
-            record.command, record.started, record.pid
-        ));
-    }
     let command: String = command
         .chars()
         .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
@@ -158,11 +153,58 @@ pub fn acquire(billet: &Path, command: &str) -> Result<Guard, String> {
     let started = crate::clock::now_iso();
     let pid = std::process::id().to_string();
     let text = format!("command: {command}\nstarted: {started}\npid: {pid}\n");
-    crate::store::atomic_write(&path(billet), text.as_bytes())?;
-    Ok(Guard {
-        billet: billet.to_path_buf(),
-        pid,
-    })
+    let hold = path(billet);
+    let dir = hold.parent().ok_or("no parent directory")?;
+    let display = crate::store::path_text(crate::store::diagnostic_path(&hold));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    for attempt in 0..16u32 {
+        let tmp = dir.join(format!(
+            ".hold.tmp-hold.tmp-{}-{attempt}",
+            std::process::id()
+        ));
+        let mut file = match options.open(&tmp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("create temp for {display}: {e}")),
+        };
+        let write_result = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(e) = write_result {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("write {display}: {e}"));
+        }
+        let linked = fs::hard_link(&tmp, &hold);
+        let _ = fs::remove_file(&tmp);
+        match linked {
+            Ok(()) => {
+                return Ok(Guard {
+                    billet: billet.to_path_buf(),
+                    pid,
+                });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if let Some(state) = state(billet)? {
+                    let record = state.record();
+                    return Err(if state.active() {
+                        format!(
+                            "a number hold is active: {} since {} (process {})",
+                            record.command, record.started, record.pid
+                        )
+                    } else {
+                        format!(
+                            "a number hold is left behind: {} since {} (process {})",
+                            record.command, record.started, record.pid
+                        )
+                    });
+                }
+            }
+            Err(e) => return Err(format!("link {display}: {e}")),
+        }
+    }
+    Err(format!("could not create temp file for {display}"))
 }
 
 impl Drop for Guard {

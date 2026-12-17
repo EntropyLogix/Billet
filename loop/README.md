@@ -583,6 +583,9 @@ main checkout, on the main branch of upstream.
   time, with `Next: wait for it to end`; other `blt` commands work. The hold
   is removed at the end and after a stop. When its process is gone, `blt` and
   `blt check` report it as left behind with a `Next:` line to remove it.
+  `blt-loop sync`, `blt-loop receive N` and `blt-loop contribute ID` stop on
+  a left-behind hold with `a number hold is left behind: <command> since
+  <started> (process <pid>)`.
 
 If `blt-loop receive N` asks for changes, run the commands from the
 comment in the fork's main checkout. The commands use the issue key,

@@ -3278,6 +3278,63 @@ fn number_hold_refuses_a_second_sync_receive_and_contribute() {
     assert_sync_lock_clean(&f);
     fs::remove_file(&hold_path).unwrap();
     assert_eq!(ok(&f.fork, &["check"]), "registry is clean\n");
+    for round in 0..16 {
+        let barrier = std::sync::Barrier::new(2);
+        let results: Vec<Result<billet::hold::Guard, String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..2)
+                .map(|_| {
+                    let billet = billet.as_path();
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        billet::hold::acquire(billet, "blt-loop sync")
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        let errors: Vec<&String> = results
+            .iter()
+            .filter_map(|result| result.as_ref().err())
+            .collect();
+        assert_eq!(
+            results.iter().filter(|result| result.is_ok()).count(),
+            1,
+            "round {round}: both acquires succeeded: {errors:?}"
+        );
+        let record = billet::hold::read(&billet).unwrap().unwrap();
+        let active = format!(
+            "a number hold is active: blt-loop sync since {} (process {})",
+            record.started, record.pid
+        );
+        assert_eq!(errors, vec![&active], "round {round}");
+        drop(results);
+        assert!(
+            !hold_path.exists(),
+            "round {round}: the guard must remove the hold"
+        );
+    }
+}
+
+#[test]
+fn number_hold_acquire_refuses_a_left_behind_hold() {
+    let d = dir("number-hold-left-behind-acquire");
+    ok(&d, &["init", "--no-hooks"]);
+    let billet = d.join(".blt");
+    let hold_path = billet::hold::path(&billet);
+    let record = "command: blt-loop receive 7\nstarted: 2026-01-02T03:04:05Z\npid: 999999999\n";
+    fs::write(&hold_path, record).unwrap();
+    let err = billet::hold::acquire(&billet, "blt-loop sync")
+        .err()
+        .unwrap();
+    assert_eq!(
+        err,
+        "a number hold is left behind: blt-loop receive 7 since 2026-01-02T03:04:05Z (process 999999999)"
+    );
+    assert_eq!(fs::read_to_string(&hold_path).unwrap(), record);
 }
 
 #[cfg(unix)]

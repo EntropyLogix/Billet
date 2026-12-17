@@ -2,17 +2,21 @@
 id: "1af8c8b7de"
 number: 154
 title: "Install blt-loop on Windows without Git Bash"
-status: open
+status: closed
 priority: 2
 depends_on: ["50887669ec"]
-assignee: null
+assignee: "dev"
 defer_until: null
 created_at: "2026-12-09T16:05:47Z"
-updated_at: "2026-12-09T16:05:47Z"
-closed_at: null
+updated_at: "2026-12-17T06:02:03Z"
+closed_at: "2026-12-17T06:02:03Z"
 release: null
 claim_id: null
 ---
+
+## Closing Summary
+
+> Install blt-loop.exe and its skill on Windows with PowerShell, without Git Bash
 
 In 1.5.1 blt-loop is a native program, but on Windows the skill is still installed with `loop/install.sh` in Git Bash: `install.ps1` puts the files in place and prints that step as `Next:`.
 
@@ -31,6 +35,11 @@ In 1.5.1 blt-loop is a native program, but on Windows the skill is still install
 ## History
 
 - 2026-12-09 16:05:47 UTC approved
+- 2026-12-17 05:36:03 UTC submitted for review by dev
+  summary: round 01: install blt-loop natively on Windows without Git Bash
+- 2026-12-17 06:02:03 UTC closed: accepted in round 01
 
 ## Notes
+
+- 2026-12-17 06:02:03 UTC closer: code commits: 32fa9b668c79db76c46007958ff65f189295a078 70e1d6a086e93b70e9170050226e230e403aeea0
 

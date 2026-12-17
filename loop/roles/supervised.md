@@ -11,4 +11,8 @@ or can type into it.
 - Do not wait for input. Do not answer for the person.
 - The answer comes as a `## Answer` section in the same file, and this
   session goes on.
-- "Tell the person" means: write it in your last message.
+- Your last message is one line in English, not the person's language,
+  for example `Done: handoff written. Next: ...`. Write no summary.
+- Questions to the person stay in the person's language.
+- "Tell the person" means: write a result in your one-line last message;
+  write a question that needs an answer in the question file.

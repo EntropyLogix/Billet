@@ -196,6 +196,7 @@ fn role(name: &str) -> Option<(Output, Fields<'static>)> {
             Output("navigate/start", 0, "stdout"),
             &[("BLT", BLT), ("LOOP", LOOP)],
         ),
+        "supervised-role" => (Output("dev/checkout", 3, "stdout"), &[]),
         "supervisor" => (
             Output("work/profile", 1, "stdout"),
             &[("ID", "B1"), ("BLT", BLT), ("LOOP", LOOP)],
@@ -406,6 +407,10 @@ fn prompt_coverage_rejects_missing_witnesses() {
     let dir = manifest().join("loop");
     for (name, output) in [
         ("roles/designer.md", DESIGN),
+        (
+            "roles/supervised-role.md",
+            Output("dev/checkout", 3, "stdout"),
+        ),
         ("templates/design.md", DESIGN_DOC),
         ("SKILL.md", SKILL_PATHS),
         ("README.md", FLOW),

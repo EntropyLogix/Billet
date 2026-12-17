@@ -177,7 +177,10 @@
      "after": ")",
      "kind": "commit"
     }
-   ]
+   ],
+   "env": {
+    "BLT_LOOP_SUPERVISED": "1"
+   }
   },
   {
    "args": [

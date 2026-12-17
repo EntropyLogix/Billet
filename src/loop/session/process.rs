@@ -165,6 +165,10 @@ pub(crate) fn agent_args(
                 option.extend_from_slice(effort);
                 push(&mut args, &option);
             }
+            push(&mut args, b"-c");
+            push(&mut args, b"model_verbosity=\"low\"");
+            push(&mut args, b"-c");
+            push(&mut args, b"model_reasoning_summary=\"none\"");
             if resumed {
                 let mut roots = b"[".to_vec();
                 for (index, dir) in dirs.iter().enumerate() {
@@ -290,6 +294,7 @@ fn spawn_agent(
     tmp: &Path,
     stdout: Stdio,
     stderr: Stdio,
+    supervised: bool,
 ) -> io::Result<Option<Child>> {
     let agent = args.first().map(OsString::as_os_str).unwrap_or_default();
     let Some(name) = agent.to_str() else {
@@ -298,14 +303,18 @@ fn spawn_agent(
     let Some(exe) = crate::on_path(name, Some(cwd)) else {
         return Ok(None);
     };
-    let child = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .args(&args[1..])
         .current_dir(crate::paths::plain(cwd).as_ref())
         .env("TMPDIR", tmp)
         .stdin(Stdio::null())
         .stdout(stdout)
-        .stderr(stderr)
-        .spawn()?;
+        .stderr(stderr);
+    if supervised {
+        command.env("BLT_LOOP_SUPERVISED", "1");
+    }
+    let child = command.spawn()?;
     Ok(Some(child))
 }
 
@@ -320,7 +329,7 @@ pub(crate) fn launch_logged(
     }
     let stdout = Stdio::from(log.try_clone()?);
     let stderr = Stdio::from(log.try_clone()?);
-    let Some(mut child) = spawn_agent(args, cwd, tmp, stdout, stderr)? else {
+    let Some(mut child) = spawn_agent(args, cwd, tmp, stdout, stderr, true)? else {
         return Ok(127);
     };
     match child.wait() {
@@ -343,6 +352,7 @@ pub(crate) fn launch_captured(args: &[OsString], cwd: &Path, tmp: &Path) -> io::
         tmp,
         Stdio::from(writer.try_clone()?),
         Stdio::from(writer.try_clone()?),
+        false,
     )?
     else {
         return Ok(AgentRun {

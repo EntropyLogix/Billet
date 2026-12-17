@@ -225,7 +225,7 @@ its agents. It starts no role and writes no file. The header of
 Role sessions:
 
 - `claude -p --model M --effort E --permission-mode auto`;
-  `codex exec --skip-git-repo-check -m M -c model_reasoning_effort=E --approve-for-me` (the
+  `codex exec --skip-git-repo-check -m M -c model_reasoning_effort=E -c model_verbosity="low" -c model_reasoning_summary="none" --approve-for-me` (the
   workspace-write sandbox with automatic review).
   `agy --output-format stream-json --dangerously-skip-permissions --model M --effort E -p TEXT`
   (every tool call is approved; the `agy` denylist still applies).
@@ -248,6 +248,11 @@ Role sessions:
   call, with an empty line between them). A role that needs the person
   writes its question in `.blt/docs/KEY/questions/NN-ROLE.md` and ends;
   the answer is added to the same file, and the same session goes on.
+  A role started this way gets `roles/supervised-role.md` after its role
+  text: its last message is one line in English, for example
+  `Done: handoff written. Next: ...`, with no summary. Questions to the
+  person stay in the person's language. A role that a person starts by hand
+  has no such rule and works as before.
 - blt-loop adds a line to `.blt/docs/KEY/sessions.jsonl` each time a session
   ends (role, round, agent, model, effort, session id, times, exit code).
   A session that ends again after an answer has more than one line; its
@@ -996,7 +1001,8 @@ binary.
   is. `config.md` is the configurator; it works on the project, not on an
   issue. `supervisor.md` is the supervisor of `work`, and `supervised.md`
   is added to every role session that blt-loop starts (`work` and
-  `session one`). `invoke-off.md` and `invoke.md` are the rules that
+  `session one`). `supervised-role.md` is added to the role text that a
+  role session gets. `invoke-off.md` and `invoke.md` are the rules that
   `blt-loop invoke` prints for an agent that picked the skill on its own. `archivist.md` is the
   archivist of `archive`, and `archive-audit.md` is the archive auditor of
   `audit` on closed issues. `navigator.md` is the navigator.

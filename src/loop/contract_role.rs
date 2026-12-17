@@ -433,15 +433,13 @@ fn show_role(
         )?;
     }
     let render_loop = text::render_loop_name(self_path, loop_name, issue.blt_dir.as_deref());
-    text::role_instructions(
-        &mut out,
-        &[COMMON, role.instructions()],
-        &[
-            (b"ID", id.as_bytes()),
-            (b"DOCUMENT", document.as_bytes()),
-            (b"BLT", &blt),
-            (b"LOOP", &render_loop),
-        ],
-    )?;
+    let fields = [
+        (b"ID".as_slice(), id.as_bytes()),
+        (b"DOCUMENT".as_slice(), document.as_bytes()),
+        (b"BLT".as_slice(), blt.as_slice()),
+        (b"LOOP".as_slice(), render_loop.as_slice()),
+    ];
+    text::role_instructions(&mut out, &[COMMON, role.instructions()], &fields)?;
+    text::supervised_role_end(&mut out, &fields)?;
     Ok(0)
 }

@@ -1034,6 +1034,7 @@ pub(crate) fn dev(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let mut stdout = io::stdout().lock();
     stdout.write_all(&out)?;
     text::role_instructions(&mut stdout, &[COMMON, DEV], &fields)?;
+    text::supervised_role_end(&mut stdout, &fields)?;
     Ok(0)
 }
 
@@ -1156,6 +1157,7 @@ fn audit_report_body(issue: &Issue, round: &str, rep: &AuditReport<'_>) -> io::R
     } else {
         text::role_instructions(&mut stdout, &[COMMON, AUDITING, AUDITOR], &fields)?;
     }
+    text::supervised_role_end(&mut stdout, &fields)?;
     Ok(0)
 }
 

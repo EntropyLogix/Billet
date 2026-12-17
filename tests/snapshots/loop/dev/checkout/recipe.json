@@ -232,7 +232,10 @@
      "before": "claim_id: \"",
      "after": "\""
     }
-   ]
+   ],
+   "env": {
+    "BLT_LOOP_SUPERVISED": "1"
+   }
   },
   {
    "args": [

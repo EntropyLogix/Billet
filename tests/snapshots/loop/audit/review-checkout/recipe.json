@@ -150,7 +150,10 @@
      "before": "HEAD ",
      "after": " diff"
     }
-   ]
+   ],
+   "env": {
+    "BLT_LOOP_SUPERVISED": "1"
+   }
   },
   {
    "args": [
@@ -183,7 +186,10 @@
      "before": "HEAD ",
      "after": " diff"
     }
-   ]
+   ],
+   "env": {
+    "BLT_LOOP_SUPERVISED": "1"
+   }
   },
   {
    "args": [

@@ -74,7 +74,10 @@
      "write": "work/.blt/docs/100000000a/design.md",
      "text": "# Keep this design\n"
     }
-   ]
+   ],
+   "env": {
+    "BLT_LOOP_SUPERVISED": "1"
+   }
   },
   {
    "args": [
@@ -114,7 +117,10 @@
     "arch",
     "B1"
    ],
-   "cwd": "work"
+   "cwd": "work",
+   "env": {
+    "BLT_LOOP_SUPERVISED": "1"
+   }
   },
   {
    "args": [
@@ -160,7 +166,10 @@
     "audit",
     "B1"
    ],
-   "cwd": "work"
+   "cwd": "work",
+   "env": {
+    "BLT_LOOP_SUPERVISED": "1"
+   }
   }
  ]
 }

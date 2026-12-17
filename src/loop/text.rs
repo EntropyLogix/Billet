@@ -138,6 +138,7 @@ static ROLE_AND_TEMPLATE_TEXTS: &[&str] = embed![
     "../../loop/roles/lead.md",
     "../../loop/roles/navigator.md",
     "../../loop/roles/receive-audit.md",
+    "../../loop/roles/supervised-role.md",
     "../../loop/roles/supervised.md",
     "../../loop/roles/supervisor.md",
     "../../loop/templates/architecture.md",
@@ -205,6 +206,8 @@ pub(crate) fn write_rendered(
     Ok(())
 }
 
+const SUPERVISED_ROLE: &str = include_str!("../../loop/roles/supervised-role.md");
+
 pub(crate) fn role_instructions(
     out: &mut impl Write,
     templates: &[&str],
@@ -213,6 +216,17 @@ pub(crate) fn role_instructions(
     out.write_all(b"\n--- instructions ---\n\n")?;
     for template in templates {
         write_rendered(out, template, fields)?;
+        out.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn supervised_role_end(
+    out: &mut impl Write,
+    fields: &[(&[u8], &[u8])],
+) -> io::Result<()> {
+    if std::env::var_os("BLT_LOOP_SUPERVISED").is_some_and(|value| value == "1") {
+        write_rendered(out, SUPERVISED_ROLE, fields)?;
         out.write_all(b"\n")?;
     }
     Ok(())

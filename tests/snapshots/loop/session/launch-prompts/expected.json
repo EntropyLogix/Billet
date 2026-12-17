@@ -2,7 +2,7 @@
   {
     "files": {
       "session-codex.prompt": {
-        "file": "$blt-loop design B1\n\n# Supervised session\n\nAn agent started this session for B1 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000001/questions/01-designer.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message."
+        "file": "$blt-loop design B1\n\n# Supervised session\n\nAn agent started this session for B1 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000001/questions/01-designer.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file."
       },
       "work/.blt/docs/c00000000001/questions": {
         "directory": true
@@ -29,7 +29,7 @@
         "file": "<pid>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/supervised": {
-        "file": "# Supervised session\n\nAn agent started this session for B1 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000001/questions/01-designer.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message.\n"
+        "file": "# Supervised session\n\nAn agent started this session for B1 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000001/questions/01-designer.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file.\n"
       }
     },
     "status": 0,
@@ -39,7 +39,7 @@
   {
     "files": {
       "session-claude-system.prompt": {
-        "file": "# Supervised session\n\nAn agent started this session for B2 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000002/questions/01-architect.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message."
+        "file": "# Supervised session\n\nAn agent started this session for B2 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000002/questions/01-architect.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file."
       },
       "work/.blt/docs/c00000000002/questions": {
         "directory": true
@@ -66,7 +66,7 @@
         "file": "<pid>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000002/sessions/01/supervised": {
-        "file": "# Supervised session\n\nAn agent started this session for B2 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000002/questions/01-architect.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message.\n"
+        "file": "# Supervised session\n\nAn agent started this session for B2 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000002/questions/01-architect.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file.\n"
       }
     },
     "status": 0,
@@ -76,7 +76,7 @@
   {
     "files": {
       "session-agy.prompt": {
-        "file": "/blt-loop audit B5 --extra 2\n\n# Supervised session\n\nAn agent started this session for B5 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000005/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message."
+        "file": "/blt-loop audit B5 --extra 2\n\n# Supervised session\n\nAn agent started this session for B5 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000005/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file."
       },
       "work/.blt/docs/c00000000005/questions": {
         "directory": true
@@ -106,7 +106,7 @@
         "file": "<pid>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000005/sessions/01/supervised": {
-        "file": "# Supervised session\n\nAn agent started this session for B5 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000005/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message.\n"
+        "file": "# Supervised session\n\nAn agent started this session for B5 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000005/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file.\n"
       }
     },
     "status": 0,
@@ -152,7 +152,7 @@
         "file": "<pid>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000003/sessions/01/supervised": {
-        "file": "# Supervised session\n\nAn agent started this session for B3 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000003/questions/01-designer.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message.\n"
+        "file": "# Supervised session\n\nAn agent started this session for B3 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000003/questions/01-designer.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file.\n"
       }
     },
     "status": 0,
@@ -162,7 +162,7 @@
   {
     "files": {
       "session-extra-codex.prompt": {
-        "file": "$blt-loop audit B4 --extra 2\n\n# Supervised session\n\nAn agent started this session for B4 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000004/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message."
+        "file": "$blt-loop audit B4 --extra 2\n\n# Supervised session\n\nAn agent started this session for B4 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000004/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file."
       },
       "work/.blt/docs/c00000000004/questions": {
         "directory": true
@@ -201,7 +201,7 @@
         "file": "<pid>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000004/sessions/01/supervised": {
-        "file": "# Supervised session\n\nAn agent started this session for B4 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000004/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message.\n"
+        "file": "# Supervised session\n\nAn agent started this session for B4 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000004/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file.\n"
       }
     },
     "status": 0,
@@ -211,7 +211,7 @@
   {
     "files": {
       "session-one-implicit-codex.prompt": {
-        "file": "$blt-loop audit B6 --extra 2\n\n# Supervised session\n\nAn agent started this session for B6 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000006/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message."
+        "file": "$blt-loop audit B6 --extra 2\n\n# Supervised session\n\nAn agent started this session for B6 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000006/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file."
       },
       "work/.blt/docs/c00000000006/questions": {
         "directory": true
@@ -250,7 +250,7 @@
         "file": "<pid>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000006/sessions/01/supervised": {
-        "file": "# Supervised session\n\nAn agent started this session for B6 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000006/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- \"Tell the person\" means: write it in your last message.\n"
+        "file": "# Supervised session\n\nAn agent started this session for B6 with blt-loop. No person reads it\nor can type into it.\n\n- Do your role as its instructions say.\n- When you need the person (a question, a decision, a refused tool), add\n  a `## Question` section with the full question at the end of\n  `.blt/docs/c00000000006/questions/01-audit-2.md`, then end the session. The person did not see this\n  session.\n- Do not wait for input. Do not answer for the person.\n- The answer comes as a `## Answer` section in the same file, and this\n  session goes on.\n- Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary.\n- Questions to the person stay in the person's language.\n- \"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file.\n"
       }
     },
     "status": 0,

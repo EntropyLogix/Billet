@@ -1930,6 +1930,7 @@ fn show(ctx: &mut Close) -> CloseResult<()> {
     let _ = text::write_rendered(&mut rendered, steps_template, &fields);
     let _ = stdout.write_all(&filter_steps(&rendered, shown_start));
     let _ = stdout.write_all(b"\n");
+    let _ = text::supervised_role_end(&mut stdout, &fields);
     Ok(())
 }
 

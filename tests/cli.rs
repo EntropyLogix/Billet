@@ -8704,6 +8704,7 @@ fn loop_command_at(program: &Path, dir: &Path, args: &[&str], command_on_path: b
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("CODEX_HOME")
+        .env_remove("BLT_LOOP_SUPERVISED")
         .args(args)
         .current_dir(dir)
         .env("PATH", path)
@@ -12272,6 +12273,29 @@ fn loop_project_mode_change_keeps_an_issue_in_progress() {
 
 #[cfg(unix)]
 #[test]
+fn loop_supervised_role_text_ends_with_one_line() {
+    let (main, _git) = mode_project("sroletext");
+    let id = add(&main, "Role text");
+    let hand = loop_ok(&main, &["dev", &id]);
+    assert!(hand.contains("# Role: developer"), "{hand}");
+    assert!(!hand.contains("## End of a supervised session"), "{hand}");
+    let supervised = loop_checked_ok(
+        loop_command(&main, &["dev", &id], true)
+            .env("BLT_LOOP_SUPERVISED", "1")
+            .output()
+            .unwrap(),
+        &["dev", &id],
+    );
+    assert!(
+        supervised.ends_with(
+            "## End of a supervised session\n\nYour last message is one line in English, not the person's language, for\nexample `Done: handoff written. Next: ...`. Write no summary. Questions to\nthe person stay in the person's language.\n\n"
+        ),
+        "{supervised}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_config_role() {
     let (main, _git) = mode_project("pconfig");
     let out = loop_ok(&main, &["config"]);
@@ -12306,6 +12330,7 @@ fn loop_config_role() {
 #[cfg(unix)]
 const FAKE_AGENT: &str = r#"#!/bin/sh
 name=$(basename "$0")
+[ -n "${FAKE_ENV_LOG:-}" ] && printf '%s\n' "${BLT_LOOP_SUPERVISED-}" >"$FAKE_ENV_LOG"
 mkdir -p "$FAKE_DIR/calls"
 call="$FAKE_DIR/calls/$(date +%s%N)-$$-$name"
 printf '%s\0' "$@" >"$call.tmp" && mv "$call.tmp" "$call"
@@ -14122,12 +14147,15 @@ fn loop_sessions_run_the_agents() {
     );
     ok(&s.main, &["approve", &id]);
 
+    let env_log = s.root.join("agent-supervised-env");
+    let env_log_text = env_log.to_string_lossy().into_owned();
     let started = std::time::Instant::now();
     let out = s.ok(
         &["session", "start", &id, "design"],
-        &[("FAKE_ACT", "question")],
+        &[("FAKE_ACT", "question"), ("FAKE_ENV_LOG", &env_log_text)],
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(fs::read_to_string(&env_log).unwrap(), "1\n");
     assert!(
         out.starts_with("Step: 00-designer (claude, opus, high)\nStarted: 00-designer (claude, opus, high), process group "),
         "{out}"
@@ -14166,6 +14194,22 @@ fn loop_sessions_run_the_agents() {
     let text = supervised(start, "--append-system-prompt");
     assert!(text.starts_with("# Supervised session\n"), "{text}");
     assert!(text.contains(&format!("`{question}`")), "{text}");
+    assert!(
+        text.contains(
+            "Your last message is one line in English, not the person's language,\n  for example `Done: handoff written. Next: ...`. Write no summary."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("Questions to the person stay in the person's language."),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "\"Tell the person\" means: write a result in your one-line last message;\n  write a question that needs an answer in the question file."
+        ),
+        "{text}"
+    );
     let root = s.main.display().to_string();
     let expected: Vec<String> = [
         "-p",
@@ -14350,6 +14394,10 @@ fn loop_sessions_run_the_agents() {
         "gpt-x",
         "-c",
         "model_reasoning_effort=high",
+        "-c",
+        "model_verbosity=\"low\"",
+        "-c",
+        "model_reasoning_summary=\"none\"",
         "--approve-for-me",
         "--add-dir",
         &root,
@@ -14374,6 +14422,10 @@ fn loop_sessions_run_the_agents() {
         "gpt-x",
         "-c",
         "model_reasoning_effort=high",
+        "-c",
+        "model_verbosity=\"low\"",
+        "-c",
+        "model_reasoning_summary=\"none\"",
         "-c",
         "sandbox_mode=\"workspace-write\"",
         "-c",

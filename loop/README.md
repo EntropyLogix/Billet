@@ -406,8 +406,14 @@ Proposals added: none
   `output_tokens` (thinking is in it), and `cache_read_tokens`; no cache
   write field. `opencode` reads the `step_finish` events in the session log:
   `tokens.input`; `tokens.output` plus `tokens.reasoning`;
-  `tokens.cache.read`; and `tokens.cache.write`. Devin shows `n/a` in the
-  four token cells: B101 adds the Devin tokens.
+  `tokens.cache.read`; and `tokens.cache.write`. `devin` reads
+  `~/.local/share/devin/cli/transcripts/SESSION.json` and
+  `~/.local/share/devin/cli/agent_logs/devin-SESSION.json`: each answer
+  step has `metrics` (`prompt_tokens`, `completion_tokens`, `cached_tokens`,
+  `extra.cache_creation_input_tokens`); input is `prompt_tokens` less
+  `cached_tokens` and `extra.cache_creation_input_tokens`, cache read is
+  `cached_tokens`, cache write is `extra.cache_creation_input_tokens`, and
+  the model is `model_name`. `XDG_DATA_HOME` moves these places.
 - Under the table: one line for each contract audit and review round with
   its verdict and its findings by priority, the number of questions to the
   person, the sessions that failed or started again, the code commit

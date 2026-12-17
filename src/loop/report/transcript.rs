@@ -90,6 +90,20 @@ fn files(agent: &str, sid: &str) -> Vec<PathBuf> {
                 .into_iter()
                 .collect()
         }
+        "devin" => {
+            let base = env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".local/share")
+                })
+                .join("devin/cli");
+            let transcript: &dyn Fn(&str) -> bool = &|name| name == format!("{sid}.json");
+            let export: &dyn Fn(&str) -> bool = &|name| name == format!("devin-{sid}.json");
+            let mut out = glob_all(&base.join("transcripts"), &[transcript]);
+            out.extend(glob_all(&base.join("agent_logs"), &[export]));
+            out.into_iter().filter(|p| p.is_file()).collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -302,6 +316,47 @@ fn agy(lines: &[&str]) -> Option<Vec<Record>> {
     Some(out)
 }
 
+fn devin(value: &Value) -> Option<Vec<Record>> {
+    let steps = match value.get("steps") {
+        Some(Value::Array(steps)) => steps,
+        None | Some(Value::Null) => return Some(Vec::new()),
+        Some(_) => return None,
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
+        let Some(metrics) = step.get("metrics").filter(|m| m.is_object()) else {
+            continue;
+        };
+        let id = step
+            .get("step_id")
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| format!("step {index}"));
+        if !seen.insert(id) {
+            continue;
+        }
+        let t = e_timestamp(step)?;
+        let cached = usage(metrics, "cached_tokens").unwrap_or(0);
+        let created = metrics
+            .get("extra")
+            .and_then(|extra| usage(extra, "cache_creation_input_tokens"))
+            .unwrap_or(0);
+        out.push(Record {
+            t,
+            i: usage(metrics, "prompt_tokens").map(|p| p - cached - created),
+            o: usage(metrics, "completion_tokens"),
+            r: Some(cached),
+            w: Some(created),
+            model: step
+                .get("model_name")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            effort: None,
+        });
+    }
+    Some(out)
+}
+
 fn opt_sum(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a + b),
@@ -392,6 +447,18 @@ fn tokens_from(
     win: Option<&[(i64, i64)]>,
     log: Option<&Path>,
 ) -> Option<Tokens> {
+    if agent == "devin" {
+        if sid.is_empty() {
+            return None;
+        }
+        let file = files("devin", sid).into_iter().next()?;
+        let bytes = fs::read(file).ok()?;
+        let value: Value = serde_json::from_slice(&bytes).ok()?;
+        if !value.is_object() {
+            return None;
+        }
+        return Some(summarize(devin(&value)?, win));
+    }
     if agent == "opencode" {
         let log = log?;
         let text = fs::read(log).ok()?;
@@ -497,7 +564,7 @@ pub fn tokens(
 
 #[cfg(test)]
 mod tests {
-    use super::{codex, tokens_from};
+    use super::{codex, devin, tokens_from};
     use std::env;
     use std::fs;
     use std::io;
@@ -543,6 +610,32 @@ mod tests {
         assert_eq!(records[0].effort.as_deref(), Some("high"));
         assert_eq!(records[1].model.as_deref(), Some("m2"));
         assert_eq!(records[1].effort.as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn devin_steps_count_once_and_keep_cache_fields() {
+        let value: serde_json::Value = serde_json::from_str(
+            r#"{"steps":[
+                {"step_id":1,"timestamp":"2026-01-01T00:00:00.000Z","source":"agent","model_name":"m","metrics":{"prompt_tokens":150,"completion_tokens":7,"cached_tokens":100,"extra":{"cache_creation_input_tokens":40}}},
+                {"step_id":1,"timestamp":"2026-01-01T00:00:01.000Z","source":"agent","model_name":"m2","metrics":{"prompt_tokens":20,"completion_tokens":3}},
+                {"step_id":2,"timestamp":"2026-01-01T00:00:02.000Z","source":"agent","model_name":"m2","metrics":{"prompt_tokens":20,"completion_tokens":3}}
+            ]}"#,
+        )
+        .unwrap();
+        let records = devin(&value).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].i, Some(10));
+        assert_eq!(records[0].o, Some(7));
+        assert_eq!(records[0].r, Some(100));
+        assert_eq!(records[0].w, Some(40));
+        assert_eq!(records[0].model.as_deref(), Some("m"));
+        assert_eq!(records[1].i, Some(20));
+        assert_eq!(records[1].o, Some(3));
+        assert_eq!(records[1].r, Some(0));
+        assert_eq!(records[1].w, Some(0));
+        assert_eq!(records[1].model.as_deref(), Some("m2"));
+        assert!(devin(&serde_json::json!({"steps": {}})).is_none());
+        assert!(devin(&serde_json::json!({})).unwrap().is_empty());
     }
 
     #[test]

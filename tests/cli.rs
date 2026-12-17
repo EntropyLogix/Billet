@@ -32837,8 +32837,15 @@ impl Report {
             .env("CLAUDE_CONFIG_DIR", self.d.join("claude"))
             .env("CODEX_HOME", self.d.join("codex"))
             .env("ANTIGRAVITY_APP_DATA_DIR", self.d.join("agy"))
+            .env("XDG_DATA_HOME", self.d.join("data"))
             .env("XDG_STATE_HOME", self.d.join("xdg"));
         command
+    }
+
+    fn devin_file(&self, dir: &str, name: &str, content: &str) {
+        let file = self.d.join("data/devin/cli").join(dir).join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
     }
 
     fn report(&self) -> Output {
@@ -33191,6 +33198,156 @@ fn loop_report_counts_agy_supervisor_only_inside_its_run() {
             r.id
         )
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_reads_devin_tokens_from_a_real_sample() {
+    let r = Report::new("reportdevin");
+    r.devin_file(
+        "transcripts",
+        "available-appendix.json",
+        include_str!("fixtures/devin-sample.json"),
+    );
+    let mut sup = r.supervisor("devin", "available-appendix", 0);
+    let mut dev = r.row(
+        "dev",
+        "01",
+        ("devin", "swe-2-1-medium", ""),
+        "available-appendix",
+        (10, 10, 60),
+        "0",
+    );
+    for row in [&mut sup, &mut dev] {
+        for key in ["started", "part_started", "run"] {
+            row[key] = json!("2026-12-17T06:42:00Z");
+        }
+    }
+    dev["ended"] = json!("2026-12-17T06:42:40Z");
+    r.write_sessions(&[sup, dev]);
+    let out = r.text();
+    let table: Vec<&str> = out.lines().skip(2).take(5).collect();
+    assert_eq!(
+        table,
+        [
+            "Role        Round  Sessions  Agent  Model           Effort  Time  Input  Output  Cache read  Cache write",
+            "dev         01            1  devin  swe-2-1-medium  -        40s  14.7k      51           0            0",
+            "supervisor  -             1  devin  swe-2-1-medium  n/a        -  14.7k      51           0            0",
+            "Total                     2                                  40s  29.3k     102           0            0",
+            "",
+        ],
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_reads_devin_cache_tokens_inside_the_supervisor_window() {
+    let r = Report::new("reportdevinwindow");
+    let fixture = include_str!("fixtures/devin-cache.json");
+    r.devin_file("transcripts", "dev1.json", fixture);
+    r.devin_file("agent_logs", "devin-wheat-planet.json", fixture);
+    let mut sup = r.supervisor("devin", "wheat-planet", 0);
+    let mut dev = r.row(
+        "dev",
+        "01",
+        ("devin", "gpt-6-2-sol-high", "high"),
+        "dev1",
+        (10, 10, 60),
+        "0",
+    );
+    for row in [&mut sup, &mut dev] {
+        for key in ["started", "part_started", "run"] {
+            row[key] = json!("2026-12-14T18:46:25Z");
+        }
+    }
+    dev["ended"] = json!("2026-12-14T18:46:35Z");
+    r.write_sessions(&[sup, dev]);
+    let out = r.text();
+    let cells = |role: &str| -> Vec<String> {
+        out.lines()
+            .find(|line| line.split_whitespace().next() == Some(role))
+            .unwrap_or_else(|| panic!("{role} row missing:\n{out}"))
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(
+        cells("dev"),
+        [
+            "dev",
+            "01",
+            "1",
+            "devin",
+            "gpt-6-2-sol-high",
+            "high",
+            "10s",
+            "9",
+            "293",
+            "30.2k",
+            "17.0k"
+        ],
+        "{out}"
+    );
+    assert_eq!(
+        cells("supervisor"),
+        [
+            "supervisor",
+            "-",
+            "1",
+            "devin",
+            "gpt-6-2-sol-high",
+            "n/a",
+            "-",
+            "6",
+            "89",
+            "14.6k",
+            "15.5k"
+        ],
+        "{out}"
+    );
+    assert_eq!(
+        cells("Total"),
+        ["Total", "2", "10s", "15", "382", "44.8k", "32.6k"],
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_shows_devin_transcript_states() {
+    let r = Report::new("reportdevinstates");
+    r.devin_file("transcripts", "bad.json", "not json\n");
+    r.devin_file(
+        "transcripts",
+        "empty.json",
+        "{\"schema_version\":\"ATIF-v1.7\",\"steps\":[]}\n",
+    );
+    r.write_sessions(&[
+        r.row("dev", "01", ("devin", "m", ""), "missing", (0, 0, 10), "0"),
+        r.row("lead", "01", ("devin", "m", ""), "bad", (20, 20, 30), "0"),
+        r.row(
+            "closer",
+            "01",
+            ("devin", "m", ""),
+            "empty",
+            (40, 40, 50),
+            "0",
+        ),
+    ]);
+    let out = r.text();
+    let cells = |role: &str| -> Vec<String> {
+        out.lines()
+            .find(|line| line.split_whitespace().next() == Some(role))
+            .unwrap_or_else(|| panic!("{role} row missing:\n{out}"))
+            .split_whitespace()
+            .skip(7)
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(cells("dev"), ["n/a"; 4], "{out}");
+    assert_eq!(cells("lead"), ["n/a"; 4], "{out}");
+    assert_eq!(cells("closer"), ["0"; 4], "{out}");
 }
 
 #[cfg(unix)]

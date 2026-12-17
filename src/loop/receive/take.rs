@@ -574,16 +574,44 @@ impl Receive {
         Ok(())
     }
 
+    fn start_wait_step(&mut self, started: &mut bool) {
+        if *started {
+            return;
+        }
+        *started = true;
+        self.current_step = 4;
+        if let Some(step) = self.steps.get(4) {
+            println!("{}", crate::text::steps::line(4, self.steps.len(), step));
+        }
+    }
+
     pub(crate) fn wait_ci(&mut self, pushed: bool) -> Result<(), ReceiveErr> {
         let retry = String::from_utf8_lossy(&self.retry).into_owned();
+        let mut waiting_started = false;
         loop {
-            let runs = self.list_runs()?;
-            let proven = self.proven(&runs)?;
+            if !waiting_started {
+                self.current_step = 4;
+            }
+            let runs = match self.list_runs() {
+                Ok(runs) => runs,
+                Err(err) => {
+                    self.start_wait_step(&mut waiting_started);
+                    return Err(err);
+                }
+            };
+            let proven = match self.proven(&runs) {
+                Ok(proven) => proven,
+                Err(err) => {
+                    self.start_wait_step(&mut waiting_started);
+                    return Err(err);
+                }
+            };
             let ids: BTreeSet<String> = proven
                 .iter()
                 .filter_map(|r| check_whole_id(r.get("id")))
                 .collect();
             if ids.len() != proven.len() {
+                self.start_wait_step(&mut waiting_started);
                 return Err(self.stop(
                     &format!("the ci runs of pull request {} are not clear.", self.number),
                     "a person looks at the ci runs",
@@ -591,6 +619,7 @@ impl Receive {
                 ));
             }
             if self.ci_unclear && !proven.is_empty() {
+                self.start_wait_step(&mut waiting_started);
                 return Err(self.stop(
                     "ci for this head is not clear.",
                     "a person looks at the ci runs",
@@ -598,6 +627,7 @@ impl Receive {
                 ));
             }
             if proven.is_empty() && !pushed {
+                self.start_wait_step(&mut waiting_started);
                 return Err(self.stop(
                     &format!(
                         "there is no ci run for the head of pull request {}.",
@@ -608,11 +638,15 @@ impl Receive {
                 ));
             }
             if let Some((id, why)) = proven.iter().find_map(run_failed_msg) {
+                self.start_wait_step(&mut waiting_started);
                 return Err(self.stop(
                     &format!("ci run {id} ended with {why}."),
                     &format!("a person looks at the ci run, then run {retry} again"),
                     None,
                 ));
+            }
+            if !waiting_started {
+                self.current_step = 3;
             }
             let waiting_ids: Vec<String> = proven.iter().filter_map(run_needs_approval).collect();
             for wc_id in waiting_ids {
@@ -650,6 +684,7 @@ impl Receive {
                 self.approved_runs.insert(wc_id.clone());
                 println!("Approved CI: {wc_id}");
             }
+            self.start_wait_step(&mut waiting_started);
             let done = proven.iter().filter(|r| run_is_done(r)).count();
             if self.deadline.is_some_and(|dl| Instant::now() >= dl) {
                 return Err(self.timed_out("ci"));

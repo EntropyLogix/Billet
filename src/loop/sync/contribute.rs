@@ -387,10 +387,22 @@ impl Sync {
     }
 
     pub(super) fn contribute(&mut self, item: issue::Issue, force: bool) -> Result<(), u8> {
+        self.start_steps(vec![
+            crate::text::steps::Step::new("prepare", "check the fork and sync with upstream", None),
+            crate::text::steps::Step::new("build the branch", "", None),
+            crate::text::steps::Step::new("check the files", "", None),
+            crate::text::steps::Step::new(
+                "run the gates",
+                "commands in .github/pull_request_template.md",
+                Some("a few minutes".to_string()),
+            ),
+            crate::text::steps::Step::new("push the branch to the fork", "", None),
+            crate::text::steps::Step::new("open or update the pull request", "", None),
+        ]);
         let lock = ForkLock::acquire(self)?;
         self.acquire_hold()?;
         let (up_url, origin_url) = self.checks()?;
-        self.sync_run(&lock)?;
+        self.sync_run(&lock, false)?;
         let item = issue::load_at(
             &os_from_bytes(item.key.as_bytes()),
             self.root.clone(),
@@ -426,6 +438,7 @@ impl Sync {
             return Err(self.stop(&message, &status::next_step(&item, &self.loop_name)));
         }
         lock.clear();
+        self.begin_step(1);
         let mut add = self.git(
             &self.main.clone(),
             &[
@@ -440,7 +453,7 @@ impl Sync {
         let made = Self::quiet(&mut add);
         self.sig()?;
         if !made {
-            return Err(refuse_lines(
+            return Err(self.refuse(
                 &cat(&[
                     b"cannot make a temporary worktree in ",
                     &path_bytes(&self.tmp()),
@@ -456,12 +469,16 @@ impl Sync {
         self.sig()?;
         let con = self.branch(&item, &code)?;
         self.sig()?;
+        self.begin_step(2);
         con.files(force)?;
         self.sig()?;
+        self.begin_step(3);
         con.gates()?;
         self.sig()?;
+        self.begin_step(4);
         con.push()?;
         self.sig()?;
+        self.begin_step(5);
         con.pull_request(&up_url, origin_url.as_deref().unwrap_or_default())?;
         say(b"");
         say(&cat(&[
@@ -774,7 +791,7 @@ impl Sync {
                 .unwrap_or_default();
         self.sig()?;
         if !ok {
-            return Err(refuse_lines(
+            return Err(self.refuse(
                 b"git ls-remote origin failed:",
                 &[
                     trimmed(&remote).to_vec(),
@@ -833,7 +850,7 @@ impl Sync {
                 }
             }
             if !Self::quiet(&mut self.git_wt(&[b"reset", b"-q", b"--hard", &self.upref])) {
-                return Err(refuse_lines(
+                return Err(self.refuse(
                     &cat(&[
                         b"cannot restore the temporary worktree in ",
                         &path_bytes(&self.tmp()),
@@ -894,7 +911,7 @@ impl Sync {
                         &self.loop_cmd(),
                         b" contribute with that issue first",
                     ]);
-                    return Err(refuse_lines(&message, &[next]));
+                    return Err(self.refuse(&message, &[next]));
                 }
                 Ok(true) => {
                     let tip = Self::out(&mut self.git_wt(&[b"rev-parse", b"--short=7", b"HEAD"]))
@@ -1105,7 +1122,7 @@ impl Contribution<'_> {
         }
         let passed_path = fork.tmp().join("passed");
         if !fork.work.is_dir() || fs::write(&passed_path, b"").is_err() {
-            return Err(refuse_lines(
+            return Err(fork.refuse(
                 &cat(&[
                     b"the temporary worktree ",
                     &path_bytes(&fork.work),
@@ -1163,7 +1180,7 @@ impl Contribution<'_> {
             };
             fork.sig()?;
             if !ok {
-                return Err(refuse_lines(
+                return Err(fork.refuse(
                     &cat(&[b"the gates fail on ", &self.branch, b":"]),
                     &[
                         gate.clone(),
@@ -1230,7 +1247,7 @@ impl Contribution<'_> {
         }
         fork.sig()?;
         if !ok {
-            return Err(refuse_lines(
+            return Err(fork.refuse(
                 b"git push to origin failed:",
                 &[
                     trimmed(&out).to_vec(),
@@ -1301,10 +1318,7 @@ impl Contribution<'_> {
             let (out, ok) = Sync::merged(cmd).unwrap_or_default();
             fork.sig()?;
             if !ok {
-                return Err(refuse_lines(
-                    b"gh pr edit failed:",
-                    &[trimmed(&out).to_vec(), next],
-                ));
+                return Err(fork.refuse(b"gh pr edit failed:", &[trimmed(&out).to_vec(), next]));
             }
             say(&cat(&[b"Pull request: ", &url, b" (updated)"]));
         } else {
@@ -1326,10 +1340,7 @@ impl Contribution<'_> {
             let (out, ok) = Sync::merged(cmd).unwrap_or_default();
             fork.sig()?;
             if !ok {
-                return Err(refuse_lines(
-                    b"gh pr create failed:",
-                    &[trimmed(&out).to_vec(), next],
-                ));
+                return Err(fork.refuse(b"gh pr create failed:", &[trimmed(&out).to_vec(), next]));
             }
             let last = trimmed(&out)
                 .rsplit(|b| *b == b'\n')

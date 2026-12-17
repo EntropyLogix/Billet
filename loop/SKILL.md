@@ -52,6 +52,11 @@ roles; they ask nothing. Run one when the person starts it and show its output
 as printed (number changes, `Files:`, pull request URL, `Next:`). Use `--force`
 only when the person says so.
 
+**Long commands.** Before you run `receive`, `contribute` or `work`, tell
+the person in one line what will happen and that it can take some minutes.
+Do not guess what runs: the command prints its `Steps:` list and `Step`
+lines; read them.
+
 **Accept.** Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`.
 No role runs it.
 

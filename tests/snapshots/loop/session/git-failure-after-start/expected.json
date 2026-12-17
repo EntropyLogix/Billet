@@ -31,7 +31,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Started: 00-designer (codex, default model, default effort), process group <pid>\nQuestion file: .blt/docs/c00000000001/questions/01-designer.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/log\nNext: blt-loop session wait B1\n"
+    "stdout": "Step: 00-designer (codex, default model, default effort)\nStarted: 00-designer (codex, default model, default effort), process group <pid>\nQuestion file: .blt/docs/c00000000001/questions/01-designer.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/log\nNext: blt-loop session wait B1\n"
   },
   {
     "files": {},

@@ -260,3 +260,75 @@ pub(crate) fn render_loop_name(
     out.extend_from_slice(b" sh");
     out
 }
+
+pub(crate) mod steps {
+    use super::{Write, io};
+
+    #[derive(Clone, Debug)]
+    pub(crate) struct Step {
+        pub name: &'static str,
+        pub detail: &'static str,
+        pub time: Option<String>,
+    }
+
+    impl Step {
+        pub(crate) fn new(name: &'static str, detail: &'static str, time: Option<String>) -> Step {
+            Step { name, detail, time }
+        }
+    }
+
+    pub(crate) fn minutes(secs: u64) -> String {
+        let minutes = secs / 60;
+        let seconds = secs % 60;
+        if minutes > 0 && seconds == 0 {
+            format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
+        } else if minutes > 0 {
+            format!(
+                "{minutes} minute{} {seconds} second{}",
+                if minutes == 1 { "" } else { "s" },
+                if seconds == 1 { "" } else { "s" }
+            )
+        } else {
+            format!("{seconds} second{}", if seconds == 1 { "" } else { "s" })
+        }
+    }
+
+    pub(crate) fn limit(secs: u64) -> String {
+        format!("up to {}", minutes(secs))
+    }
+
+    pub(crate) fn print_list(steps: &[Step]) {
+        let mut out = io::stdout().lock();
+        let _ = writeln!(out, "Steps:");
+        for (index, step) in steps.iter().enumerate() {
+            let mut line = format!("  {}. {}", index + 1, step.name);
+            if !step.detail.is_empty() || step.time.is_some() {
+                line.push_str(" (");
+                if !step.detail.is_empty() {
+                    line.push_str(step.detail);
+                }
+                if let Some(time) = &step.time {
+                    if !step.detail.is_empty() {
+                        line.push_str(", ");
+                    }
+                    line.push_str(time);
+                }
+                line.push(')');
+            }
+            let _ = writeln!(out, "{line}");
+        }
+        let _ = out.flush();
+    }
+
+    pub(crate) fn line(index: usize, total: usize, step: &Step) -> String {
+        let mut text = format!("Step {}/{}: {}", index + 1, total, step.name);
+        if let Some(time) = &step.time {
+            text.push_str(&format!(" ({time})"));
+        }
+        text
+    }
+
+    pub(crate) fn stopped(index: usize, total: usize, step: &Step) -> String {
+        format!("Stopped at step {}/{}: {}", index + 1, total, step.name)
+    }
+}

@@ -884,6 +884,16 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
 }
 
 fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
+        "Step: {}-{} ({})",
+        role.round,
+        role.key,
+        described(&role.setting)
+    )?;
+    out.flush()?;
+    drop(out);
     let launched = match launch_session(run, role)? {
         Ok(launched) => launched,
         Err(code) => return Ok(code),

@@ -6,6 +6,7 @@ pub(crate) use contribute::run as run_contribute;
 use crate::issue::{self, command};
 use crate::session_state::{pid_running, root_hash, session_running, state_root};
 use crate::{os_from_bytes, path_bytes, quote, status};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -97,6 +98,8 @@ struct Sync {
     signals: Option<Signals>,
     hold: Option<billet::hold::Guard>,
     contribution: Option<Vec<u8>>,
+    steps: Vec<crate::text::steps::Step>,
+    current_step: Cell<usize>,
 }
 
 struct ForkLock {
@@ -120,12 +123,29 @@ fn say(line: &[u8]) {
 }
 
 fn refuse_lines(message: &[u8], extra: &[Vec<u8>]) -> u8 {
+    refuse_lines_with_step(message, extra, None)
+}
+
+fn refuse_lines_with_step(message: &[u8], extra: &[Vec<u8>], step: Option<&[u8]>) -> u8 {
     let mut err = io::stderr().lock();
     let _ = err.write_all(b"blt-loop: ");
     let _ = err.write_all(message);
     let _ = err.write_all(b"\n");
+    let mut wrote_step = false;
     for line in extra {
+        if !wrote_step
+            && let Some(step) = step
+            && (line.starts_with(b"Next:") || line.starts_with(b"Verdict:"))
+        {
+            let _ = err.write_all(step);
+            let _ = err.write_all(b"\n");
+            wrote_step = true;
+        }
         let _ = err.write_all(line);
+        let _ = err.write_all(b"\n");
+    }
+    if !wrote_step && let Some(step) = step {
+        let _ = err.write_all(step);
         let _ = err.write_all(b"\n");
     }
     2
@@ -319,13 +339,13 @@ impl ForkLock {
                 let what = lines.next().unwrap_or_default();
                 let message = cat(&[what, b" runs in this repository (process ", pid, b")."]);
                 let next = cat(&[b"wait for it, then run ", &sync.again(), b" again"]);
-                return Err(refuse_lines(&message, &[cat(&[b"Next: ", &next])]));
+                return Err(sync.refuse(&message, &[cat(&[b"Next: ", &next])]));
             }
             cleanup(&sync.root, &sync.main, &tmp);
             tries += 1;
             if tries >= 5 {
                 let message = cat(&[b"cannot make ", &path_bytes(&tmp)]);
-                return Err(refuse_lines(&message, &[]));
+                return Err(sync.refuse(&message, &[]));
             }
         }
         sync.signals = Some(Signals::install());
@@ -492,6 +512,38 @@ impl Sync {
         cmd.status().map(|s| s.success()).unwrap_or(false)
     }
 
+    fn start_steps(&mut self, steps: Vec<crate::text::steps::Step>) {
+        crate::text::steps::print_list(&steps);
+        self.steps = steps;
+        self.current_step.set(0);
+        if let Some(step) = self.steps.first() {
+            println!("{}", crate::text::steps::line(0, self.steps.len(), step));
+        }
+    }
+
+    fn begin_step(&self, index: usize) {
+        if index >= self.steps.len() || self.current_step.get() == index {
+            return;
+        }
+        self.current_step.set(index);
+        let step = &self.steps[index];
+        println!(
+            "{}",
+            crate::text::steps::line(index, self.steps.len(), step)
+        );
+    }
+
+    fn stop_step_line(&self) -> Option<String> {
+        let index = self.current_step.get();
+        let step = self.steps.get(index)?;
+        Some(crate::text::steps::stopped(index, self.steps.len(), step))
+    }
+
+    fn refuse(&self, message: &[u8], extra: &[Vec<u8>]) -> u8 {
+        let step = self.stop_step_line();
+        refuse_lines_with_step(message, extra, step.as_deref().map(str::as_bytes))
+    }
+
     fn loop_cmd(&self) -> Vec<u8> {
         match &self.registry {
             Some(dir) => cat(&[b"BLT_DIR=", &quote(dir, false), b" ", &self.loop_name]),
@@ -552,7 +604,8 @@ impl Sync {
     }
 
     fn stop(&self, message: &[u8], next: &[u8]) -> u8 {
-        refuse_lines(message, &[cat(&[b"Next: ", next])])
+        let line = cat(&[b"Next: ", next]);
+        self.refuse(message, &[line])
     }
 
     fn run_again(&self, message: &[u8], next: &[u8]) -> u8 {
@@ -588,7 +641,7 @@ impl Sync {
                 &self.again(),
                 b" again",
             ]);
-            return Err(refuse_lines(
+            return Err(self.refuse(
                 b"git ls-remote upstream failed:",
                 &[trimmed(&heads).to_vec(), next],
             ));
@@ -1362,7 +1415,7 @@ impl Sync {
         let made = Self::quiet(&mut add);
         self.sig()?;
         if !made {
-            return Err(refuse_lines(
+            return Err(self.refuse(
                 &cat(&[
                     b"cannot make a temporary worktree in ",
                     &path_bytes(&self.tmp()),
@@ -1583,7 +1636,7 @@ impl Sync {
                 &self.again(),
                 b" again",
             ]);
-            return Err(refuse_lines(
+            return Err(self.refuse(
                 b"git fetch upstream failed:",
                 &[trimmed(&out).to_vec(), next],
             ));
@@ -1591,7 +1644,10 @@ impl Sync {
         Ok(())
     }
 
-    fn sync_run(&mut self, lock: &ForkLock) -> Result<(), u8> {
+    fn sync_run(&mut self, lock: &ForkLock, standalone: bool) -> Result<(), u8> {
+        if standalone {
+            self.begin_step(1);
+        }
         self.fetch()?;
         let (count, _) = Self::out(&mut self.git(
             &self.main.clone(),
@@ -1621,6 +1677,9 @@ impl Sync {
             self.sig()?;
             self.read_upstream();
             self.sig()?;
+            if standalone {
+                self.begin_step(2);
+            }
             say(&cat(&[b"Main: up to date with ", &self.upname]));
         } else {
             let commits = if new == b"1" {
@@ -1639,6 +1698,9 @@ impl Sync {
             ]));
             lock.clear();
             self.sig()?;
+            if standalone {
+                self.begin_step(2);
+            }
             let replayed = self.replay()?;
             self.sig()?;
             self.save_map(&replayed.map)?;
@@ -1674,14 +1736,27 @@ impl Sync {
                 say(&line);
             }
         }
+        if standalone {
+            self.begin_step(3);
+        }
         self.renumber()
     }
 
     fn go(&mut self) -> Result<(), u8> {
+        self.start_steps(vec![
+            crate::text::steps::Step::new(
+                "prepare",
+                "check the checkout, remote and sessions",
+                None,
+            ),
+            crate::text::steps::Step::new("fetch upstream", "", None),
+            crate::text::steps::Step::new("update main from upstream", "", None),
+            crate::text::steps::Step::new("update local issue numbers", "", None),
+        ]);
         let lock = ForkLock::acquire(self)?;
         self.acquire_hold()?;
         let _ = self.checks()?;
-        self.sync_run(&lock)?;
+        self.sync_run(&lock, true)?;
         drop(lock);
         self.sig()
     }
@@ -1767,6 +1842,8 @@ fn open(
         signals: None,
         hold: None,
         contribution: None,
+        steps: Vec::new(),
+        current_step: Cell::new(usize::MAX),
     })
 }
 

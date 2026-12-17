@@ -175,6 +175,30 @@ fn record_supervisor(run: &Run) -> io::Result<()> {
     file.write_all(&line)
 }
 
+fn planned_roles(table: &[u8]) -> String {
+    let mut roles: Vec<String> = Vec::new();
+    for line in text::lines(table) {
+        let role = line.split(|byte| *byte == b'\t').next().unwrap_or_default();
+        if role.is_empty() || role == b"profile" {
+            continue;
+        }
+        let name = String::from_utf8_lossy(role).into_owned();
+        if !roles.contains(&name) {
+            roles.push(name);
+        }
+    }
+    roles.sort_by_key(|role| match role.as_str() {
+        "designer" => 0,
+        "architect" => 1,
+        "dev" => 2,
+        "lead" => 4,
+        "closer" => 5,
+        role if role.starts_with("audit-") => 3,
+        _ => 6,
+    });
+    roles.join(", ")
+}
+
 const SUPERVISOR_TEMPLATE: &str = include_str!("../../loop/roles/supervisor.md");
 
 pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
@@ -370,6 +394,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         .filter(|line| line.starts_with(b"audit-"))
         .count();
     out.extend_from_slice(format!("Extra auditors: {extras}\n").as_bytes());
+    out.extend_from_slice(format!("Planned roles: {}\n", planned_roles(&table)).as_bytes());
     let mut running = String::new();
     for dir in run.state().session_dirs() {
         if run.state().session_running(&dir) {

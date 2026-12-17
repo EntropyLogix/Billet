@@ -3271,7 +3271,7 @@ fn number_hold_refuses_a_second_sync_receive_and_contribute() {
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
         format!(
-            "blt-loop: {refused}\nVerdict: not merged\nNext: fix the cause, then run blt-loop receive 7 again\n"
+            "blt-loop: {refused}\nStopped at step 1/7: prepare\nVerdict: not merged\nNext: fix the cause, then run blt-loop receive 7 again\n"
         )
     );
     assert_eq!(fs::read_to_string(&hold_path).unwrap(), record);
@@ -12628,7 +12628,7 @@ fn loop_work_without_a_loop_file() {
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
         out.starts_with(&format!(
-            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nRunning sessions: none\n",
+            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n",
             s.main.display()
         )),
         "{out}"
@@ -12655,7 +12655,7 @@ fn loop_work_without_a_loop_file() {
     assert!(!prose.contains("Then ask a person to approve"), "{out}");
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
     assert!(
-        out.starts_with("Started: 01-dev (claude, default model, default effort), process group "),
+        out.starts_with("Step: 01-dev (claude, default model, default effort)\nStarted: 01-dev (claude, default model, default effort), process group "),
         "{out}"
     );
     assert!(
@@ -14127,7 +14127,7 @@ fn loop_sessions_run_the_agents() {
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
     assert!(
-        out.starts_with("Started: 00-designer (claude, opus, high), process group "),
+        out.starts_with("Step: 00-designer (claude, opus, high)\nStarted: 00-designer (claude, opus, high), process group "),
         "{out}"
     );
     let question = format!("{docs}/questions/01-designer.md");
@@ -14221,7 +14221,7 @@ fn loop_sessions_run_the_agents() {
 
     let out = s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "sleep")]);
     assert!(
-        out.starts_with("Started: 01-dev (claude, sonnet, medium)"),
+        out.starts_with("Step: 01-dev (claude, sonnet, medium)"),
         "{out}"
     );
     s.refused(
@@ -14287,7 +14287,7 @@ fn loop_sessions_run_the_agents() {
         &[("FAKE_ACT", "question")],
     );
     assert!(
-        out.starts_with("Started: 01-audit-3 (claude, opus, xhigh)"),
+        out.starts_with("Step: 01-audit-3 (claude, opus, xhigh)"),
         "{out}"
     );
     assert!(
@@ -14311,7 +14311,7 @@ fn loop_sessions_run_the_agents() {
         &[("FAKE_ACT", "question")],
     );
     assert!(
-        out.starts_with("Started: 01-audit-2 (codex, gpt-x, high)"),
+        out.starts_with("Step: 01-audit-2 (codex, gpt-x, high)"),
         "{out}"
     );
     let codex_question = out
@@ -14967,7 +14967,7 @@ fn loop_sessions_run_agy() {
         &[("FAKE_ACT", "question")],
     );
     assert!(
-        out.starts_with("Started: 01-dev (agy, default model, default effort), process group "),
+        out.starts_with("Step: 01-dev (agy, default model, default effort)\nStarted: 01-dev (agy, default model, default effort), process group "),
         "{out}"
     );
     let question = out
@@ -15248,7 +15248,7 @@ fn loop_sessions_run_opencode() {
         &[("FAKE_ACT", "question")],
     );
     assert!(
-        out.starts_with("Started: 01-dev (opencode, provider/model, high), process group "),
+        out.starts_with("Step: 01-dev (opencode, provider/model, high)\nStarted: 01-dev (opencode, provider/model, high), process group "),
         "{out}"
     );
     let question = out
@@ -15330,7 +15330,7 @@ fn loop_sessions_run_opencode() {
         &["session", "start", &failed, "dev"],
         &[("FAKE_ACT", "fail")],
     );
-    assert!(out.starts_with("Started: 01-dev "), "{out}");
+    assert!(out.starts_with("Step: 01-dev "), "{out}");
     let waited = s.wait_for(&failed, &[]);
     assert!(
         waited.starts_with("01-dev: ended, exit code 1\n"),
@@ -15460,7 +15460,7 @@ fn loop_session_starts_a_failed_role_again() {
             .starts_with("01-dev: ended, exit code 1\n")
     );
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
-    assert!(out.starts_with("Started: 01-dev "), "{out}");
+    assert!(out.starts_with("Step: 01-dev "), "{out}");
     assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
     let next = s.refused_next(
         &["session", "start", &id, "dev"],
@@ -15498,7 +15498,7 @@ fn loop_session_starts_a_failed_role_again() {
     );
     fs::write(&report, "work of the failed session\n").unwrap();
     let out = s.ok(&["session", "start", &id, "audit", "--extra", "2"], &[]);
-    assert!(out.starts_with("Started: 01-audit-2 "), "{out}");
+    assert!(out.starts_with("Step: 01-audit-2 "), "{out}");
     assert_eq!(
         fs::read_to_string(&report).unwrap(),
         "work of the failed session\n"
@@ -15684,12 +15684,12 @@ fn loop_file_with_invoke_and_without_supervisor() {
     );
     let out = s.ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
-        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nRunning sessions: none\n"),
+        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n"),
         "{out}"
     );
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
     assert!(
-        out.starts_with("Started: 01-dev (claude, default model, default effort), process group "),
+        out.starts_with("Step: 01-dev (claude, default model, default effort)\nStarted: 01-dev (claude, default model, default effort), process group "),
         "{out}"
     );
     s.wait_for(&id, &[]);
@@ -15764,7 +15764,7 @@ fn loop_session_one_runs_one_role() {
 
     let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "question")]);
     assert!(
-        out.starts_with("Started: 01-dev (claude, sonnet, medium), process group "),
+        out.starts_with("Step: 01-dev (claude, sonnet, medium)\nStarted: 01-dev (claude, sonnet, medium), process group "),
         "{out}"
     );
     let question = format!("{docs}/questions/01-dev.md");
@@ -15833,7 +15833,7 @@ fn loop_session_one_runs_one_role() {
     );
 
     let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "fail")]);
-    assert!(out.starts_with("Started: 01-dev "), "{out}");
+    assert!(out.starts_with("Step: 01-dev "), "{out}");
     assert!(
         out.contains(&format!("\nQuestion file: {docs}/questions/02-dev.md\n")),
         "a new session skips the number of an existing question file: {out}"
@@ -15865,7 +15865,7 @@ fn loop_session_one_runs_one_role() {
         &[("FAKE_ACT", "fail")],
     );
     assert!(
-        out.starts_with("Started: 01-audit-2 (claude, opus, xhigh)"),
+        out.starts_with("Step: 01-audit-2 (claude, opus, xhigh)"),
         "{out}"
     );
     assert!(
@@ -15877,13 +15877,13 @@ fn loop_session_one_runs_one_role() {
         &["session", "one", &id, "audit", "--extra"],
         &[("FAKE_ACT", "fail")],
     );
-    assert!(out.starts_with("Started: 01-audit-2 "), "{out}");
+    assert!(out.starts_with("Step: 01-audit-2 "), "{out}");
     assert!(
         s.wait_for(&id, &[])
             .starts_with("01-audit-2: ended, exit code 1\n")
     );
     let out = s.ok(&["session", "one", &id, "audit", "--extra", "2"], &[]);
-    assert!(out.starts_with("Started: 01-audit-2 "), "{out}");
+    assert!(out.starts_with("Step: 01-audit-2 "), "{out}");
     assert_eq!(s.wait_for(&id, &[]), "01-audit-2: ended, exit code 0\n");
     assert_eq!(
         fs::read_to_string(&report).unwrap(),
@@ -15914,7 +15914,7 @@ fn loop_session_one_runs_one_role() {
 
     let out = s.ok(&["session", "one", &id, "audit"], &[("FAKE_ACT", "sleep")]);
     assert!(
-        out.starts_with("Started: 01-lead (claude, opus, max)"),
+        out.starts_with("Step: 01-lead (claude, opus, max)"),
         "a refused session one leaves no running run: {out}"
     );
     assert_eq!(
@@ -15983,7 +15983,7 @@ fn loop_session_one_checks_the_loop_file_and_the_agents() {
     );
     let out = s.ok(&["session", "one", &id, "design"], &CLAUDE_SESSION);
     assert!(
-        out.starts_with("Started: 00-designer (claude, default model, default effort)"),
+        out.starts_with("Step: 00-designer (claude, default model, default effort)"),
         "{out}"
     );
     assert_eq!(s.wait_for(&id, &[]), "00-designer: ended, exit code 0\n");
@@ -15994,7 +15994,7 @@ fn loop_session_one_checks_the_loop_file_and_the_agents() {
     let arch_id = add(&s.main, "One architect");
     let out = s.ok(&["session", "one", &arch_id, "arch"], &CLAUDE_SESSION);
     assert!(
-        out.starts_with("Started: 00-architect (claude, default model, default effort)"),
+        out.starts_with("Step: 00-architect (claude, default model, default effort)"),
         "{out}"
     );
     assert_eq!(
@@ -16025,7 +16025,7 @@ fn loop_session_one_reads_a_failure_only_in_its_round() {
         &["session", "one", &id, "audit", "--extra", "2"],
         &[("FAKE_ACT", "fail")],
     );
-    assert!(out.starts_with("Started: 01-audit-2 "), "{out}");
+    assert!(out.starts_with("Step: 01-audit-2 "), "{out}");
     assert!(
         s.wait_for(&id, &[])
             .starts_with("01-audit-2: ended, exit code 1\n")
@@ -16073,7 +16073,7 @@ fn loop_session_one_ends_its_run_when_the_start_fails() {
     assert!(s.calls().is_empty(), "{:?}", s.calls());
     fs::remove_file(&questions).unwrap();
     let out = s.ok(&["session", "one", &id, "dev"], &[]);
-    assert!(out.starts_with("Started: 01-dev "), "{out}");
+    assert!(out.starts_with("Step: 01-dev "), "{out}");
     assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
     assert_eq!(run_value(&s, &key, "state"), "ended");
 }
@@ -16087,7 +16087,7 @@ fn loop_session_does_not_start_a_gone_role_again() {
     let out = s.ok(&["session", "start", &id, "dev"], &[("FAKE_ACT", "sleep")]);
     let pid = out
         .lines()
-        .next()
+        .find(|l| l.starts_with("Started: "))
         .and_then(|l| l.rsplit(' ').next())
         .unwrap()
         .to_string();
@@ -16350,7 +16350,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
         "{out}"
     );
     let dev = s.ok(&["session", "start", &id, "dev"], &[]);
-    assert!(dev.starts_with("Started: 02-dev "), "{dev}");
+    assert!(dev.starts_with("Step: 02-dev "), "{dev}");
     s.wait_for(&id, &[]);
 
     let ca = add(&s.main, "Contract audit limit");
@@ -16439,7 +16439,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
         "{out}"
     );
     let third = s.ok(&["session", "start", &ca, "audit"], &[]);
-    assert!(third.starts_with("Started: 00-contract-audit "), "{third}");
+    assert!(third.starts_with("Step: 00-contract-audit "), "{third}");
     s.wait_for(&ca, &[]);
 
     let ok_ca = add(&s.main, "No findings at limit");
@@ -16804,7 +16804,7 @@ fn loop_session_starts_the_contract_auditor() {
     let starts = |(command, key): (&str, &str), why: &str| {
         let out = s.ok(&["session", "start", &id, command], &[]);
         assert!(
-            out.starts_with(&format!("Started: 00-{key} (")),
+            out.starts_with(&format!("Step: 00-{key} (")),
             "{why}: {out}"
         );
         s.wait_for(&id, &[]);
@@ -16844,7 +16844,7 @@ fn loop_session_starts_the_contract_auditor() {
     );
     let out = starts(("audit", "contract-audit"), "open issue");
     assert!(
-        out.starts_with("Started: 00-contract-audit (claude, fable, xhigh), process group "),
+        out.starts_with("Step: 00-contract-audit (claude, fable, xhigh)\nStarted: 00-contract-audit (claude, fable, xhigh), process group "),
         "the contract auditor uses audit.lead: {out}"
     );
     let calls = s.calls();
@@ -17059,7 +17059,7 @@ fn loop_session_starts_the_contract_auditor() {
     );
     let out = s.ok(&["session", "start", &id, "audit"], &[]);
     assert!(
-        out.starts_with("Started: 01-lead (claude, fable, xhigh)"),
+        out.starts_with("Step: 01-lead (claude, fable, xhigh)"),
         "in review, audit starts the lead: {out}"
     );
     s.wait_for(&id, &[]);
@@ -17766,7 +17766,7 @@ fn loop_rounds_limits_each_loop() {
         let key = key_of(&s.main, id);
         let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
         let out = clean(&["session", "start", id, "audit"]);
-        assert!(out.starts_with("Started: 00-contract-audit "), "{out}");
+        assert!(out.starts_with("Step: 00-contract-audit "), "{out}");
         s.wait_for(id, &[]);
         fs::create_dir_all(report.parent().unwrap()).unwrap();
         fs::write(
@@ -17820,7 +17820,7 @@ fn loop_rounds_limits_each_loop() {
     let status = s.ok(&["status", &id], &[]);
     assert!(status.contains("  audits: 2 of 3\n"), "{status}");
     let third = s.ok(&["session", "start", &id, "audit"], &[]);
-    assert!(third.starts_with("Started: 00-contract-audit "), "{third}");
+    assert!(third.starts_with("Step: 00-contract-audit "), "{third}");
     s.wait_for(&id, &[]);
 
     let flag = add(&s.main, "Flag rounds");
@@ -17894,7 +17894,7 @@ fn loop_status_audit_limit_ignores_one_runs() {
     let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
     for n in 1..=2 {
         let out = s.ok(&["session", "one", &id, "audit"], &[]);
-        assert!(out.starts_with("Started: 00-contract-audit "), "{out}");
+        assert!(out.starts_with("Step: 00-contract-audit "), "{out}");
         s.wait_for(&id, &[]);
         fs::create_dir_all(report.parent().unwrap()).unwrap();
         fs::write(
@@ -17933,7 +17933,7 @@ fn loop_status_audit_limit_ignores_one_runs() {
     );
     s.ok(&["session", "stop", &kept], &[]);
     let out = s.ok(&["session", "one", &kept, "audit"], &[]);
-    assert!(out.starts_with("Started: 00-contract-audit "), "{out}");
+    assert!(out.starts_with("Step: 00-contract-audit "), "{out}");
     s.wait_for(&kept, &[]);
     let kept_report = s
         .main
@@ -17966,7 +17966,7 @@ fn loop_run_file_without_audits_key() {
     let id = add(&s.main, "Old run file");
     let key = key_of(&s.main, &id);
     let out = s.ok(&["session", "one", &id, "audit"], &[]);
-    assert!(out.starts_with("Started: 00-contract-audit "), "{out}");
+    assert!(out.starts_with("Step: 00-contract-audit "), "{out}");
     s.wait_for(&id, &[]);
     let report = s.main.join(format!(".blt/docs/{key}/contract-audit.md"));
     fs::create_dir_all(report.parent().unwrap()).unwrap();
@@ -18149,10 +18149,7 @@ fn loop_contract_audit_limit_and_person_answer() {
     assert!(status.contains("  audits: 3 of 4\n"), "{status}");
     assert!(work_header(&id).contains("; contract audits: 3 of 4, review rounds: 0 of 3\n"));
     let fourth = s.ok(&["session", "start", &id, "audit"], &[]);
-    assert!(
-        fourth.starts_with("Started: 00-contract-audit "),
-        "{fourth}"
-    );
+    assert!(fourth.starts_with("Step: 00-contract-audit "), "{fourth}");
     s.wait_for(&id, &[]);
     write_ca(
         "changes needed",
@@ -18259,7 +18256,7 @@ fn loop_contract_audit_limit_and_person_answer() {
         &format!("a session of architect in round 00 of {id_p3} already exists;"),
     );
     let dev_start = s.ok(&["session", "start", &id_p3, "dev"], &[]);
-    assert!(dev_start.starts_with("Started: 01-dev "), "{dev_start}");
+    assert!(dev_start.starts_with("Step: 01-dev "), "{dev_start}");
     s.wait_for(&id_p3, &[]);
 
     let by_hand = add(&s.main, "Three by hand");
@@ -18301,7 +18298,7 @@ fn loop_contract_audit_limit_and_person_answer() {
         ],
     );
     let bh_dev = s.ok(&["session", "start", &by_hand, "dev"], &[]);
-    assert!(bh_dev.starts_with("Started: 01-dev "), "{bh_dev}");
+    assert!(bh_dev.starts_with("Step: 01-dev "), "{bh_dev}");
     assert_eq!(show_value(&s.main, &by_hand)["assignee"], "dev");
     s.wait_for(&by_hand, &[]);
 
@@ -33195,6 +33192,12 @@ fn change_id_in(dir: &Path, commit: &str) -> String {
 }
 
 #[cfg(unix)]
+const SYNC_STEPS: &str = "Steps:\n  1. prepare (check the checkout, remote and sessions)\n  2. fetch upstream\n  3. update main from upstream\n  4. update local issue numbers\n";
+
+#[cfg(unix)]
+const CONTRIBUTE_STEPS: &str = "Steps:\n  1. prepare (check the fork and sync with upstream)\n  2. build the branch\n  3. check the files\n  4. run the gates (commands in .github/pull_request_template.md, a few minutes)\n  5. push the branch to the fork\n  6. open or update the pull request\n";
+
+#[cfg(unix)]
 struct Made {
     id: String,
     key: String,
@@ -33466,7 +33469,7 @@ fn loop_sync_with_nothing_new_changes_nothing() {
     assert_eq!(
         f.ok(&["sync"]),
         format!(
-            "Upstream: upstream/main at {head} (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\n\nNext: none\n"
+            "{SYNC_STEPS}Step 1/4: prepare\nStep 2/4: fetch upstream\nUpstream: upstream/main at {head} (no new commits)\nStep 3/4: update main from upstream\nMain: up to date with upstream/main\nStep 4/4: update local issue numbers\nnumbers: no change\n\nNext: none\n"
         )
     );
     assert_eq!(f.state(), before);
@@ -33504,7 +33507,7 @@ fn loop_sync_gives_local_issues_numbers_after_upstream() {
     assert_eq!(
         out,
         format!(
-            "Upstream: upstream/main at {up} (2 new commits)\nMain: rebased on upstream/main (4 local commits on top)\nB2 ({}) -> B4\nB3 ({}) -> B5\nCommitted: {renumber} Renumber local issues after sync\n\nNext: none\n",
+            "{SYNC_STEPS}Step 1/4: prepare\nStep 2/4: fetch upstream\nUpstream: upstream/main at {up} (2 new commits)\nStep 3/4: update main from upstream\nMain: rebased on upstream/main (4 local commits on top)\nStep 4/4: update local issue numbers\nB2 ({}) -> B4\nB3 ({}) -> B5\nCommitted: {renumber} Renumber local issues after sync\n\nNext: none\n",
             one.key, two.key
         )
     );
@@ -33994,7 +33997,7 @@ fn loop_contribute_sends_a_local_issue_with_a_free_number() {
     assert_eq!(
         out,
         format!(
-            "Upstream: upstream/main at {up} (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nBranch: {branch} from upstream/main {up}\nPicked: {picked} Add mine.txt\nCommitted: {close} Close Mine\nnumbers: no change\nFiles: 3 changed against upstream/main\n  A .blt/closed/{key}.md\n  A .blt/docs/{key}/review/round-01/handoff.md\n  A mine.txt\nGates: running\nGates: passed\nPushed: {branch} to origin\nPull request: https://github.com/OWNER/REPO/pull/7 (opened)\n\nNext: after the merge, blt-loop sync\n"
+            "{CONTRIBUTE_STEPS}Step 1/6: prepare\nUpstream: upstream/main at {up} (no new commits)\nMain: up to date with upstream/main\nnumbers: no change\nStep 2/6: build the branch\nBranch: {branch} from upstream/main {up}\nPicked: {picked} Add mine.txt\nCommitted: {close} Close Mine\nnumbers: no change\nStep 3/6: check the files\nFiles: 3 changed against upstream/main\n  A .blt/closed/{key}.md\n  A .blt/docs/{key}/review/round-01/handoff.md\n  A mine.txt\nStep 4/6: run the gates (a few minutes)\nGates: running\nGates: passed\nStep 5/6: push the branch to the fork\nPushed: {branch} to origin\nStep 6/6: open or update the pull request\nPull request: https://github.com/OWNER/REPO/pull/7 (opened)\n\nNext: after the merge, blt-loop sync\n"
         )
     );
     let log = fork_git(
@@ -34062,7 +34065,7 @@ fn loop_contribute_gives_a_taken_number_on_the_branch_and_finds_the_code_by_its_
     assert_eq!(
         out,
         format!(
-            "Upstream: upstream/main at {up} (2 new commits)\nMain: rebased on upstream/main (4 local commits on top)\nB2 ({}) -> B4\nB3 ({key}) -> B5\nCommitted: {renumber} Renumber local issues after sync\nBranch: {branch} from upstream/main {up}\nPicked: {picked} Add two.txt\nCommitted: {close} Close Local two\nB5 ({key}) -> B4\nCommitted: {number} Renumber Local two\nFiles: 2 changed against upstream/main\n  A .blt/closed/{key}.md\n  A two.txt\nGates: running\nGates: passed\nPushed: {branch} to origin\nPull request: https://github.com/OWNER/REPO/pull/7 (opened)\n\nNext: after the merge, blt-loop sync\n",
+            "{CONTRIBUTE_STEPS}Step 1/6: prepare\nUpstream: upstream/main at {up} (2 new commits)\nMain: rebased on upstream/main (4 local commits on top)\nB2 ({}) -> B4\nB3 ({key}) -> B5\nCommitted: {renumber} Renumber local issues after sync\nStep 2/6: build the branch\nBranch: {branch} from upstream/main {up}\nPicked: {picked} Add two.txt\nCommitted: {close} Close Local two\nB5 ({key}) -> B4\nCommitted: {number} Renumber Local two\nStep 3/6: check the files\nFiles: 2 changed against upstream/main\n  A .blt/closed/{key}.md\n  A two.txt\nStep 4/6: run the gates (a few minutes)\nGates: running\nGates: passed\nStep 5/6: push the branch to the fork\nPushed: {branch} to origin\nStep 6/6: open or update the pull request\nPull request: https://github.com/OWNER/REPO/pull/7 (opened)\n\nNext: after the merge, blt-loop sync\n",
             one.key
         )
     );
@@ -34160,10 +34163,13 @@ fn loop_contribute_checks_gh_before_it_syncs() {
         .unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(2), "{err}");
-    assert!(o.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!("{CONTRIBUTE_STEPS}Step 1/6: prepare\n")
+    );
     assert_eq!(
         err,
-        "blt-loop: gh is required but not installed\nNext: install gh and run gh auth login, then run blt-loop contribute B2 again\n"
+        "blt-loop: gh is required but not installed\nStopped at step 1/6: prepare\nNext: install gh and run gh auth login, then run blt-loop contribute B2 again\n"
     );
     f.assert_clean_stop(&before);
     fs::write(f.d.join("gh-no-json"), "").unwrap();
@@ -34254,7 +34260,7 @@ fn loop_contribute_lists_the_files_and_stops_for_secrets() {
     assert_eq!(
         err,
         format!(
-            "blt-loop: the branch has files that look like secrets: .env, deploy/id_rsa\nNext: blt-loop contribute {id} --force (only if these files hold no secrets)\n"
+            "blt-loop: the branch has files that look like secrets: .env, deploy/id_rsa\nStopped at step 3/6: check the files\nNext: blt-loop contribute {id} --force (only if these files hold no secrets)\n"
         )
     );
     assert_eq!(f.state()[1..], before[1..]);
@@ -34264,7 +34270,10 @@ fn loop_contribute_lists_the_files_and_stops_for_secrets() {
 
     let out = f.ok(&["contribute", &id, "--force"]);
     assert!(out.contains("  A .env (looks like a secret)\n  M code.txt\n  A deploy/id_rsa (looks like a secret)\n  A ok.txt\n"), "{out}");
-    assert!(out.contains("Gates: passed\nPushed: "), "{out}");
+    assert!(
+        out.contains("Gates: passed\nStep 5/6: push the branch to the fork\nPushed: "),
+        "{out}"
+    );
 }
 
 #[cfg(unix)]
@@ -34286,7 +34295,7 @@ fn loop_contribute_runs_the_gates_of_the_template() {
     assert_eq!(
         err,
         format!(
-            "blt-loop: the gates fail on contribute/{}:\necho broken-output >&2; false\nbroken-output\nNext: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n",
+            "blt-loop: the gates fail on contribute/{}:\necho broken-output >&2; false\nbroken-output\nStopped at step 4/6: run the gates\nNext: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n",
             made.key
         )
     );
@@ -34302,7 +34311,7 @@ fn loop_contribute_runs_the_gates_of_the_template() {
     let made = g.make("Mine", "mine.txt", "1\n");
     let out = g.ok(&["contribute", &made.id]);
     assert!(
-        out.contains("Gates: none (no commands in .github/pull_request_template.md)\nPushed: "),
+        out.contains("Gates: none (no commands in .github/pull_request_template.md)\nStep 5/6: push the branch to the fork\nPushed: "),
         "{out}"
     );
     assert!(!fork_body(&g).contains("[x]"), "{}", fork_body(&g));
@@ -34469,7 +34478,7 @@ fn loop_contribute_stops_when_a_code_commit_does_not_apply_upstream() {
     assert_eq!(
         err,
         format!(
-            "blt-loop: commit {hash} (Add code.txt) of {} does not apply to upstream/main: conflict in code.txt. Main is unchanged.\nNext: find the local change that {} builds on; if it is another issue, run blt-loop contribute with that issue first\n",
+            "blt-loop: commit {hash} (Add code.txt) of {} does not apply to upstream/main: conflict in code.txt. Main is unchanged.\nStopped at step 2/6: build the branch\nNext: find the local change that {} builds on; if it is another issue, run blt-loop contribute with that issue first\n",
             child.id, child.id
         )
     );
@@ -35612,28 +35621,33 @@ fn loop_contribute_stops_at_a_failed_step_and_the_next_run_works() {
         let main = fork_git(&f.fork, &["rev-parse", "HEAD"]);
         let short = f.short(&f.fork, &made.code);
         let again = format!("then run blt-loop contribute {id} again\n");
+        let stop = if tag == "branch" {
+            "Stopped at step 5/6: push the branch to the fork\n"
+        } else {
+            "Stopped at step 2/6: build the branch\n"
+        };
         let expected = match tag {
             "ls-remote" => format!(
-                "blt-loop: git ls-remote origin failed:\ninjected\nNext: fix the cause (access to origin), {again}"
+                "blt-loop: git ls-remote origin failed:\ninjected\n{stop}Next: fix the cause (access to origin), {again}"
             ),
             "worktree-add" => format!(
-                "blt-loop: cannot make a temporary worktree in {}.\n",
+                "blt-loop: cannot make a temporary worktree in {}.\n{stop}",
                 f.fork.join(".git/blt-loop-fork").display()
             ),
             "cherry-pick" => format!(
-                "blt-loop: commit {short} (Add mine.txt) of {id} does not apply to upstream/main: conflict in injected . Main is unchanged.\nNext: find the local change that {id} builds on; if it is another issue, run blt-loop contribute with that issue first\n"
+                "blt-loop: commit {short} (Add mine.txt) of {id} does not apply to upstream/main: conflict in injected . Main is unchanged.\n{stop}Next: find the local change that {id} builds on; if it is another issue, run blt-loop contribute with that issue first\n"
             ),
             "issue-commit" => format!(
-                "blt-loop: the commit of the issue files failed.\nNext: fix the cause, {again}"
+                "blt-loop: the commit of the issue files failed.\n{stop}Next: fix the cause, {again}"
             ),
             "blt-update" => format!(
-                "blt-loop: blt update {key} --number 2 failed on the branch.\nNext: fix the cause, {again}"
+                "blt-loop: blt update {key} --number 2 failed on the branch.\n{stop}Next: fix the cause, {again}"
             ),
             "number-commit" => format!(
-                "blt-loop: the commit of the new number failed.\nNext: fix the cause, {again}"
+                "blt-loop: the commit of the new number failed.\n{stop}Next: fix the cause, {again}"
             ),
             _ => format!(
-                "blt-loop: cannot make the branch contribute/{key}.\nNext: fix the cause, {again}"
+                "blt-loop: cannot make the branch contribute/{key}.\n{stop}Next: fix the cause, {again}"
             ),
         };
         let output = contribute_shim(&f, tag, tool, script)
@@ -35815,7 +35829,7 @@ fn loop_contribute_does_not_wait_for_a_gate_background_child() {
     assert_eq!(
         err,
         format!(
-            "blt-loop: the gates fail on contribute/{}:\necho stop && false\nstop\nNext: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n",
+            "blt-loop: the gates fail on contribute/{}:\necho stop && false\nstop\nStopped at step 4/6: run the gates\nNext: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n",
             made.key
         ),
         "{at}"
@@ -35843,7 +35857,9 @@ fn loop_contribute_gate_crlf_blt_dir_and_tail_limit() {
     let crlf_err = String::from_utf8_lossy(&crlf.stderr).into_owned();
     assert_eq!(crlf.status.code(), Some(0), "{at}: {crlf_err}");
     assert!(
-        crlf_out.contains("Gates: running\nGates: passed\nPushed: "),
+        crlf_out.contains(
+            "Gates: running\nGates: passed\nStep 5/6: push the branch to the fork\nPushed: "
+        ),
         "{at}: {crlf_out}"
     );
     assert_eq!(crlf_err, "", "{at}");
@@ -35868,7 +35884,7 @@ fn loop_contribute_gate_crlf_blt_dir_and_tail_limit() {
     assert_eq!(
         tail_err,
         format!(
-            "blt-loop: the gates fail on contribute/{key}:\ni=1; while [ \"$i\" -le 25 ]; do echo \"line-$i\"; i=$((i+1)); done; false\n{expected_tail}Next: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n"
+            "blt-loop: the gates fail on contribute/{key}:\ni=1; while [ \"$i\" -le 25 ]; do echo \"line-$i\"; i=$((i+1)); done; false\n{expected_tail}Stopped at step 4/6: run the gates\nNext: fix the cause on main as a new issue, then run blt-loop contribute B2 again\n"
         ),
         "{at}"
     );
@@ -36135,7 +36151,10 @@ fn loop_sync_and_contribute_do_not_remove_the_worktree_of_a_run_that_goes_on() {
         String::from_utf8_lossy(&o.stderr).to_string(),
     );
     assert_eq!(o.status.code(), Some(0), "{err}");
-    assert!(out.contains("Gates: passed\nPushed: "), "{out}");
+    assert!(
+        out.contains("Gates: passed\nStep 5/6: push the branch to the fork\nPushed: "),
+        "{out}"
+    );
     assert!(!f.fork.join(".git/blt-loop-fork").exists());
     assert!(!hold.exists(), "the hold must be removed after contribute");
     f.ok(&["sync"]);
@@ -36261,7 +36280,9 @@ fn sync_fault(tag: &str, tool: &str, script: &str) {
             let up = f.short(&f.fork, "upstream/main");
             assert_eq!(
                 out,
-                format!("Upstream: upstream/main at {up} (1 new commit)\n"),
+                format!(
+                    "{SYNC_STEPS}Step 1/4: prepare\nStep 2/4: fetch upstream\nUpstream: upstream/main at {up} (1 new commit)\nStep 3/4: update main from upstream\n"
+                ),
                 "{tag} rust"
             );
             let up_ref = fork_git(&f.fork, &["rev-parse", "refs/remotes/upstream/main"]);
@@ -36274,7 +36295,7 @@ fn sync_fault(tag: &str, tool: &str, script: &str) {
                     assert_eq!(
                         err,
                         format!(
-                            "blt-loop: cannot make a temporary worktree in {}.\n",
+                            "blt-loop: cannot make a temporary worktree in {}.\nStopped at step 3/4: update main from upstream\n",
                             f.fork.join(".git/blt-loop-fork").display()
                         ),
                         "{tag} rust"
@@ -36283,7 +36304,7 @@ fn sync_fault(tag: &str, tool: &str, script: &str) {
                 "cherry-pick" => {
                     assert_eq!(
                         err,
-                        "blt-loop: the rebase of main on upstream/main stopped at a conflict in: injected pick failure . Main is unchanged.\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n",
+                        "blt-loop: the rebase of main on upstream/main stopped at a conflict in: injected pick failure . Main is unchanged.\nStopped at step 3/4: update main from upstream\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n",
                         "{tag} rust"
                     );
                 }
@@ -36291,7 +36312,7 @@ fn sync_fault(tag: &str, tool: &str, script: &str) {
                     assert_eq!(
                         err,
                         format!(
-                            "blt-loop: the rebase of main on upstream/main stopped at a conflict in: the commit of {old}. Main is unchanged.\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n"
+                            "blt-loop: the rebase of main on upstream/main stopped at a conflict in: the commit of {old}. Main is unchanged.\nStopped at step 3/4: update main from upstream\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n"
                         ),
                         "{tag} rust"
                     );
@@ -36299,7 +36320,7 @@ fn sync_fault(tag: &str, tool: &str, script: &str) {
                 "reset" => {
                     assert_eq!(
                         err,
-                        "blt-loop: git reset to the replayed main failed.\nNext: fix the cause, then run blt-loop sync again\n",
+                        "blt-loop: git reset to the replayed main failed.\nStopped at step 3/4: update main from upstream\nNext: fix the cause, then run blt-loop sync again\n",
                         "{tag} rust"
                     );
                     let map = fs::read_to_string(f.fork.join(".git/blt-loop-fork-replay")).unwrap();
@@ -36329,11 +36350,11 @@ fn sync_fault(tag: &str, tool: &str, script: &str) {
             let up = f.short(&f.fork, "upstream/main");
             let head = if tag == "blt-update" {
                 format!(
-                    "Upstream: upstream/main at {up} (1 new commit)\nMain: rebased on upstream/main (2 local commits on top)\n"
+                    "{SYNC_STEPS}Step 1/4: prepare\nStep 2/4: fetch upstream\nUpstream: upstream/main at {up} (1 new commit)\nStep 3/4: update main from upstream\nMain: rebased on upstream/main (2 local commits on top)\nStep 4/4: update local issue numbers\n"
                 )
             } else {
                 format!(
-                    "Upstream: upstream/main at {up} (1 new commit)\nMain: rebased on upstream/main (2 local commits on top)\nB2 ({key}) -> B3\n"
+                    "{SYNC_STEPS}Step 1/4: prepare\nStep 2/4: fetch upstream\nUpstream: upstream/main at {up} (1 new commit)\nStep 3/4: update main from upstream\nMain: rebased on upstream/main (2 local commits on top)\nStep 4/4: update local issue numbers\nB2 ({key}) -> B3\n"
                 )
             };
             assert_eq!(out, head, "{tag} rust");
@@ -36346,7 +36367,7 @@ fn sync_fault(tag: &str, tool: &str, script: &str) {
                 assert_eq!(
                     err,
                     format!(
-                        "blt-loop: blt update {key} --number 3 failed.\nNext: fix the cause, then run blt-loop sync again\n"
+                        "blt-loop: blt update {key} --number 3 failed.\nStopped at step 4/4: update local issue numbers\nNext: fix the cause, then run blt-loop sync again\n"
                     ),
                     "{tag} rust"
                 );
@@ -36365,7 +36386,7 @@ fn sync_fault(tag: &str, tool: &str, script: &str) {
             } else {
                 assert_eq!(
                     err,
-                    "blt-loop: the commit of the new numbers failed.\nNext: fix the cause, then commit the changed issue files\n",
+                    "blt-loop: the commit of the new numbers failed.\nStopped at step 4/4: update local issue numbers\nNext: fix the cause, then commit the changed issue files\n",
                     "{tag} rust"
                 );
                 assert_ne!(
@@ -36415,7 +36436,7 @@ fn loop_sync_stops_when_the_replay_map_cannot_be_saved() {
     let err = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(2), "rust: {err}");
     let refusal = format!(
-        "blt-loop: cannot save the replayed commits of main.\nNext: fix access to {}, then run blt-loop sync again\n",
+        "blt-loop: cannot save the replayed commits of main.\nStopped at step 3/4: update main from upstream\nNext: fix access to {}, then run blt-loop sync again\n",
         map.display()
     );
     let want = refusal;
@@ -36671,14 +36692,14 @@ fn loop_sync_keeps_number_text() {
     assert_eq!(
         out,
         format!(
-            "Upstream: upstream/main at {up} (no new commits)\nMain: up to date with upstream/main\n"
+            "{SYNC_STEPS}Step 1/4: prepare\nStep 2/4: fetch upstream\nUpstream: upstream/main at {up} (no new commits)\nStep 3/4: update main from upstream\nMain: up to date with upstream/main\nStep 4/4: update local issue numbers\n"
         ),
         "rust: {out}"
     );
     assert!(err.contains("got \"02\""), "rust: {err}");
     assert!(
         err.ends_with(&format!(
-            "blt-loop: blt update {} --number 2 failed.\nNext: fix the cause, then run blt-loop sync again\n",
+            "blt-loop: blt update {} --number 2 failed.\nStopped at step 4/4: update local issue numbers\nNext: fix the cause, then run blt-loop sync again\n",
             made.key
         )),
         "rust: {err}"
@@ -36720,13 +36741,15 @@ fn loop_sync_refuses_conflict_on_issue_not_open_upstream() {
     let up = f.short(&f.fork, "upstream/main");
     assert_eq!(
         out,
-        format!("Upstream: upstream/main at {up} (1 new commit)\n"),
+        format!(
+            "{SYNC_STEPS}Step 1/4: prepare\nStep 2/4: fetch upstream\nUpstream: upstream/main at {up} (1 new commit)\nStep 3/4: update main from upstream\n"
+        ),
         "rust: {out}"
     );
     assert_eq!(
         err,
         format!(
-            "blt-loop: the rebase of main on upstream/main stopped at a conflict in: {rel}. Main is unchanged.\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n"
+            "blt-loop: the rebase of main on upstream/main stopped at a conflict in: {rel}. Main is unchanged.\nStopped at step 3/4: update main from upstream\nNext: rebase by hand (git rebase upstream/main), fix the conflict, then run blt-loop sync again\n"
         ),
         "rust"
     );
@@ -36755,10 +36778,14 @@ fn loop_sync_fetch_failure_keeps_refs_and_allows_retry() {
     .output()
     .unwrap();
     assert_eq!(output.status.code(), Some(2), "rust");
-    assert!(output.stdout.is_empty(), "rust");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{SYNC_STEPS}Step 1/4: prepare\nStep 2/4: fetch upstream\n"),
+        "rust"
+    );
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "blt-loop: git fetch upstream failed:\nfetch stdout\nfetch stderr\nNext: fix the cause (access to upstream), then run blt-loop sync again\n",
+        "blt-loop: git fetch upstream failed:\nfetch stdout\nfetch stderr\nStopped at step 2/4: fetch upstream\nNext: fix the cause (access to upstream), then run blt-loop sync again\n",
         "rust"
     );
     assert_eq!(f.state(), before, "rust");
@@ -37879,6 +37906,28 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
         String::from_utf8_lossy(&o.stderr).to_string(),
     );
     assert_eq!(o.status.code(), Some(0), "{out} {err}");
+    for line in [
+        "Steps:",
+        "  1. prepare (check out and rebase)",
+        "  2. audit (audit-2 and lead read the diff, a few minutes)",
+        "  3. push the candidate to the fork",
+        "  4. approve waiting CI runs",
+        "  5. wait for CI (up to 30 minutes)",
+        "  6. merge on GitHub",
+        "  7. update local main",
+        "Step 1/7: prepare",
+        "Step 2/7: audit (a few minutes)",
+        "Step 3/7: push the candidate to the fork",
+        "Step 4/7: approve waiting CI runs",
+        "Step 5/7: wait for CI (up to 30 minutes)",
+        "Step 6/7: merge on GitHub",
+        "Step 7/7: update local main",
+    ] {
+        assert!(
+            out.lines().any(|seen| seen == line),
+            "lacks {line:?}: {out}"
+        );
+    }
     assert!(
         out.contains(&format!("Contract: .blt/open/{key}.md\n")),
         "{out}"
@@ -41835,7 +41884,7 @@ fn loop_receive_ci_wait_uses_loop_file() {
         assert_eq!(
             err,
             format!(
-                "blt-loop: the loop file {} is not valid:\n- {problem}\nVerdict: not merged\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+                "blt-loop: the loop file {} is not valid:\n- {problem}\nStopped at step 1/7: prepare\nVerdict: not merged\nNext: the person runs blt-loop config, or corrects the file by hand\n",
                 file.display()
             ),
             "{text:?}: {out}"
@@ -47284,7 +47333,9 @@ fn loop_receive_audit_only_timeouts_for_git_and_blt() {
 
         let (out, err) = f.receive_fail(&["receive", "7", "--audit-only"]);
         assert!(
-            err.contains(&format!("{expected_msg}\nVerdict: not merged\n")),
+            err.contains(&format!(
+                "{expected_msg}\nStopped at step 1/2: prepare\nVerdict: not merged\n"
+            )),
             "{tool}: {out}\n{err}"
         );
         assert!(
@@ -47368,7 +47419,9 @@ fn loop_receive_take_timeouts() {
         set_mode(&blt_path, 0o755);
         let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
         assert!(
-            err.contains("blt-loop: blt did not answer in time.\nVerdict: not merged\n"),
+            err.contains(
+                "blt-loop: blt did not answer in time.\nStopped at step 1/7: prepare\nVerdict: not merged\n"
+            ),
             "{out}\n{err}"
         );
         assert!(
@@ -47490,6 +47543,10 @@ fn loop_receive_take_timeouts() {
         assert!(
             err.contains("ci for the head of pull request 7 did not finish in time."),
             "{out}\n{err}"
+        );
+        assert!(
+            err.contains("\nStopped at step 5/7: wait for CI\nVerdict: not merged\n"),
+            "{err}"
         );
         assert!(
             err.contains("Next: wait for ci, then run ") && err.contains(" receive 7 again\n"),

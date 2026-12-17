@@ -111,7 +111,8 @@ hand stays as it is.
   starts a new count of review rounds. The `work` header shows both
   counts, for example `contract audits: 1 of 3, review rounds: 0 of 3`.
 - Before the first session, it tells the person the profile and why it was
-  chosen.
+  chosen. The `work` header prints `Planned roles: ...`, and each role
+  session prints a `Step:` line before it starts.
 - A proposal that a role adds has status `proposed` in `.blt/open/` and
   `created_at` after the loop started. The closer commits its file with the
   issue files. The `work` header, the closer and `blt-loop report ID` print
@@ -573,6 +574,11 @@ main checkout, on the main branch of upstream.
 - Both commands stop while a blt-loop session runs, while another sync or
   contribute runs, while a linked worktree or a branch with work not on
   `main` exists, and while `main` has changes that are not committed.
+- `sync`, `contribute` and `receive N` print `Steps:` and a numbered list
+  at start, with how long a long step can take. Before each step they print
+  `Step N/M: NAME`, with the time when it is more than a minute. A stop
+  prints `Stopped at step N/M: NAME` before `Verdict:` and `Next:`.
+  `receive N --audit-only` lists only its two steps.
 - `blt-loop receive` with no number lists the open pull requests from
   forks to the base branch: number, author, title, and the issue key from
   its `.blt/` paths, or `no issue`. It takes nothing. Each line can be

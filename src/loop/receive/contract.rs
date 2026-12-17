@@ -776,6 +776,9 @@ impl Receive {
             let mut err = io::stderr().lock();
             let _ = writeln!(err, "blt-loop: blt check fails on the final candidate:");
             let _ = writeln!(err, "{body}");
+            if let Some(line) = self.stopped_line() {
+                let _ = writeln!(err, "{line}");
+            }
             let _ = writeln!(err, "Verdict: not merged");
             let _ = writeln!(err, "Next: a person reviews the pull request by hand");
             return Err(ReceiveErr::Stop(2));

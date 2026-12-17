@@ -106,7 +106,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: .blt/open/2bbbbb.md\nIssue title and description:\n  PR two\n  \n  Contract two.\nTake this issue as the contract? Type yes.\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01\nFindings:\n  All clear.\nLead: accepted\nVerdict: accepted\nNext: run blt-loop receive 7 to take the pull request\n"
+    "stdout": "Steps:\n  1. prepare (check out and rebase)\n  2. audit (audit-2 and lead read the diff, a few minutes)\nStep 1/2: prepare\nPull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: .blt/open/2bbbbb.md\nIssue title and description:\n  PR two\n  \n  Contract two.\nTake this issue as the contract? Type yes.\nStep 2/2: audit (a few minutes)\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01\nFindings:\n  All clear.\nLead: accepted\nVerdict: accepted\nNext: run blt-loop receive 7 to take the pull request\n"
   },
   {
     "files": {
@@ -155,7 +155,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: .blt/open/2bbbbb.md\nIssue title and description:\n  PR two\n  \n  Contract two.\nTake this issue as the contract? Type yes.\nAudit: accepted in an earlier run (<iso>)\nFindings:\n  All clear.\nVerdict: accepted\nNext: run blt-loop receive 7 to take the pull request\n"
+    "stdout": "Steps:\n  1. prepare (check out and rebase)\n  2. audit (audit-2 and lead read the diff, a few minutes)\nStep 1/2: prepare\nPull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: .blt/open/2bbbbb.md\nIssue title and description:\n  PR two\n  \n  Contract two.\nTake this issue as the contract? Type yes.\nStep 2/2: audit (a few minutes)\nAudit: accepted in an earlier run (<iso>)\nFindings:\n  All clear.\nVerdict: accepted\nNext: run blt-loop receive 7 to take the pull request\n"
   },
   {
     "files": {
@@ -243,6 +243,6 @@
     },
     "status": 0,
     "stderr": "blt-loop: warning: the stored audit decision is not usable; receive audits again\n",
-    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: .blt/open/2bbbbb.md\nIssue title and description:\n  PR two\n  \n  Contract two.\nTake this issue as the contract? Type yes.\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01\nFindings:\n  All clear again.\nLead: accepted\nVerdict: accepted\nNext: run blt-loop receive 7 to take the pull request\n"
+    "stdout": "Steps:\n  1. prepare (check out and rebase)\n  2. audit (audit-2 and lead read the diff, a few minutes)\nStep 1/2: prepare\nPull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: .blt/open/2bbbbb.md\nIssue title and description:\n  PR two\n  \n  Contract two.\nTake this issue as the contract? Type yes.\nStep 2/2: audit (a few minutes)\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/2bbbbb/receive/pr-7/round-01\nFindings:\n  All clear again.\nLead: accepted\nVerdict: accepted\nNext: run blt-loop receive 7 to take the pull request\n"
   }
 ]

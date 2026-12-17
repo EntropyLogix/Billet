@@ -34,7 +34,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Started: 00-designer (codex, default model, default effort), process group <pid>\nQuestion file: .blt/docs/c00000000001/questions/01-designer.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/log\nNext: blt-loop session wait B1\n"
+    "stdout": "Step: 00-designer (codex, default model, default effort)\nStarted: 00-designer (codex, default model, default effort), process group <pid>\nQuestion file: .blt/docs/c00000000001/questions/01-designer.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000001/sessions/01/log\nNext: blt-loop session wait B1\n"
   },
   {
     "files": {
@@ -71,7 +71,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Started: 00-architect (claude, m-arc, e-arc), process group <pid>\nQuestion file: .blt/docs/c00000000002/questions/01-architect.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000002/sessions/01/log\nNext: blt-loop session wait B2\n"
+    "stdout": "Step: 00-architect (claude, m-arc, e-arc)\nStarted: 00-architect (claude, m-arc, e-arc), process group <pid>\nQuestion file: .blt/docs/c00000000002/questions/01-architect.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000002/sessions/01/log\nNext: blt-loop session wait B2\n"
   },
   {
     "files": {
@@ -111,7 +111,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Started: 02-audit-2 (agy, default model, default effort), process group <pid>\nQuestion file: .blt/docs/c00000000005/questions/01-audit-2.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000005/sessions/01/log\nNext: blt-loop session wait B5\n"
+    "stdout": "Step: 02-audit-2 (agy, default model, default effort)\nStarted: 02-audit-2 (agy, default model, default effort), process group <pid>\nQuestion file: .blt/docs/c00000000005/questions/01-audit-2.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000005/sessions/01/log\nNext: blt-loop session wait B5\n"
   },
   {
     "files": {
@@ -157,7 +157,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Started: 00-designer (claude, m-des, e-des), process group <pid>\nQuestion file: .blt/docs/c00000000003/questions/01-designer.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000003/sessions/01/log\nNext: blt-loop session wait B3\n"
+    "stdout": "Step: 00-designer (claude, m-des, e-des)\nStarted: 00-designer (claude, m-des, e-des), process group <pid>\nQuestion file: .blt/docs/c00000000003/questions/01-designer.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000003/sessions/01/log\nNext: blt-loop session wait B3\n"
   },
   {
     "files": {
@@ -206,7 +206,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Started: 01-audit-2 (codex, m-au2, e-au2), process group <pid>\nQuestion file: .blt/docs/c00000000004/questions/01-audit-2.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000004/sessions/01/log\nNext: blt-loop session wait B4\n"
+    "stdout": "Step: 01-audit-2 (codex, m-au2, e-au2)\nStarted: 01-audit-2 (codex, m-au2, e-au2), process group <pid>\nQuestion file: .blt/docs/c00000000004/questions/01-audit-2.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000004/sessions/01/log\nNext: blt-loop session wait B4\n"
   },
   {
     "files": {
@@ -255,7 +255,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "Started: 02-audit-2 (codex, m-au2, e-au2), process group <pid>\nQuestion file: .blt/docs/c00000000006/questions/01-audit-2.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000006/sessions/01/log\nNext: blt-loop session wait B6\n"
+    "stdout": "Step: 02-audit-2 (codex, m-au2, e-au2)\nStarted: 02-audit-2 (codex, m-au2, e-au2), process group <pid>\nQuestion file: .blt/docs/c00000000006/questions/01-audit-2.md\nLog: <case>/xdg/state/blt-loop/1111111111111111/c00000000006/sessions/01/log\nNext: blt-loop session wait B6\n"
   },
   {
     "files": {

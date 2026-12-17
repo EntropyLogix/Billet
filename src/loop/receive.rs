@@ -183,6 +183,8 @@ pub(crate) struct Receive {
     pub(crate) merged: bool,
     pub(crate) merge_sha: String,
     pub(crate) audit_line: String,
+    pub(crate) steps: Vec<crate::text::steps::Step>,
+    pub(crate) current_step: usize,
 }
 
 impl Drop for Receive {
@@ -283,6 +285,8 @@ impl Receive {
             merged: false,
             merge_sha: String::new(),
             audit_line: String::new(),
+            steps: Vec::new(),
+            current_step: 0,
         };
         for (k, v) in [
             ("core.hooksPath", "/dev/null"),
@@ -310,6 +314,42 @@ impl Receive {
         self.git_confs.push((key.to_string(), val.to_string()));
     }
 
+    fn start_steps(&mut self, steps: Vec<crate::text::steps::Step>) {
+        crate::text::steps::print_list(&steps);
+        self.steps = steps;
+        self.current_step = 0;
+        if let Some(step) = self.steps.first() {
+            println!("{}", crate::text::steps::line(0, self.steps.len(), step));
+        }
+    }
+
+    pub(crate) fn begin_step(&mut self, index: usize) {
+        if index >= self.steps.len() || index == self.current_step {
+            return;
+        }
+        self.current_step = index;
+        let step = &self.steps[index];
+        println!(
+            "{}",
+            crate::text::steps::line(index, self.steps.len(), step)
+        );
+    }
+
+    pub(crate) fn stopped_line(&self) -> Option<String> {
+        let step = self.steps.get(self.current_step)?;
+        Some(crate::text::steps::stopped(
+            self.current_step,
+            self.steps.len(),
+            step,
+        ))
+    }
+
+    fn write_stopped(&self, err: &mut impl Write) {
+        if let Some(line) = self.stopped_line() {
+            let _ = writeln!(err, "{line}");
+        }
+    }
+
     pub(crate) fn retry_cmd(&self, n: &str) -> Vec<u8> {
         let mut out = self.cmd.clone();
         out.extend_from_slice(b" receive ");
@@ -324,6 +364,7 @@ impl Receive {
         let v = verdict.unwrap_or("not merged");
         let mut err = io::stderr().lock();
         let _ = writeln!(err, "blt-loop: {msg}");
+        self.write_stopped(&mut err);
         let _ = writeln!(err, "Verdict: {v}");
         let _ = writeln!(err, "Next: {next}");
         ReceiveErr::Stop(2)
@@ -334,7 +375,9 @@ impl Receive {
         let mut err = io::stderr().lock();
         let _ = err.write_all(b"blt-loop: ");
         let _ = err.write_all(msg);
-        let _ = writeln!(err, "\nVerdict: {v}");
+        let _ = err.write_all(b"\n");
+        self.write_stopped(&mut err);
+        let _ = writeln!(err, "Verdict: {v}");
         let _ = err.write_all(b"Next: ");
         let _ = err.write_all(next);
         let _ = err.write_all(b"\n");
@@ -417,6 +460,14 @@ impl Receive {
     }
 
     fn execute(&mut self) -> Result<u8, ReceiveErr> {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let first_loop = crate::config::read_loop_file(&cwd, "");
+        let first_wait = if first_loop.problems.is_empty() {
+            extract_ci_wait_seconds(first_loop.value.as_ref())
+        } else {
+            1800
+        };
+        self.start_steps(step_plan(self.mode, first_wait));
         self.preflight()?;
         let lf = crate::config::read_loop_file(&self.main, "");
         if !lf.problems.is_empty() {
@@ -426,6 +477,7 @@ impl Receive {
             let mut err = io::stderr().lock();
             let _ = writeln!(err, "blt-loop: the loop file {path_text} is not valid:");
             let _ = writeln!(err, "{probs}");
+            self.write_stopped(&mut err);
             let _ = writeln!(err, "Verdict: not merged");
             let _ = writeln!(
                 err,
@@ -485,6 +537,7 @@ impl Receive {
         if !self.workflow_changed {
             self.check_sig()?;
         }
+        self.begin_step(1);
         if self.mode != Mode::NoAudit && self.audit_record.is_some() {
             self.audit_input()?;
             if self.audit_recall() {
@@ -558,6 +611,7 @@ impl Receive {
             );
             return Ok(0);
         }
+        self.begin_step(2);
         let head = self.head.clone();
         self.merge_settings(&head)?;
         self.workflow_id()?;
@@ -587,7 +641,9 @@ impl Receive {
         if pushed {
             self.wait_own_pushed_head()?;
         }
+        self.begin_step(3);
         self.wait_ci(pushed)?;
+        self.begin_step(5);
         self.pr_checks()?;
         self.workflow_id()?;
         self.ci_verify()?;
@@ -597,6 +653,7 @@ impl Receive {
         self.fetch_base()?;
         self.recheck(&cand)?;
         self.merge_and_confirm()?;
+        self.begin_step(6);
         let reports_after_merge = self.archive_reports_and_remove_worktree();
         self.deadline = None;
         if let Some(reports_dir) = reports_after_merge {
@@ -626,6 +683,31 @@ impl Receive {
         println!("Next: none");
         Ok(0)
     }
+}
+
+fn step_plan(mode: Mode, ci_wait_secs: u64) -> Vec<crate::text::steps::Step> {
+    let prepare = crate::text::steps::Step::new("prepare", "check out and rebase", None);
+    let audit = crate::text::steps::Step::new(
+        "audit",
+        "audit-2 and lead read the diff",
+        Some("a few minutes".to_string()),
+    );
+    if mode == Mode::AuditOnly {
+        return vec![prepare, audit];
+    }
+    vec![
+        prepare,
+        audit,
+        crate::text::steps::Step::new("push the candidate to the fork", "", None),
+        crate::text::steps::Step::new("approve waiting CI runs", "", None),
+        crate::text::steps::Step::new(
+            "wait for CI",
+            "",
+            Some(crate::text::steps::limit(ci_wait_secs)),
+        ),
+        crate::text::steps::Step::new("merge on GitHub", "", None),
+        crate::text::steps::Step::new("update local main", "", None),
+    ]
 }
 
 pub(crate) fn extract_ci_wait_seconds(val: Option<&J>) -> u64 {

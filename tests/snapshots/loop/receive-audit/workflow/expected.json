@@ -87,8 +87,8 @@
       }
     },
     "status": 2,
-    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nVerdict: not merged\nNext: a person reviews pull request 7 by hand\n",
-    "stdout": "Pull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01\nFindings:\n  Needs fix.\nAudit verdict: changes needed\n"
+    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nStopped at step 2/2: audit\nVerdict: not merged\nNext: a person reviews pull request 7 by hand\n",
+    "stdout": "Steps:\n  1. prepare (check out and rebase)\n  2. audit (audit-2 and lead read the diff, a few minutes)\nStep 1/2: prepare\nPull request: #7 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr\nContract: Pull request title and text\nStep 2/2: audit (a few minutes)\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-7-<temp>/pr/.blt/docs/pr-7/receive/round-01\nFindings:\n  Needs fix.\nAudit verdict: changes needed\n"
   },
   {
     "files": {
@@ -169,8 +169,8 @@
       }
     },
     "status": 2,
-    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nVerdict: not merged\nNext: a person reviews pull request 8 by hand\n",
-    "stdout": "Pull request: #8 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr\nContract: Pull request title and text\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01\nFindings:\n  Looks safe.\nAudit verdict: accepted\n"
+    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nStopped at step 2/2: audit\nVerdict: not merged\nNext: a person reviews pull request 8 by hand\n",
+    "stdout": "Steps:\n  1. prepare (check out and rebase)\n  2. audit (audit-2 and lead read the diff, a few minutes)\nStep 1/2: prepare\nPull request: #8 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr\nContract: Pull request title and text\nStep 2/2: audit (a few minutes)\nReports: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr/.blt/docs/pr-8/receive/round-01\nFindings:\n  Looks safe.\nAudit verdict: accepted\n"
   },
   {
     "files": {
@@ -211,7 +211,7 @@
       }
     },
     "status": 2,
-    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nVerdict: not merged\nNext: a person reviews pull request 8 by hand\n",
-    "stdout": "Pull request: #8 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr\nContract: Pull request title and text\nAudit: accepted in an earlier run (<iso>)\nFindings:\n  Looks safe.\nAudit verdict: accepted\n"
+    "stderr": "blt-loop: the pull request changes .github/workflows/; receive never pushes, approves or merges it.\nStopped at step 2/2: audit\nVerdict: not merged\nNext: a person reviews pull request 8 by hand\n",
+    "stdout": "Steps:\n  1. prepare (check out and rebase)\n  2. audit (audit-2 and lead read the diff, a few minutes)\nStep 1/2: prepare\nPull request: #8 (FORK/REPO:work -> OWNER/REPO:main)\nWorktree: <case>/xdg/state/blt-loop/receive/blt-loop-pr-8-<temp>/pr\nContract: Pull request title and text\nStep 2/2: audit (a few minutes)\nAudit: accepted in an earlier run (<iso>)\nFindings:\n  Looks safe.\nAudit verdict: accepted\n"
   }
 ]

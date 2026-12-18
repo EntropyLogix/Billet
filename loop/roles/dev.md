@@ -5,6 +5,8 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. In rework, also read
 
 - Work in `Worktree:`. Change only the contract scope. Record unrelated
   work with `{{BLT}} add TITLE --body TEXT --proposed`; do not fix it.
+- Fix the cause of a finding and all cases of its case group (same cause,
+  same path), not only the named case.
 - Run required checks. Commit, push or tag only when the person asks.
 - Release work: prepare metadata and packaging; a person releases, tags and
   publishes.
@@ -31,6 +33,8 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. In rework, also read
 
 1. Fill in `{{HANDOFF}}`. For each contract or decision item, give evidence
    (test and assertion, or command and result), or mark not verified.
+   For each fixed finding, name the case group and the tests that cover
+   each case.
 2. If `Contract notes:` is in the header, list each ID under
    `Contract notes` in `{{HANDOFF}}`: `done` with evidence or `not done`
    with a reason.

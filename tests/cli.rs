@@ -9021,7 +9021,7 @@ fn loop_review_loop() {
             .contains("`status` and the lead cannot show auditors that have not started"),
         "loop/README.md tells people about auditors that have not started"
     );
-    for (file, limit) in [("dev.md", 440), ("lead.md", 375)] {
+    for (file, limit) in [("dev.md", 480), ("lead.md", 400)] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("loop/roles")
@@ -9487,6 +9487,8 @@ fn loop_review_loop() {
         "keep the other points and the history",
         "Without yes, do not update; record the decision in the handoff",
         "Approving, revising, closing, reopening and releasing are for people; your role names the only exceptions.",
+        "Fix the cause of a finding and all cases of its case group (same cause, same path), not only the named case.",
+        "For each fixed finding, name the case group and the tests that cover each case.",
     ] {
         assert!(
             dev_prose.contains(rule),
@@ -9584,17 +9586,19 @@ fn loop_review_loop() {
     }
     let audit_prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
-        "First round (`Round kind:` in the header): check each case below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
+        "First round or full round (`Round kind:` in the header): check each case below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
         "files: missing, unreadable, not made by the tool, empty;",
         "a tool or command failing in the middle of a change: all or nothing;",
         "parallel work: other loops, other issues changing main;",
         "the repository: submodules, nested checkouts, renames, long histories;",
         "the system: another OS, another git version, long paths, a file system that ignores letter case;",
         "a run started again or stopped in the middle.",
-        "First round: make one for every contract point about behavior.",
+        "Later rounds: for each fix in the previous decision, find its cause and check all cases of the same case group on that path, also the cases fixed in earlier rounds.",
+        "First round or full round: make one for every contract point about behavior.",
         "Later rounds: make one for a point whose evidence is a new or changed test and where a mistake costs much (behavior, data, safety); points checked by a probe need none.",
         "Points about text, documents or configuration need none.",
         "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
+        "A case group is all cases with the same cause on one path. Write one finding for one case group: name the group and list its cases.",
     ] {
         assert!(
             audit_prose.contains(rule),
@@ -9791,10 +9795,13 @@ fn loop_review_loop() {
         "{out}"
     );
     for rule in [
-        "First round (`Round kind:` in the header): check each case below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
-        "First round: make one for every contract point about behavior.",
+        "First round or full round (`Round kind:` in the header): check each case below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
+        "Later rounds: for each fix in the previous decision, find its cause and check all cases of the same case group on that path, also the cases fixed in earlier rounds.",
+        "First round or full round: make one for every contract point about behavior.",
         "Points about text, documents or configuration need none.",
         "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
+        "A case group is all cases with the same cause on one path. Write one finding for one case group: name the group and list its cases.",
+        "Judge the change as a whole. Join findings of one case group (same cause, same path) into one decision item.",
     ] {
         assert!(
             lead_prose.contains(rule),
@@ -25258,45 +25265,82 @@ fn loop_dev_reads_summary_of_reopened_archived_issue() {
 
 #[cfg(unix)]
 #[test]
-fn loop_audit_names_the_first_round_of_each_run() {
+fn loop_audit_names_the_round_kind() {
     let d = dir("loop-round-kind");
     closer_git(&d, &["init", "-q", "-b", "main"]);
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "Round kinds");
+    let key = key_of(&d, &id);
     let submit = |summary: &str| ok(&d, &["review", &id, "--summary", summary]);
     let first = "Round kind: first round (the first since the issue began or was reopened)\n";
+    let full = "Round kind: full round (the two last decisions both have a P1 or P2 item)\n";
     let later = "Round kind: later round\n";
-    let check = |round: u32, kind: &str, other: &str| {
+    let check = |round: u32, kind: &str, other: &[&str]| {
         let line = format!("Round: {round:02}\n{kind}");
         let lead = loop_ok(&d, &["audit", &id]);
         assert!(lead.contains(&line), "round {round} lead: {lead}");
-        assert!(!lead.contains(other), "round {round} lead: {lead}");
+        for other in other {
+            assert!(!lead.contains(other), "round {round} lead: {lead}");
+        }
         let auditor = loop_ok(&d, &["audit", &id, "--extra"]);
         assert!(auditor.contains(&line), "round {round} auditor: {auditor}");
-        assert!(!auditor.contains(other), "round {round} auditor: {auditor}");
+        for other in other {
+            assert!(!auditor.contains(other), "round {round} auditor: {auditor}");
+        }
+    };
+    let decision = |round: u32, items: &str| {
+        let dir = d.join(format!(".blt/docs/{key}/review/round-{round:02}"));
+        fs::write(
+            dir.join("decision.md"),
+            format!(
+                "# Decision: {id}, round {round:02}\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n{items}\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the person\n\n## Sources\n"
+            ),
+        )
+        .unwrap();
+    };
+    let rework = |round: u32| {
+        ok(
+            &d,
+            &["rework", &id, "--reason", &format!("round {round:02}")],
+        )
     };
     ok(&d, &["claim", &id, "--by", "dev"]);
     submit("one");
-    check(1, first, later);
-    ok(&d, &["rework", &id, "--reason", "round 01"]);
+    check(1, first, &[full, later]);
+    decision(1, "### D1 (P3) Small\n");
+    rework(1);
     submit("two");
-    check(2, later, first);
-    ok(&d, &["rework", &id, "--reason", "round 02"]);
+    check(2, later, &[first, full]);
+    decision(2, "### D1 (P3) Small\n");
+    rework(2);
     submit("three");
-    check(3, later, first);
+    check(3, later, &[first, full]);
+    decision(3, "### D1 (P2) Contract\n");
+    rework(3);
+    submit("four");
+    check(4, later, &[first, full]);
+    decision(4, "### D1 (P1) Wrong\n");
+    rework(4);
+    submit("five");
+    check(5, full, &[first, later]);
+    decision(5, "### D1 (P2) Contract\n");
+    rework(5);
+    submit("six");
+    check(6, full, &[first, later]);
+    decision(6, "### D1 (P3) Small\n");
+    rework(6);
+    submit("seven");
+    check(7, later, &[first, full]);
     ok(&d, &["close", &id, "--reason", "done"]);
     ok(&d, &["reopen", &id, "--reason", "regression"]);
     ok(&d, &["claim", &id, "--by", "dev"]);
-    submit("four");
-    check(4, first, later);
-    ok(&d, &["rework", &id, "--reason", "round 04"]);
-    submit("five");
-    check(5, later, first);
+    submit("eight");
+    check(8, first, &[full, later]);
     ok(&d, &["close", &id, "--reason", "done"]);
     ok(&d, &["reopen", &id, "--reason", "again"]);
     ok(&d, &["claim", &id, "--by", "dev"]);
-    submit("six");
-    check(6, first, later);
+    submit("nine");
+    check(9, first, &[full, later]);
 }
 
 #[cfg(unix)]

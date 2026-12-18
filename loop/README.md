@@ -1103,22 +1103,40 @@ frozen: the developer records a fingerprint of the working tree in the
 handoff, and auditors and the lead are warned when the code no longer
 matches it.
 
-Every auditor, the lead included, checks each handoff claim. The first
-round is the first review round of the issue and the first one after each
-`blt reopen`; the start output of the auditor and the lead says
-`Round kind: first round (the first since the issue began or was reopened)`
-or `Round kind: later round`. In the first round, the auditor checks the
-six problem kinds in `roles/auditing.md` (recording `checked by a probe` or
-`not used here, because ...` under "Verified claims") and makes a mutant
-for every contract point about behavior (points about text, documents or
-configuration need none). In later rounds, the
-auditor chooses which contract points get mutants: points whose evidence is
-a new or changed test and where a mistake costs much. A mutant runs only
-the tests for its point, and the report lists the points with and without
-mutants and why. Each finding names its kind (`normal use`, `forced
-failure`, or `rare system`), as information only; the priority rules stay.
-Roles run tests and gates with quiet output and read the code from its
-diff.
+Every auditor, the lead included, checks each handoff claim. The start
+output of the auditor and the lead gives one of three round kinds:
+
+- `Round kind: first round (the first since the issue began or was reopened)`
+  is the first review round of the issue and the first one after each
+  `blt reopen`.
+- `Round kind: full round (the two last decisions both have a P1 or P2 item)`
+  comes after two rounds whose decisions both have a P1 or P2 item. This
+  is the fuse; blt-loop counts the items in the decision files, and no
+  agent counts them.
+- `Round kind: later round` is any other round, including a round after
+  one such round or after rounds with only P3 items.
+
+In the first and full rounds, the auditor checks the six problem kinds in
+`roles/auditing.md` (recording `checked by a probe` or `not used here,
+because ...` under "Verified claims") and makes a mutant for every
+contract point about behavior (points about text, documents or
+configuration need none). In later rounds, for each fix in the previous
+decision the auditor finds its cause and checks all cases of the same case
+group on that path, also the cases fixed in earlier rounds; the auditor
+chooses which contract points get mutants: points whose evidence is a new
+or changed test and where a mistake costs much. A mutant runs only the
+tests for its point, and the report lists the points with and without
+mutants and why. A case group is all cases with the same cause on one
+path. Write one finding for one case group: name the group and list its
+cases. The lead judges the change as a whole and joins findings of one
+case group (same cause, same path) into one decision item. The developer
+fixes the cause of a finding and all cases of its case group (same cause,
+same path), not only the named case; for each fixed finding, the handoff
+names the case group and the tests that cover each case. Roles run tests
+and gates with quiet output and read the code from its diff.
+
+`Kind:` has three values: `normal use`, `forced failure`, or
+`rare system`. It is information only; the priority rules stay.
 
 `blt-loop close ID` starts the closer. blt-loop refuses it unless the issue
 is in review, the last round's decision is accepted, the handoff records

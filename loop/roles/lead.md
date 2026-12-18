@@ -5,6 +5,9 @@ the listed diff from the accepted code, or the full change if that code
 is unknown. Check if old contract note proof still holds; notes without
 proof stay open. Same verdict rules.
 
+Judge the change as a whole. Join findings of one case group (same cause,
+same path) into one decision item.
+
 1. Audit into `{{REPORT}}`. Add a finding for each `Contract notes:` ID
    missing from `Contract notes` in `{{HANDOFF}}` or `not done` with no
    good reason.

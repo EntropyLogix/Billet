@@ -584,12 +584,28 @@ fn header(out: &mut Vec<u8>, role: &str, issue: &Issue, round: &str, kind: &str)
     out.extend_from_slice(b" (paths below are relative to it)\n");
 }
 
+const FIRST_ROUND_KIND: &str = "first round (the first since the issue began or was reopened)";
+const FULL_ROUND_KIND: &str = "full round (the two last decisions both have a P1 or P2 item)";
+const LATER_ROUND_KIND: &str = "later round";
+
+fn decision_has_blocking_item(issue: &Issue, round: i64) -> bool {
+    let path = issue.path(&format!("review/{}/decision.md", status::round_name(round)));
+    issue::priority_counts(&path, "Changes")
+        .into_iter()
+        .any(|(priority, count)| (priority == 1 || priority == 2) && count > 0)
+}
+
 fn round_kind(issue: &Issue) -> &'static str {
     if issue.rounds - issue.reopen_rounds == 1 {
-        "first round (the first since the issue began or was reopened)"
-    } else {
-        "later round"
+        return FIRST_ROUND_KIND;
     }
+    if issue.rounds > 2
+        && decision_has_blocking_item(issue, issue.rounds - 1)
+        && decision_has_blocking_item(issue, issue.rounds - 2)
+    {
+        return FULL_ROUND_KIND;
+    }
+    LATER_ROUND_KIND
 }
 
 fn claim_blt(issue: &Issue) -> Option<Vec<u8>> {

@@ -21,9 +21,9 @@ These rules are for every audit, the lead's own audit included.
 - **Past the handoff.** Look for required behavior nobody claimed,
   regressions and edge cases. Use probes (small scripts), not only
   reading.
-  - First round (`Round kind:` in the header): check each case below.
-    Under "Verified claims", write for each `checked by a probe` or
-    `not used here, because ...`:
+  - First round or full round (`Round kind:` in the header): check each
+    case below. Under "Verified claims", write for each
+    `checked by a probe` or `not used here, because ...`:
     - files: missing, unreadable, not made by the tool, empty;
     - a tool or command failing in the middle of a change: all or nothing;
     - parallel work: other loops, other issues changing main;
@@ -32,10 +32,14 @@ These rules are for every audit, the lead's own audit included.
     - the system: another OS, another git version, long paths, a file
       system that ignores letter case;
     - a run started again or stopped in the middle.
+  - Later rounds: for each fix in the previous decision, find its cause
+    and check all cases of the same case group on that path, also the cases
+    fixed in earlier rounds.
 - **Mutants.** A mutant breaks one contract point in the product code, in
   a likely way that is not the old bug (a fixed result, a dropped
   condition, a missing case), and runs only the tests for that point.
-  - First round: make one for every contract point about behavior.
+  - First round or full round: make one for every contract point about
+    behavior.
   - Later rounds: make one for a point whose evidence is a new or changed
     test and where a mistake costs much (behavior, data, safety); points
     checked by a probe need none.
@@ -46,8 +50,10 @@ These rules are for every audit, the lead's own audit included.
   - Make mutants only in a copy of the repository in a temporary
     directory.
 - **Findings.** Number them `{{AUDITOR}}-1`, `{{AUDITOR}}-2`, … Each has a
-  priority, a kind, a place (file:line or command), what is wrong, how to
-  reproduce it, and the expected result.
+  priority, a `Kind:` value, a place (file:line or command), what is wrong,
+  how to reproduce it, and the expected result. A case group is all cases
+  with the same cause on one path. Write one finding for one case group:
+  name the group and list its cases.
   - Kind: `normal use`, `forced failure` (you made a tool or file fail),
     or `rare system`. Information only; priority rules stay.
   - P1: wrong behavior, data loss, a crash, or a broken gate.

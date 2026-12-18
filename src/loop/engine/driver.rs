@@ -735,6 +735,12 @@ impl Driver {
                 if role == "closer" {
                     let _ = close_lock::release_run(&issue.root, &issue.id);
                 }
+                if role == "gate" && result == "accepted refused" {
+                    engine::append_events(events, line.as_bytes())?;
+                    let stop = self.gate_refused_stop(&issue, &state);
+                    self.stop_issue(&issue, &state, events, &stop)?;
+                    return Ok(());
+                }
                 if role == "closer" && result == "closed" {
                     let mut bytes = line.into_bytes();
                     if !engine::reported_path(&state).is_file() {
@@ -765,7 +771,7 @@ impl Driver {
                     return Ok(());
                 }
                 engine::append_events(events, line.as_bytes())?;
-                if role == "lead" && result == "changes needed" {
+                if (role == "lead" || role == "gate") && result == "changes needed" {
                     if self.mode == Mode::Cruise {
                         let decision_rel = format!(
                             "{}/review/{}/decision.md",
@@ -1004,6 +1010,11 @@ impl Driver {
             self.not_ready(&issue, &state, events, &detail)?;
             return Ok(());
         }
+        if issue.status == "review" && status::gate_accepted(&issue, issue.rounds).is_some() {
+            let stop = self.gate_refused_stop(&issue, &state);
+            self.stop_issue(&issue, &state, events, &stop)?;
+            return Ok(());
+        }
         let close_step = matches!(
             kind_next,
             status::NextStep::Close | status::NextStep::Finish
@@ -1204,6 +1215,21 @@ impl Driver {
                     }
                     return Ok(());
                 }
+                let table = fs::read(&state.roles_file).unwrap_or_default();
+                if !engine::table_settings(&table, "gate").is_empty() {
+                    let gate_done = matches!(
+                        status::gate_verdict_of(&issue, issue.rounds).as_deref(),
+                        Some("no findings") | Some("changes needed")
+                    );
+                    if !gate_done {
+                        if let Some(stop) = self.fingerprint_stop(&issue) {
+                            self.stop_issue(&issue, &state, events, &stop)?;
+                            return Ok(());
+                        }
+                        self.start_named_role(idx, "gate", events, lock)?;
+                        return Ok(());
+                    }
+                }
                 let prepared = status::preparation_note(&issue.notes);
                 let choice = prepared
                     .as_deref()
@@ -1369,6 +1395,32 @@ impl Driver {
             &["one-more-audit", "go-to-dev", "stop"],
         );
         self.stop_issue(issue, state, events, &stop)
+    }
+
+    fn gate_refused_stop(&self, issue: &Issue, state: &SessionState) -> Stop {
+        let round = format!("{:02}", issue.rounds);
+        let rel = status::gate_report_rel(issue, issue.rounds);
+        let verdict_text = status::gate_verdict_of(issue, issue.rounds).unwrap_or_default();
+        let mut lines = vec![format!(
+            "Gate report: {rel} (verdict: {verdict_text}; the gate can not accept)"
+        )];
+        for log in role_logs(state, "gate", &round) {
+            lines.push(format!(
+                "Log: {}",
+                String::from_utf8_lossy(&path_bytes(&log))
+            ));
+        }
+        let mut stop = engine::answer_stop(
+            issue,
+            &self.loop_name,
+            "failed",
+            "",
+            &round,
+            lines,
+            &["again", "stop"],
+        );
+        stop.role = Some("gate".to_string());
+        stop
     }
 
     fn fingerprint_stop(&self, issue: &Issue) -> Option<Stop> {
@@ -1628,6 +1680,14 @@ impl Driver {
         {
             return Ok(false);
         }
+        if issue.status == "review"
+            && role_key != "gate"
+            && status::gate_accepted(&issue, issue.rounds).is_some()
+        {
+            let stop = self.gate_refused_stop(&issue, &state);
+            self.stop_issue(&issue, &state, events, &stop)?;
+            return Ok(false);
+        }
         let round = engine::role_round(&issue, role_key);
         let table = fs::read(&state.roles_file).unwrap_or_default();
         let lookup = if role_key == "contract-audit" {
@@ -1851,6 +1911,26 @@ fn role_done(
             }
             let verdict = issue::verdict(&path);
             matches!(verdict.as_str(), "accepted" | "changes needed").then_some(verdict)
+        }
+        "gate" => {
+            let dir = format!("review/round-{round}");
+            let path = issue.path(&format!("{dir}/audit-gate.md"));
+            if !path.is_file() {
+                return None;
+            }
+            match issue::verdict(&path).as_str() {
+                "no findings" => Some("no findings".to_string()),
+                "changes needed" => {
+                    let decision = issue.path(&format!("{dir}/decision.md"));
+                    if decision.is_file() && issue::verdict(&decision) == "changes needed" {
+                        Some("changes needed".to_string())
+                    } else {
+                        Some("changes needed, no decision".to_string())
+                    }
+                }
+                "accepted" | "accepted with notes" => Some("accepted refused".to_string()),
+                _ => None,
+            }
         }
         "closer" => (issue.status == "closed" && !status::close_finish_pending(issue, loop_name))
             .then(|| "closed".to_string()),

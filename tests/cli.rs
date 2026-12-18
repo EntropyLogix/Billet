@@ -8961,7 +8961,7 @@ fn loop_review_loop() {
 
     loop_refused(&sub, &["dev", &id, "extra"], "usage: blt-loop dev ID\n");
     loop_refused(&sub, &["dev"], "usage: blt-loop dev ID\n");
-    let audit_usage = "usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]";
+    let audit_usage = "usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]] or blt-loop audit ID --gate";
     for args in [
         vec!["audit", &id, "--bogus"],
         vec!["audit", &id, "--extra", "1"],
@@ -10098,6 +10098,416 @@ fn loop_review_loop() {
     assert!(
         out.contains("WARNING: the handoff has no fingerprint"),
         "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_gate_audit_and_status() {
+    let d = dir("loop-gate");
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    disable_git_maintenance(&d);
+    fs::write(d.join("code.txt"), "a\n").unwrap();
+    git(&["add", "code.txt"]);
+    git(&["commit", "-qm", "init"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let sub = d.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let id = add(&d, "Gate issue");
+    let key = key_of(&d, &id);
+    let round = |n: u32| format!(".blt/docs/{key}/review/round-{n:02}");
+    loop_refused(
+        &sub,
+        &["audit", &id, "--gate"],
+        &format!("{id} is open: start the developer handoff before audit."),
+    );
+    loop_ok(&sub, &["dev", &id]);
+    let fingerprint = loop_ok(&sub, &["fingerprint"]);
+    let handoff = d.join(round(1)).join("handoff.md");
+    let text = fs::read_to_string(&handoff).unwrap();
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("Fingerprint:") {
+                format!("Fingerprint: {}", fingerprint.trim())
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    fs::write(&handoff, lines.join("\n")).unwrap();
+    ok(&d, &["review", &id, "--summary", "round 01: done"]);
+
+    let gate = loop_ok(&sub, &["audit", &id, "--gate"]);
+    for wanted in [
+        "Role:  gate\n".to_string(),
+        "# Role: gate\n".to_string(),
+        "# Auditing rules\n".to_string(),
+        "# blt-loop: rules for every role".to_string(),
+        format!("Continue: blt-loop audit {id} --gate\n"),
+        format!("Write: {}/audit-gate.md (created)", round(1)),
+        format!(
+            "       {}/decision.md (only with \"changes needed\")",
+            round(1)
+        ),
+    ] {
+        assert!(
+            gate.contains(&wanted),
+            "gate prompt lacks {wanted:?}: {gate}"
+        );
+    }
+    assert!(!gate.contains("# Role: lead auditor"), "{gate}");
+    assert!(!gate.contains("# Role: auditor\n"), "{gate}");
+    assert!(
+        !d.join(round(1)).join("decision.md").exists(),
+        "the gate starts with no decision"
+    );
+    let gate_report = d.join(round(1)).join("audit-gate.md");
+    let report = fs::read_to_string(&gate_report).unwrap();
+    assert!(
+        report.starts_with(&format!("# Audit: {id}, round 01 (gate)\n")),
+        "{report}"
+    );
+    assert!(report.contains("### gate-1 (P?) Title"), "{report}");
+    let gate_kind = gate
+        .lines()
+        .find(|line| line.starts_with("Round kind: "))
+        .unwrap()
+        .to_string();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains("  report gate: in progress [by hand]\n"),
+        "{status}"
+    );
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop audit {id} --gate (the gate continues the round)\n"
+        )),
+        "{status}"
+    );
+
+    fs::write(
+        &gate_report,
+        format!("# Audit: {id}, round 01 (gate)\n\nVerdict: no findings\n"),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains("  report gate: missing Verdict section [by hand]\n"),
+        "{status}"
+    );
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop audit {id} --gate (the gate repairs {}/audit-gate.md: no ## Verdict heading)\n",
+            round(1)
+        )),
+        "{status}"
+    );
+
+    fs::write(
+        &gate_report,
+        format!("# Audit: {id}, round 01 (gate)\n\n## Verdict\n\nno findings\n\n## Findings\n"),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains("  report gate: no findings [by hand]\n"),
+        "{status}"
+    );
+    assert!(status.contains("  decision: none\n"), "{status}");
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop audit {id} (the lead; reports: gate)\n"
+        )),
+        "{status}"
+    );
+    let detail = loop_ok(&sub, &["status", &id, "1"]);
+    assert!(
+        detail.contains(&format!(
+            "  report gate: {}/audit-gate.md\n    no findings\n",
+            round(1)
+        )),
+        "{detail}"
+    );
+    assert!(detail.contains("  decision: none\n"), "{detail}");
+    let lead = loop_ok(&sub, &["audit", &id]);
+    assert!(
+        lead.contains(&format!("{}/audit-gate.md (auditor report)\n", round(1))),
+        "the lead reads the gate report: {lead}"
+    );
+    assert!(!lead.contains("# Role: gate"), "{lead}");
+    let lead_kind = lead
+        .lines()
+        .find(|line| line.starts_with("Round kind: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(gate_kind, lead_kind);
+    let err = loop_checked_refused(
+        blt_loop(&sub, &["audit", &id, "--gate"]),
+        &["audit", &id, "--gate"],
+        "the gate audit is the first audit of a round.",
+    );
+    assert!(
+        err.contains(&format!(
+            "round 01 already has the audit report {}/audit-lead.md;",
+            round(1)
+        )),
+        "{err}"
+    );
+    fs::remove_file(d.join(round(1)).join("audit-lead.md")).unwrap();
+    fs::remove_file(d.join(round(1)).join("decision.md")).unwrap();
+
+    fs::write(
+        &gate_report,
+        format!("# Audit: {id}, round 01 (gate)\n\n## Verdict\n\naccepted\n\n## Findings\n"),
+    )
+    .unwrap();
+    let rel = format!("{}/audit-gate.md", round(1));
+    let want = format!(
+        "blt-loop: the gate report {rel} has the verdict \"accepted\"; the gate can not accept.\nNext: blt-loop audit {id} --gate (the gate repairs {rel})\n"
+    );
+    for args in [
+        vec!["status", &id],
+        vec!["status", &id, "1"],
+        vec!["audit", &id],
+        vec!["audit", &id, "--extra"],
+        vec!["accept", &id, "--reason", "x"],
+        vec!["close", &id],
+    ] {
+        let err = loop_checked_refused(blt_loop(&sub, &args), &args, "the gate can not accept.");
+        assert_eq!(err, want, "{args:?}");
+    }
+    fs::write(
+        &gate_report,
+        format!(
+            "# Audit: {id}, round 01 (gate)\n\n## Verdict\n\naccepted with notes\n\n## Findings\n"
+        ),
+    )
+    .unwrap();
+    let err = loop_checked_refused(
+        blt_loop(&sub, &["status", &id]),
+        &["status", &id],
+        "the gate can not accept.",
+    );
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the gate report {rel} has the verdict \"accepted with notes\"; the gate can not accept.\nNext: blt-loop audit {id} --gate (the gate repairs {rel})\n"
+        )
+    );
+
+    fs::write(
+        &gate_report,
+        format!(
+            "# Audit: {id}, round 01 (gate)\n\n## Verdict\n\nchanges needed\n\n## Findings\n\n### gate-1 (P2) Fix\n"
+        ),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains("  report gate: changes needed, 1 finding (P2: 1) [by hand]\n"),
+        "{status}"
+    );
+    assert!(status.contains("  decision: none\n"), "{status}");
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop audit {id} (the lead; reports: gate)\n"
+        )),
+        "gate changes needed with no decision passes to the lead: {status}"
+    );
+    let detail = loop_ok(&sub, &["status", &id, "1"]);
+    assert!(
+        detail.contains(&format!(
+            "  report gate: {}/audit-gate.md\n    changes needed\n    - gate-1 (P2) Fix\n",
+            round(1)
+        )),
+        "{detail}"
+    );
+
+    fs::write(
+        d.join(round(1)).join("decision.md"),
+        format!(
+            "# Decision: {id}, round 01\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P2) Fix\n"
+        ),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.contains("  decision: changes needed, 1 change (P2: 1) [by hand]\n"),
+        "{status}"
+    );
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop audit {id} --gate (the gate returns it with blt rework)\n"
+        )),
+        "gate changes needed with a decision returns the work with no lead audit: {status}"
+    );
+    ok(&d, &["rework", &id, "--reason", "round 01: see decision"]);
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.ends_with(&format!("\nNext: blt-loop dev {id}\n")),
+        "{status}"
+    );
+    assert!(!status.contains("the lead"), "{status}");
+    fs::write(
+        &gate_report,
+        format!("# Audit: {id}, round 01 (gate)\n\n## Verdict\n\naccepted\n\n## Findings\n"),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.starts_with(&format!("Issue: {id} (claimed")),
+        "a claimed issue's last-round accepted gate report does not block status main: {status}"
+    );
+    assert!(
+        status.contains("  report gate: accepted [by hand]\n"),
+        "{status}"
+    );
+    assert!(
+        status.ends_with(&format!("\nNext: blt-loop dev {id}\n")),
+        "{status}"
+    );
+    let detail = loop_ok(&sub, &["status", &id, "1"]);
+    assert!(
+        detail.contains(&format!(
+            "  report gate: {}/audit-gate.md\n    accepted\n",
+            round(1)
+        )),
+        "a claimed issue's accepted gate report does not block status of the round: {detail}"
+    );
+    loop_refused(
+        &sub,
+        &["audit", &id, "--gate"],
+        &format!("{id} is claimed: complete the developer handoff before audit."),
+    );
+    ok(&d, &["review", &id, "--summary", "round 02"]);
+    fs::write(
+        &gate_report,
+        format!("# Audit: {id}, round 01 (gate)\n\n## Verdict\n\naccepted\n\n## Findings\n"),
+    )
+    .unwrap();
+    let status = loop_ok(&sub, &["status", &id]);
+    assert!(
+        status.starts_with(&format!("Issue: {id} (review")),
+        "an old round's accepted gate report does not block status main: {status}"
+    );
+    assert!(!status.contains("the gate can not accept"), "{status}");
+    let old_rel = format!("{}/audit-gate.md", round(1));
+    let err = loop_checked_refused(
+        blt_loop(&sub, &["status", &id, "1"]),
+        &["status", &id, "1"],
+        "the gate can not accept.",
+    );
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the gate report {old_rel} has the verdict \"accepted\"; the gate can not accept.\nNext: blt-loop audit {id} --gate (the gate repairs {old_rel})\n"
+        )
+    );
+    let new_report = d.join(round(2)).join("audit-gate.md");
+    fs::create_dir_all(new_report.parent().unwrap()).unwrap();
+    fs::write(
+        &new_report,
+        format!("# Audit: {id}, round 02 (gate)\n\n## Verdict\n\naccepted\n\n## Findings\n"),
+    )
+    .unwrap();
+    let new_rel = format!("{}/audit-gate.md", round(2));
+    let err = loop_checked_refused(
+        blt_loop(&sub, &["status", &id]),
+        &["status", &id],
+        "the gate can not accept.",
+    );
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the gate report {new_rel} has the verdict \"accepted\"; the gate can not accept.\nNext: blt-loop audit {id} --gate (the gate repairs {new_rel})\n"
+        )
+    );
+    let readme =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("loop/README.md")).unwrap();
+    let prose = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for wanted in [
+        "## Gate `blt-loop audit ID --gate` runs a gate audit",
+        "It can not accept: blt-loop refuses a gate report with the verdict `accepted`.",
+        "Use the gate when you want a cheap agent to catch simple mistakes before an expensive lead audit.",
+        "the optional key `\"gate\"` sets the agent, model and effort of the gate auditor",
+        "Cruise reads the gate agent from the same profile key",
+        "The records come from the round documents: designer, architect, contract auditor, developer, extra auditors, gate and lead.",
+    ] {
+        assert!(prose.contains(wanted), "loop/README.md lacks {wanted:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_gate_and_lead_round_kind_matches() {
+    let d = dir("loop-gate-kind");
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    disable_git_maintenance(&d);
+    fs::write(d.join("code.txt"), "a\n").unwrap();
+    git(&["add", "code.txt"]);
+    git(&["commit", "-qm", "init"]);
+    ok(&d, &["init", "--no-hooks"]);
+    let id = add(&d, "Gate round kind");
+    let key = key_of(&d, &id);
+    ok(&d, &["claim", &id, "--by", "dev"]);
+    ok(&d, &["review", &id, "--summary", "round 01"]);
+    for n in 1..=2u32 {
+        let decision = d.join(format!(".blt/docs/{key}/review/round-{n:02}/decision.md"));
+        fs::create_dir_all(decision.parent().unwrap()).unwrap();
+        fs::write(
+            &decision,
+            format!(
+                "# Decision: {id}, round {n:02}\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P1) Fix\n"
+            ),
+        )
+        .unwrap();
+        ok(&d, &["rework", &id, "--reason", "fix it"]);
+        if n < 2 {
+            ok(&d, &["review", &id, "--summary", "next round"]);
+        }
+    }
+    ok(&d, &["review", &id, "--summary", "round 03"]);
+    let gate = loop_ok(&d, &["audit", &id, "--gate"]);
+    let gate_kind = gate
+        .lines()
+        .find(|line| line.starts_with("Round kind: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        gate_kind,
+        "Round kind: full round (the two last decisions both have a P1 or P2 item)"
+    );
+    let lead = loop_ok(&d, &["audit", &id]);
+    let lead_kind = lead
+        .lines()
+        .find(|line| line.starts_with("Round kind: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(gate_kind, lead_kind);
+    assert!(
+        lead.contains(&format!(
+            ".blt/docs/{key}/review/round-03/audit-gate.md (auditor report)\n"
+        )),
+        "{lead}"
     );
 }
 
@@ -12897,6 +13307,7 @@ else
     dev) role=dev ;;
     audit)
       if [ "${CRUISE_EXTRA:-}" = 1 ] || printf '%s\n' "$*" | grep -q -- '--extra'; then role=audit-extra
+      elif printf '%s\n' "$*" | grep -q -- '--gate'; then role=gate
       else
         json=$(blt show "$id" --json 2>/dev/null || true)
         if printf '%s' "$json" | grep -q '"status":"review"'; then role=lead; else role=contract-audit; fi
@@ -13008,6 +13419,39 @@ case $role in
       blt unclaim "$id" >/dev/null 2>&1 || true
     fi
     blt note "$id" --by contract-auditor "contract audit: $verdict" >/dev/null
+    ;;
+  gate)
+    docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
+    rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
+    round=$(basename "$rounddir" | sed 's/^round-//')
+    verdict=${CRUISE_GATE_VERDICT:-no findings}
+    if [ "$round" = 01 ] && [ -n "${CRUISE_GATE_VERDICT_R01:-}" ]; then verdict=$CRUISE_GATE_VERDICT_R01; fi
+    if [ "$round" = 02 ] && [ -n "${CRUISE_GATE_VERDICT_R02:-}" ]; then verdict=$CRUISE_GATE_VERDICT_R02; fi
+    if [ -n "${CRUISE_GATE_ACCEPTED:-}" ]; then verdict=accepted; fi
+    printf '# Audit: %s, round %s (gate)\n\n## Verdict\n\n%s\n\n## Code state\n\nok\n\n## Findings\n\n' "$id" "$round" "$verdict" >"$rounddir/audit-gate.md"
+    if [ "$verdict" = "changes needed" ]; then
+      printf '### gate-1 (P2) Fix\n\n- Kind: normal use\n- Where: src/lib.rs\n- Problem: x\n- Reproduce: y\n- Expected: z\n' >>"$rounddir/audit-gate.md"
+      if [ -z "${CRUISE_GATE_NO_DECISION:-}" ]; then
+        cat >"$rounddir/decision.md" <<EOF
+# Decision: $id, round $round
+
+## Verdict
+
+changes needed
+
+## Changes
+
+### D1 (P2) Fix
+
+- Change: fix it
+- Where: src/lib.rs
+- Done when: test passes
+
+## Rejected points
+EOF
+        blt rework "$id" --reason "round $round: see decision" >/dev/null
+      fi
+    fi
     ;;
   audit-extra)
     docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
@@ -17787,7 +18231,7 @@ fn loop_session_starts_a_failed_role_again() {
     s.refused_next(
         &["session", "start", &id, "lead"],
         &id,
-        "unknown role \"lead\"; use design, arch, dev, audit, or close",
+        "unknown role \"lead\"; use design, arch, dev, audit, gate, or close",
     );
     let sessions = fs::read_to_string(s.main.join(format!("{docs}/sessions.jsonl"))).unwrap();
     let dev: Vec<Value> = sessions
@@ -17882,7 +18326,7 @@ fn loop_invoke_prints_the_value_and_its_rules() {
     rules(&out, "Invoke: off");
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        prose.contains("Never start a role (`design`, `arch`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`, `navigate`) yourself."),
+        prose.contains("Never start a role (`design`, `arch`, `dev`, `audit`, `gate`, `close`, `archive`, `config`, `work`, `receive`, `navigate`) yourself."),
         "{out}"
     );
     assert!(prose.contains("`blt-loop config`"), "{out}");
@@ -18065,6 +18509,11 @@ fn loop_session_one_runs_one_role() {
     s.refused(&["session", "one", &id, "dev"], &[], &off);
     s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
     s.refused(
+        &["session", "one", &id, "bogus"],
+        &[],
+        "unknown role \"bogus\"; use design, arch, dev, audit, gate, or close",
+    );
+    s.refused(
         &["session", "one", &id, "close"],
         &[],
         &format!("blt-loop: {id} is open: the closer works on an issue in review.\n"),
@@ -18073,7 +18522,7 @@ fn loop_session_one_runs_one_role() {
     s.refused(
         &["session", "one", &id, "audit", "--extra", "1"],
         &[],
-        "usage: blt-loop session one ID ROLE [--extra [N]]\nExtra auditors are numbered from 2.\n",
+        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate]\nExtra auditors are numbered from 2.\n",
     );
 
     let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "question")]);
@@ -18252,6 +18701,125 @@ fn loop_session_one_runs_one_role() {
             "No session of {id} was running.\nThe run of {id} is stopped; a new run starts with blt-loop work {id}\n"
         )
     );
+
+    let gate_profile = profile_json(
+        r#"{"agent": "claude", "model": "opus", "effort": "xhigh"}"#,
+        "claude",
+    )
+    .replace(
+        r#""closer":"#,
+        r#""gate": {"agent": "claude", "model": "gate-model", "effort": "low"}, "closer":"#,
+    );
+    s.write_loop_file(&format!(
+        r#"{{"invoke": "session", "supervisor": {{"default": "solo", "profiles": {{"solo": {}}}}}}}"#,
+        gate_profile
+    ));
+    let gate_id = add(&s.main, "Gate session");
+    let gate_key = key_of(&s.main, &gate_id);
+    let gate_docs = format!(".blt/docs/{gate_key}");
+    s.refused(
+        &["session", "one", &gate_id, "dev", "--gate"],
+        &[],
+        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate]\n",
+    );
+    s.refused(
+        &["session", "one", &gate_id, "audit", "--gate", "2"],
+        &[],
+        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate]\n",
+    );
+    s.refused(
+        &["session", "start", &gate_id, "audit", "--gate", "2"],
+        &[],
+        "usage: blt-loop session start ID ROLE [--extra N] [--gate]\n",
+    );
+    s.refused(
+        &["session", "one", &gate_id, "audit", "--gate"],
+        &[],
+        &format!("{gate_id} is open: start the developer handoff before audit.\n"),
+    );
+    into_review(&s.main, &gate_id);
+    let prompt_file = s.root.join("gate-prompt");
+    let report_path = s
+        .main
+        .join(format!("{gate_docs}/review/round-01/audit-gate.md"));
+    fs::create_dir_all(report_path.parent().unwrap()).unwrap();
+    fs::write(
+        s.root.join("run"),
+        format!(
+            "blt-loop audit {gate_id} --gate > '{}'\nprintf '# Audit: {gate_id}, round 01 (gate)\\n\\n## Verdict\\n\\nno findings\\n\\n## Findings\\n' > '{}'\n",
+            prompt_file.display(),
+            report_path.display()
+        ),
+    )
+    .unwrap();
+    let out = s.ok(
+        &["session", "one", &gate_id, "audit", "--gate"],
+        &[("FAKE_ACT", "gate_run")],
+    );
+    assert!(
+        out.starts_with("Step: 01-gate (claude, gate-model, low)"),
+        "{out}"
+    );
+    wait_for_path(&s.root.join("ready"), "gate ready");
+    fs::write(s.root.join("go"), "").unwrap();
+    assert_eq!(s.wait_for(&gate_id, &[]), "01-gate: ended, exit code 0\n");
+    let prompt = fs::read_to_string(&prompt_file).unwrap();
+    for wanted in [
+        "# Role: gate\n",
+        "You can not accept.",
+        &format!("Continue: blt-loop audit {gate_id} --gate\n"),
+    ] {
+        assert!(
+            prompt.contains(wanted),
+            "gate prompt lacks {wanted:?}: {prompt}"
+        );
+    }
+    assert!(!prompt.contains("# Role: lead auditor"), "{prompt}");
+    let calls = s.calls();
+    assert_eq!(
+        calls.last().unwrap().1.last().unwrap(),
+        &format!("/blt-loop audit {gate_id} --gate")
+    );
+    assert!(report_path.is_file());
+    let report = fs::read_to_string(&report_path).unwrap();
+    assert!(
+        report.starts_with(&format!("# Audit: {gate_id}, round 01 (gate)\n")),
+        "{report}"
+    );
+    let status = s.ok(&["status", &gate_id], &[]);
+    assert!(
+        status.contains("  report gate: no findings [claude, gate-model, low]\n"),
+        "{status}"
+    );
+
+    let out = s.ok(&["session", "one", &gate_id, "gate"], &[]);
+    assert!(
+        out.starts_with("Step: 01-gate (claude, gate-model, low)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&gate_id, &[]), "01-gate: ended, exit code 0\n");
+
+    let out = s.legacy_ok(&["work", &gate_id], &[]);
+    assert!(out.contains("\nRun:   new; "), "{out}");
+    let out = s.ok(&["session", "start", &gate_id, "audit", "--gate"], &[]);
+    assert!(
+        out.starts_with("Step: 01-gate (claude, gate-model, low)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&gate_id, &[]), "01-gate: ended, exit code 0\n");
+
+    let other_report = s
+        .main
+        .join(format!("{gate_docs}/review/round-01/audit-2.md"));
+    fs::write(&other_report, "report of another auditor\n").unwrap();
+    s.refused_next(
+        &["session", "start", &gate_id, "audit", "--gate"],
+        &gate_id,
+        &format!(
+            "round 01 already has the audit report {gate_docs}/review/round-01/audit-2.md; the gate audit is the first audit of a round."
+        ),
+    );
+    let _ = s.ok(&["session", "stop", &gate_id], &[]);
 }
 
 #[cfg(unix)]
@@ -25840,6 +26408,8 @@ fn loop_shows_people_only_the_usage_forms() {
             "invoke",
             "session start ID ROLE [--extra N]",
             "session one ID ROLE [--extra [N]]",
+            "session start ID audit --gate",
+            "session one ID audit --gate",
             "session wait ID [--timeout SECONDS]",
             "session answer ID QUESTION-FILE",
             "session stop ID",
@@ -25972,7 +26542,7 @@ fn loop_shows_people_only_the_usage_forms() {
     let off = fs::read_to_string(root.join("loop/roles/invoke-off.md")).unwrap();
     assert!(
         flat(&off).contains(
-            "Never start a role (`design`, `arch`, `dev`, `audit`, `close`, `archive`, `config`, `work`, `receive`, `navigate`) yourself."
+            "Never start a role (`design`, `arch`, `dev`, `audit`, `gate`, `close`, `archive`, `config`, `work`, `receive`, `navigate`) yourself."
         ),
         "an agent never starts the closer or the configurator on its own choice: {off}"
     );
@@ -27164,7 +27734,7 @@ fn loop_archive_and_archive_audit_refuse_no_id() {
         ),
         (
             ["audit"],
-            "blt-loop: usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]\n",
+            "blt-loop: usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]] or blt-loop audit ID --gate\n",
         ),
     ] {
         let err = loop_refused_err(&d, &args);
@@ -58369,6 +58939,373 @@ fn loop_engine_work_round_limit_changes_needed_and_stop() {
     );
     let again = s2.ok(&["session", "wait", &stop_id, "--timeout", "1"], &[]);
     assert!(again.contains("No session of"), "{again}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_gate_profile_runs_each_round_before_lead() {
+    let s = cruise_setup(
+        "engine-gate-work",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| {
+        value["supervisor"]["profiles"]["one"]["gate"] =
+            json!({"agent": "codex", "model": "m-gate", "effort": "low"});
+    });
+    let id = s.add("Gate work");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    let header = s.ok(
+        &["work", &id, "--rounds", "2"],
+        &[("CRUISE_GATE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        header.contains("\n  gate       codex, m-gate, low\n"),
+        "{header}"
+    );
+    assert!(
+        header.contains("Planned roles: designer, architect, dev, gate, lead, closer\n"),
+        "{header}"
+    );
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("\n  gate       codex, m-gate, low\n"),
+        "{shown}"
+    );
+    let wait = s.wait_for(&id, &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: gate {id}, agent codex, round 01, changes needed\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        !wait.contains(&format!("Step: lead {id}, agent claude, round 01")),
+        "a gate changes needed round has no lead audit: {wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: gate {id}, agent codex, round 02, no findings\n"
+        )),
+        "the gate runs in every round: {wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: lead {id}, agent claude, round 02, accepted\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
+        )),
+        "{wait}"
+    );
+    let gate_pos = wait
+        .find(&format!("Step: gate {id}, agent codex, round 02"))
+        .unwrap();
+    let lead_pos = wait
+        .find(&format!("Step: lead {id}, agent claude, round 02"))
+        .unwrap();
+    assert!(gate_pos < lead_pos, "the gate runs before the lead: {wait}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains("  report gate: no findings [codex, m-gate, low]\n"),
+        "{status}"
+    );
+
+    let no_decision = s.add("Gate no decision");
+    s.blt_ok(&[
+        "note",
+        &no_decision,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    s.ok(
+        &["work", &no_decision, "--rounds", "2"],
+        &[
+            ("CRUISE_GATE_VERDICT", "changes needed"),
+            ("CRUISE_GATE_NO_DECISION", "1"),
+        ],
+    );
+    let wait = s.wait_for(&no_decision, &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: gate {no_decision}, agent codex, round 01, changes needed, no decision\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: lead {no_decision}, agent claude, round 01, accepted\n"
+        )) && !wait.contains(&format!("Step: dev {no_decision}, agent claude, round 02")),
+        "a gate changes needed report with no decision goes to the lead, not rework and no lead: {wait}"
+    );
+    assert_eq!(
+        show_value(&s.main, &no_decision)["status"],
+        "closed",
+        "{wait}"
+    );
+
+    let after_lead = s.add("Gate after lead rework");
+    s.blt_ok(&[
+        "note",
+        &after_lead,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    s.ok(
+        &["work", &after_lead, "--rounds", "2"],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    let wait = s.wait_for(&after_lead, &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: gate {after_lead}, agent codex, round 01, no findings\n"
+        )) && wait.contains(&format!(
+            "Step: lead {after_lead}, agent claude, round 01, changes needed\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Step: dev {after_lead}, agent claude, round 02, handoff written\n"
+        )) && wait.contains(&format!(
+            "Step: gate {after_lead}, agent codex, round 02, no findings\n"
+        )) && wait.contains(&format!(
+            "Step: lead {after_lead}, agent claude, round 02, accepted\n"
+        )),
+        "the gate runs again after a lead's changes needed: {wait}"
+    );
+    assert_eq!(show_value(&s.main, &after_lead)["status"], "closed");
+
+    set_profile_value(&s, |value| {
+        value["supervisor"]["profiles"]["one"]
+            .as_object_mut()
+            .unwrap()
+            .remove("gate");
+    });
+    let plain = s.add("No gate work");
+    s.blt_ok(&[
+        "note",
+        &plain,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    s.ok(&["work", &plain, "--rounds", "1"], &[]);
+    let wait = s.wait_for(&plain, &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: lead {plain}, agent claude, round 01, accepted\n"
+        )) && !wait.contains("Step: gate "),
+        "work without a gate key runs as before: {wait}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_gate_counts_round_once_at_limit() {
+    let s = cruise_setup(
+        "engine-gate-limit",
+        &["claude"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| {
+        value["supervisor"]["profiles"]["one"]["gate"] =
+            json!({"agent": "claude", "model": "m-gate", "effort": "low"});
+    });
+    let id = s.add("Gate limit");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    s.ok(
+        &["work", &id, "--rounds", "1"],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: gate {id}, agent claude, round 01, no findings\n"
+        )) && wait.contains(&format!(
+            "Step: lead {id}, agent claude, round 01, changes needed\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!(
+            "Stop: {id} round 01: round limit\n  Count: 1 of 1\n"
+        )),
+        "a gate audit and a lead audit in one round count as one round: {wait}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_gate_refuses_accepted_report() {
+    let s = cruise_setup(
+        "engine-gate-accepted",
+        &["claude"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| {
+        value["supervisor"]["profiles"]["one"]["gate"] =
+            json!({"agent": "claude", "model": "m-gate", "effort": "low"});
+    });
+    let id = s.add("Gate accepted");
+    let key = key_of(&s.main, &id);
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    s.ok(
+        &["work", &id, "--rounds", "1"],
+        &[("CRUISE_GATE_ACCEPTED", "1")],
+    );
+    let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    let rel = format!(".blt/docs/{key}/review/round-01/audit-gate.md");
+    assert!(
+        wait.contains(&format!(
+            "Step: gate {id}, agent claude, round 01, accepted refused\n"
+        )) && wait.contains(&format!(
+            "Stop: {id} round 01: failed\n  Gate report: {rel} (verdict: accepted; the gate can not accept)\n"
+        )),
+        "{wait}"
+    );
+    assert!(!wait.contains("Step: lead "), "{wait}");
+    assert_eq!(show_value(&s.main, &id)["status"], "review");
+
+    set_profile_value(&s, |value| {
+        value["supervisor"]["profiles"]["one"]
+            .as_object_mut()
+            .unwrap()
+            .remove("gate");
+    });
+    let manual = s.add("Gate accepted manual");
+    let manual_key = key_of(&s.main, &manual);
+    cruise_prepare(&s, &manual);
+    into_review(&s.main, &manual);
+    let manual_rel = format!(".blt/docs/{manual_key}/review/round-01/audit-gate.md");
+    let manual_path = s.main.join(&manual_rel);
+    fs::create_dir_all(manual_path.parent().unwrap()).unwrap();
+    fs::write(
+        &manual_path,
+        format!("# Audit: {manual}, round 01 (gate)\n\n## Verdict\n\naccepted\n\n## Findings\n"),
+    )
+    .unwrap();
+    s.ok(&["work", &manual, "--rounds", "1"], &[]);
+    let wait = s.ok(&["session", "wait", &manual, "--timeout", "10"], &[]);
+    assert!(
+        wait.contains(&format!(
+            "Stop: {manual} round 01: failed\n  Gate report: {manual_rel} (verdict: accepted; the gate can not accept)\n"
+        )),
+        "{wait}"
+    );
+    assert!(!wait.contains("Step: lead "), "{wait}");
+    assert!(!wait.contains("Step: closer "), "{wait}");
+    assert!(!wait.contains("Log: none"), "{wait}");
+    assert_eq!(show_value(&s.main, &manual)["status"], "review");
+
+    let c = cruise_setup(
+        "engine-gate-accepted-cruise-manual",
+        &["claude"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    let cruise_id = c.add("Gate accepted cruise manual");
+    let cruise_key = key_of(&c.main, &cruise_id);
+    cruise_prepare(&c, &cruise_id);
+    into_review(&c.main, &cruise_id);
+    let cruise_rel = format!(".blt/docs/{cruise_key}/review/round-01/audit-gate.md");
+    let cruise_path = c.main.join(&cruise_rel);
+    fs::create_dir_all(cruise_path.parent().unwrap()).unwrap();
+    fs::write(
+        &cruise_path,
+        format!("# Audit: {cruise_id}, round 01 (gate)\n\n## Verdict\n\naccepted\n\n## Findings\n"),
+    )
+    .unwrap();
+    let out = cruise_wait_until(&c, &["navigate", "cruise", &cruise_id], &[], |out| {
+        out.contains(&format!("Stop: {cruise_id} round 01: failed\n"))
+    });
+    assert!(
+        out.contains(&format!(
+            "Stop: {cruise_id} round 01: failed\n  Gate report: {cruise_rel} (verdict: accepted; the gate can not accept)\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("Step: lead "), "{out}");
+    assert!(!out.contains("Step: closer "), "{out}");
+    assert!(!out.contains("Log: none"), "{out}");
+    assert_eq!(show_value(&c.main, &cruise_id)["status"], "review");
+    let _ = c.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_uses_gate_agent_from_profile() {
+    let s = cruise_setup(
+        "engine-gate-cruise",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| {
+        value["supervisor"]["profiles"]["one"]["gate"] =
+            json!({"agent": "codex", "model": "m-gate", "effort": "low"});
+    });
+    let id = s.add("Gate cruise");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE_VERDICT", "no findings")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: gate {id}, agent codex, round 01, no findings\n"
+        )),
+        "cruise reads the gate agent from its profile: {out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: lead {id}, agent claude, round 01, accepted\n"
+        )),
+        "{out}"
+    );
+    let gate_pos = out
+        .find(&format!("Step: gate {id}, agent codex, round 01"))
+        .unwrap();
+    let lead_pos = out
+        .find(&format!("Step: lead {id}, agent claude, round 01"))
+        .unwrap();
+    assert!(gate_pos < lead_pos, "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
 }
 
 #[cfg(unix)]

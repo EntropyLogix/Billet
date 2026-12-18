@@ -134,6 +134,8 @@ time, with a default for each:
   the answer in it (`{{LOOP}} navigate decide cruise.TOPIC TEXT`). When
   the person changes a point later, record the new decision with
   `--replaces N`.
+- The gate agent from point 2 goes to the `gate` key of the cruise
+  profile, in the same form as the other profile roles.
 - At each cruise stop, read the decisions in the chapter `cruise` and act
   within them. If a stop is not covered by a decision, ask the person and
   pass the person's answer. After `changes needed`, first read the
@@ -147,12 +149,13 @@ time, with a default for each:
 - Run issues with `{{LOOP}} navigate cruise [ID...] [--profile NAME]
   [--parallel N] [--rounds N] [--allow-peak]`. One engine runs the whole
   loop for each issue in a background process: designer, architect and
-  contract audit as the preparation note says, the developer, the extra
-  auditors and the lead, and the closer. `--parallel N` (or profile key
-  `"parallel"`) runs up to N issues at the same time; an issue with a
-  session running takes a place, also when another role waits for peak
-  hours, and an issue that only waits for peak hours takes no place. A stop
-  of one issue does not stop the others. Closes run one at a time.
+  contract audit as the preparation note says, the developer, the gate
+  auditor if the profile has a `gate` key, the extra auditors and the
+  lead, and the closer. `--parallel N` (or profile key `"parallel"`) runs
+  up to N issues at the same time; an issue with a session running takes a
+  place, also when another role waits for peak hours, and an issue that
+  only waits for peak hours takes no place. A stop of one issue does not
+  stop the others. Closes run one at a time.
 - The command starts or adds issues, waits up to about 9 minutes, prints
   every event since the last call, the `Issues:` table and `Next:`.
   Run it again with no options to wait again. `Next:` says what to do:

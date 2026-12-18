@@ -4,6 +4,7 @@ pub const USAGE: &str = r#"Usage:
   blt-loop dev ID                 developer: implement or fix
   blt-loop audit ID               contract auditor on open issues, lead auditor on review
   blt-loop audit ID --extra [N]   extra auditor N (the next free one without N)
+  blt-loop audit ID --gate        gate auditor: first audit of a round; can not accept
   blt-loop audit ID...            archive auditor: check uncommitted archive summaries
   blt-loop design ID              designer: design what the user sees
   blt-loop arch ID                architect: write the contract
@@ -64,7 +65,10 @@ Internal forms, for agents, not for people:
     blt-loop invoke
     blt-loop session start ID ROLE [--extra N]
     blt-loop session one ID ROLE [--extra [N]]
-                                  ROLE: design, arch, dev, audit or close
+    blt-loop session start ID audit --gate
+    blt-loop session one ID audit --gate
+                                  ROLE: design, arch, dev, audit, gate or close
+                                  --gate: the gate auditor, same as ROLE gate
     blt-loop session wait ID [--timeout SECONDS]
     blt-loop session answer ID QUESTION-FILE
     blt-loop session stop ID
@@ -144,6 +148,7 @@ static ROLE_AND_TEMPLATE_TEXTS: &[&str] = embed![
     "../../loop/roles/contract-audit.md",
     "../../loop/roles/designer.md",
     "../../loop/roles/dev.md",
+    "../../loop/roles/gate.md",
     "../../loop/roles/invoke.md",
     "../../loop/roles/invoke-off.md",
     "../../loop/roles/lead.md",

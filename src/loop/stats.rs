@@ -604,11 +604,24 @@ fn collect_records(docs_dir: &Path, ctx: &Context<'_>) -> Vec<Record> {
             );
         }
         let report_lead = dir.join("audit-lead.md");
+        let report_gate = dir.join("audit-gate.md");
+        let gate_changes = report_gate.is_file()
+            && issue::verdict(&report_gate) == "changes needed"
+            && !report_lead.is_file();
         for (name, path) in status_audit_reports(&dir) {
             if name == "lead" {
                 continue;
             }
-            let role = format!("audit-{name}");
+            let role = if name == "gate" {
+                "gate".to_string()
+            } else {
+                format!("audit-{name}")
+            };
+            let changes = if name == "gate" && gate_changes {
+                priority_map(&dir.join("decision.md"), "Changes")
+            } else {
+                BTreeMap::new()
+            };
             collect_record(
                 &mut out,
                 ctx,
@@ -619,12 +632,12 @@ fn collect_records(docs_dir: &Path, ctx: &Context<'_>) -> Vec<Record> {
                     primary: &path,
                     verdict: issue::verdict(&path),
                     findings: priority_map(&path, "Findings"),
-                    changes: BTreeMap::new(),
+                    changes,
                 },
             );
         }
         let decision = dir.join("decision.md");
-        if report_lead.is_file() || decision.is_file() {
+        if report_lead.is_file() || (decision.is_file() && !gate_changes) {
             let primary = if decision.is_file() {
                 &decision
             } else {

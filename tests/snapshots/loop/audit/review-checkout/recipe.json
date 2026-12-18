@@ -119,6 +119,14 @@
   {
    "write": "work/.blt/docs/600000000f/review/round-02/handoff.md",
    "text": "# Handoff: B6, round 02\n\nNotes only.\n"
+  },
+  {
+   "write": "work/.blt/open/70000000a7.md",
+   "text": "---\nid: \"70000000a7\"\nnumber: 7\ntitle: \"Gate first\"\nstatus: review\npriority: 2\ndepends_on: []\nassignee: \"dev\"\ndefer_until: null\ncreated_at: \"2026-01-01T00:00:00Z\"\nupdated_at: \"2026-01-01T00:00:00Z\"\nclosed_at: null\nrelease: null\nclaim_id: \"aaaabbbbccccddddeeeeffff00000007\"\n---\n\n## History\n\n- 2026-01-01 00:00:00 UTC submitted for review\n\n## Notes\n\n"
+  },
+  {
+   "write": "work/.blt/docs/70000000a7/review/round-01/handoff.md",
+   "text": "# Handoff: B7, round 01\n\nWorktree: .\nBranch: main\n\nFingerprint: HEAD 6cd5dcdbcdc22d021d2bc40eaa8b2a8539fe8ae1 diff e69de29bb2d1 untracked e69de29bb2d1\n"
   }
  ],
  "calls": [
@@ -241,6 +249,22 @@
     "B6"
    ],
    "cwd": "work"
+  },
+  {
+   "args": [
+    "audit",
+    "B7",
+    "--gate"
+   ],
+   "cwd": "work",
+   "normalize": [
+    {
+     "target": "stdout",
+     "kind": "commit",
+     "before": "HEAD ",
+     "after": " diff"
+    }
+   ]
   }
  ]
 }

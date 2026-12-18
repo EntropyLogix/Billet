@@ -157,6 +157,23 @@ fn role(name: &str) -> Option<(Output, Fields<'static>)> {
                 ("DOCUMENT", ".blt/docs/100000000a/design.md"),
             ],
         ),
+        "gate" => (
+            Output("audit/review-checkout", 11, "stdout"),
+            &[
+                ("ID", "B7"),
+                ("ROUND", "01"),
+                ("BLT", BLT),
+                ("LOOP", LOOP),
+                (
+                    "REPORT",
+                    ".blt/docs/70000000a7/review/round-01/audit-gate.md",
+                ),
+                (
+                    "DECISION",
+                    ".blt/docs/70000000a7/review/round-01/decision.md",
+                ),
+            ],
+        ),
         "dev" => (
             Output("dev/checkout", 7, "stdout"),
             &[

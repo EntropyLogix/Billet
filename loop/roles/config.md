@@ -32,6 +32,7 @@ issue in progress keeps the worktree its handoff records.
   "designer":  {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
   "architect": {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
   "dev":       {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
+  "gate":      {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
   "audit": {
     "lead":  {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
     "extra": [{"agent": "codex", "model": "MODEL", "effort": "EFFORT"}]
@@ -63,6 +64,8 @@ issue in progress keeps the worktree its handoff records.
   no `--effort` and the model uses its own level. Use it when the model
   name has a level (for example `-low`) or is an Orchestrator model; these
   do not take `--effort`. Devin never gets `--effort`.
+- `gate` is optional: the gate auditor of each round, in the shape of a
+  role entry. With no key, rounds start with the lead as before.
 - `extra` lists the extra auditors, numbered from 2. `[]` means the lead
   alone.
 - `rounds` is optional, a whole number from 1 to 9999: the limit of contract
@@ -110,9 +113,9 @@ issue in progress keeps the worktree its handoff records.
 6. Profile: make one only when the person wants one; a file with only
    `"invoke"` is valid. Ask its name, and the agent, model and effort of
    each role (for `devin`, `effort` is ignored; use `""`), peak hours if
-   any, how many extra auditors with which agents, and `rounds` (no key
-   means 3). Do not make up model names: you may propose one, and the person
-   says yes to each.
+   any, how many extra auditors with which agents, the optional gate
+   auditor, and `rounds` (no key means 3). Do not make up model names: you
+   may propose one, and the person says yes to each.
    With two or more profiles, ask which profile each agent takes
    (`default` as an object, `*` for the rest). Keep the loop file's
    `navigator` (including `model`), `receive`, `navigator_commit` and

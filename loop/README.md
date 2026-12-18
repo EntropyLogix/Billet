@@ -49,7 +49,8 @@ under `Uncommitted:`, and `Next:` is `blt-loop close ID --finish`; when a
 closer session is running, it says that blt-loop commits them when that
 closer session ends. For each review round, it shows the developer
 handoff, each audit report, and the decision, with its verdict and the
-number of findings or changes by priority. It ends with a `Next:` line
+number of findings or changes by priority. It shows the gate report and
+its verdict too. It ends with a `Next:` line
 that names the next step and its command. `blt-loop status ID ROUND`
 shows one round in full: the paths of its documents, each full verdict,
 and the titles of the findings and changes. `blt-loop flow` prints this
@@ -61,6 +62,39 @@ changed after acceptance, the command starts a new round. The lead
 checks the difference, or the full change if the accepted code is not
 known. With `--no-audit`, the person accepts the new round without the
 lead. The issue stays in review until close. No role runs accept.
+
+## Gate
+
+`blt-loop audit ID --gate` runs a gate audit: the first audit of a review
+round, by one agent, before any lead. The gate gets the common rules, the
+auditing rules and `roles/gate.md`. Its verdict is `changes needed` or
+`no findings`. It can not accept: blt-loop refuses a gate report with the
+verdict `accepted`.
+
+- On `changes needed` the gate writes `decision.md` and runs
+  `blt rework ID`, as a lead does. The round goes back to the developer
+  with no lead audit.
+- On `no findings` the gate writes only its report. The next step is the
+  lead audit of the same round. The lead reads `audit-gate.md` as one more
+  report, as with extra auditors.
+- When a finding needs the person's choice or a contract change, the gate
+  writes no decision. The round goes to the lead, as on `no findings`.
+- The round kind (`first round`, `later round` or `full round`) of the gate
+  and of the lead in one round is the same. A gate audit and a lead audit
+  in one round count as one round for the round limit.
+
+Use the gate when you want a cheap agent to catch simple mistakes before
+an expensive lead audit. It does not replace the lead: the lead still
+accepts the round. In a new session, start the gate with
+`blt-loop session one ID audit --gate` or `ROLE` `gate`.
+
+In a profile in the loop file, the optional key `"gate"` sets the agent,
+model and effort of the gate auditor, like a role entry (`blt-loop config`
+shows it). With a `"gate"` key, each round of `work` starts with a gate
+audit, also in a round after a lead's `changes needed`; without the key,
+rounds work as before. Cruise reads the gate agent from the same profile
+key; the work contract (see [Navigator](#navigator)) says whether and for
+which issues the cruise uses the gate.
 
 ## Supervisor
 
@@ -81,8 +115,9 @@ the two modes differ only in who answers a stop and in `changes needed`
   started again.
 - The agent or model of each role comes from the person's loop file:
   `$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
-  Windows `%APPDATA%\blt\loop.json`. A profile has every role and
-  optional keys `"rounds"`, `"parallel"` and `"sessions"`; each entry has
+  Windows `%APPDATA%\blt\loop.json`. A profile has every role, an optional
+  `gate` role, and optional keys `"rounds"`, `"parallel"` and `"sessions"`;
+  each entry has
   `agent` (`claude`, `codex`, `agy`, `opencode` or `devin`), `model`,
   `effort` and optional `peak_hours` (cruise only, see
   [Navigator](#navigator)). A role may be one entry or a list of entries.
@@ -236,8 +271,9 @@ Agents use these internal forms; people do not need them:
 
 - `blt-loop session start ID ROLE [--extra N]`: start a role session in its
   own process group and return at once. `ROLE` is `design`,
-  `arch`, `dev`, `audit` or `close`; `--extra N` first makes
-  `audit-N.md`. `audit` starts the lead on an issue in review, and the
+  `arch`, `dev`, `audit`, `gate` or `close`; `--extra N` first makes
+  `audit-N.md`; `--gate` (or `ROLE` `gate`) starts the gate auditor, which
+  needs a `gate` profile entry. `audit` starts the lead on an issue in review, and the
   contract auditor on an open issue or one claimed by the designer, the
   architect or the contract auditor; the contract auditor uses the
   `audit.lead` entry of the profile. In one round, a second session of
@@ -265,7 +301,9 @@ Agents use these internal forms; people do not need them:
   profile of its agent. It needs `"invoke"` set to `here` or `session`. It takes the
   roles and checks of `session start`; without N it takes the lowest
   extra auditor number whose `audit-N.md` is missing or whose last
-  session failed. It makes a new run as `work` does, but only after every
+  session failed. `--gate` (or `ROLE` `gate`) starts the gate auditor; it
+  uses the `gate` profile entry and the gate checks of
+  `blt-loop audit ID --gate`. It makes a new run as `work` does, but only after every
   check passed; a refused `session one` changes nothing. While the run
   runs, `work`, `session start` and a second `session one` of the issue
   are refused. The run ends when `session wait` reports its session
@@ -383,7 +421,7 @@ reads the registry file `.blt/stats.jsonl`, one JSON record for each issue,
 round and role. A record has the issue, round, role, agent and model (or
 `by hand`), start and end time, verdict, and findings and changes by
 priority. The records come from the round documents: designer, architect,
-contract auditor, developer, extra auditors and lead. A role session that
+contract auditor, developer, extra auditors, gate and lead. A role session that
 blt-loop started (`work`, `session one`, `session start` or `navigate
 cruise`) gives the agent and model. A role started by hand gives `by hand`.
 
@@ -777,10 +815,11 @@ questions, one at a time, with a default for each:
 
 The answers are decisions in the notes chapter `cruise`, one decision for
 each point. The person can change a point later; the navigator records
-the new decision with `--replaces`. The start prints
-`Work contract: none; run the interview before the first cruise` when the
-notes have no chapter `cruise`, and `Work contract: chapter cruise` when
-it is present.
+the new decision with `--replaces`. The gate agent of point 2 goes to the
+`gate` key of the cruise profile, in the same form as in `work`. The start
+prints `Work contract: none; run the interview before the first cruise`
+when the notes have no chapter `cruise`, and `Work contract: chapter
+cruise` when it is present.
 
 `blt-loop navigate save [INSTRUCTION]` reads the transcript of the current
 Claude Code, Codex or Antigravity (`agy`) session and saves a short text in
@@ -1044,7 +1083,7 @@ binary.
   of the rounds, or the person's part of the loop (`blt-loop flow` prints
   [The loop](#the-loop)).
 - `roles/`: `common.md` for every role of an issue, `auditing.md` for
-  auditors and the lead, and one file per role; `close` adds
+  auditors, the gate and the lead, and one file per role; `close` adds
   `closer-branch.md` or `closer-main.md` to `closer.md`, by where the code
   is. `config.md` is the configurator; it works on the project, not on an
   issue. `supervisor.md` is the supervisor of `work`, and `supervised.md`
@@ -1066,12 +1105,16 @@ printed command runs as shown.
 
 Every refusal also ends with a `Next:` line. A report or decision counts as
 finished once its `## Verdict` section starts with `changes needed`,
-`accepted with notes`, `accepted`, or `no findings`; until it is filled in `status` shows it as in
-progress, any other text shows as an unrecognized verdict, and a file with
-no `## Verdict` heading shows `missing Verdict section` (and `Next:` names
-the role that must repair it). Commands that need a verdict refuse such a
-file and name it and the missing heading. Running the
-lead again reopens its report and decision and prints their verdicts. An
+`accepted with notes`, `accepted`, or `no findings` (the gate report
+accepts only `changes needed` and `no findings`); until it is filled in
+`status` shows it as in progress, any other text shows as an unrecognized
+verdict, and a file with no `## Verdict` heading shows
+`missing Verdict section` (and `Next:` names the role that must repair it).
+Commands that need a verdict refuse such a file and name it and the
+missing heading. Running the
+lead again reopens its report and decision and prints their verdicts. The
+gate prints a `Continue:` line with `--gate`; `blt-loop audit ID --gate`
+runs the gate again on its report. An
 extra auditor prints a `Continue:` line with its number;
 `/blt-loop audit ID --extra N` reopens report N.
 
@@ -1179,8 +1222,9 @@ frozen: the developer records a fingerprint of the working tree in the
 handoff, and auditors and the lead are warned when the code no longer
 matches it.
 
-Every auditor, the lead included, checks each handoff claim. The start
-output of the auditor and the lead gives one of three round kinds:
+Every auditor, the lead and the gate included, checks each handoff claim.
+The start output of the auditor, the gate and the lead gives one of three
+round kinds:
 
 - `Round kind: first round (the first since the issue began or was reopened)`
   is the first review round of the issue and the first one after each

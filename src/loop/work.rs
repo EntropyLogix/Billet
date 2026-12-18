@@ -191,10 +191,11 @@ fn planned_roles(table: &[u8]) -> String {
         "designer" => 0,
         "architect" => 1,
         "dev" => 2,
-        "lead" => 4,
-        "closer" => 5,
-        role if role.starts_with("audit-") => 3,
-        _ => 6,
+        "gate" => 3,
+        "lead" => 5,
+        "closer" => 6,
+        role if role.starts_with("audit-") => 4,
+        _ => 7,
     });
     roles.join(", ")
 }

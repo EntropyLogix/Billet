@@ -14,11 +14,13 @@ const DEV: &str = include_str!("../../loop/roles/dev.md");
 const AUDITING: &str = include_str!("../../loop/roles/auditing.md");
 const AUDITOR: &str = include_str!("../../loop/roles/audit.md");
 const LEAD: &str = include_str!("../../loop/roles/lead.md");
+const GATE: &str = include_str!("../../loop/roles/gate.md");
 const HANDOFF: &str = include_str!("../../loop/templates/handoff.md");
 const REPORT: &str = include_str!("../../loop/templates/audit.md");
 const DECISION: &str = include_str!("../../loop/templates/decision.md");
 
-const AUDIT_USAGE: &[u8] = b"usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]]";
+const AUDIT_USAGE: &[u8] =
+    b"usage: blt-loop audit ID... or blt-loop audit ID [--extra [N]] or blt-loop audit ID --gate";
 
 fn refuse_usage() -> io::Result<u8> {
     let mut msg = AUDIT_USAGE.to_vec();
@@ -1063,6 +1065,7 @@ struct AuditReport<'a> {
     self_path: &'a Path,
     report_existing: bool,
     decision_existing: Option<bool>,
+    gate: bool,
 }
 
 fn audit_report_body(issue: &Issue, round: &str, rep: &AuditReport<'_>) -> io::Result<u8> {
@@ -1101,7 +1104,11 @@ fn audit_report_body(issue: &Issue, round: &str, rep: &AuditReport<'_>) -> io::R
     let fields = render_fields(&spec);
     let mut out = Vec::new();
     header(&mut out, role, issue, round, round_kind(issue));
-    if auditor != "lead" {
+    if rep.gate {
+        out.extend_from_slice(b"Continue: ");
+        out.extend_from_slice(loop_name);
+        out.extend_from_slice(format!(" audit {} --gate\n", issue.id).as_bytes());
+    } else if auditor != "lead" {
         out.extend_from_slice(b"Continue: ");
         out.extend_from_slice(loop_name);
         out.extend_from_slice(format!(" audit {} --extra {auditor}\n", issue.id).as_bytes());
@@ -1157,7 +1164,15 @@ fn audit_report_body(issue: &Issue, round: &str, rep: &AuditReport<'_>) -> io::R
         )
         .as_bytes(),
     );
-    if let Some(decision_existing) = rep.decision_existing {
+    if rep.gate {
+        let decision_path = issue.path(&format!("review/round-{round}/decision.md"));
+        let decision_state = if decision_path.is_file() {
+            described(true, &decision_path)
+        } else {
+            "only with \"changes needed\"".to_string()
+        };
+        out.extend_from_slice(format!("       {decision} ({decision_state})\n").as_bytes());
+    } else if let Some(decision_existing) = rep.decision_existing {
         let decision_path = issue.path(&format!("review/round-{round}/decision.md"));
         out.extend_from_slice(
             format!(
@@ -1171,6 +1186,8 @@ fn audit_report_body(issue: &Issue, round: &str, rep: &AuditReport<'_>) -> io::R
     stdout.write_all(&out)?;
     if auditor == "lead" {
         text::role_instructions(&mut stdout, &[COMMON, AUDITING, LEAD], &fields)?;
+    } else if rep.gate {
+        text::role_instructions(&mut stdout, &[COMMON, AUDITING, GATE], &fields)?;
     } else {
         text::role_instructions(&mut stdout, &[COMMON, AUDITING, AUDITOR], &fields)?;
     }
@@ -1198,6 +1215,10 @@ fn role_lead(issue: &Issue, loop_name: &[u8], self_path: &Path) -> io::Result<u8
             message.as_bytes(),
             Some(&status::next_step(issue, loop_name)),
         );
+    }
+    if let Some(rel) = status::gate_accepted(issue, issue.rounds) {
+        let (message, next) = status::gate_accepted_refusal(issue, &rel, loop_name);
+        return refuse(&message, Some(&next));
     }
     let round = format!("{:02}", issue.rounds);
     let dir = format!("{}/review/round-{round}", issue.docs);
@@ -1248,6 +1269,90 @@ fn role_lead(issue: &Issue, loop_name: &[u8], self_path: &Path) -> io::Result<u8
             self_path,
             report_existing,
             decision_existing: Some(decision_existing),
+            gate: false,
+        },
+    )
+}
+
+fn role_gate(issue: &Issue, loop_name: &[u8], self_path: &Path) -> io::Result<u8> {
+    if issue.status != "review" {
+        let message = match issue.status.as_str() {
+            "open" => format!(
+                "{} is open: start the developer handoff before audit.",
+                issue.id
+            ),
+            "claimed" => format!(
+                "{} is claimed: complete the developer handoff before audit.",
+                issue.id
+            ),
+            status => format!(
+                "{} is {status}: the gate can audit only an issue in review.",
+                issue.id
+            ),
+        };
+        return refuse(
+            message.as_bytes(),
+            Some(&status::next_step(issue, loop_name)),
+        );
+    }
+    let round = format!("{:02}", issue.rounds);
+    let dir = format!("{}/review/round-{round}", issue.docs);
+    if let Some((name, _)) = status::audit_reports(&issue.path(&format!("review/round-{round}")))
+        .into_iter()
+        .find(|(name, _)| name != "gate")
+    {
+        let rel = format!("{dir}/audit-{name}.md");
+        return refuse(
+            format!(
+                "round {round} already has the audit report {rel}; the gate audit is the first audit of a round."
+            )
+            .as_bytes(),
+            Some(&status::next_step(issue, loop_name)),
+        );
+    }
+    let loop_call = text::render_loop_name(self_path, loop_name, issue.blt_dir.as_deref());
+    let blt = issue::blt_command(issue);
+    let shown = config::read_project(&issue.root, issue.blt_dir.as_deref()).shown;
+    let root_q = quote(&path_bytes(&issue.root), false);
+    let previous = previous_decision(issue);
+    let handoff = format!("{dir}/handoff.md");
+    let report = format!("{dir}/audit-gate.md");
+    let decision = format!("{dir}/decision.md");
+    let spec = Fields {
+        issue,
+        round: &round,
+        auditor: "gate",
+        loop_call: &loop_call,
+        blt: &blt,
+        handoff: &handoff,
+        report: &report,
+        decision: &decision,
+        previous: &previous,
+        worktree: b"''",
+        branch: b"''",
+        main: b"''",
+        main_branch: b"''",
+        config_shown: &shown,
+        root_q: &root_q,
+    };
+    let fields = render_fields(&spec);
+    let report_existing = create(
+        &issue.root.join(format!("{dir}/audit-gate.md")),
+        REPORT,
+        &fields,
+    );
+    audit_report_body(
+        issue,
+        &round,
+        &AuditReport {
+            role: "gate",
+            auditor: "gate",
+            dir: &dir,
+            loop_name,
+            self_path,
+            report_existing,
+            decision_existing: None,
+            gate: true,
         },
     )
 }
@@ -1267,6 +1372,10 @@ fn role_extra(
             .as_bytes(),
             Some(&status::next_step(issue, loop_name)),
         );
+    }
+    if let Some(rel) = status::gate_accepted(issue, issue.rounds) {
+        let (message, next) = status::gate_accepted_refusal(issue, &rel, loop_name);
+        return refuse(&message, Some(&next));
     }
     let round = format!("{:02}", issue.rounds);
     let dir = format!("{}/review/round-{round}", issue.docs);
@@ -1335,6 +1444,7 @@ fn role_extra(
             self_path,
             report_existing: !allocated,
             decision_existing: None,
+            gate: false,
         },
     )
 }
@@ -1375,11 +1485,13 @@ pub(crate) fn audit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     {
         enum Mode {
             Lead,
+            Gate,
             Allocate,
             Explicit,
         }
         let (mode, number) = match args.len() {
             1 => (Mode::Lead, None),
+            2 if args[1].as_encoded_bytes() == b"--gate" => (Mode::Gate, None),
             2 if args[1].as_encoded_bytes() == b"--extra" => (Mode::Allocate, None),
             3 if args[1].as_encoded_bytes() == b"--extra" => {
                 (Mode::Explicit, Some(args[2].as_encoded_bytes()))
@@ -1401,6 +1513,7 @@ pub(crate) fn audit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         let loop_name = issue::loop_name(self_path);
         return match mode {
             Mode::Lead => role_lead(&issue, &loop_name, self_path),
+            Mode::Gate => role_gate(&issue, &loop_name, self_path),
             Mode::Allocate => role_extra(&issue, None, &loop_name, self_path),
             Mode::Explicit => role_extra(&issue, number, &loop_name, self_path),
         };

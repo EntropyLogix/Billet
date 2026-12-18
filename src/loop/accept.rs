@@ -48,7 +48,7 @@ fn audit_running(issue: &Issue) -> bool {
     let state = SessionState::new(issue);
     state.session_dirs().iter().any(|dir| {
         let role = issue::value(&dir.join("info"), "role").unwrap_or_default();
-        (matches!(role.as_str(), "lead" | "contract-audit") || role.starts_with("audit-"))
+        (matches!(role.as_str(), "lead" | "gate" | "contract-audit") || role.starts_with("audit-"))
             && state.session_running(dir)
     }) || status::audit_reports(
         &issue.path(&format!("review/{}", status::round_name(issue.rounds))),
@@ -589,6 +589,10 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             issue.id, issue.status
         );
         return crate::refuse(message.as_bytes(), Some(&next_step(&issue, &loop_name)));
+    }
+    if let Some(rel) = status::gate_accepted(&issue, issue.rounds) {
+        let (message, next) = status::gate_accepted_refusal(&issue, &rel, &loop_name);
+        return crate::refuse(&message, Some(&next));
     }
     if audit_running(&issue) {
         return crate::refuse(

@@ -351,6 +351,11 @@ impl Close {
             }
         }
         self.round = format!("{:02}", self.issue.rounds);
+        if let Some(rel) = status::gate_accepted(&self.issue, self.issue.rounds) {
+            let (message, next) = status::gate_accepted_refusal(&self.issue, &rel, &self.loop_name);
+            let line = [b"Next: ".as_slice(), next.as_slice()].concat();
+            return Err(refuse_lines(&message, &[line]));
+        }
         self.found_base = Vec::new();
         self.found_tip = Vec::new();
         self.branch_tip = Vec::new();

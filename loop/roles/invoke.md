@@ -39,9 +39,9 @@ output says, the same as when the person types the command.
 ## New session
 
 1. Run `{{LOOP}} session one ID ROLE`. ROLE is `design`, `arch`,
-   `dev`, `audit` or `close`. For an extra auditor:
+   `dev`, `audit`, `gate` or `close`. For an extra auditor:
    `{{LOOP}} session one ID audit --extra [N]`; give N only when the person
-   named it.
+   named it. For the gate auditor: `{{LOOP}} session one ID audit --gate`.
 2. Run `{{LOOP}} session wait ID`. It waits up to about 9 minutes. If it
    prints `running`, run it again.
 3. `question for the person in FILE`: give the full question to the

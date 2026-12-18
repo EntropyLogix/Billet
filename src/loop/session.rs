@@ -483,10 +483,13 @@ fn role_checks(
     form: &str,
     role: &str,
     extra: bool,
+    gate: bool,
     number: Option<&OsStr>,
     table: &[u8],
 ) -> Result<RoleCall, u8> {
     let id = run.issue.id.clone();
+    let gate = gate || role == "gate";
+    let role = if role == "gate" { "audit" } else { role };
     let mut number = number.map(|n| String::from_utf8_lossy(n.as_encoded_bytes()).into_owned());
     let (key, round, call) = match role {
         "design" | "arch" => {
@@ -560,7 +563,36 @@ fn role_checks(
         }
         "audit" => {
             let round = format!("{:02}", run.issue.rounds);
-            if run.issue.status != "review" {
+            if gate {
+                if run.issue.status != "review" {
+                    let message = match run.issue.status.as_str() {
+                        "open" => {
+                            format!("{id} is open: start the developer handoff before audit.")
+                        }
+                        "claimed" => {
+                            format!("{id} is claimed: complete the developer handoff before audit.")
+                        }
+                        status => {
+                            format!("{id} is {status}: the gate can audit only an issue in review.")
+                        }
+                    };
+                    return Err(refuse_next(run, message.as_bytes()));
+                }
+                let dir_rel = format!("{}/review/round-{round}", run.issue.docs);
+                let dir = run.issue.path(&format!("review/round-{round}"));
+                if let Some((name, _)) = status::audit_reports(&dir)
+                    .into_iter()
+                    .find(|(name, _)| name != "gate")
+                {
+                    let rel = format!("{dir_rel}/audit-{name}.md");
+                    let message = format!(
+                        "round {round} already has the audit report {rel}; the gate audit is the first audit of a round."
+                    );
+                    let next = status::next_step(&run.issue, &run.loop_name);
+                    return Err(crate::refuse(message.as_bytes(), Some(&next)).unwrap_or(2));
+                }
+                ("gate".to_string(), round, format!("audit {id} --gate"))
+            } else if run.issue.status != "review" {
                 if extra {
                     return Err(refuse_next(
                         run,
@@ -606,18 +638,25 @@ fn role_checks(
                     }
                 }
                 ("contract-audit".to_string(), round, format!("audit {id}"))
-            } else if extra {
-                if number.is_none() {
-                    number = Some(free_auditor(&run.issue, &round));
-                }
-                let n = number.clone().unwrap_or_default();
-                (
-                    format!("audit-{n}"),
-                    round,
-                    format!("audit {id} --extra {n}"),
-                )
             } else {
-                ("lead".to_string(), round, format!("audit {id}"))
+                if let Some(rel) = status::gate_accepted(&run.issue, run.issue.rounds) {
+                    let (message, next) =
+                        status::gate_accepted_refusal(&run.issue, &rel, &run.loop_name);
+                    return Err(crate::refuse(&message, Some(&next)).unwrap_or(2));
+                }
+                if extra {
+                    if number.is_none() {
+                        number = Some(free_auditor(&run.issue, &round));
+                    }
+                    let n = number.clone().unwrap_or_default();
+                    (
+                        format!("audit-{n}"),
+                        round,
+                        format!("audit {id} --extra {n}"),
+                    )
+                } else {
+                    ("lead".to_string(), round, format!("audit {id}"))
+                }
             }
         }
         "close" => {
@@ -642,7 +681,7 @@ fn role_checks(
         _ => {
             return Err(refuse_next(
                 run,
-                format!("unknown role \"{role}\"; use design, arch, dev, audit, or close")
+                format!("unknown role \"{role}\"; use design, arch, dev, audit, gate, or close")
                     .as_bytes(),
             ));
         }
@@ -654,6 +693,18 @@ fn role_checks(
     };
     let setting = table_setting(table, lookup);
     let Some(setting) = setting else {
+        if lookup == "gate" {
+            let mut next = b"Next: the person runs ".to_vec();
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" config to add a \"gate\" role");
+            return Err(deny(
+                format!(
+                    "the profile of {id} has no gate role; the gate auditor needs a \"gate\" entry."
+                )
+                .as_bytes(),
+                &[next],
+            ));
+        }
         let count = text::lines(table)
             .filter(|line| line.starts_with(b"audit-"))
             .count();
@@ -751,14 +802,15 @@ pub(crate) fn prepare_engine_role(
     notes_before: usize,
     extra_number: Option<&str>,
 ) -> io::Result<Result<PreparedEngineRole, u8>> {
-    let (command_role, extra, number) = match role_key {
-        "designer" => ("design", false, None),
-        "architect" => ("arch", false, None),
-        "contract-audit" => ("audit", false, None),
-        "dev" => ("dev", false, None),
-        "lead" => ("audit", false, None),
-        "closer" => ("close", false, None),
-        key if key.starts_with("audit-") => ("audit", true, extra_number),
+    let (command_role, extra, gate, number) = match role_key {
+        "designer" => ("design", false, false, None),
+        "architect" => ("arch", false, false, None),
+        "contract-audit" => ("audit", false, false, None),
+        "dev" => ("dev", false, false, None),
+        "gate" => ("audit", false, true, None),
+        "lead" => ("audit", false, false, None),
+        "closer" => ("close", false, false, None),
+        key if key.starts_with("audit-") => ("audit", true, false, extra_number),
         _ => {
             let message = format!("unknown engine role \"{role_key}\"");
             return Ok(Err(refuse_next(run, message.as_bytes())));
@@ -778,6 +830,7 @@ pub(crate) fn prepare_engine_role(
         "engine",
         command_role,
         extra,
+        gate,
         number_os.as_deref(),
         table.as_bytes(),
     ) {
@@ -1095,11 +1148,18 @@ fn limit_refusal(agent: &str, limit: usize) -> u8 {
 }
 
 fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
-    let usage = b"usage: blt-loop session start ID ROLE [--extra N]";
-    let (id, role, extra, number) = match rest.len() {
-        2 => (&rest[0], &rest[1], false, None),
-        4 if rest[1].as_encoded_bytes() == b"audit" && rest[2].as_encoded_bytes() == b"--extra" => {
-            (&rest[0], &rest[1], true, Some(&rest[3]))
+    let usage = b"usage: blt-loop session start ID ROLE [--extra N] [--gate]";
+    let (id, role, extra, gate, number) = match rest {
+        [id, role] => (id, role, false, false, None),
+        [id, role, flag]
+            if role.as_encoded_bytes() == b"audit" && flag.as_encoded_bytes() == b"--gate" =>
+        {
+            (id, role, false, true, None)
+        }
+        [id, role, flag, number]
+            if role.as_encoded_bytes() == b"audit" && flag.as_encoded_bytes() == b"--extra" =>
+        {
+            (id, role, true, false, Some(number))
         }
         _ => return Ok(deny(usage, &[])),
     };
@@ -1122,6 +1182,7 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
         "start",
         &role_text,
         extra,
+        gate,
         number.map(|n| &**n),
         &table,
     ) {
@@ -1230,24 +1291,30 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
 }
 
 fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
-    let usage = b"usage: blt-loop session one ID ROLE [--extra [N]]";
+    let usage = b"usage: blt-loop session one ID ROLE [--extra [N]] [--gate]";
     if rest.len() < 2 || rest.len() > 4 {
         return Ok(deny(usage, &[]));
     }
     let role = &rest[1];
     let mut extra = false;
+    let mut gate = false;
     let mut number = None;
-    if rest.len() >= 3 {
-        if role.as_encoded_bytes() != b"audit" || rest[2].as_encoded_bytes() != b"--extra" {
-            return Ok(deny(usage, &[]));
+    match rest.len() {
+        2 => {}
+        3 if role.as_encoded_bytes() == b"audit" && rest[2].as_encoded_bytes() == b"--gate" => {
+            gate = true;
         }
-        extra = true;
-        if rest.len() == 4 {
+        3 if role.as_encoded_bytes() == b"audit" && rest[2].as_encoded_bytes() == b"--extra" => {
+            extra = true;
+        }
+        4 if role.as_encoded_bytes() == b"audit" && rest[2].as_encoded_bytes() == b"--extra" => {
+            extra = true;
             if let Err(code) = extra_number(&rest[3], usage) {
                 return Ok(code);
             }
             number = Some(&rest[3]);
         }
+        _ => return Ok(deny(usage, &[])),
     }
     let mut run = match Run::load(rest[0].as_os_str(), here, self_path) {
         Ok(run) => run,
@@ -1297,6 +1364,7 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
         "one",
         &role_text,
         extra,
+        gate,
         number.map(|n| &**n),
         &roles.table,
     ) {

@@ -798,6 +798,40 @@ pub(crate) fn contract_verdict(issue: &Issue) -> String {
     }
 }
 
+pub(crate) fn gate_report_rel(issue: &Issue, round: i64) -> String {
+    format!("{}/review/{}/audit-gate.md", issue.docs, round_name(round))
+}
+
+pub(crate) fn gate_verdict_of(issue: &Issue, round: i64) -> Option<String> {
+    let path = issue.root.join(gate_report_rel(issue, round));
+    path.is_file().then(|| verdict(&path))
+}
+
+pub(crate) fn gate_accepted(issue: &Issue, round: i64) -> Option<String> {
+    let rel = gate_report_rel(issue, round);
+    let path = issue.root.join(&rel);
+    let refused =
+        path.is_file() && matches!(verdict(&path).as_str(), "accepted" | "accepted with notes");
+    refused.then_some(rel)
+}
+
+pub(crate) fn gate_accepted_refusal(
+    issue: &Issue,
+    rel: &str,
+    loop_name: &[u8],
+) -> (Vec<u8>, Vec<u8>) {
+    let verdict_text = verdict(&issue.root.join(rel));
+    let message = format!(
+        "the gate report {rel} has the verdict \"{verdict_text}\"; the gate can not accept."
+    )
+    .into_bytes();
+    let mut next = loop_command(issue, loop_name);
+    next.extend_from_slice(
+        format!(" audit {} --gate (the gate repairs {rel})", issue.id).as_bytes(),
+    );
+    (message, next)
+}
+
 pub(crate) fn code_place(issue: &Issue, handoff: &str, out: &mut Vec<u8>) {
     let path = issue.root.join(handoff);
     if !path.is_file() {
@@ -1082,12 +1116,35 @@ impl<'a> Status<'a> {
                 let dir = issue.path(&format!("review/{round}"));
                 let decision = dir.join("decision.md");
                 let decided = decision.is_file().then(|| verdict(&decision));
-                if decided.as_deref() == Some("missing Verdict section") {
+                let gate_path = dir.join("audit-gate.md");
+                let gate = gate_path.is_file().then(|| verdict(&gate_path));
+                let gate_rel = format!("{dir_rel}/audit-gate.md");
+                if matches!(gate.as_deref(), Some("accepted" | "accepted with notes")) {
                     let mut out = self.step("audit");
                     out.extend_from_slice(
-                        format!(" (the lead repairs {dir_rel}/decision.md: no ## Verdict heading)")
+                        format!(" --gate (the gate repairs {gate_rel}: the gate can not accept)")
                             .as_bytes(),
                     );
+                    return out;
+                }
+                if decided.as_deref() == Some("missing Verdict section") {
+                    let mut out = self.step("audit");
+                    if gate.as_deref() == Some("changes needed") {
+                        out.extend_from_slice(b" --gate");
+                        out.extend_from_slice(
+                            format!(
+                                " (the gate repairs {dir_rel}/decision.md: no ## Verdict heading)"
+                            )
+                            .as_bytes(),
+                        );
+                    } else {
+                        out.extend_from_slice(
+                            format!(
+                                " (the lead repairs {dir_rel}/decision.md: no ## Verdict heading)"
+                            )
+                            .as_bytes(),
+                        );
+                    }
                     return out;
                 }
                 for (name, path) in audit_reports(&dir) {
@@ -1096,7 +1153,12 @@ impl<'a> Status<'a> {
                     }
                     let rel = format!("{dir_rel}/audit-{name}.md");
                     let mut out = self.step("audit");
-                    if name == "lead" {
+                    if name == "gate" {
+                        out.extend_from_slice(b" --gate");
+                        out.extend_from_slice(
+                            format!(" (the gate repairs {rel}: no ## Verdict heading)").as_bytes(),
+                        );
+                    } else if name == "lead" {
                         out.extend_from_slice(
                             format!(" (the lead repairs {rel}: no ## Verdict heading)").as_bytes(),
                         );
@@ -1107,6 +1169,29 @@ impl<'a> Status<'a> {
                                 .as_bytes(),
                         );
                     }
+                    return out;
+                }
+                match gate.as_deref() {
+                    Some("in progress") => {
+                        let mut out = self.step("audit");
+                        out.extend_from_slice(b" --gate (the gate continues the round)");
+                        return out;
+                    }
+                    Some("unrecognized verdict") => {
+                        let mut out = self.step("audit");
+                        out.extend_from_slice(
+                            format!(" --gate (the gate repairs {gate_rel}: unrecognized verdict)")
+                                .as_bytes(),
+                        );
+                        return out;
+                    }
+                    _ => {}
+                }
+                if gate.as_deref() == Some("changes needed")
+                    && decided.as_deref() == Some("changes needed")
+                {
+                    let mut out = self.step("audit");
+                    out.extend_from_slice(b" --gate (the gate returns it with blt rework)");
                     return out;
                 }
                 if let Some(decided) = decided {
@@ -1296,6 +1381,7 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(issue) => issue,
         Err(code) => return Ok(code),
     };
+    let loop_name = loop_name(self_path);
     if args.len() == 2 {
         let raw = args[1].as_encoded_bytes();
         let wanted = raw
@@ -1313,9 +1399,21 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             msg.extend_from_slice(format!(" (review rounds: {}).", issue.rounds).as_bytes());
             return refuse(&msg);
         }
+        if issue.status == "review"
+            && let Some(rel) = gate_accepted(&issue, numeric)
+        {
+            let (message, next) = gate_accepted_refusal(&issue, &rel, &loop_name);
+            return crate::refuse(&message, Some(&next));
+        }
         let mut out = Vec::new();
         round_detail(&mut out, &issue, numeric);
         return io::stdout().write_all(&out).map(|_| 0);
+    }
+    if issue.status == "review"
+        && let Some(rel) = gate_accepted(&issue, issue.rounds)
+    {
+        let (message, next) = gate_accepted_refusal(&issue, &rel, &loop_name);
+        return crate::refuse(&message, Some(&next));
     }
     let mut out = Vec::new();
     out.extend_from_slice(format!("Issue: {} ({}", issue.id, issue.status).as_bytes());
@@ -1354,7 +1452,7 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let mut status = Status {
         issue: &issue,
         state: None,
-        loop_name: loop_name(self_path),
+        loop_name,
         handoff,
     };
     status.code_place(&mut out);
@@ -1432,10 +1530,10 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             out.extend_from_slice(b"  reports: none\n");
         } else {
             for (name, path) in reports {
-                let maker = if name == "lead" {
-                    "lead".to_string()
-                } else {
-                    format!("audit-{name}")
+                let maker = match name.as_str() {
+                    "lead" => "lead".to_string(),
+                    "gate" => "gate".to_string(),
+                    _ => format!("audit-{name}"),
                 };
                 out.extend_from_slice(
                     format!(
@@ -1450,11 +1548,18 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         }
         let decision = issue.root.join(format!("{dir}/decision.md"));
         if decision.is_file() {
+            let decision_maker = if gate_verdict_of(&issue, n).as_deref() == Some("changes needed")
+                && !issue.root.join(format!("{dir}/audit-lead.md")).is_file()
+            {
+                "gate"
+            } else {
+                "lead"
+            };
             out.extend_from_slice(
                 format!(
                     "  decision: {}{}\n",
                     summary(&decision, "Changes", "change"),
-                    made_by(&issue, "lead", &label)
+                    made_by(&issue, decision_maker, &label)
                 )
                 .as_bytes(),
             );

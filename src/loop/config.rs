@@ -313,6 +313,7 @@ fn profile(p: &str, value: &J, out: &mut Vec<String>) {
             "designer"
                 | "architect"
                 | "dev"
+                | "gate"
                 | "audit"
                 | "closer"
                 | "rounds"
@@ -360,7 +361,7 @@ fn profile(p: &str, value: &J, out: &mut Vec<String>) {
             out.push(format!("{p}: no \"{role}\" key"));
         }
     }
-    for role in ["designer", "architect", "dev", "closer"] {
+    for role in ["designer", "architect", "dev", "gate", "closer"] {
         if let Some(item) = value.get(role) {
             entry(&format!("{p}.{role}"), item, out);
         }
@@ -861,6 +862,9 @@ pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
         "dev",
         item.get("dev").unwrap_or(&J::Null),
     );
+    if let Some(gate) = item.get("gate") {
+        role_entries(&mut table, &mut agents, "gate", gate);
+    }
     let audit = item.get("audit").unwrap_or(&J::Null);
     role_entries(
         &mut table,
@@ -1348,6 +1352,53 @@ mod tests {
         assert!(table.contains("dev\tcodex\tm\te\ndev\tclaude\tm\te\n"));
         assert!(table.contains("closer\tclaude\ta\te\ncloser\tcodex\tb\te\n"));
         assert!(agents.contains("codex") && agents.contains("claude"));
+    }
+
+    #[test]
+    fn gate_profile_key_is_an_optional_role_entry() {
+        let value = &json::stream(
+            br#"{"supervisor":{"default":"p","profiles":{"p":{
+                "designer":{"agent":"claude","model":"m","effort":"e"},
+                "architect":{"agent":"claude","model":"m","effort":"e"},
+                "dev":{"agent":"claude","model":"m","effort":"e"},
+                "gate":{"agent":"claude","model":"m-gate","effort":"low"},
+                "audit":{"lead":{"agent":"claude","model":"m","effort":"e"},"extra":[]},
+                "closer":{"agent":"claude","model":"m","effort":"e"}
+            }}}}"#,
+        )
+        .unwrap()[0];
+        assert!(loop_problems(value, "").is_empty());
+        let profile_value = value
+            .get("supervisor")
+            .and_then(|v| v.get("profiles"))
+            .and_then(|v| v.get("p"))
+            .unwrap();
+        let (table, agents) = profile_table(profile_value);
+        assert!(table.contains("gate\tclaude\tm-gate\tlow\n"), "{table}");
+        assert!(agents.contains("claude"));
+        let bad = value
+            .tojson()
+            .replace(r#""model":"m-gate""#, r#""model":"m-gate","x":1"#);
+        let bad = &json::stream(bad.as_bytes()).unwrap()[0];
+        assert!(
+            loop_problems(bad, "")
+                .iter()
+                .any(|line| line == "supervisor.profiles.p.gate: unknown key \"x\""),
+            "{:?}",
+            loop_problems(bad, "")
+        );
+        let listed =
+            json::stream(br#"{"gate":[],"designer":{"agent":"claude","model":"m","effort":"e"}}"#)
+                .unwrap()[0]
+                .clone();
+        let mut problems = Vec::new();
+        profile("p", &listed, &mut problems);
+        assert!(
+            problems
+                .iter()
+                .any(|line| line == "p.gate: empty list; give at least one role entry"),
+            "{problems:?}"
+        );
     }
 
     #[test]

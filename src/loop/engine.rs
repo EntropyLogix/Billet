@@ -3,7 +3,7 @@ mod driver;
 use crate::issue::{self, Issue};
 use crate::session::{self, Run, Setting};
 use crate::session_state::{self, SessionState};
-use crate::{os_from_bytes, text};
+use crate::{os_from_bytes, status, text};
 use serde_json::{Value, json};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -225,6 +225,181 @@ pub(crate) fn progress_set(state: &SessionState, key: &str, value: &str) -> io::
     let tmp = state.dir.join("engine.loop-tmp");
     fs::write(&tmp, out)?;
     fs::rename(&tmp, &path)
+}
+
+pub(crate) fn role_round(issue: &Issue, role_key: &str) -> String {
+    match role_key {
+        "dev" => format!("{:02}", issue.rounds + 1),
+        _ => format!("{:02}", issue.rounds),
+    }
+}
+
+fn peak_wait_markers(state: &SessionState) -> Vec<String> {
+    progress_get(state, "waiting-peak")
+        .unwrap_or_default()
+        .split(';')
+        .filter(|marker| !marker.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+pub(crate) struct PeakWait {
+    pub(crate) agent: String,
+    pub(crate) time: String,
+}
+
+fn extra_report_valid(issue: &Issue, key: &str) -> bool {
+    let n = key.strip_prefix("audit-").unwrap_or_default();
+    let path = issue.path(&format!(
+        "review/{}/audit-{n}.md",
+        status::round_name(issue.rounds)
+    ));
+    path.is_file()
+        && !matches!(
+            issue::verdict(&path).as_str(),
+            "in progress" | "missing Verdict section" | "unrecognized verdict"
+        )
+}
+
+pub(crate) fn pending_extra_roles(issue: &Issue, state: &SessionState) -> Vec<String> {
+    let table = fs::read(&state.roles_file).unwrap_or_default();
+    extra_role_keys(&table)
+        .into_iter()
+        .filter(|key| !extra_report_valid(issue, key))
+        .collect()
+}
+
+fn preparation_role_needed(issue: &Issue, state: &SessionState, role_key: &str) -> bool {
+    let Some(prepared) = status::preparation_note(&issue.notes) else {
+        return false;
+    };
+    let designer_next = status::preparation_choice(&prepared, "designer") == "needed"
+        && issue::role_note("designer", &issue.notes).is_none();
+    match role_key {
+        "designer" => designer_next,
+        "architect" => {
+            !designer_next
+                && status::preparation_choice(&prepared, "architect") == "needed"
+                && issue::role_note("architect", &issue.notes).is_none()
+        }
+        "contract-audit" => !designer_next && driver::contract_audit_is_next(issue, state),
+        _ => false,
+    }
+}
+
+fn peak_wait_role_needed(
+    issue: &Issue,
+    state: &SessionState,
+    loop_name: &[u8],
+    role_key: &str,
+) -> bool {
+    let kind = status::next_step_kind(issue, loop_name);
+    let choice = status::preparation_note(&issue.notes);
+    let choice = choice.as_deref().and_then(status::prepared_auditors);
+    match role_key {
+        "dev" => kind == status::NextStep::Dev,
+        "designer" => {
+            kind == status::NextStep::Design
+                || (kind == status::NextStep::Dev
+                    && preparation_role_needed(issue, state, role_key))
+        }
+        "architect" => {
+            kind == status::NextStep::Arch
+                || (kind == status::NextStep::Dev
+                    && preparation_role_needed(issue, state, role_key))
+        }
+        "contract-audit" => {
+            kind == status::NextStep::ContractAudit
+                || (kind == status::NextStep::Dev
+                    && preparation_role_needed(issue, state, role_key))
+        }
+        "closer" => matches!(kind, status::NextStep::Close | status::NextStep::Finish),
+        "lead" => {
+            kind == status::NextStep::Lead
+                && (choice != Some("extra") || pending_extra_roles(issue, state).is_empty())
+        }
+        key if key.starts_with("audit-") => {
+            kind == status::NextStep::Lead
+                && choice == Some("extra")
+                && pending_extra_roles(issue, state)
+                    .iter()
+                    .any(|item| item == key)
+        }
+        _ => false,
+    }
+}
+
+fn peak_wait_needed(
+    issue: &Issue,
+    state: &SessionState,
+    loop_name: &[u8],
+    marker: &str,
+) -> Option<PeakWait> {
+    let mut parts = marker.split('|');
+    let role = parts.next()?;
+    let round = parts.next()?;
+    let agent = parts.next()?.to_string();
+    let time = parts.next()?.to_string();
+    if parts.next().is_some()
+        || round != role_round(issue, role)
+        || !peak_wait_role_needed(issue, state, loop_name, role)
+    {
+        return None;
+    }
+    Some(PeakWait { agent, time })
+}
+
+pub(crate) fn peak_wait_active(
+    issue: &Issue,
+    state: &SessionState,
+    loop_name: &[u8],
+) -> Vec<PeakWait> {
+    let now = billet::clock::stamp_minute_from_unix(billet::clock::unix_now());
+    peak_wait_markers(state)
+        .into_iter()
+        .filter_map(|marker| peak_wait_needed(issue, state, loop_name, &marker))
+        .filter(|wait| wait.time > now)
+        .collect()
+}
+
+pub(crate) fn peak_wait_pending(issue: &Issue, state: &SessionState, loop_name: &[u8]) -> bool {
+    peak_wait_markers(state)
+        .into_iter()
+        .any(|marker| peak_wait_needed(issue, state, loop_name, &marker).is_some())
+}
+
+pub(crate) fn peak_wait_has(state: &SessionState, marker: &str) -> bool {
+    peak_wait_markers(state).iter().any(|item| item == marker)
+}
+
+pub(crate) fn peak_wait_add(state: &SessionState, marker: &str) -> io::Result<()> {
+    let mut markers = peak_wait_markers(state);
+    if markers.iter().any(|item| item == marker) {
+        return Ok(());
+    }
+    let mut parts = marker.split('|');
+    let prefix = format!(
+        "{}|{}|",
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default()
+    );
+    markers.retain(|item| !item.starts_with(&prefix));
+    markers.push(marker.to_string());
+    progress_set(state, "waiting-peak", &markers.join(";"))
+}
+
+pub(crate) fn peak_wait_clear_role(state: &SessionState, role_key: &str) -> io::Result<()> {
+    let mut markers = peak_wait_markers(state);
+    let before = markers.len();
+    markers.retain(|marker| marker.split('|').next() != Some(role_key));
+    if markers.len() == before {
+        return Ok(());
+    }
+    progress_set(state, "waiting-peak", &markers.join(";"))
+}
+
+pub(crate) fn peak_wait_clear(state: &SessionState) -> io::Result<()> {
+    progress_set(state, "waiting-peak", "")
 }
 
 #[derive(Clone, Debug)]
@@ -804,10 +979,19 @@ pub(crate) fn table_settings(table: &[u8], key: &str) -> Vec<Setting> {
         if fields.next() != Some(key.as_bytes()) {
             continue;
         }
+        let agent = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
+        let model = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
+        let effort = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
+        let peak = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
         out.push(Setting {
-            agent: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
-            model: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
-            effort: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
+            agent,
+            model,
+            effort,
+            peak: if peak.is_empty() {
+                None
+            } else {
+                crate::peak::Peak::parse(&peak)
+            },
         });
     }
     out

@@ -27,11 +27,34 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-fn utc_now() -> (i64, u32, u32, u32, u32, u32) {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * if m > 2 { m - 3 } else { m + 9 } + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn parse_unix(iso: &str) -> Option<i64> {
+    if iso.len() != 20 || !valid_timestamp(iso) {
+        return None;
+    }
+    let y = digits(iso, 0, 4)?;
+    let m = digits(iso, 5, 2)?;
+    let d = digits(iso, 8, 2)?;
+    let hh = digits(iso, 11, 2)?;
+    let mm = digits(iso, 14, 2)?;
+    let ss = digits(iso, 17, 2)?;
+    Some(days_from_civil(y, m, d) * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
+fn fixed_unix() -> Option<i64> {
+    let raw = std::env::var_os("BLT_LOOP_TEST_NOW")?;
+    parse_unix(raw.to_str()?)
+}
+
+fn parts_from_unix(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
@@ -45,6 +68,19 @@ fn utc_now() -> (i64, u32, u32, u32, u32, u32) {
     )
 }
 
+fn utc_now() -> (i64, u32, u32, u32, u32, u32) {
+    parts_from_unix(unix_now())
+}
+
+pub fn unix_now() -> i64 {
+    fixed_unix().unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64
+    })
+}
+
 pub fn now_iso() -> String {
     let (y, m, d, hh, mm, ss) = utc_now();
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
@@ -53,6 +89,11 @@ pub fn now_iso() -> String {
 pub fn now_stamp() -> String {
     let (y, m, d, hh, mm, ss) = utc_now();
     format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02} UTC")
+}
+
+pub fn stamp_minute_from_unix(secs: i64) -> String {
+    let (y, m, d, hh, mm, _) = parts_from_unix(secs);
+    format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02} UTC")
 }
 
 pub fn history_stamp(iso: &str) -> Option<String> {

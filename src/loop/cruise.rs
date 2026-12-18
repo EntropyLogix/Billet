@@ -9,7 +9,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const USAGE: &[u8] = b"usage: blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] | blt-loop navigate cruise stop [ID...]";
+const USAGE: &[u8] = b"usage: blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]";
 
 fn deny(message: &[u8], lines: &[Vec<u8>]) -> u8 {
     close::refuse_lines(message, lines)
@@ -20,6 +20,7 @@ struct Options {
     profile: Option<String>,
     parallel: Option<String>,
     rounds: Option<String>,
+    allow_peak: bool,
 }
 
 fn parse_options(args: &[OsString]) -> Result<Options, u8> {
@@ -28,11 +29,19 @@ fn parse_options(args: &[OsString]) -> Result<Options, u8> {
         profile: None,
         parallel: None,
         rounds: None,
+        allow_peak: false,
     };
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_encoded_bytes();
         match arg {
+            b"--allow-peak" => {
+                if options.allow_peak {
+                    return Err(deny(USAGE, &[]));
+                }
+                options.allow_peak = true;
+                index += 1;
+            }
             b"--profile" | b"--parallel" | b"--rounds" => {
                 if index + 1 >= args.len() {
                     return Err(deny(USAGE, &[]));
@@ -174,7 +183,7 @@ fn new_issue_state(
     engine::reset_issue_state(issue, "cruise", table, roles, limit, started)
 }
 
-fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Option<String> {
+fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) -> Option<String> {
     let issue = load_issue(root, blt_dir, id).ok()?;
     let state = SessionState::new(&issue);
     match state.run_state().as_str() {
@@ -204,6 +213,13 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Option<String> {
             ));
         }
     }
+    let waiting = engine::peak_wait_active(&issue, &state, loop_name);
+    if let Some(marker) = waiting.iter().min_by_key(|marker| marker.time.clone()) {
+        return Some(format!(
+            "  {id}  waits until {} ({})",
+            marker.time, marker.agent
+        ));
+    }
     if let Some(waiting) = engine::progress_get(&state, "waiting-close")
         && !waiting.is_empty()
         && let Some(holder) = waiting.rsplit('|').next()
@@ -213,8 +229,9 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Option<String> {
     if let Some(agent) = engine::waiting_agent(&state) {
         return Some(format!("  {id}  waits for agent {agent}"));
     }
-    if state.session_dirs().is_empty()
-        && engine::progress_get(&state, "started").as_deref() != Some("1")
+    if engine::peak_wait_pending(&issue, &state, loop_name)
+        || (state.session_dirs().is_empty()
+            && engine::progress_get(&state, "started").as_deref() != Some("1"))
     {
         return Some(format!("  {id}  waits for a free place"));
     }
@@ -231,11 +248,16 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Option<String> {
     }
 }
 
-fn issue_table(root: &Path, blt_dir: Option<&[u8]>, paths: &engine::CruisePaths) -> Vec<u8> {
+fn issue_table(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    paths: &engine::CruisePaths,
+    loop_name: &[u8],
+) -> Vec<u8> {
     let mut out = b"Issues:\n".to_vec();
     let ids = engine::with_queue_lock(paths, || engine::read_queue(paths)).unwrap_or_default();
     for id in ids {
-        if let Some(row) = table_row(root, blt_dir, &id) {
+        if let Some(row) = table_row(root, blt_dir, &id, loop_name) {
             out.extend_from_slice(row.as_bytes());
             out.push(b'\n');
         }
@@ -319,13 +341,13 @@ fn wait_cruise(
     if ended {
         out.extend_from_slice(b"Next: none\n");
     } else if !stops.is_empty() {
-        out.extend_from_slice(&issue_table(root, blt_dir, paths));
+        out.extend_from_slice(&issue_table(root, blt_dir, paths, loop_name));
         out.extend_from_slice(
             format!("Next: answer each stop above, then run {loop_cmd} navigate cruise again\n")
                 .as_bytes(),
         );
     } else {
-        out.extend_from_slice(&issue_table(root, blt_dir, paths));
+        out.extend_from_slice(&issue_table(root, blt_dir, paths, loop_name));
         out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
     }
     let mut stdout = io::stdout().lock();
@@ -389,11 +411,13 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     let run_exists = paths.settings.is_file() && !paths.end.is_file();
     if run_exists {
-        let any_option =
-            options.profile.is_some() || options.parallel.is_some() || options.rounds.is_some();
+        let any_option = options.profile.is_some()
+            || options.parallel.is_some()
+            || options.rounds.is_some()
+            || options.allow_peak;
         if any_option {
             let message =
-                b"a cruise run is running; --parallel, --profile and --rounds apply to a new run.";
+                b"a cruise run is running; --parallel, --profile, --rounds and --allow-peak apply to a new run.";
             let mut next = b"Next: run ".to_vec();
             next.extend_from_slice(&loop_name);
             next.extend_from_slice(
@@ -596,6 +620,10 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             "sessions".to_string(),
             roles.sessions.clone().unwrap_or_default(),
         ),
+        (
+            "allow_peak".to_string(),
+            if options.allow_peak { "1" } else { "0" }.to_string(),
+        ),
     ];
     engine::write_settings(&paths.settings, &settings)?;
     let mut header = Vec::new();
@@ -761,6 +789,7 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         engine::clear_stop(&state);
         engine::clear_answer(&state);
         engine::progress_set(&state, "waiting-close", "")?;
+        engine::peak_wait_clear(&state)?;
         let _ = close_lock::release_run(&issue.root, &issue.id);
         planned[idx] = Some((role, round));
     }

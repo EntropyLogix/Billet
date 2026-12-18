@@ -13,6 +13,7 @@ mod jq_text;
 mod json;
 mod navigate;
 mod paths;
+mod peak;
 mod proposals;
 mod receive;
 mod report;

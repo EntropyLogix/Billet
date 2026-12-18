@@ -145,12 +145,14 @@ time, with a default for each:
   acceptance, findings, changes and time. Keep quality notes in your
   notes: false findings and missed faults, with issue links.
 - Run issues with `{{LOOP}} navigate cruise [ID...] [--profile NAME]
-  [--parallel N] [--rounds N]`. One engine runs the whole loop for each
-  issue in a background process: designer, architect and contract audit
-  as the preparation note says, the developer, the extra auditors and
-  the lead, and the closer. `--parallel N` (or profile key `"parallel"`)
-  runs up to N issues at the same time. A stop of one issue does not stop
-  the others. Closes run one at a time.
+  [--parallel N] [--rounds N] [--allow-peak]`. One engine runs the whole
+  loop for each issue in a background process: designer, architect and
+  contract audit as the preparation note says, the developer, the extra
+  auditors and the lead, and the closer. `--parallel N` (or profile key
+  `"parallel"`) runs up to N issues at the same time; an issue with a
+  session running takes a place, also when another role waits for peak
+  hours, and an issue that only waits for peak hours takes no place. A stop
+  of one issue does not stop the others. Closes run one at a time.
 - The command starts or adds issues, waits up to about 9 minutes, prints
   every event since the last call, the `Issues:` table and `Next:`.
   Run it again with no options to wait again. `Next:` says what to do:
@@ -169,8 +171,20 @@ time, with a default for each:
   logs are in the loop state folder.
 - A role of a profile can be a list of agent entries. The engine starts
   the next agent when a role ends with a usage limit message and its
-  work is not done. On another failure it starts the same role once more,
-  then stops with `failed`.
+  work is not done. An entry that hit a usage limit does not start again
+  in the same round without an answer `again`, and `no agent left` comes
+  only when every entry hit a usage limit. On another failure it starts
+  the same role once more, then stops with `failed`.
+- An agent entry can have `peak_hours`: days and UTC time ranges in the
+  loop file. In the peak hours of its agent, cruise starts the next entry
+  of the role list that is not in peak. If no entry is free, it waits
+  until a peak ends and prints one line for each waiting role with the
+  agent and the time. After a usage limit, cruise takes the next entry
+  that is not in peak and did not hit a usage limit. Only if there is
+  none, it prints the same wait line and waits until the peak ends, then
+  starts the entry. A role that started before the peak goes on.
+  `--allow-peak` starts agents also in peak hours for one new run; it is
+  refused on a running run.
 - Add an issue when the person asks or agrees (`{{BLT}} add`); else use
   `--proposed`. The description is a contract: what is wrong, what must
   change, when it is done. Keep talk reasons in notes, not in the

@@ -83,15 +83,16 @@ the two modes differ only in who answers a stop and in `changes needed`
   `$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
   Windows `%APPDATA%\blt\loop.json`. A profile has every role and
   optional keys `"rounds"`, `"parallel"` and `"sessions"`; each entry has
-  `agent` (`claude`, `codex`, `agy`, `opencode` or `devin`), `model` and
-  `effort`. A role may be one entry or a list of entries. On a usage limit
-  the engine takes the next entry of the role's list in both modes; on
-  another non-zero exit it starts the same role once more in that round,
-  then stops with `failed`. Use `blt-loop config --show` to see the file;
-  problems are listed all at once. Without the file, every role runs in
-  the agent of the supervisor session with its default model and effort,
-  and one extra auditor runs. `--profile NAME` chooses another profile for
-  one run.
+  `agent` (`claude`, `codex`, `agy`, `opencode` or `devin`), `model`,
+  `effort` and optional `peak_hours` (cruise only, see
+  [Navigator](#navigator)). A role may be one entry or a list of entries.
+  On a usage limit the engine takes the next entry of the role's list in
+  both modes; on another non-zero exit it starts the same role once more
+  in that round, then stops with `failed`. Use `blt-loop config --show` to
+  see the file; problems are listed all at once. Without the file, every
+  role runs in the agent of the supervisor session with its default model
+  and effort, and one extra auditor runs. `--profile NAME` chooses another
+  profile for one run.
 - `"rounds"` limits review rounds and contract audits, each on its own;
   `--rounds N` comes before it; without both, 3. `"parallel"` (1 to 99)
   limits issues that run at the same time in cruise; `--parallel N` comes
@@ -674,7 +675,7 @@ the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so.
 
-`blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N]`
+`blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak]`
 runs issues in the background engine, in the cruise mode of
 `work`. The command starts a run or adds issues to the running one, waits
 up to about 9 minutes, prints every event since the last call, the
@@ -682,21 +683,27 @@ up to about 9 minutes, prints every event since the last call, the
 `Next:` says `run blt-loop navigate cruise again`, or `answer each stop
 above, then run ... again`, or `none` at the end of the run. A run that
 ended with events not yet read prints them and the end lines once, then is
-gone. `--profile`, `--parallel` and `--rounds` on a running run are refused.
+gone. `--profile`, `--parallel`, `--rounds` and `--allow-peak` on a running
+run are refused.
 An issue with a running `work` run or session is refused as today. Every
 step prints one line: role, agent, round, result. Agent logs are in the
 loop state folder, not in the repository.
 
 Cruise runs up to N issues at the same time: `--parallel N`, else the
-profile key `"parallel"` (1 to 99), else 1. An issue at a stop, waiting
-for the close lock, or waiting for an agent takes no place; an issue with
-a new answer goes before issues that did not start. A stop of one issue
-does not stop the others. Closes run one at a time in the project, also a
-close by hand. Cruise runs the same roles as `work`: the preparation
-roles the preparation note says, the developer, the extra auditors (all
-at once, then the lead) when the note says `auditors extra`, the lead,
-and the closer. On a usage limit it takes the next agent entry; on
-another failure it starts the role once more, then stops with `failed`.
+profile key `"parallel"` (1 to 99), else 1. An issue with a session
+running takes a place, also when another role waits for peak hours. An
+issue at a stop, an issue that only waits for peak hours, an issue waiting
+for an agent, or an issue that waits for the close lock takes no place;
+an issue with a new answer goes before issues that did not start. A stop
+of one issue does not stop the others.
+Closes run one at a time in the project, also a close by hand. Cruise runs
+the same roles as `work`: the preparation roles the preparation note says,
+the developer, the extra auditors (all at once, then the lead) when the
+note says `auditors extra`, the lead, and the closer. On a usage limit it
+takes the next agent entry; an entry that hit a usage limit does not start
+again in the same round without an answer `again`, and `no agent left`
+comes only when every entry hit a usage limit. On another failure it starts
+the role once more, then stops with `failed`.
 
 The profile key `"sessions"` (see [Supervisor](#supervisor)) limits how
 many sessions of one agent run at the same time in the project. When a
@@ -704,6 +711,34 @@ role would start and its agent is at the limit, the engine takes the next
 agent of the role's list that is free. If none is free, the issue waits
 and prints one `Step:` line that says it waits for the agent. It does not
 take one of the N places while it waits.
+
+An entry of a role list can have `peak_hours` (cruise only): a list of
+blocks with `days` and `hours`. `days` is a text of day names (`mon`, `tue`,
+`wed`, `thu`, `fri`, `sat`, `sun`) with commas and ranges, for example
+`mon-fri`; `hours` is a list of `HH:MM-HH:MM` ranges in UTC inside one day,
+for example `["01:00-04:00", "06:00-10:00"]`. Use `00:00-24:00` for the
+whole day. Example:
+
+```json
+"dev": [
+  {"agent": "claude", "model": "m1", "effort": "high",
+   "peak_hours": [{"days": "mon-fri",
+                   "hours": ["01:00-04:00", "06:00-10:00"]}]},
+  {"agent": "codex", "model": "m2", "effort": "high"}
+]
+```
+
+When a role would start in the peak hours of its agent, cruise starts the
+next entry of the role's list that is not in peak. If no entry is free, it
+waits until a peak ends and prints one line for each waiting role with the
+agent and the time, for example
+`Step: dev B1, agent claude, round 01, waits until 2026-12-21 04:00 UTC`.
+After a usage limit, cruise takes the next entry that is not in peak and
+did not hit a usage limit. Only if there is none, it prints the same wait
+line and waits until the peak ends, then starts the entry. A role that
+started before the peak goes on.
+`--allow-peak` starts agents also in peak hours for one new run; it is
+refused on a running run like `--profile`. Peak hours change cruise only.
 
 Cruise stops at a role question, the preparation and auditors choices, a
 contract audit limit, a conflict at close, and `changes needed`. Every

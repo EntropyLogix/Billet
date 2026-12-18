@@ -211,7 +211,7 @@ fn entry_one(p: &str, value: &J, out: &mut Vec<String>) {
         return;
     };
     for (key, _) in fields {
-        if !matches!(key.as_str(), "agent" | "model" | "effort") {
+        if !matches!(key.as_str(), "agent" | "model" | "effort" | "peak_hours") {
             out.push(format!("{p}: unknown key {}", tojson(key)));
         }
     }
@@ -248,6 +248,9 @@ fn entry_one(p: &str, value: &J, out: &mut Vec<String>) {
                 tojson(agent)
             ));
         }
+    }
+    if let Some(peak) = value.get("peak_hours") {
+        crate::peak::Peak::from_json(&format!("{p}.peak_hours"), peak, out);
     }
 }
 
@@ -665,18 +668,29 @@ pub(crate) fn role_row<'a>(
 ) {
     let model = item.get("model").and_then(J::str).unwrap_or_default();
     let effort = item.get("effort").and_then(J::str).unwrap_or_default();
+    let peak = item
+        .get("peak_hours")
+        .and_then(crate::peak::canonical_json)
+        .unwrap_or_default();
+    let row = |agent: &str| {
+        if peak.is_empty() {
+            format!("{role}\t{agent}\t{model}\t{effort}")
+        } else {
+            format!("{role}\t{agent}\t{model}\t{effort}\t{peak}")
+        }
+    };
     match item.get("agent") {
         Some(J::Arr(list)) if !list.is_empty() => {
             for agent in list {
                 let agent = agent.str().unwrap_or_default();
                 agents.insert(agent);
-                let _ = writeln!(table, "{role}\t{agent}\t{model}\t{effort}");
+                let _ = writeln!(table, "{}", row(agent));
             }
         }
         _ => {
             let agent = item.get("agent").and_then(J::str).unwrap_or_default();
             agents.insert(agent);
-            let _ = writeln!(table, "{role}\t{agent}\t{model}\t{effort}");
+            let _ = writeln!(table, "{}", row(agent));
         }
     }
 }
@@ -723,6 +737,12 @@ pub(crate) fn role_rows(out: &mut impl Write, table: &[u8]) -> io::Result<()> {
         } else {
             effort
         })?;
+        let peak = fields.next().unwrap_or_default();
+        if !peak.is_empty() {
+            out.write_all(b", peak hours ")?;
+            out.write_all(peak)?;
+            out.write_all(b" UTC")?;
+        }
         out.write_all(b"\n")?;
     }
     Ok(())
@@ -1254,6 +1274,45 @@ mod tests {
         assert_eq!(
             problems(&mixed)[0],
             "supervisor.profiles.p.designer.effort: not a text"
+        );
+    }
+
+    #[test]
+    fn peak_hours_are_a_profile_entry_key() {
+        let text = r#"{"supervisor": {"default": "p", "profiles": {"p": {
+            "designer": {"agent": "claude", "model": "m", "effort": "e"},
+            "architect": {"agent": "claude", "model": "m", "effort": "e"},
+            "dev": {"agent": "claude", "model": "m", "effort": "e",
+                    "peak_hours": [{"days": "mon-fri", "hours": ["01:00-04:00", "06:00-10:00"]}]},
+            "audit": {"lead": {"agent": "claude", "model": "m", "effort": "e"}, "extra": []},
+            "closer": {"agent": "claude", "model": "m", "effort": "e"}
+        }}}}"#;
+        assert!(problems(text).is_empty());
+        let value = &json::stream(text.as_bytes()).unwrap()[0];
+        let profile = value
+            .get("supervisor")
+            .and_then(|v| v.get("profiles"))
+            .and_then(|v| v.get("p"))
+            .unwrap();
+        let (table, _) = profile_table(profile);
+        assert!(
+            table.contains("dev\tclaude\tm\te\tmon-fri 01:00-04:00,06:00-10:00\n"),
+            "{table}"
+        );
+        let mut shown = Vec::new();
+        role_rows(&mut shown, table.as_bytes()).unwrap();
+        let shown = String::from_utf8(shown).unwrap();
+        assert!(
+            shown.contains(
+                "  dev        claude, m, e, peak hours mon-fri 01:00-04:00,06:00-10:00 UTC\n"
+            ),
+            "{shown}"
+        );
+        let bad = text.replace(r#""days": "mon-fri""#, r#""days": "funday""#);
+        let found = problems(&bad);
+        assert_eq!(
+            found[0],
+            "supervisor.profiles.p.dev.peak_hours[0].days: unknown day \"funday\"; use mon, tue, wed, thu, fri, sat or sun"
         );
     }
 

@@ -92,6 +92,7 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
         agent: String::from_utf8_lossy(&agent).into_owned(),
         model: String::from_utf8_lossy(&model).into_owned(),
         effort: String::from_utf8_lossy(&effort).into_owned(),
+        peak: None,
     };
     let resumed = mode.as_encoded_bytes() == b"resume";
     let export =

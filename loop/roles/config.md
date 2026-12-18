@@ -48,11 +48,17 @@ issue in progress keeps the worktree its handoff records.
 - `supervisor` is optional. With no `supervisor`, every role runs in the
   agent of the person's session, with its default model and effort.
 - A profile has every role. Each entry has `agent` (`claude`, `codex`, `agy`,
-  `opencode` or `devin`), `model` and `effort`, and no other key. Nothing is
-  taken from another profile or role. For `opencode`, `model` is
+  `opencode` or `devin`), `model`, `effort` and optional `peak_hours`.
+  Nothing is taken from another profile or role. For `opencode`, `model` is
   `provider/model` and `effort` is its variant. For `devin`, `model` is a
   model UID or family name from `devin models list`; Devin has no effort
   option, so `effort` is ignored.
+- `peak_hours` has effect only in cruise. It is a list of blocks with
+  `days` and `hours`: days are `mon` to `sun` with commas and ranges, for
+  example `mon-fri`; hours are `HH:MM-HH:MM` in UTC inside one day, for
+  example `["01:00-04:00", "06:00-10:00"]`. In peak hours cruise takes the
+  next entry of the role list that is not in peak, or waits until the peak
+  ends. `--allow-peak` skips this for one run.
 - For `agy` and `devin`, `effort` may be `""`. For `agy`, the session gets
   no `--effort` and the model uses its own level. Use it when the model
   name has a level (for example `-low`) or is an Orchestrator model; these
@@ -103,9 +109,10 @@ issue in progress keeps the worktree its handoff records.
    are.
 6. Profile: make one only when the person wants one; a file with only
    `"invoke"` is valid. Ask its name, and the agent, model and effort of
-   each role (for `devin`, `effort` is ignored; use `""`), how many extra
-   auditors with which agents, and `rounds` (no key means 3). Do not make
-   up model names: you may propose one, and the person says yes to each.
+   each role (for `devin`, `effort` is ignored; use `""`), peak hours if
+   any, how many extra auditors with which agents, and `rounds` (no key
+   means 3). Do not make up model names: you may propose one, and the person
+   says yes to each.
    With two or more profiles, ask which profile each agent takes
    (`default` as an object, `*` for the rest). Keep the loop file's
    `navigator` (including `model`), `receive`, `navigator_commit` and

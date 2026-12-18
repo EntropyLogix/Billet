@@ -12910,6 +12910,12 @@ fi
 if [ -n "${FAKE_DIR:-}" ]; then
   printf '%s %s %s\n' "$role" "$name" "$id" >>"$FAKE_DIR/cruise-calls"
 fi
+for item in ${CRUISE_LIMIT_ISSUE:-}; do
+  if [ "$item" = "$role:$name:$id" ]; then
+    echo "usage limit reached" >&2
+    exit 0
+  fi
+done
 for pair in ${CRUISE_LIMIT:-}; do
   if [ "$pair" = "$role:$name" ]; then
     echo "usage limit reached" >&2
@@ -13225,6 +13231,47 @@ fn set_profile_value(s: &Supervised, edit: impl FnOnce(&mut Value)) {
 }
 
 #[cfg(unix)]
+fn cruise_setup_extras(name: &str, agents: &[&str], dev: &str, extras: &str) -> Supervised {
+    let s = cruise_setup(name, agents, dev);
+    let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
+    let dev: Value = serde_json::from_str(dev).unwrap();
+    let extras: Value = serde_json::from_str(extras).unwrap();
+    let profile = json!({
+        "supervisor": {
+            "default": "one",
+            "profiles": {
+                "one": {
+                    "designer": role("claude", "m-des", "low"),
+                    "architect": role("claude", "m-arc", "low"),
+                    "dev": dev,
+                    "audit": {
+                        "lead": role("claude", "m-lead", "high"),
+                        "extra": extras
+                    },
+                    "closer": role("claude", "m-clo", "low")
+                }
+            }
+        }
+    });
+    s.write_loop_file(&profile.to_string());
+    s
+}
+
+#[cfg(unix)]
+fn wait_for_events(s: &Supervised, done: impl Fn(&str) -> bool) -> String {
+    let path = cruise_dir(s).join("events");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if done(&text) {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "events not ready: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
 fn cruise_prepare(s: &Supervised, id: &str) {
     s.blt_ok(&[
         "note",
@@ -13262,6 +13309,23 @@ fn cruise_wait_until(
 #[cfg(unix)]
 fn cruise_finish(s: &Supervised, first: &[&str], env: &[(&str, &str)]) -> String {
     cruise_wait_until(s, first, env, |out| out.ends_with("Next: none\n"))
+}
+
+#[cfg(unix)]
+fn cruise_finish_at(s: &Supervised, first: &[&str], now: &str) -> String {
+    let env = [("BLT_LOOP_WAIT", "1"), ("BLT_LOOP_TEST_NOW", now)];
+    let mut all = s.ok(first, &env);
+    for _ in 0..40 {
+        if all.contains("Next: none\n") {
+            break;
+        }
+        let out = s.ok(&["navigate", "cruise"], &env);
+        all.push_str(&out);
+        if out.trim().is_empty() {
+            break;
+        }
+    }
+    all
 }
 
 #[cfg(unix)]
@@ -13766,6 +13830,1261 @@ fn loop_cruise_uses_the_next_agent_after_a_usage_limit() {
         "{out}"
     );
     assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_choose_the_agent_at_a_fixed_clock() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00","06:00-10:00"]}]},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("cruise-peak-clock", &["claude", "codex"], dev);
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains(
+            "  dev        claude, m1, low, peak hours mon-fri 01:00-04:00,06:00-10:00 UTC\n"
+        ),
+        "{shown}"
+    );
+    for (title, now, expected, other) in [
+        ("Peak before", "2026-12-21T00:59:00Z", "claude", "codex"),
+        ("Peak in", "2026-12-21T01:00:00Z", "codex", "claude"),
+        ("Peak after", "2026-12-21T04:00:00Z", "claude", "codex"),
+    ] {
+        let id = s.add(title);
+        cruise_prepare(&s, &id);
+        let out = cruise_finish_at(&s, &["navigate", "cruise", &id], now);
+        assert!(
+            out.contains(&format!(
+                "Step: dev {id}, agent {expected}, round 01, handoff written\n"
+            )),
+            "{title}: {out}"
+        );
+        assert!(
+            !out.contains(&format!(
+                "Step: dev {id}, agent {other}, round 01, started\n"
+            )),
+            "{title}: {out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "Step: closer {id}, agent claude, round 01, closed\n"
+            )),
+            "{title}: {out}"
+        );
+        assert!(out.ends_with("Next: none\n"), "{title}: {out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_wait_until_a_peak_ends() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}]"#;
+    let s = cruise_setup("cruise-peak-wait", &["claude"], dev);
+    let id = s.add("Peak wait");
+    cruise_prepare(&s, &id);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+    ];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    let wait_line =
+        format!("Step: dev {id}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    assert!(out.contains(&wait_line), "{out}");
+    assert!(
+        out.contains(&format!(
+            "  {id}  waits until 2026-12-21 04:00 UTC (claude)\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(!s.root.join("cruise-calls").exists());
+    let again = s.ok(&["navigate", "cruise"], &env);
+    assert!(
+        !again.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n"
+        )),
+        "wait line printed twice: {again}"
+    );
+    assert!(
+        !again.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{again}"
+    );
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let rest = cruise_finish_at(&s, &["navigate", "cruise"], "2026-12-21T04:00:00Z");
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(!rest.contains("waits until"), "{rest}");
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_allow_peak_switch() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}]"#;
+    let s = cruise_setup("cruise-peak-allow", &["claude"], dev);
+    let id = s.add("Peak allow");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish_at(
+        &s,
+        &["navigate", "cruise", &id, "--allow-peak"],
+        "2026-12-21T02:00:00Z",
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("waits until"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_keep_a_role_that_started_before_the_peak() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}]"#;
+    let s = cruise_setup("cruise-peak-running", &["claude"], dev);
+    let id = s.add("Peak running");
+    cruise_prepare(&s, &id);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T00:59:00Z"),
+        ("CRUISE_SLEEP", "dev:3"),
+    ];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let rest = cruise_finish_at(&s, &["navigate", "cruise"], "2026-12-21T01:30:00Z");
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        !rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev claude {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_wait_takes_no_parallel_place() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let closer = r#"{"agent":"claude","model":"m-clo","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}"#;
+    let s = cruise_setup_with("cruise-peak-place", &["claude"], dev, closer);
+    let first = s.add("Peak place first");
+    let second = s.add("Peak place second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+    ];
+    let first_wait =
+        format!("Step: closer {first}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let second_wait = format!(
+        "Step: closer {second}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n"
+    );
+    let second_dev = format!("Step: dev {second}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+        |out| out.contains(&first_wait) && out.contains(&second_wait),
+    );
+    let first_at = out.find(&first_wait).unwrap_or_else(|| panic!("{out}"));
+    let dev_at = out.find(&second_dev).unwrap_or_else(|| panic!("{out}"));
+    let second_at = out.find(&second_wait).unwrap_or_else(|| panic!("{out}"));
+    assert!(first_at < dev_at, "{out}");
+    assert!(dev_at < second_at, "{out}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert!(calls.contains(&format!("dev claude {second}\n")), "{calls}");
+    assert!(
+        calls.contains(&format!("lead claude {second}\n")),
+        "{calls}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_close_wait_releases_the_close_lock() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let closer = r#"[{"agent":"claude","model":"m-clo","effort":"low"},{"agent":"codex","model":"m-clo2","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}]"#;
+    let s = cruise_setup_with("cruise-peak-close-lock", &["claude", "codex"], dev, closer);
+    let first = s.add("Peak close first");
+    let second = s.add("Peak close second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let limit = format!("closer:claude:{first}");
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_LIMIT_ISSUE", limit.as_str()),
+    ];
+    let first_wait =
+        format!("Step: closer {first}, agent codex, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let second_closed = format!("Step: closer {second}, agent claude, round 01, closed\n");
+    let first_out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, "--parallel", "2"],
+        &env,
+        |out| out.contains(&first_wait),
+    );
+    assert!(
+        first_out.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, usage limit\n"
+        )),
+        "{first_out}"
+    );
+    assert!(first_out.contains(&first_wait), "{first_out}");
+    let added = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    let rest = cruise_wait_until(&s, &["navigate", "cruise"], &[], |out| {
+        out.contains(&second_closed)
+    });
+    let out = format!("{first_out}{added}{rest}");
+    assert!(out.contains(&second_closed), "{out}");
+    assert!(
+        !out.contains(&format!("waits for the close of {first}")),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!("waits for the close of {second}")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  {first}  waits until 2026-12-21 04:00 UTC (codex)\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &second)["status"], "closed");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert!(
+        calls.contains(&format!("closer claude {first}\n")),
+        "{calls}"
+    );
+    assert!(
+        calls.contains(&format!("closer claude {second}\n")),
+        "{calls}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_extra_auditors_print_each_wait_line_once() {
+    let peak = r#"{"days":"mon-fri","hours":["01:00-04:00"]}"#;
+    let extras = format!(
+        r#"[{{"agent":"claude","model":"m-e2","effort":"low","peak_hours":[{peak}]}},{{"agent":"codex","model":"m-e3","effort":"low","peak_hours":[{peak}]}}]"#
+    );
+    let s = cruise_setup_extras(
+        "cruise-peak-extras-wait",
+        &["claude", "codex"],
+        r#"[{"agent":"claude","model":"m1","effort":"low"}]"#,
+        &extras,
+    );
+    let id = s.add("Peak extras wait");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+    ];
+    let first_wait =
+        format!("Step: audit-2 {id}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let second_wait =
+        format!("Step: audit-3 {id}, agent codex, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let out = cruise_wait_until(&s, &["navigate", "cruise", &id], &env, |out| {
+        out.contains(&first_wait) && out.contains(&second_wait)
+    });
+    assert!(out.contains(&first_wait), "{out}");
+    assert!(out.contains(&second_wait), "{out}");
+    std::thread::sleep(Duration::from_millis(1200));
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    let events = fs::read_to_string(cruise_dir(&s).join("events")).unwrap();
+    assert_eq!(events.matches(&first_wait).count(), 1, "{events}");
+    assert_eq!(events.matches(&second_wait).count(), 1, "{events}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_extra_auditor_wait_line_stays_once_after_the_other_ends() {
+    let peak = r#"{"days":"mon-fri","hours":["01:00-04:00"]}"#;
+    let extras = format!(
+        r#"[{{"agent":"claude","model":"m-e2","effort":"low","peak_hours":[{peak}]}},{{"agent":"codex","model":"m-e3","effort":"low"}}]"#
+    );
+    let s = cruise_setup_extras(
+        "cruise-peak-extras-once",
+        &["claude", "codex"],
+        r#"[{"agent":"claude","model":"m1","effort":"low"}]"#,
+        &extras,
+    );
+    let id = s.add("Peak extras once");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+    ];
+    let first_wait =
+        format!("Step: audit-2 {id}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let second_done = format!("Step: audit-3 {id}, agent codex, round 01, no findings\n");
+    let out = cruise_wait_until(&s, &["navigate", "cruise", &id], &env, |out| {
+        out.contains(&first_wait) && out.contains(&second_done)
+    });
+    assert!(out.contains(&first_wait), "{out}");
+    assert!(out.contains(&second_done), "{out}");
+    std::thread::sleep(Duration::from_millis(600));
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    let events = fs::read_to_string(cruise_dir(&s).join("events")).unwrap();
+    assert_eq!(events.matches(&first_wait).count(), 1, "{events}");
+    assert_eq!(events.matches(&second_done).count(), 1, "{events}");
+    assert!(!events.contains(&format!("Step: lead {id}")), "{events}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_running_auditor_keeps_its_parallel_place() {
+    let peak = r#"{"days":"mon-fri","hours":["01:00-04:00"]}"#;
+    let extras = format!(
+        r#"[{{"agent":"claude","model":"m-e2","effort":"low"}},{{"agent":"codex","model":"m-e3","effort":"low","peak_hours":[{peak}]}}]"#
+    );
+    let s = cruise_setup_extras(
+        "cruise-peak-place-running",
+        &["claude", "codex"],
+        r#"[{"agent":"claude","model":"m1","effort":"low"}]"#,
+        &extras,
+    );
+    let first = s.add("Peak place running first");
+    let second = s.add("Peak place running second");
+    for id in [&first, &second] {
+        s.blt_ok(&[
+            "note",
+            id,
+            "--by",
+            "navigator",
+            "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+        ]);
+    }
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_SLEEP", "audit-extra:3"),
+    ];
+    let _ = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+    );
+    let started = format!("Step: audit-2 {first}, agent claude, round 01, started\n");
+    let done = format!("Step: audit-2 {first}, agent claude, round 01, no findings\n");
+    let second_dev = format!("Step: dev {second}, agent claude, round 01, started\n");
+    let events = wait_for_events(&s, |text| text.contains(&started));
+    assert!(!events.contains(&second_dev), "{events}");
+    std::thread::sleep(Duration::from_millis(500));
+    let events = fs::read_to_string(cruise_dir(&s).join("events")).unwrap();
+    assert!(!events.contains(&second_dev), "{events}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert!(!calls.contains(&format!(" {second}\n")), "{calls}");
+    let events = wait_for_events(&s, |text| text.contains(&second_dev));
+    let done_at = events.find(&done).unwrap_or_else(|| panic!("{events}"));
+    let dev_at = events.find(&second_dev).unwrap();
+    assert!(done_at < dev_at, "{events}");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_waits_for_the_replaced_agent_after_a_usage_limit() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("cruise-peak-limit-wait", &["claude", "codex"], dev);
+    let id = s.add("Peak limit wait");
+    cruise_prepare(&s, &id);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_LIMIT", "dev:codex"),
+    ];
+    let _ = s.ok(&["navigate", "cruise", &id], &env);
+    let wait_line =
+        format!("Step: dev {id}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let stop_line = format!("Stop: {id} round 01: no agent left\n");
+    let events = wait_for_events(&s, |text| {
+        text.contains(&wait_line) || text.contains(&stop_line)
+    });
+    assert!(
+        events.contains(&format!(
+            "Step: dev {id}, agent codex, round 01, usage limit\n"
+        )),
+        "{events}"
+    );
+    assert!(events.contains(&wait_line), "{events}");
+    assert!(!events.contains(&stop_line), "{events}");
+    assert!(!events.contains("Agents tried:"), "{events}");
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let rest = cruise_finish(
+        &s,
+        &["navigate", "cruise"],
+        &[
+            ("BLT_LOOP_TEST_NOW", "2026-12-21T04:00:00Z"),
+            ("CRUISE_LIMIT", "dev:codex"),
+        ],
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(!rest.contains(&stop_line), "{rest}");
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev codex {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+    assert_eq!(
+        calls.matches(&format!("dev claude {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_close_wait_names_the_next_free_agent() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let closer = r#"[{"agent":"claude","model":"m-clo","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]},{"agent":"codex","model":"m-clo2","effort":"low"}]"#;
+    let s = cruise_setup_with("cruise-peak-close-name", &["claude", "codex"], dev, closer);
+    let first = s.add("Peak close name first");
+    let second = s.add("Peak close name second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_SLEEP", "closer:3"),
+    ];
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &env,
+        |out| out.contains("waits for the close of"),
+    );
+    let line = out
+        .lines()
+        .find(|line| line.contains("waits for the close of"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("agent codex"), "{out}");
+    assert!(line.starts_with("Step: closer "), "{line}");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_starts_a_waiting_auditor_while_another_runs() {
+    let peak = r#"{"days":"mon-fri","hours":["01:00-04:00"]}"#;
+    let extras = format!(
+        r#"[{{"agent":"claude","model":"m-e2","effort":"low"}},{{"agent":"codex","model":"m-e3","effort":"low","peak_hours":[{peak}]}}]"#
+    );
+    let s = cruise_setup_extras(
+        "cruise-peak-extras-end",
+        &["claude", "codex"],
+        r#"[{"agent":"claude","model":"m1","effort":"low"}]"#,
+        &extras,
+    );
+    let id = s.add("Peak extras end");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_SLEEP", "audit-extra:4"),
+    ];
+    let audit2_started = format!("Step: audit-2 {id}, agent claude, round 01, started\n");
+    let wait_line =
+        format!("Step: audit-3 {id}, agent codex, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let out = cruise_wait_until(&s, &["navigate", "cruise", &id], &env, |out| {
+        out.contains(&audit2_started) && out.contains(&wait_line)
+    });
+    assert!(out.contains(&audit2_started), "{out}");
+    assert!(out.contains(&wait_line), "{out}");
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let after_peak = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T04:01:00Z"),
+        ("CRUISE_SLEEP", "audit-extra:4"),
+    ];
+    let audit2_done = format!("Step: audit-2 {id}, agent claude, round 01, no findings\n");
+    let audit3_started = format!("Step: audit-3 {id}, agent codex, round 01, started\n");
+    let audit3_done = format!("Step: audit-3 {id}, agent codex, round 01, no findings\n");
+    let lead_started = format!("Step: lead {id}, agent claude, round 01, started\n");
+    let rest = cruise_wait_until(&s, &["navigate", "cruise"], &after_peak, |out| {
+        out.contains(&lead_started)
+    });
+    let audit3_at = rest
+        .find(&audit3_started)
+        .unwrap_or_else(|| panic!("{rest}"));
+    let audit2_at = rest.find(&audit2_done).unwrap_or_else(|| panic!("{rest}"));
+    let audit3_done_at = rest.find(&audit3_done).unwrap_or_else(|| panic!("{rest}"));
+    let lead_at = rest.find(&lead_started).unwrap_or_else(|| panic!("{rest}"));
+    assert!(audit3_at < audit2_at, "{rest}");
+    assert!(audit2_at < lead_at, "{rest}");
+    assert!(audit3_done_at < lead_at, "{rest}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("audit-extra claude {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+    assert_eq!(
+        calls.matches(&format!("audit-extra codex {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+    if !rest.ends_with("Next: none\n") {
+        let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+        assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_table_shows_no_wait_time_after_the_peak() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}]"#;
+    let s = cruise_setup("cruise-peak-row-free", &["claude"], dev);
+    let first = s.add("Peak row free first");
+    let second = s.add("Peak row free second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+    ];
+    let first_wait =
+        format!("Step: dev {first}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let second_wait =
+        format!("Step: dev {second}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+        |out| out.contains(&first_wait) && out.contains(&second_wait),
+    );
+    assert!(out.contains(&first_wait), "{out}");
+    assert!(out.contains(&second_wait), "{out}");
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let after = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T04:30:00Z"),
+        ("CRUISE_SLEEP", "dev:5"),
+    ];
+    let table = s.ok(&["navigate", "cruise"], &after);
+    assert!(
+        table.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{table}"
+    );
+    assert!(
+        table.contains(&format!("  {second}  waits for a free place\n")),
+        "{table}"
+    );
+    assert!(!table.contains("waits until"), "{table}");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_table_hides_a_wait_of_a_role_not_needed() {
+    let peak = r#"{"days":"mon-fri","hours":["01:00-04:00"]}"#;
+    let extras =
+        format!(r#"[{{"agent":"claude","model":"m-e2","effort":"low","peak_hours":[{peak}]}}]"#);
+    let s = cruise_setup_extras(
+        "cruise-peak-row-stale",
+        &["claude"],
+        r#"[{"agent":"claude","model":"m1","effort":"low"}]"#,
+        &extras,
+    );
+    let id = s.add("Peak row stale");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let pause = s.root.join("pause-file");
+    let pause_text = pause.to_string_lossy().into_owned();
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_HOLD", "lead:2"),
+        ("BLT_LOOP_TEST_PAUSE_FILE", pause_text.as_str()),
+    ];
+    let wait_line =
+        format!("Step: audit-2 {id}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let out = cruise_wait_until(&s, &["navigate", "cruise", &id], &env, |out| {
+        out.contains(&wait_line)
+    });
+    assert!(out.contains(&wait_line), "{out}");
+    let key = key_of(&s.main, &id);
+    let report = s
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/audit-2.md"));
+    fs::write(
+        report,
+        format!(
+            "# Audit: {id}, round 01 (auditor 2)\n\n## Verdict\n\nno findings\n\n## Code state\n\nok\n\n## Findings\n"
+        ),
+    )
+    .unwrap();
+    let lead_started = format!("Step: lead {id}, agent claude, round 01, started\n");
+    let events = wait_for_events(&s, |text| text.contains(&lead_started));
+    assert!(events.contains(&lead_started), "{events}");
+    fs::write(&pause, b"1\n").unwrap();
+    let lead_accepted = format!("Step: lead {id}, agent claude, round 01, accepted\n");
+    let events = wait_for_events(&s, |text| text.contains(&lead_accepted));
+    assert!(events.contains(&lead_accepted), "{events}");
+    let table = s.ok(
+        &["navigate", "cruise"],
+        &[
+            ("BLT_LOOP_WAIT", "0"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ],
+    );
+    assert!(table.contains(&format!("  {id}  ")), "{table}");
+    assert!(!table.contains("waits until"), "{table}");
+    let _ = fs::remove_file(&pause);
+    let rest = cruise_finish(
+        &s,
+        &["navigate", "cruise"],
+        &[("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z")],
+    );
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+}
+
+#[cfg(unix)]
+fn cruise_setup_lead(name: &str, agents: &[&str], dev: &str, lead: &str) -> Supervised {
+    let s = cruise_setup(name, agents, dev);
+    let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
+    let dev: Value = serde_json::from_str(dev).unwrap();
+    let lead: Value = serde_json::from_str(lead).unwrap();
+    let profile = json!({
+        "supervisor": {
+            "default": "one",
+            "profiles": {
+                "one": {
+                    "designer": role("claude", "m-des", "low"),
+                    "architect": role("claude", "m-arc", "low"),
+                    "dev": dev,
+                    "audit": {
+                        "lead": lead,
+                        "extra": []
+                    },
+                    "closer": role("claude", "m-clo", "low")
+                }
+            }
+        }
+    });
+    s.write_loop_file(&profile.to_string());
+    s
+}
+
+#[cfg(unix)]
+fn cruise_setup_preparation(
+    name: &str,
+    agents: &[&str],
+    designer: &str,
+    architect: &str,
+    lead: &str,
+) -> Supervised {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let s = cruise_setup(name, agents, dev);
+    let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
+    let dev: Value = serde_json::from_str(dev).unwrap();
+    let designer: Value = serde_json::from_str(designer).unwrap();
+    let architect: Value = serde_json::from_str(architect).unwrap();
+    let lead: Value = serde_json::from_str(lead).unwrap();
+    let profile = json!({
+        "supervisor": {
+            "default": "one",
+            "profiles": {
+                "one": {
+                    "designer": designer,
+                    "architect": architect,
+                    "dev": dev,
+                    "audit": {
+                        "lead": lead,
+                        "extra": []
+                    },
+                    "closer": role("claude", "m-clo", "low")
+                }
+            }
+        }
+    });
+    s.write_loop_file(&profile.to_string());
+    s
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_after_the_peak_waits_for_a_free_place() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let lead = r#"{"agent":"claude","model":"m-lead","effort":"high","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}"#;
+    let s = cruise_setup_lead("cruise-peak-after-place", &["claude"], dev, lead);
+    let waiting = s.add("Peak after place waiting");
+    let holder = s.add("Peak after place holder");
+    cruise_prepare(&s, &waiting);
+    cruise_prepare(&s, &holder);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_SLEEP", "dev:6"),
+    ];
+    let wait_line =
+        format!("Step: lead {waiting}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let holder_dev = format!("Step: dev {holder}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &waiting, &holder, "--parallel", "1"],
+        &env,
+        |out| out.contains(&wait_line) && out.contains(&holder_dev),
+    );
+    assert!(out.contains(&wait_line), "{out}");
+    assert!(out.contains(&holder_dev), "{out}");
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let rest = cruise_finish_at(&s, &["navigate", "cruise"], "2026-12-21T04:30:00Z");
+    let holder_done = format!("Step: dev {holder}, agent claude, round 01, handoff written\n");
+    let holder_closed = format!("Step: closer {holder}, agent claude, round 01, closed\n");
+    let waiting_lead = format!("Step: lead {waiting}, agent claude, round 01, started\n");
+    let waiting_closer = format!("Step: closer {waiting}, agent claude, round 01, started\n");
+    let holder_done_at = rest.find(&holder_done).unwrap_or_else(|| panic!("{rest}"));
+    let holder_closed_at = rest
+        .find(&holder_closed)
+        .unwrap_or_else(|| panic!("{rest}"));
+    let lead_at = rest.find(&waiting_lead).unwrap_or_else(|| panic!("{rest}"));
+    let closer_at = rest
+        .find(&waiting_closer)
+        .unwrap_or_else(|| panic!("{rest}"));
+    assert!(holder_closed_at < lead_at, "{rest}");
+    assert!(holder_done_at < lead_at, "{rest}");
+    assert!(holder_done_at < closer_at, "{rest}");
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    assert_eq!(show_value(&s.main, &waiting)["status"], "closed");
+    assert_eq!(show_value(&s.main, &holder)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_table_shows_a_free_place_wait_for_a_started_issue() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let lead = r#"{"agent":"claude","model":"m-lead","effort":"high","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}"#;
+    let s = cruise_setup_lead("cruise-peak-row-started", &["claude"], dev, lead);
+    let waiting = s.add("Peak row started waiting");
+    let holder = s.add("Peak row started holder");
+    cruise_prepare(&s, &waiting);
+    cruise_prepare(&s, &holder);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_SLEEP", "dev:6"),
+    ];
+    let wait_line =
+        format!("Step: lead {waiting}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let holder_dev = format!("Step: dev {holder}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &waiting, &holder, "--parallel", "1"],
+        &env,
+        |out| out.contains(&wait_line) && out.contains(&holder_dev),
+    );
+    assert!(out.contains(&wait_line), "{out}");
+    assert!(out.contains(&holder_dev), "{out}");
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let after = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T04:30:00Z"),
+    ];
+    let table = s.ok(&["navigate", "cruise"], &after);
+    assert!(
+        table.contains(&format!("  {holder}  dev, round 01, running (claude)\n")),
+        "{table}"
+    );
+    assert!(
+        table.contains(&format!("  {waiting}  waits for a free place\n")),
+        "{table}"
+    );
+    assert!(!table.contains("waits until"), "{table}");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_extra_after_the_peak_stops_on_a_fingerprint_mismatch() {
+    let peak = r#"{"days":"mon-fri","hours":["01:00-04:00"]}"#;
+    let extras = format!(
+        r#"[{{"agent":"claude","model":"m-e2","effort":"low"}},{{"agent":"codex","model":"m-e3","effort":"low","peak_hours":[{peak}]}}]"#
+    );
+    let s = cruise_setup_extras(
+        "cruise-peak-extras-fingerprint",
+        &["claude", "codex"],
+        r#"[{"agent":"claude","model":"m1","effort":"low"}]"#,
+        &extras,
+    );
+    let id = s.add("Peak extras fingerprint");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ("CRUISE_SLEEP", "audit-extra:8"),
+    ];
+    let audit2_started = format!("Step: audit-2 {id}, agent claude, round 01, started\n");
+    let wait_line =
+        format!("Step: audit-3 {id}, agent codex, round 01, waits until 2026-12-21 04:00 UTC\n");
+    let out = cruise_wait_until(&s, &["navigate", "cruise", &id], &env, |out| {
+        out.contains(&audit2_started) && out.contains(&wait_line)
+    });
+    assert!(out.contains(&audit2_started), "{out}");
+    assert!(out.contains(&wait_line), "{out}");
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let handoff = round_handoff(&s.main, &id, 1);
+    let worktree = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("Worktree: "))
+        .unwrap()
+        .to_string();
+    fs::write(Path::new(&worktree).join("code.txt"), "changed\n").unwrap();
+    let after_peak = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T04:01:00Z"),
+    ];
+    let rest = s.ok(&["navigate", "cruise"], &after_peak);
+    assert!(
+        rest.contains(&format!("Stop: {id} round 01: fingerprint\n")),
+        "{rest}"
+    );
+    assert!(
+        !rest.contains(&format!(
+            "Step: audit-3 {id}, agent codex, round 01, started\n"
+        )),
+        "{rest}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert!(
+        !calls.contains(&format!("audit-extra codex {id}\n")),
+        "{calls}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_architect_preparation_wait_takes_no_place() {
+    let free = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    let architect = r#"{"agent":"claude","model":"m-arc","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}"#;
+    let s = cruise_setup_preparation(
+        "cruise-peak-architect-wait",
+        &["claude"],
+        free,
+        architect,
+        free,
+    );
+    let first = s.add("Peak architect first");
+    let second = s.add("Peak architect second");
+    s.blt_ok(&[
+        "note",
+        &first,
+        "--by",
+        "navigator",
+        "preparation: designer needed, architect needed, contract audit not needed, auditors lead: small",
+    ]);
+    cruise_prepare(&s, &second);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+    ];
+    let wait_line = format!(
+        "Step: architect {first}, agent claude, round 00, waits until 2026-12-21 04:00 UTC\n"
+    );
+    let second_dev = format!("Step: dev {second}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+        |out| out.contains(&wait_line) && out.contains(&second_dev),
+    );
+    assert!(out.contains(&wait_line), "{out}");
+    assert!(out.contains(&second_dev), "{out}");
+    let table = s.ok(
+        &["navigate", "cruise"],
+        &[
+            ("BLT_LOOP_WAIT", "0"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ],
+    );
+    assert!(
+        table.contains(&format!(
+            "  {first}  waits until 2026-12-21 04:00 UTC (claude)\n"
+        )),
+        "{table}"
+    );
+    assert!(!table.contains("designer, round 00, running"), "{table}");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_designer_preparation_wait_takes_no_place() {
+    let free = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    let designer = r#"{"agent":"claude","model":"m-des","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}"#;
+    let s = cruise_setup_preparation(
+        "cruise-peak-designer-wait",
+        &["claude"],
+        designer,
+        free,
+        free,
+    );
+    let first = s.add("Peak designer first");
+    let second = s.add("Peak designer second");
+    s.blt_ok(&[
+        "note",
+        &first,
+        "--by",
+        "navigator",
+        "preparation: designer needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    cruise_prepare(&s, &second);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+    ];
+    let wait_line = format!(
+        "Step: designer {first}, agent claude, round 00, waits until 2026-12-21 04:00 UTC\n"
+    );
+    let second_dev = format!("Step: dev {second}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+        |out| out.contains(&wait_line) && out.contains(&second_dev),
+    );
+    assert!(out.contains(&wait_line), "{out}");
+    assert!(out.contains(&second_dev), "{out}");
+    let table = s.ok(
+        &["navigate", "cruise"],
+        &[
+            ("BLT_LOOP_WAIT", "0"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ],
+    );
+    assert!(
+        table.contains(&format!(
+            "  {first}  waits until 2026-12-21 04:00 UTC (claude)\n"
+        )),
+        "{table}"
+    );
+    assert!(!table.contains("designer, round 00, running"), "{table}");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_peak_hours_contract_audit_preparation_wait_takes_no_place() {
+    let free = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    let lead = r#"{"agent":"claude","model":"m-lead","effort":"high","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}"#;
+    let s = cruise_setup_preparation(
+        "cruise-peak-contract-audit-wait",
+        &["claude"],
+        free,
+        free,
+        lead,
+    );
+    let first = s.add("Peak contract audit first");
+    let second = s.add("Peak contract audit second");
+    s.blt_ok(&[
+        "note",
+        &first,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit needed, auditors lead: small",
+    ]);
+    cruise_prepare(&s, &second);
+    let env = [
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+    ];
+    let wait_line = format!(
+        "Step: contract-auditor {first}, agent claude, round 00, waits until 2026-12-21 04:00 UTC\n"
+    );
+    let second_dev = format!("Step: dev {second}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, &second, "--parallel", "1"],
+        &env,
+        |out| out.contains(&wait_line) && out.contains(&second_dev),
+    );
+    assert!(out.contains(&wait_line), "{out}");
+    assert!(out.contains(&second_dev), "{out}");
+    let table = s.ok(
+        &["navigate", "cruise"],
+        &[
+            ("BLT_LOOP_WAIT", "0"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        ],
+    );
+    assert!(
+        table.contains(&format!(
+            "  {first}  waits until 2026-12-21 04:00 UTC (claude)\n"
+        )),
+        "{table}"
+    );
+    assert!(
+        !table.contains("contract-auditor, round 00, running"),
+        "{table}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_peak_hours_start_the_agent_without_a_wait() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}]"#;
+    let s = cruise_setup("work-peak-hours", &["claude"], dev);
+    let id = s.add("Work peak hours");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "supervisor",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    let header = s.ok(
+        &["work", &id],
+        &[("BLT_LOOP_TEST_NOW", "2026-12-21T02:00:00Z")],
+    );
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let out = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("waits until"), "{out}");
+    assert!(out.ends_with("Next: none\n"), "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_refuses_allow_peak_on_a_running_run() {
+    let dev = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+    let s = cruise_setup("cruise-peak-running-option", &["claude"], dev);
+    let first = s.add("Running option first");
+    let second = s.add("Running option second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = s.ok(
+        &["navigate", "cruise", &first],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    let queue_before = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    let refused = s.run(
+        &["navigate", "cruise", "--allow-peak"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&refused.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        "blt-loop: a cruise run is running; --parallel, --profile, --rounds and --allow-peak apply to a new run.\nNext: run blt-loop navigate cruise again with no options, or blt-loop navigate cruise stop\n"
+    );
+    let queue_after = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert_eq!(queue_after, queue_before, "queue changed");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(
+        stopped.contains(&format!("Stopped: {first} (")),
+        "{stopped}"
+    );
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
 }
 
 #[cfg(unix)]
@@ -24525,7 +25844,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "session answer ID QUESTION-FILE",
             "session stop ID",
             "session probe AGENT MODEL EFFORT",
-            "navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N]",
+            "navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak]",
             "navigate cruise stop [ID...]",
             "navigate make",
             "navigate place DIR",
@@ -46422,7 +47741,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+            "blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
         ),
         "{err}"
     );
@@ -57072,7 +58391,7 @@ fn loop_engine_cruise_add_options_and_ended_read() {
     let err = s.run(&["navigate", "cruise", "--parallel", "2"], &[]);
     assert_eq!(
         String::from_utf8_lossy(&err.stderr),
-        "blt-loop: a cruise run is running; --parallel, --profile and --rounds apply to a new run.\nNext: run blt-loop navigate cruise again with no options, or blt-loop navigate cruise stop\n"
+        "blt-loop: a cruise run is running; --parallel, --profile, --rounds and --allow-peak apply to a new run.\nNext: run blt-loop navigate cruise again with no options, or blt-loop navigate cruise stop\n"
     );
     let added = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
     assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
@@ -57100,7 +58419,7 @@ fn loop_engine_cruise_add_options_and_ended_read() {
     let usage = s.run(&["navigate", "cruise"], &[]);
     assert_eq!(
         String::from_utf8_lossy(&usage.stderr),
-        "blt-loop: usage: blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] | blt-loop navigate cruise stop [ID...]\n"
+        "blt-loop: usage: blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]\n"
     );
 }
 

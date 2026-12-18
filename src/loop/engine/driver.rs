@@ -3,7 +3,7 @@ use crate::engine::{self, CruisePaths, Mode, Stop, StoppedInfo};
 use crate::issue::{self, Issue};
 use crate::report;
 use crate::session::{self, Run, Setting};
-use crate::session_state::{self, SessionLimits, SessionState, set_value};
+use crate::session_state::{self, SessionState, set_value};
 use crate::status;
 use crate::{fingerprint, os_from_bytes, path_bytes};
 use std::collections::BTreeSet;
@@ -27,6 +27,7 @@ struct Driver {
     self_path: PathBuf,
     paths: Option<CruisePaths>,
     parallel: usize,
+    allow_peak: bool,
     issues: Vec<IssueState>,
 }
 
@@ -53,6 +54,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 self_path: self_path.to_path_buf(),
                 paths: None,
                 parallel: 1,
+                allow_peak: false,
                 issues: vec![IssueState {
                     id: issue.id.clone(),
                     issue,
@@ -71,6 +73,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 .ok()
                 .filter(|n| (1..=99).contains(n))
                 .unwrap_or(1);
+            let allow_peak = engine::setting_value(&settings, "allow_peak") == "1";
             Driver {
                 mode: Mode::Cruise,
                 root: root.clone(),
@@ -79,6 +82,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 self_path: self_path.to_path_buf(),
                 paths: Some(paths),
                 parallel,
+                allow_peak,
                 issues: Vec::new(),
             }
         }
@@ -192,23 +196,26 @@ impl Driver {
         let count = self.issues.len();
         let mut active_places = 0usize;
         for idx in 0..count {
-            let state = SessionState::new(&self.issues[idx].issue);
-            if self.issue_active_place(&state)? {
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
+            if self.issue_active_place(&issue, &state)? {
                 active_places += 1;
             }
         }
         for idx in 0..count {
-            let state = SessionState::new(&self.issues[idx].issue);
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
             if self.issue_terminal(&state) || self.issue_at_stop(&state) {
                 continue;
             }
             if self.issue_has_running(&state) {
+                self.start_due_extras(idx, &events)?;
                 continue;
             }
             if engine::answer_path(&state).is_file() {
                 continue;
             }
-            let was_active = self.issue_active_place(&state)?;
+            let was_active = self.issue_active_place(&issue, &state)?;
             let waiting = self.issue_waiting_close(&state);
             if waiting && active_places >= self.parallel {
                 continue;
@@ -217,8 +224,9 @@ impl Driver {
                 continue;
             }
             self.drive_issue(idx, &events)?;
-            let after = SessionState::new(&self.issues[idx].issue);
-            let now_active = self.issue_active_place(&after)?;
+            let issue = self.issues[idx].issue.clone();
+            let after = SessionState::new(&issue);
+            let now_active = self.issue_active_place(&issue, &after)?;
             if was_active && !now_active {
                 active_places = active_places.saturating_sub(1);
             } else if !was_active && now_active {
@@ -227,14 +235,15 @@ impl Driver {
         }
         let mut candidates: Vec<usize> = Vec::new();
         for idx in 0..count {
-            let state = SessionState::new(&self.issues[idx].issue);
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
             if self.issue_terminal(&state) || self.issue_at_stop(&state) {
                 continue;
             }
             if self.issue_has_running(&state) {
                 continue;
             }
-            if self.issue_active_place(&state)? {
+            if self.issue_active_place(&issue, &state)? {
                 continue;
             }
             if self.issue_waiting_close(&state) {
@@ -252,13 +261,15 @@ impl Driver {
             if free == 0 {
                 break;
             }
-            let state = SessionState::new(&self.issues[idx].issue);
+            let issue = self.issues[idx].issue.clone();
+            let state = SessionState::new(&issue);
             if self.issue_terminal(&state) || self.issue_at_stop(&state) {
                 continue;
             }
             self.drive_issue(idx, &events)?;
-            let after = SessionState::new(&self.issues[idx].issue);
-            if self.issue_active_place(&after)? {
+            let issue = self.issues[idx].issue.clone();
+            let after = SessionState::new(&issue);
+            if self.issue_active_place(&issue, &after)? {
                 free = free.saturating_sub(1);
             }
         }
@@ -319,12 +330,25 @@ impl Driver {
         engine::waiting_agent(state).is_some() && !self.issue_has_running(state)
     }
 
+    fn issue_waiting_peak(&self, issue: &Issue, state: &SessionState) -> bool {
+        engine::peak_wait_pending(issue, state, &self.loop_name)
+    }
+
+    fn issue_role_busy(&self, state: &SessionState, role_key: &str, round: &str) -> bool {
+        state.session_dirs().iter().any(|dir| {
+            let info = dir.join("info");
+            issue::value(&info, "role").as_deref() == Some(role_key)
+                && issue::value(&info, "round").as_deref() == Some(round)
+                && !dir.join("engine_done").is_file()
+        })
+    }
+
     fn issue_answered(&self, state: &SessionState) -> bool {
         engine::answer_path(state).is_file()
             || engine::progress_get(state, "answered").as_deref() == Some("1")
     }
 
-    fn issue_active_place(&self, state: &SessionState) -> io::Result<bool> {
+    fn issue_active_place(&self, issue: &Issue, state: &SessionState) -> io::Result<bool> {
         if self.issue_terminal(state) {
             return Ok(false);
         }
@@ -334,7 +358,9 @@ impl Driver {
         if self.issue_waiting_close(state) {
             return Ok(false);
         }
-        if self.issue_waiting_agent(state) {
+        if self.issue_waiting_agent(state)
+            || (self.issue_waiting_peak(issue, state) && !self.issue_has_running(state))
+        {
             return Ok(false);
         }
         if engine::answer_path(state).is_file() {
@@ -343,6 +369,43 @@ impl Driver {
         let started = !state.session_dirs().is_empty()
             || engine::progress_get(state, "started").as_deref() == Some("1");
         Ok(started)
+    }
+
+    fn start_due_extras(&mut self, idx: usize, events: &Path) -> io::Result<()> {
+        let issue = self.issues[idx].issue.clone();
+        let state = SessionState::new(&issue);
+        if self.issue_terminal(&state)
+            || self.issue_at_stop(&state)
+            || engine::read_stop(&state).is_some()
+            || engine::answer_path(&state).is_file()
+        {
+            return Ok(());
+        }
+        if status::next_step_kind(&issue, &self.loop_name) != status::NextStep::Lead {
+            return Ok(());
+        }
+        let prepared = status::preparation_note(&issue.notes);
+        if prepared.as_deref().and_then(status::prepared_auditors) != Some("extra") {
+            return Ok(());
+        }
+        let round = format!("{:02}", issue.rounds);
+        let pending = engine::pending_extra_roles(&issue, &state);
+        let targets: Vec<String> = pending
+            .into_iter()
+            .filter(|key| !self.issue_role_busy(&state, key, &round))
+            .collect();
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let mut lock = engine::IssueLock::new(&state)?;
+        if let Some(stop) = self.fingerprint_stop(&issue) {
+            self.stop_issue(&issue, &state, events, &stop)?;
+            return Ok(());
+        }
+        for key in targets {
+            self.start_named_role(idx, &key, events, &mut lock)?;
+        }
+        Ok(())
     }
 
     fn end_events(&self, ids: &[String]) -> io::Result<Vec<u8>> {
@@ -564,6 +627,7 @@ impl Driver {
                 engine::write_stopped(&state, &info)?;
                 set_value(&state.run_file, "state", "stopped")?;
                 engine::progress_set(&state, "waiting-close", "")?;
+                engine::peak_wait_clear(&state)?;
                 if self.mode == Mode::Cruise {
                     engine::remove_from_cruise_queue(&issue.root, &issue.id)?;
                 }
@@ -1146,24 +1210,7 @@ impl Driver {
                     .and_then(status::prepared_auditors)
                     .unwrap_or("lead");
                 if choice == "extra" {
-                    let table = fs::read(&state.roles_file).unwrap_or_default();
-                    let extras = engine::extra_role_keys(&table);
-                    let mut pending = Vec::new();
-                    for key in extras {
-                        let n = key.strip_prefix("audit-").unwrap_or_default();
-                        let path = issue.path(&format!(
-                            "review/{}/audit-{n}.md",
-                            status::round_name(issue.rounds)
-                        ));
-                        let valid = path.is_file()
-                            && !matches!(
-                                issue::verdict(&path).as_str(),
-                                "in progress" | "missing Verdict section" | "unrecognized verdict"
-                            );
-                        if !valid {
-                            pending.push(key);
-                        }
-                    }
+                    let pending = engine::pending_extra_roles(&issue, &state);
                     if !pending.is_empty() {
                         if let Some(stop) = self.fingerprint_stop(&issue) {
                             self.stop_issue(&issue, &state, events, &stop)?;
@@ -1183,10 +1230,24 @@ impl Driver {
                 Ok(())
             }
             status::NextStep::Close | status::NextStep::Finish => {
-                let round = format!("{:02}", issue.rounds);
                 let table = fs::read(&state.roles_file).unwrap_or_default();
                 let settings = engine::table_settings(&table, "closer");
-                let limits = state.session_limits();
+                let round = engine::role_round(&issue, "closer");
+                if !settings.is_empty() {
+                    match self.pick_role(&issue, &state, "closer", &round, &settings, events)? {
+                        RolePick::Free { .. } => {}
+                        RolePick::WaitAgent | RolePick::WaitPeak => {
+                            engine::progress_set(&state, "waiting-close", "")?;
+                            return Ok(());
+                        }
+                        RolePick::Used { tried } => {
+                            let stop =
+                                self.no_agent_left_stop(&issue, &state, "closer", &round, &tried);
+                            self.stop_issue(&issue, &state, events, &stop)?;
+                            return Ok(());
+                        }
+                    }
+                }
                 let holder = close_lock::busy_holder(
                     &issue.root,
                     issue.blt_dir.as_deref(),
@@ -1195,14 +1256,6 @@ impl Driver {
                 )?;
                 if let Some(holder) = holder {
                     self.note_close_wait(&issue, &state, events, &settings, &round, &holder)?;
-                    return Ok(());
-                }
-                if !settings.is_empty()
-                    && let RolePick::Wait { agent } =
-                        pick_role_setting(&state, "closer", &round, &settings, &limits)?
-                {
-                    engine::progress_set(&state, "waiting-close", "")?;
-                    self.note_waiting_agent(&issue, &state, events, "closer", &round, &agent)?;
                     return Ok(());
                 }
                 match close_lock::acquire_run(
@@ -1397,6 +1450,98 @@ impl Driver {
         Ok(())
     }
 
+    fn pick_role(
+        &self,
+        issue: &Issue,
+        state: &SessionState,
+        role_key: &str,
+        round: &str,
+        settings: &[Setting],
+        events: &Path,
+    ) -> io::Result<RolePick> {
+        let used = used_entries(state, role_key, round);
+        let limits = state.session_limits();
+        let peak_active = self.mode == Mode::Cruise && !self.allow_peak;
+        let now = billet::clock::unix_now();
+        let untried: Vec<usize> = (0..settings.len())
+            .filter(|index| !used.contains(index))
+            .collect();
+        if untried.is_empty() {
+            engine::peak_wait_clear_role(state, role_key)?;
+            let tried = settings
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| used.contains(index))
+                .map(|(_, setting)| setting.agent.clone())
+                .collect();
+            return Ok(RolePick::Used { tried });
+        }
+        let mut peak_wait: Option<(usize, i64)> = None;
+        let mut busy_agent: Option<String> = None;
+        {
+            let _guard = if limits.is_empty() {
+                None
+            } else {
+                Some(session_state::project_lock(state)?)
+            };
+            for index in &untried {
+                let setting = &settings[*index];
+                if peak_active
+                    && let Some(peak) = &setting.peak
+                    && peak.in_peak(now)
+                {
+                    if let Some(until) = peak.peak_end(now)
+                        && peak_wait.is_none_or(|(_, best)| until < best)
+                    {
+                        peak_wait = Some((*index, until));
+                    }
+                    continue;
+                }
+                if limits.is_empty()
+                    || session_state::agent_has_room(state, &limits, &setting.agent)
+                {
+                    engine::peak_wait_clear_role(state, role_key)?;
+                    return Ok(RolePick::Free {
+                        index: *index,
+                        setting: setting.clone(),
+                    });
+                }
+                if busy_agent.is_none() {
+                    busy_agent = Some(setting.agent.clone());
+                }
+            }
+        }
+        if let Some(agent) = busy_agent {
+            engine::peak_wait_clear_role(state, role_key)?;
+            self.note_waiting_agent(issue, state, events, role_key, round, &agent)?;
+            return Ok(RolePick::WaitAgent);
+        }
+        if let Some((index, until)) = peak_wait {
+            let waiting_key = format!("waiting-agent-{role_key}-{round}");
+            engine::progress_set(state, &waiting_key, "")?;
+            let setting = &settings[index];
+            let time = billet::clock::stamp_minute_from_unix(until);
+            let marker = format!("{role_key}|{round}|{}|{time}", setting.agent);
+            if !engine::peak_wait_has(state, &marker) {
+                let line = format!(
+                    "Step: {} {}, agent {}, round {round}, waits until {time}\n",
+                    engine::role_label(role_key),
+                    issue.id,
+                    setting.agent
+                );
+                engine::append_events(events, line.as_bytes())?;
+                engine::peak_wait_add(state, &marker)?;
+            }
+            return Ok(RolePick::WaitPeak);
+        }
+        engine::peak_wait_clear_role(state, role_key)?;
+        let index = untried[0];
+        Ok(RolePick::Free {
+            index,
+            setting: settings[index].clone(),
+        })
+    }
+
     fn note_close_wait(
         &self,
         issue: &Issue,
@@ -1407,8 +1552,22 @@ impl Driver {
         holder: &str,
     ) -> io::Result<()> {
         let used = used_entries(state, "closer", round);
-        let entry = (0..settings.len())
-            .find(|index| !used.contains(index))
+        let now = billet::clock::unix_now();
+        let peak_active = self.mode == Mode::Cruise && !self.allow_peak;
+        let untried: Vec<usize> = (0..settings.len())
+            .filter(|index| !used.contains(index))
+            .collect();
+        let entry = untried
+            .iter()
+            .copied()
+            .find(|&index| {
+                !peak_active
+                    || !settings[index]
+                        .peak
+                        .as_ref()
+                        .is_some_and(|peak| peak.in_peak(now))
+            })
+            .or_else(|| untried.first().copied())
             .unwrap_or(0);
         let agent = settings
             .get(entry)
@@ -1469,7 +1628,7 @@ impl Driver {
         {
             return Ok(false);
         }
-        let round = role_round(&issue, role_key);
+        let round = engine::role_round(&issue, role_key);
         let table = fs::read(&state.roles_file).unwrap_or_default();
         let lookup = if role_key == "contract-audit" {
             "lead"
@@ -1477,7 +1636,6 @@ impl Driver {
             role_key
         };
         let settings = engine::table_settings(&table, lookup);
-        let limits = state.session_limits();
         let waiting_key = format!("waiting-agent-{role_key}-{round}");
         loop {
             if settings.is_empty() {
@@ -1494,20 +1652,18 @@ impl Driver {
                 self.stop_issue(&issue, &state, events, &stop)?;
                 return Ok(false);
             }
-            let (chosen, setting) =
-                match pick_role_setting(&state, role_key, &round, &settings, &limits)? {
-                    RolePick::Free { index, setting } => (index, setting),
-                    RolePick::Wait { agent } => {
-                        self.note_waiting_agent(&issue, &state, events, role_key, &round, &agent)?;
-                        return Ok(false);
-                    }
-                    RolePick::Used { tried } => {
-                        let stop =
-                            self.no_agent_left_stop(&issue, &state, role_key, &round, &tried);
-                        self.stop_issue(&issue, &state, events, &stop)?;
-                        return Ok(false);
-                    }
-                };
+            let limits = state.session_limits();
+            let (chosen, setting) = match self
+                .pick_role(&issue, &state, role_key, &round, &settings, events)?
+            {
+                RolePick::Free { index, setting } => (index, setting),
+                RolePick::WaitAgent | RolePick::WaitPeak => return Ok(false),
+                RolePick::Used { tried } => {
+                    let stop = self.no_agent_left_stop(&issue, &state, role_key, &round, &tried);
+                    self.stop_issue(&issue, &state, events, &stop)?;
+                    return Ok(false);
+                }
+            };
             let notes_before = note_count(&issue.notes, role_key);
             let extra_number = role_key.strip_prefix("audit-").map(str::to_string);
             let self_path = self.self_path.clone();
@@ -1588,6 +1744,7 @@ impl Driver {
                 }
             };
             engine::progress_set(&fresh_state, &waiting_key, "")?;
+            engine::peak_wait_clear_role(&fresh_state, role_key)?;
             self.issues[idx].issue = fresh.clone();
             let line = format!(
                 "Step: {} {}, agent {}, round {}, started\n",
@@ -1610,7 +1767,8 @@ impl Driver {
 
 enum RolePick {
     Free { index: usize, setting: Setting },
-    Wait { agent: String },
+    WaitAgent,
+    WaitPeak,
     Used { tried: Vec<String> },
 }
 
@@ -1631,46 +1789,6 @@ fn used_entries(state: &SessionState, role: &str, round: &str) -> BTreeSet<usize
                 .and_then(|index| index.parse::<usize>().ok())
         })
         .collect()
-}
-
-fn pick_role_setting(
-    state: &SessionState,
-    role_key: &str,
-    round: &str,
-    settings: &[Setting],
-    limits: &SessionLimits,
-) -> io::Result<RolePick> {
-    let used = used_entries(state, role_key, round);
-    let _guard = if limits.is_empty() {
-        None
-    } else {
-        Some(session_state::project_lock(state)?)
-    };
-    let mut busy = None;
-    for (index, setting) in settings.iter().enumerate() {
-        if used.contains(&index) {
-            continue;
-        }
-        if limits.is_empty() || session_state::agent_has_room(state, limits, &setting.agent) {
-            return Ok(RolePick::Free {
-                index,
-                setting: setting.clone(),
-            });
-        }
-        if busy.is_none() {
-            busy = Some(setting.agent.clone());
-        }
-    }
-    if let Some(agent) = busy {
-        return Ok(RolePick::Wait { agent });
-    }
-    let tried = settings
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| used.contains(index))
-        .map(|(_, setting)| setting.agent.clone())
-        .collect();
-    Ok(RolePick::Used { tried })
 }
 
 fn same_issue_decision(before: &Issue, after: &Issue, role_key: &str) -> bool {
@@ -1700,14 +1818,6 @@ fn same_issue_decision(before: &Issue, after: &Issue, role_key: &str) -> bool {
 
 fn step_text(role: &str, id: &str, agent: &str, round: &str, result: &str) -> String {
     format!("Step: {role} {id}, agent {agent}, round {round}, {result}\n")
-}
-
-fn role_round(issue: &Issue, role_key: &str) -> String {
-    match role_key {
-        "designer" | "architect" | "contract-audit" => format!("{:02}", issue.rounds),
-        "dev" => format!("{:02}", issue.rounds + 1),
-        _ => format!("{:02}", issue.rounds),
-    }
 }
 
 fn note_author(role_key: &str) -> &str {
@@ -1857,7 +1967,7 @@ fn contract_audit_state(issue: &Issue) -> String {
     }
 }
 
-fn contract_audit_is_next(issue: &Issue, state: &SessionState) -> bool {
+pub(super) fn contract_audit_is_next(issue: &Issue, state: &SessionState) -> bool {
     if issue.rounds != 0 {
         return false;
     }

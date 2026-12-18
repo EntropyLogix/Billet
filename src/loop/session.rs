@@ -49,6 +49,7 @@ pub(crate) struct Setting {
     pub agent: String,
     pub model: String,
     pub effort: String,
+    pub peak: Option<crate::peak::Peak>,
 }
 
 struct EngineMeta {
@@ -413,10 +414,19 @@ fn table_setting(table: &[u8], role: &str) -> Option<Setting> {
     for line in text::lines(table) {
         let mut fields = line.split(|b| *b == b'\t');
         if fields.next() == Some(role.as_bytes()) {
+            let agent = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
+            let model = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
+            let effort = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
+            let peak = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
             return Some(Setting {
-                agent: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
-                model: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
-                effort: String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned(),
+                agent,
+                model,
+                effort,
+                peak: if peak.is_empty() {
+                    None
+                } else {
+                    crate::peak::Peak::parse(&peak)
+                },
             });
         }
     }
@@ -1070,6 +1080,7 @@ fn pick_free_setting(
             agent: String::new(),
             model: String::new(),
             effort: String::new(),
+            peak: None,
         })),
     }
 }
@@ -1667,6 +1678,7 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
         agent: agent.clone(),
         model: value(&info, "model").unwrap_or_default(),
         effort: value(&info, "effort").unwrap_or_default(),
+        peak: None,
     };
     let mut out = io::stdout().lock();
     writeln!(
@@ -1855,6 +1867,7 @@ fn session_probe(rest: &[OsString]) -> io::Result<u8> {
         agent: agent.clone(),
         model: String::from_utf8_lossy(rest[1].as_encoded_bytes()).into_owned(),
         effort: String::from_utf8_lossy(rest[2].as_encoded_bytes()).into_owned(),
+        peak: None,
     };
     if !matches!(
         agent.as_str(),

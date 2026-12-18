@@ -1322,6 +1322,17 @@ impl Nav {
                 b" navigate resume)\n",
             ]));
         }
+        if self
+            .chapters
+            .iter()
+            .any(|name| name.as_slice() == b"cruise")
+        {
+            out.extend_from_slice(b"Work contract: chapter cruise\n");
+        } else {
+            out.extend_from_slice(
+                b"Work contract: none; run the interview before the first cruise\n",
+            );
+        }
         self.emit(&out);
         if let Some(chap) = chap {
             if self.has_chapters {

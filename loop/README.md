@@ -710,18 +710,42 @@ contract audit limit, a conflict at close, and `changes needed`. Every
 other stop that is not a role question is answered with
 `blt-loop answer ID ANSWER [KEY=VALUE...] --reason TEXT`; a role question
 or closer conflict keeps `blt-loop session answer ID QUESTION-FILE`. `blt-loop navigate cruise stop [ID...]` stops the running sessions of those issues (all without IDs)
-and takes them out of the run. Until the work contract (B189) exists, the
-navigator asks the person at every stop. After `changes needed`, read the
-decision and put findings outside the contract into other issues before
-answering. Cruise changes no decision, handoff or contract, makes no
-commit except by the closer, and pushes nothing. Example: with issues B1
-and B2 and profile `one` (where `dev` is `[{"agent": "codex", "model":
-"m1", "effort": "high"}, {"agent": "claude", "model": "m2", "effort":
-"high"}]`), run:
+and takes them out of the run. At each stop the navigator reads the
+decisions in the notes chapter `cruise` and acts within them; if a stop
+is not covered by a decision, it asks the person. After `changes needed`,
+read the decision and put findings outside the contract into other issues
+before answering. Cruise changes no decision, handoff or contract, makes
+no commit except by the closer, and pushes nothing. This is about the
+command, not what the navigator may do. A decision in chapter `cruise`
+counts as the person's permission for the contract changes, commits and
+pushes that it covers; without such a decision, this rule stays as now.
+Example: with issues B1 and B2 and profile `one` (where `dev` is
+`[{"agent": "codex", "model": "m1", "effort": "high"}, {"agent":
+"claude", "model": "m2", "effort": "high"}]`), run:
 
 ```sh
 blt-loop navigate cruise B1 B2 --profile one --parallel 2
 ```
+
+Before the first cruise in a project, when the notes have no work
+contract, the navigator interviews the person with a fixed set of
+questions, one at a time, with a default for each:
+
+1. Agents for dev, lead and closer, and the next agent when one hits a limit.
+2. Gate audit (`blt-loop audit ID --gate`): never, always, or only for some issues (for example by size, priority or risk), and which agent.
+3. Cost: which models to save, peak hours, how many issues at the same time.
+4. A lead advises rework and the contract does not change: decide alone or ask.
+5. Contract changes, approving proposals, conflicts at close: decide alone or ask.
+6. Commit, push, release: alone or ask.
+7. Removing files: where it may do it alone.
+8. When to tell the person: after each close, at set times, or only on a problem.
+
+The answers are decisions in the notes chapter `cruise`, one decision for
+each point. The person can change a point later; the navigator records
+the new decision with `--replaces`. The start prints
+`Work contract: none; run the interview before the first cruise` when the
+notes have no chapter `cruise`, and `Work contract: chapter cruise` when
+it is present.
 
 `blt-loop navigate save [INSTRUCTION]` reads the transcript of the current
 Claude Code, Codex or Antigravity (`agy`) session and saves a short text in

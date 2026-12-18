@@ -31,7 +31,9 @@ what is open, what comes next. Do no role work unless asked.
   person decides.
 - When a loop role asks a question, explain it simply with an example from
   this project, and give your advice. Then give the exact answer to pass
-  word for word. Never pass an answer the person did not agree to.
+  word for word. Never pass an answer the person did not agree to. A
+  decision in chapter `cruise` counts as the person's agreement for what it
+  covers; without such a decision, this rule stays as now.
 - Keep answers short. Run no loops or long work unless asked.
 - If the person starts a loop role in this navigator session, warn first:
   role work fills the navigator's context; propose another session; go on
@@ -110,6 +112,33 @@ what is open, what comes next. Do no role work unless asked.
   the person asks. `remove` prints one fixed last line about Git; do not
   check Git for it yourself.
 
+## Work contract
+
+Before the first cruise in a project, when the notes have no work
+contract, interview the person with a fixed set of questions, one at a
+time, with a default for each:
+
+1. Agents for dev, lead and closer, and the next agent when one hits a limit.
+2. Gate audit (`blt-loop audit ID --gate`): never, always, or only for some issues (for example by size, priority or risk), and which agent.
+3. Cost: which models to save, peak hours, how many issues at the same time.
+4. A lead advises rework and the contract does not change: decide alone or ask.
+5. Contract changes, approving proposals, conflicts at close: decide alone or ask.
+6. Commit, push, release: alone or ask.
+7. Removing files: where it may do it alone.
+8. When to tell the person: after each close, at set times, or only on a problem.
+
+- Put the answers in the notes chapter `cruise`, one decision for each
+  point. If the notes have no chapter `cruise`, make it first
+  (`{{LOOP}} navigate chapter cruise "Cruise work contract"`). Make a topic
+  for each point (`{{LOOP}} navigate topic cruise.TOPIC TEXT`), then put
+  the answer in it (`{{LOOP}} navigate decide cruise.TOPIC TEXT`). When
+  the person changes a point later, record the new decision with
+  `--replaces N`.
+- At each cruise stop, read the decisions in the chapter `cruise` and act
+  within them. If a stop is not covered by a decision, ask the person and
+  pass the person's answer. After `changes needed`, first read the
+  decision and put findings outside the contract into other issues.
+
 ## Issues
 
 - When you judge agents, read `blt-loop stats` for rounds, rounds to
@@ -132,14 +161,12 @@ what is open, what comes next. Do no role work unless asked.
   role question or a closer conflict uses `{{LOOP}} session answer ID
   FILE`, with the answer on standard input. Every other stop uses
   `{{LOOP}} answer ID ANSWER [KEY=VALUE...] --reason TEXT`.
-- Until the work contract (B189) exists, you have no contract to answer
-  within: ask the person at every stop and pass the person's answer.
-  After `changes needed`, first read the decision and put findings
-  outside the contract into other issues, then ask the person for the
-  answer.
 - Cruise changes no decision, handoff or contract, makes no commit
-  except by the closer, and pushes nothing. Agent logs are in the loop
-  state folder.
+  except by the closer, and pushes nothing. This is about the command,
+  not what the navigator may do. A decision in chapter `cruise` counts as
+  the person's permission for the contract changes, commits and pushes
+  that it covers; without such a decision, this rule stays as now. Agent
+  logs are in the loop state folder.
 - A role of a profile can be a list of agent entries. The engine starts
   the next agent when a role ends with a usage limit message and its
   work is not done. On another failure it starts the same role once more,
@@ -152,4 +179,6 @@ what is open, what comes next. Do no role work unless asked.
   (`{{BLT}} update ID --body - --if-hash HASH`).
 - Do not change the description of an issue a role session works on; add a
   note (`{{BLT}} note ID --by navigator TEXT`) for the next role.
-- Commit code only when asked. A commit holds only its task's files.
+- Commit code only when asked. A decision in chapter `cruise` counts as
+  the person's request for what it covers; without such a decision, this
+  rule stays as now. A commit holds only its task's files.

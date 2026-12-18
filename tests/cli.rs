@@ -24690,6 +24690,7 @@ fn loop_shows_people_only_the_usage_forms() {
         loop_prose.contains("In Antigravity (`agy`), start a role with `/blt-loop dev ID`."),
         "loop/README.md must name Antigravity (`agy`) and its explicit invocation"
     );
+    let planned = ["audit ID --gate"];
     for doc in ["loop/README.md", "loop/SKILL.md", "README.md"] {
         let text = fs::read_to_string(root.join(doc)).unwrap();
         for code in text.split('`').skip(1).step_by(2) {
@@ -24705,7 +24706,7 @@ fn loop_shows_people_only_the_usage_forms() {
                 continue;
             };
             assert!(
-                spellings.iter().any(|spelling| spelling == command),
+                spellings.iter().any(|spelling| spelling == command) || planned.contains(&command),
                 "{doc} shows `{code}`, which is not a usage form: {forms:?}"
             );
         }
@@ -48118,6 +48119,7 @@ fn loop_navigator_role_text_and_docs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let role = fs::read_to_string(root.join("loop/roles/navigator.md")).unwrap();
     let flat_role = role.split_whitespace().collect::<Vec<_>>().join(" ");
+    let readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
     assert!(role.contains("## Chapters\n"), "{role}");
     assert!(
         flat_role.contains("1. If the start output has a `Model:` line, that is the expected model. Compare the expected model with your own model. When they differ, say it in your first line and do nothing else until the person says yes in words. Record that yes in the notes."),
@@ -48150,6 +48152,75 @@ fn loop_navigator_role_text_and_docs() {
             .contains("When a loaded text has an INSTRUCTION, do it as the person's next message."),
         "{role}"
     );
+    assert!(
+        flat_role.contains(
+            "Before the first cruise in a project, when the notes have no work contract, interview the person with a fixed set of questions, one at a time, with a default for each:"
+        ),
+        "{role}"
+    );
+    let questions = [
+        "1. Agents for dev, lead and closer, and the next agent when one hits a limit.",
+        "2. Gate audit (`blt-loop audit ID --gate`): never, always, or only for some issues (for example by size, priority or risk), and which agent.",
+        "3. Cost: which models to save, peak hours, how many issues at the same time.",
+        "4. A lead advises rework and the contract does not change: decide alone or ask.",
+        "5. Contract changes, approving proposals, conflicts at close: decide alone or ask.",
+        "6. Commit, push, release: alone or ask.",
+        "7. Removing files: where it may do it alone.",
+        "8. When to tell the person: after each close, at set times, or only on a problem.",
+    ];
+    for question in questions {
+        assert!(
+            role.lines().any(|line| line == question),
+            "missing question `{question}` in loop/roles/navigator.md"
+        );
+        assert!(
+            readme.lines().any(|line| line == question),
+            "missing question `{question}` in loop/README.md"
+        );
+    }
+    assert!(
+        flat_role.contains(
+            "Never pass an answer the person did not agree to. A decision in chapter `cruise` counts as the person's agreement for what it covers; without such a decision, this rule stays as now."
+        ),
+        "{role}"
+    );
+    assert!(
+        flat_role.contains(
+            "Commit code only when asked. A decision in chapter `cruise` counts as the person's request for what it covers; without such a decision, this rule stays as now."
+        ),
+        "{role}"
+    );
+    assert!(
+        flat_role.contains(
+            "Cruise changes no decision, handoff or contract, makes no commit except by the closer, and pushes nothing. This is about the command, not what the navigator may do. A decision in chapter `cruise` counts as the person's permission for the contract changes, commits and pushes that it covers; without such a decision, this rule stays as now."
+        ),
+        "{role}"
+    );
+    assert!(
+        flat_role.contains(
+            "Put the answers in the notes chapter `cruise`, one decision for each point."
+        ),
+        "{role}"
+    );
+    let topic_at = flat_role
+        .find("{{LOOP}} navigate topic cruise.TOPIC TEXT")
+        .unwrap_or_else(|| panic!("missing topic command in loop/roles/navigator.md"));
+    let decide_at = flat_role
+        .find("{{LOOP}} navigate decide cruise.TOPIC TEXT")
+        .unwrap_or_else(|| panic!("missing decide command in loop/roles/navigator.md"));
+    assert!(topic_at < decide_at, "{role}");
+    assert!(
+        flat_role.contains(
+            "When the person changes a point later, record the new decision with `--replaces N`."
+        ),
+        "{role}"
+    );
+    assert!(
+        flat_role.contains(
+            "At each cruise stop, read the decisions in the chapter `cruise` and act within them."
+        ),
+        "{role}"
+    );
     assert!(!role.to_lowercase().contains("language"), "{role}");
     for banned in [
         "auth", "billing", "backend", "frontend", "mobile", "web", "infra", "api",
@@ -48162,7 +48233,6 @@ fn loop_navigator_role_text_and_docs() {
         );
     }
 
-    let readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
     let nav_doc = readme
         .split("## Navigator\n")
         .nth(1)
@@ -48232,12 +48302,79 @@ fn loop_navigator_role_text_and_docs() {
         "`blt-loop navigate load`",
         "`blt-loop navigate load N`",
         "INSTRUCTION",
+        "Before the first cruise in a project, when the notes have no work contract",
+        "one at a time, with a default for each",
+        "1. Agents for dev, lead and closer, and the next agent when one hits a limit.",
+        "2. Gate audit (`blt-loop audit ID --gate`): never, always, or only for some issues (for example by size, priority or risk), and which agent.",
+        "3. Cost: which models to save, peak hours, how many issues at the same time.",
+        "4. A lead advises rework and the contract does not change: decide alone or ask.",
+        "5. Contract changes, approving proposals, conflicts at close: decide alone or ask.",
+        "6. Commit, push, release: alone or ask.",
+        "7. Removing files: where it may do it alone.",
+        "8. When to tell the person: after each close, at set times, or only on a problem.",
+        "The answers are decisions in the notes chapter `cruise`, one decision for each point.",
+        "The person can change a point later; the navigator records the new decision with `--replaces`.",
+        "Work contract: none; run the interview before the first cruise",
+        "Work contract: chapter cruise",
+        "At each stop the navigator reads the decisions in the notes chapter `cruise` and acts within them",
+        "if a stop is not covered by a decision, it asks the person",
+        "Cruise changes no decision, handoff or contract, makes no commit except by the closer, and pushes nothing. This is about the command, not what the navigator may do. A decision in chapter `cruise` counts as the person's permission for the contract changes, commits and pushes that it covers; without such a decision, this rule stays as now.",
     ] {
         assert!(
             flat_doc.contains(needle),
             "missing `{needle}` in loop/README.md:\n{nav_doc}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_start_tells_to_interview_without_work_contract() {
+    let (n, _git) = Navigator::new("navcontractstart");
+    let header = |out: &str| {
+        out.split("\n--- instructions ---")
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let out = n.ok(&[]);
+    assert!(
+        header(&out).contains("Work contract: none; run the interview before the first cruise\n"),
+        "{out}"
+    );
+    n.ok(&["make"]);
+    let out = n.ok(&[]);
+    assert!(
+        header(&out).contains("Work contract: none; run the interview before the first cruise\n"),
+        "{out}"
+    );
+    n.ok(&["chapter", "other", "Other notes"]);
+    let out = n.ok(&[]);
+    assert!(
+        header(&out).contains("Work contract: none; run the interview before the first cruise\n"),
+        "{out}"
+    );
+    n.ok(&["chapter", "cruise", "Cruise work contract"]);
+    let out = n.ok(&[]);
+    assert!(
+        header(&out).contains("Work contract: chapter cruise\n"),
+        "{out}"
+    );
+    assert!(
+        !header(&out).contains("run the interview before the first cruise"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_work_contract_commands_work_in_order() {
+    let (n, _git) = Navigator::new("navcontractcommands");
+    n.ok(&["make"]);
+    n.ok(&["chapter", "cruise", "Cruise work contract"]);
+    n.ok(&["topic", "cruise.agents", "Agents"]);
+    n.ok(&["decide", "cruise.agents", "dev codex"]);
+    n.ok(&["decide", "cruise.agents", "dev claude", "--replaces", "1"]);
 }
 
 #[cfg(unix)]

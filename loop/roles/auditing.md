@@ -32,7 +32,7 @@ These rules are for every audit, the lead's own audit included.
     - the system: another OS, another git version, long paths, a file
       system that ignores letter case;
     - a run started again or stopped in the middle.
-  - Later rounds: for each fix in the previous decision, find its cause
+  - `later round`: for each fix in the previous decision, find its cause
     and check all cases of the same case group on that path, also the cases
     fixed in earlier rounds.
 - **Mutants.** A mutant breaks one contract point in the product code, in
@@ -40,7 +40,7 @@ These rules are for every audit, the lead's own audit included.
   condition, a missing case), and runs only the tests for that point.
   - First round or full round: make one for every contract point about
     behavior.
-  - Later rounds: make one for a point whose evidence is a new or changed
+  - `later round`: make one for a point whose evidence is a new or changed
     test and where a mistake costs much (behavior, data, safety); points
     checked by a probe need none.
   - Points about text, documents or configuration need none.

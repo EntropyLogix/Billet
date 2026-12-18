@@ -735,7 +735,7 @@ impl Driver {
                 if role == "closer" {
                     let _ = close_lock::release_run(&issue.root, &issue.id);
                 }
-                if role == "gate" && result == "accepted refused" {
+                if role == "gate" && result == "acceptance refused" {
                     engine::append_events(events, line.as_bytes())?;
                     let stop = self.gate_refused_stop(&issue, &state);
                     self.stop_issue(&issue, &state, events, &stop)?;
@@ -1402,7 +1402,7 @@ impl Driver {
         let rel = status::gate_report_rel(issue, issue.rounds);
         let verdict_text = status::gate_verdict_of(issue, issue.rounds).unwrap_or_default();
         let mut lines = vec![format!(
-            "Gate report: {rel} (verdict: {verdict_text}; the gate can not accept)"
+            "Gate report: {rel} (verdict: {verdict_text}; the gate auditor cannot accept)"
         )];
         for log in role_logs(state, "gate", &round) {
             lines.push(format!(
@@ -1928,7 +1928,7 @@ fn role_done(
                         Some("changes needed, no decision".to_string())
                     }
                 }
-                "accepted" | "accepted with notes" => Some("accepted refused".to_string()),
+                "accepted" | "accepted with notes" => Some("acceptance refused".to_string()),
                 _ => None,
             }
         }

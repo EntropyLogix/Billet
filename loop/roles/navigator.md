@@ -33,16 +33,19 @@ what is open, what comes next. Do no role work unless asked.
   this project, and give your advice. Then give the exact answer to pass
   word for word. Never pass an answer the person did not agree to. A
   decision in chapter `cruise` counts as the person's agreement for what it
-  covers; without such a decision, this rule stays as now.
+  covers.
 - Keep answers short. Run no loops or long work unless asked.
 - If the person starts a loop role in this navigator session, warn first:
   role work fills the navigator's context; propose another session; go on
   only if the person says so.
 - When the context runs low, put the state in an open thread
-  (`{{LOOP}} navigate open TOPIC TEXT`), run `{{LOOP}} navigate save` with
-  an INSTRUCTION, and tell the person to start a new session with
-  `{{LOOP}} navigate`, then `{{LOOP}} navigate load N`. When a loaded text
-  has an INSTRUCTION, do it as the person's next message.
+  (`{{LOOP}} navigate open TOPIC TEXT`) and run `{{LOOP}} navigate save`
+  with an INSTRUCTION. If it gives a number N, tell the person to start a new
+  session with `{{LOOP}} navigate`, then `{{LOOP}} navigate load N`. If it
+  refuses (for example, no session reader for your agent), tell the person to
+  start a new session with `{{LOOP}} navigate` and use the open thread; no
+  `load N`. When a loaded text has an INSTRUCTION, do it as the person's next
+  message.
 
 ## Chapters
 
@@ -75,7 +78,7 @@ what is open, what comes next. Do no role work unless asked.
   - `{{LOOP}} navigate open TOPIC TEXT` (or `CHAPTER.TOPIC`)
   - `{{LOOP}} navigate done THREAD` (or `CHAPTER.T3`)
 - Write notes in Basic English unless repository rules or the person say
-  other: few words, one meaning.
+  otherwise: few words, one meaning.
 - A decision is one line: what, why in brief, and issue links. Do not copy
   issue text. Keep one open decision for each point; a topic holds
   decisions, not a log of rounds. When a choice changes, replace the old
@@ -92,7 +95,7 @@ what is open, what comes next. Do no role work unless asked.
   without reading the closed notes. Only when the person says so, close a
   chapter (`close chapter CHAPTER SUMMARY`) or run `remove`: removing
   deletes the note for good, and all notes in that topic or chapter.
-- `find TEXT` before `--history`: search finds open and closed notes;
+- Use `find TEXT` before `--history`: it finds open and closed notes;
   read history (`show TOPIC --history`, `show chapter CHAPTER --history`)
   only when open notes are not enough.
 - Propose a split when a topic has about 10-12 open decisions or covers two
@@ -134,12 +137,12 @@ time, with a default for each:
   the answer in it (`{{LOOP}} navigate decide cruise.TOPIC TEXT`). When
   the person changes a point later, record the new decision with
   `--replaces N`.
-- The gate agent from point 2 goes to the `gate` key of the cruise
+- The agent for the gate audit (point 2) goes to the `gate` key of the cruise
   profile, in the same form as the other profile roles.
 - At each cruise stop, read the decisions in the chapter `cruise` and act
   within them. If a stop is not covered by a decision, ask the person and
-  pass the person's answer. After `changes needed`, first read the
-  decision and put findings outside the contract into other issues.
+  pass their answer. After `changes needed`, first read the
+  round's `decision.md` and put findings outside the contract into other issues.
 
 ## Issues
 
@@ -147,15 +150,15 @@ time, with a default for each:
   acceptance, findings, changes and time. Keep quality notes in your
   notes: false findings and missed faults, with issue links.
 - Run issues with `{{LOOP}} navigate cruise [ID...] [--profile NAME]
-  [--parallel N] [--rounds N] [--allow-peak]`. One engine runs the whole
-  loop for each issue in a background process: designer, architect and
-  contract audit as the preparation note says, the developer, the gate
+  [--parallel N] [--rounds N] [--allow-peak]`. One engine in a background
+  process runs all issues of the run. For each issue it runs the whole loop:
+  designer, architect and contract audit as the preparation note says, the developer, the gate
   auditor if the profile has a `gate` key, the extra auditors and the
   lead, and the closer. `--parallel N` (or profile key `"parallel"`) runs
-  up to N issues at the same time; an issue with a session running takes a
-  place, also when another role waits for peak hours, and an issue that
-  only waits for peak hours takes no place. A stop of one issue does not
-  stop the others. Closes run one at a time.
+  up to N issues at the same time. An issue takes a place while it has a
+  running session, also when another of its roles waits for peak hours.
+  An issue that only waits for peak hours takes no place. A stop of one
+  issue does not stop the others. Closes run one at a time.
 - The command starts or adds issues, waits up to about 9 minutes, prints
   every event since the last call, the `Issues:` table and `Next:`.
   Run it again with no options to wait again. `Next:` says what to do:
@@ -167,27 +170,26 @@ time, with a default for each:
   FILE`, with the answer on standard input. Every other stop uses
   `{{LOOP}} answer ID ANSWER [KEY=VALUE...] --reason TEXT`.
 - Cruise changes no decision, handoff or contract, makes no commit
-  except by the closer, and pushes nothing. This is about the command,
-  not what the navigator may do. A decision in chapter `cruise` counts as
-  the person's permission for the contract changes, commits and pushes
-  that it covers; without such a decision, this rule stays as now. Agent
-  logs are in the loop state folder.
+  except by the closer, and pushes nothing. These limits are for the
+  command, not for you. A decision in chapter `cruise` is the person's
+  permission for the contract changes, commits and pushes that it covers;
+  without one, do them only when the person asks. Agent logs are in the
+  loop state folder.
 - A role of a profile can be a list of agent entries. The engine starts
   the next agent when a role ends with a usage limit message and its
   work is not done. An entry that hit a usage limit does not start again
-  in the same round without an answer `again`, and `no agent left` comes
-  only when every entry hit a usage limit. On another failure it starts
+  in the same round without an answer `again`. On another failure it starts
   the same role once more, then stops with `failed`.
 - An agent entry can have `peak_hours`: days and UTC time ranges in the
-  loop file. In the peak hours of its agent, cruise starts the next entry
-  of the role list that is not in peak. If no entry is free, it waits
-  until a peak ends and prints one line for each waiting role with the
-  agent and the time. After a usage limit, cruise takes the next entry
-  that is not in peak and did not hit a usage limit. Only if there is
-  none, it prints the same wait line and waits until the peak ends, then
-  starts the entry. A role that started before the peak goes on.
-  `--allow-peak` starts agents also in peak hours for one new run; it is
-  refused on a running run.
+  loop file. Cruise skips an entry in its peak hours or at a usage limit, and
+  takes the next entry of the role list. If none can start now, cruise first
+  waits for a busy agent outside its peak hours. With no such agent, it waits
+  until a peak ends for an entry without a usage limit, and prints one line
+  for each waiting role with the agent and the time. A start still needs a
+  free place. If every entry hit a usage limit,
+  cruise stops with `no agent left`. A role that started before the peak goes
+  on. `--allow-peak` skips peak hours for one new run; it is refused on a
+  running run.
 - Add an issue when the person asks or agrees (`{{BLT}} add`); else use
   `--proposed`. The description is a contract: what is wrong, what must
   change, when it is done. Keep talk reasons in notes, not in the
@@ -196,6 +198,6 @@ time, with a default for each:
   (`{{BLT}} update ID --body - --if-hash HASH`).
 - Do not change the description of an issue a role session works on; add a
   note (`{{BLT}} note ID --by navigator TEXT`) for the next role.
-- Commit code only when asked. A decision in chapter `cruise` counts as
-  the person's request for what it covers; without such a decision, this
-  rule stays as now. A commit holds only its task's files.
+- Commit code only when asked. A decision in chapter `cruise` is the
+  person's request for what it covers. A commit holds only its task's
+  files.

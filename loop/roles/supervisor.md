@@ -22,7 +22,7 @@ answers questions and makes decisions.
    `Commit:` or `Not committed:` line. In Devin, keep waiting for that same
    command with `get_output` until it ends; do not start it again. In
    other agents, do not poll in another way.
-3. Read the end of wait:
+3. Read how wait ended:
    - `running`: run wait again.
    - a stop: read its block.
      - `preparation`: choose the designer (needed when the user sees a
@@ -30,10 +30,10 @@ answers questions and makes decisions.
        contract audit (needed when the designer or the architect writes
        the contract of large or risky work). Use the header lines
        `Designer:`, `Architect:`, `Contract audit:` and the role notes.
-       Work already done is done: a designer or architect with `reviewed`
-       is done, unless `Contract audit:` says `changes needed`, has no
-       later note of that role, and `Next:` of `{{LOOP}} status {{ID}}`
-       names that role. A contract audit with `no findings` or
+       Answer `done` for finished work: a designer or architect with
+       `reviewed` is done, unless `Contract audit:` says `changes needed`,
+       has no later note of that role, and `Next:` of
+       `{{LOOP}} status {{ID}}` names that role. A contract audit with `no findings` or
        `accepted with notes` and no later designer or architect note is
        done. Choose the auditors too: `extra` for large or risky work
        (every extra auditor, then the lead), else `lead`. Answer with the
@@ -41,7 +41,7 @@ answers questions and makes decisions.
        why.
      - `auditors`: choose `lead` or `extra` as in `preparation`, and
        answer with the command in the block and a reason.
-     - `question of the ...`, also a closer conflict at close: give the
+     - `question of the ...`, also a closer conflict: give the
        full question to the person. Pass their answer, word for word, on
        standard input: `{{LOOP}} session answer {{ID}} FILE`.
      - any other stop (`not ready`, `contract by hand`, `contract audit

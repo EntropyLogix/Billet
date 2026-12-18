@@ -587,7 +587,7 @@ fn header(out: &mut Vec<u8>, role: &str, issue: &Issue, round: &str, kind: &str)
 }
 
 const FIRST_ROUND_KIND: &str = "first round (the first since the issue began or was reopened)";
-const FULL_ROUND_KIND: &str = "full round (the two last decisions both have a P1 or P2 item)";
+const FULL_ROUND_KIND: &str = "full round (the last two decisions both have a P1 or P2 item)";
 const LATER_ROUND_KIND: &str = "later round";
 
 fn decision_has_blocking_item(issue: &Issue, round: i64) -> bool {
@@ -1286,7 +1286,7 @@ fn role_gate(issue: &Issue, loop_name: &[u8], self_path: &Path) -> io::Result<u8
                 issue.id
             ),
             status => format!(
-                "{} is {status}: the gate can audit only an issue in review.",
+                "{} is {status}: the gate auditor can audit only an issue in review.",
                 issue.id
             ),
         };
@@ -1345,7 +1345,7 @@ fn role_gate(issue: &Issue, loop_name: &[u8], self_path: &Path) -> io::Result<u8
         issue,
         &round,
         &AuditReport {
-            role: "gate",
+            role: "gate auditor",
             auditor: "gate",
             dir: &dir,
             loop_name,

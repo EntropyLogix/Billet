@@ -1391,7 +1391,7 @@ impl Receive {
             ));
         }
         if !seeded.is_empty() && !self.set_nested_skip(&seeded, false)? {
-            return Err(self.ff_stop("the nested checkout could not be left as it was.", None));
+            return Err(self.ff_stop("the nested checkout could not be restored.", None));
         }
         println!("Main: fast-forwarded to {fetched}");
         Ok(())

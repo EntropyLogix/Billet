@@ -2130,8 +2130,7 @@ impl Nav {
             agent
         };
         if !matches!(agent.as_str(), "claude" | "codex" | "agy") {
-            let message =
-                format!("no session reader for {agent}; the state is in the open threads");
+            let message = format!("no session reader for {agent}.");
             return Err(deny(&[
                 message.as_bytes(),
                 &cat(&[

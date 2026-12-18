@@ -45,7 +45,7 @@ issue in progress keeps the worktree its handoff records.
   words: `off` (also with no key): it only gives the command; `here`: it
   takes the role in its own session; `session`: it starts the role in a
   new session, with the default profile of its agent. The person's words ("here", "in
-  a new session") come before the value.
+  a new session") override the value.
 - `supervisor` is optional. With no `supervisor`, every role runs in the
   agent of the person's session, with its default model and effort.
 - A profile has every role. Each entry has `agent` (`claude`, `codex`, `agy`,
@@ -60,20 +60,25 @@ issue in progress keeps the worktree its handoff records.
 - `peak_hours` has effect only in cruise. It is a list of blocks with
   `days` and `hours`: days are `mon` to `sun` with commas and ranges, for
   example `mon-fri`; hours are `HH:MM-HH:MM` in UTC inside one day, for
-  example `["01:00-04:00", "06:00-10:00"]`. In peak hours cruise takes the
-  next entry of the role list that is not in peak, or waits until the peak
-  ends. `--allow-peak` skips this for one run.
+  example `["01:00-04:00", "06:00-10:00"]`. Cruise skips an entry
+  in its peak hours or at a usage limit, and takes the next entry of the role
+  list. If none can start now, cruise first waits for a busy agent outside its
+  peak hours. With no such agent, it waits until a peak ends for an entry
+  without a usage limit. A start still needs a free place. If every entry hit a usage limit, cruise stops with
+  `no agent left`. A role that started before the peak goes on.
+  `--allow-peak` skips peak hours for one new run; it is refused on a running
+  run.
 - For `agy` and `devin`, `effort` may be `""`. For `agy`, the session gets
   no `--effort` and the model uses its own level. Use it when the model
   name has a level (for example `-low`) or is an Orchestrator model; these
-  do not take `--effort`. Devin never gets `--effort`.
+  do not take `--effort`.
 - `gate` is optional: the gate auditor of each round, in the shape of a
-  role entry. With no key, rounds start with the lead as before.
+  role entry. With no key, rounds have no gate.
 - `extra` lists the extra auditors, numbered from 2. `[]` means the lead
   alone.
 - `rounds` is optional, a whole number from 1 to 9999: the limit of contract
   audits and of review rounds of `work`, each on its own. With no key, it
-  is 3. `--rounds N` comes before it.
+  is 3. `--rounds N` overrides it.
 - `default` is a profile name, or an object that maps an agent to a profile:
   `{"claude": "main", "pi": "other", "*": "main"}`. Keys are
   `claude`, `codex`, `agy`, `opencode`, `devin`, `pi` and `*`. `work` takes the
@@ -88,12 +93,12 @@ issue in progress keeps the worktree its handoff records.
   says that collection is off. The header line `Stats:` shows `on` or
   `off`.
 - `receive` is optional. `{"receive": {"ci_wait_seconds": 900}}` sets how
-  many seconds `{{LOOP}} receive` waits for GitHub `ci` at most (whole
+  many seconds at most `{{LOOP}} receive` waits for GitHub `ci` (whole
   number, 1 to 2147483647; default 1800).
 - `navigator` is optional. It holds the notes directory of each project
   and may hold `"model"`: the expected model of the navigator, for example
   `{"navigator": {"model": "MODEL"}}`. Keep the `navigator` key as it is.
-  When it sets no `model`, nothing changes.
+  With no `model`, there is no model check.
 - The supervisor is not in the file; the person chooses its model in their
   own session.
 
@@ -115,7 +120,7 @@ issue in progress keeps the worktree its handoff records.
    are.
 6. Profile: make one only when the person wants one; a file with only
    `"invoke"` is valid. Ask its name, and the agent, model and effort of
-   each role (for `devin`, `effort` is ignored; use `""`), peak hours if
+   each role (for `devin`, use `""` as `effort`), peak hours if
    any, how many extra auditors with which agents, the optional gate
    auditor, and `rounds` (no key means 3). Do not make up model names: you
    may propose one, and the person says yes to each.

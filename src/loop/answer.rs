@@ -255,7 +255,10 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     } else if stop.kind == "auditors" {
         if key_order.iter().any(|key| key != "auditors") {
             return refuse(
-                &format!("the auditors stop of {} takes only auditors=.", issue.id),
+                &format!(
+                    "the auditors stop of {} takes only the key auditors, with lead or extra.",
+                    issue.id
+                ),
                 Some(&prepare_auditors),
             );
         }

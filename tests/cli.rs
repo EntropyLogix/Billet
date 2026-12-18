@@ -9601,9 +9601,9 @@ fn loop_review_loop() {
         "the repository: submodules, nested checkouts, renames, long histories;",
         "the system: another OS, another git version, long paths, a file system that ignores letter case;",
         "a run started again or stopped in the middle.",
-        "Later rounds: for each fix in the previous decision, find its cause and check all cases of the same case group on that path, also the cases fixed in earlier rounds.",
+        "`later round`: for each fix in the previous decision, find its cause and check all cases of the same case group on that path, also the cases fixed in earlier rounds.",
         "First round or full round: make one for every contract point about behavior.",
-        "Later rounds: make one for a point whose evidence is a new or changed test and where a mistake costs much (behavior, data, safety); points checked by a probe need none.",
+        "`later round`: make one for a point whose evidence is a new or changed test and where a mistake costs much (behavior, data, safety); points checked by a probe need none.",
         "Points about text, documents or configuration need none.",
         "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
         "A case group is all cases with the same cause on one path. Write one finding for one case group: name the group and list its cases.",
@@ -9804,7 +9804,7 @@ fn loop_review_loop() {
     );
     for rule in [
         "First round or full round (`Round kind:` in the header): check each case below. Under \"Verified claims\", write for each `checked by a probe` or `not used here, because ...`:",
-        "Later rounds: for each fix in the previous decision, find its cause and check all cases of the same case group on that path, also the cases fixed in earlier rounds.",
+        "`later round`: for each fix in the previous decision, find its cause and check all cases of the same case group on that path, also the cases fixed in earlier rounds.",
         "First round or full round: make one for every contract point about behavior.",
         "Points about text, documents or configuration need none.",
         "Kind: `normal use`, `forced failure` (you made a tool or file fail), or `rare system`. Information only; priority rules stay.",
@@ -10012,7 +10012,7 @@ fn loop_review_loop() {
         &sub,
         &["close", &id],
         &format!(
-            "the last decision of {id} (round 01) is not accepted: missing Verdict section ({}/decision.md has no ## Verdict heading).\nNext: blt-loop audit {id} (the lead repairs {}/decision.md: no ## Verdict heading)\n",
+            "the last decision of {id} (round 01) is not accepted: {}/decision.md has no ## Verdict heading.\nNext: blt-loop audit {id} (the lead repairs {}/decision.md: no ## Verdict heading)\n",
             round(1),
             round(1)
         ),
@@ -10021,7 +10021,7 @@ fn loop_review_loop() {
         &sub,
         &["accept", &id, "--reason", "x"],
         &format!(
-            "the round-01 decision of {id} is not accepted: missing Verdict section ({}/decision.md has no ## Verdict heading).\nNext: blt-loop audit {id} (the lead repairs {}/decision.md: no ## Verdict heading)\n",
+            "the round-01 decision of {id} is not accepted: {}/decision.md has no ## Verdict heading.\nNext: blt-loop audit {id} (the lead repairs {}/decision.md: no ## Verdict heading)\n",
             round(1),
             round(1)
         ),
@@ -10157,8 +10157,8 @@ fn loop_gate_audit_and_status() {
 
     let gate = loop_ok(&sub, &["audit", &id, "--gate"]);
     for wanted in [
-        "Role:  gate\n".to_string(),
-        "# Role: gate\n".to_string(),
+        "Role:  gate auditor\n".to_string(),
+        "# Role: gate auditor\n".to_string(),
         "# Auditing rules\n".to_string(),
         "# blt-loop: rules for every role".to_string(),
         format!("Continue: blt-loop audit {id} --gate\n"),
@@ -10198,7 +10198,7 @@ fn loop_gate_audit_and_status() {
     );
     assert!(
         status.ends_with(&format!(
-            "\nNext: blt-loop audit {id} --gate (the gate continues the round)\n"
+            "\nNext: blt-loop audit {id} --gate (the gate auditor continues the round)\n"
         )),
         "{status}"
     );
@@ -10215,7 +10215,7 @@ fn loop_gate_audit_and_status() {
     );
     assert!(
         status.ends_with(&format!(
-            "\nNext: blt-loop audit {id} --gate (the gate repairs {}/audit-gate.md: no ## Verdict heading)\n",
+            "\nNext: blt-loop audit {id} --gate (the gate auditor repairs {}/audit-gate.md: no ## Verdict heading)\n",
             round(1)
         )),
         "{status}"
@@ -10281,7 +10281,7 @@ fn loop_gate_audit_and_status() {
     .unwrap();
     let rel = format!("{}/audit-gate.md", round(1));
     let want = format!(
-        "blt-loop: the gate report {rel} has the verdict \"accepted\"; the gate can not accept.\nNext: blt-loop audit {id} --gate (the gate repairs {rel})\n"
+        "blt-loop: the gate report {rel} has the verdict \"accepted\"; the gate auditor cannot accept.\nNext: blt-loop audit {id} --gate (the gate auditor repairs {rel})\n"
     );
     for args in [
         vec!["status", &id],
@@ -10291,7 +10291,11 @@ fn loop_gate_audit_and_status() {
         vec!["accept", &id, "--reason", "x"],
         vec!["close", &id],
     ] {
-        let err = loop_checked_refused(blt_loop(&sub, &args), &args, "the gate can not accept.");
+        let err = loop_checked_refused(
+            blt_loop(&sub, &args),
+            &args,
+            "the gate auditor cannot accept.",
+        );
         assert_eq!(err, want, "{args:?}");
     }
     fs::write(
@@ -10304,12 +10308,12 @@ fn loop_gate_audit_and_status() {
     let err = loop_checked_refused(
         blt_loop(&sub, &["status", &id]),
         &["status", &id],
-        "the gate can not accept.",
+        "the gate auditor cannot accept.",
     );
     assert_eq!(
         err,
         format!(
-            "blt-loop: the gate report {rel} has the verdict \"accepted with notes\"; the gate can not accept.\nNext: blt-loop audit {id} --gate (the gate repairs {rel})\n"
+            "blt-loop: the gate report {rel} has the verdict \"accepted with notes\"; the gate auditor cannot accept.\nNext: blt-loop audit {id} --gate (the gate auditor repairs {rel})\n"
         )
     );
 
@@ -10355,7 +10359,7 @@ fn loop_gate_audit_and_status() {
     );
     assert!(
         status.ends_with(&format!(
-            "\nNext: blt-loop audit {id} --gate (the gate returns it with blt rework)\n"
+            "\nNext: blt-loop audit {id} --gate (the gate auditor returns it with blt rework)\n"
         )),
         "gate changes needed with a decision returns the work with no lead audit: {status}"
     );
@@ -10408,17 +10412,20 @@ fn loop_gate_audit_and_status() {
         status.starts_with(&format!("Issue: {id} (review")),
         "an old round's accepted gate report does not block status main: {status}"
     );
-    assert!(!status.contains("the gate can not accept"), "{status}");
+    assert!(
+        !status.contains("the gate auditor cannot accept"),
+        "{status}"
+    );
     let old_rel = format!("{}/audit-gate.md", round(1));
     let err = loop_checked_refused(
         blt_loop(&sub, &["status", &id, "1"]),
         &["status", &id, "1"],
-        "the gate can not accept.",
+        "the gate auditor cannot accept.",
     );
     assert_eq!(
         err,
         format!(
-            "blt-loop: the gate report {old_rel} has the verdict \"accepted\"; the gate can not accept.\nNext: blt-loop audit {id} --gate (the gate repairs {old_rel})\n"
+            "blt-loop: the gate report {old_rel} has the verdict \"accepted\"; the gate auditor cannot accept.\nNext: blt-loop audit {id} --gate (the gate auditor repairs {old_rel})\n"
         )
     );
     let new_report = d.join(round(2)).join("audit-gate.md");
@@ -10432,12 +10439,12 @@ fn loop_gate_audit_and_status() {
     let err = loop_checked_refused(
         blt_loop(&sub, &["status", &id]),
         &["status", &id],
-        "the gate can not accept.",
+        "the gate auditor cannot accept.",
     );
     assert_eq!(
         err,
         format!(
-            "blt-loop: the gate report {new_rel} has the verdict \"accepted\"; the gate can not accept.\nNext: blt-loop audit {id} --gate (the gate repairs {new_rel})\n"
+            "blt-loop: the gate report {new_rel} has the verdict \"accepted\"; the gate auditor cannot accept.\nNext: blt-loop audit {id} --gate (the gate auditor repairs {new_rel})\n"
         )
     );
     let readme =
@@ -10445,7 +10452,7 @@ fn loop_gate_audit_and_status() {
     let prose = readme.split_whitespace().collect::<Vec<_>>().join(" ");
     for wanted in [
         "## Gate `blt-loop audit ID --gate` runs a gate audit",
-        "It can not accept: blt-loop refuses a gate report with the verdict `accepted`.",
+        "It cannot accept: blt-loop refuses a gate report with the verdict `accepted`.",
         "Use the gate when you want a cheap agent to catch simple mistakes before an expensive lead audit.",
         "the optional key `\"gate\"` sets the agent, model and effort of the gate auditor",
         "Cruise reads the gate agent from the same profile key",
@@ -10502,7 +10509,7 @@ fn loop_gate_and_lead_round_kind_matches() {
         .to_string();
     assert_eq!(
         gate_kind,
-        "Round kind: full round (the two last decisions both have a P1 or P2 item)"
+        "Round kind: full round (the last two decisions both have a P1 or P2 item)"
     );
     let lead = loop_ok(&d, &["audit", &id]);
     let lead_kind = lead
@@ -13247,7 +13254,7 @@ fn loop_work_without_a_loop_file() {
     let out = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
         out.starts_with(&format!(
-            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nStops:   the supervisor asks the person; it answers only the preparation and the auditors\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n",
+            "Role:  supervisor\nIssue: {id} (open)\nRoot:  {} (paths below are relative to it)\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nStops:   the supervisor answers the stops `preparation` and `auditors`; it asks the person at other stops\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n",
             s.main.display()
         )),
         "{out}"
@@ -16509,7 +16516,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let out = s.legacy_ok(&["work", &id, "--profile", "lone"], &[]);
     assert!(
         out.contains(
-            "\nProfile: lone (--profile)\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\nStops:   the supervisor asks the person; it answers only the preparation and the auditors\nExtra auditors: 0\n"
+            "\nProfile: lone (--profile)\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  closer     claude, haiku, low\nStops:   the supervisor answers the stops `preparation` and `auditors`; it asks the person at other stops\nExtra auditors: 0\n"
         ),
         "a profile with \"extra\": [] and an uninstalled agent only in a profile that is not chosen: {out}"
     );
@@ -16529,7 +16536,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let out = s.legacy_ok(&["work", &id], &[]);
     assert!(
         out.contains("\nProfile: mixed (")
-            && out.contains("\n  lead       claude, opus, max\n  audit-2    codex, gpt-x, high\n  audit-3    claude, opus, xhigh\n  closer     claude, haiku, low\nStops:   the supervisor asks the person; it answers only the preparation and the auditors\nExtra auditors: 2\n"),
+            && out.contains("\n  lead       claude, opus, max\n  audit-2    codex, gpt-x, high\n  audit-3    claude, opus, xhigh\n  closer     claude, haiku, low\nStops:   the supervisor answers the stops `preparation` and `auditors`; it asks the person at other stops\nExtra auditors: 2\n"),
         "the default profile, with extra auditors from two agents: {out}"
     );
 }
@@ -19009,7 +19016,7 @@ fn loop_file_with_invoke_and_without_supervisor() {
     );
     let out = s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
     assert!(
-        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nStops:   the supervisor asks the person; it answers only the preparation and the auditors\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n"),
+        out.contains("\nRun:   new; contract audits: 0 of 3, review rounds: 0 of 3\nProfile: none: every role runs in claude with its default model and effort; to choose the agent and model for each role, run blt-loop config\nStops:   the supervisor answers the stops `preparation` and `auditors`; it asks the person at other stops\nExtra auditors: 1\nPlanned roles: designer, architect, dev, audit-2, lead, closer\nRunning sessions: none\n"),
         "{out}"
     );
     let out = s.ok(&["session", "start", &id, "dev"], &[]);
@@ -19332,8 +19339,8 @@ fn loop_session_one_runs_one_role() {
     assert_eq!(s.wait_for(&gate_id, &[]), "01-gate: ended, exit code 0\n");
     let prompt = fs::read_to_string(&prompt_file).unwrap();
     for wanted in [
-        "# Role: gate\n",
-        "You can not accept.",
+        "# Role: gate auditor\n",
+        "You cannot accept.",
         &format!("Continue: blt-loop audit {gate_id} --gate\n"),
     ] {
         assert!(
@@ -20862,7 +20869,7 @@ fn loop_work_shows_preparation_done_by_hand() {
     let prose = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for rule in [
         "Use the header lines `Designer:`, `Architect:`, `Contract audit:` and the role notes.",
-        "Work already done is done: a designer or architect with `reviewed` is done, unless `Contract audit:` says `changes needed`, has no later note of that role, and `Next:` of",
+        "Answer `done` for finished work: a designer or architect with `reviewed` is done, unless `Contract audit:` says `changes needed`, has no later note of that role, and `Next:` of",
         "names that role. A contract audit with `no findings` or `accepted with notes` and no later designer or architect note is done.",
         "`auditors`: choose `lead` or `extra` as in `preparation`, and answer with the command in the block and a reason.",
         "a stop: read its block.",
@@ -27784,7 +27791,7 @@ fn loop_audit_names_the_round_kind() {
     let key = key_of(&d, &id);
     let submit = |summary: &str| ok(&d, &["review", &id, "--summary", summary]);
     let first = "Round kind: first round (the first since the issue began or was reopened)\n";
-    let full = "Round kind: full round (the two last decisions both have a P1 or P2 item)\n";
+    let full = "Round kind: full round (the last two decisions both have a P1 or P2 item)\n";
     let later = "Round kind: later round\n";
     let check = |round: u32, kind: &str, other: &[&str]| {
         let line = format!("Round: {round:02}\n{kind}");
@@ -51265,19 +51272,19 @@ fn loop_navigator_role_text_and_docs() {
     }
     assert!(
         flat_role.contains(
-            "Never pass an answer the person did not agree to. A decision in chapter `cruise` counts as the person's agreement for what it covers; without such a decision, this rule stays as now."
+            "Never pass an answer the person did not agree to. A decision in chapter `cruise` counts as the person's agreement for what it covers."
         ),
         "{role}"
     );
     assert!(
         flat_role.contains(
-            "Commit code only when asked. A decision in chapter `cruise` counts as the person's request for what it covers; without such a decision, this rule stays as now."
+            "Commit code only when asked. A decision in chapter `cruise` is the person's request for what it covers."
         ),
         "{role}"
     );
     assert!(
         flat_role.contains(
-            "Cruise changes no decision, handoff or contract, makes no commit except by the closer, and pushes nothing. This is about the command, not what the navigator may do. A decision in chapter `cruise` counts as the person's permission for the contract changes, commits and pushes that it covers; without such a decision, this rule stays as now."
+            "Cruise changes no decision, handoff or contract, makes no commit except by the closer, and pushes nothing. These limits are for the command, not for you. A decision in chapter `cruise` is the person's permission for the contract changes, commits and pushes that it covers; without one, do them only when the person asks."
         ),
         "{role}"
     );
@@ -51403,7 +51410,7 @@ fn loop_navigator_role_text_and_docs() {
         "Work contract: chapter cruise",
         "At each stop the navigator reads the decisions in the notes chapter `cruise` and acts within them",
         "if a stop is not covered by a decision, it asks the person",
-        "Cruise changes no decision, handoff or contract, makes no commit except by the closer, and pushes nothing. This is about the command, not what the navigator may do. A decision in chapter `cruise` counts as the person's permission for the contract changes, commits and pushes that it covers; without such a decision, this rule stays as now.",
+        "Cruise changes no decision, handoff or contract, makes no commit except by the closer, and pushes nothing. These limits are for the command, not for you. A decision in chapter `cruise` is the person's permission for the contract changes, commits and pushes that it covers; without one, do them only when the person asks.",
     ] {
         assert!(
             flat_doc.contains(needle),
@@ -51974,9 +51981,7 @@ fn loop_navigator_save_refuses_other_agents_and_lists_none() {
     assert_eq!(code, Some(2), "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(
-        err.starts_with(
-            "blt-loop: no session reader for opencode; the state is in the open threads\n"
-        ),
+        err.starts_with("blt-loop: no session reader for opencode.\n"),
         "{err}"
     );
     assert!(err.lines().any(|line| line.starts_with("Next: ")), "{err}");
@@ -58909,7 +58914,7 @@ fn loop_engine_preparation_stops_and_answers() {
     assert_eq!(
         String::from_utf8_lossy(&err.stderr),
         format!(
-            "blt-loop: the auditors stop of {auditor} takes only auditors=.\nNext: blt-loop answer {auditor} prepare auditors=lead|extra --reason TEXT\n"
+            "blt-loop: the auditors stop of {auditor} takes only the key auditors, with lead or extra.\nNext: blt-loop answer {auditor} prepare auditors=lead|extra --reason TEXT\n"
         )
     );
     let err = s.run(
@@ -58989,7 +58994,7 @@ fn loop_engine_auditors_after_preparation_and_first_part() {
     assert_eq!(
         String::from_utf8_lossy(&err.stderr),
         format!(
-            "blt-loop: the auditors stop of {id} takes only auditors=.\nNext: blt-loop answer {id} prepare auditors=lead|extra --reason TEXT\n"
+            "blt-loop: the auditors stop of {id} takes only the key auditors, with lead or extra.\nNext: blt-loop answer {id} prepare auditors=lead|extra --reason TEXT\n"
         )
     );
     let answer = s.ok(
@@ -59871,7 +59876,7 @@ fn loop_engine_restart_takes_over_running_session() {
     ]);
     let header = w.ok(&["work", &wid], &[("CRUISE_GATE", "dev")]);
     assert!(
-        header.contains("Stops:   the supervisor asks the person"),
+        header.contains("Stops:   the supervisor answers the stops"),
         "{header}"
     );
     let wait = work_wait_until(&w, &wid, |out| {
@@ -59961,7 +59966,7 @@ fn loop_engine_work_round_limit_changes_needed_and_stop() {
         header.contains("Run:   new; contract audits: 0 of 1, review rounds: 0 of 1\n"),
         "{header}"
     );
-    assert!(header.contains("Stops:   the supervisor asks the person; it answers only the preparation and the auditors\n"), "{header}");
+    assert!(header.contains("Stops:   the supervisor answers the stops `preparation` and `auditors`; it asks the person at other stops\n"), "{header}");
     let wait = s.ok(
         &["session", "wait", &id, "--timeout", LONG_WAIT],
         &[("BLT_LOOP_WAIT", LONG_WAIT)],
@@ -60344,9 +60349,9 @@ fn loop_engine_gate_refuses_accepted_report() {
     let rel = format!(".blt/docs/{key}/review/round-01/audit-gate.md");
     assert!(
         wait.contains(&format!(
-            "Step: gate {id}, agent claude, round 01, accepted refused\n"
+            "Step: gate {id}, agent claude, round 01, acceptance refused\n"
         )) && wait.contains(&format!(
-            "Stop: {id} round 01: failed\n  Gate report: {rel} (verdict: accepted; the gate can not accept)\n"
+            "Stop: {id} round 01: failed\n  Gate report: {rel} (verdict: accepted; the gate auditor cannot accept)\n"
         )),
         "{wait}"
     );
@@ -60375,7 +60380,7 @@ fn loop_engine_gate_refuses_accepted_report() {
     let wait = s.ok(&["session", "wait", &manual, "--timeout", "10"], &[]);
     assert!(
         wait.contains(&format!(
-            "Stop: {manual} round 01: failed\n  Gate report: {manual_rel} (verdict: accepted; the gate can not accept)\n"
+            "Stop: {manual} round 01: failed\n  Gate report: {manual_rel} (verdict: accepted; the gate auditor cannot accept)\n"
         )),
         "{wait}"
     );
@@ -60406,7 +60411,7 @@ fn loop_engine_gate_refuses_accepted_report() {
     });
     assert!(
         out.contains(&format!(
-            "Stop: {cruise_id} round 01: failed\n  Gate report: {cruise_rel} (verdict: accepted; the gate can not accept)\n"
+            "Stop: {cruise_id} round 01: failed\n  Gate report: {cruise_rel} (verdict: accepted; the gate auditor cannot accept)\n"
         )),
         "{out}"
     );
@@ -61029,7 +61034,7 @@ fn loop_engine_session_limit_work_waits_then_starts() {
     }
     let header = s.ok(&["work", &first], &[("CRUISE_SLEEP", "dev:2")]);
     assert!(
-        header.contains("Stops:   the supervisor asks the person"),
+        header.contains("Stops:   the supervisor answers the stops"),
         "{header}"
     );
     let mut first_out = String::new();
@@ -61051,7 +61056,7 @@ fn loop_engine_session_limit_work_waits_then_starts() {
     );
     let header = s.ok(&["work", &second], &[("CRUISE_SLEEP", "dev:2")]);
     assert!(
-        header.contains("Stops:   the supervisor asks the person"),
+        header.contains("Stops:   the supervisor answers the stops"),
         "{header}"
     );
     let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
@@ -61167,7 +61172,7 @@ fn loop_engine_session_limit_counts_manual_session_start() {
     cruise_prepare(&s, &first);
     let header = s.ok(&["work", &first], &[("CRUISE_SLEEP", "dev:30")]);
     assert!(
-        header.contains("Stops:   the supervisor asks the person"),
+        header.contains("Stops:   the supervisor answers the stops"),
         "{header}"
     );
     let started = s.ok(
@@ -62729,9 +62734,7 @@ fn loop_engine_session_stop_removes_cruise_queue_id() {
     );
     let stopped = s.ok(&["session", "stop", &first], &[]);
     assert!(
-        stopped.contains(&format!(
-            "The run of {first} is stopped; a new run starts with blt-loop work {first} or blt-loop navigate cruise {first}\n"
-        )),
+        stopped.contains(&format!("The run of {first} is stopped.\n")),
         "{stopped}"
     );
     assert!(

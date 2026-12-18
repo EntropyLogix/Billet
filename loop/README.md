@@ -69,7 +69,7 @@ lead. The issue stays in review until close. No role runs accept.
 `blt-loop audit ID --gate` runs a gate audit: the first audit of a review
 round, by one agent, before any lead. The gate gets the common rules, the
 auditing rules and `roles/gate.md`. Its verdict is `changes needed` or
-`no findings`. It can not accept: blt-loop refuses a gate report with the
+`no findings`. It cannot accept: blt-loop refuses a gate report with the
 verdict `accepted`.
 
 - On `changes needed` the gate writes `decision.md` and runs
@@ -155,8 +155,8 @@ status ID`:
   then the lead) for large or risky work, else `lead`. Every rework round
   runs the same auditors.
 
-Work already done is done: a designer or architect with `reviewed` is
-done, unless `Contract audit:` says `changes needed`, has no later note of
+Answer `done` for finished work: a designer or architect with `reviewed`
+is done, unless `Contract audit:` says `changes needed`, has no later note of
 that role, and `Next:` names that role. A contract audit with `no
 findings` or `accepted with notes` and no later designer or architect note
 is done; any other contract audit is needed. The answer uses `blt-loop answer ID ANSWER [KEY=VALUE...] --reason TEXT`
@@ -473,7 +473,7 @@ it):
 | `"here"` | "audit B55" | takes the role in its own session, as if the person typed `/blt-loop audit ID` |
 | `"session"` | "audit B55" | starts the role in a new, clean session with `blt-loop session one ID ROLE`, waits for it, gives its questions to the person, and at the end shows `blt-loop status ID` |
 
-The person's words come before the value: "here" or "in this session"
+The person's words override the value: "here" or "in this session"
 means here; "in a new session" means a new session. With `"off"`, words
 start no role. The agent starts only a role that the person clearly asked
 for, only for the issue the person named, and never the next step of the
@@ -757,9 +757,8 @@ the same roles as `work`: the preparation roles the preparation note says,
 the developer, the extra auditors (all at once, then the lead) when the
 note says `auditors extra`, the lead, and the closer. On a usage limit it
 takes the next agent entry; an entry that hit a usage limit does not start
-again in the same round without an answer `again`, and `no agent left`
-comes only when every entry hit a usage limit. On another failure it starts
-the role once more, then stops with `failed`.
+again in the same round without an answer `again`. On another failure it
+starts the role once more, then stops with `failed`.
 
 The profile key `"sessions"` (see [Supervisor](#supervisor)) limits how
 many sessions of one agent run at the same time in the project. When a
@@ -784,17 +783,14 @@ whole day. Example:
 ]
 ```
 
-When a role would start in the peak hours of its agent, cruise starts the
-next entry of the role's list that is not in peak. If no entry is free, it
-waits until a peak ends and prints one line for each waiting role with the
-agent and the time, for example
-`Step: dev B1, agent claude, round 01, waits until 2026-12-21 04:00 UTC`.
-After a usage limit, cruise takes the next entry that is not in peak and
-did not hit a usage limit. Only if there is none, it prints the same wait
-line and waits until the peak ends, then starts the entry. A role that
-started before the peak goes on.
-`--allow-peak` starts agents also in peak hours for one new run; it is
-refused on a running run like `--profile`. Peak hours change cruise only.
+Cruise skips an entry in its peak hours or at a usage limit, and takes the
+next entry of the role's list. If none can start now, cruise first waits for a
+busy agent outside its peak hours. With no such agent, it waits until a peak
+ends for an entry without a usage limit, and prints one line for each waiting
+role with the agent and the time. A start still needs a free place. If every entry hit a usage limit, cruise stops with
+`no agent left`. A role that started before the peak goes on.
+`--allow-peak` skips peak hours for one new run; it is refused on a running
+run like `--profile`. Peak hours change cruise only.
 
 Cruise stops at a role question, the preparation and auditors choices, a
 contract audit limit, a conflict at close, and `changes needed`. Every
@@ -806,10 +802,10 @@ decisions in the notes chapter `cruise` and acts within them; if a stop
 is not covered by a decision, it asks the person. After `changes needed`,
 read the decision and put findings outside the contract into other issues
 before answering. Cruise changes no decision, handoff or contract, makes
-no commit except by the closer, and pushes nothing. This is about the
-command, not what the navigator may do. A decision in chapter `cruise`
-counts as the person's permission for the contract changes, commits and
-pushes that it covers; without such a decision, this rule stays as now.
+no commit except by the closer, and pushes nothing. These limits are for
+the command, not for you. A decision in chapter `cruise` is the person's
+permission for the contract changes, commits and pushes that it covers;
+without one, do them only when the person asks.
 Example: with issues B1 and B2 and profile `one` (where `dev` is
 `[{"agent": "codex", "model": "m1", "effort": "high"}, {"agent":
 "claude", "model": "m2", "effort": "high"}]`), run:
@@ -833,7 +829,7 @@ questions, one at a time, with a default for each:
 
 The answers are decisions in the notes chapter `cruise`, one decision for
 each point. The person can change a point later; the navigator records
-the new decision with `--replaces`. The gate agent of point 2 goes to the
+the new decision with `--replaces`. The agent for the gate audit (point 2) goes to the
 `gate` key of the cruise profile, in the same form as in `work`. The start
 prints `Work contract: none; run the interview before the first cruise`
 when the notes have no chapter `cruise`, and `Work contract: chapter
@@ -851,8 +847,9 @@ background tasks that had not ended at save time with their commands, the
 last state of the task list, the last exchanges between the person and the
 agent (no tool output), and the INSTRUCTION. The new session checks the
 background tasks before it starts work. Save prints the number of the
-saved text and the next step. For another agent, `save` refuses and says
-the state is in the open threads.
+saved text and the next step. For another agent, `save` refuses: it has no
+session reader for it. Its `Next:` line says to put the state in an open
+thread.
 
 `blt-loop navigate load` lists the saved texts with number, date and
 INSTRUCTION. `blt-loop navigate load N` prints text N as context for the
@@ -1256,7 +1253,7 @@ round kinds:
 - `Round kind: first round (the first since the issue began or was reopened)`
   is the first review round of the issue and the first one after each
   `blt reopen`.
-- `Round kind: full round (the two last decisions both have a P1 or P2 item)`
+- `Round kind: full round (the last two decisions both have a P1 or P2 item)`
   comes after two rounds whose decisions both have a P1 or P2 item. This
   is the fuse; blt-loop counts the items in the decision files, and no
   agent counts them.

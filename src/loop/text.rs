@@ -4,7 +4,7 @@ pub const USAGE: &str = r#"Usage:
   blt-loop dev ID                 developer: implement or fix
   blt-loop audit ID               contract auditor on open issues, lead auditor on review
   blt-loop audit ID --extra [N]   extra auditor N (the next free one without N)
-  blt-loop audit ID --gate        gate auditor: first audit of a round; can not accept
+  blt-loop audit ID --gate        gate auditor: first audit of a round; cannot accept
   blt-loop audit ID...            archive auditor: check uncommitted archive summaries
   blt-loop design ID              designer: design what the user sees
   blt-loop arch ID                architect: write the contract

@@ -419,7 +419,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         out.extend_from_slice(b" config\n");
     }
     out.extend_from_slice(
-        b"Stops:   the supervisor asks the person; it answers only the preparation and the auditors\n",
+        b"Stops:   the supervisor answers the stops `preparation` and `auditors`; it asks the person at other stops\n",
     );
     let table = fs::read(&run.state().roles_file).unwrap_or_default();
     let extras = text::lines(&table)

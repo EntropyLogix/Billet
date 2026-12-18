@@ -577,7 +577,9 @@ fn role_checks(
                             format!("{id} is claimed: complete the developer handoff before audit.")
                         }
                         status => {
-                            format!("{id} is {status}: the gate can audit only an issue in review.")
+                            format!(
+                                "{id} is {status}: the gate auditor can audit only an issue in review."
+                            )
                         }
                     };
                     return Err(refuse_next(run, message.as_bytes()));
@@ -702,10 +704,7 @@ fn role_checks(
             next.extend_from_slice(&run.loop_name);
             next.extend_from_slice(b" config to add a \"gate\" role");
             return Err(deny(
-                format!(
-                    "the profile of {id} has no gate role; the gate auditor needs a \"gate\" entry."
-                )
-                .as_bytes(),
+                format!("the profile of {id} has no \"gate\" role.").as_bytes(),
                 &[next],
             ));
         }
@@ -1909,11 +1908,7 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
         writeln!(out, "The run of {} is stopped.", run.issue.id)?;
     } else if engine_run && run.state().run_kind() == "cruise" {
         let loop_cmd = String::from_utf8_lossy(&run.loop_name);
-        writeln!(
-            out,
-            "The run of {} is stopped; a new run starts with {loop_cmd} work {} or {loop_cmd} navigate cruise {}",
-            run.issue.id, run.issue.id, run.issue.id
-        )?;
+        writeln!(out, "The run of {} is stopped.", run.issue.id)?;
         writeln!(
             out,
             "Next: {loop_cmd} work {}, or {loop_cmd} navigate cruise {}",

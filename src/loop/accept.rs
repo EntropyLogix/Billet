@@ -366,7 +366,7 @@ fn preflight(
         "missing Verdict section" => {
             let rel = decision.strip_prefix(&issue.root).unwrap_or(decision);
             let message = format!(
-                "the {round} decision of {} is not accepted: missing Verdict section ({} has no ## Verdict heading).",
+                "the {round} decision of {} is not accepted: {} has no ## Verdict heading.",
                 issue.id,
                 String::from_utf8_lossy(&path_bytes(rel))
             );

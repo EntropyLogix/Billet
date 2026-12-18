@@ -1,6 +1,6 @@
 ---
 name: blt-loop
-description: "Billet review loop: designer, architect, contract auditor, developer, gate, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use when the person talks about review, audit, handoff, rework or next step of a Billet issue. Start a role only when the person calls blt-loop by name, or asks in words and their loop file lets you. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
+description: "Billet review loop: designer, architect, contract auditor, developer, gate auditor, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use when the person talks about review, audit, handoff, rework or next step of a Billet issue. Start a role only when the person calls blt-loop by name, or asks in words and their loop file lets you. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
 argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
 allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*), Bash(~/.config/opencode/skills/blt-loop/bin/loop:*), Bash(~/.pi/agent/skills/blt-loop/bin/loop:*)
 ---
@@ -57,19 +57,20 @@ only when the person says so.
 
 **Long commands.** Before you run `receive`, `contribute` or `work`, tell
 the person in one line what will happen and that it can take some minutes.
-Do not guess what runs: the command prints its `Steps:` list and `Step`
-lines; read them.
+If the command prints a `Steps:` list and `Step` lines, read them; do not
+guess what runs.
 
 **Accept.** Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`.
 No role runs it.
 
 **Receive.** When the person asks to take pull request N, run
-`blt-loop receive N`. When the person asks to list open fork pull
-requests, run `blt-loop receive`. When the person asks to only audit it,
-run `blt-loop receive N` with `--audit-only` (prints findings and verdict,
+`blt-loop receive N`. When the person asks to only audit it, run
+`blt-loop receive N` with `--audit-only` (prints findings and verdict,
 takes nothing). Add `--no-audit` only when the person says so in this
-session. Show its output, with `Verdict:` and `Next:`. Post no comment
-without the person's yes.
+session. Show its output, with `Verdict:` and `Next:` if printed. Post no
+comment without the person's yes.
+When the person asks to list open fork pull requests, run
+`blt-loop receive`. Show the list as printed.
 
 **Refusal.** On a `blt-loop:` refusal, show the person its message and
 `Next:` line, then stop. Go on only if they say so, and write that in your

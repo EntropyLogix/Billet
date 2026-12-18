@@ -822,12 +822,16 @@ pub(crate) fn gate_accepted_refusal(
 ) -> (Vec<u8>, Vec<u8>) {
     let verdict_text = verdict(&issue.root.join(rel));
     let message = format!(
-        "the gate report {rel} has the verdict \"{verdict_text}\"; the gate can not accept."
+        "the gate report {rel} has the verdict \"{verdict_text}\"; the gate auditor cannot accept."
     )
     .into_bytes();
     let mut next = loop_command(issue, loop_name);
     next.extend_from_slice(
-        format!(" audit {} --gate (the gate repairs {rel})", issue.id).as_bytes(),
+        format!(
+            " audit {} --gate (the gate auditor repairs {rel})",
+            issue.id
+        )
+        .as_bytes(),
     );
     (message, next)
 }
@@ -1122,7 +1126,7 @@ impl<'a> Status<'a> {
                 if matches!(gate.as_deref(), Some("accepted" | "accepted with notes")) {
                     let mut out = self.step("audit");
                     out.extend_from_slice(
-                        format!(" --gate (the gate repairs {gate_rel}: the gate can not accept)")
+                        format!(" --gate (the gate auditor repairs {gate_rel}: the gate auditor cannot accept)")
                             .as_bytes(),
                     );
                     return out;
@@ -1133,7 +1137,7 @@ impl<'a> Status<'a> {
                         out.extend_from_slice(b" --gate");
                         out.extend_from_slice(
                             format!(
-                                " (the gate repairs {dir_rel}/decision.md: no ## Verdict heading)"
+                                " (the gate auditor repairs {dir_rel}/decision.md: no ## Verdict heading)"
                             )
                             .as_bytes(),
                         );
@@ -1156,7 +1160,8 @@ impl<'a> Status<'a> {
                     if name == "gate" {
                         out.extend_from_slice(b" --gate");
                         out.extend_from_slice(
-                            format!(" (the gate repairs {rel}: no ## Verdict heading)").as_bytes(),
+                            format!(" (the gate auditor repairs {rel}: no ## Verdict heading)")
+                                .as_bytes(),
                         );
                     } else if name == "lead" {
                         out.extend_from_slice(
@@ -1174,13 +1179,13 @@ impl<'a> Status<'a> {
                 match gate.as_deref() {
                     Some("in progress") => {
                         let mut out = self.step("audit");
-                        out.extend_from_slice(b" --gate (the gate continues the round)");
+                        out.extend_from_slice(b" --gate (the gate auditor continues the round)");
                         return out;
                     }
                     Some("unrecognized verdict") => {
                         let mut out = self.step("audit");
                         out.extend_from_slice(
-                            format!(" --gate (the gate repairs {gate_rel}: unrecognized verdict)")
+                            format!(" --gate (the gate auditor repairs {gate_rel}: unrecognized verdict)")
                                 .as_bytes(),
                         );
                         return out;
@@ -1191,7 +1196,7 @@ impl<'a> Status<'a> {
                     && decided.as_deref() == Some("changes needed")
                 {
                     let mut out = self.step("audit");
-                    out.extend_from_slice(b" --gate (the gate returns it with blt rework)");
+                    out.extend_from_slice(b" --gate (the gate auditor returns it with blt rework)");
                     return out;
                 }
                 if let Some(decided) = decided {

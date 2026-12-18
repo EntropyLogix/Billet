@@ -739,7 +739,7 @@ names that `blt` and gives the install link.
 Its designer, architect and contract auditor work on `open` issues, so a
 person approves a proposal before them.
 A gate audit (`blt-loop audit ID --gate`) runs first in a review round by
-a cheap agent that can not accept: it sends the work back on
+a cheap agent that cannot accept: it sends the work back on
 `changes needed`, or passes it to the lead on `no findings`. Add a `gate`
 role entry to a profile to start each round of `work` or cruise with
 the gate.

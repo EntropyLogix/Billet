@@ -5,7 +5,7 @@ The person lets you start a role when they ask in words, for example
 `Invoke:` line above says it: `here` is this session, `session` is a new
 session.
 
-- The person's words come before the value: "here" or "in this session"
+- The person's words override the value: "here" or "in this session"
   means here; "in a new session" means a new session.
 - Start only a role that the person clearly asked for. For an issue role,
   use only the issue that the person named. If the role, its issue, or

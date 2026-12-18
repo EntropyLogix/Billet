@@ -51259,6 +51259,7 @@ fn loop_navigator_role_text_and_docs() {
         "6. Commit, push, release: alone or ask.",
         "7. Removing files: where it may do it alone.",
         "8. When to tell the person: after each close, at set times, or only on a problem.",
+        "9. Accept (`blt-loop accept ID --reason TEXT [--no-audit]`): never, only when the last changes are P2 or lower, or always. Default: never.",
     ];
     for question in questions {
         assert!(
@@ -51404,6 +51405,7 @@ fn loop_navigator_role_text_and_docs() {
         "6. Commit, push, release: alone or ask.",
         "7. Removing files: where it may do it alone.",
         "8. When to tell the person: after each close, at set times, or only on a problem.",
+        "9. Accept (`blt-loop accept ID --reason TEXT [--no-audit]`): never, only when the last changes are P2 or lower, or always. Default: never.",
         "The answers are decisions in the notes chapter `cruise`, one decision for each point.",
         "The person can change a point later; the navigator records the new decision with `--replaces`.",
         "Work contract: none; run the interview before the first cruise",

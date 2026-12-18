@@ -57,12 +57,13 @@ shows one round in full: the paths of its documents, each full verdict,
 and the titles of the findings and changes. `blt-loop flow` prints this
 person-facing loop. Every role ends its work with this `Next:` line.
 
-Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`.
+Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`, or the
+navigator when the work contract allows it. No other role runs it.
 To accept a round with no lead decision, use `--no-audit`. If code
 changed after acceptance, the command starts a new round. The lead
 checks the difference, or the full change if the accepted code is not
-known. With `--no-audit`, the person accepts the new round without the
-lead. The issue stays in review until close. No role runs accept.
+known. With `--no-audit`, the command accepts the new round without the
+lead. The issue stays in review until close.
 
 ## Gate
 
@@ -826,12 +827,17 @@ questions, one at a time, with a default for each:
 6. Commit, push, release: alone or ask.
 7. Removing files: where it may do it alone.
 8. When to tell the person: after each close, at set times, or only on a problem.
+9. Accept (`blt-loop accept ID --reason TEXT [--no-audit]`): never, only when the last changes are P2 or lower, or always. Default: never.
 
 The answers are decisions in the notes chapter `cruise`, one decision for
 each point. The person can change a point later; the navigator records
 the new decision with `--replaces`. The agent for the gate audit (point 2) goes to the
-`gate` key of the cruise profile, in the same form as in `work`. The start
-prints `Work contract: none; run the interview before the first cruise`
+`gate` key of the cruise profile, in the same form as in `work`. When the
+work contract allows it, the navigator runs
+`blt-loop accept ID --reason TEXT [--no-audit]` itself, tells the person
+in one line, and says in `--reason` that the navigator ran it under the
+work contract. The start prints
+`Work contract: none; run the interview before the first cruise`
 when the notes have no chapter `cruise`, and `Work contract: chapter
 cruise` when it is present.
 

@@ -60,8 +60,8 @@ the person in one line what will happen and that it can take some minutes.
 If the command prints a `Steps:` list and `Step` lines, read them; do not
 guess what runs.
 
-**Accept.** Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`.
-No role runs it.
+**Accept.** Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`,
+or the navigator when the work contract allows it. No other role runs it.
 
 **Receive.** When the person asks to take pull request N, run
 `blt-loop receive N`. When the person asks to only audit it, run

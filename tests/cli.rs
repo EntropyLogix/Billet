@@ -13174,6 +13174,14 @@ fn cruise_setup_with(name: &str, agents: &[&str], dev: &str, closer: &str) -> Su
 }
 
 #[cfg(unix)]
+fn set_profile_value(s: &Supervised, edit: impl FnOnce(&mut Value)) {
+    let path = s.loop_file();
+    let mut value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    edit(&mut value);
+    s.write_loop_file(&value.to_string());
+}
+
+#[cfg(unix)]
 fn cruise_prepare(s: &Supervised, id: &str) {
     s.blt_ok(&[
         "note",
@@ -57013,6 +57021,1070 @@ fn loop_engine_parallel_profile_key_and_config_show() {
             String::from_utf8_lossy(&err.stdout)
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_waits_then_starts() {
+    let s = cruise_setup(
+        "engine-session-limit-wait",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let first = s.add("Limit first");
+    let second = s.add("Limit second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let mut all = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
+    assert!(
+        all.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    assert!(all.contains(&wait_line), "{all}");
+    assert!(
+        all.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!("  {second}  waits for agent claude\n")),
+        "{all}"
+    );
+    assert!(
+        !all.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    for _ in 0..30 {
+        if all.contains("Next: none\n") {
+            break;
+        }
+        let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        all.push_str(&out);
+    }
+    assert!(all.ends_with("Next: none\n"), "{all}");
+    assert_eq!(all.matches(&wait_line).count(), 1, "{all}");
+    assert!(
+        all.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+    assert_eq!(show_value(&s.main, &second)["status"], "closed");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    let first_dev = calls
+        .lines()
+        .position(|line| line == format!("dev claude {first}"))
+        .unwrap();
+    let second_dev = calls
+        .lines()
+        .position(|line| line == format!("dev claude {second}"))
+        .unwrap();
+    assert!(first_dev < second_dev, "{calls}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_above_one_runs_two_then_waits() {
+    let s = cruise_setup(
+        "engine-session-limit-two",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 2});
+    });
+    let first = s.add("Limit two first");
+    let second = s.add("Limit two second");
+    let third = s.add("Limit two third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let mut all = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            &second,
+            &third,
+            "--parallel",
+            "3",
+        ],
+        &[("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let wait_line = format!("Step: dev {third}, agent claude, round 01, waits for agent claude\n");
+    assert!(
+        all.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    assert!(all.contains(&wait_line), "{all}");
+    assert!(
+        all.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!("  {second}  dev, round 01, running (claude)\n")),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!("  {third}  waits for agent claude\n")),
+        "{all}"
+    );
+    assert!(
+        !all.contains(&format!(
+            "Step: dev {third}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    for _ in 0..30 {
+        if all.contains("Next: none\n") {
+            break;
+        }
+        let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        all.push_str(&out);
+    }
+    assert!(all.ends_with("Next: none\n"), "{all}");
+    assert_eq!(all.matches(&wait_line).count(), 1, "{all}");
+    assert!(
+        all.contains(&format!(
+            "Step: dev {third}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    for id in [&first, &second, &third] {
+        assert_eq!(show_value(&s.main, id)["status"], "closed");
+    }
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    let first_dev = calls
+        .lines()
+        .position(|line| line == format!("dev claude {first}"))
+        .unwrap();
+    let second_dev = calls
+        .lines()
+        .position(|line| line == format!("dev claude {second}"))
+        .unwrap();
+    let third_dev = calls
+        .lines()
+        .position(|line| line == format!("dev claude {third}"))
+        .unwrap();
+    assert!(first_dev < third_dev && second_dev < third_dev, "{calls}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_keeps_unreadable_session_counted() {
+    let s = cruise_setup(
+        "engine-session-limit-damaged",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let first = s.add("Damaged first");
+    let second = s.add("Damaged second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let all = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        all.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
+    assert!(all.contains(&wait_line), "{all}");
+    let sessions = state_dir_of(&s, &first).join("sessions");
+    let dir = fs::read_dir(&sessions)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|dir| {
+            fs::read_to_string(dir.join("info"))
+                .unwrap_or_default()
+                .contains("role=dev\n")
+        })
+        .expect("dev session");
+    let pid = fs::read_to_string(dir.join("pid")).unwrap();
+    fs::remove_file(dir.join("pid")).unwrap();
+    let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        !out.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {second}  waits for agent claude\n")),
+        "{out}"
+    );
+    fs::write(dir.join("pid"), &pid).unwrap();
+    set_mode(&dir.join("info"), 0o000);
+    let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        !out.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {second}  waits for agent claude\n")),
+        "{out}"
+    );
+    set_mode(&dir.join("info"), 0o644);
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_takes_next_agent() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("engine-session-limit-next", &["claude", "codex"], dev);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let first = s.add("Next first");
+    let second = s.add("Next second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {second}, agent codex, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!("Step: dev {second}, agent claude, round 01")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {second}  dev, round 01, running (codex)\n")),
+        "{out}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert!(
+        calls
+            .lines()
+            .any(|line| line == format!("dev claude {first}")),
+        "{calls}"
+    );
+    assert!(
+        calls
+            .lines()
+            .any(|line| line == format!("dev codex {second}")),
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_waiting_takes_no_parallel_place() {
+    let s = cruise_setup(
+        "engine-session-limit-place",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        let one = &mut profile["supervisor"]["profiles"]["one"];
+        one["sessions"] = json!({"claude": 1});
+        one["designer"] = json!({"agent":"codex","model":"m-des","effort":"low"});
+    });
+    let holder = s.add("Holder");
+    s.legacy_ok(&["work", &holder], &CLAUDE_SESSION);
+    let started = s.ok(
+        &["session", "start", &holder, "arch"],
+        &[("CRUISE_SLEEP", "architect:30")],
+    );
+    assert!(started.starts_with("Step: 00-architect "), "{started}");
+    let waiting = s.add("Waiting dev");
+    cruise_prepare(&s, &waiting);
+    let designing = s.add("Designer codex");
+    s.blt_ok(&[
+        "note",
+        &designing,
+        "--by",
+        "navigator",
+        "preparation: designer needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &waiting,
+            &designing,
+            "--parallel",
+            "1",
+        ],
+        &[("CRUISE_SLEEP", "designer:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {waiting}, agent claude, round 01, waits for agent claude\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: designer {designing}, agent codex, round 00, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {waiting}  waits for agent claude\n")),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!("  {waiting}  waits for a free place\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  {designing}  designer, round 00, running (codex)\n"
+        )),
+        "{out}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+    let _ = s.ok(&["session", "stop", &holder], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_work_waits_then_starts() {
+    let s = cruise_setup(
+        "engine-session-limit-work",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let first = s.add("Work limit first");
+    let second = s.add("Work limit second");
+    for id in [&first, &second] {
+        s.blt_ok(&[
+            "note",
+            id,
+            "--by",
+            "supervisor",
+            "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+        ]);
+    }
+    let header = s.ok(&["work", &first], &[("CRUISE_SLEEP", "dev:2")]);
+    assert!(
+        header.contains("Stops:   the supervisor asks the person"),
+        "{header}"
+    );
+    let mut first_out = String::new();
+    for _ in 0..50 {
+        let out = s.ok(&["session", "wait", &first, "--timeout", "0"], &[]);
+        first_out.push_str(&out);
+        if first_out.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        first_out.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{first_out}"
+    );
+    let header = s.ok(&["work", &second], &[("CRUISE_SLEEP", "dev:2")]);
+    assert!(
+        header.contains("Stops:   the supervisor asks the person"),
+        "{header}"
+    );
+    let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
+    let mut second_out = String::new();
+    for _ in 0..50 {
+        let out = s.ok(&["session", "wait", &second, "--timeout", "1"], &[]);
+        second_out.push_str(&out);
+        if second_out.contains(&wait_line) {
+            break;
+        }
+    }
+    assert!(second_out.contains(&wait_line), "{second_out}");
+    for _ in 0..40 {
+        let first_done = first_out.contains("Next: none\n");
+        let second_done = second_out.contains("Next: none\n");
+        if first_done && second_done {
+            break;
+        }
+        if !first_done {
+            let out = s.ok(&["session", "wait", &first, "--timeout", "1"], &[]);
+            first_out.push_str(&out);
+        }
+        if !second_done {
+            let out = s.ok(&["session", "wait", &second, "--timeout", "1"], &[]);
+            second_out.push_str(&out);
+        }
+    }
+    assert!(first_out.ends_with("Next: none\n"), "{first_out}");
+    assert!(second_out.ends_with("Next: none\n"), "{second_out}");
+    assert_eq!(second_out.matches(&wait_line).count(), 1, "{second_out}");
+    assert!(
+        second_out.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, started\n"
+        )),
+        "{second_out}"
+    );
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+    assert_eq!(show_value(&s.main, &second)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_started_issue_waiting_frees_place() {
+    let s = cruise_setup(
+        "engine-session-limit-started-place",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        let one = &mut profile["supervisor"]["profiles"]["one"];
+        one["sessions"] = json!({"claude": 1});
+        one["dev"] = json!({"agent":"codex","model":"m1","effort":"low"});
+    });
+    let holder = s.add("Holder");
+    s.legacy_ok(&["work", &holder], &CLAUDE_SESSION);
+    let started = s.ok(
+        &["session", "start", &holder, "arch"],
+        &[("CRUISE_SLEEP", "architect:30")],
+    );
+    assert!(started.starts_with("Step: 00-architect "), "{started}");
+    let first = s.add("Starts then waits");
+    let third = s.add("Takes place");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &third);
+    let out = s.ok(
+        &["navigate", "cruise", &first, &third, "--parallel", "1"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {first}, agent codex, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: lead {first}, agent claude, round 01, waits for agent claude\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {third}, agent codex, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {first}  waits for agent claude\n")),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!("  {third}  waits for a free place\n")),
+        "{out}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+    let _ = s.ok(&["session", "stop", &holder], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_counts_manual_session_start() {
+    let s = cruise_setup(
+        "engine-session-limit-manual",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let first = s.add("Engine active");
+    cruise_prepare(&s, &first);
+    let header = s.ok(&["work", &first], &[("CRUISE_SLEEP", "dev:30")]);
+    assert!(
+        header.contains("Stops:   the supervisor asks the person"),
+        "{header}"
+    );
+    let started = s.ok(
+        &["session", "wait", &first, "--timeout", "2"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        started.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{started}"
+    );
+    let second = s.add("Manual second");
+    s.legacy_ok(&["work", &second], &CLAUDE_SESSION);
+    let err = s.refused(
+        &["session", "start", &second, "arch"],
+        &[],
+        "the agent claude has no free session: its limit is 1 in the project.\nNext: wait for a session of claude to end, then run the same command again",
+    );
+    assert!(err.contains("Next: wait for a session of claude"), "{err}");
+    let _ = s.ok(&["session", "stop", &first], &[]);
+    let out = s.ok(
+        &["session", "start", &second, "arch"],
+        &[("CRUISE_SLEEP", "architect:30")],
+    );
+    assert!(out.starts_with("Step: 00-architect "), "{out}");
+    let _ = s.ok(&["session", "stop", &second], &[]);
+    let _ = s.ok(&["session", "wait", &first, "--timeout", "2"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_applies_to_an_added_cruise_issue() {
+    let s = cruise_setup(
+        "engine-session-limit-added",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let first = s.add("Added first");
+    let second = s.add("Added second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let out = s.ok(
+        &["navigate", "cruise", &first, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    let added = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    assert!(
+        added.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, waits for agent claude\n"
+        )),
+        "{added}"
+    );
+    assert!(
+        added.contains(&format!("  {second}  waits for agent claude\n")),
+        "{added}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_config_show_and_problems() {
+    let s = cruise_setup(
+        "engine-session-limit-config",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        let one = &mut profile["supervisor"]["profiles"]["one"];
+        one["parallel"] = json!(2);
+        one["sessions"] = json!({"claude": 1, "codex": 2});
+    });
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains(
+            "\nProfile one (default), rounds: 3, parallel: 2, sessions: claude 1, codex 2\n"
+        ),
+        "{shown}"
+    );
+    let base = fs::read_to_string(s.loop_file()).unwrap();
+    for (bad, want) in [
+        (
+            r#"{"claude":0}"#,
+            "supervisor.profiles.one.sessions.claude: not a whole number from 1 to 99",
+        ),
+        (
+            r#"{"claude":100}"#,
+            "supervisor.profiles.one.sessions.claude: not a whole number from 1 to 99",
+        ),
+        (
+            r#"{"claude":1.5}"#,
+            "supervisor.profiles.one.sessions.claude: not a whole number from 1 to 99",
+        ),
+        (
+            r#"{"claude":"1"}"#,
+            "supervisor.profiles.one.sessions.claude: not a whole number from 1 to 99",
+        ),
+        (
+            r#"{"other":1}"#,
+            "supervisor.profiles.one.sessions.other: unknown agent \"other\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"",
+        ),
+        (
+            r#"[]"#,
+            "supervisor.profiles.one.sessions: not a JSON object",
+        ),
+    ] {
+        let text = base.replace(
+            r#""sessions":{"claude":1,"codex":2}"#,
+            &format!(r#""sessions":{bad}"#),
+        );
+        assert!(text.contains(bad), "{bad}: {text}");
+        s.write_loop_file(&text);
+        let out = s.run(&["config", "--show"], &[]);
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(want),
+            "{bad}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_keeps_busy_agent_for_round() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("engine-session-limit-busy-round", &["claude", "codex"], dev);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let first = s.add("Busy round first");
+    let second = s.add("Busy round second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let mut all = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[
+            ("CRUISE_SLEEP", "dev:3"),
+            ("CRUISE_LIMIT", "dev:codex"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
+    assert!(
+        all.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!(
+            "Step: dev {second}, agent codex, round 01, started\n"
+        )),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!(
+            "Step: dev {second}, agent codex, round 01, usage limit\n"
+        )),
+        "{all}"
+    );
+    assert!(all.contains(&wait_line), "{all}");
+    assert!(!all.contains("no agent left"), "{all}");
+    for _ in 0..40 {
+        if all.contains("Next: none\n") {
+            break;
+        }
+        let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        all.push_str(&out);
+    }
+    assert!(all.ends_with("Next: none\n"), "{all}");
+    assert!(!all.contains("no agent left"), "{all}");
+    assert_eq!(all.matches(&wait_line).count(), 1, "{all}");
+    assert!(
+        all.contains(&format!(
+            "Step: dev {second}, agent claude, round 01, started\n"
+        )),
+        "{all}"
+    );
+    assert_eq!(show_value(&s.main, &first)["status"], "closed");
+    assert_eq!(show_value(&s.main, &second)["status"], "closed");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    let first_claude = calls
+        .lines()
+        .position(|line| line == format!("dev claude {first}"))
+        .unwrap();
+    let second_codex = calls
+        .lines()
+        .position(|line| line == format!("dev codex {second}"))
+        .unwrap();
+    let second_claude = calls
+        .lines()
+        .position(|line| line == format!("dev claude {second}"))
+        .unwrap();
+    assert!(
+        first_claude < second_codex && second_codex < second_claude,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_no_agent_left_after_all_used_with_sessions() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("engine-session-limit-all-used", &["claude", "codex"], dev);
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let id = s.add("All entries used");
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_LIMIT", "dev:claude dev:codex")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent codex, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: no agent left\n")),
+        "{out}"
+    );
+    assert!(out.contains("  Agents tried: claude, codex\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_waiting_closer_does_not_hold_close_lock() {
+    let s = cruise_setup(
+        "engine-session-limit-close-lock",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let holder = s.add("Claude holder");
+    s.legacy_ok(&["work", &holder], &CLAUDE_SESSION);
+    let started = s.ok(
+        &["session", "start", &holder, "arch"],
+        &[("CRUISE_SLEEP", "architect:30")],
+    );
+    assert!(started.starts_with("Step: 00-architect "), "{started}");
+    let cruise = s.add("Cruise closer waiting");
+    let other = s.add("Other closer by hand");
+    accepted_review(&s, &cruise);
+    accepted_review(&s, &other);
+    let out = s.ok(&["navigate", "cruise", &cruise], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        out.contains(&format!(
+            "Step: closer {cruise}, agent claude, round 01, waits for agent claude\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {cruise}  waits for agent claude\n")),
+        "{out}"
+    );
+    let show = s.ok(&["close", &other], &[("BLT_LOOP_CLOSE_WAIT", "2")]);
+    assert!(show.starts_with("Role:  closer\n"), "{show}");
+    assert!(
+        !show.contains("waits for the close of"),
+        "close by hand waited for {cruise}: {show}"
+    );
+    s.blt_ok(&["rework", &other, "--reason", "again"]);
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+    let _ = s.ok(&["session", "stop", &holder], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_manual_closer_closes_while_cruise_waits() {
+    let s = cruise_setup(
+        "engine-session-limit-manual-closer",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |profile| {
+        profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
+    });
+    let manual = s.add("Manual closer");
+    let cruise = s.add("Cruise closer");
+    accepted_review(&s, &manual);
+    accepted_review(&s, &cruise);
+    s.legacy_ok(&["work", &manual], &CLAUDE_SESSION);
+    let started = s.ok(
+        &["session", "start", &manual, "close"],
+        &[("CRUISE_SLEEP", "closer:3"), ("BLT_LOOP_CLOSE_WAIT", "2")],
+    );
+    assert!(started.starts_with("Step: 01-closer "), "{started}");
+    let mut all = s.ok(&["navigate", "cruise", &cruise], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        all.contains(&format!(
+            "Step: closer {cruise}, agent claude, round 01, waits for agent claude\n"
+        )),
+        "{all}"
+    );
+    assert!(
+        all.contains(&format!("  {cruise}  waits for agent claude\n")),
+        "{all}"
+    );
+    let waited = s.ok(&["session", "wait", &manual, "--timeout", "30"], &[]);
+    assert!(waited.contains("01-closer: ended, exit code 0"), "{waited}");
+    assert_eq!(show_value(&s.main, &manual)["status"], "closed");
+    for _ in 0..30 {
+        if all.contains("Next: none\n") {
+            break;
+        }
+        let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        all.push_str(&out);
+    }
+    assert!(all.ends_with("Next: none\n"), "{all}");
+    assert!(
+        all.contains(&format!(
+            "Step: closer {cruise}, agent claude, round 01, closed\n"
+        )),
+        "{all}"
+    );
+    assert_eq!(show_value(&s.main, &cruise)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_usage_mark_ends_with_round() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("engine-session-limit-round-mark", &["claude", "codex"], dev);
+    let id = s.add("Usage mark round");
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_LIMIT", "dev:claude"),
+            ("CRUISE_VERDICT_R01", "changes needed"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent codex, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: changes needed")),
+        "{out}"
+    );
+    let answer = s.ok(&["answer", &id, "rework", "--reason", "again"], &[]);
+    assert!(
+        answer.contains(&format!(
+            "Answer: {id} changes needed round 01: rework (note by navigator)\n"
+        )),
+        "{answer}"
+    );
+    let mut rest = String::new();
+    for _ in 0..30 {
+        if rest.contains("Next: none\n") {
+            break;
+        }
+        rest.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, usage limit\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent codex, round 02, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| *line == format!("dev claude {id}"))
+            .count(),
+        2,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_limit_again_clears_used_marks() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("engine-session-limit-again", &["claude", "codex"], dev);
+    let id = s.add("Again clears used");
+    cruise_prepare(&s, &id);
+    let mut all = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_LIMIT", "dev:claude dev:codex"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    let claude_limit = format!("Step: dev {id}, agent claude, round 01, usage limit\n");
+    let codex_limit = format!("Step: dev {id}, agent codex, round 01, usage limit\n");
+    assert!(all.contains(&claude_limit), "{all}");
+    assert!(all.contains(&codex_limit), "{all}");
+    assert!(
+        all.contains(&format!("Stop: {id} round 01: no agent left\n")),
+        "{all}"
+    );
+    assert!(all.contains("  Agents tried: claude, codex\n"), "{all}");
+    let answer = s.ok(&["answer", &id, "again", "--reason", "try again"], &[]);
+    assert!(
+        answer.contains(&format!(
+            "Answer: {id} no agent left round 01: again (note by navigator)\n"
+        )),
+        "{answer}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+        let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+        let claude = calls
+            .lines()
+            .filter(|line| *line == format!("dev claude {id}"))
+            .count();
+        let codex = calls
+            .lines()
+            .filter(|line| *line == format!("dev codex {id}"))
+            .count();
+        if (claude >= 2 && codex >= 2 && all.matches(&claude_limit).count() >= 2)
+            || Instant::now() >= deadline
+        {
+            break;
+        }
+    }
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| *line == format!("dev claude {id}"))
+            .count(),
+        2,
+        "{calls}"
+    );
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| *line == format!("dev codex {id}"))
+            .count(),
+        2,
+        "{calls}"
+    );
+    assert_eq!(all.matches(&claude_limit).count(), 2, "{all}");
+    assert_eq!(all.matches(&codex_limit).count(), 2, "{all}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_failed_closer_start_releases_close_lock() {
+    let s = cruise_setup(
+        "engine-failed-closer-lock",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let running = s.add("Failed closer");
+    let other = s.add("Other close");
+    accepted_review(&s, &running);
+    accepted_review(&s, &other);
+    let bad_tmp = s.root.join("not-a-dir");
+    fs::write(&bad_tmp, b"x\n").unwrap();
+    let bad_tmp = bad_tmp.to_string_lossy().into_owned();
+    let out = s.ok(
+        &["navigate", "cruise", &running],
+        &[("TMPDIR", &bad_tmp), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!("Stop: {running} round 01: failed\n")),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!(
+            "Step: closer {running}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    let lock = close_lock_file(&s);
+    assert!(
+        !lock.exists(),
+        "failed closer start kept the close lock: {}",
+        fs::read_to_string(&lock).unwrap_or_default()
+    );
+    assert!(
+        !s.root.join("cruise-calls").exists(),
+        "the closer agent ran"
+    );
+    let show = s.ok(&["close", &other], &[("BLT_LOOP_CLOSE_WAIT", "0")]);
+    assert!(show.starts_with("Role:  closer\n"), "{show}");
+    assert!(!show.contains("waits for the close of"), "{show}");
+    s.blt_ok(&["rework", &other, "--reason", "again"]);
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
 }
 
 #[cfg(unix)]

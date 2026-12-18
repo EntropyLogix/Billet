@@ -2,10 +2,11 @@ use crate::close_lock;
 use crate::engine::{self, CruisePaths, Mode, Stop, StoppedInfo};
 use crate::issue::{self, Issue};
 use crate::report;
-use crate::session::{self, Run};
-use crate::session_state::{SessionState, set_value};
+use crate::session::{self, Run, Setting};
+use crate::session_state::{self, SessionLimits, SessionState, set_value};
 use crate::status;
 use crate::{fingerprint, os_from_bytes, path_bytes};
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -303,6 +304,10 @@ impl Driver {
             && !self.issue_has_running(state)
     }
 
+    fn issue_waiting_agent(&self, state: &SessionState) -> bool {
+        engine::waiting_agent(state).is_some() && !self.issue_has_running(state)
+    }
+
     fn issue_answered(&self, state: &SessionState) -> bool {
         engine::answer_path(state).is_file()
             || engine::progress_get(state, "answered").as_deref() == Some("1")
@@ -316,6 +321,9 @@ impl Driver {
             return Ok(false);
         }
         if self.issue_waiting_close(state) {
+            return Ok(false);
+        }
+        if self.issue_waiting_agent(state) {
             return Ok(false);
         }
         if engine::answer_path(state).is_file() {
@@ -483,6 +491,7 @@ impl Driver {
         };
         engine::clear_answer(&state);
         engine::clear_stop(&state);
+        engine::progress_clear_prefix(&state, "waiting-agent-")?;
         if answer.answer != "stop" {
             engine::progress_set(&state, "answered", "1")?;
         }
@@ -500,11 +509,7 @@ impl Driver {
                 if matches!(answer.stop_kind.as_str(), "failed" | "no agent left")
                     && let Some(role) = &answer.stop_role
                 {
-                    engine::progress_set(
-                        &state,
-                        &format!("next-{role}-{}", answer.stop_round),
-                        "0",
-                    )?;
+                    engine::progress_clear_prefix(&state, &used_prefix(role, &answer.stop_round))?;
                     engine::progress_set(
                         &state,
                         &format!("retry-{role}-{}", answer.stop_round),
@@ -732,41 +737,27 @@ impl Driver {
                     if role == "closer" {
                         let _ = close_lock::release_run(&issue.root, &issue.id);
                     }
-                    let next = entry + 1;
-                    engine::progress_set(
-                        &state,
-                        &format!("next-{role}-{round}"),
-                        &next.to_string(),
-                    )?;
+                    engine::progress_set(&state, &used_key(&role, &round, entry), "1")?;
                     let lookup = if role == "contract-audit" {
                         "lead"
                     } else {
                         role.as_str()
                     };
                     let settings = engine::table_settings(&table, lookup);
-                    if next >= settings.len() {
-                        let tried = settings
+                    let used = used_entries(&state, &role, &round);
+                    if settings
+                        .iter()
+                        .enumerate()
+                        .all(|(index, _)| used.contains(&index))
+                    {
+                        let tried: Vec<String> = settings
                             .iter()
-                            .map(|setting| setting.agent.clone())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let mut lines = vec![format!("Agents tried: {tried}")];
-                        for log in role_logs(&state, &role, &round) {
-                            lines.push(format!(
-                                "Log: {}",
-                                String::from_utf8_lossy(&path_bytes(&log))
-                            ));
-                        }
-                        let mut stop = engine::answer_stop(
-                            &issue,
-                            &self.loop_name,
-                            "no agent left",
-                            "",
-                            &round,
-                            lines,
-                            &["again", "stop"],
-                        );
-                        stop.role = Some(role.clone());
+                            .enumerate()
+                            .filter(|(index, _)| used.contains(index))
+                            .map(|(_, setting)| setting.agent.clone())
+                            .collect();
+                        let mut stop =
+                            self.no_agent_left_stop(&issue, &state, &role, &round, &tried);
                         engine::write_stop(&state, &mut stop)?;
                         engine::append_stop_block(&state, events, &issue.id, &stop)?;
                         return Ok(());
@@ -1181,6 +1172,10 @@ impl Driver {
                 Ok(())
             }
             status::NextStep::Close | status::NextStep::Finish => {
+                let round = format!("{:02}", issue.rounds);
+                let table = fs::read(&state.roles_file).unwrap_or_default();
+                let settings = engine::table_settings(&table, "closer");
+                let limits = state.session_limits();
                 let holder = close_lock::busy_holder(
                     &issue.root,
                     issue.blt_dir.as_deref(),
@@ -1188,28 +1183,15 @@ impl Driver {
                     &issue.id,
                 )?;
                 if let Some(holder) = holder {
-                    let table = fs::read(&state.roles_file).unwrap_or_default();
-                    let settings = engine::table_settings(&table, "closer");
-                    let round = format!("{:02}", issue.rounds);
-                    let entry = engine::progress_get(&state, &format!("next-closer-{round}"))
-                        .and_then(|value| value.parse::<usize>().ok())
-                        .unwrap_or(0);
-                    let agent = settings
-                        .get(entry)
-                        .or_else(|| settings.first())
-                        .map(|setting| setting.agent.clone())
-                        .unwrap_or_default();
-                    let marker = format!("{round}|{agent}|{holder}");
-                    if engine::progress_get(&state, "waiting-close").as_deref()
-                        != Some(marker.as_str())
-                    {
-                        let line = format!(
-                            "Step: closer {}, agent {agent}, round {round}, waits for the close of {holder}\n",
-                            issue.id
-                        );
-                        engine::append_events(events, line.as_bytes())?;
-                        engine::progress_set(&state, "waiting-close", &marker)?;
-                    }
+                    self.note_close_wait(&issue, &state, events, &settings, &round, &holder)?;
+                    return Ok(());
+                }
+                if !settings.is_empty()
+                    && let RolePick::Wait { agent } =
+                        pick_role_setting(&state, "closer", &round, &settings, &limits)?
+                {
+                    engine::progress_set(&state, "waiting-close", "")?;
+                    self.note_waiting_agent(&issue, &state, events, "closer", &round, &agent)?;
                     return Ok(());
                 }
                 match close_lock::acquire_run(
@@ -1220,32 +1202,20 @@ impl Driver {
                     std::process::id(),
                 )? {
                     close_lock::Acquire::Busy(holder) => {
-                        let table = fs::read(&state.roles_file).unwrap_or_default();
-                        let settings = engine::table_settings(&table, "closer");
-                        let round = format!("{:02}", issue.rounds);
-                        let entry = engine::progress_get(&state, &format!("next-closer-{round}"))
-                            .and_then(|value| value.parse::<usize>().ok())
-                            .unwrap_or(0);
-                        let agent = settings
-                            .get(entry)
-                            .or_else(|| settings.first())
-                            .map(|setting| setting.agent.clone())
-                            .unwrap_or_default();
-                        let marker = format!("{round}|{agent}|{holder}");
-                        if engine::progress_get(&state, "waiting-close").as_deref()
-                            != Some(marker.as_str())
-                        {
-                            let line = format!(
-                                "Step: closer {}, agent {agent}, round {round}, waits for the close of {holder}\n",
-                                issue.id
-                            );
-                            engine::append_events(events, line.as_bytes())?;
-                            engine::progress_set(&state, "waiting-close", &marker)?;
-                        }
+                        self.note_close_wait(&issue, &state, events, &settings, &round, &holder)?;
                     }
                     close_lock::Acquire::Taken => {
                         engine::progress_set(&state, "waiting-close", "")?;
-                        self.start_named_role(idx, "closer", events, lock)?;
+                        match self.start_named_role(idx, "closer", events, lock) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                let _ = close_lock::release_run(&issue.root, &issue.id);
+                            }
+                            Err(error) => {
+                                let _ = close_lock::release_run(&issue.root, &issue.id);
+                                return Err(error);
+                            }
+                        }
                     }
                 }
                 Ok(())
@@ -1295,6 +1265,7 @@ impl Driver {
         stop: &Stop,
     ) -> io::Result<()> {
         let mut stored = stop.clone();
+        engine::progress_clear_prefix(state, "waiting-agent-")?;
         engine::write_stop(state, &mut stored)?;
         engine::progress_set(state, "answered", "0")?;
         engine::append_stop_block(state, events, &issue.id, &stored)?;
@@ -1391,26 +1362,103 @@ impl Driver {
         ))
     }
 
+    fn note_waiting_agent(
+        &self,
+        issue: &Issue,
+        state: &SessionState,
+        events: &Path,
+        role_key: &str,
+        round: &str,
+        agent: &str,
+    ) -> io::Result<()> {
+        let waiting_key = format!("waiting-agent-{role_key}-{round}");
+        if engine::progress_get(state, &waiting_key).as_deref() != Some(agent) {
+            let line = step_text(
+                engine::role_label(role_key),
+                &issue.id,
+                agent,
+                round,
+                &format!("waits for agent {agent}"),
+            );
+            engine::append_events(events, line.as_bytes())?;
+            engine::progress_set(state, &waiting_key, agent)?;
+        }
+        Ok(())
+    }
+
+    fn note_close_wait(
+        &self,
+        issue: &Issue,
+        state: &SessionState,
+        events: &Path,
+        settings: &[Setting],
+        round: &str,
+        holder: &str,
+    ) -> io::Result<()> {
+        let used = used_entries(state, "closer", round);
+        let entry = (0..settings.len())
+            .find(|index| !used.contains(index))
+            .unwrap_or(0);
+        let agent = settings
+            .get(entry)
+            .map(|setting| setting.agent.clone())
+            .unwrap_or_default();
+        let marker = format!("{round}|{agent}|{holder}");
+        if engine::progress_get(state, "waiting-close").as_deref() != Some(marker.as_str()) {
+            let line = format!(
+                "Step: closer {}, agent {agent}, round {round}, waits for the close of {holder}\n",
+                issue.id
+            );
+            engine::append_events(events, line.as_bytes())?;
+            engine::progress_set(state, "waiting-close", &marker)?;
+        }
+        Ok(())
+    }
+
+    fn no_agent_left_stop(
+        &self,
+        issue: &Issue,
+        state: &SessionState,
+        role: &str,
+        round: &str,
+        tried: &[String],
+    ) -> Stop {
+        let mut lines = vec![format!("Agents tried: {}", tried.join(", "))];
+        for log in role_logs(state, role, round) {
+            lines.push(format!(
+                "Log: {}",
+                String::from_utf8_lossy(&path_bytes(&log))
+            ));
+        }
+        let mut stop = engine::answer_stop(
+            issue,
+            &self.loop_name,
+            "no agent left",
+            "",
+            round,
+            lines,
+            &["again", "stop"],
+        );
+        stop.role = Some(role.to_string());
+        stop
+    }
+
     fn start_named_role(
         &mut self,
         idx: usize,
         role_key: &str,
         events: &Path,
         lock: &mut engine::IssueLock,
-    ) -> io::Result<()> {
-        let issue = self.issues[idx].issue.clone();
-        let state = SessionState::new(&issue);
+    ) -> io::Result<bool> {
+        let mut issue = self.issues[idx].issue.clone();
+        let mut state = SessionState::new(&issue);
         if self.issue_terminal(&state)
             || engine::read_stop(&state).is_some()
             || engine::answer_path(&state).is_file()
         {
-            return Ok(());
+            return Ok(false);
         }
         let round = role_round(&issue, role_key);
-        let progress_key = format!("next-{role_key}-{round}");
-        let entry = engine::progress_get(&state, &progress_key)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
         let table = fs::read(&state.roles_file).unwrap_or_default();
         let lookup = if role_key == "contract-audit" {
             "lead"
@@ -1418,102 +1466,200 @@ impl Driver {
             role_key
         };
         let settings = engine::table_settings(&table, lookup);
-        if settings.is_empty() || entry >= settings.len() {
-            let mut stop = engine::answer_stop(
-                &issue,
-                &self.loop_name,
-                "failed",
-                "",
-                &round,
-                vec!["Log: none".to_string()],
-                &["again", "stop"],
+        let limits = state.session_limits();
+        let waiting_key = format!("waiting-agent-{role_key}-{round}");
+        loop {
+            if settings.is_empty() {
+                let mut stop = engine::answer_stop(
+                    &issue,
+                    &self.loop_name,
+                    "failed",
+                    "",
+                    &round,
+                    vec!["Log: none".to_string()],
+                    &["again", "stop"],
+                );
+                stop.role = Some(role_key.to_string());
+                self.stop_issue(&issue, &state, events, &stop)?;
+                return Ok(false);
+            }
+            let (chosen, setting) =
+                match pick_role_setting(&state, role_key, &round, &settings, &limits)? {
+                    RolePick::Free { index, setting } => (index, setting),
+                    RolePick::Wait { agent } => {
+                        self.note_waiting_agent(&issue, &state, events, role_key, &round, &agent)?;
+                        return Ok(false);
+                    }
+                    RolePick::Used { tried } => {
+                        let stop =
+                            self.no_agent_left_stop(&issue, &state, role_key, &round, &tried);
+                        self.stop_issue(&issue, &state, events, &stop)?;
+                        return Ok(false);
+                    }
+                };
+            let notes_before = note_count(&issue.notes, role_key);
+            let extra_number = role_key.strip_prefix("audit-").map(str::to_string);
+            let self_path = self.self_path.clone();
+            let mut run = Run::from_issue(issue.clone(), &self_path);
+            lock.release();
+            let prepared = match session::prepare_engine_role(
+                &mut run,
+                role_key,
+                setting.clone(),
+                chosen,
+                notes_before,
+                extra_number.as_deref(),
+            ) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    lock.acquire(&state)?;
+                    return Err(error);
+                }
+            };
+            lock.acquire(&state)?;
+            self.reload_issue(idx)?;
+            let fresh = self.issues[idx].issue.clone();
+            let fresh_state = SessionState::new(&fresh);
+            if self.issue_terminal(&fresh_state)
+                || engine::read_stop(&fresh_state).is_some()
+                || engine::answer_path(&fresh_state).is_file()
+                || !same_issue_decision(&issue, &fresh, role_key)
+            {
+                return Ok(false);
+            }
+            let prepared = match prepared {
+                Ok(prepared) => prepared,
+                Err(_) => {
+                    let mut stop = engine::answer_stop(
+                        &fresh,
+                        &self.loop_name,
+                        "failed",
+                        "",
+                        &round,
+                        vec!["Log: none".to_string()],
+                        &["again", "stop"],
+                    );
+                    stop.role = Some(role_key.to_string());
+                    self.stop_issue(&fresh, &fresh_state, events, &stop)?;
+                    return Ok(false);
+                }
+            };
+            let guard = if limits.is_empty() {
+                None
+            } else {
+                let guard = session_state::project_lock(&fresh_state)?;
+                if !session_state::agent_has_room(&fresh_state, &limits, &setting.agent) {
+                    drop(guard);
+                    issue = fresh;
+                    state = fresh_state;
+                    continue;
+                }
+                Some(guard)
+            };
+            run.issue = fresh.clone();
+            self.pause_before_launch();
+            let started = match session::launch_engine_role(&run, &prepared)? {
+                Ok(started) => started,
+                Err(_) => {
+                    drop(guard);
+                    let mut stop = engine::answer_stop(
+                        &fresh,
+                        &self.loop_name,
+                        "failed",
+                        "",
+                        &round,
+                        vec!["Log: none".to_string()],
+                        &["again", "stop"],
+                    );
+                    stop.role = Some(role_key.to_string());
+                    self.stop_issue(&fresh, &fresh_state, events, &stop)?;
+                    return Ok(false);
+                }
+            };
+            engine::progress_set(&fresh_state, &waiting_key, "")?;
+            self.issues[idx].issue = fresh.clone();
+            let line = format!(
+                "Step: {} {}, agent {}, round {}, started\n",
+                engine::role_label(role_key),
+                fresh.id,
+                started.agent,
+                started.round
             );
-            stop.role = Some(role_key.to_string());
-            self.stop_issue(&issue, &state, events, &stop)?;
-            return Ok(());
+            engine::append_events(events, line.as_bytes())?;
+            engine::progress_set(&fresh_state, "last-role", role_key)?;
+            engine::progress_set(&fresh_state, "last-round", &started.round)?;
+            engine::progress_set(&fresh_state, "last-agent", &started.agent)?;
+            engine::progress_set(&fresh_state, "answered", "0")?;
+            engine::progress_set(&fresh_state, "started", "1")?;
+            drop(guard);
+            return Ok(true);
         }
-        let setting = settings[entry].clone();
-        let notes_before = note_count(&issue.notes, role_key);
-        let extra_number = role_key.strip_prefix("audit-").map(str::to_string);
-        let self_path = self.self_path.clone();
-        let mut run = Run::from_issue(issue.clone(), &self_path);
-        lock.release();
-        let prepared = session::prepare_engine_role(
-            &mut run,
-            role_key,
-            setting,
-            entry,
-            notes_before,
-            extra_number.as_deref(),
-        )?;
-        lock.acquire(&state)?;
-        self.reload_issue(idx)?;
-        let fresh = self.issues[idx].issue.clone();
-        let state = SessionState::new(&fresh);
-        if self.issue_terminal(&state)
-            || engine::read_stop(&state).is_some()
-            || engine::answer_path(&state).is_file()
-            || !same_issue_decision(&issue, &fresh, role_key)
-        {
-            return Ok(());
-        }
-        let prepared = match prepared {
-            Ok(prepared) => prepared,
-            Err(_) => {
-                let mut stop = engine::answer_stop(
-                    &fresh,
-                    &self.loop_name,
-                    "failed",
-                    "",
-                    &round,
-                    vec!["Log: none".to_string()],
-                    &["again", "stop"],
-                );
-                stop.role = Some(role_key.to_string());
-                self.stop_issue(&fresh, &state, events, &stop)?;
-                return Ok(());
-            }
-        };
-        run.issue = fresh.clone();
-        self.pause_before_launch();
-        let started = match session::launch_engine_role(&run, &prepared)? {
-            Ok(started) => started,
-            Err(_) => {
-                let mut stop = engine::answer_stop(
-                    &fresh,
-                    &self.loop_name,
-                    "failed",
-                    "",
-                    &round,
-                    vec!["Log: none".to_string()],
-                    &["again", "stop"],
-                );
-                stop.role = Some(role_key.to_string());
-                self.stop_issue(&fresh, &state, events, &stop)?;
-                return Ok(());
-            }
-        };
-        self.issues[idx].issue = fresh;
-        let line = format!(
-            "Step: {} {}, agent {}, round {}, started\n",
-            engine::role_label(role_key),
-            issue.id,
-            started.agent,
-            started.round
-        );
-        engine::append_events(events, line.as_bytes())?;
-        engine::progress_set(
-            &state,
-            &format!("next-{role_key}-{}", started.round),
-            &entry.to_string(),
-        )?;
-        engine::progress_set(&state, "last-role", role_key)?;
-        engine::progress_set(&state, "last-round", &started.round)?;
-        engine::progress_set(&state, "last-agent", &started.agent)?;
-        engine::progress_set(&state, "answered", "0")?;
-        engine::progress_set(&state, "started", "1")?;
-        Ok(())
     }
+}
+
+enum RolePick {
+    Free { index: usize, setting: Setting },
+    Wait { agent: String },
+    Used { tried: Vec<String> },
+}
+
+fn used_prefix(role: &str, round: &str) -> String {
+    format!("used-{role}-{round}-")
+}
+
+fn used_key(role: &str, round: &str, entry: usize) -> String {
+    format!("{}{entry}", used_prefix(role, round))
+}
+
+fn used_entries(state: &SessionState, role: &str, round: &str) -> BTreeSet<usize> {
+    let prefix = used_prefix(role, round);
+    engine::progress_prefix(state, &prefix)
+        .into_iter()
+        .filter_map(|(key, _)| {
+            key.strip_prefix(&prefix)
+                .and_then(|index| index.parse::<usize>().ok())
+        })
+        .collect()
+}
+
+fn pick_role_setting(
+    state: &SessionState,
+    role_key: &str,
+    round: &str,
+    settings: &[Setting],
+    limits: &SessionLimits,
+) -> io::Result<RolePick> {
+    let used = used_entries(state, role_key, round);
+    let _guard = if limits.is_empty() {
+        None
+    } else {
+        Some(session_state::project_lock(state)?)
+    };
+    let mut busy = None;
+    for (index, setting) in settings.iter().enumerate() {
+        if used.contains(&index) {
+            continue;
+        }
+        if limits.is_empty() || session_state::agent_has_room(state, limits, &setting.agent) {
+            return Ok(RolePick::Free {
+                index,
+                setting: setting.clone(),
+            });
+        }
+        if busy.is_none() {
+            busy = Some(setting.agent.clone());
+        }
+    }
+    if let Some(agent) = busy {
+        return Ok(RolePick::Wait { agent });
+    }
+    let tried = settings
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| used.contains(index))
+        .map(|(_, setting)| setting.agent.clone())
+        .collect();
+    Ok(RolePick::Used { tried })
 }
 
 fn same_issue_decision(before: &Issue, after: &Issue, role_key: &str) -> bool {

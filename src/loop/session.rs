@@ -73,6 +73,7 @@ pub(crate) struct Roles {
     pub file: Vec<u8>,
     pub rounds: Option<String>,
     pub parallel: Option<String>,
+    pub sessions: Option<String>,
 }
 
 pub(crate) enum Form {
@@ -206,6 +207,7 @@ pub(crate) fn choose_roles(
         file: file.path.clone(),
         rounds: None,
         parallel: None,
+        sessions: None,
     };
     let has_supervisor = file
         .value
@@ -332,6 +334,9 @@ pub(crate) fn choose_roles(
             .and_then(|item| item.get("parallel"))
             .and_then(crate::json::J::num)
             .map(|n| format!("{}", n.floor()));
+        roles.sessions = item
+            .and_then(|item| item.get("sessions"))
+            .map(crate::json::J::tojson);
         let problems = config::agent_problems(&agents, &run.issue.root);
         roles.table = table.into_bytes();
         if !problems.is_empty() {
@@ -396,6 +401,10 @@ pub(crate) fn new_run(run: &Run, roles: &Roles, kind: &str, limit: &str) -> io::
     text_out.extend_from_slice(audits.as_bytes());
     text_out.extend_from_slice(b"\nstarted=");
     text_out.extend_from_slice(billet::clock::now_iso().as_bytes());
+    if let Some(sessions) = &roles.sessions {
+        text_out.extend_from_slice(b"\nsessions=");
+        text_out.extend_from_slice(sessions.as_bytes());
+    }
     text_out.push(b'\n');
     fs::write(&run.state().run_file, text_out)
 }
@@ -1028,6 +1037,52 @@ fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
     Ok(0)
 }
 
+enum PickSetting {
+    Free(Setting),
+    Busy { agent: String, limit: usize },
+}
+
+fn lookup_role(key: &str) -> &str {
+    if key == "contract-audit" { "lead" } else { key }
+}
+
+fn pick_free_setting(
+    state: &SessionState,
+    limits: &session_state::SessionLimits,
+    table: &[u8],
+    lookup: &str,
+) -> PickSetting {
+    let settings = crate::engine::table_settings(table, lookup);
+    let mut busy = None;
+    for setting in &settings {
+        if session_state::agent_has_room(state, limits, &setting.agent) {
+            return PickSetting::Free(setting.clone());
+        }
+        if busy.is_none()
+            && let Some(limit) = limits.limit(&setting.agent)
+        {
+            busy = Some((setting.agent.clone(), limit));
+        }
+    }
+    match busy {
+        Some((agent, limit)) => PickSetting::Busy { agent, limit },
+        None => PickSetting::Free(settings.first().cloned().unwrap_or(Setting {
+            agent: String::new(),
+            model: String::new(),
+            effort: String::new(),
+        })),
+    }
+}
+
+fn limit_refusal(agent: &str, limit: usize) -> u8 {
+    let message =
+        format!("the agent {agent} has no free session: its limit is {limit} in the project.");
+    let mut next = b"Next: wait for a session of ".to_vec();
+    next.extend_from_slice(agent.as_bytes());
+    next.extend_from_slice(b" to end, then run the same command again");
+    deny(message.as_bytes(), &[next])
+}
+
 fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
     let usage = b"usage: blt-loop session start ID ROLE [--extra N]";
     let (id, role, extra, number) = match rest.len() {
@@ -1051,7 +1106,7 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
     }
     let table = fs::read(&run.state().roles_file).unwrap_or_default();
     let role_text = String::from_utf8_lossy(role.as_encoded_bytes()).into_owned();
-    let role_call = match role_checks(
+    let mut role_call = match role_checks(
         &mut run,
         "start",
         &role_text,
@@ -1136,10 +1191,31 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
         }
         None => {}
     }
-    if let Err(code) = prepare_dev(&mut run, &role_call.key) {
-        return Ok(code);
+    let limits = run.state().session_limits();
+    if limits.is_empty() {
+        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+            return Ok(code);
+        }
+        return session_launch(&run, &role_call);
     }
-    session_launch(&run, &role_call)
+    let lookup = lookup_role(&role_call.key).to_string();
+    loop {
+        {
+            let _guard = session_state::project_lock(run.state())?;
+            match pick_free_setting(run.state(), &limits, &table, &lookup) {
+                PickSetting::Free(setting) => role_call.setting = setting,
+                PickSetting::Busy { agent, limit } => return Ok(limit_refusal(&agent, limit)),
+            }
+        }
+        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+            return Ok(code);
+        }
+        let _guard = session_state::project_lock(run.state())?;
+        if !session_state::agent_has_room(run.state(), &limits, &role_call.setting.agent) {
+            continue;
+        }
+        return session_launch(&run, &role_call);
+    }
 }
 
 fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
@@ -1205,7 +1281,7 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
         ));
     }
     let role_text = String::from_utf8_lossy(role.as_encoded_bytes()).into_owned();
-    let role_call = match role_checks(
+    let mut role_call = match role_checks(
         &mut run,
         "one",
         &role_text,
@@ -1229,16 +1305,44 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
             .as_bytes(),
         ));
     }
-    if let Err(code) = prepare_dev(&mut run, &role_call.key) {
-        return Ok(code);
-    }
-    new_run(&run, &roles, "one", "1")?;
-    match session_launch(&run, &role_call) {
-        Ok(0) => Ok(0),
-        _ => {
-            let _ = set_value(&run.state().run_file, "state", "ended");
-            Ok(2)
+    let limits = session_state::SessionLimits::parse(roles.sessions.as_deref().unwrap_or_default());
+    if limits.is_empty() {
+        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+            return Ok(code);
         }
+        new_run(&run, &roles, "one", "1")?;
+        return match session_launch(&run, &role_call) {
+            Ok(0) => Ok(0),
+            _ => {
+                let _ = set_value(&run.state().run_file, "state", "ended");
+                Ok(2)
+            }
+        };
+    }
+    let lookup = lookup_role(&role_call.key).to_string();
+    loop {
+        {
+            let _guard = session_state::project_lock(run.state())?;
+            match pick_free_setting(run.state(), &limits, &roles.table, &lookup) {
+                PickSetting::Free(setting) => role_call.setting = setting,
+                PickSetting::Busy { agent, limit } => return Ok(limit_refusal(&agent, limit)),
+            }
+        }
+        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+            return Ok(code);
+        }
+        let _guard = session_state::project_lock(run.state())?;
+        if !session_state::agent_has_room(run.state(), &limits, &role_call.setting.agent) {
+            continue;
+        }
+        new_run(&run, &roles, "one", "1")?;
+        return match session_launch(&run, &role_call) {
+            Ok(0) => Ok(0),
+            _ => {
+                let _ = set_value(&run.state().run_file, "state", "ended");
+                Ok(2)
+            }
+        };
     }
 }
 
@@ -1504,6 +1608,24 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
     if answer.iter().all(|b| matches!(b, b' ' | b'\n' | b'\t')) {
         return crate::refuse(b"the answer on standard input is empty.", None);
     }
+    let limits = run.state().session_limits();
+    let _guard = if limits.is_empty() {
+        None
+    } else {
+        let guard = session_state::project_lock(run.state())?;
+        if !session_state::agent_has_room(run.state(), &limits, &agent) {
+            drop(guard);
+            let limit = limits.limit(&agent).unwrap_or_default();
+            let message = format!(
+                "the agent {agent} has no free session: its limit is {limit} in the project."
+            );
+            let mut next = b"wait for a session of ".to_vec();
+            next.extend_from_slice(agent.as_bytes());
+            next.extend_from_slice(b" to end, then run the same command again");
+            return crate::refuse(message.as_bytes(), Some(&next));
+        }
+        Some(guard)
+    };
     let question_path = run.issue.root.join(os_from_bytes(&wanted));
     let mut file = fs::OpenOptions::new().append(true).open(&question_path)?;
     file.write_all(b"\n## Answer\n\n")?;

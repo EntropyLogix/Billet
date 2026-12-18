@@ -82,19 +82,29 @@ the two modes differ only in who answers a stop and in `changes needed`
 - The agent or model of each role comes from the person's loop file:
   `$XDG_CONFIG_HOME/blt/loop.json` (default `~/.config/blt/loop.json`), on
   Windows `%APPDATA%\blt\loop.json`. A profile has every role and
-  optional keys `"rounds"` and `"parallel"`; each entry has `agent`
-  (`claude`, `codex`, `agy`, `opencode` or `devin`), `model` and `effort`.
-  A role may be one entry or a list of entries. On a usage limit the engine
-  takes the next entry of the role's list in both modes; on another non-zero
-  exit it starts the same role once more in that round, then stops with
-  `failed`. Use `blt-loop config --show` to see the file; problems are
-  listed all at once. Without the file, every role runs in the agent of the
-  supervisor session with its default model and effort, and one extra
-  auditor runs. `--profile NAME` chooses another profile for one run.
+  optional keys `"rounds"`, `"parallel"` and `"sessions"`; each entry has
+  `agent` (`claude`, `codex`, `agy`, `opencode` or `devin`), `model` and
+  `effort`. A role may be one entry or a list of entries. On a usage limit
+  the engine takes the next entry of the role's list in both modes; on
+  another non-zero exit it starts the same role once more in that round,
+  then stops with `failed`. Use `blt-loop config --show` to see the file;
+  problems are listed all at once. Without the file, every role runs in
+  the agent of the supervisor session with its default model and effort,
+  and one extra auditor runs. `--profile NAME` chooses another profile for
+  one run.
 - `"rounds"` limits review rounds and contract audits, each on its own;
   `--rounds N` comes before it; without both, 3. `"parallel"` (1 to 99)
   limits issues that run at the same time in cruise; `--parallel N` comes
   before it; without both, 1. Only cruise reads it.
+- `"sessions"` maps an agent to the most sessions of that agent that run
+  at the same time in the project, for example `{"claude": 1}`. A value
+  is a whole number from 1 to 99. An agent with no entry has no limit.
+  The count covers sessions of `work` runs, cruise runs and sessions
+  started by hand with `blt-loop session start ID ROLE`. When a role
+  would start and its agent is at the limit, the engine takes the next
+  agent of the role's list that is free. If none is free, the issue waits
+  and prints one `Step:` line that says it waits for the agent.
+  `blt-loop config --show` shows the key.
 
 At a `preparation` stop the supervisor decides, from the header lines
 `Designer:`, `Architect:`, `Contract audit:` and `Next:` of `blt-loop
@@ -678,15 +688,22 @@ step prints one line: role, agent, round, result. Agent logs are in the
 loop state folder, not in the repository.
 
 Cruise runs up to N issues at the same time: `--parallel N`, else the
-profile key `"parallel"` (1 to 99), else 1. An issue at a stop or waiting
-for the close lock takes no place; an issue with a new answer goes before
-issues that did not start. A stop of one issue does not stop the others.
-Closes run one at a time in the project, also a close by hand. Cruise runs
-the same roles as `work`: the preparation roles the preparation note says,
-the developer, the extra auditors (all at once, then the lead) when the
-note says `auditors extra`, the lead, and the closer. On a usage limit it
-takes the next agent entry; on another failure it starts the role once
-more, then stops with `failed`.
+profile key `"parallel"` (1 to 99), else 1. An issue at a stop, waiting
+for the close lock, or waiting for an agent takes no place; an issue with
+a new answer goes before issues that did not start. A stop of one issue
+does not stop the others. Closes run one at a time in the project, also a
+close by hand. Cruise runs the same roles as `work`: the preparation
+roles the preparation note says, the developer, the extra auditors (all
+at once, then the lead) when the note says `auditors extra`, the lead,
+and the closer. On a usage limit it takes the next agent entry; on
+another failure it starts the role once more, then stops with `failed`.
+
+The profile key `"sessions"` (see [Supervisor](#supervisor)) limits how
+many sessions of one agent run at the same time in the project. When a
+role would start and its agent is at the limit, the engine takes the next
+agent of the role's list that is free. If none is free, the issue waits
+and prints one `Step:` line that says it waits for the agent. It does not
+take one of the N places while it waits.
 
 Cruise stops at a role question, the preparation and auditors choices, a
 contract audit limit, a conflict at close, and `changes needed`. Every

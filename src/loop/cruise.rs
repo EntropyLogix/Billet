@@ -210,6 +210,9 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Option<String> {
     {
         return Some(format!("  {id}  waits for the close of {holder}"));
     }
+    if let Some(agent) = engine::waiting_agent(&state) {
+        return Some(format!("  {id}  waits for agent {agent}"));
+    }
     if state.session_dirs().is_empty()
         && engine::progress_get(&state, "started").as_deref() != Some("1")
     {
@@ -413,6 +416,8 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 file: engine::setting_value(&settings, "file").into_bytes(),
                 rounds: Some(engine::setting_value(&settings, "rounds")),
                 parallel: Some(engine::setting_value(&settings, "parallel")),
+                sessions: Some(engine::setting_value(&settings, "sessions"))
+                    .filter(|value| !value.is_empty()),
             };
             let limit = engine::setting_value(&settings, "rounds");
             let started = engine::setting_value(&settings, "started");
@@ -592,6 +597,10 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         ),
         ("parallel".to_string(), parallel.clone()),
         ("rounds".to_string(), limit.clone()),
+        (
+            "sessions".to_string(),
+            roles.sessions.clone().unwrap_or_default(),
+        ),
     ];
     engine::write_settings(&paths.settings, &settings)?;
     let mut header = Vec::new();

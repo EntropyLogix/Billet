@@ -314,6 +314,7 @@ fn profile(p: &str, value: &J, out: &mut Vec<String>) {
                 | "closer"
                 | "rounds"
                 | "parallel"
+                | "sessions"
                 | "supervisor"
         ) {
             out.push(format!("{p}: unknown key {}", tojson(key)));
@@ -328,6 +329,28 @@ fn profile(p: &str, value: &J, out: &mut Vec<String>) {
         && !whole(parallel, 99.0)
     {
         out.push(format!("{p}.parallel: not a whole number from 1 to 99"));
+    }
+    if let Some(sessions) = value.get("sessions") {
+        match sessions.fields() {
+            None => out.push(format!("{p}.sessions: not a JSON object")),
+            Some(entries) => {
+                for (agent, count) in entries {
+                    if !matches!(
+                        agent.as_str(),
+                        "claude" | "codex" | "agy" | "opencode" | "devin"
+                    ) {
+                        out.push(format!(
+                            "{p}.sessions.{agent}: unknown agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"",
+                            tojson(agent)
+                        ));
+                    } else if !whole(count, 99.0) {
+                        out.push(format!(
+                            "{p}.sessions.{agent}: not a whole number from 1 to 99"
+                        ));
+                    }
+                }
+            }
+        }
     }
     for role in ["designer", "architect", "dev", "audit", "closer"] {
         if !value.has(role) {
@@ -881,9 +904,30 @@ fn profile_rows<'a>(out: &mut impl Write, supervisor: &'a J) -> io::Result<BTree
             .and_then(J::num)
             .map(|n| format!(", parallel: {}", n.floor()))
             .unwrap_or_default();
+        let sessions = item
+            .get("sessions")
+            .map(|value| {
+                let entries: Vec<String> = value
+                    .fields()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|(agent, count)| {
+                        format!(
+                            "{agent} {}",
+                            count.num().map(|n| n.floor() as u64).unwrap_or_default()
+                        )
+                    })
+                    .collect();
+                if entries.is_empty() {
+                    ", sessions: none".to_string()
+                } else {
+                    format!(", sessions: {}", entries.join(", "))
+                }
+            })
+            .unwrap_or_default();
         let _ = writeln!(
             table,
-            "profile\tProfile {name}{mark}, rounds: {rounds}{parallel}"
+            "profile\tProfile {name}{mark}, rounds: {rounds}{parallel}{sessions}"
         );
         let (rows, more) = profile_table(item);
         table.push_str(&rows);

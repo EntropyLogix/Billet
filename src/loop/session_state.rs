@@ -8,6 +8,140 @@ use std::process::Stdio;
 
 pub(crate) use billet::hold::pid_running;
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SessionLimits {
+    limits: std::collections::BTreeMap<String, usize>,
+}
+
+impl SessionLimits {
+    pub(crate) fn parse(text: &str) -> SessionLimits {
+        let mut limits = std::collections::BTreeMap::new();
+        let Some(value) = crate::json::stream(text.as_bytes()).and_then(|mut items| items.pop())
+        else {
+            return SessionLimits { limits };
+        };
+        for (agent, count) in value.fields().unwrap_or_default() {
+            if let Some(number) = count.num()
+                && number >= 1.0
+                && number == number.floor()
+                && number <= 99.0
+            {
+                limits.insert(agent.clone(), number as usize);
+            }
+        }
+        SessionLimits { limits }
+    }
+
+    pub(crate) fn limit(&self, agent: &str) -> Option<usize> {
+        self.limits.get(agent).copied()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.limits.is_empty()
+    }
+}
+
+pub(crate) fn project_lock(state: &SessionState) -> io::Result<std::fs::File> {
+    let dir = state.dir.parent().unwrap_or(&state.dir);
+    fs::create_dir_all(dir)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("agents.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+pub(crate) fn session_active(dir: &Path) -> bool {
+    session_running(dir)
+}
+
+fn session_agent(dir: &Path) -> Option<Option<String>> {
+    match fs::read(dir.join("info")) {
+        Ok(bytes) => {
+            let found = crate::text::lines(&bytes)
+                .rev()
+                .find_map(|line| {
+                    line.strip_prefix(b"agent=")
+                        .map(|value| String::from_utf8_lossy(value).into_owned())
+                })
+                .filter(|found| !found.is_empty());
+            Some(found)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => Some(None),
+    }
+}
+
+fn dir_has_files(dir: &Path) -> bool {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries.flatten().next().is_some(),
+        Err(_) => true,
+    }
+}
+
+fn active_agent_sessions(state: &SessionState, agent: &str) -> Option<usize> {
+    let project = state.dir.parent()?;
+    let issues = match fs::read_dir(project) {
+        Ok(issues) => issues,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(0),
+        Err(_) => return None,
+    };
+    let mut count = 0;
+    for issue in issues {
+        let Ok(issue) = issue else {
+            return None;
+        };
+        match issue.file_type() {
+            Ok(kind) if kind.is_dir() => {}
+            Ok(_) => continue,
+            Err(_) => return None,
+        }
+        let sessions = match fs::read_dir(issue.path().join("sessions")) {
+            Ok(sessions) => sessions,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        for session in sessions {
+            let Ok(session) = session else {
+                return None;
+            };
+            match session.file_type() {
+                Ok(kind) if kind.is_dir() => {}
+                Ok(_) => continue,
+                Err(_) => return None,
+            }
+            let dir = session.path();
+            if !session_active(&dir) {
+                continue;
+            }
+            match session_agent(&dir) {
+                Some(Some(found)) => {
+                    if found == agent {
+                        count += 1;
+                    }
+                }
+                Some(None) => count += 1,
+                None if dir.join("pid").exists() || dir_has_files(&dir) => count += 1,
+                None => {}
+            }
+        }
+    }
+    Some(count)
+}
+
+pub(crate) fn agent_has_room(state: &SessionState, limits: &SessionLimits, agent: &str) -> bool {
+    match limits.limit(agent) {
+        None => true,
+        Some(max) => match active_agent_sessions(state, agent) {
+            Some(count) => count < max,
+            None => false,
+        },
+    }
+}
+
 pub(crate) fn state_root() -> PathBuf {
     match env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
         Some(base) => PathBuf::from(base),
@@ -266,6 +400,11 @@ impl SessionState {
         value(&self.run_file, "kind")
             .filter(|kind| !kind.is_empty())
             .unwrap_or_else(|| "work".to_string())
+    }
+
+    pub fn session_limits(&self) -> SessionLimits {
+        let text = value(&self.run_file, "sessions").unwrap_or_default();
+        SessionLimits::parse(&text)
     }
 
     pub fn run_limit(&self) -> i64 {

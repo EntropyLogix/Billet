@@ -152,6 +152,61 @@ pub(crate) fn progress_get(state: &SessionState, key: &str) -> Option<String> {
     found
 }
 
+pub(crate) fn progress_prefix(state: &SessionState, prefix: &str) -> Vec<(String, String)> {
+    let Ok(bytes) = fs::read(progress_path(state)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in text::lines(&bytes) {
+        let Some(pos) = line.iter().position(|b| *b == b'=') else {
+            continue;
+        };
+        let key = String::from_utf8_lossy(&line[..pos]);
+        if !key.starts_with(prefix) {
+            continue;
+        }
+        let value = String::from_utf8_lossy(&line[pos + 1..]).into_owned();
+        if !value.is_empty() {
+            out.push((key.into_owned(), value));
+        }
+    }
+    out
+}
+
+pub(crate) fn progress_clear_prefix(state: &SessionState, prefix: &str) -> io::Result<()> {
+    let path = progress_path(state);
+    let Ok(bytes) = fs::read(&path) else {
+        return Ok(());
+    };
+    let mut out = Vec::new();
+    let mut changed = false;
+    for line in text::lines(&bytes) {
+        let remove = line
+            .iter()
+            .position(|b| *b == b'=')
+            .is_some_and(|pos| String::from_utf8_lossy(&line[..pos]).starts_with(prefix));
+        if remove {
+            changed = true;
+            continue;
+        }
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    }
+    if !changed {
+        return Ok(());
+    }
+    let tmp = state.dir.join("engine.loop-tmp");
+    fs::write(&tmp, out)?;
+    fs::rename(&tmp, &path)
+}
+
+pub(crate) fn waiting_agent(state: &SessionState) -> Option<String> {
+    progress_prefix(state, "waiting-agent-")
+        .into_iter()
+        .next()
+        .map(|(_, agent)| agent)
+}
+
 pub(crate) fn progress_set(state: &SessionState, key: &str, value: &str) -> io::Result<()> {
     fs::create_dir_all(&state.dir)?;
     let path = progress_path(state);
@@ -819,6 +874,10 @@ pub(crate) fn reset_issue_state(
     text_out.extend_from_slice(limit.as_bytes());
     text_out.extend_from_slice(b"\nstarted=");
     text_out.extend_from_slice(started.as_bytes());
+    if let Some(sessions) = &roles.sessions {
+        text_out.extend_from_slice(b"\nsessions=");
+        text_out.extend_from_slice(sessions.as_bytes());
+    }
     text_out.push(b'\n');
     fs::write(&state.run_file, text_out)
 }

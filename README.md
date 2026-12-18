@@ -707,16 +707,17 @@ worktree it appends the `Registry:` line naming the registry.
 ### blt-loop
 
 [`loop/`](loop/) is the review skill of Billet for Claude Code, Codex, Devin,
-Google Antigravity, and OpenCode. It runs a review loop on top of Billet; the `blt`
+Google Antigravity, OpenCode, and Pi. It runs a review loop on top of Billet; the `blt`
 binary does not depend on it. `install.sh` installs it with `blt` (see
 [Install](#install)); each release archive has `loop/`. Or run
 `loop/install.sh` from a clone. To install a short alias for the skill on your
 machine, run `loop/install.sh --alias NAME`; see [Installation
 details](#installation-details). In Google
 Antigravity (`agy`), start a role with `/blt-loop dev ID`; in OpenCode, use
-`@blt-loop dev ID`. `blt-loop work ID` can run role sessions in `claude`,
-`codex`, `agy`, `opencode` or `devin`; `agy`, `opencode` and `devin` role
-sessions are not limited to the project, and they have network access (see
+`@blt-loop dev ID`; in Pi, use `/skill:blt-loop dev ID`. `blt-loop work ID`
+can run role sessions in `claude`, `codex`, `agy`, `opencode`, `devin` or
+`pi`; `agy`, `opencode`, `devin` and `pi` role sessions are not limited to
+the project, and they have network access (see
 [`loop/README.md`](loop/README.md#supervisor)).
 Start the designer with `blt-loop design ID`, the architect with
 `blt-loop arch ID`, and the navigator with `blt-loop navigate`.

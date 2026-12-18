@@ -98,7 +98,7 @@ try {
         $skillArgs = @(
             '__skill', 'check',
             "--home=$HOME",
-            '--agents=claude,codex,agy,opencode',
+            '--agents=claude,codex,agy,opencode,pi',
             "--alias-file=$aliasPath",
             '--next=install.ps1 -Alias NAME'
         )
@@ -107,6 +107,9 @@ try {
         }
         if ($env:XDG_CONFIG_HOME) {
             $skillArgs += "--xdg-config-home=$env:XDG_CONFIG_HOME"
+        }
+        if ($env:PI_CODING_AGENT_DIR) {
+            $skillArgs += "--pi-agent-dir=$env:PI_CODING_AGENT_DIR"
         }
         Invoke-LoopSkill $loopBinary $skillArgs
         if ($script:skillExitCode -ne 0) { exit $script:skillExitCode }
@@ -133,7 +136,7 @@ try {
             $skillArgs = @(
                 '__skill', 'install',
                 "--home=$HOME",
-                '--agents=claude,codex,agy,opencode',
+                '--agents=claude,codex,agy,opencode,pi',
                 "--source=$loopRoot",
                 "--binary=$loopBinary",
                 '--binary-name=loop.exe',
@@ -145,6 +148,9 @@ try {
             }
             if ($env:XDG_CONFIG_HOME) {
                 $skillArgs += "--xdg-config-home=$env:XDG_CONFIG_HOME"
+            }
+            if ($env:PI_CODING_AGENT_DIR) {
+                $skillArgs += "--pi-agent-dir=$env:PI_CODING_AGENT_DIR"
             }
             if ($aliasGiven) {
                 $skillArgs += "--alias-file=$aliasPath"

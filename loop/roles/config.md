@@ -49,9 +49,12 @@ issue in progress keeps the worktree its handoff records.
 - `supervisor` is optional. With no `supervisor`, every role runs in the
   agent of the person's session, with its default model and effort.
 - A profile has every role. Each entry has `agent` (`claude`, `codex`, `agy`,
-  `opencode` or `devin`), `model`, `effort` and optional `peak_hours`.
+  `opencode`, `devin` or `pi`), `model`, `effort` and optional `peak_hours`.
   Nothing is taken from another profile or role. For `opencode`, `model` is
-  `provider/model` and `effort` is its variant. For `devin`, `model` is a
+  `provider/model` and `effort` is its variant. For `pi`, `model` is a
+  `provider/model` pattern for `--model` and `effort` is a thinking level
+  (`off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`) for
+  `--thinking`. For `devin`, `model` is a
   model UID or family name from `devin models list`; Devin has no effort
   option, so `effort` is ignored.
 - `peak_hours` has effect only in cruise. It is a list of blocks with
@@ -72,8 +75,8 @@ issue in progress keeps the worktree its handoff records.
   audits and of review rounds of `work`, each on its own. With no key, it
   is 3. `--rounds N` comes before it.
 - `default` is a profile name, or an object that maps an agent to a profile:
-  `{"claude": "main", "opencode": "other", "*": "main"}`. Keys are
-  `claude`, `codex`, `agy`, `opencode`, `devin` and `*`. `work` takes the
+  `{"claude": "main", "pi": "other", "*": "main"}`. Keys are
+  `claude`, `codex`, `agy`, `opencode`, `devin`, `pi` and `*`. `work` takes the
   profile of the agent of its own session, else the `*` profile; with
   neither, it refuses. `--profile NAME` chooses another for one run.
 - `navigator_commit` is optional: `"on"` commits the navigator notes

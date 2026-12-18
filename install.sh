@@ -222,7 +222,8 @@ if [ "$alias_given" = yes ]; then
     BLT_LOOP_INTERNAL=1 "$loop_binary" __skill check \
         "--home=$HOME" \
         "--claude-config-dir=${CLAUDE_CONFIG_DIR:-}" \
-        --agents=claude,codex,agy,opencode \
+        "--pi-agent-dir=${PI_CODING_AGENT_DIR:-}" \
+        --agents=claude,codex,agy,opencode,pi \
         "--alias=$alias_name" \
         "--next=$0 --alias NAME" || exit 1
 fi

@@ -67,6 +67,8 @@ fn own_agent() -> &'static str {
         || env::var_os("AI_AGENT").is_some_and(|v| v.as_encoded_bytes().starts_with(b"devin"))
     {
         "devin"
+    } else if env::var_os("AI_AGENT").as_deref() == Some(OsStr::new("pi")) {
+        "pi"
     } else if env::var_os("CLAUDECODE").as_deref() == Some(OsStr::new("1")) {
         "claude"
     } else if env::var_os("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty()) {
@@ -77,6 +79,8 @@ fn own_agent() -> &'static str {
         || env::var_os("OPENCODE").as_deref() == Some(OsStr::new("1"))
     {
         "opencode"
+    } else if env::var_os("PI_CODING_AGENT").as_deref() == Some(OsStr::new("true")) {
+        "pi"
     } else {
         ""
     }

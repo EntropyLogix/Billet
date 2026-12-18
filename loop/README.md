@@ -30,9 +30,10 @@ audit, development) in role notes and documents, not in a status.
 | all | or: `/blt-loop work ID` (the supervisor runs steps 0 to 5; step 0d when the designer or the architect writes the contract of large or risky work) | the person only answers questions and makes decisions |
 
 In Antigravity (`agy`), start a role with `/blt-loop dev ID`. In Codex, use
-`$blt-loop dev ID`, in OpenCode use `@blt-loop dev ID`, and in Devin use
-`/agents:blt-loop dev ID`. In a terminal, or when an agent proposes the
-next step, the same command is `blt-loop dev ID`. When the person's loop file allows it, an agent also
+`$blt-loop dev ID`, in OpenCode use `@blt-loop dev ID`, in Pi use
+`/skill:blt-loop dev ID`, and in Devin use `/agents:blt-loop dev ID`. In a
+terminal, or when an agent proposes the next step, the same command is
+`blt-loop dev ID`. When the person's loop file allows it, an agent also
 starts a role when the person asks in words, for example "audit B55" (see
 [Roles from words](#roles-from-words)).
 
@@ -118,7 +119,7 @@ the two modes differ only in who answers a stop and in `changes needed`
   Windows `%APPDATA%\blt\loop.json`. A profile has every role, an optional
   `gate` role, and optional keys `"rounds"`, `"parallel"` and `"sessions"`;
   each entry has
-  `agent` (`claude`, `codex`, `agy`, `opencode` or `devin`), `model`,
+  `agent` (`claude`, `codex`, `agy`, `opencode`, `devin` or `pi`), `model`,
   `effort` and optional `peak_hours` (cruise only, see
   [Navigator](#navigator)). A role may be one entry or a list of entries.
   On a usage limit the engine takes the next entry of the role's list in
@@ -217,25 +218,31 @@ Role sessions:
   `devin --process-model in-process --permission-mode dangerous --respect-workspace-trust false --model M --export FILE -p TEXT`
   with a prompt that starts with `/agents:blt-loop dev ID`
   (every tool call is approved; Devin has no effort option).
+  `pi --mode json --session-id ID --model M --thinking E` with the prompt
+  `/skill:blt-loop ROLE ID` (no sandbox; it can write any file and has
+  network access).
   `claude`, `codex` and `agy` get `--add-dir` for Root, the code worktree
-  and the session's own temporary directory. `opencode` and `devin` run in
-  Root and have no `--add-dir`. These permissions are fixed in the code.
-  Codex gets no network. `agy`, `opencode` and `devin` are not limited to
-  these directories, unlike `claude` and `codex`: they can write any file
-  the person can write, and they have network access, unlike `codex`.
+  and the session's own temporary directory. `opencode`, `devin` and `pi`
+  run in Root and have no `--add-dir`. These permissions are fixed in the
+  code. Codex gets no network. `agy`, `opencode`, `devin` and `pi` are not
+  limited to these directories, unlike `claude` and `codex`: they can write
+  any file the person can write, and they have network access, unlike
+  `codex`.
 - Each role session writes its standard output and error to `log` in its
-  folder in the loop state folder. blt-loop reads the session id of
+  folder in the loop state folder. blt-loop gives `claude` and `pi` the
+  session id at the start (`--session-id ID`). It reads the session id of
   `codex` (`thread_id`), `agy` (the first `conversation_id`) and
   `opencode` (`sessionID`) from the log, and of `devin` from its
   `--export` file (`session_id`), when the session ends. An answer
-  resumes the same session (`agy --conversation ID`,
-  `opencode --session ID`, `devin --resume ID`); without the id
-  `session answer` refuses.
+  resumes the same session (`claude -r ID`, `agy --conversation ID`,
+  `opencode --session ID`, `devin --resume ID`, `pi --session ID`); without
+  the id `session answer` refuses.
 - Each session of `work`, cruise, and `session one` starts with the explicit skill call of its role (for
-  example `/blt-loop dev ID`, `$blt-loop dev ID`, `@blt-loop dev ID` or
-  `/agents:blt-loop dev ID`) and the text of `roles/supervised.md` (for
-  `claude` as `--append-system-prompt`; for `codex`, `agy`, `opencode` and
-  `devin` after the call, with an empty line between them). A role that needs the person
+  example `/blt-loop dev ID`, `$blt-loop dev ID`, `@blt-loop dev ID`,
+  `/skill:blt-loop dev ID` or `/agents:blt-loop dev ID`) and the text of
+  `roles/supervised.md` (for `claude` as `--append-system-prompt`; for
+  `codex`, `agy`, `opencode`, `devin` and `pi` after the call, with an empty
+  line between them). A role that needs the person
   writes its question in `.blt/docs/KEY/questions/NN-ROLE.md` and ends;
   the answer is added to the same file, and the same session goes on.
   A role started this way gets `roles/supervised-role.md` after its role
@@ -389,7 +396,18 @@ Proposals added: none
   `output_tokens` (thinking is in it), and `cache_read_tokens`; no cache
   write field. `opencode` reads the `step_finish` events in the session log:
   `tokens.input`; `tokens.output` plus `tokens.reasoning`;
-  `tokens.cache.read`; and `tokens.cache.write`. `devin` reads
+  `tokens.cache.read`; and `tokens.cache.write`. `pi` reads the
+  `message_end` events in the session log, and the `message` entries in
+  `~/.pi/agent/sessions/.../*_SESSION.jsonl` for the supervisor:
+  `usage.input`; `usage.output` (thinking is in it); `usage.cacheRead`; and
+  `usage.cacheWrite`; the model is `model` and the effort is
+  `thinkingLevel`. `PI_CODING_AGENT_DIR` moves the agent directory (a
+  leading `~/` means `$HOME`) and `PI_CODING_AGENT_SESSION_DIR` the
+  session directory. When that variable is not set, pi uses the
+  `sessionDir` setting in `<agent dir>/settings.json` or in
+  `<root>/.pi/settings.json` (the project setting wins, and an empty
+  project value selects `<agent dir>/sessions`), else `<agent dir>/sessions`;
+  a relative `sessionDir` is relative to the root. `devin` reads
   `~/.local/share/devin/cli/transcripts/SESSION.json` and
   `~/.local/share/devin/cli/agent_logs/devin-SESSION.json`: each answer
   step has `metrics` (`prompt_tokens`, `completion_tokens`, `cached_tokens`,
@@ -1014,19 +1032,20 @@ POSIX shell script; on Windows it runs from Git Bash or WSL. If it stops with
 `~/.local/bin/blt-loop` and run it again.
 
 ```sh
-loop/install.sh                   # Claude Code, Codex, Devin, Antigravity, and OpenCode
+loop/install.sh                   # Claude Code, Codex, Devin, Antigravity, OpenCode, and Pi
 loop/install.sh --claude          # only Claude Code
 loop/install.sh --codex           # only Codex and Devin
 loop/install.sh --agy             # only Google Antigravity
 loop/install.sh --opencode        # only OpenCode
+loop/install.sh --pi              # only Pi
 loop/install.sh --alias=NAME      # also install a short alias skill NAME
 loop/install.sh --remove-alias    # remove the alias skill, keep blt-loop
 loop/install.sh --uninstall       # remove blt-loop and the alias skill
 ```
 
-`--claude`, `--codex`, `--agy`, `--opencode`, `--remove-alias`, and
-`--uninstall` work together. The `loop/install.sh --alias NAME` form works
-too. Without `--alias`, no alias skill is installed.
+`--claude`, `--codex`, `--agy`, `--opencode`, `--pi`, `--remove-alias`,
+and `--uninstall` work together. The `loop/install.sh --alias NAME` form
+works too. Without `--alias`, no alias skill is installed.
 
 The skill is copied to `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/blt-loop`
 and `~/.agents/skills/blt-loop`, and to
@@ -1034,14 +1053,22 @@ and `~/.agents/skills/blt-loop`, and to
 `~/.gemini/config/skills/blt-loop` for Google Antigravity. For OpenCode,
 the installer puts the skill in
 `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/blt-loop` when OpenCode does
-not already find it in the Claude Code or `~/.agents` copy. The
+not already find it in the Claude Code or `~/.agents` copy. For Pi, the
+installer puts the skill in
+`${PI_CODING_AGENT_DIR:-~/.pi/agent}/skills/blt-loop` when Pi does not
+already find it in the `~/.agents` copy. In `PI_CODING_AGENT_DIR`, a
+leading `~/` means `$HOME`. A relative path is relative to the
+installer's working directory. A role resolves a relative path from the
+issue root. Run the installer in the issue root, or use an absolute
+path. The
 `blt-loop` command is linked into `~/.local/bin` (`--bin=DIR` picks another
 directory on PATH); rerun the installer after updating the checkout. It
 touches no settings or hooks. Devin reads the `~/.agents` copy, the same as
 Codex, and also lists the Claude Code copy as `/claude:blt-loop`. OpenCode
 reads the `~/.claude`, `~/.agents` and `${XDG_CONFIG_HOME:-~/.config}/opencode/skills`
-copies. Antigravity can also load a project copy from
-`.agents/skills/blt-loop`.
+copies. Pi reads the `~/.agents` and
+`${PI_CODING_AGENT_DIR:-~/.pi/agent}/skills` copies. Antigravity can also
+load a project copy from `.agents/skills/blt-loop`.
 
 With `--alias NAME`, the installer also makes a second small skill
 `NAME` next to each installed `blt-loop` skill, for example `bl`:

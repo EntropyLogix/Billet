@@ -9,6 +9,7 @@ enum LineKind {
     ErrorOther,
     ContinuationHint,
     Normal,
+    Skip,
 }
 
 fn strip_ansi(raw: &str) -> Cow<'_, str> {
@@ -344,7 +345,63 @@ fn json_error_is_usage_limit(map: &Map<String, Value>) -> bool {
     false
 }
 
+fn pi_error_message_kind(text: &str) -> LineKind {
+    let trimmed = text.trim_start();
+    if let Some((code, _)) = parse_http_status(trimmed) {
+        if code == 529 {
+            return LineKind::ErrorOther;
+        }
+        if code == 429 {
+            return LineKind::UsageLimit;
+        }
+    }
+    if matches!(classify_error_tail(trimmed), LineKind::UsageLimit) {
+        LineKind::UsageLimit
+    } else {
+        LineKind::ErrorOther
+    }
+}
+
+fn pi_final_event_kind(map: &Map<String, Value>) -> Option<LineKind> {
+    match map.get("type").and_then(Value::as_str) {
+        Some("message_end" | "turn_end" | "message") => {
+            let message = map.get("message")?.as_object()?;
+            if message.get("role").and_then(Value::as_str) != Some("assistant") {
+                return None;
+            }
+            if message.get("stopReason").and_then(Value::as_str) == Some("error") {
+                let text = message
+                    .get("errorMessage")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                Some(pi_error_message_kind(text))
+            } else {
+                Some(LineKind::Normal)
+            }
+        }
+        Some("auto_retry_end") if map.get("success").and_then(Value::as_bool) == Some(false) => {
+            let text = map.get("finalError").and_then(Value::as_str).unwrap_or("");
+            Some(pi_error_message_kind(text))
+        }
+        _ => None,
+    }
+}
+
+fn is_pi_lifecycle_event(map: &Map<String, Value>) -> bool {
+    match map.get("type").and_then(Value::as_str) {
+        Some("agent_end") => map.get("messages").is_some_and(Value::is_array),
+        Some("agent_settled") => map.get("aborted").is_some_and(Value::is_boolean),
+        _ => false,
+    }
+}
+
 fn classify_json_event(map: &Map<String, Value>) -> LineKind {
+    if let Some(kind) = pi_final_event_kind(map) {
+        return kind;
+    }
+    if is_pi_lifecycle_event(map) {
+        return LineKind::Skip;
+    }
     let is_error = match map.get("type").and_then(Value::as_str) {
         Some("error" | "turn.failed") => true,
         Some("result") => map.get("is_error").and_then(Value::as_bool) == Some(true),
@@ -545,6 +602,7 @@ fn classify_log_line(raw: &str) -> LineKind {
     classify_plain_line(line)
 }
 
+#[cfg(test)]
 fn usage_limit_bytes(bytes: &[u8], truncated_head: bool) -> bool {
     let bytes = if truncated_head {
         let Some(pos) = bytes.iter().position(|b| *b == b'\n') else {
@@ -563,36 +621,234 @@ fn usage_limit_bytes(bytes: &[u8], truncated_head: bool) -> bool {
     for line in lines.iter().rev().take(4) {
         match classify_log_line(line) {
             LineKind::UsageLimit => return true,
-            LineKind::ErrorOther | LineKind::ContinuationHint => continue,
+            LineKind::ErrorOther | LineKind::ContinuationHint | LineKind::Skip => continue,
             LineKind::Normal => return false,
         }
     }
     false
 }
 
+struct ReverseLines {
+    file: fs::File,
+    pos: u64,
+    buf: Vec<u8>,
+}
+
+impl ReverseLines {
+    fn open(path: &Path) -> Option<Self> {
+        let file = fs::File::open(path).ok()?;
+        let pos = file.metadata().ok()?.len();
+        Some(Self {
+            file,
+            pos,
+            buf: Vec::new(),
+        })
+    }
+
+    fn next_line(&mut self) -> Option<Vec<u8>> {
+        const BLOCK: u64 = 64 * 1024;
+        loop {
+            if let Some(index) = self.buf.iter().rposition(|b| *b == b'\n') {
+                let line = self.buf.split_off(index + 1);
+                self.buf.pop();
+                return Some(line);
+            }
+            if self.pos == 0 {
+                if self.buf.is_empty() {
+                    return None;
+                }
+                return Some(std::mem::take(&mut self.buf));
+            }
+            let start = self.pos.saturating_sub(BLOCK);
+            let mut block = vec![0u8; (self.pos - start) as usize];
+            if self.file.seek(SeekFrom::Start(start)).is_err()
+                || self.file.read_exact(&mut block).is_err()
+            {
+                self.pos = 0;
+                self.buf.clear();
+                return None;
+            }
+            self.pos = start;
+            if let Some(index) = block.iter().rposition(|b| *b == b'\n') {
+                let mut line = block.split_off(index + 1);
+                block.pop();
+                line.extend_from_slice(&self.buf);
+                self.buf = block;
+                return Some(line);
+            }
+            block.extend_from_slice(&self.buf);
+            self.buf = block;
+        }
+    }
+}
+
 pub(crate) fn usage_limit(log: &Path) -> bool {
-    const USAGE_LIMIT_TAIL: u64 = 64 * 1024;
-    let Ok(mut file) = fs::File::open(log) else {
+    let Some(mut lines) = ReverseLines::open(log) else {
         return false;
     };
-    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
-    let truncated_head = len > USAGE_LIMIT_TAIL;
-    if file
-        .seek(SeekFrom::Start(len.saturating_sub(USAGE_LIMIT_TAIL)))
-        .is_err()
-    {
-        return false;
+    let mut seen = 0;
+    while let Some(raw) = lines.next_line() {
+        let text = String::from_utf8_lossy(&raw);
+        let line = text.trim_end();
+        if line.is_empty() {
+            continue;
+        }
+        seen += 1;
+        match classify_log_line(line) {
+            LineKind::UsageLimit => return true,
+            LineKind::ErrorOther | LineKind::ContinuationHint | LineKind::Skip => {}
+            LineKind::Normal => return false,
+        }
+        if seen >= 4 {
+            return false;
+        }
     }
-    let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).is_err() {
-        return false;
+    false
+}
+
+#[cfg(test)]
+fn pi_role_failed_bytes(bytes: &[u8], truncated_head: bool) -> bool {
+    let bytes = if truncated_head {
+        let Some(pos) = bytes.iter().position(|b| *b == b'\n') else {
+            return false;
+        };
+        &bytes[pos + 1..]
+    } else {
+        bytes
+    };
+    let text = String::from_utf8_lossy(bytes);
+    for line in text.lines().rev() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if let Some(kind) = pi_final_event_kind(&map) {
+            return matches!(kind, LineKind::ErrorOther);
+        }
     }
-    usage_limit_bytes(&bytes, truncated_head)
+    false
+}
+
+pub(crate) fn pi_role_failed(log: &Path) -> bool {
+    let Some(mut lines) = ReverseLines::open(log) else {
+        return false;
+    };
+    while let Some(raw) = lines.next_line() {
+        let text = String::from_utf8_lossy(&raw);
+        let line = text.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if let Some(kind) = pi_final_event_kind(&map) {
+            return matches!(kind, LineKind::ErrorOther);
+        }
+    }
+    false
 }
 
 #[cfg(test)]
 mod tests {
-    use super::usage_limit_bytes;
+    use super::{pi_role_failed, pi_role_failed_bytes, usage_limit, usage_limit_bytes};
+    use std::env;
+    use std::fs;
+    use std::io;
+    use std::path::PathBuf;
+    use std::process;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static N: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestDir(PathBuf);
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_dir(name: &str) -> TestDir {
+        let base = env::temp_dir().join("billet-loop-usage-tests");
+        fs::create_dir_all(&base).unwrap();
+        loop {
+            let number = N.fetch_add(1, Ordering::SeqCst);
+            let path = base.join(format!("{name}-{}-{number}", process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return TestDir(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create {}: {error}", path.display()),
+            }
+        }
+    }
+
+    fn with_large_agent_end(text: &str) -> String {
+        let padding = "x".repeat(70_000);
+        let mut out = String::new();
+        for line in text.lines() {
+            if line.contains(r#""type":"agent_end""#) {
+                out.push_str(&format!(
+                    r#"{{"type":"agent_end","messages":[{{"role":"user","content":"{padding}"}}]}}"#
+                ));
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn pi_errors_are_found_before_a_large_agent_end_line() {
+        let dir = test_dir("pi-large-agent-end");
+        for (name, log, limit, failed) in [
+            ("limit", PI_LIMIT, true, false),
+            ("401", PI_401, false, true),
+            ("529", PI_529, false, true),
+            ("done", PI_DONE, false, false),
+        ] {
+            for (kind, text) in [
+                ("small", log.to_string()),
+                ("large", with_large_agent_end(log)),
+            ] {
+                if kind == "large" {
+                    assert!(text.len() > 64 * 1024, "{name}");
+                }
+                let path = dir.0.join(format!("{name}-{kind}"));
+                fs::write(&path, text).unwrap();
+                assert_eq!(usage_limit(&path), limit, "{name} {kind}");
+                assert_eq!(pi_role_failed(&path), failed, "{name} {kind}");
+            }
+        }
+    }
+
+    const PI_LIMIT: &str = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You've hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}
+{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You've hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}
+{"type":"agent_end","messages":[]}
+{"type":"agent_settled","aborted":false}
+"#;
+
+    const PI_401: &str = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401: {\"error\":{\"message\":\"invalid api key\",\"type\":\"authentication_error\"}}"}}
+{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401: {\"error\":{\"message\":\"invalid api key\",\"type\":\"authentication_error\"}}"}}
+{"type":"agent_end","messages":[]}
+{"type":"agent_settled","aborted":false}
+"#;
+
+    const PI_529: &str = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"529: {\"error\":{\"message\":\"overloaded\",\"type\":\"overloaded_error\"}}"}}
+{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"529: {\"error\":{\"message\":\"overloaded\",\"type\":\"overloaded_error\"}}"}}
+{"type":"agent_end","messages":[]}
+{"type":"agent_settled","aborted":false}
+"#;
+
+    const PI_DONE: &str = r#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[]}}
+{"type":"turn_end","message":{"role":"assistant","stopReason":"stop","content":[]}}
+{"type":"agent_end","messages":[]}
+{"type":"agent_settled","aborted":false}
+"#;
 
     #[test]
     fn usage_limit_matches_real_agent_limit_messages() {
@@ -628,6 +884,11 @@ mod tests {
         ));
         assert!(usage_limit_bytes(
             b"\x1b[31mError: rate limit exceeded\x1b[0m\n",
+            false,
+        ));
+        assert!(usage_limit_bytes(PI_LIMIT.as_bytes(), false));
+        assert!(usage_limit_bytes(
+            br#"{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"429: rate_limit_error"}"#,
             false,
         ));
     }
@@ -673,6 +934,9 @@ mod tests {
             false,
         ));
         assert!(!usage_limit_bytes(b"usage limit reached", true));
+        assert!(!usage_limit_bytes(PI_401.as_bytes(), false));
+        assert!(!usage_limit_bytes(PI_529.as_bytes(), false));
+        assert!(!usage_limit_bytes(PI_DONE.as_bytes(), false));
     }
 
     #[test]
@@ -693,6 +957,16 @@ mod tests {
             b"Rate limited. Please try again later.\n",
             false,
         ));
+    }
+
+    #[test]
+    fn pi_role_failed_flags_only_non_limit_assistant_errors() {
+        assert!(pi_role_failed_bytes(PI_401.as_bytes(), false));
+        assert!(pi_role_failed_bytes(PI_529.as_bytes(), false));
+        assert!(!pi_role_failed_bytes(PI_LIMIT.as_bytes(), false));
+        assert!(!pi_role_failed_bytes(PI_DONE.as_bytes(), false));
+        let failed_then_done = format!("{PI_401}{PI_DONE}");
+        assert!(!pi_role_failed_bytes(failed_then_done.as_bytes(), false));
     }
 
     #[test]

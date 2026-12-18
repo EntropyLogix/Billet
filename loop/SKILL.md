@@ -2,7 +2,7 @@
 name: blt-loop
 description: "Billet review loop: designer, architect, contract auditor, developer, gate, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use when the person talks about review, audit, handoff, rework or next step of a Billet issue. Start a role only when the person calls blt-loop by name, or asks in words and their loop file lets you. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
 argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
-allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*), Bash(~/.config/opencode/skills/blt-loop/bin/loop:*)
+allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*), Bash(~/.config/opencode/skills/blt-loop/bin/loop:*), Bash(~/.pi/agent/skills/blt-loop/bin/loop:*)
 ---
 
 Run every command in this file as:
@@ -12,7 +12,8 @@ if command -v blt-loop >/dev/null 2>&1; then blt-loop ARGS; else "PATH-OF-SKILL/
 ```
 
 Replace `ARGS` with the arguments, or drop it if none.
-Replace `PATH-OF-SKILL` with your agent's path, keeping quotes.
+Replace `PATH-OF-SKILL` with your agent's path, keeping quotes. If the line
+for your agent gives two paths, use the one with a `bin/loop` file.
 In the path, put `\` before each `\`, `"`, `$` or backtick, then change a
 leading `~/` to `$HOME/`.
 - Claude Code: `~/.claude/skills/blt-loop`
@@ -20,6 +21,7 @@ leading `~/` to `$HOME/`.
 - Antigravity CLI: `~/.gemini/antigravity-cli/skills/blt-loop`
 - Antigravity 2.0: `~/.gemini/config/skills/blt-loop`
 - OpenCode: `~/.config/opencode/skills/blt-loop`
+- Pi: `~/.pi/agent/skills/blt-loop` or `~/.agents/skills/blt-loop`
 
 Never use `||` to run it again.
 
@@ -28,11 +30,12 @@ If that shows a placeholder, use the text after the skill's command in the
 person's message.
 
 **The person started the skill** with `/blt-loop` (Claude Code,
-Antigravity `agy`), `$blt-loop` (Codex), `@blt-loop` (OpenCode),
-`/agents:blt-loop` or `/claude:blt-loop` (Devin). That is true unless you
-loaded it with a tool call. Run `blt-loop` with their exact arguments and
-do what its output says: your role, files to read, and the only files to
-write. With no arguments, show the printed usage and stop.
+Antigravity `agy`), `/skill:blt-loop` (Pi), `$blt-loop` (Codex),
+`@blt-loop` (OpenCode), `/agents:blt-loop` or `/claude:blt-loop` (Devin).
+That is true unless you loaded it with a tool call. Run `blt-loop` with
+their exact arguments and do what its output says: your role, files to
+read, and the only files to write. With no arguments, show the printed
+usage and stop.
 
 **You loaded the skill yourself.** Run `blt-loop invoke` first, and do
 what its output says.

@@ -205,6 +205,7 @@ enum Line {
     Supervisor {
         agent: String,
         session: String,
+        file: Option<String>,
         windows: Vec<(i64, i64)>,
     },
     Failure(String),
@@ -347,9 +348,14 @@ fn report_data(rows: &[Row], running: &[String]) -> Option<Vec<Line>> {
                 Some((epoch(r)?, z))
             })
             .collect();
+        let file = g.iter().rev().find_map(|row| {
+            let file = jempty(row_get(row, "session_file"))?;
+            (!file.is_empty()).then_some(file)
+        });
         lines.push(Line::Supervisor {
             agent: jinterp(g[0].v.get("agent"))?,
             session: jtext(g[0].v.get("session"))?,
+            file,
             windows,
         });
     }
@@ -916,16 +922,34 @@ pub(crate) fn render(issue: &Issue) -> Report {
                     .then(|| logs_by_session.get(session))
                     .flatten()
                     .or_else(|| logs_by_row.get(&(role.clone(), round.clone(), started.clone())));
-                let tokens = transcript::tokens(agent, session, None, log.map(|p| p.as_path()));
+                let tokens = transcript::tokens(
+                    agent,
+                    session,
+                    None,
+                    log.map(|p| p.as_path()),
+                    Some(&issue.root),
+                    false,
+                );
                 meta.push(tokens.as_ref().map(|t| (t.model.clone(), t.effort.clone())));
                 cells.push(tokens.map(|t| t.counts));
             }
             Line::Supervisor {
                 agent,
                 session,
+                file,
                 windows,
             } => {
-                let tokens = transcript::tokens(agent, session, Some(windows), None);
+                let file = file
+                    .as_deref()
+                    .map(|file| transcript::pi_path(std::path::Path::new(file), Some(&issue.root)));
+                let tokens = transcript::tokens(
+                    agent,
+                    session,
+                    Some(windows),
+                    file.as_deref(),
+                    Some(&issue.root),
+                    true,
+                );
                 meta.push(tokens.as_ref().map(|t| (t.model.clone(), t.effort.clone())));
                 cells.push(tokens.map(|t| t.counts));
             }

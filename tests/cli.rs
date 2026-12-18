@@ -8702,6 +8702,14 @@ fn loop_command_at(program: &Path, dir: &Path, args: &[&str], command_on_path: b
         .env_remove("OPENCODE_SESSION_ID")
         .env_remove("AI_AGENT")
         .env_remove("DEVIN_TRACEPARENT")
+        .env_remove("PI_CODING_AGENT")
+        .env_remove("PI_CODING_AGENT_DIR")
+        .env_remove("PI_CODING_AGENT_SESSION_DIR")
+        .env_remove("PI_SESSION_ID")
+        .env_remove("PI_SESSION_FILE")
+        .env_remove("PI_PROVIDER")
+        .env_remove("PI_MODEL")
+        .env_remove("PI_REASONING_LEVEL")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("CODEX_HOME")
@@ -12104,6 +12112,7 @@ impl Closer {
                 && !entry.join("agy").exists()
                 && !entry.join("opencode").exists()
                 && !entry.join("devin").exists()
+                && !entry.join("pi").exists()
         }));
         command
             .env("PATH", test_paths::join(entries))
@@ -12765,7 +12774,7 @@ export_path=
 for a in "$@"; do
     [ "$prev" = --append-system-prompt ] && text=$a
     [ "$prev" = --export ] && export_path=$a
-    if [ "$a" = -r ] || [ "$a" = resume ] || [ "$a" = --conversation ] || [ "$a" = --resume ]; then resume=yes; fi
+    if [ "$a" = -r ] || [ "$a" = resume ] || [ "$a" = --conversation ] || [ "$a" = --resume ] || [ "$a" = --session ]; then resume=yes; fi
     prev=$a
 done
 if [ "$name" = codex ]; then
@@ -12785,6 +12794,17 @@ fi
 if [ "$name" = devin ]; then
     text=$prev
 fi
+if [ "$name" = pi ]; then
+    text=$prev
+fi
+pi_agent_end() {
+    if [ -n "${FAKE_PI_BIG_AGENT_END:-}" ]; then
+        pad=$(printf '%70000s' '' | tr ' ' x)
+        printf '{"type":"agent_end","messages":[{"role":"user","content":"%s"}]}\n' "$pad"
+    else
+        printf '{"type":"agent_end","messages":[]}\n'
+    fi
+}
 act=${FAKE_ACT:-done}
 [ "$resume" = yes ] && act=${FAKE_RESUME:-done}
 case $act in
@@ -12813,6 +12833,24 @@ case $act in
         echo "There's an issue with the selected model" >&2
         exit 1
         ;;
+    pi_401)
+        printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401: {\"error\":{\"message\":\"invalid api key\",\"type\":\"authentication_error\"}}"}}'
+        printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401: {\"error\":{\"message\":\"invalid api key\",\"type\":\"authentication_error\"}}"}}'
+        pi_agent_end
+        printf '%s\n' '{"type":"agent_settled","aborted":false}'
+        ;;
+    pi_429)
+        printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You'"'"'ve hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}'
+        printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You'"'"'ve hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}'
+        pi_agent_end
+        printf '%s\n' '{"type":"agent_settled","aborted":false}'
+        ;;
+    pi_529)
+        printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"529: {\"error\":{\"message\":\"overloaded\",\"type\":\"overloaded_error\"}}"}}'
+        printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"529: {\"error\":{\"message\":\"overloaded\",\"type\":\"overloaded_error\"}}"}}'
+        pi_agent_end
+        printf '%s\n' '{"type":"agent_settled","aborted":false}'
+        ;;
     question)
         q=$(printf '%s\n' "$text" | sed -n 's/.*`\([^`]*questions\/[^`]*\)`.*/\1/p')
         printf '## Question\n\nWhich one?\n' >>"$q"
@@ -12832,6 +12870,9 @@ if [ "$name" = opencode ] && [ "$act" != fail ] && [ "$act" != probe ] && [ "$ac
         printf '{"type":"text","sessionID":"ses-%s","part":{"type":"text","text":"done"}}\n' "$$"
         printf '{"type":"step_finish","sessionID":"ses-%s","part":{"type":"step-finish","tokens":{"input":10,"output":5,"reasoning":3,"cache":{"read":7,"write":2}}}}\n' "$$"
     fi
+fi
+if [ "$name" = pi ] && [ "$act" != fail ] && [ "$act" != probe ] && [ "$act" != sleep ] && [ "$act" != pi_401 ] && [ "$act" != pi_429 ] && [ "$act" != pi_529 ]; then
+    printf '{"type":"message_end","message":{"role":"assistant","model":"provider/model","thinkingLevel":"high","timestamp":1760000000000,"usage":{"input":10,"output":8,"cacheRead":7,"cacheWrite":2,"totalTokens":27}}}\n'
 fi
 exit "$status"
 "#;
@@ -12869,6 +12910,7 @@ impl Supervised {
                 .join("home/.gemini/antigravity-cli/skills/blt-loop"),
             "agy-config" => self.root.join("home/.gemini/config/skills/blt-loop"),
             "opencode" => self.root.join("config/opencode/skills/blt-loop"),
+            "pi" => self.root.join("home/.pi/agent/skills/blt-loop"),
             _ => self.root.join("home/.agents/skills/blt-loop"),
         };
         fs::create_dir_all(&dir).unwrap();
@@ -12898,6 +12940,7 @@ impl Supervised {
                 && !entry.join("agy").exists()
                 && !entry.join("opencode").exists()
                 && !entry.join("devin").exists()
+                && !entry.join("pi").exists()
         }));
         command
             .env("PATH", test_paths::join(entries))
@@ -13285,6 +13328,24 @@ fn loop_work_lists_proposals_added_by_roles() {
 #[cfg(unix)]
 const CRUISE_AGENT: &str = r#"#!/bin/sh
 name=$(basename "$0")
+pi_agent_end() {
+  if [ -n "${CRUISE_PI_BIG_AGENT_END:-}" ]; then
+    pad=$(printf '%70000s' '' | tr ' ' x)
+    printf '{"type":"agent_end","messages":[{"role":"user","content":"%s"}]}\n' "$pad"
+  else
+    printf '{"type":"agent_end","messages":[]}\n'
+  fi
+}
+print_usage_limit() {
+  if [ "$name" = pi ]; then
+    printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You'"'"'ve hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}'
+    printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You'"'"'ve hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}'
+    pi_agent_end
+    printf '%s\n' '{"type":"agent_settled","aborted":false}'
+  else
+    echo "usage limit reached" >&2
+  fi
+}
 text=
 system=
 prev=
@@ -13323,13 +13384,13 @@ if [ -n "${FAKE_DIR:-}" ]; then
 fi
 for item in ${CRUISE_LIMIT_ISSUE:-}; do
   if [ "$item" = "$role:$name:$id" ]; then
-    echo "usage limit reached" >&2
+    print_usage_limit
     exit 0
   fi
 done
 for pair in ${CRUISE_LIMIT:-}; do
   if [ "$pair" = "$role:$name" ]; then
-    echo "usage limit reached" >&2
+    print_usage_limit
     exit 0
   fi
 done
@@ -13481,7 +13542,7 @@ EOF
     round=$(basename "$rounddir" | sed 's/^round-//')
     for item in ${CRUISE_LIMIT_ROUND:-}; do
       if [ "$item" = "dev:$name:$round" ]; then
-        echo "usage limit reached" >&2
+        print_usage_limit
         exit 0
       fi
     done
@@ -13499,7 +13560,7 @@ EOF
     round=$(basename "$rounddir" | sed 's/^round-//')
     for item in ${CRUISE_LIMIT_ROUND:-}; do
       if [ "$item" = "lead:$name:$round" ]; then
-        echo "usage limit reached" >&2
+        print_usage_limit
         exit 0
       fi
     done
@@ -13569,7 +13630,7 @@ EOF
 esac
 for pair in ${CRUISE_LIMIT_AFTER_DONE:-}; do
   if [ "$pair" = "$role:$name" ]; then
-    echo "usage limit reached" >&2
+    print_usage_limit
   fi
 done
 exit 0
@@ -14264,6 +14325,84 @@ fn loop_cruise_uses_the_next_agent_after_a_usage_limit() {
     assert!(
         out.contains(&format!(
             "Step: dev {id}, agent codex, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_uses_the_next_agent_after_a_pi_usage_limit() {
+    let dev = r#"[{"agent":"pi","model":"provider/m1","effort":"high"},{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let s = cruise_setup("cruise-pi-limit-next", &["pi", "claude"], dev);
+    let id = s.add("Pi limit next");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[("CRUISE_LIMIT", "dev:pi")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent pi, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_uses_the_next_agent_after_a_pi_usage_limit_with_a_large_agent_end() {
+    let dev = r#"[{"agent":"pi","model":"provider/m1","effort":"high"},{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let s = cruise_setup("cruise-pi-limit-large", &["pi", "claude"], dev);
+    let id = s.add("Pi limit large");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[("CRUISE_LIMIT", "dev:pi"), ("CRUISE_PI_BIG_AGENT_END", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent pi, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
         )),
         "{out}"
     );
@@ -16341,7 +16480,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let err = s.refused(&["work", &id, "--profile", "nope"], &[], "is not valid:");
     assert!(
         err.contains(&format!(
-            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
             file.display()
         )),
         "{err}"
@@ -16356,7 +16495,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     s.refused(
         &["work", &id, "--profile", "nope"],
         &[],
-        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"\n- --profile: no profile named \"nope\"\n",
+        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"\n- --profile: no profile named \"nope\"\n",
     );
     s.write_loop_file(&mixed_loop_file(&profile_json("", "nobody")));
     s.refused(&["work", &id], &[], "unsupported agent \"nobody\"");
@@ -16527,7 +16666,7 @@ fn loop_work_takes_the_default_profile_of_the_agent() {
     s.refused(
         &["work", &id],
         &[],
-        "- supervisor.default: unknown agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"*\"\n- supervisor.default.codex: no profile named \"gone\"\n- supervisor.default.agy: not a text\n",
+        "- supervisor.default: unknown agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\", \"pi\" or \"*\"\n- supervisor.default.codex: no profile named \"gone\"\n- supervisor.default.agy: not a text\n",
     );
     s.write_loop_file(&agent_map_file("{}"));
     s.refused(&["work", &id], &[], "\n- supervisor.default: no entry\n");
@@ -17343,6 +17482,22 @@ fn devin_profile(dev_model: &str, dev_effort: &str) -> String {
 }
 
 #[cfg(unix)]
+fn pi_profile(dev_model: &str, dev_effort: &str) -> String {
+    format!(
+        r#"{{
+      "designer":  {{"agent": "pi", "model": "provider/model", "effort": "high"}},
+      "architect": {{"agent": "pi", "model": "provider/model", "effort": "high"}},
+      "dev":       {{"agent": "pi", "model": "{dev_model}", "effort": "{dev_effort}"}},
+      "audit": {{
+        "lead":  {{"agent": "pi", "model": "provider/model", "effort": "high"}},
+        "extra": []
+      }},
+      "closer":    {{"agent": "pi", "model": "provider/model", "effort": "high"}}
+    }}"#
+    )
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_file_accepts_agy_and_its_empty_effort() {
     let s = Supervised::new("sagy-file", &["claude", "codex", "agy"]);
@@ -17387,7 +17542,7 @@ fn loop_file_accepts_agy_and_its_empty_effort() {
     s.refused(
         &["work", &id],
         &[],
-        "- supervisor.profiles.p.audit.lead.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"\n",
+        "- supervisor.profiles.p.audit.lead.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"\n",
     );
 }
 
@@ -17628,7 +17783,7 @@ fn loop_probe_runs_agy() {
     s.refused(
         &["session", "probe", "gemini", "gem", "high"],
         &[],
-        "unsupported agent \"gemini\"; use claude, codex, agy, opencode or devin",
+        "unsupported agent \"gemini\"; use claude, codex, agy, opencode, devin or pi",
     );
 }
 
@@ -18194,6 +18349,418 @@ fn loop_probe_runs_devin() {
             "{call:?}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_without_a_loop_file_in_pi_and_its_skill_check() {
+    let s = Supervised::new("spi-nofile", &[]);
+    let fake = s.root.join("bin/pi");
+    fs::write(&fake, FAKE_AGENT).unwrap();
+    set_mode(&fake, 0o755);
+    let id = add(&s.main, "Pi work");
+    let home = s.root.join("home");
+    let custom = s.root.join("custom-pi");
+    let pi_env = [("PI_CODING_AGENT", "true")];
+    let ai_env = [("AI_AGENT", "pi")];
+    for env in [&pi_env[..], &ai_env[..]] {
+        let err = s.refused(
+            &["work", &id],
+            env,
+            "the agent of this session cannot run the roles:",
+        );
+        assert!(
+            err.contains(&format!(
+                "\n- agent pi has no blt-loop skill ({}/.pi/agent/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n",
+                home.display()
+            )),
+            "{err}"
+        );
+    }
+    let custom_text = custom.display().to_string();
+    let err = s.refused(
+        &["work", &id],
+        &[("AI_AGENT", "pi"), ("PI_CODING_AGENT_DIR", &custom_text)],
+        "the agent of this session cannot run the roles:",
+    );
+    assert!(
+        err.contains(&format!(
+            "\n- agent pi has no blt-loop skill ({}/skills/blt-loop/SKILL.md is missing); install the blt-loop skill for it\n",
+            custom.display()
+        )),
+        "{err}"
+    );
+
+    s.install_skill("codex");
+    let out = s.legacy_ok(&["work", &id], &ai_env);
+    assert!(
+        out.contains("\nProfile: none: every role runs in pi with its default model and effort;"),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    fs::remove_dir_all(home.join(".agents")).unwrap();
+
+    s.install_skill("pi");
+    let out = s.legacy_ok(&["work", &id], &pi_env);
+    assert!(
+        out.contains("\nProfile: none: every role runs in pi with its default model and effort;"),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    fs::remove_dir_all(home.join(".pi")).unwrap();
+
+    s.refused(&["work", &id], &pi_env, "has no blt-loop skill");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_pi_agent_dir_home_form_installs_checks_and_removes() {
+    let s = Supervised::new("spi-home-dir", &[]);
+    let fake = s.root.join("bin/pi");
+    fs::write(&fake, FAKE_AGENT).unwrap();
+    set_mode(&fake, 0o755);
+    let home = s.root.join("home");
+    let other = home.join("other-agent");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!(
+        "{}:{}:{}",
+        s.root.join("bin").display(),
+        bin.display(),
+        std::env::var("PATH").unwrap()
+    );
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let install = |args: &[&str]| {
+        Command::new(source.join("install.sh"))
+            .args(args)
+            .env("HOME", &home)
+            .env("PI_CODING_AGENT_DIR", "~/other-agent")
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let o = install(&["--pi"]);
+    assert!(
+        o.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let skill = other.join("skills/blt-loop");
+    assert!(skill.join("SKILL.md").is_file());
+    assert!(skill.join("bin/loop").is_file());
+    let id = add(&s.main, "Pi home agent dir");
+    let out = s.legacy_ok(
+        &["work", &id],
+        &[("AI_AGENT", "pi"), ("PI_CODING_AGENT_DIR", "~/other-agent")],
+    );
+    assert!(
+        out.contains("\nProfile: none: every role runs in pi with its default model and effort;"),
+        "{out}"
+    );
+    s.ok(&["session", "stop", &id], &[]);
+    let o = install(&["--pi", "--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(!skill.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_pi_agent_dir_relative_forms_install_check_and_remove() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    for value in ["relative-agent", "./relative-agent"] {
+        let s = Supervised::new("spi-relative-dir", &[]);
+        let fake = s.root.join("bin/pi");
+        fs::write(&fake, FAKE_AGENT).unwrap();
+        set_mode(&fake, 0o755);
+        let home = s.root.join("home");
+        let path = format!(
+            "{}:{}:{}",
+            s.root.join("bin").display(),
+            bin.display(),
+            std::env::var("PATH").unwrap()
+        );
+        let install = |args: &[&str]| {
+            Command::new(source.join("install.sh"))
+                .args(args)
+                .current_dir(&s.main)
+                .env("HOME", &home)
+                .env("PI_CODING_AGENT_DIR", value)
+                .env("PATH", &path)
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .output()
+                .unwrap()
+        };
+        let o = install(&["--pi"]);
+        assert!(
+            o.status.success(),
+            "{value}: {} {}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let skill = s.main.join("relative-agent/skills/blt-loop");
+        assert!(skill.join("SKILL.md").is_file(), "{value}");
+        assert!(skill.join("bin/loop").is_file(), "{value}");
+        let id = add(&s.main, "Pi relative agent dir");
+        let out = s.legacy_ok(
+            &["work", &id],
+            &[("AI_AGENT", "pi"), ("PI_CODING_AGENT_DIR", value)],
+        );
+        assert!(
+            out.contains(
+                "\nProfile: none: every role runs in pi with its default model and effort;"
+            ),
+            "{value}: {out}"
+        );
+        s.ok(&["session", "stop", &id], &[]);
+        let o = install(&["--pi", "--uninstall"]);
+        assert!(
+            o.status.success(),
+            "{value}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+        assert!(!skill.exists(), "{value}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_sessions_run_pi() {
+    let s = Supervised::new("spi-session", &["pi"]);
+    let id = add(&s.main, "Pi session");
+    let out = s.legacy_ok(
+        &["work", &id],
+        &[("AI_AGENT", "pi"), ("PI_SESSION_ID", "pi-supervisor")],
+    );
+    assert!(
+        out.contains("\nProfile: none: every role runs in pi with its default model and effort;"),
+        "{out}"
+    );
+    let docs = format!(".blt/docs/{}", key_of(&s.main, &id));
+    let sessions = fs::read_to_string(s.main.join(&docs).join("sessions.jsonl")).unwrap();
+    let supervisor: Value = serde_json::from_str(sessions.lines().last().unwrap()).unwrap();
+    assert_eq!(supervisor["role"], "supervisor");
+    assert_eq!(supervisor["agent"], "pi");
+    assert_eq!(supervisor["session"], "pi-supervisor");
+    s.ok(&["session", "stop", &id], &[]);
+
+    let id = add(&s.main, "Pi profile");
+    let key = key_of(&s.main, &id);
+    let docs = format!(".blt/docs/{key}");
+    s.write_loop_file(&format!(
+        r#"{{"supervisor": {{"default": {{"pi": "solo"}}, "profiles": {{"solo": {}}}}}}}"#,
+        pi_profile("provider/model", "high")
+    ));
+    let config = s.ok(&["config", "--show"], &[]);
+    assert!(
+        config.contains("\nProfile solo (default for pi), rounds: 3\n")
+            && config.contains("\n  dev        pi, provider/model, high\n"),
+        "{config}"
+    );
+    let out = s.legacy_ok(&["work", &id], &[("AI_AGENT", "pi")]);
+    assert!(out.contains("\nProfile: solo (default for pi)\n"), "{out}");
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question")],
+    );
+    assert!(
+        out.starts_with("Step: 01-dev (pi, provider/model, high)\nStarted: 01-dev (pi, provider/model, high), process group "),
+        "{out}"
+    );
+    let question = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("01-dev: question for the person in {question}\n")
+    );
+    let out = s.answer(&id, &question, "Yes.");
+    assert!(
+        out.starts_with("Resumed: 01-dev (pi, provider/model, high)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+    let calls: Vec<Vec<String>> = s
+        .calls()
+        .into_iter()
+        .filter(|(a, _)| a == "pi")
+        .map(|(_, args)| args)
+        .collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let start = &calls[0];
+    assert_eq!(start[..3], ["--mode", "json", "--session-id"]);
+    let sid = start[3].clone();
+    assert!(!sid.is_empty(), "{start:?}");
+    assert_eq!(
+        start[4..8],
+        ["--model", "provider/model", "--thinking", "high"],
+        "{start:?}"
+    );
+    assert_eq!(start.len(), 9, "{start:?}");
+    let prompt = start.last().unwrap();
+    assert!(
+        prompt.starts_with(&format!(
+            "/skill:blt-loop dev {id}\n\n# Supervised session\n"
+        )),
+        "{prompt}"
+    );
+    let sessions = fs::read_to_string(s.main.join(&docs).join("sessions.jsonl")).unwrap();
+    let first: Value = sessions
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|l| l["role"] != "supervisor")
+        .unwrap();
+    assert_eq!(first["session"], Value::String(sid.clone()));
+    let resume = &calls[1];
+    assert_eq!(resume[..4], ["--mode", "json", "--session", sid.as_str()]);
+    assert_eq!(
+        resume[4..8],
+        ["--model", "provider/model", "--thinking", "high"]
+    );
+    assert_eq!(resume.len(), 9, "{resume:?}");
+    let text = prompt.split_once("\n\n").unwrap().1;
+    assert_eq!(
+        resume.last().unwrap(),
+        &format!(
+            "The person answered your question. Read the answer at the end of {question}, then go on with your role.\n\n{text}"
+        )
+    );
+    let last: Value = serde_json::from_str(sessions.lines().last().unwrap()).unwrap();
+    assert_eq!(last["agent"], "pi");
+    assert_eq!(last["session"], Value::String(sid.clone()));
+
+    let report = s.ok(&["report", &id], &[]);
+    let row = report
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("dev"))
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(
+        row.contains(" pi ") && row.contains("provider/model") && row.contains("high"),
+        "{row}"
+    );
+    let cells: Vec<&str> = row.split_whitespace().skip(7).collect();
+    assert_eq!(cells, ["20", "16", "14", "4"], "{report}");
+
+    let failed = add(&s.main, "Pi fail");
+    s.legacy_ok(&["work", &failed], &[("AI_AGENT", "pi")]);
+    let out = s.ok(
+        &["session", "start", &failed, "dev"],
+        &[("FAKE_ACT", "pi_401"), ("FAKE_PI_BIG_AGENT_END", "1")],
+    );
+    assert!(out.starts_with("Step: 01-dev "), "{out}");
+    let log = out
+        .lines()
+        .find_map(|line| line.strip_prefix("Log: "))
+        .unwrap()
+        .to_string();
+    let waited = s.wait_for(&failed, &[]);
+    assert!(
+        waited.starts_with("01-dev: ended, exit code 1\n"),
+        "{waited}"
+    );
+    let log_text = fs::read_to_string(&log).unwrap();
+    assert!(
+        log_text.len() > 64 * 1024
+            && log_text.contains(r#""stopReason":"error""#)
+            && log_text.contains(r#""errorMessage":"401:"#),
+        "{log_text}"
+    );
+
+    let retried = add(&s.main, "Pi retry");
+    s.blt_ok(&[
+        "note",
+        &retried,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+    ]);
+    let before = s.calls().into_iter().filter(|(a, _)| a == "pi").count();
+    let out = s.ok(
+        &["work", &retried],
+        &[
+            ("AI_AGENT", "pi"),
+            ("FAKE_ACT", "pi_529"),
+            ("FAKE_PI_BIG_AGENT_END", "1"),
+        ],
+    );
+    assert!(out.contains("Role:  supervisor\n"), "{out}");
+    let out = work_wait_until(&s, &retried, |text| {
+        text.contains(&format!("Stop: {retried} round 01: failed\n"))
+    });
+    assert!(
+        out.contains(&format!(
+            "Step: dev {retried}, agent pi, round 01, retry after exit code 1\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(
+        out.matches(&format!(
+            "Step: dev {retried}, agent pi, round 01, started\n"
+        ))
+        .count(),
+        2,
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {retried}, agent pi, round 01, not done\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("Stop: {retried} round 01: failed\n")),
+        "{out}"
+    );
+    let after = s.calls().into_iter().filter(|(a, _)| a == "pi").count();
+    assert_eq!(after - before, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_probe_runs_pi() {
+    let s = Supervised::new("spi-probe", &["pi"]);
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "pi", "provider/model", "high"],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe pi, provider/model, high: ok\n"
+    );
+    assert_eq!(
+        s.ok(
+            &["session", "probe", "pi", "provider/model", ""],
+            &[("FAKE_ACT", "probe")]
+        ),
+        "probe pi, provider/model, default effort: ok\n"
+    );
+    let calls: Vec<Vec<String>> = s.calls().into_iter().map(|(_, a)| a).collect();
+    assert_eq!(calls.len(), 2);
+    let first = &calls[0];
+    assert_eq!(first[..3], ["--mode", "json", "--session-id"]);
+    assert!(!first[3].is_empty(), "{first:?}");
+    assert_eq!(
+        first[4..8],
+        ["--model", "provider/model", "--thinking", "high"],
+        "{first:?}"
+    );
+    assert_eq!(first.len(), 9, "{first:?}");
+    assert!(
+        first[8].contains("printf '%s-%s' blt-loop probe-ok"),
+        "{first:?}"
+    );
+    let second = &calls[1];
+    assert_eq!(second[..3], ["--mode", "json", "--session-id"]);
+    assert!(!second[3].is_empty(), "{second:?}");
+    assert_eq!(second[4..6], ["--model", "provider/model"]);
+    assert_eq!(second.len(), 7, "{second:?}");
+    assert!(!second.contains(&"--thinking".to_string()), "{second:?}");
+    assert!(
+        second[6].contains("printf '%s-%s' blt-loop probe-ok"),
+        "{second:?}"
+    );
 }
 
 #[cfg(unix)]
@@ -31086,6 +31653,8 @@ fn release_scripts_trust_only_published_checksums() {
             ".agents/skills",
             ".gemini/antigravity-cli/skills",
             ".gemini/config/skills",
+            ".config/opencode/skills",
+            ".pi/agent/skills",
         ] {
             let names = sorted(
                 fs::read_dir(home.join(skill_root))
@@ -31122,6 +31691,8 @@ fn release_scripts_trust_only_published_checksums() {
         ".agents/skills/blt-loop",
         ".gemini/antigravity-cli/skills/blt-loop",
         ".gemini/config/skills/blt-loop",
+        ".config/opencode/skills/blt-loop",
+        ".pi/agent/skills/blt-loop",
     ] {
         assert!(home.join(skill).join("SKILL.md").is_file(), "{skill}");
         assert_eq!(
@@ -31153,6 +31724,8 @@ fn release_scripts_trust_only_published_checksums() {
         ".agents/skills/bl/SKILL.md",
         ".gemini/antigravity-cli/skills/bl/SKILL.md",
         ".gemini/config/skills/bl/SKILL.md",
+        ".config/opencode/skills/bl/SKILL.md",
+        ".pi/agent/skills/bl/SKILL.md",
     ] {
         assert!(home.join(skill).is_file(), "{skill}");
     }
@@ -32147,7 +32720,8 @@ fn loop_install_and_uninstall() {
             .args(args)
             .env("HOME", &*home)
             .env("PATH", &path)
-            .env_remove("CLAUDE_CONFIG_DIR");
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("PI_CODING_AGENT_DIR");
         if let Some(claude_dir) = claude_dir {
             command.env("CLAUDE_CONFIG_DIR", claude_dir);
         }
@@ -32158,6 +32732,7 @@ fn loop_install_and_uninstall() {
     let antigravity_cli = home.join(".gemini/antigravity-cli/skills/blt-loop");
     let antigravity_config = home.join(".gemini/config/skills/blt-loop");
     let opencode = home.join(".config/opencode/skills/blt-loop");
+    let pi = home.join(".pi/agent/skills/blt-loop");
     let link = home.join(".local/bin/blt-loop");
 
     fs::create_dir_all(&codex).unwrap();
@@ -32180,6 +32755,7 @@ fn loop_install_and_uninstall() {
         &antigravity_cli,
         &antigravity_config,
         &opencode,
+        &pi,
     ] {
         assert!(
             !fs::symlink_metadata(skill)
@@ -32248,6 +32824,7 @@ fn loop_install_and_uninstall() {
         home.join(".gemini/antigravity-cli/skills"),
         home.join(".gemini/config/skills"),
         home.join(".config/opencode/skills"),
+        home.join(".pi/agent/skills"),
     ] {
         let names = sorted(
             fs::read_dir(&skills_root)
@@ -32268,7 +32845,8 @@ fn loop_install_and_uninstall() {
     assert!(
         claude.join("SKILL.md").is_file()
             && codex.join("SKILL.md").is_file()
-            && opencode.join("SKILL.md").is_file(),
+            && opencode.join("SKILL.md").is_file()
+            && pi.join("SKILL.md").is_file(),
         "--uninstall --agy keeps the other clients"
     );
 
@@ -32308,7 +32886,7 @@ fn loop_install_and_uninstall() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("removed the blt-loop command"));
     assert!(!claude.exists() && !codex.exists());
     assert!(!antigravity_cli.exists() && !antigravity_config.exists());
-    assert!(!opencode.exists());
+    assert!(!opencode.exists() && !pi.exists());
     assert!(
         fs::symlink_metadata(&link).is_err(),
         "the command is removed"
@@ -32330,8 +32908,9 @@ fn loop_install_and_uninstall() {
     assert!(
         empty(&home.join(".claude/skills"))
             && empty(&home.join(".agents/skills"))
-            && !opencode.exists(),
-        "--agy installs nothing for Claude Code, Codex, Devin, or OpenCode"
+            && !opencode.exists()
+            && !pi.exists(),
+        "--agy installs nothing for Claude Code, Codex, Devin, OpenCode, or Pi"
     );
     let o = install(&["--uninstall", "--agy"], None);
     assert!(o.status.success());
@@ -32341,8 +32920,11 @@ fn loop_install_and_uninstall() {
     let o = install(&["--codex", &format!("--bin={}", other.display())], None);
     assert!(o.status.success());
     assert!(
-        !antigravity_cli.exists() && !antigravity_config.exists() && !opencode.exists(),
-        "--codex does not install Antigravity or OpenCode"
+        !antigravity_cli.exists()
+            && !antigravity_config.exists()
+            && !opencode.exists()
+            && !pi.exists(),
+        "--codex does not install Antigravity, OpenCode, or Pi"
     );
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(
@@ -32522,6 +33104,7 @@ fn loop_install_places_the_opencode_skill_when_needed() {
     assert!(!home.join(".claude/skills").exists());
     assert!(!home.join(".agents/skills").exists());
     assert!(!home.join(".gemini").exists());
+    assert!(!home.join(".pi").exists());
     let text = fs::read_to_string(skill.join("SKILL.md")).unwrap();
     assert!(
         text.contains(&format!(
@@ -32557,6 +33140,116 @@ fn loop_install_places_the_opencode_skill_when_needed() {
 
 #[cfg(unix)]
 #[test]
+fn loop_install_places_the_pi_skill_when_needed() {
+    let home = dir("loop-pi-home");
+    let agent = dir("loop-pi-agent");
+    let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let install = |args: &[&str]| {
+        Command::new(source.join("install.sh"))
+            .args(args)
+            .env("HOME", &*home)
+            .env("PI_CODING_AGENT_DIR", &*agent)
+            .env("PATH", &path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let o = install(&["--pi"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let skill = agent.join("skills/blt-loop");
+    assert!(skill.join("SKILL.md").is_file());
+    assert!(skill.join("bin/loop").is_file());
+    assert!(!home.join(".claude/skills").exists());
+    assert!(!home.join(".agents/skills").exists());
+    assert!(!home.join(".gemini").exists());
+    assert!(!home.join(".config/opencode/skills").exists());
+    let text = fs::read_to_string(skill.join("SKILL.md")).unwrap();
+    assert!(
+        text.contains(&format!("- Pi: `{}/skills/blt-loop`", agent.display())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "Bash({}/skills/blt-loop/bin/loop:*)",
+            agent.display()
+        )),
+        "{text}"
+    );
+    let empty_path = home.join("no-blt-loop");
+    fs::create_dir_all(&empty_path).unwrap();
+    let run_fallback = |text: &str, expect: &Path| {
+        let bullet = text
+            .lines()
+            .find(|line| line.starts_with("- Pi: "))
+            .unwrap_or_else(|| panic!("no Pi path line in {text}"));
+        let selected = bullet
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .map(|path| match path.strip_prefix("~/") {
+                Some(rest) => home.join(rest),
+                None => PathBuf::from(path),
+            })
+            .find(|path| path.join("bin/loop").is_file())
+            .unwrap_or_else(|| panic!("no installed Pi path in {bullet}"));
+        assert_eq!(selected, expect, "{text}");
+        let line = text
+            .lines()
+            .find(|line| line.contains("\"PATH-OF-SKILL/bin/loop\""))
+            .unwrap_or_else(|| panic!("no fallback line in {text}"));
+        let quoted = format!(
+            "'{}'",
+            selected
+                .join("bin/loop")
+                .display()
+                .to_string()
+                .replace('\'', "'\\''")
+        );
+        let command = line
+            .replace("\"PATH-OF-SKILL/bin/loop\"", &quoted)
+            .replace("ARGS", "flow");
+        let o = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(command)
+            .env("HOME", &*home)
+            .env("PATH", &empty_path)
+            .env_remove("PI_CODING_AGENT_DIR")
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "fallback failed: {} {}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(!o.stdout.is_empty(), "fallback printed no flow text");
+    };
+    run_fallback(&text, &skill);
+    let o = install(&["--pi", "--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(!skill.exists());
+
+    let o = install(&["--codex"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let shared = home.join(".agents/skills/blt-loop");
+    assert!(shared.join("SKILL.md").is_file());
+    let o = install(&["--pi"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(
+        !skill.exists(),
+        "Pi already finds the .agents copy, so the installer adds no copy"
+    );
+    let shared_text = fs::read_to_string(shared.join("SKILL.md")).unwrap();
+    run_fallback(&shared_text, &shared);
+    let o = install(&["--uninstall"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(!shared.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_install_alias_files_and_removal() {
     let home = dir("loop-alias");
     let extra = dir("loop-alias-claude");
@@ -32582,6 +33275,7 @@ fn loop_install_alias_files_and_removal() {
             home.join(".gemini/antigravity-cli/skills"),
             home.join(".gemini/config/skills"),
             home.join(".config/opencode/skills"),
+            home.join(".pi/agent/skills"),
         ]
     };
     let check_alias = |root: &Path, alias: &str, claude_cfg: &Path| {
@@ -33011,6 +33705,7 @@ fn loop_install_alias_install_failures_keep_old_files() {
         home.join(".gemini/antigravity-cli/skills"),
         home.join(".gemini/config/skills"),
         home.join(".config/opencode/skills"),
+        home.join(".pi/agent/skills"),
     ];
 
     let o = install(&["--alias=bl"]);
@@ -33553,6 +34248,7 @@ fn powershell_install_script_validates_alias_before_writes() {
         ".gemini/antigravity-cli/skills",
         ".gemini/config/skills",
         ".config/opencode/skills",
+        ".pi/agent/skills",
     ] {
         assert!(
             home.join(root).join("blt-loop/SKILL.md").is_file(),
@@ -33724,6 +34420,7 @@ fn powershell_install_script_installs_blt_loop_without_git_bash() {
             .env("PATH", &clean_path)
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("PI_CODING_AGENT_DIR")
             .output()
             .unwrap()
     };
@@ -33743,7 +34440,8 @@ fn powershell_install_script_installs_blt_loop_without_git_bash() {
             && out.contains("installed blt-loop for Codex and Devin")
             && out.contains("installed blt-loop for Google Antigravity CLI")
             && out.contains("installed blt-loop for Antigravity 2.0")
-            && out.contains("installed blt-loop for OpenCode"),
+            && out.contains("installed blt-loop for OpenCode")
+            && out.contains("installed blt-loop for Pi"),
         "{out}"
     );
     assert!(!out.contains("Git Bash") && !out.contains("Next:"), "{out}");
@@ -33763,6 +34461,7 @@ fn powershell_install_script_installs_blt_loop_without_git_bash() {
         ".gemini/antigravity-cli/skills",
         ".gemini/config/skills",
         ".config/opencode/skills",
+        ".pi/agent/skills",
     ] {
         let skill = home.join(skill_root).join("blt-loop");
         for file in [
@@ -33830,7 +34529,7 @@ fn powershell_install_script_installs_blt_loop_without_git_bash() {
     assert!(!out.contains("blt-loop") && !out.contains("Next:"), "{out}");
     assert!(noloop_bin.join("blt.exe").is_file());
     assert!(!noloop_bin.join("blt-loop.exe").exists());
-    for root in [".claude", ".agents", ".gemini", ".config/opencode"] {
+    for root in [".claude", ".agents", ".gemini", ".config/opencode", ".pi"] {
         assert!(!noloop_home.join(root).exists(), "-NoLoop changed {root}");
     }
 }
@@ -35698,6 +36397,457 @@ fn loop_report_shows_n_a_and_sums_with_a_plus() {
 
 #[cfg(unix)]
 const AGY_SAMPLE: &str = include_str!("fixtures/agy/transcript.jsonl");
+
+#[cfg(unix)]
+#[test]
+fn loop_report_reads_pi_supervisor_tokens_from_session_dir_setting() {
+    let r = Report::new("reportpi-session-dir");
+    let agent = r.d.join("pi-agent");
+    fs::create_dir_all(&agent).unwrap();
+    fs::write(
+        agent.join("settings.json"),
+        r#"{"sessionDir":"pi-sessions"}"#,
+    )
+    .unwrap();
+    let session_dir = r.main.join("pi-sessions");
+    fs::create_dir_all(&session_dir).unwrap();
+    fs::write(
+        session_dir.join("2026-12-05T10-00-01-000Z_sup.jsonl"),
+        concat!(
+            r#"{"type":"session","version":3,"id":"sup","timestamp":"2026-12-05T10:00:00.000Z","cwd":"/p"}"#,
+            "\n",
+            r#"{"type":"message","id":"a","parentId":null,"timestamp":"2026-12-05T10:00:01.000Z","message":{"role":"assistant","model":"provider/sup-model","thinkingLevel":"high","timestamp":1796464801000,"usage":{"input":3,"output":4,"cacheRead":5,"cacheWrite":6}}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    r.write_sessions(&[
+        r.supervisor("pi", "sup", 0),
+        r.claude_row(
+            "dev",
+            "01",
+            "claude-sonnet-5-5",
+            "high",
+            "dev1",
+            (10, 10, 20),
+        ),
+    ]);
+    let o = r
+        .command(&["report", &r.id])
+        .env("PI_CODING_AGENT_DIR", &agent)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8(o.stdout).unwrap();
+    let cells: Vec<&str> = out
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("supervisor"))
+        .unwrap_or_else(|| panic!("{out}"))
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            "supervisor",
+            "-",
+            "1",
+            "pi",
+            "provider/sup-model",
+            "high",
+            "-",
+            "3",
+            "4",
+            "5",
+            "6"
+        ],
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_reads_pi_supervisor_tokens_from_project_session_dir_setting() {
+    fn write_pi_session(dir: &Path, input: u32) {
+        fs::create_dir_all(dir).unwrap();
+        let line = format!(
+            r#"{{"type":"message","id":"a","parentId":null,"timestamp":"2026-12-05T10:00:01.000Z","message":{{"role":"assistant","model":"provider/sup-model","thinkingLevel":"high","timestamp":1796464801000,"usage":{{"input":{input},"output":4,"cacheRead":5,"cacheWrite":6}}}}}}"#
+        );
+        fs::write(
+            dir.join("2026-12-05T10-00-01-000Z_sup.jsonl"),
+            format!(
+                "{}\n{line}\n",
+                r#"{"type":"session","version":3,"id":"sup","timestamp":"2026-12-05T10:00:00.000Z","cwd":"/p"}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    let r = Report::new("reportpi-project-session-dir");
+    let agent = r.d.join("pi-agent");
+    fs::create_dir_all(&agent).unwrap();
+    fs::create_dir_all(r.main.join(".pi")).unwrap();
+    fs::write(
+        r.main.join(".pi/settings.json"),
+        r#"{"sessionDir":"project-sessions"}"#,
+    )
+    .unwrap();
+    write_pi_session(&r.main.join("project-sessions"), 3);
+    r.write_sessions(&[
+        r.supervisor("pi", "sup", 0),
+        r.claude_row(
+            "dev",
+            "01",
+            "claude-sonnet-5-5",
+            "high",
+            "dev1",
+            (10, 10, 20),
+        ),
+    ]);
+    let report = || {
+        let o = r
+            .command(&["report", &r.id])
+            .env("PI_CODING_AGENT_DIR", &agent)
+            .env_remove("PI_CODING_AGENT_SESSION_DIR")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let out = report();
+    let cells: Vec<&str> = out
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("supervisor"))
+        .unwrap_or_else(|| panic!("{out}"))
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            "supervisor",
+            "-",
+            "1",
+            "pi",
+            "provider/sup-model",
+            "high",
+            "-",
+            "3",
+            "4",
+            "5",
+            "6"
+        ],
+        "{out}"
+    );
+
+    fs::write(
+        agent.join("settings.json"),
+        r#"{"sessionDir":"agent-sessions"}"#,
+    )
+    .unwrap();
+    write_pi_session(&r.main.join("agent-sessions"), 9);
+    let out = report();
+    let cells: Vec<&str> = out
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("supervisor"))
+        .unwrap_or_else(|| panic!("{out}"))
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            "supervisor",
+            "-",
+            "1",
+            "pi",
+            "provider/sup-model",
+            "high",
+            "-",
+            "3",
+            "4",
+            "5",
+            "6"
+        ],
+        "{out}"
+    );
+
+    fs::write(r.main.join(".pi/settings.json"), r#"{"sessionDir":""}"#).unwrap();
+    write_pi_session(&agent.join("sessions"), 7);
+    let out = report();
+    let cells: Vec<&str> = out
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("supervisor"))
+        .unwrap_or_else(|| panic!("{out}"))
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            "supervisor",
+            "-",
+            "1",
+            "pi",
+            "provider/sup-model",
+            "high",
+            "-",
+            "7",
+            "4",
+            "5",
+            "6"
+        ],
+        "{out}"
+    );
+
+    let supervisor_input = |out: &str| -> String {
+        out.lines()
+            .find(|line| line.split_whitespace().next() == Some("supervisor"))
+            .unwrap_or_else(|| panic!("{out}"))
+            .split_whitespace()
+            .nth(7)
+            .unwrap()
+            .to_string()
+    };
+
+    fs::write(r.main.join(".pi/settings.json"), r#"{"sessionDir":null}"#).unwrap();
+    write_pi_session(&agent.join("sessions"), 8);
+    let out = report();
+    assert_eq!(supervisor_input(&out), "8", "{out}");
+
+    fs::remove_file(r.main.join(".pi/settings.json")).unwrap();
+    let out = report();
+    assert_eq!(supervisor_input(&out), "9", "{out}");
+
+    write_pi_session(&r.main.join("env-sessions"), 10);
+    let o = r
+        .command(&["report", &r.id])
+        .env("PI_CODING_AGENT_DIR", &agent)
+        .env("PI_CODING_AGENT_SESSION_DIR", "env-sessions")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert_eq!(supervisor_input(&out), "10", "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_reads_pi_settings_with_utf8_bom() {
+    fn write_pi_session(dir: &Path, input: u32) {
+        fs::create_dir_all(dir).unwrap();
+        let line = format!(
+            r#"{{"type":"message","id":"a","parentId":null,"timestamp":"2026-12-05T10:00:01.000Z","message":{{"role":"assistant","model":"provider/sup-model","thinkingLevel":"high","timestamp":1796464801000,"usage":{{"input":{input},"output":4,"cacheRead":5,"cacheWrite":6}}}}}}"#
+        );
+        fs::write(
+            dir.join("2026-12-05T10-00-01-000Z_sup.jsonl"),
+            format!(
+                "{}\n{line}\n",
+                r#"{"type":"session","version":3,"id":"sup","timestamp":"2026-12-05T10:00:00.000Z","cwd":"/p"}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    let r = Report::new("reportpi-bom");
+    let agent = r.d.join("pi-agent");
+    fs::create_dir_all(&agent).unwrap();
+    fs::create_dir_all(r.main.join(".pi")).unwrap();
+    fs::write(
+        r.main.join(".pi/settings.json"),
+        "\u{feff}{\"sessionDir\":\"project-bom-sessions\"}",
+    )
+    .unwrap();
+    write_pi_session(&r.main.join("project-bom-sessions"), 11);
+    fs::write(
+        agent.join("settings.json"),
+        r#"{"sessionDir":"agent-bom-sessions"}"#,
+    )
+    .unwrap();
+    write_pi_session(&r.main.join("agent-bom-sessions"), 12);
+    r.write_sessions(&[
+        r.supervisor("pi", "sup", 0),
+        r.claude_row(
+            "dev",
+            "01",
+            "claude-sonnet-5-5",
+            "high",
+            "dev1",
+            (10, 10, 20),
+        ),
+    ]);
+    let report = || {
+        let o = r
+            .command(&["report", &r.id])
+            .env("PI_CODING_AGENT_DIR", &agent)
+            .env_remove("PI_CODING_AGENT_SESSION_DIR")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let supervisor_input = |out: &str| -> String {
+        out.lines()
+            .find(|line| line.split_whitespace().next() == Some("supervisor"))
+            .unwrap_or_else(|| panic!("{out}"))
+            .split_whitespace()
+            .nth(7)
+            .unwrap()
+            .to_string()
+    };
+    let out = report();
+    assert_eq!(supervisor_input(&out), "11", "{out}");
+
+    fs::remove_file(r.main.join(".pi/settings.json")).unwrap();
+    fs::write(
+        agent.join("settings.json"),
+        "\u{feff}{\"sessionDir\":\"agent-bom-sessions\"}",
+    )
+    .unwrap();
+    let out = report();
+    assert_eq!(supervisor_input(&out), "12", "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_report_reads_pi_supervisor_tokens_from_recorded_session_file() {
+    let s = Supervised::new("spi-recorded-file", &["pi"]);
+    let id = add(&s.main, "Pi recorded file");
+    let key = key_of(&s.main, &id);
+    let docs = s.main.join(format!(".blt/docs/{key}"));
+    let file = s.root.join("custom-pi/2026-12-05T10-00-01-000Z_sup.jsonl");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let out = s.legacy_ok(
+        &["work", &id],
+        &[
+            ("AI_AGENT", "pi"),
+            ("PI_SESSION_ID", "sup"),
+            ("PI_SESSION_FILE", file.to_str().unwrap()),
+            ("BLT_LOOP_TEST_NOW", "2026-12-05T10:00:00Z"),
+        ],
+    );
+    assert!(
+        out.contains("Profile: none: every role runs in pi with its default model and effort;"),
+        "{out}"
+    );
+    let sessions = fs::read_to_string(docs.join("sessions.jsonl")).unwrap();
+    let supervisor: Value = serde_json::from_str(sessions.lines().last().unwrap()).unwrap();
+    assert_eq!(supervisor["session_file"], file.to_str().unwrap());
+    let write_session = |path: &Path, id: &str, counts: [u32; 4]| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            format!(
+                concat!(
+                    r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-12-05T10:00:00.000Z","cwd":"/p"}}"#,
+                    "\n",
+                    r#"{{"type":"message","id":"a","parentId":null,"timestamp":"2026-12-05T10:00:01.000Z","message":{{"role":"assistant","model":"provider/sup-model","thinkingLevel":"high","timestamp":1796464801000,"usage":{{"input":{input},"output":{output},"cacheRead":{cache_read},"cacheWrite":{cache_write}}}}}}}"#,
+                    "\n",
+                ),
+                id = id,
+                input = counts[0],
+                output = counts[1],
+                cache_read = counts[2],
+                cache_write = counts[3],
+            ),
+        )
+        .unwrap();
+    };
+    write_session(&file, "sup", [42, 4, 5, 6]);
+    let role = json!({
+        "role": "dev", "round": "01", "auditor": "", "agent": "claude",
+        "model": "claude-sonnet-5-5", "effort": "high", "session": "dev1",
+        "started": "2026-12-05T10:00:10Z", "part_started": "2026-12-05T10:00:10Z",
+        "run": "2026-12-05T10:00:00Z", "ended": "2026-12-05T10:00:20Z",
+        "exit": "0", "question": ""
+    });
+    fs::write(docs.join("sessions.jsonl"), format!("{sessions}{role}\n")).unwrap();
+    let supervisor_cells = |report: &str| -> Vec<String> {
+        report
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some("supervisor"))
+            .unwrap_or_else(|| panic!("{report}"))
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    };
+    let report = s.ok(&["report", &id], &[]);
+    assert_eq!(
+        supervisor_cells(&report),
+        [
+            "supervisor",
+            "-",
+            "1",
+            "pi",
+            "provider/sup-model",
+            "high",
+            "-",
+            "42",
+            "4",
+            "5",
+            "6"
+        ],
+        "{report}"
+    );
+    let fallback = s
+        .root
+        .join("home/.pi/agent/sessions/2026-12-05T10-00-01-000Z_sup.jsonl");
+    write_session(&fallback, "sup", [7, 8, 9, 10]);
+    write_session(&file, "replacement", [99, 98, 97, 96]);
+    let report = s.ok(&["report", &id], &[]);
+    assert_eq!(
+        supervisor_cells(&report),
+        [
+            "supervisor",
+            "-",
+            "1",
+            "pi",
+            "provider/sup-model",
+            "high",
+            "-",
+            "7",
+            "8",
+            "9",
+            "10"
+        ],
+        "{report}"
+    );
+    fs::remove_file(&file).unwrap();
+    let report = s.ok(&["report", &id], &[]);
+    assert_eq!(
+        supervisor_cells(&report),
+        [
+            "supervisor",
+            "-",
+            "1",
+            "pi",
+            "provider/sup-model",
+            "high",
+            "-",
+            "7",
+            "8",
+            "9",
+            "10"
+        ],
+        "{report}"
+    );
+}
 
 #[cfg(unix)]
 #[test]
@@ -60130,7 +61280,7 @@ fn loop_engine_session_limit_config_show_and_problems() {
         ),
         (
             r#"{"other":1}"#,
-            "supervisor.profiles.one.sessions.other: unknown agent \"other\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"",
+            "supervisor.profiles.one.sessions.other: unknown agent \"other\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"",
         ),
         (
             r#"[]"#,

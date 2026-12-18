@@ -147,11 +147,16 @@ fn record_supervisor(run: &Run) -> io::Result<()> {
         "codex" => env::var("CODEX_THREAD_ID").unwrap_or_default(),
         "agy" => env::var("ANTIGRAVITY_CONVERSATION_ID").unwrap_or_default(),
         "opencode" => env::var("OPENCODE_SESSION_ID").unwrap_or_default(),
+        "pi" => env::var("PI_SESSION_ID").unwrap_or_default(),
+        _ => String::new(),
+    };
+    let own_file = match own.as_str() {
+        "pi" => env::var("PI_SESSION_FILE").unwrap_or_default(),
         _ => String::new(),
     };
     let began = billet::clock::now_iso();
     let run_started = value(&run.state().run_file, "started").unwrap_or_default();
-    let line = session_state::sessions_line(&[
+    let mut fields = vec![
         ("role", "supervisor"),
         ("round", ""),
         ("auditor", ""),
@@ -159,6 +164,11 @@ fn record_supervisor(run: &Run) -> io::Result<()> {
         ("model", ""),
         ("effort", ""),
         ("session", own_sid.as_str()),
+    ];
+    if !own_file.is_empty() {
+        fields.push(("session_file", own_file.as_str()));
+    }
+    fields.extend([
         ("started", began.as_str()),
         ("part_started", began.as_str()),
         ("run", run_started.as_str()),
@@ -166,6 +176,7 @@ fn record_supervisor(run: &Run) -> io::Result<()> {
         ("exit", ""),
         ("question", ""),
     ]);
+    let line = session_state::sessions_line(&fields);
     let docs = run.issue.docs_path();
     fs::create_dir_all(&docs)?;
     let mut file = fs::OpenOptions::new()

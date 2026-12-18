@@ -35,7 +35,63 @@ fn glob_all(base: &Path, parts: &[&dyn Fn(&str) -> bool]) -> Vec<PathBuf> {
     dirs
 }
 
-fn files(agent: &str, sid: &str) -> Vec<PathBuf> {
+fn pi_agent_dir() -> PathBuf {
+    env::var_os("PI_CODING_AGENT_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".pi/agent"))
+}
+
+pub(super) fn pi_path(path: &Path, root: Option<&Path>) -> PathBuf {
+    let path = if let Some(text) = path.to_str() {
+        let home = || PathBuf::from(env::var_os("HOME").unwrap_or_default());
+        if text == "~" {
+            home()
+        } else if let Some(rest) = text.strip_prefix("~/") {
+            home().join(rest)
+        } else if cfg!(windows) && text.starts_with("~\\") {
+            home().join(&text[2..])
+        } else {
+            path.to_path_buf()
+        }
+    } else {
+        path.to_path_buf()
+    };
+    if path.is_absolute() {
+        path
+    } else if let Some(root) = root {
+        root.join(path)
+    } else {
+        path
+    }
+}
+
+fn pi_settings_session_dir(path: &Path) -> Option<Option<PathBuf>> {
+    let text = fs::read_to_string(path).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let value: Value = serde_json::from_str(text).ok()?;
+    match value.get("sessionDir")? {
+        Value::Null => Some(None),
+        Value::String(dir) => Some((!dir.is_empty()).then(|| PathBuf::from(dir))),
+        _ => None,
+    }
+}
+
+fn pi_session_dir(root: Option<&Path>) -> PathBuf {
+    let agent = pi_path(&pi_agent_dir(), root);
+    let project = root.and_then(|root| pi_settings_session_dir(&root.join(".pi/settings.json")));
+    let configured = env::var_os("PI_CODING_AGENT_SESSION_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| match project {
+            Some(dir) => Some(dir.unwrap_or_else(|| agent.join("sessions"))),
+            None => pi_settings_session_dir(&agent.join("settings.json")).flatten(),
+        })
+        .unwrap_or_else(|| agent.join("sessions"));
+    pi_path(&configured, root)
+}
+
+fn files(agent: &str, sid: &str, root: Option<&Path>) -> Vec<PathBuf> {
     match agent {
         "claude" => {
             let base = env::var_os("CLAUDE_CONFIG_DIR")
@@ -104,6 +160,7 @@ fn files(agent: &str, sid: &str) -> Vec<PathBuf> {
             out.extend(glob_all(&base.join("agent_logs"), &[export]));
             out.into_iter().filter(|p| p.is_file()).collect()
         }
+        "pi" => pi_session_files(&pi_session_dir(root), sid),
         _ => Vec::new(),
     }
 }
@@ -366,6 +423,85 @@ fn opt_sum(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     }
 }
 
+fn pi_session_files(base: &Path, sid: &str) -> Vec<PathBuf> {
+    let any: &dyn Fn(&str) -> bool = &|_| true;
+    let named: &dyn Fn(&str) -> bool =
+        &|name| name.ends_with(&format!("_{sid}.jsonl")) || name == format!("{sid}.jsonl");
+    let mut out = glob_all(base, &[named]);
+    out.extend(glob_all(base, &[any, named]));
+    out.into_iter().filter(|p| p.is_file()).collect()
+}
+
+fn pi_record(message: &Value, holder: &Value) -> Option<Record> {
+    if message.get("role").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    let tokens = message.get("usage").filter(|u| u.is_object())?;
+    let t = match message.get("timestamp") {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .map(|ms| ms / 1000)
+            .or_else(|| n.as_f64().map(|ms| (ms / 1000.0) as i64))
+            .unwrap_or(0),
+        Some(Value::String(text)) => epoch(text).unwrap_or(0),
+        _ => match holder.get("timestamp") {
+            Some(Value::String(text)) => epoch(text).unwrap_or(0),
+            _ => 0,
+        },
+    };
+    Some(Record {
+        t,
+        i: usage(tokens, "input"),
+        o: usage(tokens, "output"),
+        r: usage(tokens, "cacheRead"),
+        w: usage(tokens, "cacheWrite"),
+        model: message
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        effort: message
+            .get("thinkingLevel")
+            .and_then(Value::as_str)
+            .or_else(|| message.get("thinking_level").and_then(Value::as_str))
+            .map(str::to_string),
+    })
+}
+
+fn pi_session_matches(lines: &[&str], sid: &str) -> bool {
+    !sid.is_empty()
+        && lines.iter().any(|line| {
+            serde_json::from_str::<Value>(line).ok().is_some_and(|v| {
+                v.get("type").and_then(Value::as_str) == Some("session")
+                    && v.get("id").and_then(Value::as_str) == Some(sid)
+            })
+        })
+}
+
+fn pi(lines: &[&str]) -> Option<Vec<Record>> {
+    let mut out = Vec::new();
+    let mut object_seen = false;
+    for line in lines {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if !v.is_object() {
+            continue;
+        }
+        object_seen = true;
+        let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        if !matches!(kind, "message_end" | "message") {
+            continue;
+        }
+        let Some(message) = v.get("message") else {
+            continue;
+        };
+        if let Some(record) = pi_record(message, &v) {
+            out.push(record);
+        }
+    }
+    object_seen.then_some(out)
+}
+
 fn opencode_time(v: &Value) -> i64 {
     match v.get("timestamp") {
         Some(Value::Number(n)) => n
@@ -446,12 +582,14 @@ fn tokens_from(
     sid: &str,
     win: Option<&[(i64, i64)]>,
     log: Option<&Path>,
+    root: Option<&Path>,
+    log_is_session: bool,
 ) -> Option<Tokens> {
     if agent == "devin" {
         if sid.is_empty() {
             return None;
         }
-        let file = files("devin", sid).into_iter().next()?;
+        let file = files("devin", sid, root).into_iter().next()?;
         let bytes = fs::read(file).ok()?;
         let value: Value = serde_json::from_slice(&bytes).ok()?;
         if !value.is_object() {
@@ -468,10 +606,42 @@ fn tokens_from(
         let refs: Vec<&str> = decoded.iter().map(Cow::as_ref).collect();
         return Some(summarize(opencode(&refs)?, win));
     }
+    if agent == "pi" {
+        if let Some(log) = log
+            && let Ok(text) = fs::read(log)
+        {
+            let decoded: Vec<Cow<str>> = crate::text::lines(&text)
+                .map(String::from_utf8_lossy)
+                .collect();
+            let refs: Vec<&str> = decoded.iter().map(Cow::as_ref).collect();
+            if (!log_is_session || pi_session_matches(&refs, sid))
+                && let Some(records) = pi(&refs)
+            {
+                return Some(summarize(records, win));
+            }
+        }
+        if sid.is_empty() {
+            return None;
+        }
+        let files = files("pi", sid, root);
+        if files.is_empty() {
+            return None;
+        }
+        let mut joined: Vec<u8> = Vec::new();
+        for file in &files {
+            let text = fs::read(file).ok()?;
+            joined.extend_from_slice(&text);
+        }
+        let decoded: Vec<Cow<str>> = crate::text::lines(&joined)
+            .map(String::from_utf8_lossy)
+            .collect();
+        let refs: Vec<&str> = decoded.iter().map(Cow::as_ref).collect();
+        return Some(summarize(pi(&refs)?, win));
+    }
     if sid.is_empty() {
         return None;
     }
-    let files = files(agent, sid);
+    let files = files(agent, sid, root);
     if files.is_empty() {
         return None;
     }
@@ -558,13 +728,15 @@ pub fn tokens(
     sid: &str,
     win: Option<&[(i64, i64)]>,
     log: Option<&Path>,
+    root: Option<&Path>,
+    log_is_session: bool,
 ) -> Option<Tokens> {
-    tokens_from(agent, sid, win, log)
+    tokens_from(agent, sid, win, log, root, log_is_session)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{codex, devin, tokens_from};
+    use super::{codex, devin, pi, pi_session_files, tokens_from};
     use std::env;
     use std::fs;
     use std::io;
@@ -639,6 +811,62 @@ mod tests {
     }
 
     #[test]
+    fn pi_tokens_read_message_end_and_session_messages() {
+        let dir = test_dir("pi-tokens");
+        let log = dir.0.join("log");
+        fs::write(
+            &log,
+            concat!(
+                "Warning: startup text\n",
+                r#"{"type":"session","version":3,"id":"sid","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/p"}"#,
+                "\n",
+                r#"{"type":"message_end","message":{"role":"user","content":"hi","timestamp":1767225600000}}"#,
+                "\n",
+                r#"{"type":"message_end","message":{"role":"assistant","model":"provider/model","thinkingLevel":"high","timestamp":1767225601000,"usage":{"input":10,"output":5,"cacheRead":7,"cacheWrite":2,"reasoning":3,"totalTokens":27}}}"#,
+                "\n",
+                r#"{"type":"turn_end","message":{"role":"assistant","model":"provider/model","thinkingLevel":"high","timestamp":1767225601000,"usage":{"input":10,"output":5,"cacheRead":7,"cacheWrite":2}}}"#,
+                "\n",
+                r#"{"type":"message_end","message":{"role":"assistant","model":"provider/model2","thinkingLevel":"low","timestamp":1767225602000,"usage":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4}}}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        let tokens = tokens_from("pi", "", None, Some(&log), None, false).unwrap();
+        assert_eq!(tokens.counts, [Some(11), Some(7), Some(10), Some(6)]);
+        assert_eq!(tokens.model.as_deref(), Some("provider/model2"));
+        assert_eq!(tokens.effort.as_deref(), Some("low"));
+
+        let only_text = dir.0.join("bad-log");
+        fs::write(&only_text, "Warning: text\n").unwrap();
+        assert!(tokens_from("pi", "", None, Some(&only_text), None, false).is_none());
+
+        let session = concat!(
+            r#"{"type":"session","version":3,"id":"sid","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/p"}"#,
+            "\n",
+            r#"{"type":"message","id":"a","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"assistant","model":"m","thinkingLevel":"max","timestamp":1767225601000,"usage":{"input":10,"output":5,"cacheRead":7,"cacheWrite":2}}}"#,
+            "\n",
+            r#"{"type":"usage","id":"u","kind":"cache_warm","usage":{"input":100,"output":0,"cacheRead":0,"cacheWrite":0}}"#,
+            "\n",
+        );
+        let lines: Vec<&str> = session.lines().collect();
+        let records = pi(&lines).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].i, Some(10));
+        assert_eq!(records[0].o, Some(5));
+        assert_eq!(records[0].r, Some(7));
+        assert_eq!(records[0].w, Some(2));
+        assert_eq!(records[0].model.as_deref(), Some("m"));
+        assert_eq!(records[0].effort.as_deref(), Some("max"));
+
+        let base = dir.0.join("sessions");
+        let file = base.join("--p--/2026-01-01T00-00-00-000Z_sid.jsonl");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, session).unwrap();
+        assert_eq!(pi_session_files(&base, "sid"), vec![file]);
+        assert!(pi_session_files(&base, "other").is_empty());
+    }
+
+    #[test]
     fn opencode_tokens_skip_non_json_brace_line() {
         let dir = test_dir("opencode-noise");
         let log = dir.0.join("log");
@@ -651,11 +879,11 @@ mod tests {
             ),
         )
         .unwrap();
-        let tokens = tokens_from("opencode", "", None, Some(&log)).unwrap();
+        let tokens = tokens_from("opencode", "", None, Some(&log), None, false).unwrap();
         assert_eq!(tokens.counts, [Some(10), Some(8), Some(7), Some(2)]);
 
         let only_bad = dir.0.join("bad-log");
         fs::write(&only_bad, "{not json\n").unwrap();
-        assert!(tokens_from("opencode", "", None, Some(&only_bad)).is_none());
+        assert!(tokens_from("opencode", "", None, Some(&only_bad), None, false).is_none());
     }
 }

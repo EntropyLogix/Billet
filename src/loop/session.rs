@@ -151,6 +151,8 @@ pub(crate) fn own_agent() -> String {
         || env::var_os("AI_AGENT").is_some_and(|v| v.as_encoded_bytes().starts_with(b"devin"))
     {
         "devin".to_string()
+    } else if env::var_os("AI_AGENT").as_deref() == Some(OsStr::new("pi")) {
+        "pi".to_string()
     } else if env::var_os("CLAUDECODE").as_deref() == Some(OsStr::new("1")) {
         "claude".to_string()
     } else if env::var_os("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty()) {
@@ -161,6 +163,8 @@ pub(crate) fn own_agent() -> String {
         || env::var_os("OPENCODE").as_deref() == Some(OsStr::new("1"))
     {
         "opencode".to_string()
+    } else if env::var_os("PI_CODING_AGENT").as_deref() == Some(OsStr::new("true")) {
+        "pi".to_string()
     } else {
         String::new()
     }
@@ -966,7 +970,7 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
             return Ok(Err(code));
         }
     };
-    let sid = if role.setting.agent == "claude" {
+    let sid = if matches!(role.setting.agent.as_str(), "claude" | "pi") {
         process::new_uuid()?
     } else {
         String::new()
@@ -1014,6 +1018,11 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
             &mut info,
             "call",
             format!("@blt-loop {}", role.call).as_bytes(),
+        ),
+        "pi" => info_field(
+            &mut info,
+            "call",
+            format!("/skill:blt-loop {}", role.call).as_bytes(),
         ),
         "devin" => info_field(
             &mut info,
@@ -1662,7 +1671,10 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
         );
     }
     let agent = value(&info, "agent").unwrap_or_default();
-    let needs_sid = matches!(agent.as_str(), "codex" | "agy" | "opencode" | "devin");
+    let needs_sid = matches!(
+        agent.as_str(),
+        "codex" | "agy" | "opencode" | "devin" | "pi"
+    );
     if needs_sid && value(&info, "sid").unwrap_or_default().is_empty() {
         let source = if agent == "devin" {
             "export file"
@@ -1939,10 +1951,10 @@ fn session_probe(rest: &[OsString]) -> io::Result<u8> {
     };
     if !matches!(
         agent.as_str(),
-        "claude" | "codex" | "agy" | "opencode" | "devin"
+        "claude" | "codex" | "agy" | "opencode" | "devin" | "pi"
     ) {
         return crate::refuse(
-            format!("unsupported agent \"{agent}\"; use claude, codex, agy, opencode or devin")
+            format!("unsupported agent \"{agent}\"; use claude, codex, agy, opencode, devin or pi")
                 .as_bytes(),
             None,
         );
@@ -1957,7 +1969,7 @@ fn session_probe(rest: &[OsString]) -> io::Result<u8> {
         Ok(dir) => dir,
         Err(_) => return crate::refuse(b"cannot make a temporary directory", None),
     };
-    let sid = if agent == "claude" {
+    let sid = if matches!(agent.as_str(), "claude" | "pi") {
         process::new_uuid()?
     } else {
         String::new()

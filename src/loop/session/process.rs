@@ -111,7 +111,10 @@ pub(crate) fn agent_args(
     let agent = setting.agent.as_str();
     let model = setting.model.as_bytes();
     let effort = setting.effort.as_bytes();
-    if !matches!(agent, "claude" | "codex" | "agy" | "opencode" | "devin") {
+    if !matches!(
+        agent,
+        "claude" | "codex" | "agy" | "opencode" | "devin" | "pi"
+    ) {
         return Vec::new();
     }
     let mut args: Vec<OsString> = Vec::new();
@@ -227,6 +230,31 @@ pub(crate) fn agent_args(
             if resumed {
                 push(&mut args, b"--session");
                 push(&mut args, sid);
+            }
+            let mut prompt = prompt.to_vec();
+            if !system.is_empty() {
+                prompt.extend_from_slice(b"\n\n");
+                prompt.extend_from_slice(system);
+            }
+            push(&mut args, &prompt);
+        }
+        "pi" => {
+            push(&mut args, b"--mode");
+            push(&mut args, b"json");
+            if resumed {
+                push(&mut args, b"--session");
+                push(&mut args, sid);
+            } else {
+                push(&mut args, b"--session-id");
+                push(&mut args, sid);
+            }
+            if !model.is_empty() {
+                push(&mut args, b"--model");
+                push(&mut args, model);
+            }
+            if !effort.is_empty() {
+                push(&mut args, b"--thinking");
+                push(&mut args, effort);
             }
             let mut prompt = prompt.to_vec();
             if !system.is_empty() {

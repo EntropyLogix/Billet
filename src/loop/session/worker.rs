@@ -110,7 +110,10 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
         .create(true)
         .append(true)
         .open(dir.join("log"))?;
-    let code = process::launch_logged(&args, &root, Path::new(&os_from_bytes(&tmp)), &log)?;
+    let mut code = process::launch_logged(&args, &root, Path::new(&os_from_bytes(&tmp)), &log)?;
+    if code == 0 && setting.agent == "pi" && crate::usage::pi_role_failed(&dir.join("log")) {
+        code = 1;
+    }
     if sid.is_empty() {
         let found = if setting.agent == "devin" {
             scan_export_sid(&dir.join("export.json"))

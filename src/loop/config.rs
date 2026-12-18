@@ -242,9 +242,12 @@ fn entry_one(p: &str, value: &J, out: &mut Vec<String>) {
         text(p, value, "effort", out);
     }
     for agent in agents {
-        if !matches!(agent, "claude" | "codex" | "agy" | "opencode" | "devin") {
+        if !matches!(
+            agent,
+            "claude" | "codex" | "agy" | "opencode" | "devin" | "pi"
+        ) {
             out.push(format!(
-                "{p}.agent: unsupported agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"",
+                "{p}.agent: unsupported agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"",
                 tojson(agent)
             ));
         }
@@ -341,10 +344,10 @@ fn profile(p: &str, value: &J, out: &mut Vec<String>) {
                 for (agent, count) in entries {
                     if !matches!(
                         agent.as_str(),
-                        "claude" | "codex" | "agy" | "opencode" | "devin"
+                        "claude" | "codex" | "agy" | "opencode" | "devin" | "pi"
                     ) {
                         out.push(format!(
-                            "{p}.sessions.{agent}: unknown agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\"",
+                            "{p}.sessions.{agent}: unknown agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"",
                             tojson(agent)
                         ));
                     } else if !whole(count, 99.0) {
@@ -415,10 +418,10 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
             for (agent, name) in entries {
                 if !matches!(
                     agent.as_str(),
-                    "claude" | "codex" | "agy" | "opencode" | "devin" | "*"
+                    "claude" | "codex" | "agy" | "opencode" | "devin" | "pi" | "*"
                 ) {
                     out.push(format!(
-                        "supervisor.default: unknown agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"*\"",
+                        "supervisor.default: unknown agent {}; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\", \"pi\" or \"*\"",
                         tojson(agent)
                     ));
                 } else if name.str().is_none_or(str::is_empty) {
@@ -779,6 +782,40 @@ fn opencode_skill_file(root: &Path, home: &[u8], xdg: &[u8]) -> Vec<u8> {
     own
 }
 
+fn pi_skill_file(root: &Path, home: &[u8], agent_dir: &[u8]) -> Vec<u8> {
+    let mut base = if agent_dir.is_empty() {
+        let mut base = home.to_vec();
+        base.extend_from_slice(b"/.pi/agent");
+        base
+    } else if agent_dir == b"~" {
+        home.to_vec()
+    } else if let Some(rest) = agent_dir.strip_prefix(b"~/").or_else(|| {
+        if cfg!(windows) {
+            agent_dir.strip_prefix(b"~\\")
+        } else {
+            None
+        }
+    }) {
+        let mut base = home.to_vec();
+        base.push(b'/');
+        base.extend_from_slice(rest);
+        base
+    } else {
+        agent_dir.to_vec()
+    };
+    base.extend_from_slice(b"/skills/blt-loop/SKILL.md");
+    let own = base;
+    if is_skill_file(root, &own) {
+        return own;
+    }
+    let mut agents = home.to_vec();
+    agents.extend_from_slice(b"/.agents/skills/blt-loop/SKILL.md");
+    if is_skill_file(root, &agents) {
+        return agents;
+    }
+    own
+}
+
 fn skill_file(agent: &str, root: &Path) -> Option<Vec<u8>> {
     let home = || env::var_os("HOME").map(|value| path_bytes(Path::new(&value)).into_owned());
     Some(match agent {
@@ -815,6 +852,11 @@ fn skill_file(agent: &str, root: &Path) -> Option<Vec<u8>> {
             let home = home()?;
             let xdg = env_bytes("XDG_CONFIG_HOME");
             opencode_skill_file(root, &home, &xdg)
+        }
+        "pi" => {
+            let home = home()?;
+            let agent_dir = env_bytes("PI_CODING_AGENT_DIR");
+            pi_skill_file(root, &home, &agent_dir)
         }
         _ => return None,
     })
@@ -1223,7 +1265,7 @@ mod tests {
                 r#"{"supervisor": {"default": "p", "profiles": {"p": {"designer": {"agent": "agy", "model": "m", "effort": ""}, "architect": {"agent": "x", "model": "m", "effort": "e"}, "dev": {"agent": "claude", "model": "m", "effort": "e"}, "audit": {"lead": {"agent": "codex", "model": "m", "effort": "e"}, "extra": []}, "closer": {"agent": "claude", "model": "m", "effort": "e"}}}}}"#
             ),
             vec![
-                "supervisor.profiles.p.architect.agent: unsupported agent \"x\"; use \"claude\", \"codex\", \"agy\", \"opencode\" or \"devin\""
+                "supervisor.profiles.p.architect.agent: unsupported agent \"x\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\""
             ]
         );
         assert_eq!(
@@ -1265,6 +1307,17 @@ mod tests {
         let text = r#"{"supervisor": {"default": {"opencode": "p"}, "profiles": {"p": {"designer": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "architect": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "dev": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "audit": {"lead": {"agent": "opencode", "model": "provider/model", "effort": "high"}, "extra": []}, "closer": {"agent": "opencode", "model": "provider/model", "effort": "high"}}}}}"#;
         assert!(problems(text).is_empty());
         assert!(problems(&text.replace("opencode", "claude")).is_empty());
+    }
+
+    #[test]
+    fn pi_is_a_known_profile_agent() {
+        let text = r#"{"supervisor": {"default": {"pi": "p"}, "profiles": {"p": {"designer": {"agent": "pi", "model": "provider/model", "effort": "high"}, "architect": {"agent": "pi", "model": "provider/model", "effort": "high"}, "dev": {"agent": "pi", "model": "provider/model", "effort": "high"}, "audit": {"lead": {"agent": "pi", "model": "provider/model", "effort": "high"}, "extra": []}, "closer": {"agent": "pi", "model": "provider/model", "effort": "high"}}}}}"#;
+        assert!(problems(text).is_empty());
+        assert!(problems(&text.replace("pi", "claude")).is_empty());
+        assert_eq!(
+            problems(&text.replace(r#""effort": "high""#, r#""effort": """#))[0],
+            "supervisor.profiles.p.designer.effort: not a text"
+        );
     }
 
     #[test]
@@ -1495,5 +1548,77 @@ mod tests {
         assert_eq!(opencode_skill_file(&root, &home, &xdg), agents);
         fs::remove_file(&agents_path).unwrap();
         assert_eq!(opencode_skill_file(&root, &home, &xdg), own_xdg);
+    }
+
+    #[test]
+    fn pi_skill_file_checks_own_and_agents_fallback() {
+        use std::process;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static N: AtomicUsize = AtomicUsize::new(0);
+
+        struct TestDir(PathBuf);
+
+        impl Drop for TestDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let base = env::temp_dir().join("billet-loop-config-tests");
+        fs::create_dir_all(&base).unwrap();
+        let dir = loop {
+            let number = N.fetch_add(1, Ordering::SeqCst);
+            let path = base.join(format!("pi-skill-{}-{number}", process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break TestDir(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create {}: {error}", path.display()),
+            }
+        };
+
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let home_dir = root.join("home");
+        let custom_dir = root.join("custom-agent");
+        let home = path_bytes(&home_dir).into_owned();
+        let custom = path_bytes(&custom_dir).into_owned();
+
+        let own_custom_path = custom_dir.join("skills/blt-loop/SKILL.md");
+        let own_default_path = home_dir.join(".pi/agent/skills/blt-loop/SKILL.md");
+        let agents_path = home_dir.join(".agents/skills/blt-loop/SKILL.md");
+
+        let own_custom = path_bytes(&own_custom_path).into_owned();
+        let own_default = path_bytes(&own_default_path).into_owned();
+        let agents = path_bytes(&agents_path).into_owned();
+
+        let write_skill = |path: &Path| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"skill\n").unwrap();
+        };
+
+        assert_eq!(pi_skill_file(&root, &home, &custom), own_custom);
+        assert_eq!(pi_skill_file(&root, &home, b""), own_default);
+        let own_home = home_dir.join("home-agent/skills/blt-loop/SKILL.md");
+        let home_form = path_bytes(Path::new("~/home-agent")).into_owned();
+        assert_eq!(
+            pi_skill_file(&root, &home, &home_form),
+            path_bytes(&own_home).into_owned()
+        );
+
+        write_skill(&agents_path);
+        assert_eq!(pi_skill_file(&root, &home, &custom), agents);
+        assert_eq!(pi_skill_file(&root, &home, b""), agents);
+
+        write_skill(&own_custom_path);
+        assert_eq!(pi_skill_file(&root, &home, &custom), own_custom);
+        assert_eq!(pi_skill_file(&root, &home, b""), agents);
+
+        write_skill(&own_default_path);
+        assert_eq!(pi_skill_file(&root, &home, b""), own_default);
+
+        fs::remove_file(&own_custom_path).unwrap();
+        assert_eq!(pi_skill_file(&root, &home, &custom), agents);
+        fs::remove_file(&agents_path).unwrap();
+        assert_eq!(pi_skill_file(&root, &home, &custom), own_custom);
     }
 }

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 pub const TOOLS: &[&str] = &[
-    "blt", "git", "gh", "claude", "codex", "agy", "opencode", "devin",
+    "blt", "git", "gh", "claude", "codex", "agy", "opencode", "devin", "pi",
 ];
 
 pub struct Recipe {

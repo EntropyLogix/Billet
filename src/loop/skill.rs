@@ -330,6 +330,7 @@ struct Agents {
     codex: bool,
     agy: bool,
     opencode: bool,
+    pi: bool,
 }
 
 impl Agents {
@@ -339,6 +340,7 @@ impl Agents {
             codex: true,
             agy: true,
             opencode: true,
+            pi: true,
         }
     }
 
@@ -353,6 +355,7 @@ impl Agents {
                 "codex" => agents.codex = true,
                 "agy" => agents.agy = true,
                 "opencode" => agents.opencode = true,
+                "pi" => agents.pi = true,
                 _ => {}
             }
         }
@@ -367,12 +370,14 @@ struct Displays {
     agy_cli: Option<OsString>,
     agy_config: Option<OsString>,
     opencode: Option<OsString>,
+    pi: Option<OsString>,
 }
 
 struct Options {
     home: PathBuf,
     claude_config: Option<PathBuf>,
     xdg_config: Option<PathBuf>,
+    pi_agent: Option<PathBuf>,
     agents: Agents,
     alias: Option<OsString>,
     next: Option<String>,
@@ -391,6 +396,7 @@ impl Options {
             home: PathBuf::new(),
             claude_config: None,
             xdg_config: None,
+            pi_agent: None,
             agents: Agents::all(),
             alias: None,
             next: None,
@@ -422,6 +428,8 @@ fn parse(args: &[OsString]) -> Option<(OsString, Options)> {
             opts.claude_config = (!value.is_empty()).then(|| PathBuf::from(value));
         } else if let Some(value) = option_value(arg, "xdg-config-home") {
             opts.xdg_config = (!value.is_empty()).then(|| PathBuf::from(value));
+        } else if let Some(value) = option_value(arg, "pi-agent-dir") {
+            opts.pi_agent = (!value.is_empty()).then(|| PathBuf::from(value));
         } else if let Some(value) = option_value(arg, "agents") {
             opts.agents = Agents::parse(&value.to_string_lossy());
         } else if let Some(value) = option_value(arg, "alias") {
@@ -451,8 +459,10 @@ fn parse(args: &[OsString]) -> Option<(OsString, Options)> {
             opts.displays.agy_cli = Some(value);
         } else if let Some(value) = option_value(arg, "display-antigravity-config") {
             opts.displays.agy_config = Some(value);
+        } else if let Some(value) = option_value(arg, "display-opencode") {
+            opts.displays.opencode = Some(value);
         } else {
-            opts.displays.opencode = Some(option_value(arg, "display-opencode")?);
+            opts.displays.pi = Some(option_value(arg, "display-pi")?);
         }
     }
     if opts.home.as_os_str().is_empty() {
@@ -491,6 +501,44 @@ fn opencode_skills(opts: &Options) -> PathBuf {
         .clone()
         .unwrap_or_else(|| opts.home.join(".config"))
         .join("opencode/skills")
+}
+
+fn expand_home(path: &Path, home: &Path) -> PathBuf {
+    let bytes = crate::path_bytes(path);
+    if bytes.as_ref() == b"~" {
+        return home.to_path_buf();
+    }
+    let rest = bytes.strip_prefix(b"~/").or_else(|| {
+        if cfg!(windows) {
+            bytes.strip_prefix(b"~\\")
+        } else {
+            None
+        }
+    });
+    let Some(rest) = rest else {
+        return path.to_path_buf();
+    };
+    let mut out = crate::path_bytes(home).into_owned();
+    if !out.ends_with(b"/") {
+        out.push(b'/');
+    }
+    out.extend_from_slice(rest);
+    PathBuf::from(crate::os_from_bytes(&out))
+}
+
+fn pi_skills(opts: &Options) -> PathBuf {
+    let base = match &opts.pi_agent {
+        Some(path) => expand_home(path, &opts.home),
+        None => opts.home.join(".pi/agent"),
+    };
+    let base = if base.is_absolute() {
+        base
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&base))
+            .unwrap_or(base)
+    };
+    base.join("skills")
 }
 
 fn valid_alias_name(bytes: &[u8]) -> bool {
@@ -773,6 +821,18 @@ fn entries(opts: &Options) -> Vec<Entry> {
             });
         }
     }
+    if opts.agents.pi {
+        let root = pi_skills(opts);
+        let skill = root.join("blt-loop");
+        let shared = opts.home.join(".agents/skills/blt-loop/SKILL.md").is_file();
+        if fs::symlink_metadata(&skill).is_ok() || !shared {
+            list.push(Entry {
+                skill,
+                root,
+                display: "Pi",
+            });
+        }
+    }
     list
 }
 
@@ -935,6 +995,15 @@ fn load_source(opts: &Options) -> Result<Source, String> {
         &display_bytes(
             opts.displays.opencode.as_ref(),
             &opencode_skills(opts).join("blt-loop"),
+            &opts.home,
+        ),
+    );
+    transformed = replace_bytes(
+        transformed,
+        b"~/.pi/agent/skills/blt-loop",
+        &display_bytes(
+            opts.displays.pi.as_ref(),
+            &pi_skills(opts).join("blt-loop"),
             &opts.home,
         ),
     );
@@ -1407,6 +1476,7 @@ impl Tx {
             agy_cli_skills(opts),
             agy_config_skills(opts),
             opencode_skills(opts),
+            pi_skills(opts),
         ] {
             let skill = root.join("blt-loop");
             for candidate in [skill.join("bin/loop.exe"), skill.join("bin/loop")] {

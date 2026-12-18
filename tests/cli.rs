@@ -12940,6 +12940,17 @@ for pair in ${CRUISE_SLEEP:-}; do
     "$role":*) sleep "${pair#*:}" ;;
   esac
 done
+for item in ${CRUISE_GATE:-}; do
+  case $item in
+    "$role"|"$role:$id")
+      n=0
+      while [ ! -e "$FAKE_DIR/gate-open" ] && [ "$n" -lt 1800 ]; do
+        sleep 0.1
+        n=$((n + 1))
+      done
+      ;;
+  esac
+done
 for pair in ${CRUISE_HOLD:-}; do
   case $pair in
     "$role":*)
@@ -13115,6 +13126,38 @@ exit 0
 "#;
 
 #[cfg(unix)]
+const LONG_WAIT: &str = "120";
+
+#[cfg(unix)]
+const LONG_LIMIT: Duration = Duration::from_secs(120);
+
+#[cfg(unix)]
+fn open_gate(s: &Supervised) {
+    fs::write(s.root.join("gate-open"), b"1\n").unwrap();
+}
+
+#[cfg(unix)]
+fn wait_until(label: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "{label}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+fn work_wait_until(s: &Supervised, id: &str, done: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + LONG_LIMIT;
+    let mut all = String::new();
+    loop {
+        all.push_str(&s.ok(&["session", "wait", id, "--timeout", "1"], &[]));
+        if done(&all) || Instant::now() >= deadline {
+            return all;
+        }
+    }
+}
+
+#[cfg(unix)]
 fn cruise_setup(name: &str, agents: &[&str], dev: &str) -> Supervised {
     cruise_setup_with(
         name,
@@ -13202,7 +13245,8 @@ fn cruise_wait_until(
     let mut initial = env.to_vec();
     initial.push(("BLT_LOOP_WAIT", "1"));
     let mut all = s.ok(first, &initial);
-    for _ in 0..20 {
+    let deadline = Instant::now() + LONG_LIMIT;
+    while Instant::now() < deadline {
         if done(&all) {
             break;
         }
@@ -13217,7 +13261,7 @@ fn cruise_wait_until(
 
 #[cfg(unix)]
 fn cruise_finish(s: &Supervised, first: &[&str], env: &[(&str, &str)]) -> String {
-    cruise_wait_until(s, first, env, |out| out.contains("Next: none\n"))
+    cruise_wait_until(s, first, env, |out| out.ends_with("Next: none\n"))
 }
 
 #[cfg(unix)]
@@ -13485,7 +13529,8 @@ fn loop_cruise_wait_stops_at_a_close_while_another_issue_runs() {
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
     let close = format!("Step: closer {first}, agent claude, round 01, closed\n");
-    let env = [("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "30")];
+    let gate = format!("dev:{second}");
+    let env = [("CRUISE_GATE", gate.as_str()), ("BLT_LOOP_WAIT", "30")];
     let mut out = s.ok(&["navigate", "cruise", &first, &second], &env);
     for _ in 0..10 {
         if out.contains(&close) {
@@ -13497,6 +13542,7 @@ fn loop_cruise_wait_stops_at_a_close_while_another_issue_runs() {
     assert!(!out.contains("Run ended:"), "{out}");
     assert!(!out.contains(&format!("Step: closer {second},")), "{out}");
     assert!(!out.ends_with("Next: none\n"), "{out}");
+    open_gate(&s);
     let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
     assert!(
         rest.contains("Run ended: 2 issues: 2 closed, 0 stopped\n"),
@@ -13588,7 +13634,7 @@ fn close_gate_setup(name: &str) -> (Supervised, String, String, PathBuf) {
 #[cfg(unix)]
 fn close_gate_env<'a>(gate: &'a str, second: &'a str) -> [(&'a str, &'a str); 5] {
     [
-        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_WAIT", "0"),
         ("CRUISE_SLEEP", "dev:3"),
         ("BLT_LOOP_TEST_CLOSE_PAUSE", "1"),
         ("BLT_LOOP_TEST_CLOSE_GATE", gate),
@@ -56187,7 +56233,10 @@ fn loop_engine_retries_and_failed_stop() {
     cruise_prepare(&s2, &failed);
     let out = s2.ok(
         &["navigate", "cruise", &failed],
-        &[("CRUISE_FAIL_ALWAYS", "dev:claude"), ("BLT_LOOP_WAIT", "2")],
+        &[
+            ("CRUISE_FAIL_ALWAYS", "dev:claude"),
+            ("BLT_LOOP_WAIT", LONG_WAIT),
+        ],
     );
     assert!(
         out.contains(&format!(
@@ -56463,7 +56512,8 @@ fn loop_engine_cruise_parallel_and_stop() {
     for id in [&first, &second, &third] {
         cruise_prepare(&s, id);
     }
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &[
             "navigate",
             "cruise",
@@ -56473,7 +56523,11 @@ fn loop_engine_cruise_parallel_and_stop() {
             "--parallel",
             "2",
         ],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!("  {first}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {second}  dev, round 01, running (claude)\n"))
+        },
     );
     assert!(out.contains("at the same time: 2 (--parallel)"), "{out}");
     assert!(
@@ -56544,7 +56598,7 @@ fn loop_engine_stop_of_one_issue_does_not_stop_others() {
         &["navigate", "cruise", &stopped, &goes_on],
         &[
             ("CRUISE_CHANGES_ID", stopped.as_str()),
-            ("BLT_LOOP_WAIT", "2"),
+            ("BLT_LOOP_WAIT", LONG_WAIT),
         ],
         |out| {
             out.contains("Step: closer ")
@@ -56597,7 +56651,10 @@ fn loop_engine_role_question_stop_and_session_answer() {
     cruise_prepare(&s, &id);
     let out = s.ok(
         &["navigate", "cruise", &id],
-        &[("BLT_LOOP_WAIT", "2"), ("CRUISE_QUESTION_ROLE", "dev")],
+        &[
+            ("BLT_LOOP_WAIT", LONG_WAIT),
+            ("CRUISE_QUESTION_ROLE", "dev"),
+        ],
     );
     let question = format!(".blt/docs/{key}/questions/01-dev.md");
     assert!(
@@ -56693,9 +56750,15 @@ fn loop_engine_restart_takes_over_running_session() {
     );
     let id = s.add("Restart cruise");
     cruise_prepare(&s, &id);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {id}, agent claude, round 01, started\n"
+            )) && out.contains(&format!("  {id}  dev, round 01, running (claude)\n"))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -56728,6 +56791,7 @@ fn loop_engine_restart_takes_over_running_session() {
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(gone(&pid), "driver {pid} survived");
+    open_gate(&s);
     let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
     assert!(
         rest.contains(&format!(
@@ -56766,12 +56830,16 @@ fn loop_engine_restart_takes_over_running_session() {
         "note", &wid, "--by", "supervisor",
         "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
     ]);
-    let header = w.ok(&["work", &wid], &[("CRUISE_SLEEP", "dev:3")]);
+    let header = w.ok(&["work", &wid], &[("CRUISE_GATE", "dev")]);
     assert!(
         header.contains("Stops:   the supervisor asks the person"),
         "{header}"
     );
-    let wait = w.ok(&["session", "wait", &wid, "--timeout", "1"], &[]);
+    let wait = work_wait_until(&w, &wid, |out| {
+        out.contains(&format!(
+            "Step: dev {wid}, agent claude, round 01, started\n"
+        ))
+    });
     assert!(
         wait.contains(&format!(
             "Step: dev {wid}, agent claude, round 01, started\n"
@@ -56800,7 +56868,8 @@ fn loop_engine_restart_takes_over_running_session() {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let rest = w.ok(&["session", "wait", &wid, "--timeout", "10"], &[]);
+    open_gate(&w);
+    let rest = w.ok(&["session", "wait", &wid, "--timeout", LONG_WAIT], &[]);
     assert!(
         rest.contains(&format!(
             "Step: dev {wid}, agent claude, round 01, handoff written\n"
@@ -56855,8 +56924,8 @@ fn loop_engine_work_round_limit_changes_needed_and_stop() {
     );
     assert!(header.contains("Stops:   the supervisor asks the person; it answers only the preparation and the auditors\n"), "{header}");
     let wait = s.ok(
-        &["session", "wait", &id, "--timeout", "10"],
-        &[("BLT_LOOP_WAIT", "2")],
+        &["session", "wait", &id, "--timeout", LONG_WAIT],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
     );
     assert!(
         wait.contains(&format!(
@@ -56892,8 +56961,8 @@ fn loop_engine_work_round_limit_changes_needed_and_stop() {
         "{ans}"
     );
     let rest = s.ok(
-        &["session", "wait", &id, "--timeout", "10"],
-        &[("BLT_LOOP_WAIT", "2")],
+        &["session", "wait", &id, "--timeout", LONG_WAIT],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
     );
     assert!(
         rest.contains(&format!(
@@ -56948,7 +57017,7 @@ fn loop_engine_work_round_limit_changes_needed_and_stop() {
         &["work", &stop_id, "--rounds", "1"],
         &[("CRUISE_VERDICT_R01", "changes needed")],
     );
-    let wait = s2.ok(&["session", "wait", &stop_id, "--timeout", "10"], &[]);
+    let wait = s2.ok(&["session", "wait", &stop_id, "--timeout", LONG_WAIT], &[]);
     assert!(
         wait.contains(&format!("Stop: {stop_id} round 01: round limit\n")),
         "{wait}"
@@ -56967,7 +57036,7 @@ fn loop_engine_work_round_limit_changes_needed_and_stop() {
         ans.contains(&format!("Answer: {stop_id} round limit round 01: stop (note by supervisor)\nNext: blt-loop session wait {stop_id}\n")),
         "{ans}"
     );
-    let end = s2.ok(&["session", "wait", &stop_id, "--timeout", "10"], &[]);
+    let end = s2.ok(&["session", "wait", &stop_id, "--timeout", LONG_WAIT], &[]);
     assert!(
         end.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
         "{end}"
@@ -56997,7 +57066,7 @@ fn loop_engine_cruise_add_options_and_ended_read() {
     cruise_prepare(&s, &second);
     let out = s.ok(
         &["navigate", "cruise", &first],
-        &[("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
     let err = s.run(&["navigate", "cruise", "--parallel", "2"], &[]);
@@ -57047,9 +57116,14 @@ fn loop_engine_cruise_stop_writes_states_before_queue_change() {
     let second = s.add("Stop order second");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &first, &second, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!("  {first}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {second}  dev, round 01, running (claude)\n"))
+        },
     );
     assert!(
         out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
@@ -57134,7 +57208,7 @@ fn loop_engine_parallel_profile_key_and_config_show() {
     }
     let out = s.ok(
         &["navigate", "cruise", &first, &second, &third],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     assert!(out.contains("at the same time: 2 (profile one)"), "{out}");
     assert!(
@@ -58234,7 +58308,7 @@ fn loop_engine_session_start_refused_while_run_holds_issue() {
     );
     let id = s.add("Held");
     cruise_prepare(&s, &id);
-    s.ok(&["work", &id], &[("CRUISE_SLEEP", "dev:2")]);
+    s.ok(&["work", &id], &[("CRUISE_GATE", "dev")]);
     let err = s.run(&["session", "start", &id, "dev"], &[]);
     assert_eq!(
         String::from_utf8_lossy(&err.stderr),
@@ -58367,7 +58441,10 @@ fn loop_engine_closer_waits_for_close_lock() {
     accepted_review(&s, &holder);
     let show = s.ok(&["close", &holder], &[]);
     assert!(show.starts_with("Role:  closer\n"), "{show}");
-    let out = s.ok(&["navigate", "cruise", &first], &[("BLT_LOOP_WAIT", "1")]);
+    let out = cruise_wait_until(&s, &["navigate", "cruise", &first], &[], |out| {
+        out.contains(&format!("  {first}  waits for the close of {holder}\n"))
+            && out.contains(&format!("round 01, waits for the close of {holder}\n"))
+    });
     assert!(
         out.contains(&format!(
             "Step: closer {first}, agent claude, round 01, waits for the close of {holder}\n"
@@ -58539,7 +58616,7 @@ fn engine_run_scenario(scenario: &str, mode: &str) -> String {
                 .lines()
                 .any(|line| line.starts_with("Stop: ") && line.contains("round limit"))
     };
-    for _ in 0..20 {
+    for _ in 0..120 {
         if done(&all, answered) {
             break;
         }
@@ -58727,9 +58804,13 @@ fn loop_engine_answer_refusals_and_cruise_stop_named() {
     );
     let id = s.add("No stop answer");
     cruise_prepare(&s, &id);
-    let header = s.ok(&["work", &id], &[("CRUISE_SLEEP", "dev:3")]);
+    let header = s.ok(&["work", &id], &[("CRUISE_GATE", "dev")]);
     assert!(header.contains("Role:  supervisor"), "{header}");
-    let started = s.ok(&["session", "wait", &id, "--timeout", "1"], &[]);
+    let started = work_wait_until(&s, &id, |out| {
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        ))
+    });
     assert!(
         started.contains(&format!(
             "Step: dev {id}, agent claude, round 01, started\n"
@@ -58748,7 +58829,7 @@ fn loop_engine_answer_refusals_and_cruise_stop_named() {
     );
     let stopped = s.ok(&["session", "stop", &id], &[]);
     assert!(stopped.contains("is stopped"), "{stopped}");
-    let _ = s.ok(&["session", "wait", &id, "--timeout", "1"], &[]);
+    let _ = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
 
     let s2 = cruise_setup(
         "engine-stop-named",
@@ -58759,9 +58840,11 @@ fn loop_engine_answer_refusals_and_cruise_stop_named() {
     let second = s2.add("Named second");
     cruise_prepare(&s2, &first);
     cruise_prepare(&s2, &second);
-    let out = s2.ok(
+    let out = cruise_wait_until(
+        &s2,
         &["navigate", "cruise", &first, &second],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
     );
     assert!(
         out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
@@ -58778,6 +58861,7 @@ fn loop_engine_answer_refusals_and_cruise_stop_named() {
         stopped.contains("Next: run blt-loop navigate cruise again\n"),
         "{stopped}"
     );
+    open_gate(&s2);
     let rest = cruise_finish(&s2, &["navigate", "cruise"], &[]);
     assert!(
         rest.contains(&format!(
@@ -58803,7 +58887,7 @@ fn loop_engine_cross_mode_refusals() {
     );
     let working = s.add("Working issue");
     cruise_prepare(&s, &working);
-    s.ok(&["work", &working], &[("CRUISE_SLEEP", "dev:3")]);
+    s.ok(&["work", &working], &[("CRUISE_GATE", "dev")]);
     let out = s.run(&["navigate", "cruise", &working], &[]);
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
@@ -58818,13 +58902,19 @@ fn loop_engine_cross_mode_refusals() {
     assert!(state.is_none(), "refused cruise must start no run");
     let stopped = s.ok(&["session", "stop", &working], &[]);
     assert!(stopped.contains("is stopped"), "{stopped}");
-    let _ = s.ok(&["session", "wait", &working, "--timeout", "1"], &[]);
+    let _ = s.ok(&["session", "wait", &working, "--timeout", LONG_WAIT], &[]);
 
     let cruising = s.add("Cruising issue");
     cruise_prepare(&s, &cruising);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &cruising],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {cruising}, agent claude, round 01, started\n"
+            ))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -58988,14 +59078,10 @@ fn real_git() -> PathBuf {
 
 #[cfg(unix)]
 fn wait_for_path(path: &Path, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if path.exists() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    panic!("{label}: {} did not appear", path.display());
+    wait_until(
+        &format!("{label}: {} did not appear", path.display()),
+        || path.exists(),
+    );
 }
 
 #[cfg(unix)]
@@ -59062,9 +59148,15 @@ fn loop_engine_session_wait_on_cruise_issue_starts_no_work_driver() {
     );
     let id = s.add("Wait cruise");
     cruise_prepare(&s, &id);
-    let first = s.ok(
+    let first = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {id}, agent claude, round 01, started\n"
+            ))
+        },
     );
     assert!(
         first.contains(&format!(
@@ -59092,7 +59184,8 @@ fn loop_engine_session_wait_on_cruise_issue_starts_no_work_driver() {
             "work engine for a cruise issue: {args:?}"
         );
     }
-    let rest = cruise_finish(&s, &["navigate", "cruise"], &[("CRUISE_SLEEP", "dev:2")]);
+    open_gate(&s);
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
     assert!(
         rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
         "{rest}"
@@ -59122,9 +59215,15 @@ fn loop_engine_session_wait_restarts_cruise_driver() {
     );
     let id = s.add("Wait restarts cruise");
     cruise_prepare(&s, &id);
-    let first = s.ok(
+    let first = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[("CRUISE_SLEEP", "dev:4"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {id}, agent claude, round 01, started\n"
+            ))
+        },
     );
     assert!(
         first.contains(&format!(
@@ -59148,7 +59247,8 @@ fn loop_engine_session_wait_restarts_cruise_driver() {
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(gone(&pid), "driver {pid} survived");
-    let rest = s.ok(&["session", "wait", &id, "--timeout", "15"], &[]);
+    open_gate(&s);
+    let rest = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         rest.contains(&format!(
             "Step: dev {id}, agent claude, round 01, handoff written\n"
@@ -59204,9 +59304,14 @@ fn loop_engine_session_stop_removes_cruise_queue_id() {
     let second = s.add("Session stop second");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &first, &second, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!("  {first}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {second}  dev, round 01, running (claude)\n"))
+        },
     );
     assert!(
         out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
@@ -59232,9 +59337,13 @@ fn loop_engine_session_stop_removes_cruise_queue_id() {
     let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
     assert!(!queue.lines().any(|line| line == first), "{queue}");
     assert!(queue.lines().any(|line| line == second), "{queue}");
-    let header = s.ok(&["work", &first], &[("CRUISE_SLEEP", "dev:30")]);
+    let header = s.ok(&["work", &first], &[("CRUISE_GATE", "dev")]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
-    let work_wait = s.ok(&["session", "wait", &first, "--timeout", "1"], &[]);
+    let work_wait = work_wait_until(&s, &first, |out| {
+        out.contains(&format!(
+            "Step: dev {first}, agent claude, round 01, started\n"
+        ))
+    });
     assert!(
         work_wait.contains(&format!(
             "Step: dev {first}, agent claude, round 01, started\n"
@@ -59243,10 +59352,10 @@ fn loop_engine_session_stop_removes_cruise_queue_id() {
     );
     let stopped_work = s.ok(&["session", "stop", &first], &[]);
     assert!(stopped_work.contains("is stopped"), "{stopped_work}");
-    let _ = s.ok(&["session", "wait", &first, "--timeout", "2"], &[]);
+    let _ = s.ok(&["session", "wait", &first, "--timeout", LONG_WAIT], &[]);
     let readd = s.ok(
         &["navigate", "cruise", &first],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     assert!(readd.contains(&format!("Added:   {first}\n")), "{readd}");
     assert!(
@@ -59278,7 +59387,7 @@ fn loop_engine_answer_stop_removes_cruise_queue_id() {
     cruise_prepare(&s, &running);
     let out = s.ok(
         &["navigate", "cruise", &idle, &running, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", LONG_WAIT)],
     );
     assert!(
         out.contains(&format!("Stop: {idle} round 00: not ready: proposed\n")),
@@ -59290,22 +59399,26 @@ fn loop_engine_answer_stop_removes_cruise_queue_id() {
             && answer.contains("Next: run blt-loop navigate cruise again\n"),
         "{answer}"
     );
+    wait_until("answered issue stayed in the queue", || {
+        let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+        !queue.lines().any(|line| line == idle)
+    });
     let _ = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
     let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
     assert!(!queue.lines().any(|line| line == idle), "{queue}");
     assert!(queue.lines().any(|line| line == running), "{queue}");
     let header = s.ok(&["work", &idle], &[]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
-    let work_wait = s.ok(&["session", "wait", &idle, "--timeout", "5"], &[]);
+    let work_wait = s.ok(&["session", "wait", &idle, "--timeout", LONG_WAIT], &[]);
     assert!(
         work_wait.contains(&format!("Stop: {idle} round 00: not ready: proposed\n")),
         "{work_wait}"
     );
     let _ = s.ok(&["session", "stop", &idle], &[]);
-    let _ = s.ok(&["session", "wait", &idle, "--timeout", "2"], &[]);
+    let _ = s.ok(&["session", "wait", &idle, "--timeout", LONG_WAIT], &[]);
     let readd = s.ok(
         &["navigate", "cruise", &idle],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     assert!(readd.contains(&format!("Added:   {idle}\n")), "{readd}");
     assert!(
@@ -59332,12 +59445,12 @@ fn loop_engine_cruise_add_dedupes_ids() {
     cruise_prepare(&s, &second);
     let out = s.ok(
         &["navigate", "cruise", &first],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
     let added = s.ok(
         &["navigate", "cruise", &second, &second],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
     assert!(
@@ -59368,7 +59481,10 @@ fn loop_engine_cruise_stop_reports_role_and_round_without_session() {
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
     let id = s.add("Stop at preparation");
-    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     assert!(
         out.contains(&format!("Stop: {id} round 00: preparation\n")),
         "{out}"
@@ -59399,7 +59515,10 @@ fn loop_engine_cruise_prints_stop_block_when_event_is_lost() {
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
     let id = s.add("Lost cruise stop");
-    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     assert!(
         out.contains(&format!("Stop: {id} round 00: preparation\n")),
         "{out}"
@@ -59422,7 +59541,7 @@ fn loop_engine_cruise_prints_stop_block_when_event_is_lost() {
     assert!(gone(&pid), "driver {pid} survived");
     fs::write(cruise_dir(&s).join("events"), b"").unwrap();
     let _ = fs::remove_file(cruise_dir(&s).join("events.offset"));
-    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
     assert!(
         wait.contains(&format!("Stop: {id} round 00: preparation\n")),
         "{wait}"
@@ -59463,7 +59582,10 @@ fn loop_engine_cruise_prints_repeated_stop_block_when_event_is_lost() {
     let id = ok(&s.main, &["add", "Lost repeated stop", "--proposed"])
         .trim()
         .to_string();
-    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     let block = format!("Stop: {id} round 00: not ready: proposed\n");
     assert!(out.contains(&block), "{out}");
     let state_dir = state_dir_of(&s, &id);
@@ -59498,7 +59620,7 @@ fn loop_engine_cruise_prints_repeated_stop_block_when_event_is_lost() {
         String::from_utf8_lossy(&events).contains(&block),
         "old stop block not in events"
     );
-    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
     assert_eq!(wait.matches(&block).count(), 1, "{wait}");
     assert!(
         wait.contains(&format!(
@@ -59541,14 +59663,13 @@ fn loop_engine_cruise_stop_block_between_append_and_marker_prints_once() {
     let id = ok(&s.main, &["add", "Append before marker", "--proposed"])
         .trim()
         .to_string();
-    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     let first_line = format!("Stop: {id} round 00: not ready: proposed\n");
     assert!(out.contains(&first_line), "{out}");
     let state_dir = state_dir_of(&s, &id);
-    let stop_file = state_dir.join("stop");
-    let stop = fs::read_to_string(&stop_file).unwrap();
-    let changed = replace_occurrence(&stop, "new-occurrence");
-    fs::write(&stop_file, changed).unwrap();
     let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
         .unwrap()
         .trim()
@@ -59565,6 +59686,10 @@ fn loop_engine_cruise_stop_block_between_append_and_marker_prints_once() {
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(gone(&pid), "driver {pid} survived");
+    let stop_file = state_dir.join("stop");
+    let stop = fs::read_to_string(&stop_file).unwrap();
+    let changed = replace_occurrence(&stop, "new-occurrence");
+    fs::write(&stop_file, changed).unwrap();
     let _ = fs::remove_file(state_dir.join("stop-event"));
     let events_path = cruise_dir(&s).join("events");
     let raw = fs::read(&events_path).unwrap();
@@ -59582,7 +59707,7 @@ fn loop_engine_cruise_stop_block_between_append_and_marker_prints_once() {
         .unwrap();
     let appended = fs::read(&events_path).unwrap();
     assert_eq!(appended.len(), before + record.len(), "events not appended");
-    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
     assert_eq!(wait.matches(&first_line).count(), 1, "{wait}");
     assert!(
         wait.contains(&format!(
@@ -59623,7 +59748,10 @@ fn loop_engine_repeated_stop_block_appended_and_printed_once() {
         .trim()
         .to_string();
     let block = format!("Stop: {id} round 00: not ready: proposed\n");
-    let first = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "2")]);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     assert_eq!(first.matches(&block).count(), 1, "{first}");
     assert_no_stop_mark(&first);
     let events_path = cruise_dir(&s).join("events");
@@ -59637,11 +59765,8 @@ fn loop_engine_repeated_stop_block_appended_and_printed_once() {
     let answer = s.ok(&["answer", &id, "again", "--reason", "still proposed"], &[]);
     assert!(answer.contains("note by navigator"), "{answer}");
     let started = Instant::now();
-    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "waited for timeout: {wait}"
-    );
+    let wait = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+    assert!(started.elapsed() < LONG_LIMIT, "waited for timeout: {wait}");
     assert_eq!(wait.matches(&block).count(), 1, "{wait}");
     assert!(
         wait.contains(&format!(
@@ -59673,7 +59798,7 @@ fn loop_engine_repeated_stop_block_appended_and_printed_once() {
     let work_block = format!("Stop: {work_id} round 00: not ready: proposed\n");
     let header = s.ok(&["work", &work_id], &[]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
-    let first_work = s.ok(&["session", "wait", &work_id, "--timeout", "5"], &[]);
+    let first_work = s.ok(&["session", "wait", &work_id, "--timeout", LONG_WAIT], &[]);
     assert_eq!(first_work.matches(&work_block).count(), 1, "{first_work}");
     assert_no_stop_mark(&first_work);
     let work_events_path = state_dir_of(&s, &work_id).join("events");
@@ -59690,9 +59815,9 @@ fn loop_engine_repeated_stop_block_appended_and_printed_once() {
     );
     assert!(work_answer.contains("note by supervisor"), "{work_answer}");
     let started = Instant::now();
-    let work_wait = s.ok(&["session", "wait", &work_id, "--timeout", "5"], &[]);
+    let work_wait = s.ok(&["session", "wait", &work_id, "--timeout", LONG_WAIT], &[]);
     assert!(
-        started.elapsed() < Duration::from_secs(3),
+        started.elapsed() < LONG_LIMIT,
         "waited for timeout: {work_wait}"
     );
     assert_eq!(work_wait.matches(&work_block).count(), 1, "{work_wait}");
@@ -59710,10 +59835,89 @@ fn loop_engine_repeated_stop_block_appended_and_printed_once() {
     );
 
     let _ = s.ok(&["session", "stop", &work_id], &[]);
-    let _ = s.ok(&["session", "wait", &work_id, "--timeout", "5"], &[]);
+    let _ = s.ok(&["session", "wait", &work_id, "--timeout", LONG_WAIT], &[]);
     let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
     assert!(stopped.contains("Next: none\n"), "{stopped}");
     let _ = s.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_session_wait_takes_the_stop_block_that_is_being_written() {
+    for mode in ["work", "cruise"] {
+        let s = cruise_setup(
+            &format!("engine-stop-being-written-{mode}"),
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        let id = ok(&s.main, &["add", "Stop being written", "--proposed"])
+            .trim()
+            .to_string();
+        let block = format!("Stop: {id} round 00: not ready: proposed\n");
+        let state = state_dir_of_run(&s, &id, mode);
+        let wait = ["session", "wait", &id, "--timeout", LONG_WAIT];
+        let first = s.ok(&wait, &[]);
+        assert_eq!(first.matches(&block).count(), 1, "{mode}: {first}");
+        for pid in engine_pids(&s.root) {
+            kill_pid(pid, 9);
+            wait_until("driver survived", || gone(&pid.to_string()));
+        }
+        let events = if mode == "work" {
+            state.join("events")
+        } else {
+            cruise_dir(&s).join("events")
+        };
+        let written = fs::read_to_string(&events).unwrap();
+        let visible = written[written.find(&block).unwrap()..].to_string();
+        let stop = fs::read_to_string(state.join("stop")).unwrap();
+        let marker = s.root.join("wait-show");
+        install_show_marker(&s, &marker);
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(state.join("issue.lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        fs::write(
+            state.join("stop"),
+            replace_occurrence(&stop, "new-occurrence"),
+        )
+        .unwrap();
+        let env = [("BLT_LOOP_INTERNAL", "1")];
+        let second = std::thread::scope(|scope| {
+            let handle = scope.spawn(|| s.ok(&wait, &env));
+            wait_for_path(&marker, "session wait load");
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while !handle.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let record = format!("{}{visible}", stop_mark("new-occurrence"));
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&events)
+                .unwrap()
+                .write_all(record.as_bytes())
+                .unwrap();
+            drop(lock);
+            handle.join().unwrap()
+        });
+        assert_eq!(second.matches(&block).count(), 1, "{mode}: {second}");
+        fs::remove_file(state.join("stop")).unwrap();
+        let third = s.ok(&["session", "wait", &id, "--timeout", "0"], &env);
+        assert!(!third.contains("Stop: "), "{mode}: {third}");
+    }
+}
+
+#[cfg(unix)]
+fn state_dir_of_run(s: &Supervised, id: &str, mode: &str) -> PathBuf {
+    if mode == "work" {
+        s.ok(&["work", id], &[]);
+    } else {
+        s.ok(&["navigate", "cruise", id], &[("BLT_LOOP_WAIT", "0")]);
+    }
+    state_dir_of(s, id)
 }
 
 #[cfg(unix)]
@@ -59732,22 +59936,25 @@ fn loop_engine_closer_question_releases_close_lock() {
     let question = format!(".blt/docs/{first_key}/questions/01-closer.md");
     let out = s.ok(
         &["navigate", "cruise", &first, &second],
-        &[("CRUISE_QUESTION_ROLE", "closer"), ("BLT_LOOP_WAIT", "2")],
+        &[
+            ("CRUISE_QUESTION_ROLE", "closer"),
+            ("BLT_LOOP_WAIT", LONG_WAIT),
+        ],
     );
     assert!(
         out.contains(&format!("Stop: {first} round 01: question of the closer\n")),
         "{out}"
     );
     assert!(out.contains(&format!("  Question: {question}\n")), "{out}");
+    let closed = format!("Step: closer {second}, agent claude, round 01, closed\n");
     let mut all = out;
-    for _ in 0..20 {
-        if all.contains(&format!(
-            "Step: closer {second}, agent claude, round 01, closed\n"
-        )) {
-            break;
-        }
-        let more = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
-        all.push_str(&more);
+    if !all.contains(&closed) {
+        all.push_str(&cruise_wait_until(
+            &s,
+            &["navigate", "cruise"],
+            &[],
+            |more| more.contains(&closed),
+        ));
     }
     assert!(
         !all.contains(&format!("waits for the close of {first}")),
@@ -59785,9 +59992,14 @@ fn loop_engine_stop_removes_id_and_modes_refuse_live_runs() {
     let second = s.add("Read second");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &first, &second, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!("  {first}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {second}  dev, round 01, running (claude)\n"))
+        },
     );
     assert!(
         out.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
@@ -59810,9 +60022,15 @@ fn loop_engine_stop_removes_id_and_modes_refuse_live_runs() {
     );
     let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
     assert!(!queue.lines().any(|line| line == first), "{queue}");
-    let readd = s.ok(
+    let readd = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &first],
-        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {first}, agent claude, round 01, started\n"
+            ))
+        },
     );
     assert!(readd.contains(&format!("Added:   {first}\n")), "{readd}");
     assert!(
@@ -59833,9 +60051,11 @@ fn loop_engine_stop_removes_id_and_modes_refuse_live_runs() {
     let b = s2.add("Other cruise issue");
     cruise_prepare(&s2, &a);
     cruise_prepare(&s2, &b);
-    let out = s2.ok(
+    let out = cruise_wait_until(
+        &s2,
         &["navigate", "cruise", &a, &b, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| out.contains(&format!("  {a}  dev, round 01, running (claude)\n")),
     );
     assert!(
         out.contains(&format!("  {a}  dev, round 01, running (claude)\n")),
@@ -59848,11 +60068,11 @@ fn loop_engine_stop_removes_id_and_modes_refuse_live_runs() {
     );
     let queue = fs::read_to_string(cruise_dir(&s2).join("queue")).unwrap();
     assert!(!queue.lines().any(|line| line == a), "{queue}");
-    let header = s2.ok(&["work", &a], &[("CRUISE_SLEEP", "dev:2")]);
+    let header = s2.ok(&["work", &a], &[]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
     let wait = s2.ok(
-        &["session", "wait", &a, "--timeout", "10"],
-        &[("BLT_LOOP_WAIT", "2")],
+        &["session", "wait", &a, "--timeout", LONG_WAIT],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
     );
     assert!(
         wait.contains(&format!(
@@ -59918,6 +60138,160 @@ fn loop_engine_reopen_new_run_reports_again_and_new_stats() {
 
 #[cfg(unix)]
 #[test]
+fn loop_engine_cruise_driver_starts_no_role_of_a_work_run() {
+    let s = cruise_setup(
+        "engine-cruise-foreign-run",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Cruise first");
+    let working = s.add("Work run");
+    let last = s.add("Cruise last");
+    for id in [&first, &working, &last] {
+        cruise_prepare(&s, id);
+    }
+    let started = |id: &str| format!("Step: dev {id}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, "--parallel", "3"],
+        &[("CRUISE_GATE", "dev")],
+        |out| out.contains(&started(&first)),
+    );
+    assert!(out.contains(&started(&first)), "{out}");
+    let header = s.legacy_ok(&["work", &working], &[]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let queue = cruise_dir(&s).join("queue");
+    let changed = s.root.join("queue-with-work-run");
+    fs::write(&changed, format!("{first}\n{working}\n")).unwrap();
+    fs::rename(&changed, &queue).unwrap();
+    let out = cruise_wait_until(&s, &["navigate", "cruise", &last], &[], |out| {
+        out.contains(&started(&last))
+    });
+    assert!(out.contains(&started(&last)), "{out}");
+    assert!(!out.contains(&started(&working)), "{out}");
+    let sessions = state_dir_of(&s, &working).join("sessions");
+    assert!(
+        !sessions.is_dir() || fs::read_dir(&sessions).unwrap().count() == 0,
+        "cruise started a session of a work run"
+    );
+    let _ = s.ok(&["navigate", "cruise", "stop", &first, &last], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_work_driver_leaves_a_cruise_run() {
+    let s = cruise_setup(
+        "engine-work-foreign-run",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Work meets cruise");
+    cruise_prepare(&s, &id);
+    install_claim_wait(&s);
+    let header = s.ok(&["work", &id], &[("BLT_TEST_CLAIM_WAIT", "1")]);
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+    let work_pid = fs::read_to_string(state_dir_of(&s, &id).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let stopped = s.ok(&["session", "stop", &id], &[]);
+    assert!(stopped.contains("is stopped"), "{stopped}");
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+    let started = format!("Step: dev {id}, agent claude, round 01, started\n");
+    let first = cruise_wait_until(&s, &["navigate", "cruise"], &[], |out| {
+        out.contains(&started)
+    });
+    assert!(first.contains(&started), "{first}");
+    let work_driver_running = || {
+        engine_pids(&s.root).into_iter().any(|pid| {
+            fs::read(format!("/proc/{pid}/cmdline"))
+                .map(|cmdline| cmdline.split(|byte| *byte == 0).any(|arg| arg == b"work"))
+                .unwrap_or(false)
+        })
+    };
+    wait_until("work driver of a cruise run survived", || {
+        !work_driver_running()
+    });
+    open_gate(&s);
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    let all = format!("{first}{rest}");
+    assert!(
+        all.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{all}"
+    );
+    assert!(all.ends_with("Next: none\n"), "{all}");
+    let state = state_dir_of(&s, &id);
+    assert!(!state.join("end").exists(), "work end file was written");
+    assert!(
+        !state.join("events").exists(),
+        "work events file was written"
+    );
+    let run = fs::read_to_string(state.join("run")).unwrap();
+    assert!(run.lines().any(|line| line == "state=closed"), "{run}");
+    assert!(!work_driver_running(), "work driver survived");
+    assert!(gone(&work_pid), "work driver {work_pid} survived");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_cruise_driver_drives_run_without_kind() {
+    let s = cruise_setup(
+        "engine-cruise-incomplete-run",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Kind first");
+    let incomplete = s.add("Kind missing");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &incomplete);
+    let started = |id: &str| format!("Step: dev {id}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first],
+        &[("CRUISE_GATE", "dev")],
+        |out| out.contains(&started(&first)),
+    );
+    assert!(out.contains(&started(&first)), "{out}");
+    let state = state_dir_of(&s, &incomplete);
+    fs::create_dir_all(&state).unwrap();
+    fs::copy(state_dir_of(&s, &first).join("roles"), state.join("roles")).unwrap();
+    fs::write(
+        state.join("run"),
+        "state=running\nengine=1\nlimit=3\nbase=0\nstarted=2026-01-01T00:00:00Z\n",
+    )
+    .unwrap();
+    let ids = format!("{first}\n{incomplete}\n");
+    for name in ["queue", "roster"] {
+        let changed = s.root.join(format!("{name}-with-no-kind"));
+        fs::write(&changed, &ids).unwrap();
+        fs::rename(&changed, cruise_dir(&s).join(name)).unwrap();
+    }
+    open_gate(&s);
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    let all = format!("{out}{rest}");
+    assert!(all.contains(&started(&incomplete)), "{all}");
+    assert!(
+        all.contains(&format!(
+            "Step: closer {incomplete}, agent claude, round 01, closed\n"
+        )),
+        "{all}"
+    );
+    assert!(
+        all.contains("Run ended: 2 issues: 2 closed, 0 stopped\n"),
+        "{all}"
+    );
+    assert_eq!(show_value(&s.main, &incomplete)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_engine_session_stop_has_no_failed_stop() {
     let s = cruise_setup(
         "engine-stop-clean",
@@ -59926,8 +60300,12 @@ fn loop_engine_session_stop_has_no_failed_stop() {
     );
     let id = s.add("Stop cleanly");
     cruise_prepare(&s, &id);
-    let _ = s.ok(&["work", &id], &[("CRUISE_SLEEP", "dev:4")]);
-    let wait = s.ok(&["session", "wait", &id, "--timeout", "1"], &[]);
+    let _ = s.ok(&["work", &id], &[("CRUISE_GATE", "dev")]);
+    let wait = work_wait_until(&s, &id, |out| {
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        ))
+    });
     assert!(
         wait.contains(&format!(
             "Step: dev {id}, agent claude, round 01, started\n"
@@ -59937,7 +60315,7 @@ fn loop_engine_session_stop_has_no_failed_stop() {
     let stopped = s.ok(&["session", "stop", &id], &[]);
     assert!(stopped.contains("Stopped: 01-dev"), "{stopped}");
     assert!(stopped.contains("is stopped"), "{stopped}");
-    let after = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    let after = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(!after.contains("Stop: "), "{after}");
     assert!(!after.contains("failed"), "{after}");
     assert!(
@@ -59968,7 +60346,7 @@ fn loop_engine_failed_rework_gives_failed_stop() {
         &["work", &id, "--rounds", "2"],
         &[("CRUISE_VERDICT_R01", "changes needed")],
     );
-    let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    let wait = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         wait.contains(&format!(
             "Step: lead {id}, agent claude, round 01, changes needed\n"
@@ -59991,7 +60369,7 @@ fn loop_engine_failed_rework_gives_failed_stop() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(calls(), count, "failed rework looped");
     let _ = s.ok(&["answer", &id, "again", "--reason", "try again"], &[]);
-    let retry = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    let retry = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         retry.contains(&format!("Stop: {id} round 01: failed\n")),
         "{retry}"
@@ -60005,7 +60383,7 @@ fn loop_engine_failed_rework_gives_failed_stop() {
         "work failed rework retried more than once"
     );
     let _ = s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);
-    let _ = s.ok(&["session", "wait", &id, "--timeout", "2"], &[]);
+    let _ = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
 
     let s2 = cruise_setup(
         "engine-rework-fail-answer",
@@ -60019,7 +60397,7 @@ fn loop_engine_failed_rework_gives_failed_stop() {
         &["navigate", "cruise", &id2],
         &[
             ("CRUISE_VERDICT_R01", "changes needed"),
-            ("BLT_LOOP_WAIT", "2"),
+            ("BLT_LOOP_WAIT", LONG_WAIT),
         ],
     );
     assert!(
@@ -60033,7 +60411,7 @@ fn loop_engine_failed_rework_gives_failed_stop() {
         )),
         "{answer}"
     );
-    let failed = s2.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    let failed = s2.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
     assert!(
         failed.contains(&format!("Stop: {id2} round 01: failed\n")),
         "{failed}"
@@ -60057,7 +60435,7 @@ fn loop_engine_failed_rework_gives_failed_stop() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(calls2(), count2, "failed answer rework looped");
     let _ = s2.ok(&["answer", &id2, "again", "--reason", "try again"], &[]);
-    let retry2 = s2.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    let retry2 = s2.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
     assert!(
         retry2.contains(&format!("Stop: {id2} round 01: failed\n")),
         "{retry2}"
@@ -60104,7 +60482,7 @@ fn loop_engine_failed_rework_gives_failed_stop() {
     ]);
     install_failing_rework_wrapper(&s3);
     let _ = s3.ok(&["work", &id3, "--rounds", "2"], &[]);
-    let wait3 = s3.ok(&["session", "wait", &id3, "--timeout", "5"], &[]);
+    let wait3 = s3.ok(&["session", "wait", &id3, "--timeout", LONG_WAIT], &[]);
     assert!(
         wait3.contains(&format!("Stop: {id3} round 01: failed\n")),
         "{wait3}"
@@ -60120,7 +60498,7 @@ fn loop_engine_failed_rework_gives_failed_stop() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(calls3(), count3, "lead rework failed looped");
     let _ = s3.ok(&["answer", &id3, "stop", "--reason", "done"], &[]);
-    let _ = s3.ok(&["session", "wait", &id3, "--timeout", "2"], &[]);
+    let _ = s3.ok(&["session", "wait", &id3, "--timeout", LONG_WAIT], &[]);
 }
 
 #[cfg(unix)]
@@ -60135,9 +60513,14 @@ fn loop_engine_answered_issue_goes_first() {
     let sleeper = s.add("Sleeper place");
     cruise_prepare(&s, &holder);
     cruise_prepare(&s, &sleeper);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &holder, &sleeper, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:10"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!("  {holder}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {sleeper}  dev, round 01, running (claude)\n"))
+        },
     );
     assert!(
         out.contains(&format!("  {holder}  dev, round 01, running (claude)\n")),
@@ -60173,9 +60556,15 @@ fn loop_engine_answered_issue_goes_first() {
         "{stopped}"
     );
     fs::write(state_dir_of(&s, &answered).join("engine"), "answered=1\n").unwrap();
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise"],
-        &[("CRUISE_SLEEP", "dev:10"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {answered}, agent claude, round 01, started\n"
+            ))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -60210,7 +60599,10 @@ fn loop_engine_closer_question_stop_and_session_answer() {
     accepted_review(&s, &id);
     let out = s.ok(
         &["navigate", "cruise", &id],
-        &[("CRUISE_QUESTION_ROLE", "closer"), ("BLT_LOOP_WAIT", "2")],
+        &[
+            ("CRUISE_QUESTION_ROLE", "closer"),
+            ("BLT_LOOP_WAIT", LONG_WAIT),
+        ],
     );
     let question = format!(".blt/docs/{key}/questions/01-closer.md");
     assert!(
@@ -60265,7 +60657,10 @@ fn loop_engine_auditors_stop_for_review_without_full_note() {
     ]);
     s.blt_ok(&["claim", &id, "--by", "dev"]);
     s.blt_ok(&["review", &id, "--summary", "round 01: done"]);
-    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "1")]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     assert!(
         out.contains(&format!("Stop: {id} round 01: auditors\n")),
         "{out}"
@@ -60378,17 +60773,11 @@ fn loop_engine_worktree_preparation_runs_one_at_a_time() {
     let second = s.add("Parallel prep two");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let _ = s.ok(&["work", &first], &[("CRUISE_SLEEP", "lead:20")]);
-    let _ = s.ok(&["work", &second], &[("CRUISE_SLEEP", "lead:20")]);
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline {
-        if round_handoff(&s.main, &first, 1).is_file()
-            && round_handoff(&s.main, &second, 1).is_file()
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let _ = s.ok(&["work", &first], &[("CRUISE_GATE", "lead")]);
+    let _ = s.ok(&["work", &second], &[("CRUISE_GATE", "lead")]);
+    wait_until("worktree preparations did not finish", || {
+        round_handoff(&s.main, &first, 1).is_file() && round_handoff(&s.main, &second, 1).is_file()
+    });
     assert!(
         !s.root.join("wt-overlap").exists(),
         "worktree preparations overlapped"
@@ -60406,8 +60795,8 @@ fn loop_engine_worktree_preparation_runs_one_at_a_time() {
     }
     let _ = s.ok(&["session", "stop", &first], &[]);
     let _ = s.ok(&["session", "stop", &second], &[]);
-    let _ = s.ok(&["session", "wait", &first, "--timeout", "2"], &[]);
-    let _ = s.ok(&["session", "wait", &second, "--timeout", "2"], &[]);
+    let _ = s.ok(&["session", "wait", &first, "--timeout", LONG_WAIT], &[]);
+    let _ = s.ok(&["session", "wait", &second, "--timeout", LONG_WAIT], &[]);
 }
 
 #[cfg(unix)]
@@ -60745,9 +61134,15 @@ fn loop_close_lock_free_when_driver_is_gone() {
     let other = s.add("Other close");
     accepted_review(&s, &running);
     accepted_review(&s, &other);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &running],
-        &[("CRUISE_SLEEP", "closer:10"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "closer")],
+        |out| {
+            out.contains(&format!(
+                "Step: closer {running}, agent claude, round 01, started\n"
+            ))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -60804,24 +61199,20 @@ fn loop_engine_invalid_stop_file_is_treated_as_missing() {
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
     let id = s.add("Bad stop file");
-    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "1")]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     assert!(
         out.contains(&format!("Stop: {id} round 00: preparation\n")),
         "{out}"
     );
     let stop_file = state_dir_of(&s, &id).join("stop");
     fs::write(&stop_file, b"").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut recovered = false;
-    while Instant::now() < deadline {
-        let status = s.ok(&["status", &id], &[]);
-        if status.contains(&format!("Stop: {id} round 00: preparation\n")) {
-            recovered = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(recovered, "driver did not write the stop again");
+    wait_until("driver did not write the stop again", || {
+        s.ok(&["status", &id], &[])
+            .contains(&format!("Stop: {id} round 00: preparation\n"))
+    });
     assert!(!fs::read(&stop_file).unwrap().is_empty());
     let answer = s.ok(
         &[
@@ -60853,9 +61244,15 @@ fn loop_engine_empty_queue_ends_and_start_is_all_or_nothing() {
     );
     let id = s.add("Empty queue");
     cruise_prepare(&s, &id);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {id}, agent claude, round 01, started\n"
+            ))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -60880,7 +61277,7 @@ fn loop_engine_empty_queue_ends_and_start_is_all_or_nothing() {
     }
     assert!(gone(&pid), "driver {pid} survived");
     fs::remove_file(cruise_dir(&s).join("queue")).unwrap();
-    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
     assert!(ended.contains("Run ended: "), "{ended}");
     assert!(ended.contains("Next: none\n"), "{ended}");
     assert!(!cruise_dir(&s).exists(), "ended cruise dir stayed");
@@ -60894,7 +61291,7 @@ fn loop_engine_empty_queue_ends_and_start_is_all_or_nothing() {
     cruise_prepare(&s2, &id2);
     let _ = s2.ok(
         &["navigate", "cruise", &id2],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     let pid2 = fs::read_to_string(cruise_dir(&s2).join("driver.pid"))
         .unwrap()
@@ -60931,7 +61328,7 @@ fn loop_engine_empty_queue_ends_and_start_is_all_or_nothing() {
     cruise_prepare(&s3, &second);
     let _ = s3.ok(
         &["navigate", "cruise", &first],
-        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     let _ = s3.ok(&["navigate", "cruise", "stop"], &[]);
     let _ = s3.ok(&["navigate", "cruise"], &[]);
@@ -60946,7 +61343,7 @@ fn loop_engine_empty_queue_ends_and_start_is_all_or_nothing() {
     fs::remove_dir_all(cruise.join("queue")).unwrap();
     let out = s3.ok(
         &["navigate", "cruise", &second],
-        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     assert!(out.contains(&format!("Added:   {second}\n")), "{out}");
     let _ = s3.ok(&["navigate", "cruise", "stop"], &[]);
@@ -60974,7 +61371,7 @@ fn engine_run_paused(name: &str, mode: &str, hold: &str) -> (Supervised, String,
     } else {
         s.ok(&["navigate", "cruise", &id], &env)
     };
-    for _ in 0..30 {
+    for _ in 0..120 {
         if out.contains("Next: none\n") {
             break;
         }
@@ -61041,7 +61438,7 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
         let state = state_dir_of(&s, &id);
         let stopped = std::thread::scope(|scope| {
             let releaser = scope.spawn(|| {
-                let deadline = Instant::now() + Duration::from_secs(10);
+                let deadline = Instant::now() + LONG_LIMIT;
                 while Instant::now() < deadline {
                     let run = fs::read_to_string(state.join("run")).unwrap_or_default();
                     if run.lines().any(|line| line == "state=stopped") {
@@ -61058,7 +61455,7 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
         });
         assert!(stopped.contains(&format!("Stopped: {id} (")), "{stopped}");
         assert!(stopped.contains("Next: none\n"), "{stopped}");
-        let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+        let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
         assert!(
             ended.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
             "{ended}"
@@ -61095,7 +61492,7 @@ fn loop_engine_work_stop_while_role_starts_starts_no_session() {
         let stopped = s.ok(&["session", "stop", &id], &[]);
         assert!(stopped.contains("is stopped"), "{stopped}");
         fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
-        let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+        let wait = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
         assert!(
             wait.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
             "{wait}"
@@ -61125,7 +61522,10 @@ fn loop_engine_cruise_typed_ids_at_stop_match_loaded_id() {
     let id = s.add("Typed id stop");
     let number = id.trim_start_matches('B').to_string();
     let lower = id.to_lowercase();
-    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "1")]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     assert!(
         out.contains(&format!("Stop: {id} round 00: preparation\n")),
         "{out}"
@@ -61180,9 +61580,15 @@ fn loop_engine_cruise_typed_id_with_running_session_is_already_in_run() {
     let id = s.add("Typed id running");
     let number = id.trim_start_matches('B').to_string();
     cruise_prepare(&s, &id);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {id}, agent claude, round 01, started\n"
+            ))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -61238,7 +61644,7 @@ fn loop_engine_cruise_new_run_typed_ids_add_once() {
     cruise_prepare(&s, &id);
     let first = s.ok(
         &["navigate", "cruise", &id, &number],
-        &[("CRUISE_SLEEP", "dev:4"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
     );
     let added_line = first
         .lines()
@@ -61249,6 +61655,7 @@ fn loop_engine_cruise_new_run_typed_ids_add_once() {
         fs::read_to_string(cruise_dir(&s).join("queue")).unwrap(),
         format!("{id}\n")
     );
+    open_gate(&s);
     let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
     let all = format!("{first}{rest}");
     assert!(
@@ -61277,7 +61684,7 @@ fn loop_engine_shorter_events_file_reads_from_start() {
     let id = s.add("Events removed");
     let header = s.ok(&["work", &id], &[]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
-    let stop = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    let stop = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         stop.contains(&format!("Stop: {id} round 00: preparation\n")),
         "{stop}"
@@ -61302,8 +61709,8 @@ fn loop_engine_shorter_events_file_reads_from_start() {
     );
     assert!(answer.contains("note by supervisor"), "{answer}");
     let mut out = String::new();
-    for _ in 0..20 {
-        let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    for _ in 0..120 {
+        let wait = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
         out.push_str(&wait);
         if wait.contains("Next: none\n") {
             break;
@@ -61376,7 +61783,7 @@ fn loop_engine_contract_audit_limit_from_status_audit_step() {
     );
     let out = s.ok(
         &["navigate", "cruise", &id, "--rounds", "1"],
-        &[("BLT_LOOP_WAIT", "2")],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
     );
     assert!(
         out.contains(&format!(
@@ -61436,7 +61843,7 @@ fn loop_engine_cruise_stop_keeps_closed_issue_closed() {
             &["navigate", "cruise", &first, &second],
             &[("BLT_LOOP_WAIT", "1")],
         );
-        for _ in 0..30 {
+        for _ in 0..120 {
             if all.contains(&format!("Stop: {second} round 00: preparation\n")) {
                 break;
             }
@@ -61481,7 +61888,7 @@ fn loop_engine_cruise_stop_keeps_closed_issue_closed() {
             "{stopped}"
         );
         assert!(stopped.contains("Next: none\n"), "{stopped}");
-        let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+        let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
         assert!(
             ended.contains("Run ended: 2 issues: 1 closed, 1 stopped\n"),
             "{ended}"
@@ -61520,7 +61927,7 @@ fn loop_engine_cruise_stop_in_launch_window_stops_session() {
         &["navigate", "cruise", &id],
         &[
             ("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE", &marker_text),
-            ("CRUISE_SLEEP", "dev:30"),
+            ("CRUISE_GATE", "dev"),
             ("BLT_LOOP_WAIT", "1"),
         ],
     );
@@ -61532,7 +61939,7 @@ fn loop_engine_cruise_stop_in_launch_window_stops_session() {
     );
     assert!(stopped.contains("Next: none\n"), "{stopped}");
     assert_no_session_running(&s, &id);
-    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
     assert!(
         ended.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
         "{ended}"
@@ -61556,7 +61963,7 @@ fn loop_engine_work_stop_in_launch_window_stops_session() {
         &["work", &id],
         &[
             ("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE", &marker_text),
-            ("CRUISE_SLEEP", "dev:30"),
+            ("CRUISE_GATE", "dev"),
         ],
     );
     assert!(header.contains("Role:  supervisor\n"), "{header}");
@@ -61568,7 +61975,7 @@ fn loop_engine_work_stop_in_launch_window_stops_session() {
         "{stopped}"
     );
     assert_no_session_running(&s, &id);
-    let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    let wait = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         wait.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
         "{wait}"
@@ -61587,21 +61994,16 @@ fn loop_engine_queued_issue_is_read_again_before_decision() {
     let first = s.add("Queued first");
     let second = s.add("Queued second");
     cruise_prepare(&s, &first);
-    let hold = s.root.join("first-dev-hold");
-    let hold_text = hold.to_string_lossy().into_owned();
+    let gate = format!("dev:{first}");
     let out = s.ok(
         &["navigate", "cruise", &first, &second],
-        &[
-            ("CRUISE_HOLD", "dev:4"),
-            ("CRUISE_HOLD_FILE", &hold_text),
-            ("BLT_LOOP_WAIT", "0"),
-        ],
+        &[("CRUISE_GATE", &gate), ("BLT_LOOP_WAIT", "0")],
     );
     assert!(
         out.contains(&format!("Added:   {first}, {second}\n")),
         "{out}"
     );
-    wait_for_path(&hold, "first dev hold");
+    wait_for_path(&s.root.join("cruise-calls"), "first dev");
     s.blt_ok(&[
         "note",
         &second,
@@ -61609,8 +62011,9 @@ fn loop_engine_queued_issue_is_read_again_before_decision() {
         "navigator",
         "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
     ]);
+    open_gate(&s);
     let mut all = out;
-    for _ in 0..30 {
+    for _ in 0..120 {
         if all.contains("Next: none\n") {
             break;
         }
@@ -61669,7 +62072,7 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
         ]);
         fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
         let mut all = String::new();
-        for _ in 0..20 {
+        for _ in 0..120 {
             let out = if mode == "work" {
                 s.ok(
                     &["session", "wait", &id, "--timeout", "1"],
@@ -61697,12 +62100,12 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
         if mode == "work" {
             let stopped = s.ok(&["session", "stop", &id], &[]);
             assert!(stopped.contains("is stopped"), "{stopped}");
-            let end = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+            let end = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
             assert!(end.ends_with("Next: none\n"), "{end}");
         } else {
             let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
             assert!(stopped.contains("Next: none\n"), "{stopped}");
-            let end = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+            let end = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
             assert!(end.ends_with("Next: none\n"), "{end}");
         }
     }
@@ -61724,10 +62127,9 @@ fn loop_engine_close_wait_reads_issue_again() {
     assert!(show.starts_with("Role:  closer\n"), "{show}");
     let header = s.ok(&["work", &target], &[]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
-    let wait = s.ok(
-        &["session", "wait", &target, "--timeout", "2"],
-        &[("BLT_LOOP_WAIT", "1")],
-    );
+    let wait = work_wait_until(&s, &target, |out| {
+        out.contains(&format!("waits for the close of {holder}\n"))
+    });
     assert!(
         wait.contains(&format!(
             "Step: closer {target}, agent claude, round 01, waits for the close of {holder}\n"
@@ -61736,7 +62138,7 @@ fn loop_engine_close_wait_reads_issue_again() {
     );
     s.blt_ok(&["rework", &target, "--reason", "again"]);
     let mut all = String::new();
-    for _ in 0..10 {
+    for _ in 0..120 {
         let out = s.ok(
             &["session", "wait", &target, "--timeout", "1"],
             &[("BLT_LOOP_WAIT", "1")],
@@ -61752,7 +62154,7 @@ fn loop_engine_close_wait_reads_issue_again() {
     );
     let stopped = s.ok(&["session", "stop", &target], &[]);
     assert!(stopped.contains("is stopped"), "{stopped}");
-    let end = s.ok(&["session", "wait", &target, "--timeout", "10"], &[]);
+    let end = s.ok(&["session", "wait", &target, "--timeout", LONG_WAIT], &[]);
     assert!(
         end.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
         "{end}"
@@ -61886,7 +62288,10 @@ fn loop_engine_cruise_stop_reads_issue_again_under_lock() {
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
     let id = s.add("Cruise stop reload");
-    let out = s.ok(&["navigate", "cruise", &id], &[("BLT_LOOP_WAIT", "1")]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
     assert!(
         out.contains(&format!("Stop: {id} round 00: preparation\n")),
         "{out}"
@@ -61916,7 +62321,7 @@ fn loop_engine_cruise_stop_reads_issue_again_under_lock() {
         "{stopped}"
     );
     assert!(stopped.contains("Next: none\n"), "{stopped}");
-    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "5")]);
+    let ended = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
     assert!(
         ended.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
         "{ended}"
@@ -61935,7 +62340,7 @@ fn loop_engine_session_stop_reads_issue_again_under_lock() {
     let id = s.add("Session stop reload");
     let header = s.ok(&["work", &id], &[]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
-    let stop = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    let stop = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         stop.contains(&format!("Stop: {id} round 00: preparation\n")),
         "{stop}"
@@ -61967,7 +62372,7 @@ fn loop_engine_session_stop_reads_issue_again_under_lock() {
         stopped.contains(&format!("The run of {id} is stopped")),
         "{stopped}"
     );
-    let wait = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    let wait = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         wait.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
         "{wait}"
@@ -61995,9 +62400,9 @@ fn loop_engine_answer_reads_issue_again_under_lock() {
         "navigator",
         "preparation: designer needed, architect not needed, contract audit not needed: old",
     ]);
-    let header = s.ok(&["work", &id], &[("CRUISE_SLEEP", "dev:30")]);
+    let header = s.ok(&["work", &id], &[("CRUISE_GATE", "dev")]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
-    let stop = s.ok(&["session", "wait", &id, "--timeout", "5"], &[]);
+    let stop = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         stop.contains(&format!("Stop: {id} round 00: auditors\n")),
         "{stop}"
@@ -62054,6 +62459,6 @@ fn loop_engine_answer_reads_issue_again_under_lock() {
         "{shown}"
     );
     let _ = s.ok(&["session", "stop", &id], &[]);
-    let end = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    let end = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(end.ends_with("Next: none\n"), "{end}");
 }

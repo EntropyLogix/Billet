@@ -348,6 +348,14 @@ pub(crate) fn write_stop(state: &SessionState, stop: &mut Stop) -> io::Result<()
     Ok(())
 }
 
+pub(crate) fn settled_stop(state: &SessionState) -> io::Result<Option<Stop>> {
+    if read_stop(state).is_none() {
+        return Ok(None);
+    }
+    let _lock = IssueLock::new(state)?;
+    Ok(read_stop(state))
+}
+
 pub(crate) fn clear_stop(state: &SessionState) {
     let _ = fs::remove_file(stop_path(state));
     let _ = fs::remove_file(stop_event_path(state));
@@ -1257,15 +1265,13 @@ pub(crate) fn wait_work(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
     let timeout = std::time::Duration::from_secs(timeout_secs);
     let started = std::time::Instant::now();
     let mut ended = false;
-    let mut saw_stop = false;
     loop {
         if end_path.is_file() {
             ended = true;
             break;
         }
         let (new, _) = peek_new_events(&events_path, &offset_path)?;
-        if !new.is_empty() && text::lines(&new).any(|line| line.starts_with(b"Stop: ")) {
-            saw_stop = true;
+        if text::lines(&new).any(|line| line.starts_with(b"Stop: ")) {
             break;
         }
         if read_stop(&state).is_some() {
@@ -1282,7 +1288,12 @@ pub(crate) fn wait_work(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
     if end_path.is_file() {
         ended = true;
     }
+    let mut stop = settled_stop(&state)?;
     let events = consume_events(&events_path, &offset_path)?;
+    let saw_stop = text::lines(&events).any(|line| line.starts_with(b"Stop: "));
+    if stop.is_none() && saw_stop {
+        stop = read_stop(&state);
+    }
     let mut out = Vec::new();
     out.extend_from_slice(&events);
     if ended {
@@ -1311,10 +1322,9 @@ pub(crate) fn wait_work(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
         }
         return Ok(0);
     }
-    let stop = read_stop(&state);
     let loop_cmd = loop_command_owned(&run.issue, &run.loop_name);
     if let Some(stop) = stop {
-        if !text::lines(&events).any(|line| line.starts_with(b"Stop: ")) {
+        if !saw_stop {
             out.extend_from_slice(&render_stop_block(&run.issue.id, &stop));
         }
         out.extend_from_slice(&stop_next_line(&stop));
@@ -1393,6 +1403,13 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
+    let mut stop = settled_stop(&state)?;
+    if stop.is_some() {
+        seen.extend(consume_events(&paths.events, &offset_path)?);
+        saw_stop = own_stop(&seen);
+    } else if saw_stop {
+        stop = read_stop(&state);
+    }
     if !ended && paths.end.is_file() {
         seen.extend(consume_events(&paths.events, &offset_path)?);
         ended = true;
@@ -1408,7 +1425,7 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
         let _ = fs::remove_dir_all(&paths.dir);
         return Ok(0);
     }
-    if let Some(stop) = read_stop(&state) {
+    if let Some(stop) = stop {
         if !text::lines(&out).any(|line| line.starts_with(b"Stop: ")) {
             out.extend_from_slice(&render_stop_block(&run.issue.id, &stop));
         }

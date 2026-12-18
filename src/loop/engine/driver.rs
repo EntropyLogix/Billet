@@ -107,9 +107,15 @@ impl Driver {
             return Ok(true);
         }
         let state = SessionState::new(&self.issues[0].issue);
+        if self.issue_terminal(&state) && state.run_kind() != "work" {
+            return Ok(true);
+        }
         let events = engine::work_events_path(&state);
         self.drive_issue(0, &events)?;
         let state = SessionState::new(&self.issues[0].issue);
+        if self.issue_terminal(&state) && state.run_kind() != "work" {
+            return Ok(true);
+        }
         let run_state = state.run_state();
         if matches!(run_state.as_str(), "closed" | "stopped" | "ended") {
             let end = engine::work_end_path(&state);
@@ -285,7 +291,12 @@ impl Driver {
     }
 
     fn issue_terminal(&self, state: &SessionState) -> bool {
-        matches!(state.run_state().as_str(), "closed" | "stopped" | "ended")
+        let other_mode = match self.mode {
+            Mode::Work => "cruise",
+            Mode::Cruise => "work",
+        };
+        issue::value(&state.run_file, "kind").as_deref() == Some(other_mode)
+            || matches!(state.run_state().as_str(), "closed" | "stopped" | "ended")
     }
 
     fn issue_at_stop(&self, state: &SessionState) -> bool {

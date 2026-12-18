@@ -231,18 +231,6 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Option<String> {
     }
 }
 
-fn open_stops(root: &Path, blt_dir: Option<&[u8]>, ids: &[String]) -> bool {
-    for id in ids {
-        if let Ok(issue) = load_issue(root, blt_dir, id) {
-            let state = SessionState::new(&issue);
-            if engine::read_stop(&state).is_some() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 fn issue_table(root: &Path, blt_dir: Option<&[u8]>, paths: &engine::CruisePaths) -> Vec<u8> {
     let mut out = b"Issues:\n".to_vec();
     let ids = engine::with_queue_lock(paths, || engine::read_queue(paths)).unwrap_or_default();
@@ -298,6 +286,19 @@ fn wait_cruise(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    let ids = engine::with_queue_lock(paths, || engine::read_queue(paths)).unwrap_or_default();
+    let mut stops = Vec::new();
+    for id in &ids {
+        if let Ok(issue) = load_issue(root, blt_dir, id) {
+            let state = SessionState::new(&issue);
+            if let Some(stop) = engine::settled_stop(&state)? {
+                stops.push((id, state, stop));
+            }
+        }
+    }
+    if !stops.is_empty() {
+        seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
+    }
     if !ended && paths.end.is_file() {
         seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
         ended = true;
@@ -306,24 +307,18 @@ fn wait_cruise(
     let mut out = Vec::new();
     out.extend_from_slice(prefix);
     out.extend_from_slice(&events);
-    let ids = engine::with_queue_lock(paths, || engine::read_queue(paths)).unwrap_or_default();
-    for id in &ids {
-        if let Ok(issue) = load_issue(root, blt_dir, id) {
-            let state = SessionState::new(&issue);
-            if let Some(stop) = engine::read_stop(&state) {
-                let block = engine::render_stop_block(id, &stop);
-                if !engine::stop_block_announced(&state, &stop, &paths.events, &block)
-                    && !engine::bytes_contain(&events, &block)
-                {
-                    out.extend_from_slice(&block);
-                }
-            }
+    for (id, state, stop) in &stops {
+        let block = engine::render_stop_block(id, stop);
+        if !engine::stop_block_announced(state, stop, &paths.events, &block)
+            && !engine::bytes_contain(&events, &block)
+        {
+            out.extend_from_slice(&block);
         }
     }
     let loop_cmd = String::from_utf8_lossy(loop_name).into_owned();
     if ended {
         out.extend_from_slice(b"Next: none\n");
-    } else if open_stops(root, blt_dir, &ids) {
+    } else if !stops.is_empty() {
         out.extend_from_slice(&issue_table(root, blt_dir, paths));
         out.extend_from_slice(
             format!("Next: answer each stop above, then run {loop_cmd} navigate cruise again\n")

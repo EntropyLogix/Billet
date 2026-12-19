@@ -1230,6 +1230,14 @@ impl Nav {
     }
 
     fn start(&mut self) -> R<()> {
+        self.print_start()?;
+        if let Some(id) = save::current_session_id() {
+            save::mark_start(&self.root_path, &id);
+        }
+        Ok(())
+    }
+
+    fn print_start(&mut self) -> R<()> {
         self.layout(false)?;
         let mut cur = GENERAL.to_vec();
         let mut chap = None;
@@ -1788,10 +1796,14 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
             let instruction = joined(rest);
             nav.save_state(Some(&instruction))
         }
-        b"load" if rest.is_empty() => nav.load_list(),
-        b"load" if rest.len() == 1 => nav.load_state(rest[0]),
+        b"load" => match rest {
+            [] => nav.load_state(None),
+            [b"--list"] => nav.load_list(),
+            [arg] => nav.load_state(Some(arg)),
+            _ => usage(),
+        },
         b"make" | b"place" | b"commit" | b"chapter" | b"use" | b"topic" | b"decide" | b"open"
-        | b"done" | b"show" | b"move" | b"pause" | b"resume" | b"load" => usage(),
+        | b"done" | b"show" | b"move" | b"pause" | b"resume" => usage(),
         _ => Err(deny(&[
             &cat(&[b"unknown navigator command: ", first]),
             USAGE,

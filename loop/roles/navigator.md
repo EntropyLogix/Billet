@@ -40,12 +40,11 @@ what is open, what comes next. Do no role work unless asked.
   only if the person says so.
 - When the context runs low, put the state in an open thread
   (`{{LOOP}} navigate open TOPIC TEXT`) and run `{{LOOP}} navigate save`
-  with an INSTRUCTION. If it gives a number N, tell the person to start a new
-  session with `{{LOOP}} navigate`, then `{{LOOP}} navigate load N`. If it
-  refuses (for example, no session reader for your agent), tell the person to
-  start a new session with `{{LOOP}} navigate` and use the open thread; no
-  `load N`. When a loaded text has an INSTRUCTION, do it as the person's next
-  message.
+  with an INSTRUCTION. If it saves state N, tell the person to start a new
+  session with `{{LOOP}} navigate load`. If it refuses (for example, no
+  session reader for your agent), tell the person to start a new session with
+  `{{LOOP}} navigate` and use the open thread. When a loaded text has an
+  INSTRUCTION, do it as the person's next message.
 
 ## Chapters
 

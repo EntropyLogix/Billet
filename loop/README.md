@@ -852,17 +852,31 @@ issue IDs that shell commands named,
 background tasks that had not ended at save time with their commands, the
 last state of the task list, the last exchanges between the person and the
 agent (no tool output), and the INSTRUCTION. The new session checks the
-background tasks before it starts work. Save prints the number of the
-saved text and the next step. For another agent, `save` refuses: it has no
-session reader for it. Its `Next:` line says to put the state in an open
-thread.
+background tasks before it starts work. Save keeps the 10 newest saved
+states of the project and removes older ones after it writes the new state.
+It removes no other file. It does not use a saved number again. Save prints
+the number of the saved text and the next step. For another agent, `save`
+refuses: it has no session reader for it. Its `Next:` line says to put the
+state in an open thread.
 
-`blt-loop navigate load` lists the saved texts with number, date and
-INSTRUCTION. `blt-loop navigate load N` prints text N as context for the
-new session. When the text has an INSTRUCTION, the navigator does it as
-the person's next message. For example, run
+`blt-loop navigate load` loads the newest saved state. `blt-loop navigate load N`
+loads state N. Both print the same start output as `blt-loop navigate`
+(header, index, open threads and role text), then `--- saved state N ---`
+and the saved state. The INSTRUCTION is near the top of the saved state.
+`blt-loop navigate load --list` lists the saved states, newest first, one
+short line for each with number, date and the start of the INSTRUCTION. It
+loads nothing. If no saved state exists, `load` and `load --list` say so
+and give a `Next:` line. When a loaded text has an INSTRUCTION, the
+navigator does it as the person's next message.
+
+`blt-loop navigate load` prints the start output once in an agent session.
+After `blt-loop navigate` or `blt-loop navigate load` printed the start
+output in that session, a later `blt-loop navigate load` in the same agent
+session prints the saved state without the start output. An agent session
+without a session ID prints the start output each time. For example, run
 `blt-loop navigate save INSTRUCTION` with INSTRUCTION set to
-`continue the talk`, then in the new session run `blt-loop navigate load N`.
+`continue the talk`, then in the new session run the one command
+`blt-loop navigate load`.
 
 The notes are plain Markdown files in one directory. Notes can stay in one
 set (`general` in the root directory) or split into chapters under
@@ -934,8 +948,8 @@ nothing (`blt-loop navigate` prints them in its rules):
     pause
     resume
     save [INSTRUCTION]
-    load
-    load N
+    load [N]
+    load --list
 
 TOPIC is a topic name, THREAD is `TN` with its number, CHAPTER is a
 chapter name. In `decide TOPIC -- TEXT`, text after `--` is literal,

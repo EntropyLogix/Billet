@@ -14,6 +14,8 @@ const REPLY_CAP_LAST: usize = 6000;
 const REPLY_CAP_EARLIER: usize = 1200;
 const CODE_KEEP_LINES: usize = 6;
 const FILES_CAP: usize = 40;
+const KEEP_STATES: usize = 10;
+const LIST_INSTRUCTION_CAP: usize = 60;
 
 #[derive(Default)]
 struct Session {
@@ -2034,6 +2036,32 @@ fn state_dir(root: &Path) -> PathBuf {
         .join("navigator")
 }
 
+pub(super) fn current_session_id() -> Option<String> {
+    let agent = session::own_agent();
+    let key = match agent.as_str() {
+        "claude" => "CLAUDE_CODE_SESSION_ID",
+        "codex" => "CODEX_THREAD_ID",
+        "agy" => "ANTIGRAVITY_CONVERSATION_ID",
+        "opencode" => "OPENCODE_SESSION_ID",
+        "pi" => "PI_SESSION_ID",
+        _ => return None,
+    };
+    let value = env::var(key).ok()?;
+    let value = value.trim();
+    (!value.is_empty()).then(|| format!("{agent}:{value}"))
+}
+
+pub(super) fn start_seen(root: &Path, id: &str) -> bool {
+    fs::read_to_string(state_dir(root).join("started")).is_ok_and(|text| text.trim() == id)
+}
+
+pub(super) fn mark_start(root: &Path, id: &str) {
+    let dir = state_dir(root);
+    if fs::create_dir_all(&dir).is_ok() {
+        let _ = fs::write(dir.join("started"), format!("{id}\n"));
+    }
+}
+
 fn path_hash(path: &Path) -> String {
     let bytes = crate::path_bytes(path);
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -2111,6 +2139,28 @@ fn list_saved(dir: &Path) -> Vec<Saved> {
         });
     }
     out.sort_by_key(|saved| saved.number);
+    out
+}
+
+fn prune_saved(dir: &Path) {
+    let saved = list_saved(dir);
+    if saved.len() <= KEEP_STATES {
+        return;
+    }
+    for item in &saved[..saved.len() - KEEP_STATES] {
+        let _ = fs::remove_file(&item.path);
+    }
+}
+
+fn instruction_start(instruction: Option<&str>) -> String {
+    let Some(text) = instruction.map(str::trim).filter(|text| !text.is_empty()) else {
+        return "(none)".to_string();
+    };
+    if text.chars().count() <= LIST_INSTRUCTION_CAP {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(LIST_INSTRUCTION_CAP).collect();
+    out.push_str("...");
     out
 }
 
@@ -2256,6 +2306,7 @@ impl Nav {
                 }
             }
         };
+        prune_saved(&dir);
         let shown = crate::path_bytes(&path);
         let number = number.to_string();
         let message = cat(&[
@@ -2265,11 +2316,17 @@ impl Nav {
             &shown,
             b"\nNext: start a new session with ",
             &self.loop_name,
-            b" navigate, then run ",
+            b" navigate load\n",
+        ]);
+        self.emit(&message);
+        Ok(())
+    }
+
+    fn no_saved_states(&mut self) -> R<()> {
+        let message = cat(&[
+            b"No saved navigator states.\nNext: ",
             &self.loop_name,
-            b" navigate load ",
-            number.as_bytes(),
-            b"\n",
+            b" navigate save\n",
         ]);
         self.emit(&message);
         Ok(())
@@ -2277,23 +2334,18 @@ impl Nav {
 
     pub(super) fn load_list(&mut self) -> R<()> {
         let dir = state_dir(&self.root_path);
-        let saved = list_saved(&dir);
+        let mut saved = list_saved(&dir);
         if saved.is_empty() {
-            let message = cat(&[
-                b"No saved navigator states.\nNext: ",
-                &self.loop_name,
-                b" navigate save\n",
-            ]);
-            self.emit(&message);
-            return Ok(());
+            return self.no_saved_states();
         }
+        saved.reverse();
         let mut out = b"Saved navigator states:\n".to_vec();
         for item in saved {
             let line = format!(
                 "{}. {}  INSTRUCTION: {}\n",
                 item.number,
                 item.date,
-                item.instruction.as_deref().unwrap_or("(none)")
+                instruction_start(item.instruction.as_deref())
             );
             out.extend_from_slice(line.as_bytes());
         }
@@ -2301,42 +2353,62 @@ impl Nav {
         Ok(())
     }
 
-    pub(super) fn load_state(&mut self, raw: &[u8]) -> R<()> {
-        let text = String::from_utf8_lossy(raw);
-        let number = if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
-            text.parse::<u32>().ok()
-        } else {
-            None
-        };
-        let Some(number) = number else {
-            let message = format!("\"{text}\" is not a saved state number.");
-            let next = cat(&[b"Next: run ", &self.loop_name, b" navigate load"]);
-            return Err(deny(&[message.as_bytes(), &next]));
-        };
+    pub(super) fn load_state(&mut self, raw: Option<&[u8]>) -> R<()> {
         let dir = state_dir(&self.root_path);
-        let saved = list_saved(&dir);
-        let Some(item) = saved.into_iter().find(|saved| saved.number == number) else {
-            let message = format!("there is no saved navigator state {number}.");
-            let next = cat(&[
-                b"Next: run ",
-                &self.loop_name,
-                b" navigate load to list saved states",
-            ]);
-            return Err(deny(&[message.as_bytes(), &next]));
-        };
-        match fs::read(&item.path) {
-            Ok(bytes) => {
-                self.emit(&bytes);
-                if !bytes.ends_with(b"\n") {
-                    self.emit(b"\n");
-                }
-                Ok(())
+        let mut saved = list_saved(&dir);
+        let item = match raw {
+            Some(raw) => {
+                let text = String::from_utf8_lossy(raw);
+                let number = if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+                    text.parse::<u32>().ok()
+                } else {
+                    None
+                };
+                let Some(number) = number else {
+                    let message = format!("\"{text}\" is not a saved state number.");
+                    let next = cat(&[b"Next: run ", &self.loop_name, b" navigate load --list"]);
+                    return Err(deny(&[message.as_bytes(), &next]));
+                };
+                let Some(item) = saved.into_iter().find(|saved| saved.number == number) else {
+                    let message = format!("there is no saved navigator state {number}.");
+                    let next = cat(&[
+                        b"Next: run ",
+                        &self.loop_name,
+                        b" navigate load --list to list saved states",
+                    ]);
+                    return Err(deny(&[message.as_bytes(), &next]));
+                };
+                item
             }
+            None => match saved.pop() {
+                Some(item) => item,
+                None => return self.no_saved_states(),
+            },
+        };
+        let number = item.number;
+        let bytes = match fs::read(&item.path) {
+            Ok(bytes) => bytes,
             Err(error) => {
                 let message = format!("cannot read saved navigator state {number}: {error}.");
-                let next = cat(&[b"Next: run ", &self.loop_name, b" navigate load"]);
-                Err(deny(&[message.as_bytes(), &next]))
+                let next = cat(&[b"Next: run ", &self.loop_name, b" navigate load --list"]);
+                return Err(deny(&[message.as_bytes(), &next]));
+            }
+        };
+        let session = current_session_id();
+        let show_start = session
+            .as_deref()
+            .is_none_or(|id| !start_seen(&self.root_path, id));
+        if show_start {
+            self.print_start()?;
+            if let Some(id) = session.as_deref() {
+                mark_start(&self.root_path, id);
             }
         }
+        self.emit(format!("--- saved state {number} ---\n\n").as_bytes());
+        self.emit(&bytes);
+        if !bytes.ends_with(b"\n") {
+            self.emit(b"\n");
+        }
+        Ok(())
     }
 }

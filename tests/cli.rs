@@ -27448,6 +27448,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate resume",
             "navigate save [INSTRUCTION]",
             "navigate load [N]",
+            "navigate load --list",
         ]
     );
     fn expand(form: &str) -> Vec<String> {
@@ -51738,7 +51739,14 @@ fn loop_navigator_role_text_and_docs() {
         "{role}"
     );
     assert!(flat_role.contains("navigate save"), "{role}");
-    assert!(flat_role.contains("navigate load N"), "{role}");
+    assert!(
+        flat_role.contains("tell the person to start a new session with `{{LOOP}} navigate load`."),
+        "{role}"
+    );
+    assert!(
+        !flat_role.contains("then `{{LOOP}} navigate load"),
+        "{role}"
+    );
     assert!(
         flat_role
             .contains("When a loaded text has an INSTRUCTION, do it as the person's next message."),
@@ -51894,7 +51902,11 @@ fn loop_navigator_role_text_and_docs() {
         "`blt-loop navigate save [INSTRUCTION]`",
         "`blt-loop navigate load`",
         "`blt-loop navigate load N`",
+        "`blt-loop navigate load --list`",
         "INSTRUCTION",
+        "removes older ones after it writes the new state",
+        "prints the start output once in an agent session",
+        "the one command `blt-loop navigate load`",
         "Before the first cruise in a project, when the notes have no work contract",
         "one at a time, with a default for each",
         "1. Agents for dev, lead and closer, and the next agent when one hits a limit.",
@@ -52066,9 +52078,7 @@ fn loop_navigator_save_and_load_claude_session() {
     assert!(err.is_empty(), "{err}");
     assert!(out.contains("Saved navigator state 1: "), "{out}");
     assert!(
-        out.contains(
-            "Next: start a new session with blt-loop navigate, then run blt-loop navigate load 1\n"
-        ),
+        out.contains("Next: start a new session with blt-loop navigate load\n"),
         "{out}"
     );
     assert_eq!(
@@ -52080,17 +52090,31 @@ fn loop_navigator_save_and_load_claude_session() {
     files_named(&n.home.join(".state"), "1.txt", &mut found);
     assert_eq!(found.len(), 1, "{found:?}");
     let saved = fs::read_to_string(&found[0]).unwrap();
+    let start = n.ok(&[]);
 
-    let (code, out, err) = nav_run_env(&n, &["load"], &[]);
+    let (code, out, err) = nav_run_env(&n, &["load", "--list"], &[]);
     assert_eq!(code, Some(0), "{err}");
     assert!(err.is_empty(), "{err}");
     assert!(out.starts_with("Saved navigator states:\n1. "), "{out}");
     assert!(out.contains("INSTRUCTION: continue the talk\n"), "{out}");
 
+    let (code, out, err) = nav_run_env(&n, &["load"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert_eq!(
+        out,
+        format!("{start}--- saved state 1 ---\n\n{saved}"),
+        "{out}"
+    );
+
     let (code, out, err) = nav_run_env(&n, &["load", "1"], &[]);
     assert_eq!(code, Some(0), "{err}");
     assert!(err.is_empty(), "{err}");
-    assert_eq!(out, saved);
+    assert_eq!(
+        out,
+        format!("{start}--- saved state 1 ---\n\n{saved}"),
+        "{out}"
+    );
     for needle in [
         "Session ID: s1",
         &format!("Working folder: {main}"),
@@ -52119,20 +52143,72 @@ fn loop_navigator_save_and_load_claude_session() {
         err.contains("blt-loop: there is no saved navigator state 2.\n"),
         "{err}"
     );
-    assert!(err.contains("Next: "), "{err}");
+    assert!(
+        err.contains("Next: run blt-loop navigate load --list to list saved states\n"),
+        "{err}"
+    );
 
     let (code, out, err) = nav_run_env(&n, &["save", "second instruction"], &env);
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("Saved navigator state 2: "), "{out}");
-    let list = n.ok(&["load"]);
-    assert!(
-        list.contains("1. ") && list.contains("INSTRUCTION: continue the talk\n"),
-        "{list}"
+    let mut found = Vec::new();
+    files_named(&n.home.join(".state"), "2.txt", &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let saved2 = fs::read_to_string(&found[0]).unwrap();
+    let (code, out, err) = nav_run_env(&n, &["load"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        out,
+        format!("{start}--- saved state 2 ---\n\n{saved2}"),
+        "{out}"
     );
-    assert!(
-        list.contains("2. ") && list.contains("INSTRUCTION: second instruction\n"),
-        "{list}"
+    let (code, out, err) = nav_run_env(&n, &["load", "1"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        out,
+        format!("{start}--- saved state 1 ---\n\n{saved}"),
+        "{out}"
     );
+    let list = n.ok(&["load", "--list"]);
+    assert!(list.starts_with("Saved navigator states:\n2. "), "{list}");
+    assert!(list.contains("INSTRUCTION: second instruction\n"), "{list}");
+    let (pos2, pos1) = (list.find("2. ").unwrap(), list.find("1. ").unwrap());
+    assert!(pos2 < pos1, "{list}");
+    assert!(list.contains("INSTRUCTION: continue the talk\n"), "{list}");
+
+    let same = [
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "same-session"),
+    ];
+    let (code, out, err) = nav_run_env(&n, &["load", "2"], &same);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(out.contains("--- saved state 2 ---\n\n"), "{out}");
+    let (code, out, err) = nav_run_env(&n, &["load", "1"], &same);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!out.contains("Role:  navigator\n"), "{out}");
+    assert_eq!(out, format!("--- saved state 1 ---\n\n{saved}"), "{out}");
+    let (code, out, err) = nav_run_env(
+        &n,
+        &["load", "2"],
+        &[
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "other-session"),
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    let nav_session = [
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "nav-then-load"),
+    ];
+    let (code, out, err) = nav_run_env(&n, &[], &nav_session);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    let (code, out, err) = nav_run_env(&n, &["load"], &nav_session);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!out.contains("Role:  navigator\n"), "{out}");
+    assert_eq!(out, format!("--- saved state 2 ---\n\n{saved2}"), "{out}");
 }
 
 #[cfg(unix)]
@@ -52210,7 +52286,11 @@ fn loop_navigator_save_and_load_codex_session() {
     let (code, out, err) = nav_run_env(&n, &["load", "1"], &[]);
     assert_eq!(code, Some(0), "{err}");
     assert!(err.is_empty(), "{err}");
-    assert_eq!(out, saved);
+    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(
+        out.ends_with(&format!("--- saved state 1 ---\n\n{saved}")),
+        "{out}"
+    );
     for needle in [
         "Session ID: c1",
         &format!("Working folder: {main}"),
@@ -52326,11 +52406,20 @@ fn loop_navigator_save_and_load_agy_session() {
     let (code, out, err) = nav_run_env(&n, &["load"], &[]);
     assert_eq!(code, Some(0), "{err}");
     assert!(err.is_empty(), "{err}");
+    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(
+        out.ends_with(&format!("--- saved state 1 ---\n\n{saved}")),
+        "{out}"
+    );
     assert!(out.contains("INSTRUCTION: continue agy\n"), "{out}");
     let (code, out, err) = nav_run_env(&n, &["load", "1"], &[]);
     assert_eq!(code, Some(0), "{err}");
     assert!(err.is_empty(), "{err}");
-    assert_eq!(out, saved);
+    assert!(out.starts_with("Role:  navigator\n"), "{out}");
+    assert!(
+        out.ends_with(&format!("--- saved state 1 ---\n\n{saved}")),
+        "{out}"
+    );
     for needle in [
         "Session ID: a1",
         &format!("Working folder: {main}"),
@@ -52493,15 +52582,26 @@ fn loop_navigator_save_refuses_other_agents_and_lists_none() {
         out,
         "No saved navigator states.\nNext: blt-loop navigate save\n"
     );
+    let out = n.ok(&["load", "--list"]);
+    assert_eq!(
+        out,
+        "No saved navigator states.\nNext: blt-loop navigate save\n"
+    );
     let err = n.refused(&["load", "1"]);
     assert!(
         err.contains("blt-loop: there is no saved navigator state 1.\n"),
         "{err}"
     );
-    assert!(err.contains("Next: "), "{err}");
+    assert!(
+        err.contains("Next: run blt-loop navigate load --list to list saved states\n"),
+        "{err}"
+    );
     let err = n.refused(&["load", "x"]);
     assert!(err.contains("is not a saved state number."), "{err}");
-    assert!(err.contains("Next: "), "{err}");
+    assert!(
+        err.contains("Next: run blt-loop navigate load --list\n"),
+        "{err}"
+    );
 }
 
 #[cfg(unix)]
@@ -52690,6 +52790,128 @@ fn loop_navigator_save_refuses_empty_transcript() {
         files_named(&n.home.join(".state"), "1.txt", &mut found);
         assert!(found.is_empty(), "{found:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_keeps_ten_newest_states() {
+    let (n, _git) = Navigator::new("navsaveprune");
+    n.ok(&["make"]);
+    let main = n.main.to_string_lossy().to_string();
+    let claude = n.home.join("claude");
+    let transcript = claude.join("projects/project/p1.jsonl");
+    nav_write_jsonl(
+        &transcript,
+        &[
+            json!({
+                "type": "user",
+                "timestamp": "2026-12-16T10:00:00.000Z",
+                "cwd": main,
+                "gitBranch": "main",
+                "sessionId": "p1",
+                "message": {"role": "user", "content": "question"}
+            }),
+            json!({
+                "type": "assistant",
+                "timestamp": "2026-12-16T10:00:01.000Z",
+                "cwd": main,
+                "gitBranch": "main",
+                "message": {"id": "m1", "role": "assistant", "content": [
+                    {"type": "text", "text": "reply"}
+                ]}
+            }),
+        ],
+    );
+    let env = [
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "p1"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ];
+    let save = |instruction: &str| {
+        let (code, out, err) = nav_run_env(&n, &["save", instruction], &env);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(err.is_empty(), "{err}");
+        out
+    };
+    let out = save("first");
+    assert!(out.contains("Saved navigator state 1: "), "{out}");
+    let mut found = Vec::new();
+    files_named(&n.home.join(".state"), "1.txt", &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let state_dir = found[0].parent().unwrap().to_path_buf();
+    for name in ["keep.txt", "0.txt", "notes"] {
+        fs::write(state_dir.join(name), format!("{name}\n")).unwrap();
+    }
+    for number in 2..=12 {
+        let out = save(&format!("instruction {number}"));
+        assert!(
+            out.contains(&format!("Saved navigator state {number}: ")),
+            "{out}"
+        );
+    }
+    assert!(!state_dir.join("1.txt").exists());
+    assert!(!state_dir.join("2.txt").exists());
+    for number in 3..=12 {
+        assert!(
+            state_dir.join(format!("{number}.txt")).is_file(),
+            "{number}"
+        );
+    }
+    for name in ["keep.txt", "0.txt", "notes"] {
+        assert!(state_dir.join(name).is_file(), "{name}");
+    }
+    let failed = nav_run_env(
+        &n,
+        &["save", "failed"],
+        &[
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "missing"),
+            ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(failed.0, Some(2), "{}", failed.1);
+    for number in 3..=12 {
+        assert!(
+            state_dir.join(format!("{number}.txt")).is_file(),
+            "{number}"
+        );
+    }
+    let long = format!("first part {}", "x".repeat(80));
+    let out = save(&long);
+    assert!(out.contains("Saved navigator state 13: "), "{out}");
+    assert!(!state_dir.join("3.txt").exists());
+    for number in 4..=13 {
+        assert!(
+            state_dir.join(format!("{number}.txt")).is_file(),
+            "{number}"
+        );
+    }
+    for name in ["keep.txt", "0.txt", "notes"] {
+        assert!(state_dir.join(name).is_file(), "{name}");
+    }
+    assert!(
+        fs::read_to_string(state_dir.join("13.txt"))
+            .unwrap()
+            .contains(&long)
+    );
+    let list = n.ok(&["load", "--list"]);
+    assert!(list.starts_with("Saved navigator states:\n13. "), "{list}");
+    assert_eq!(list.lines().count(), 11, "{list}");
+    let line = list.lines().nth(1).unwrap();
+    assert!(line.contains("INSTRUCTION: first part "), "{line}");
+    assert!(line.ends_with("..."), "{line}");
+    assert!(!line.contains(&"x".repeat(60)), "{line}");
+    assert!(line.len() < 120, "{line}");
+    let numbers: Vec<&str> = list
+        .lines()
+        .skip(1)
+        .map(|line| line.split('.').next().unwrap())
+        .collect();
+    assert_eq!(
+        numbers,
+        ["13", "12", "11", "10", "9", "8", "7", "6", "5", "4"],
+        "{list}"
+    );
 }
 
 #[cfg(unix)]

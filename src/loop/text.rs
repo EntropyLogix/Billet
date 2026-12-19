@@ -116,6 +116,7 @@ Internal forms, for agents, not for people:
     blt-loop navigate resume
     blt-loop navigate save [INSTRUCTION]
     blt-loop navigate load [N]
+    blt-loop navigate load --list
 
 When the notes have chapters, give the chapter for each topic and thread.
 While paused, only reads, remove, pause and resume work.

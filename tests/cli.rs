@@ -11963,6 +11963,7 @@ impl Closer {
             .arg(command)
             .env_remove("BLT_DIR")
             .env("PATH", test_paths::join(entries))
+            .env("XDG_CONFIG_HOME", self.d.join("xdg-config"))
             .env("XDG_STATE_HOME", self.d.join("xdg"))
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@t")
@@ -18737,6 +18738,7 @@ fn loop_pi_agent_dir_home_form_installs_checks_and_removes() {
             .env("PI_CODING_AGENT_DIR", "~/other-agent")
             .env("PATH", &path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -18790,6 +18792,7 @@ fn loop_pi_agent_dir_relative_forms_install_check_and_remove() {
                 .env("PI_CODING_AGENT_DIR", value)
                 .env("PATH", &path)
                 .env_remove("CLAUDE_CONFIG_DIR")
+                .env_remove("XDG_CONFIG_HOME")
                 .output()
                 .unwrap()
         };
@@ -32845,6 +32848,7 @@ fn loop_warns_when_the_versions_of_the_skill_and_blt_differ() {
         .env("HOME", &home)
         .env("PATH", &path)
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
     assert!(installed.status.success(), "{installed:?}");
@@ -32860,6 +32864,7 @@ fn loop_warns_when_the_versions_of_the_skill_and_blt_differ() {
             .args(args)
             .env("PATH", &path)
             .env("CURRENT_BLT", version)
+            .env_remove("XDG_CONFIG_HOME")
             .current_dir(&*d)
             .output()
             .unwrap()
@@ -32955,6 +32960,7 @@ fn loop_warns_when_the_versions_of_the_skill_and_blt_differ() {
         .env("HOME", &home)
         .env("PATH", &path)
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
     assert!(installed.status.success(), "{installed:?}");
@@ -32974,6 +32980,7 @@ fn loop_warns_when_the_versions_of_the_skill_and_blt_differ() {
         .env("HOME", &home)
         .env("PATH", &path)
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
     assert!(reinstalled.status.success(), "{reinstalled:?}");
@@ -33020,6 +33027,7 @@ fn loop_warning_write_failure_keeps_the_command() {
             .env("CURRENT_BLT", version)
             .env_remove("BLT_DIR")
             .env_remove("BLT_LOOP_INTERNAL")
+            .env_remove("XDG_CONFIG_HOME")
             .current_dir(&*d)
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
@@ -33156,7 +33164,10 @@ fn loop_install_and_uninstall() {
             fs::read_to_string(skill.join("SOURCE")).unwrap(),
             format!("{}/install.sh\n", source.display())
         );
-        let usage = Command::new(skill.join("bin/loop")).output().unwrap();
+        let usage = Command::new(skill.join("bin/loop"))
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap();
         assert!(String::from_utf8_lossy(&usage.stdout).contains("blt-loop dev ID "));
     }
     assert!(
@@ -33282,6 +33293,7 @@ fn loop_install_and_uninstall() {
     );
     let run = Command::new(other.join("blt-loop"))
         .arg("flow")
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
     assert!(
@@ -33336,6 +33348,7 @@ fn loop_install_checks_the_blt_loop_next_to_blt() {
             .env("HOME", &home)
             .env("PATH", test_paths::prepend(&[&first, &later]))
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -33499,6 +33512,7 @@ fn loop_install_places_the_pi_skill_when_needed() {
             .env("PI_CODING_AGENT_DIR", &*agent)
             .env("PATH", &path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -33562,6 +33576,7 @@ fn loop_install_places_the_pi_skill_when_needed() {
             .env("HOME", &*home)
             .env("PATH", &empty_path)
             .env_remove("PI_CODING_AGENT_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap();
         assert!(
@@ -33836,6 +33851,7 @@ fn loop_install_alias_refuses_bad_names_without_changes() {
             .env("HOME", &*home)
             .env("PATH", &path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -33970,6 +33986,7 @@ fn loop_install_alias_refuses_skill_name_from_skill_file() {
             .env("HOME", &home)
             .env("PATH", &path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -34164,6 +34181,7 @@ fn loop_install_alias_late_conflict_rolls_back() {
             .env("HOME", &*home)
             .env("PATH", &path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -34236,6 +34254,7 @@ fn loop_install_alias_link_failure_keeps_old_state() {
             .env("HOME", &home)
             .env("PATH", &path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -34306,6 +34325,7 @@ fn loop_install_uninstall_without_blt_on_path_from_checkout() {
             .env("HOME", &home)
             .env("PATH", search)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -34886,6 +34906,7 @@ fn powershell_install_script_installs_blt_loop_without_git_bash() {
 fn loop_version_flag_prints_the_package_version() {
     let o = Command::new(loop_binary())
         .arg("--version")
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -40017,6 +40038,7 @@ fn loop_install_warns_when_gh_is_missing() {
             .env("HOME", &*home)
             .env("PATH", path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap();
         (o.status.code(), String::from_utf8(o.stdout).unwrap())

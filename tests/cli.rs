@@ -7003,24 +7003,20 @@ fn set_mode(path: &Path, mode: u32) {
     let _ = (path, mode);
 }
 
+#[cfg(unix)]
 fn write_script(path: &Path, text: &str) {
-    #[cfg(unix)]
+    let mut child = Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
     {
-        let mut child = Command::new("sh")
-            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(path)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        {
-            let mut input = child.stdin.take().unwrap();
-            input.write_all(text.as_bytes()).unwrap();
-        }
-        let status = child.wait().unwrap();
-        assert!(status.success(), "write script {}", path.display());
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(text.as_bytes()).unwrap();
     }
-    #[cfg(not(unix))]
-    fs::write(path, text).unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "write script {}", path.display());
 }
 
 fn copy_executable(source: &Path, target: &Path) {

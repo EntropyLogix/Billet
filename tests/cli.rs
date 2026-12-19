@@ -13185,7 +13185,7 @@ fn process_args(pid: u32) -> Vec<Vec<u8>> {
     }
     #[cfg(target_os = "macos")]
     {
-        return mac_proc_args_env(pid).0;
+        mac_proc_args_env(pid).0
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -31774,6 +31774,7 @@ fn release_scripts_trust_only_published_checksums() {
             )
             .env("HOME", d.join("home"))
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };
@@ -32886,6 +32887,7 @@ fn loop_install_and_uninstall() {
             .env("HOME", &*home)
             .env("PATH", &path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .env_remove("PI_CODING_AGENT_DIR");
         if let Some(claude_dir) = claude_dir {
             command.env("CLAUDE_CONFIG_DIR", claude_dir);
@@ -33195,6 +33197,7 @@ fn loop_install_places_each_skill_where_config_looks() {
     let o = Command::new(source.join("install.sh"))
         .env("HOME", &*installed)
         .env("CLAUDE_CONFIG_DIR", &claude_cfg)
+        .env_remove("XDG_CONFIG_HOME")
         .env(
             "PATH",
             format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
@@ -33427,7 +33430,8 @@ fn loop_install_alias_files_and_removal() {
             .args(args)
             .env("HOME", &*home)
             .env("PATH", &path)
-            .env_remove("CLAUDE_CONFIG_DIR");
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME");
         if let Some(claude_dir) = claude_dir {
             command.env("CLAUDE_CONFIG_DIR", claude_dir);
         }
@@ -33861,6 +33865,7 @@ fn loop_install_alias_install_failures_keep_old_files() {
             .env("HOME", &home)
             .env("PATH", &path)
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap()
     };

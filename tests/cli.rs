@@ -4446,7 +4446,18 @@ fn copy_tree(from: &Path, to: &Path) {
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &target);
         } else {
-            fs::copy(entry.path(), &target).unwrap();
+            #[cfg(unix)]
+            let executable = {
+                use std::os::unix::fs::PermissionsExt;
+                entry.metadata().unwrap().permissions().mode() & 0o111 != 0
+            };
+            #[cfg(not(unix))]
+            let executable = false;
+            if executable {
+                copy_executable(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), &target).unwrap();
+            }
         }
     }
 }
@@ -6990,6 +7001,41 @@ fn set_mode(path: &Path, mode: u32) {
     }
     #[cfg(not(unix))]
     let _ = (path, mode);
+}
+
+fn write_script(path: &Path, text: &str) {
+    #[cfg(unix)]
+    {
+        let mut child = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let mut input = child.stdin.take().unwrap();
+            input.write_all(text.as_bytes()).unwrap();
+        }
+        let status = child.wait().unwrap();
+        assert!(status.success(), "write script {}", path.display());
+    }
+    #[cfg(not(unix))]
+    fs::write(path, text).unwrap();
+}
+
+fn copy_executable(source: &Path, target: &Path) {
+    #[cfg(unix)]
+    {
+        let status = Command::new("sh")
+            .args(["-c", "cp \"$1\" \"$2\" && chmod 755 \"$2\"", "sh"])
+            .arg(source)
+            .arg(target)
+            .status()
+            .unwrap();
+        assert!(status.success(), "copy executable {}", target.display());
+    }
+    #[cfg(not(unix))]
+    fs::copy(source, target).unwrap();
 }
 
 fn restore_modes(root: &Path) {
@@ -12091,8 +12137,7 @@ impl Closer {
         let bin = self.d.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let claude = bin.join("claude");
-        fs::write(&claude, FAKE_AGENT).unwrap();
-        set_mode(&claude, 0o755);
+        write_script(&claude, FAKE_AGENT);
         let skill = self.d.join("home/.claude/skills/blt-loop");
         fs::create_dir_all(&skill).unwrap();
         fs::write(skill.join("SKILL.md"), "skill\n").unwrap();
@@ -12935,8 +12980,7 @@ impl Supervised {
         fs::create_dir_all(&bin).unwrap();
         for agent in agents {
             let path = bin.join(agent);
-            fs::write(&path, FAKE_AGENT).unwrap();
-            set_mode(&path, 0o755);
+            write_script(&path, FAKE_AGENT);
         }
         let s = Supervised { main, root };
         for agent in agents {
@@ -14119,8 +14163,7 @@ fn cruise_setup_with(name: &str, agents: &[&str], dev: &str, closer: &str) -> Su
     }
     for agent in agents {
         let path = s.root.join("bin").join(agent);
-        fs::write(&path, CRUISE_AGENT).unwrap();
-        set_mode(&path, 0o755);
+        write_script(&path, CRUISE_AGENT);
     }
     let role = |agent: &str, model: &str, effort: &str| json!({"agent": agent, "model": model, "effort": effort});
     let dev: Value = serde_json::from_str(dev).unwrap();
@@ -16953,8 +16996,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let err = s.refused(&["work", &id], &[], "is not valid:");
     assert!(err.contains("\n- agent codex is not on PATH\n"), "{err}");
     let fake = s.root.join("bin/codex");
-    fs::write(&fake, FAKE_AGENT).unwrap();
-    set_mode(&fake, 0o755);
+    write_script(&fake, FAKE_AGENT);
     s.install_skill("codex");
     let out = s.legacy_ok(&["work", &id], &[]);
     assert!(
@@ -17583,7 +17625,7 @@ fn loop_renamed_command_next_quotes_script_and_args() {
         let place = n.main.join(place);
         fs::create_dir(&place).unwrap();
         let script = place.join(file);
-        fs::copy(loop_binary(), &script).unwrap();
+        copy_executable(&loop_binary(), &script);
         fs::write(n.main.join("VERSION"), env!("CARGO_PKG_VERSION")).unwrap();
         let link = place.join("linked");
         std::os::unix::fs::symlink(file, &link).unwrap();
@@ -17682,7 +17724,7 @@ fn loop_renamed_command_next_starts_design_from_a_script_with_a_line_break() {
             fs::copy(source.join(entry), skill.join(entry)).unwrap();
         }
         let script = skill.join("bin").join(file);
-        fs::copy(loop_binary(), &script).unwrap();
+        copy_executable(&loop_binary(), &script);
         let id = add(&d, "Design from a script with a line break");
         let before = tree_bytes_b23(&d.join(".blt"));
         let args = ["designer", &id];
@@ -17820,12 +17862,10 @@ fn loop_renamed_command_next_uses_same_script() {
     ok(&d, &["init", "--no-hooks"]);
     let stale = d.join("skills/blt-loop/bin/loop");
     fs::create_dir_all(stale.parent().unwrap()).unwrap();
-    fs::write(
+    write_script(
         &stale,
         "#!/bin/sh\nprintf 'unknown role: %s\\n' \"$1\" >&2\nexit 2\n",
-    )
-    .unwrap();
-    fs::set_permissions(&stale, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     std::os::unix::fs::symlink(&stale, d.join("blt-loop")).unwrap();
 
     let fresh = d.join("new-bin");
@@ -17981,8 +18021,7 @@ fn loop_file_accepts_agy_and_its_empty_effort() {
 fn loop_work_without_a_loop_file_in_agy_and_its_skill_check() {
     let s = Supervised::new("sagy-nofile", &[]);
     let fake = s.root.join("bin/agy");
-    fs::write(&fake, FAKE_AGENT).unwrap();
-    set_mode(&fake, 0o755);
+    write_script(&fake, FAKE_AGENT);
     let id = add(&s.main, "Agy work");
     let home = s.root.join("home");
     let err = s.refused(
@@ -18222,8 +18261,7 @@ fn loop_probe_runs_agy() {
 fn loop_work_without_a_loop_file_in_opencode_and_its_skill_check() {
     let s = Supervised::new("sopencode-nofile", &[]);
     let fake = s.root.join("bin/opencode");
-    fs::write(&fake, FAKE_AGENT).unwrap();
-    set_mode(&fake, 0o755);
+    write_script(&fake, FAKE_AGENT);
     let id = add(&s.main, "Opencode work");
     let home = s.root.join("home");
     let config = s.root.join("config");
@@ -18523,8 +18561,7 @@ fn loop_probe_runs_opencode() {
 fn loop_work_without_a_loop_file_in_devin_and_its_skill_check() {
     let s = Supervised::new("sdevin-nofile", &[]);
     let fake = s.root.join("bin/devin");
-    fs::write(&fake, FAKE_AGENT).unwrap();
-    set_mode(&fake, 0o755);
+    write_script(&fake, FAKE_AGENT);
     let id = add(&s.main, "Devin work");
     let home = s.root.join("home");
     let devin_env = [("DEVIN_TRACEPARENT", "00-trace-devin")];
@@ -18786,8 +18823,7 @@ fn loop_probe_runs_devin() {
 fn loop_work_without_a_loop_file_in_pi_and_its_skill_check() {
     let s = Supervised::new("spi-nofile", &[]);
     let fake = s.root.join("bin/pi");
-    fs::write(&fake, FAKE_AGENT).unwrap();
-    set_mode(&fake, 0o755);
+    write_script(&fake, FAKE_AGENT);
     let id = add(&s.main, "Pi work");
     let home = s.root.join("home");
     let custom = s.root.join("custom-pi");
@@ -18847,8 +18883,7 @@ fn loop_work_without_a_loop_file_in_pi_and_its_skill_check() {
 fn loop_pi_agent_dir_home_form_installs_checks_and_removes() {
     let s = Supervised::new("spi-home-dir", &[]);
     let fake = s.root.join("bin/pi");
-    fs::write(&fake, FAKE_AGENT).unwrap();
-    set_mode(&fake, 0o755);
+    write_script(&fake, FAKE_AGENT);
     let home = s.root.join("home");
     let other = home.join("other-agent");
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
@@ -18903,8 +18938,7 @@ fn loop_pi_agent_dir_relative_forms_install_check_and_remove() {
     for value in ["relative-agent", "./relative-agent"] {
         let s = Supervised::new("spi-relative-dir", &[]);
         let fake = s.root.join("bin/pi");
-        fs::write(&fake, FAKE_AGENT).unwrap();
-        set_mode(&fake, 0o755);
+        write_script(&fake, FAKE_AGENT);
         let home = s.root.join("home");
         let path = format!(
             "{}:{}:{}",
@@ -22374,12 +22408,10 @@ fn loop_session_wait_signals_a_question() {
         )
     };
     let notifier = s.root.join("bin").join(tool);
-    fs::write(
+    write_script(
         &notifier,
         "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$FAKE_DIR/notify.tmp\" && mv \"$FAKE_DIR/notify.tmp\" \"$FAKE_DIR/notify\"\n",
-    )
-    .unwrap();
-    set_mode(&notifier, 0o755);
+    );
     let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "question")]);
     assert!(
         out.contains(&format!("\nQuestion file: {question}\n")),
@@ -26609,8 +26641,7 @@ fn loop_closer_rebase_stops_on_git_failure_and_retries() {
     let old_tip = closer_git(&c.code, &["rev-parse", "HEAD"]);
     let target = closer_git(&c.main, &["rev-parse", "HEAD"]);
     let hook = c.main.join(".git/hooks/pre-rebase");
-    fs::write(&hook, "#!/bin/sh\nprintf 'rebase blocked\\n' >&2\nexit 1\n").unwrap();
-    set_mode(&hook, 0o755);
+    write_script(&hook, "#!/bin/sh\nprintf 'rebase blocked\\n' >&2\nexit 1\n");
     let result = c.blt_loop(&args);
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     let err = String::from_utf8(result.stderr).unwrap();
@@ -26639,8 +26670,7 @@ fn loop_closer_finish_failed_commit_keeps_index_and_reports_in_session() {
     fs::write(c.main.join("staged.txt"), "s\n").unwrap();
     closer_git(&c.main, &["add", "staged.txt"]);
     let hook = c.main.join(".git/hooks/pre-commit");
-    fs::write(&hook, "#!/bin/sh\necho blocked >&2\nexit 1\n").unwrap();
-    set_mode(&hook, 0o755);
+    write_script(&hook, "#!/bin/sh\necho blocked >&2\nexit 1\n");
     let head = closer_git(&c.main, &["rev-parse", "HEAD"]);
     let o = c.blt_loop(&["close", &c.id, "--finish", "--summary", "done"]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
@@ -26693,8 +26723,7 @@ fn loop_closer_finish_failed_commit_keeps_index_and_reports_in_session() {
         "{out}"
     );
     let hook = c.main.join(".git/hooks/pre-commit");
-    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    set_mode(&hook, 0o755);
+    write_script(&hook, "#!/bin/sh\nexit 1\n");
     let head = closer_git(&c.main, &["rev-parse", "HEAD"]);
     fs::write(c.d.join("go"), "").unwrap();
     let waited = c.session_wait();
@@ -28432,22 +28461,6 @@ fn archive_ready(name: &str) -> (TestDir, String, PathBuf) {
 }
 
 #[cfg(unix)]
-fn write_script(path: &Path, text: &str) {
-    let mut child = Command::new("sh")
-        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-        .arg(path)
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    {
-        let mut input = child.stdin.take().unwrap();
-        input.write_all(text.as_bytes()).unwrap();
-    }
-    let status = child.wait().unwrap();
-    assert!(status.success(), "write script {}", path.display());
-}
-
-#[cfg(unix)]
 fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
     let mut command = loop_command(dir, args, true);
     let path = command
@@ -28546,7 +28559,6 @@ fn loop_archive_refuses_edit_after_preflight() {
 #[cfg(unix)]
 #[test]
 fn loop_archive_rejects_commit_with_outside_hook_changes() {
-    use std::os::unix::fs::PermissionsExt;
     let d = archive_repo("loop-archive-outside-hook");
     let (id, docs) = archive_closed(&d, "Archive outside hook");
     fs::write(d.join("outside.txt"), "seed\n").unwrap();
@@ -28566,8 +28578,7 @@ fn loop_archive_rejects_commit_with_outside_hook_changes() {
     );
     fs::create_dir(d.join(".git/other-hooks")).unwrap();
     let hook = d.join(".git/other-hooks/pre-commit");
-    fs::write(&hook, "#!/bin/sh\ngit add -- outside.txt\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&hook, "#!/bin/sh\ngit add -- outside.txt\n");
     let output = blt_loop(&d, &["close", &id]);
     assert_eq!(output.status.code(), Some(2));
     let out = String::from_utf8_lossy(&output.stdout);
@@ -28591,7 +28602,6 @@ fn loop_archive_rejects_commit_with_outside_hook_changes() {
 #[cfg(unix)]
 #[test]
 fn loop_archive_commit_uses_linked_worktree_config() {
-    use std::os::unix::fs::PermissionsExt;
     let d = archive_repo("loop-archive-linked-config");
     let (id, main_docs) = archive_closed(&d, "Archive linked config");
     closer_git(&d, &["add", "."]);
@@ -28627,12 +28637,10 @@ fn loop_archive_commit_uses_linked_worktree_config() {
     fs::create_dir(&hooks).unwrap();
     let marker = base.with_file_name("linked-hook-ran");
     let hook = hooks.join("pre-commit");
-    fs::write(
+    write_script(
         &hook,
-        format!("#!/bin/sh\nprintf linked > '{}'\n", marker.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\nprintf linked > '{}'\n", marker.display()),
+    );
     closer_git(
         &linked,
         &["config", "--worktree", "core.hooksPath", "hooks"],
@@ -28799,7 +28807,7 @@ fn loop_archive_uses_the_built_in_summary_template() {
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let skill = d.join("skill");
     fs::create_dir_all(skill.join("bin")).unwrap();
-    fs::copy(loop_binary(), skill.join("bin/loop")).unwrap();
+    copy_executable(&loop_binary(), &skill.join("bin/loop"));
     let before = archive_snapshot(&d);
     let output = loop_command_at(&skill.join("bin/loop"), &d, &["archive", &id], true)
         .output()
@@ -28909,7 +28917,6 @@ fn link_target(d: &Path, issue_link: bool) -> PathBuf {
 #[cfg(unix)]
 #[test]
 fn loop_archive_retries_two_issues_after_commit_failure() {
-    use std::os::unix::fs::PermissionsExt;
     let d = archive_repo("loop-archive-retry");
     let (first, first_docs) = archive_closed(&d, "Archive retry one");
     let (second, second_docs) = archive_closed(&d, "Archive retry two");
@@ -28923,8 +28930,7 @@ fn loop_archive_retries_two_issues_after_commit_failure() {
     let head = closer_git(&d, &["rev-parse", "HEAD"]);
     let index = fs::read(d.join(".git/index")).unwrap();
     let hook = d.join(".git/hooks/pre-commit");
-    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&hook, "#!/bin/sh\nexit 1\n");
     let failed = blt_loop(&d, &["close", &first, &second]);
     assert_eq!(failed.status.code(), Some(2));
     let out = String::from_utf8_lossy(&failed.stdout);
@@ -28942,7 +28948,7 @@ fn loop_archive_retries_two_issues_after_commit_failure() {
     for docs in [&first_docs, &second_docs] {
         assert_eq!(archive_names(docs), vec!["summary.md".to_string()]);
     }
-    fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
+    write_script(&hook, "#!/bin/sh\nexit 0\n");
     let output = loop_ok(&d, &["close", &first, &second]);
     assert!(
         output.contains(&format!("{first}: archive committed")),
@@ -29566,7 +29572,6 @@ fn loop_archive_refuses_reopened_issue_before_swap() {
 #[cfg(unix)]
 #[test]
 fn loop_archive_rejects_unstaged_hook_changes_to_archive_files() {
-    use std::os::unix::fs::PermissionsExt;
     for script in [
         "printf 'draft\\n' >\"$BILLET_ARCHIVE_DOCS/draft.md\"",
         "printf 'rewritten\\n' >\"$BILLET_ARCHIVE_DOCS/summary.md\"",
@@ -29585,8 +29590,7 @@ fn loop_archive_rejects_unstaged_hook_changes_to_archive_files() {
         let head = closer_git(&d, &["rev-parse", "HEAD"]);
         let index = fs::read(d.join(".git/index")).unwrap();
         let hook = d.join(".git/hooks/pre-commit");
-        fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&hook, &format!("#!/bin/sh\n{script}\n"));
         let output = loop_command(&d, &["close", &id], true)
             .env("BILLET_ARCHIVE_DOCS", &docs)
             .output()
@@ -30387,18 +30391,15 @@ fn loop_close_archive_validates_summaries_and_warns_on_changes_needed() {
 #[cfg(unix)]
 #[test]
 fn loop_close_archive_refuses_hook_edit_to_issue_file() {
-    use std::os::unix::fs::PermissionsExt;
     let (d, id, docs) = archive_ready("loop-close-archive-issue-hook");
     let path = format!(".blt/closed/{}.md", key_of(&d, &id));
     closer_git(&d, &["config", "core.hooksPath", ".git/issue-hooks"]);
     fs::create_dir(d.join(".git/issue-hooks")).unwrap();
     let hook = d.join(".git/issue-hooks/pre-commit");
-    fs::write(
+    write_script(
         &hook,
-        format!("#!/bin/sh\nprintf '\\nlate hook edit\\n' >> {path}\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\nprintf '\\nlate hook edit\\n' >> {path}\n"),
+    );
     let before = archive_snapshot(&d);
     let summaries = archive_files(&docs);
     loop_refused(
@@ -31184,20 +31185,16 @@ fn release_workflow_trial_run_publishes_nothing() {
 #[cfg(unix)]
 #[test]
 fn release_script_refuses_before_network() {
-    use std::os::unix::fs::PermissionsExt;
     let d = dir("release-script");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let version = env!("CARGO_PKG_VERSION");
     let repo = d.join("repo");
     fs::create_dir_all(repo.join("packaging")).unwrap();
-    for name in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "README.md",
-        "packaging/check-release.sh",
-        "packaging/release.sh",
-    ] {
+    for name in ["Cargo.toml", "Cargo.lock", "README.md"] {
         fs::copy(root.join(name), repo.join(name)).unwrap();
+    }
+    for name in ["packaging/check-release.sh", "packaging/release.sh"] {
+        copy_executable(&root.join(name), &repo.join(name));
     }
     let git = |args: &[&str]| {
         let o = Command::new("git")
@@ -31237,27 +31234,23 @@ fn release_script_refuses_before_network() {
     }
     let stub = |dir: &Path, name: &str| {
         let p = dir.join(name);
-        fs::write(
+        write_script(
             &p,
-            format!(
+            &format!(
                 "#!/bin/sh\necho \"{name} $*\" >> '{}'\nexit 1\n",
                 log.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        );
     };
     let cargo = tools.join("cargo");
-    fs::write(
+    write_script(
         &cargo,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"cargo $*\" >> '{}'\n[ \"$1\" = clean ] && [ ! -e '{}' ] && exit 0\nexit 1\n",
             log.display(),
             d.join("clean-fails").display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     stub(&tools, "blt");
     let gh_out = d.join("gh-out");
     fs::create_dir_all(&gh_out).unwrap();
@@ -31265,40 +31258,34 @@ fn release_script_refuses_before_network() {
     let gh_in = d.join("gh-in");
     fs::create_dir_all(&gh_in).unwrap();
     let p = gh_in.join("gh");
-    fs::write(
+    write_script(
         &p,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"gh $*\" >> '{}'\n[ \"$*\" = \"auth status\" ]\n",
             log.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let git_off = d.join("git-off");
     fs::create_dir_all(&git_off).unwrap();
     let p = git_off.join("git");
-    fs::write(
+    write_script(
         &p,
-        format!(
+        &format!(
             "#!/bin/sh\n[ \"$1\" = ls-remote ] && exit 128\nexec '{}' \"$@\"\n",
             tools.join("git").display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let git_log = d.join("git-log");
     fs::create_dir_all(&git_log).unwrap();
     let p = git_log.join("git");
-    fs::write(
+    write_script(
         &p,
-        format!(
+        &format!(
             "#!/bin/sh\n[ \"$1\" = fetch ] && echo \"git $*\" >> '{}'\nexec '{}' \"$@\"\n",
             log.display(),
             tools.join("git").display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     let home = d.join("home");
     fs::create_dir_all(&home).unwrap();
@@ -31554,21 +31541,17 @@ struct ReleaseRun {
 
 #[cfg(target_os = "linux")]
 fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
-    use std::os::unix::fs::PermissionsExt;
     let d = dir("release-run");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo = d.join("repo");
     fs::create_dir_all(repo.join("packaging")).unwrap();
     fs::create_dir_all(repo.join(".blt")).unwrap();
     fs::write(repo.join(".blt/sealed"), "").unwrap();
-    for name in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "README.md",
-        "packaging/check-release.sh",
-        "packaging/release.sh",
-    ] {
+    for name in ["Cargo.toml", "Cargo.lock", "README.md"] {
         fs::copy(root.join(name), repo.join(name)).unwrap();
+    }
+    for name in ["packaging/check-release.sh", "packaging/release.sh"] {
+        copy_executable(&root.join(name), &repo.join(name));
     }
     let git = |args: &[&str]| {
         let o = Command::new("git")
@@ -31652,8 +31635,7 @@ fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
         ),
     ] {
         let p = tools.join(name);
-        fs::write(&p, text).unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&p, &text);
     }
     ReleaseRun {
         _d: d,
@@ -32034,7 +32016,7 @@ fn release_scripts_trust_only_published_checksums() {
     let staged = d.join("stage").join(&name);
     fs::create_dir_all(&staged).unwrap();
     fs::create_dir_all(&download).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_blt"), staged.join("blt")).unwrap();
+    copy_executable(Path::new(env!("CARGO_BIN_EXE_blt")), &staged.join("blt"));
     fs::copy(root.join("LICENSE"), staged.join("LICENSE")).unwrap();
     let archive = download.join(format!("{name}.tar.gz"));
     let pack = || {
@@ -32056,7 +32038,7 @@ fn release_scripts_trust_only_published_checksums() {
         .unwrap();
     assert!(copy.success());
     fs::create_dir_all(staged.join("loop/bin")).unwrap();
-    fs::copy(loop_binary(), staged.join("loop/bin/loop")).unwrap();
+    copy_executable(&loop_binary(), &staged.join("loop/bin/loop"));
     fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
     pack();
     let good = format!("{}  {name}.tar.gz\n", sha256_of(&archive));
@@ -32474,14 +32456,11 @@ fn release_install_alias_late_refusal_keeps_old_state() {
     fs::create_dir_all(&download).unwrap();
     fs::create_dir_all(staged.join("loop/bin")).unwrap();
     copy_tree(&root.join("loop"), &staged.join("loop"));
-    fs::copy(loop_binary(), staged.join("loop/bin/loop")).unwrap();
-    set_mode(&staged.join("loop/bin/loop"), 0o755);
-    fs::write(
-        staged.join("blt"),
+    copy_executable(&loop_binary(), &staged.join("loop/bin/loop"));
+    write_script(
+        &staged.join("blt"),
         "#!/bin/sh\nif [ \"$1\" = completion ]; then\n  printf '# old %s\\n' \"$2\"\n  exit 0\nfi\nprintf 'blt 9.9.9\\n'\n",
-    )
-    .unwrap();
-    set_mode(&staged.join("blt"), 0o755);
+    );
     let archive = download.join(format!("{name}.tar.gz"));
     let pack = || {
         let tar = Command::new("tar")
@@ -32556,12 +32535,10 @@ fn release_install_alias_late_refusal_keeps_old_state() {
     std::os::unix::fs::symlink(&completion_target, &bash_completion).unwrap();
     let before_home = tree_bytes_b23(&home);
     let before_bin = tree_bytes_b23(&bin);
-    fs::write(
-        staged.join("blt"),
+    write_script(
+        &staged.join("blt"),
         "#!/bin/sh\nif [ \"$1\" = completion ]; then\n  mkdir -p \"$HOME/.agents/skills/late\"\n  printf 'foreign\\n' >\"$HOME/.agents/skills/late/SKILL.md\"\n  printf '# new %s\\n' \"$2\"\n  exit 0\nfi\nprintf 'blt 9.9.9\\n'\n",
-    )
-    .unwrap();
-    set_mode(&staged.join("blt"), 0o755);
+    );
     pack();
     fs::write(&sums, format!("{}  {name}.tar.gz\n", sha256_of(&archive))).unwrap();
     let o = install(&["--version", version, "--dir", &bin_arg, "--alias", "late"]);
@@ -32954,19 +32931,17 @@ fn loop_warns_when_the_versions_of_the_skill_and_blt_differ() {
             .success()
     );
     let blt = tools.join("blt");
-    fs::write(
+    write_script(
         &blt,
         "#!/bin/sh\n[ \"$*\" = --version ] || exit 4\nprintf 'blt %s\\n' \"$CURRENT_BLT\"\n",
-    )
-    .unwrap();
+    );
     let blt_path = test_paths::path_entry(&tools)
         .join("blt")
         .to_string_lossy()
         .into_owned();
-    fs::set_permissions(&blt, fs::Permissions::from_mode(0o755)).unwrap();
     let path = test_paths::prepend(&[&home.join(".local/bin"), &tools]);
     fs::create_dir_all(share.join("bin")).unwrap();
-    fs::copy(loop_binary(), share.join("bin/loop")).unwrap();
+    copy_executable(&loop_binary(), &share.join("bin/loop"));
     fs::write(
         share.join("VERSION"),
         concat!(env!("CARGO_PKG_VERSION"), "\n"),
@@ -33141,12 +33116,10 @@ fn loop_warning_write_failure_keeps_the_command() {
     let tools = d.join("tools");
     fs::create_dir_all(&tools).unwrap();
     let blt = tools.join("blt");
-    fs::write(
+    write_script(
         &blt,
         "#!/bin/sh\n[ \"$*\" = --version ] || exit 4\nprintf 'blt %s\\n' \"$CURRENT_BLT\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&blt, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = test_paths::prepend(&[&tools]);
     let run = |version: &str, stderr: Option<fs::File>| {
         let mut command = Command::new(loop_binary());
@@ -33494,16 +33467,14 @@ fn loop_install_checks_the_blt_loop_next_to_blt() {
     refuse(&install());
 
     let fake = first.join("blt-loop");
-    fs::write(&fake, "#!/bin/sh\nprintf 'blt-loop 999.0.0\n'\n").unwrap();
-    set_mode(&fake, 0o755);
+    write_script(&fake, "#!/bin/sh\nprintf 'blt-loop 999.0.0\n'\n");
     refuse(&install());
 
     fs::remove_file(&fake).unwrap();
     std::os::unix::fs::symlink(loop_binary(), &fake).unwrap();
     let blt = first.join("blt");
     fs::remove_file(&blt).unwrap();
-    fs::write(&blt, "#!/bin/sh\nprintf 'blt 999.0.0\n'\n").unwrap();
-    set_mode(&blt, 0o755);
+    write_script(&blt, "#!/bin/sh\nprintf 'blt 999.0.0\n'\n");
     refuse(&install());
 }
 
@@ -34177,9 +34148,7 @@ fn loop_install_alias_install_failures_keep_old_files() {
     let work = root.join("loop");
     copy_tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("loop"), &work);
     fs::create_dir_all(work.join("bin")).unwrap();
-    fs::copy(loop_binary(), work.join("bin/loop")).unwrap();
-    set_mode(&work.join("bin/loop"), 0o755);
-    set_mode(&work.join("install.sh"), 0o755);
+    copy_executable(&loop_binary(), &work.join("bin/loop"));
     let bin = Path::new(env!("CARGO_BIN_EXE_blt")).parent().unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let install = |args: &[&str]| {
@@ -34538,8 +34507,7 @@ fn powershell_install_script_validates_alias_before_writes() {
         fs::create_dir_all(staged.join("loop/bin")).unwrap();
         fs::write(staged.join("blt.exe"), "blt exe\n").unwrap();
         copy_tree(&root.join("loop"), &staged.join("loop"));
-        fs::copy(loop_binary(), staged.join("loop/bin/loop.exe")).unwrap();
-        set_mode(&staged.join("loop/bin/loop.exe"), 0o755);
+        copy_executable(&loop_binary(), &staged.join("loop/bin/loop.exe"));
         fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
         let archive = download.join(format!("{name}.zip"));
         make_zip(&d.join("stage"), &name, &archive);
@@ -34815,10 +34783,12 @@ fn powershell_install_script_installs_blt_loop_without_git_bash() {
     fs::create_dir_all(&download).unwrap();
     let staged = d.join("stage").join(&name);
     fs::create_dir_all(staged.join("loop/bin")).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_blt"), staged.join("blt.exe")).unwrap();
+    copy_executable(
+        Path::new(env!("CARGO_BIN_EXE_blt")),
+        &staged.join("blt.exe"),
+    );
     copy_tree(&root.join("loop"), &staged.join("loop"));
-    fs::copy(loop_binary(), staged.join("loop/bin/loop.exe")).unwrap();
-    set_mode(&staged.join("loop/bin/loop.exe"), 0o755);
+    copy_executable(&loop_binary(), &staged.join("loop/bin/loop.exe"));
     fs::write(staged.join("loop/VERSION"), format!("{version}\n")).unwrap();
     let archive = download.join(format!("{name}.zip"));
     make_zip(&d.join("stage"), &name, &archive);
@@ -38815,8 +38785,7 @@ fn fork_tools_dir() -> &'static Path {
             std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_blt"), tools.join("blt")).unwrap();
             std::os::unix::fs::symlink(loop_binary(), tools.join("blt-loop")).unwrap();
             let fixture = tools.join("fixture-json");
-            fs::write(&fixture, fixture_json_shim()).unwrap();
-            set_mode(&fixture, 0o755);
+            write_script(&fixture, &fixture_json_shim());
             tools
         })
         .as_ref()
@@ -38941,8 +38910,7 @@ impl Fork {
         }
         let bin = d.join("bin");
         fs::create_dir(&bin).unwrap();
-        fs::write(bin.join("gh"), GH_SHIM).unwrap();
-        set_mode(&bin.join("gh"), 0o755);
+        write_script(&bin.join("gh"), GH_SHIM);
         Fork {
             _dir: dir,
             d,
@@ -40180,8 +40148,7 @@ fn loop_install_warns_when_gh_is_missing() {
     assert!(out.ends_with(warning), "{out}");
     assert_eq!(out.matches("need gh").count(), 1, "{out}");
     let shim = dir("installgh");
-    fs::write(shim.join("gh"), "#!/bin/sh\n").unwrap();
-    set_mode(&shim.join("gh"), 0o755);
+    write_script(&shim.join("gh"), "#!/bin/sh\n");
     let (code, out) = install(test_paths::prepend(&[&shim, fork_tools_dir()]), "installgh");
     assert_eq!(code, Some(0), "{out}");
     assert!(!out.contains("need gh"), "{out}");
@@ -40229,16 +40196,14 @@ fn loop_closer_second_finish_adds_no_second_code_commits_note() {
     c.merge_steps();
     let shim = dir("closer-close-shim");
     let flag = c.d.join("fail-close");
-    fs::write(
-        shim.join("blt"),
-        format!(
+    write_script(
+        &shim.join("blt"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = close ] && [ -f \"{}\" ]; then echo refused >&2; exit 1; fi\nexec {} \"$@\"\n",
             flag.display(),
             env!("CARGO_BIN_EXE_blt")
         ),
-    )
-    .unwrap();
-    set_mode(&shim.join("blt"), 0o755);
+    );
     let finish = |c: &Closer| {
         let mut command = c.loop_cmd(&["close", &c.id, "--finish", "--summary", "done"]);
         let path = command
@@ -40284,16 +40249,14 @@ fn loop_closer_names_contribute_when_the_archive_step_is_not_offered() {
     );
     c.merge_steps();
     let hook = c.main.join(".git/hooks/post-commit");
-    fs::write(
+    write_script(
         &hook,
-        format!(
+        &format!(
             "#!/bin/sh\n[ -f \"{flag}\" ] && exit 0\ntouch \"{flag}\"\nrm -rf \"{docs}\"\ngit add -A \"{docs}\"\ngit commit -q --amend --no-edit\n",
             flag = c.d.join("amended").display(),
             docs = c.root.join(format!(".blt/docs/{}", c.key)).display()
         ),
-    )
-    .unwrap();
-    set_mode(&hook, 0o755);
+    );
     let out = c.loop_ok(&["close", &c.id, "--finish", "--summary", "done"]);
     assert!(
         out.ends_with(&format!(
@@ -40616,16 +40579,14 @@ fn loop_closer_retries_the_worktree_finish_after_reopen() {
         let work = f.d.join("fork-b2");
         let fail = f.d.join("fail-close");
         let shim = f.d.join("bin/blt");
-        fs::write(
+        write_script(
             &shim,
-            format!(
+            &format!(
                 "#!/bin/sh\nif [ \"$1\" = close ] && [ -f \"{}\" ]; then exit 1; fi\nexec \"{}\" \"$@\"\n",
                 fail.display(),
                 env!("CARGO_BIN_EXE_blt")
             ),
-        )
-        .unwrap();
-        set_mode(&shim, 0o755);
+        );
         let mut commits = Vec::new();
         for round in [1, 2] {
             if round == 2 {
@@ -41212,12 +41173,10 @@ fn contribute_shim(f: &Fork, tag: &str, tool: &str, script: &str) -> Command {
         .unwrap();
     let shim = f.d.join(format!("shim-{tag}"));
     fs::create_dir(&shim).unwrap();
-    fs::write(
-        shim.join(tool),
-        format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_TOOL\" \"$@\"\n"),
-    )
-    .unwrap();
-    set_mode(&shim.join(tool), 0o755);
+    write_script(
+        &shim.join(tool),
+        &format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_TOOL\" \"$@\"\n"),
+    );
     command
         .env("BILLET_REAL_TOOL", real)
         .env("PATH", test_paths::prepend_to(&path, &[&shim]));
@@ -41846,12 +41805,10 @@ fn sync_shim(f: &Fork, tag: &str, tool: &str, script: &str) -> Command {
         .unwrap();
     let shim = f.d.join(format!("shim-{tag}"));
     fs::create_dir(&shim).unwrap();
-    fs::write(
-        shim.join(tool),
-        format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_TOOL\" \"$@\"\n"),
-    )
-    .unwrap();
-    set_mode(&shim.join(tool), 0o755);
+    write_script(
+        &shim.join(tool),
+        &format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_TOOL\" \"$@\"\n"),
+    );
     command
         .env("BILLET_REAL_TOOL", real_tool(tool))
         .env("PATH", test_paths::prepend_to(&path, &[&shim]));
@@ -42931,8 +42888,7 @@ impl Fork {
             .replace("@GH_DIR@", &self.d.display().to_string())
             .replace("@RBIN@", &bin.display().to_string())
             .replace("@REAL_BLT@", env!("CARGO_BIN_EXE_blt"));
-            fs::write(&path, shim).unwrap();
-            set_mode(&path, 0o755);
+            write_script(&path, &shim);
         }
         let owner_url = "https://example.test/OWNER/REPO.git";
         let fork_url = "https://example.test/CONTRIB/REPO.git";
@@ -42962,23 +42918,18 @@ impl Fork {
         }
         for name in ["python3", "python", "perl", "ruby", "node", "php"] {
             let path = bin.join(name);
-            fs::write(
+            write_script(
                 &path,
-                "#!/bin/sh\ntouch \"@GH_DIR@/interpreter-ran\"\nexit 99\n"
+                &"#!/bin/sh\ntouch \"@GH_DIR@/interpreter-ran\"\nexit 99\n"
                     .replace("@GH_DIR@", &self.d.display().to_string()),
-            )
-            .unwrap();
-            set_mode(&path, 0o755);
+            );
         }
         let fixture = bin.join("fixture-json");
-        fs::write(&fixture, fixture_json_shim()).unwrap();
-        set_mode(&fixture, 0o755);
+        write_script(&fixture, &fixture_json_shim());
         let hook = self.d.join("hook");
-        fs::write(&hook, RECEIVE_HOOK).unwrap();
-        set_mode(&hook, 0o755);
+        write_script(&hook, RECEIVE_HOOK);
         let syncer = self.d.join("mutate");
-        fs::write(&syncer, RECEIVE_SYNC_HEAD).unwrap();
-        set_mode(&syncer, 0o755);
+        write_script(&syncer, RECEIVE_SYNC_HEAD);
     }
 
     fn receive_loop_file(&self, text: &str) {
@@ -43363,12 +43314,10 @@ fn receive_git_wrapper_searches_current_dir_for_empty_path_entries() {
     let real_dir = f.d.join("real-bin");
     fs::create_dir(&real_dir).unwrap();
     let real = real_dir.join("git");
-    fs::write(
+    write_script(
         &real,
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >\"$GH_DIR/real-git-args\"\n",
-    )
-    .unwrap();
-    set_mode(&real, 0o755);
+    );
     let cwd = f.d.join("cwd");
     fs::create_dir(&cwd).unwrap();
     std::os::unix::fs::symlink(&real, cwd.join("git")).unwrap();
@@ -43519,12 +43468,10 @@ fn loop_receive_merges_a_fresh_issue_pull_request() {
             "sh -c 'touch $GH_DIR/evil-ran; cat'",
         ],
     );
-    fs::write(
-        f.owner.join(".git/hooks/post-checkout"),
+    write_script(
+        &f.owner.join(".git/hooks/post-checkout"),
         "#!/bin/sh\ntouch \"$GH_DIR/hook-ran\"\n",
-    )
-    .unwrap();
-    set_mode(&f.owner.join(".git/hooks/post-checkout"), 0o755);
+    );
     let id = ok(
         &f.fork,
         &[
@@ -43960,12 +43907,10 @@ fn loop_receive_open_to_closed_and_title_contract() {
         fs::write(dir.join("more.txt"), "more\n").unwrap();
     });
     f.write_pr_full(9, "moved", &sha, true, ("New title", "body", None));
-    fs::write(
-        f.d.join("mutate"),
+    write_script(
+        &f.d.join("mutate"),
         "#!/bin/sh\nfixture-json set-title \"$GH_DIR/pr-9.json\" changed > \"$GH_DIR/m.tmp\" && mv \"$GH_DIR/m.tmp\" \"$GH_DIR/pr-9.json\"\nrm -f \"$GH_DIR/mutate\"\n",
-    )
-    .unwrap();
-    set_mode(&f.d.join("mutate"), 0o755);
+    );
     f.write_runs(&[f.tracked_run(9, "moved", 557, "completed", json!("success"))]);
     fs::remove_file(f.d.join("merge-called")).unwrap();
     let (out, err) = f.receive_fail(&["receive", "9"]);
@@ -44482,12 +44427,10 @@ fn loop_receive_repairs_and_comments() {
         "{comments}"
     );
     fs::remove_file(f.d.join("comments.log")).unwrap();
-    fs::write(
-        f.d.join("mutate"),
+    write_script(
+        &f.d.join("mutate"),
         "#!/bin/sh\nfixture-json set-head \"$GH_DIR/pr-9.json\" 1111111111111111111111111111111111111111 > \"$GH_DIR/m.tmp\" && mv \"$GH_DIR/m.tmp\" \"$GH_DIR/pr-9.json\"\nrm -f \"$GH_DIR/mutate\"\n",
-    )
-    .unwrap();
-    set_mode(&f.d.join("mutate"), 0o755);
+    );
     f.write_pr(9, "noedit", &tip2, false);
     let o = f.receive(&["receive", "9"], Some("yes\n"));
     let (out, err) = (
@@ -46758,8 +46701,7 @@ fn loop_receive_audit_only_signal_cleans_up_worktree_and_lock() {
             agent_pid_file.display(),
             started.display()
         );
-        fs::write(f.d.join("rbin/claude"), script).unwrap();
-        set_mode(&f.d.join("rbin/claude"), 0o755);
+        write_script(&f.d.join("rbin/claude"), &script);
 
         let stdout_path = f.d.join("receive-stdout");
         let stderr_path = f.d.join("receive-stderr");
@@ -47850,15 +47792,13 @@ fn loop_receive_ci_wait_uses_loop_file() {
         }))
         .unwrap();
         fs::write(f_case.d.join("runs-green.json"), format!("{green_c}\n")).unwrap();
-        fs::write(
+        write_script(
             &gh_c,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$*\" in\n  *actions/workflows/ci.yml/runs*)\n    n=0\n    [ -f \"$GH_DIR/runs-poll\" ] && n=$(cat \"$GH_DIR/runs-poll\")\n    n=$((n + 1))\n    printf '%s\\n' \"$n\" >\"$GH_DIR/runs-poll\"\n    if [ \"$n\" -ge 2 ]; then\n      cp \"$GH_DIR/runs-green.json\" \"$GH_DIR/runs.json\"\n    fi\n    ;;\nesac\nexec '{}' \"$@\"\n",
                 gh_c_real.display()
             ),
-        )
-        .unwrap();
-        set_mode(&gh_c, 0o755);
+        );
         if let Some(text) = text {
             f_case.receive_loop_file(text);
         }
@@ -48301,12 +48241,10 @@ fn loop_receive_workflow_changes_needed_comment() {
     .enumerate()
     {
         if i == 3 {
-            fs::write(
-                f.d.join("mutate"),
+            write_script(
+                &f.d.join("mutate"),
                 "#!/bin/sh\nfixture-json set-head \"$GH_DIR/pr-7.json\" 1111111111111111111111111111111111111111 > \"$GH_DIR/m.tmp\" && mv \"$GH_DIR/m.tmp\" \"$GH_DIR/pr-7.json\"\nrm -f \"$GH_DIR/mutate\"\n",
-            )
-            .unwrap();
-            set_mode(&f.d.join("mutate"), 0o755);
+            );
         }
         let (out, err) = match input {
             Some(text) => f.receive_fail_stdin(args, text),
@@ -50804,16 +50742,12 @@ fn nav_files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
 
 #[cfg(unix)]
 fn nav_shim(dir: &Path, tool: &str, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     fs::create_dir_all(dir).unwrap();
     let file = dir.join(tool);
-    fs::write(
+    write_script(
         &file,
-        format!("#!/bin/sh\nfor last; do :; done\n{body}\nPATH=${{PATH#*:}} exec {tool} \"$@\"\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\nfor last; do :; done\n{body}\nPATH=${{PATH#*:}} exec {tool} \"$@\"\n"),
+    );
 }
 
 #[cfg(unix)]
@@ -51526,12 +51460,10 @@ fn loop_navigator_commit_hook_failure_restores_index_and_reports_reason() {
     git(&n.main, &["add", "staged.txt"]);
     fs::write(n.main.join("code.txt"), "changed\n").unwrap();
     let hook = n.main.join(".git/hooks/pre-commit");
-    fs::write(
+    write_script(
         &hook,
         "#!/bin/sh\necho \"blocked by pre-commit hook\" >&2\nexit 1\n",
-    )
-    .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let head = git(&n.main, &["rev-parse", "HEAD"]);
     let out = n.ok(&["topic", "hk"]);
     assert_eq!(
@@ -51548,8 +51480,7 @@ fn loop_navigator_commit_hook_failure_restores_index_and_reports_reason() {
     assert!(!status.contains("A  .navigator/topics/hk.md"), "{status}");
     assert_eq!(git(&n.main, &["show", ":staged.txt"]), "staged\n");
 
-    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&hook, "#!/bin/sh\nexit 1\n");
     assert_eq!(
         n.ok(&["commit"]),
         "Not committed: git commit exited with status 1\n"
@@ -51606,8 +51537,7 @@ fn loop_navigator_commit_failure_preserves_prestaged_notes_and_unborn_branch() {
     let staged_api = git(&n.main, &["show", ":.navigator/topics/api.md"]);
     n.ok(&["decide", "api", "Second"]);
     let hook = n.main.join(".git/hooks/pre-commit");
-    fs::write(&hook, "#!/bin/sh\necho \"blocked prestaged\" >&2\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&hook, "#!/bin/sh\necho \"blocked prestaged\" >&2\nexit 1\n");
     assert_eq!(n.ok(&["commit"]), "Not committed: blocked prestaged\n");
     let status = git(&n.main, &["status", "--short"]);
     assert!(status.contains("MM .navigator/topics/api.md\n"), "{status}");
@@ -51633,8 +51563,7 @@ fn loop_navigator_commit_failure_preserves_prestaged_notes_and_unborn_branch() {
     fs::write(unborn.join("other.txt"), "other\n").unwrap();
     git(&unborn, &["add", "other.txt"]);
     let hook = unborn.join(".git/hooks/pre-commit");
-    fs::write(&hook, "#!/bin/sh\necho \"blocked unborn\" >&2\nexit 1\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&hook, "#!/bin/sh\necho \"blocked unborn\" >&2\nexit 1\n");
     let out = n.ok(&["make"]);
     assert!(out.ends_with("Not committed: blocked unborn\n"), "{out}");
     let status = git(&unborn, &["status", "--short", "--untracked-files=all"]);
@@ -53689,26 +53618,22 @@ fn loop_receive_audit_only_cleans_agent_env() {
     let rel_dir = f.owner.parent().unwrap().join("rel-bin");
     fs::create_dir_all(&rel_dir).unwrap();
     let bad_claude = rel_dir.join("claude");
-    fs::write(
+    write_script(
         &bad_claude,
         "#!/bin/sh\necho RELATIVE_CLAUDE >&2\nexit 99\n",
-    )
-    .unwrap();
-    set_mode(&bad_claude, 0o755);
+    );
 
     let env_dump = f.d.join("agent-env-dump.txt");
     let path_dump = f.d.join("agent-path-dump.txt");
     let claude = f.d.join("rbin/claude");
-    fs::write(
+    write_script(
         &claude,
-        format!(
+        &format!(
             "#!/bin/sh\nenv > '{}'\nprintf '%s' \"$PATH\" > '{}'\nprintf 'All clear.\\n\\nVerdict: accepted\\n'\n",
             env_dump.display(),
             path_dump.display(),
         ),
-    )
-    .unwrap();
-    set_mode(&claude, 0o755);
+    );
 
     let mut cmd = f.receive_command(&["receive", "7", "--audit-only"]);
     let base_path = cmd
@@ -53784,15 +53709,13 @@ fn loop_receive_audit_only_timeouts_for_git_and_blt() {
         let tool_path = f.d.join("rbin").join(tool);
         let real_copy = f.d.join("rbin").join(format!("{tool}-real"));
         fs::rename(&tool_path, &real_copy).unwrap();
-        fs::write(
+        write_script(
             &tool_path,
-            format!(
+            &format!(
                 "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"{match_arg}\" ]; then\n    exit 124\n  fi\ndone\nexec '{}' \"$@\"\n",
                 real_copy.display()
             ),
-        )
-        .unwrap();
-        set_mode(&tool_path, 0o755);
+        );
 
         let (out, err) = f.receive_fail(&["receive", "7", "--audit-only"]);
         assert!(
@@ -53871,15 +53794,13 @@ fn loop_receive_take_timeouts() {
         let blt_path = f.d.join("rbin/blt");
         let blt_real = f.d.join("rbin/blt-real");
         fs::rename(&blt_path, &blt_real).unwrap();
-        fs::write(
+        write_script(
             &blt_path,
-            format!(
+            &format!(
                 "#!/bin/sh\nif [ \"$1\" = check ]; then\n  exit 124\nfi\nexec '{}' \"$@\"\n",
                 blt_real.display()
             ),
-        )
-        .unwrap();
-        set_mode(&blt_path, 0o755);
+        );
         let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
         assert!(
             err.contains(
@@ -53914,12 +53835,10 @@ fn loop_receive_take_timeouts() {
         f.receive_setup();
         f.receive_loop_file(r#"{"receive":{"ci_wait_seconds":1}}"#);
         let awk_poison = f.d.join("rbin/awk");
-        fs::write(
+        write_script(
             &awk_poison,
             "#!/bin/sh\ntouch \"$GH_DIR/awk-ran\"\nexit 99\n",
-        )
-        .unwrap();
-        set_mode(&awk_poison, 0o755);
+        );
         let sha = f.pr_branch("work", |dir| {
             fs::write(dir.join("feature.txt"), "feature\n").unwrap();
         });
@@ -53932,15 +53851,13 @@ fn loop_receive_take_timeouts() {
         let git_path = f.d.join("rbin/git");
         let git_real = f.d.join("rbin/git-real");
         fs::rename(&git_path, &git_real).unwrap();
-        fs::write(
+        write_script(
             &git_path,
-            format!(
+            &format!(
                 "#!/bin/sh\nif [ \"$1\" = push ]; then\n  touch \"$GH_DIR/push-started\"\n  sleep 30 &\n  child=$!\n  printf '%s\\n' \"$child\" >\"$GH_DIR/hanging-git-pid\"\n  wait \"$child\"\nfi\nexec '{}' \"$@\"\n",
                 git_real.display()
             ),
-        )
-        .unwrap();
-        set_mode(&git_path, 0o755);
+        );
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_watch = stop.clone();
         let watch_path = f.d.join("push-started");
@@ -53993,15 +53910,13 @@ fn loop_receive_take_timeouts() {
         let gh_path = f.d.join("rbin/gh");
         let gh_real = f.d.join("rbin/gh-real");
         fs::rename(&gh_path, &gh_real).unwrap();
-        fs::write(
+        write_script(
             &gh_path,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$*\" in\n  *actions/workflows/ci.yml/runs*)\n    n=0\n    [ -f \"$GH_DIR/wait-hit\" ] && n=$(cat \"$GH_DIR/wait-hit\")\n    n=$((n + 1))\n    printf '%s\\n' \"$n\" >\"$GH_DIR/wait-hit\"\n    [ \"$n\" -ge 2 ] && exit 124\n    ;;\nesac\nexec '{}' \"$@\"\n",
                 gh_real.display()
             ),
-        )
-        .unwrap();
-        set_mode(&gh_path, 0o755);
+        );
         let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
         assert!(
             err.contains("ci for the head of pull request 7 did not finish in time."),
@@ -54029,15 +53944,13 @@ fn loop_receive_take_timeouts() {
         let gh_path = f.d.join("rbin/gh");
         let gh_real = f.d.join("rbin/gh-real");
         fs::rename(&gh_path, &gh_real).unwrap();
-        fs::write(
+        write_script(
             &gh_path,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$*\" in\n  */approve*) exit 124 ;;\nesac\nexec '{}' \"$@\"\n",
                 gh_real.display()
             ),
-        )
-        .unwrap();
-        set_mode(&gh_path, 0o755);
+        );
         let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
         assert!(
             err.contains("the approval of ci run 555 did not answer in time; the approval may already be on GitHub."),
@@ -54061,15 +53974,13 @@ fn loop_receive_take_timeouts() {
         let gh_path = f.d.join("rbin/gh");
         let gh_real = f.d.join("rbin/gh-real");
         fs::rename(&gh_path, &gh_real).unwrap();
-        fs::write(
+        write_script(
             &gh_path,
-            format!(
+            &format!(
                 "#!/bin/sh\nif [ \"$1\" = pr ] && [ \"$2\" = merge ]; then\n  case \"$*\" in *--help*) ;; *) exit 124 ;; esac\nfi\nexec '{}' \"$@\"\n",
                 gh_real.display()
             ),
-        )
-        .unwrap();
-        set_mode(&gh_path, 0o755);
+        );
         let (out, err) = f.receive_fail(&["receive", "7", "--no-audit"]);
         assert!(
             err.contains(
@@ -54095,15 +54006,13 @@ fn loop_receive_take_timeouts() {
         let git_path = f.d.join("rbin/git");
         let git_real = f.d.join("rbin/git-real");
         fs::rename(&git_path, &git_real).unwrap();
-        fs::write(
+        write_script(
             &git_path,
-            format!(
+            &format!(
                 "#!/bin/sh\nif [ -f \"$GH_DIR/merge-called\" ] && [ \"$1\" = -C ] && [ \"$2\" = \"$(cat \"$GH_DIR/owner-path\")\" ] && [ \"$3\" = fetch ]; then exit 124; fi\nexec '{}' \"$@\"\n",
                 git_real.display()
             ),
-        )
-        .unwrap();
-        set_mode(&git_path, 0o755);
+        );
         let o = f.receive(&["receive", "7", "--no-audit"], None);
         let out = String::from_utf8_lossy(&o.stdout).to_string();
         let err = String::from_utf8_lossy(&o.stderr).to_string();
@@ -54133,16 +54042,14 @@ fn loop_receive_signal_during_take_cleans_up() {
     let gh_path = f.d.join("rbin/gh");
     let gh_real = f.d.join("rbin/gh-real");
     fs::rename(&gh_path, &gh_real).unwrap();
-    fs::write(
+    write_script(
         &gh_path,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \"$*\" in\n  *actions/workflows/ci.yml/runs*)\n    touch '{}'\n    ;;\nesac\nexec '{}' \"$@\"\n",
             ready.display(),
             gh_real.display()
         ),
-    )
-    .unwrap();
-    set_mode(&gh_path, 0o755);
+    );
     let stdout_path = f.d.join("receive-stdout");
     let stderr_path = f.d.join("receive-stderr");
     let output = || {
@@ -55684,12 +55591,10 @@ fn loop_accept_refuses_git_operations() {
     closer_git(&c.code, &["reset", "-q", "--hard"]);
 
     let editor = c.d.join("seq-editor.sh");
-    fs::write(
+    write_script(
         &editor,
         "#!/bin/sh\nset -e\nsed 's/^pick/edit/' \"$1\" > \"$1.tmp\"\nmv \"$1.tmp\" \"$1\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let o = closer_git_env(
         &c.code,
         &["rebase", "-i", "HEAD~1"],
@@ -55872,15 +55777,13 @@ fn loop_accept_refuses_when_checked_fingerprint_fails() {
     let c = Closer::new("accept-checked-fp", "main", false, true, false);
     let shim = c.d.join("git-shim");
     fs::create_dir(&shim).unwrap();
-    fs::write(
-        shim.join("git"),
-        format!(
+    write_script(
+        &shim.join("git"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = \"diff\" ] && [ \"$2\" = \"--binary\" ]; then exit 1; fi\nexec {} \"$@\"\n",
             real_git.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let mut entries: Vec<PathBuf> = vec![
         shim.clone(),
         loop_shim_dir().to_path_buf(),
@@ -55943,17 +55846,15 @@ fn loop_accept_refuses_when_git_cannot_hash_full_lf_path() {
         .unwrap();
     let shim = c.d.join("git-shim");
     fs::create_dir(&shim).unwrap();
-    fs::write(
-        shim.join("git"),
+    write_script(
+        &shim.join("git"),
         r#"#!/bin/sh
 if [ "$1" = hash-object ] && [ "$2" = -- ] && [ "$3" = "$BLT_TEST_LF_PATH" ]; then
     exit 128
 fi
 exec "$BLT_TEST_REAL_GIT" "$@"
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = test_paths::join(
         [
             shim.clone(),
@@ -63224,8 +63125,7 @@ fn cruise_dir(s: &Supervised) -> PathBuf {
 #[cfg(unix)]
 fn install_test_bin(s: &Supervised, name: &str, body: &str) {
     let path = s.root.join("bin").join(name);
-    fs::write(&path, body).unwrap();
-    set_mode(&path, 0o755);
+    write_script(&path, body);
 }
 
 #[cfg(unix)]

@@ -593,8 +593,11 @@ Each step stops on an error:
    `packaging/check-release.sh 1.3.0` passes, and the tag `v1.3.0` does not
    exist here or on `origin`.
 2. Run the gates: `cargo fmt --check`,
-   `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`
-   and `cargo package --locked --target-dir target/package-check`. The package
+   `cargo clippy --locked --all-targets -- -D warnings`,
+   `cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
+   when the `x86_64-pc-windows-msvc` Rust target is installed (when it is not,
+   the script says so in one line and goes on), `cargo test --locked` and
+   `cargo package --locked --target-dir target/package-check`. The package
    check builds in `target/package-check`, not `target`.
 3. Ask, then push `main` and wait for its `ci` run.
 4. Start a trial run of `.github/workflows/release.yml` on `main` and wait for

@@ -112,6 +112,16 @@ step "Gates"
 cargo clean -p blt
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
+windows_target=x86_64-pc-windows-msvc
+windows_lib=
+if command -v rustc >/dev/null 2>&1; then
+    windows_lib=$(rustc --print target-libdir --target "$windows_target" 2>/dev/null) || windows_lib=
+fi
+if [ -n "$windows_lib" ] && [ -d "$windows_lib" ]; then
+    cargo clippy --locked --all-targets --target "$windows_target" -- -D warnings
+else
+    echo "release: Rust target $windows_target is not installed; skip its clippy check"
+fi
 cargo test --locked
 cargo package --locked --target-dir "$package_target"
 

@@ -31627,7 +31627,15 @@ fn release_run(runs: &[(&str, &str)]) -> ReleaseRun {
         (
             "cargo",
             format!(
-                "#!/bin/sh\necho \"cargo $*\" >> '{log_text}'\n[ \"$1\" = publish ] && [ -e '{}/publish-fails' ] && exit 101\n[ \"$1\" = package ] || exit 0\nwhile [ -e '{hold_text}' ]; do sleep 0.1; done\n",
+                "#!/bin/sh\necho \"cargo $*\" >> '{log_text}'\n[ \"$1\" = publish ] && [ -e '{}/publish-fails' ] && exit 101\nif [ \"$1\" = clippy ] && [ -e '{}/windows-clippy-fails' ]; then\ncase \"$*\" in\n*\"--target x86_64-pc-windows-msvc\"*) exit 1 ;;\nesac\nfi\n[ \"$1\" = package ] || exit 0\nwhile [ -e '{hold_text}' ]; do sleep 0.1; done\n",
+                state.display(),
+                state.display()
+            ),
+        ),
+        (
+            "rustc",
+            format!(
+                "#!/bin/sh\necho \"rustc $*\" >> '{log_text}'\n[ \"$*\" = \"--print target-libdir --target x86_64-pc-windows-msvc\" ] || exit 1\ncat '{}/windows-lib' 2>/dev/null || exit 1\n",
                 state.display()
             ),
         ),
@@ -31667,6 +31675,20 @@ impl ReleaseRun {
 
     fn calls(&self) -> String {
         fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    fn set_windows_target(&self, installed: bool) {
+        let lib = self.state.join("windows-target-lib");
+        if installed {
+            fs::create_dir_all(&lib).unwrap();
+        } else {
+            let _ = fs::remove_dir_all(&lib);
+        }
+        fs::write(
+            self.state.join("windows-lib"),
+            format!("{}\n", lib.display()),
+        )
+        .unwrap();
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -31751,6 +31773,68 @@ impl ReleaseRun {
         let status = child.wait().unwrap();
         (status.code(), out)
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_runs_windows_clippy_when_the_target_is_installed() {
+    let r = release_run(&[]);
+    r.set_windows_target(true);
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(0), "{out}");
+    let calls = r.calls();
+    let host = "cargo clippy --locked --all-targets -- -D warnings\n";
+    let windows =
+        "cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings\n";
+    let host_at = calls.find(host).unwrap_or_else(|| panic!("{calls}"));
+    let windows_at = calls.find(windows).unwrap_or_else(|| panic!("{calls}"));
+    let test_at = calls
+        .find("cargo test --locked\n")
+        .unwrap_or_else(|| panic!("{calls}"));
+    assert!(host_at < windows_at && windows_at < test_at, "{calls}");
+    assert!(!out.contains("is not installed"), "{out}");
+    assert!(out.contains("== Push main"), "{out}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_skips_windows_clippy_when_the_target_is_not_installed() {
+    let r = release_run(&[]);
+    r.set_windows_target(false);
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(0), "{out}");
+    let line =
+        "release: Rust target x86_64-pc-windows-msvc is not installed; skip its clippy check";
+    assert_eq!(out.lines().filter(|l| *l == line).count(), 1, "{out}");
+    assert!(
+        !r.calls().contains(
+            "cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings"
+        ),
+        "{}",
+        r.calls()
+    );
+    assert!(out.contains("== Push main"), "{out}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn release_script_stops_when_windows_clippy_fails() {
+    let r = release_run(&[]);
+    r.set_windows_target(true);
+    fs::write(r.state.join("windows-clippy-fails"), "").unwrap();
+    let (code, out) = r.run(None);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("== Gates"), "{out}");
+    assert!(!out.contains("== Push main"), "{out}");
+    let calls = r.calls();
+    assert!(
+        calls.contains(
+            "cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings\n"
+        ),
+        "{calls}"
+    );
+    assert!(!calls.contains("cargo test --locked"), "{calls}");
+    assert!(!calls.contains("gh run"), "{calls}");
 }
 
 #[cfg(target_os = "linux")]

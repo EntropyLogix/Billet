@@ -89,8 +89,19 @@ fn parse_options(args: &[OsString]) -> Result<Options, u8> {
                 }
                 index += 2;
             }
-            _ if arg.starts_with(b"-") => return Err(deny(USAGE, &[])),
+            _ if arg.starts_with(b"-") => {
+                return Err(deny(
+                    USAGE,
+                    &[b"Next: blt-loop navigate cruise ID...".to_vec()],
+                ));
+            }
             _ => {
+                if arg.is_empty() || arg.iter().copied().any(text::c_space) {
+                    return Err(deny(
+                        USAGE,
+                        &[b"Next: blt-loop navigate cruise ID...".to_vec()],
+                    ));
+                }
                 options.ids.push(String::from_utf8_lossy(arg).into_owned());
                 index += 1;
             }
@@ -385,8 +396,22 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     if rest
         .first()
+        .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
+    {
+        io::stdout().write_all(text::USAGE.as_bytes())?;
+        return Ok(0);
+    }
+    if rest
+        .first()
         .is_some_and(|arg| arg.as_encoded_bytes() == b"stop")
     {
+        if rest
+            .get(1)
+            .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
+        {
+            io::stdout().write_all(text::USAGE.as_bytes())?;
+            return Ok(0);
+        }
         return stop_command(&rest[1..], self_path);
     }
     let options = match parse_options(rest) {
@@ -665,7 +690,10 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     for arg in args {
         let bytes = arg.as_encoded_bytes();
         if bytes.starts_with(b"-") || bytes.is_empty() {
-            return Ok(deny(USAGE, &[]));
+            return Ok(deny(
+                USAGE,
+                &[b"Next: blt-loop navigate cruise stop [ID...]".to_vec()],
+            ));
         }
         ids.push(String::from_utf8_lossy(bytes).into_owned());
     }

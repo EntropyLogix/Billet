@@ -1176,6 +1176,12 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
     {
         return Ok(code);
     }
+    if !issue::valid_id(id.as_os_str()) {
+        return Ok(deny(
+            usage,
+            &[b"Next: blt-loop session start ID ROLE".to_vec()],
+        ));
+    }
     let mut run = match Run::load(id.as_os_str(), here, self_path) {
         Ok(run) => run,
         Err(code) => return Ok(code),
@@ -1323,6 +1329,12 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
             number = Some(&rest[3]);
         }
         _ => return Ok(deny(usage, &[])),
+    }
+    if !issue::valid_id(rest[0].as_os_str()) {
+        return Ok(deny(
+            usage,
+            &[b"Next: blt-loop session one ID ROLE".to_vec()],
+        ));
     }
     let mut run = match Run::load(rest[0].as_os_str(), here, self_path) {
         Ok(run) => run,
@@ -1555,6 +1567,9 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
     let Ok(limit) = limit_text.parse::<u64>() else {
         return Ok(deny(usage, &[]));
     };
+    if !issue::valid_id(rest[0].as_os_str()) {
+        return Ok(deny(usage, &[b"Next: blt-loop session wait ID".to_vec()]));
+    }
     let mut run = match Run::load(rest[0].as_os_str(), here, self_path) {
         Ok(run) => run,
         Err(code) => return Ok(code),
@@ -1619,6 +1634,12 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
     let usage = b"usage: blt-loop session answer ID QUESTION-FILE (the answer on standard input)";
     if rest.len() != 2 {
         return Ok(deny(usage, &[]));
+    }
+    if !issue::valid_id(rest[0].as_os_str()) {
+        return Ok(deny(
+            usage,
+            &[b"Next: blt-loop session answer ID QUESTION-FILE".to_vec()],
+        ));
     }
     let run = match Run::load(rest[0].as_os_str(), here, self_path) {
         Ok(run) => run,
@@ -1810,6 +1831,12 @@ pub(crate) fn stop_sessions_of(issue: &Issue) -> io::Result<Vec<(String, String)
 fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
     if rest.len() != 1 {
         return Ok(deny(b"usage: blt-loop session stop ID", &[]));
+    }
+    if !issue::valid_id(rest[0].as_os_str()) {
+        return Ok(deny(
+            b"usage: blt-loop session stop ID",
+            &[b"Next: blt-loop session stop ID".to_vec()],
+        ));
     }
     let mut run = match Run::load(rest[0].as_os_str(), here, self_path) {
         Ok(run) => run,
@@ -2012,6 +2039,20 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         ));
     };
     let form_bytes = form.as_encoded_bytes();
+    if matches!(form_bytes, b"-h" | b"--help") {
+        io::stdout().write_all(text::USAGE.as_bytes())?;
+        return Ok(0);
+    }
+    if matches!(
+        form_bytes,
+        b"start" | b"one" | b"wait" | b"answer" | b"stop"
+    ) && rest
+        .first()
+        .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
+    {
+        io::stdout().write_all(text::USAGE.as_bytes())?;
+        return Ok(0);
+    }
     if matches!(form_bytes, b"start" | b"one")
         && rest.len() >= 2
         && matches!(rest[1].as_encoded_bytes(), b"designer" | b"architect")

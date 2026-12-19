@@ -269,6 +269,20 @@ pub fn working_dir_and_tools() -> Result<PathBuf, u8> {
     Ok(here)
 }
 
+pub(crate) fn id_not_option(id: &OsStr) -> bool {
+    let bytes = id.as_encoded_bytes();
+    !bytes.is_empty() && !bytes.starts_with(b"-")
+}
+
+pub(crate) fn valid_id(id: &OsStr) -> bool {
+    id_not_option(id)
+        && !id
+            .as_encoded_bytes()
+            .iter()
+            .copied()
+            .any(crate::text::c_space)
+}
+
 pub fn load(id: &OsStr, here: &Path) -> Result<Issue, u8> {
     let (root, blt_dir) = locate(here)?;
     load_at(id, root, blt_dir)
@@ -285,6 +299,22 @@ pub(crate) fn load_at(id: &OsStr, root: PathBuf, blt_dir: Option<Vec<u8>>) -> Re
     let _ = io::stderr().write_all(&out.stderr);
     if !out.status.success() {
         return Err(2);
+    }
+    let info = serde_json::from_slice::<Value>(&out.stdout).ok();
+    let valid = info.as_ref().is_some_and(|info| {
+        info.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty())
+            && info
+                .get("docs_dir")
+                .and_then(Value::as_str)
+                .is_some_and(|docs| !docs.is_empty())
+    });
+    if !valid {
+        return Err(deny(
+            b"blt show returned no issue.",
+            Some(b"run blt-loop --help to see the issue ID forms"),
+        ));
     }
     Ok(decode_issue(&out.stdout, root, blt_dir))
 }

@@ -1382,6 +1382,12 @@ pub fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             return refuse(b"usage: blt-loop status [ID [ROUND]]");
         }
     }
+    if !issue::valid_id(args[0].as_os_str()) {
+        return crate::refuse(
+            b"usage: blt-loop status [ID [ROUND]]",
+            Some(b"blt-loop status ID"),
+        );
+    }
     let issue = match issue::load(args[0].as_os_str(), &here) {
         Ok(issue) => issue,
         Err(code) => return Ok(code),

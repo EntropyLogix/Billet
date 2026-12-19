@@ -204,6 +204,13 @@ fn run() -> io::Result<u8> {
         io::stdout().write_all(text::USAGE.as_bytes())?;
         return Ok(0);
     };
+    if rest
+        .first()
+        .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
+    {
+        io::stdout().write_all(text::USAGE.as_bytes())?;
+        return Ok(0);
+    }
     match command.as_encoded_bytes() {
         b"-h" | b"--help" | b"help" => {
             io::stdout().write_all(text::USAGE.as_bytes())?;

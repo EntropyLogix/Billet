@@ -1531,10 +1531,10 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         match arg.as_encoded_bytes() {
             b"--force" => force = true,
             bytes if bytes.starts_with(b"-") => {
-                return crate::refuse(USAGE, None);
+                return crate::refuse(USAGE, Some(b"blt-loop contribute ID"));
             }
             _ if id_arg.is_some() => {
-                return crate::refuse(USAGE, None);
+                return crate::refuse(USAGE, Some(b"blt-loop contribute ID"));
             }
             _ => {
                 if !arg.is_empty() {
@@ -1544,7 +1544,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         }
     }
     let Some(id_arg) = id_arg else {
-        return crate::refuse(USAGE, None);
+        return crate::refuse(USAGE, Some(b"blt-loop contribute ID"));
     };
     let (root, registry) = match issue::locate(&here) {
         Ok(found) => found,

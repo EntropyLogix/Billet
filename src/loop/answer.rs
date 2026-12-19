@@ -76,6 +76,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     if args.len() < 2 {
         return crate::refuse(usage, None);
     }
+    if !issue::valid_id(args[0].as_os_str()) {
+        return crate::refuse(usage, Some(b"blt-loop answer ID ANSWER --reason TEXT"));
+    }
     let id = args[0].to_string_lossy().into_owned();
     let answer = args[1].to_string_lossy().into_owned();
     let mut keys: Vec<(String, String)> = Vec::new();

@@ -79,6 +79,14 @@ pub(crate) fn run(role: Role, args: &[OsString], self_path: &Path) -> io::Result
         );
     }
     let id = args[0].as_os_str();
+    if !issue::valid_id(id) {
+        let name = issue::role_command(role.name());
+        let usage = format!("usage: blt-loop {name} ID");
+        return refuse(
+            usage.as_bytes(),
+            Some(format!("blt-loop {name} ID").as_bytes()),
+        );
+    }
     let loop_name = issue::loop_name(self_path);
     let loaded = issue::load(id, &here);
     run_loaded(role, loaded, &loop_name, self_path)

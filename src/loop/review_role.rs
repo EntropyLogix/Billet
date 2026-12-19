@@ -687,6 +687,9 @@ pub(crate) fn dev(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         return refuse(b"usage: blt-loop dev ID", None);
     }
     let id = args[0].as_os_str();
+    if !issue::valid_id(id) {
+        return refuse(b"usage: blt-loop dev ID", Some(b"blt-loop dev ID"));
+    }
     let code = code_at(&here);
     let (root, blt_dir) = match issue::locate(&here) {
         Ok(found) => found,
@@ -1478,6 +1481,9 @@ pub(crate) fn audit(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     };
     if args.is_empty() {
         return refuse(AUDIT_USAGE, None);
+    }
+    if !issue::id_not_option(args[0].as_os_str()) {
+        return refuse(AUDIT_USAGE, Some(b"blt-loop audit ID"));
     }
     if args
         .iter()

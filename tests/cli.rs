@@ -13378,6 +13378,142 @@ fn gone(pid: &str) -> bool {
 
 #[cfg(unix)]
 #[test]
+fn loop_id_commands_reject_help_and_bad_ids_without_writing() {
+    let s = Supervised::new("sidhelp", &["claude"]);
+    let profile = format!(
+        r#"{{"supervisor":{{"default":"one","profiles":{{"one":{}}}}}}}"#,
+        profile_json("", "claude")
+    );
+    s.write_loop_file(&profile);
+    let id = add(&s.main, "ID help");
+    let env = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "sup-1"),
+    ];
+    let snapshot = || (tree_bytes_b23(&s.main), tree_bytes_b23(&s.root));
+    let usage = s.run(&["--help"], &env);
+    assert!(usage.status.success());
+    let usage = String::from_utf8(usage.stdout).unwrap();
+    assert!(usage.starts_with("Usage:\n"), "{usage}");
+    for args in [
+        vec!["work", "--help"],
+        vec!["work", "-h"],
+        vec!["work", &id, "--help"],
+        vec!["dev", "--help"],
+        vec!["dev", "-h"],
+        vec!["design", "--help"],
+        vec!["arch", "--help"],
+        vec!["audit", "--help"],
+        vec!["status", "--help"],
+        vec!["status", "-h"],
+        vec!["report", "--help"],
+        vec!["accept", "--help"],
+        vec!["contribute", "--help"],
+        vec!["archive", "--help"],
+        vec!["close", "--help"],
+        vec!["session", "start", "--help", "dev"],
+        vec!["session", "one", "--help", "dev"],
+        vec!["session", "wait", "--help"],
+        vec!["session", "stop", "--help"],
+        vec!["session", "answer", "--help", "x"],
+        vec!["navigate", "cruise", "--help"],
+        vec!["navigate", "cruise", "stop", "--help"],
+    ] {
+        let before = snapshot();
+        let o = s.run(&args, &env);
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&o.stdout), usage, "{args:?}");
+        assert!(
+            o.stderr.is_empty(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(snapshot(), before, "{args:?} wrote files");
+    }
+    for args in [
+        vec!["work"],
+        vec!["work", ""],
+        vec!["work", "--bogus"],
+        vec!["work", "--bogus", "x"],
+        vec!["work", &id, "--bogus", "x"],
+        vec!["work", &id, "--rounds", "0"],
+        vec!["work", &id, "--rounds"],
+    ] {
+        let before = snapshot();
+        let o = s.run(&args, &env);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(o.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            err.contains("usage: blt-loop work ID [--profile NAME] [--rounds N]"),
+            "{args:?}: {err}"
+        );
+        assert!(
+            err.lines().any(|line| line.starts_with("Next: ")),
+            "{args:?}: {err}"
+        );
+        assert_eq!(snapshot(), before, "{args:?} wrote files");
+    }
+    for args in [
+        vec!["dev", ""],
+        vec!["dev", "--bogus"],
+        vec!["design", ""],
+        vec!["design", "--bogus"],
+        vec!["arch", ""],
+        vec!["arch", "--bogus"],
+        vec!["audit", ""],
+        vec!["audit", "--bogus"],
+        vec!["status", ""],
+        vec!["status", "--bogus"],
+        vec!["report", ""],
+        vec!["report", "--bogus"],
+        vec!["answer", "", "x", "--reason", "r"],
+        vec!["answer", "--bogus", "x", "--reason", "r"],
+        vec!["accept", ""],
+        vec!["contribute", ""],
+        vec!["contribute", "--bogus"],
+        vec!["archive", ""],
+        vec!["close", ""],
+        vec!["session", "start", "", "dev"],
+        vec!["session", "one", "", "dev"],
+        vec!["session", "wait", ""],
+        vec!["session", "stop", ""],
+        vec!["session", "answer", "", "x"],
+        vec!["navigate", "cruise", ""],
+    ] {
+        let before = snapshot();
+        let o = s.run(&args, &env);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(o.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.starts_with("blt-loop: "), "{args:?}: {err}");
+        assert!(
+            err.lines().any(|line| line.starts_with("Next: ")),
+            "{args:?}: {err}"
+        );
+        assert_eq!(snapshot(), before, "{args:?} wrote files");
+    }
+    assert!(!s.main.join("sessions.jsonl").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_work_without_a_loop_file() {
     let s = Supervised::new("swork-nofile", &["claude", "codex"]);
     let id = add(&s.main, "Supervised work");

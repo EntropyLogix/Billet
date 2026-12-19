@@ -214,27 +214,34 @@ fn planned_roles(table: &[u8]) -> String {
 const SUPERVISOR_TEMPLATE: &str = include_str!("../../loop/roles/supervisor.md");
 
 pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
-    let here = match issue::working_dir_and_tools() {
-        Ok(here) => here,
-        Err(code) => return Ok(code),
-    };
     let usage = b"usage: blt-loop work ID [--profile NAME] [--rounds N]";
+    let next = b"Next: blt-loop work ID [--profile NAME] [--rounds N]";
+    if args
+        .iter()
+        .any(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
+    {
+        io::stdout().write_all(text::USAGE.as_bytes())?;
+        return Ok(0);
+    }
     let Some((id, rest)) = args.split_first() else {
-        return Ok(deny(usage, &[]));
+        return Ok(deny(usage, &[next.to_vec()]));
     };
+    if !issue::valid_id(id.as_os_str()) {
+        return Ok(deny(usage, &[next.to_vec()]));
+    }
     let mut profile: Option<String> = None;
     let mut limit: Option<String> = None;
     let mut index = 0;
     while index < rest.len() {
         if index + 1 >= rest.len() {
-            return Ok(deny(usage, &[]));
+            return Ok(deny(usage, &[next.to_vec()]));
         }
         let flag = rest[index].as_encoded_bytes();
         let arg = &rest[index + 1];
         match flag {
             b"--profile" => {
                 if arg.is_empty() {
-                    return Ok(deny(usage, &[]));
+                    return Ok(deny(usage, &[next.to_vec()]));
                 }
                 profile = Some(String::from_utf8_lossy(arg.as_encoded_bytes()).into_owned());
             }
@@ -244,14 +251,21 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                     || text.starts_with(b"0")
                     || !text.iter().all(|b| b.is_ascii_digit());
                 if bad {
-                    return Ok(deny(usage, &[b"N is a whole number from 1.".to_vec()]));
+                    return Ok(deny(
+                        usage,
+                        &[b"N is a whole number from 1.".to_vec(), next.to_vec()],
+                    ));
                 }
                 limit = Some(String::from_utf8_lossy(text).into_owned());
             }
-            _ => return Ok(deny(usage, &[])),
+            _ => return Ok(deny(usage, &[next.to_vec()])),
         }
         index += 2;
     }
+    let here = match issue::working_dir_and_tools() {
+        Ok(here) => here,
+        Err(code) => return Ok(code),
+    };
     let run = match Run::load(id.as_os_str(), &here, self_path) {
         Ok(run) => run,
         Err(code) => return Ok(code),

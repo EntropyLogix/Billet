@@ -9,10 +9,6 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 
-fn refuse(message: &[u8]) -> io::Result<u8> {
-    crate::refuse(message, None)
-}
-
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -983,13 +979,10 @@ pub fn run(args: &[OsString]) -> io::Result<u8> {
         Err(code) => return Ok(code),
     };
     if args.len() != 1 {
-        return refuse(b"usage: blt-loop report ID");
+        return crate::refuse(b"usage: blt-loop report ID", Some(b"blt-loop report ID"));
     }
-    {
-        let id = args[0].as_encoded_bytes();
-        if id.is_empty() || id[0] == b'-' || id.iter().any(|b| b.is_ascii_whitespace()) {
-            return refuse(b"usage: blt-loop report ID");
-        }
+    if !issue::valid_id(args[0].as_os_str()) {
+        return crate::refuse(b"usage: blt-loop report ID", Some(b"blt-loop report ID"));
     }
     let issue = match issue::load(args[0].as_os_str(), &here) {
         Ok(issue) => issue,

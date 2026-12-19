@@ -2083,7 +2083,13 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         if bytes.starts_with(b"--") {
             return Ok(refuse_lines(b"usage: blt-loop close ID...", &[]));
         }
-        if bytes.is_empty() || bytes.starts_with(b"-") || bytes.iter().copied().any(text::c_space) {
+        if bytes.is_empty() || bytes.starts_with(b"-") {
+            return Ok(refuse_lines(
+                b"invalid issue ID",
+                &[b"Next: blt-loop close ID".to_vec()],
+            ));
+        }
+        if bytes.iter().copied().any(text::c_space) {
             return Ok(refuse_lines(b"invalid issue ID", &[]));
         }
     }

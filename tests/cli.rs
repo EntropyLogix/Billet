@@ -28300,8 +28300,23 @@ fn archive_ready(name: &str) -> (TestDir, String, PathBuf) {
 }
 
 #[cfg(unix)]
+fn write_script(path: &Path, text: &str) {
+    let mut child = Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(text.as_bytes()).unwrap();
+    }
+    let status = child.wait().unwrap();
+    assert!(status.success(), "write script {}", path.display());
+}
+
+#[cfg(unix)]
 fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
-    use std::os::unix::fs::PermissionsExt;
     let mut command = loop_command(dir, args, true);
     let path = command
         .get_envs()
@@ -28310,13 +28325,10 @@ fn archive_blt_shim(dir: &Path, args: &[&str], script: &str) -> Command {
         .unwrap();
     let shim = dir.join("shim");
     fs::create_dir(&shim).unwrap();
-    let blt = shim.join("blt");
-    fs::write(
-        &blt,
-        format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_BLT\" \"$@\"\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&blt, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(
+        &shim.join("blt"),
+        &format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_BLT\" \"$@\"\n"),
+    );
     command.env("BILLET_REAL_BLT", env!("CARGO_BIN_EXE_blt"));
     command.env("PATH", test_paths::prepend_to(&path, &[&shim]));
     command
@@ -28337,12 +28349,10 @@ fn add_archive_git_shim(command: &mut Command, shim: &Path, script: &str) {
         .and_then(|(_, value)| value.map(|v| v.to_os_string()))
         .unwrap();
     fs::create_dir_all(shim).unwrap();
-    fs::write(
-        shim.join("git"),
-        format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_GIT\" \"$@\"\n"),
-    )
-    .unwrap();
-    fs::set_permissions(shim.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(
+        &shim.join("git"),
+        &format!("#!/bin/sh\n{script}\nexec \"$BILLET_REAL_GIT\" \"$@\"\n"),
+    );
     command.env(
         "BILLET_REAL_GIT",
         std::env::var("PATH")

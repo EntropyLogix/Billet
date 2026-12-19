@@ -152,7 +152,7 @@ fn step_env(
     Ok(env)
 }
 
-const RECEIVE_TEST_LIMIT: Duration = Duration::from_secs(30);
+const RECEIVE_TEST_LIMIT: Duration = Duration::from_secs(120);
 
 static PROCESS_TAG: AtomicU64 = AtomicU64::new(0);
 

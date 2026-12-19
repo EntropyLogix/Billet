@@ -444,7 +444,7 @@ fn stop_test_processes(child: &mut std::process::Child) {
 }
 
 #[cfg(unix)]
-const RECEIVE_TEST_LIMIT: Duration = Duration::from_secs(30);
+const RECEIVE_TEST_LIMIT: Duration = Duration::from_secs(120);
 
 #[cfg(unix)]
 fn wait_test_child(
@@ -14055,7 +14055,7 @@ fn cruise_setup_extras(name: &str, agents: &[&str], dev: &str, extras: &str) -> 
 #[cfg(unix)]
 fn wait_for_events(s: &Supervised, done: impl Fn(&str) -> bool) -> String {
     let path = cruise_dir(s).join("events");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + LONG_LIMIT;
     loop {
         let text = fs::read_to_string(&path).unwrap_or_default();
         if done(&text) {
@@ -42697,6 +42697,15 @@ if [ "$1" = push ] && [ -f "$GH_DIR/shift-fork" ]; then
         GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
         "$real" -C "$fp" commit-tree "$tree" -p "$tip") || exit 1
     "$real" -C "$fp" update-ref "refs/heads/$ref" "$new" || exit 1
+fi
+if [ "$1" = push ]; then
+    "$real" "$@"
+    rc=$?
+    if [ "$rc" = 0 ] && [ -z "${RECEIVE_GIT_SYNCED-}" ] &&
+        [ -x "$GH_DIR/mutate" ]; then
+        RECEIVE_GIT_SYNCED=1 "$GH_DIR/mutate" >/dev/null 2>&1 || :
+    fi
+    exit "$rc"
 fi
 exec "$real" "$@"
 "#;

@@ -8,6 +8,7 @@ mod contract_role;
 mod cruise;
 mod engine;
 mod fingerprint;
+mod help;
 mod issue;
 mod jq_text;
 mod json;
@@ -204,49 +205,65 @@ fn run() -> io::Result<u8> {
         io::stdout().write_all(text::USAGE.as_bytes())?;
         return Ok(0);
     };
-    if rest
-        .first()
-        .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
-    {
+    if matches!(command.as_encoded_bytes(), b"-h" | b"--help" | b"help") {
         io::stdout().write_all(text::USAGE.as_bytes())?;
         return Ok(0);
     }
-    match command.as_encoded_bytes() {
-        b"-h" | b"--help" | b"help" => {
-            io::stdout().write_all(text::USAGE.as_bytes())?;
-            Ok(0)
+    let bytes: Vec<&[u8]> = args.iter().map(|arg| arg.as_encoded_bytes()).collect();
+    if help::wants_help(&bytes) {
+        if let Some(usage) = help::usage_for(&bytes) {
+            writeln!(io::stdout().lock(), "{usage}")?;
+            return Ok(0);
         }
-        b"flow" if !rest.is_empty() => refuse(b"usage: blt-loop flow", None),
-        b"flow" => {
+        if rest
+            .first()
+            .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
+        {
+            io::stdout().write_all(text::USAGE.as_bytes())?;
+            return Ok(0);
+        }
+    }
+    let Some(spec) = help::top_level(command.as_encoded_bytes()) else {
+        return match command.as_encoded_bytes() {
+            b"designer" => renamed(command, b"design", rest, &self_path),
+            b"architect" => renamed(command, b"arch", rest, &self_path),
+            b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),
+            _ => unknown(command),
+        };
+    };
+    match spec.handler {
+        Some(help::Handler::Flow) if !rest.is_empty() => refuse(spec.usage.as_bytes(), None),
+        Some(help::Handler::Flow) => {
             text::flow(&mut io::stdout().lock())?;
             Ok(0)
         }
-        b"fingerprint" if !rest.is_empty() => refuse(b"usage: blt-loop fingerprint", None),
-        b"fingerprint" => fingerprint::run(),
-        b"config" => config::run(rest, &self_path),
-        b"invoke" => config::invoke(rest, &self_path),
-        b"status" => status::run(rest, &self_path),
-        b"stats" => stats::run(rest, &self_path),
-        b"report" => report::run(rest),
-        b"navigate" => navigate::run(rest, &self_path),
-        b"design" => contract_role::run(contract_role::Role::Design, rest, &self_path),
-        b"arch" => contract_role::run(contract_role::Role::Arch, rest, &self_path),
-        b"dev" => review_role::dev(rest, &self_path),
-        b"audit" => review_role::audit(rest, &self_path),
-        b"close" => close::run(rest, &self_path),
-        b"accept" => accept::run(rest, &self_path),
-        b"sync" => sync::run(rest, &self_path),
-        b"contribute" => sync::run_contribute(rest, &self_path),
-        b"archive" => archive::run(rest, &self_path),
-        b"receive" => receive::run(rest, &self_path),
-        b"work" => work::run(rest, &self_path),
-        b"session" => session::run(rest, &self_path),
-        b"answer" => answer::run(rest, &self_path),
-        b"_engine" => engine::run_driver(rest, &self_path),
-        b"designer" => renamed(command, b"design", rest, &self_path),
-        b"architect" => renamed(command, b"arch", rest, &self_path),
-        b"navigator" | b"nav" => renamed(command, b"navigate", rest, &self_path),
-        _ => unknown(command),
+        Some(help::Handler::Fingerprint) if !rest.is_empty() => refuse(spec.usage.as_bytes(), None),
+        Some(help::Handler::Fingerprint) => fingerprint::run(),
+        Some(help::Handler::Config) => config::run(rest, &self_path),
+        Some(help::Handler::Invoke) => config::invoke(rest, &self_path),
+        Some(help::Handler::Status) => status::run(rest, &self_path),
+        Some(help::Handler::Stats) => stats::run(rest, &self_path),
+        Some(help::Handler::Report) => report::run(rest),
+        Some(help::Handler::Navigate) => navigate::run(rest, &self_path),
+        Some(help::Handler::Design) => {
+            contract_role::run(contract_role::Role::Design, rest, &self_path)
+        }
+        Some(help::Handler::Arch) => {
+            contract_role::run(contract_role::Role::Arch, rest, &self_path)
+        }
+        Some(help::Handler::Dev) => review_role::dev(rest, &self_path),
+        Some(help::Handler::Audit) => review_role::audit(rest, &self_path),
+        Some(help::Handler::Close) => close::run(rest, &self_path),
+        Some(help::Handler::Accept) => accept::run(rest, &self_path),
+        Some(help::Handler::Sync) => sync::run(rest, &self_path),
+        Some(help::Handler::Contribute) => sync::run_contribute(rest, &self_path),
+        Some(help::Handler::Archive) => archive::run(rest, &self_path),
+        Some(help::Handler::Receive) => receive::run(rest, &self_path),
+        Some(help::Handler::Work) => work::run(rest, &self_path),
+        Some(help::Handler::Session) => session::run(rest, &self_path),
+        Some(help::Handler::Answer) => answer::run(rest, &self_path),
+        Some(help::Handler::Engine) => engine::run_driver(rest, &self_path),
+        None => unknown(command),
     }
 }
 

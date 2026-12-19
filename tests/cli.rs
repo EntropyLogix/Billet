@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+#[path = "../src/loop/help.rs"]
+mod loop_help;
 #[path = "../src/loop/test_git.rs"]
 mod test_git;
 #[path = "test_paths.rs"]
@@ -13379,7 +13381,7 @@ fn gone(pid: &str) -> bool {
 
 #[cfg(unix)]
 #[test]
-fn loop_id_commands_reject_help_and_bad_ids_without_writing() {
+fn loop_id_commands_reject_bad_ids_without_writing() {
     let s = Supervised::new("sidhelp", &["claude"]);
     let profile = format!(
         r#"{{"supervisor":{{"default":"one","profiles":{{"one":{}}}}}}}"#,
@@ -13393,50 +13395,6 @@ fn loop_id_commands_reject_help_and_bad_ids_without_writing() {
         ("CLAUDE_CODE_SESSION_ID", "sup-1"),
     ];
     let snapshot = || (tree_bytes_b23(&s.main), tree_bytes_b23(&s.root));
-    let usage = s.run(&["--help"], &env);
-    assert!(usage.status.success());
-    let usage = String::from_utf8(usage.stdout).unwrap();
-    assert!(usage.starts_with("Usage:\n"), "{usage}");
-    for args in [
-        vec!["work", "--help"],
-        vec!["work", "-h"],
-        vec!["work", &id, "--help"],
-        vec!["dev", "--help"],
-        vec!["dev", "-h"],
-        vec!["design", "--help"],
-        vec!["arch", "--help"],
-        vec!["audit", "--help"],
-        vec!["status", "--help"],
-        vec!["status", "-h"],
-        vec!["report", "--help"],
-        vec!["accept", "--help"],
-        vec!["contribute", "--help"],
-        vec!["archive", "--help"],
-        vec!["close", "--help"],
-        vec!["session", "start", "--help", "dev"],
-        vec!["session", "one", "--help", "dev"],
-        vec!["session", "wait", "--help"],
-        vec!["session", "stop", "--help"],
-        vec!["session", "answer", "--help", "x"],
-        vec!["navigate", "cruise", "--help"],
-        vec!["navigate", "cruise", "stop", "--help"],
-    ] {
-        let before = snapshot();
-        let o = s.run(&args, &env);
-        assert_eq!(
-            o.status.code(),
-            Some(0),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        assert_eq!(String::from_utf8_lossy(&o.stdout), usage, "{args:?}");
-        assert!(
-            o.stderr.is_empty(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        assert_eq!(snapshot(), before, "{args:?} wrote files");
-    }
     for args in [
         vec!["work"],
         vec!["work", ""],
@@ -13511,6 +13469,176 @@ fn loop_id_commands_reject_help_and_bad_ids_without_writing() {
         assert_eq!(snapshot(), before, "{args:?} wrote files");
     }
     assert!(!s.main.join("sessions.jsonl").exists());
+}
+
+#[cfg(unix)]
+fn loop_documented_paths(usage: &str) -> Vec<Vec<String>> {
+    let mut paths = Vec::new();
+    for line in usage.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("blt-loop ") else {
+            continue;
+        };
+        let syntax = rest.split("  ").next().unwrap_or(rest);
+        let mut path = Vec::new();
+        for token in syntax.split_whitespace() {
+            if token
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                path.push(token.to_string());
+            } else {
+                break;
+            }
+        }
+        if !path.is_empty() {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_help_prints_only_each_command_usage_without_writing() {
+    let s = Supervised::new("chelp", &["claude"]);
+    let notes = s.root.join("notes");
+    fs::create_dir_all(&notes).unwrap();
+    fs::write(notes.join("keep.md"), "keep\n").unwrap();
+    let state = s.root.join("state/blt-loop");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("keep"), "keep\n").unwrap();
+    let profile = format!(
+        r#"{{"navigator":{{"{}":{{"dir":"{}"}}}}, "supervisor":{{"default":"one","profiles":{{"one":{}}}}}}}"#,
+        s.main.display(),
+        notes.display(),
+        profile_json("", "claude")
+    );
+    s.write_loop_file(&profile);
+    let id = add(&s.main, "Help usage");
+    let env = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "sup-1"),
+    ];
+    let snapshot = || (tree_bytes_b23(&s.main), tree_bytes_b23(&s.root));
+    let before = snapshot();
+    let full = s.run(&["--help"], &env);
+    assert_eq!(full.status.code(), Some(0));
+    assert!(full.stderr.is_empty());
+    let full = String::from_utf8(full.stdout).unwrap();
+    assert!(full.starts_with("Usage:\n"), "{full}");
+    assert_eq!(snapshot(), before, "top-level --help wrote files");
+    let documented = loop_documented_paths(&full);
+    assert!(!documented.is_empty());
+    for path in &documented {
+        assert!(
+            loop_help::COMMANDS.iter().any(|command| {
+                command.path.len() == path.len()
+                    && command
+                        .path
+                        .iter()
+                        .zip(path)
+                        .all(|(segment, part)| *segment == part)
+            }),
+            "documented command {path:?} has no own usage"
+        );
+    }
+    for command in loop_help::COMMANDS {
+        let path = command.path.join(" ");
+        assert!(
+            command
+                .usage
+                .starts_with(&format!("usage: blt-loop {path}")),
+            "{:?}: {:?} is not its own usage",
+            command.path,
+            command.usage
+        );
+        assert_ne!(command.usage, full.trim_end(), "{:?}", command.path);
+        let expected = format!("{}\n", command.usage);
+        for flag in ["--help", "-h"] {
+            let mut args = command.path.to_vec();
+            args.push(flag);
+            let before = snapshot();
+            let o = s.run(&args, &env);
+            assert_eq!(
+                o.status.code(),
+                Some(0),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&o.stdout), expected, "{args:?}");
+            assert!(
+                o.stderr.is_empty(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            assert_eq!(snapshot(), before, "{args:?} wrote files");
+        }
+    }
+    let usage_of = |path: &[&str]| {
+        loop_help::COMMANDS
+            .iter()
+            .find(|command| command.path == path)
+            .unwrap()
+            .usage
+    };
+    let cases: Vec<(Vec<&str>, &[&str])> = vec![
+        (vec!["work", &id, "--help"], &["work"]),
+        (vec!["work", &id, "-h"], &["work"]),
+        (
+            vec!["session", "start", "--help", "dev"],
+            &["session", "start"],
+        ),
+        (vec!["session", "start", "-h", "dev"], &["session", "start"]),
+        (vec!["session", "one", "--help", "dev"], &["session", "one"]),
+        (
+            vec!["session", "answer", "--help", "x"],
+            &["session", "answer"],
+        ),
+        (vec!["navigate", "save", "--help"], &["navigate", "save"]),
+        (vec!["navigate", "load", "-h"], &["navigate", "load"]),
+        (
+            vec!["navigate", "decide", "--help"],
+            &["navigate", "decide"],
+        ),
+        (
+            vec!["navigate", "decide", "api", "text", "-h"],
+            &["navigate", "decide"],
+        ),
+    ];
+    for (args, path) in cases {
+        let before = snapshot();
+        let o = s.run(&args, &env);
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            format!("{}\n", usage_of(path)),
+            "{args:?}"
+        );
+        assert!(
+            o.stderr.is_empty(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(snapshot(), before, "{args:?} wrote files");
+    }
+    for flag in ["--help", "-h"] {
+        let before = snapshot();
+        let o = s.run(&[flag], &env);
+        assert_eq!(o.status.code(), Some(0), "{flag}");
+        assert_eq!(String::from_utf8_lossy(&o.stdout), full.as_str(), "{flag}");
+        assert!(o.stderr.is_empty(), "{flag}");
+        assert_eq!(snapshot(), before, "top-level {flag} wrote files");
+    }
 }
 
 #[cfg(unix)]

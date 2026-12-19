@@ -2039,19 +2039,11 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         ));
     };
     let form_bytes = form.as_encoded_bytes();
-    if matches!(form_bytes, b"-h" | b"--help") {
-        io::stdout().write_all(text::USAGE.as_bytes())?;
-        return Ok(0);
-    }
-    if matches!(
-        form_bytes,
-        b"start" | b"one" | b"wait" | b"answer" | b"stop"
-    ) && rest
-        .first()
-        .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
-    {
-        io::stdout().write_all(text::USAGE.as_bytes())?;
-        return Ok(0);
+    if !crate::help::session_form(form_bytes) {
+        let mut message = b"unknown session form \"".to_vec();
+        message.extend_from_slice(form_bytes);
+        message.extend_from_slice(b"\"; use start, one, wait, answer, stop, or probe");
+        return crate::refuse(&message, None);
     }
     if matches!(form_bytes, b"start" | b"one")
         && rest.len() >= 2

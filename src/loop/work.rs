@@ -216,13 +216,6 @@ const SUPERVISOR_TEMPLATE: &str = include_str!("../../loop/roles/supervisor.md")
 pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let usage = b"usage: blt-loop work ID [--profile NAME] [--rounds N]";
     let next = b"Next: blt-loop work ID [--profile NAME] [--rounds N]";
-    if args
-        .iter()
-        .any(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
-    {
-        io::stdout().write_all(text::USAGE.as_bytes())?;
-        return Ok(0);
-    }
     let Some((id, rest)) = args.split_first() else {
         return Ok(deny(usage, &[next.to_vec()]));
     };

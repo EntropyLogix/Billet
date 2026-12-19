@@ -396,22 +396,8 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     if rest
         .first()
-        .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
-    {
-        io::stdout().write_all(text::USAGE.as_bytes())?;
-        return Ok(0);
-    }
-    if rest
-        .first()
         .is_some_and(|arg| arg.as_encoded_bytes() == b"stop")
     {
-        if rest
-            .get(1)
-            .is_some_and(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help"))
-        {
-            io::stdout().write_all(text::USAGE.as_bytes())?;
-            return Ok(0);
-        }
         return stop_command(&rest[1..], self_path);
     }
     let options = match parse_options(rest) {

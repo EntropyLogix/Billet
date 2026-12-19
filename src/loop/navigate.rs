@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 const MARK: &[u8] = b"<!-- blt-loop navigator v1 -->";
-const USAGE: &[u8] = b"usage: blt-loop navigate, or blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N]";
+const USAGE: &[u8] = crate::help::NAVIGATE_USAGE.as_bytes();
 const GENERAL: &[u8] = b"general";
 type ChapterState = (Vec<u8>, Option<(Vec<u8>, Vec<u8>)>);
 const ROLE: &str = include_str!("../../loop/roles/navigator.md");
@@ -1703,6 +1703,12 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     let Some((&first, rest)) = bytes.split_first() else {
         return nav.start();
     };
+    if !first.is_empty() && !crate::help::navigate_command(first) {
+        return Err(deny(&[
+            &cat(&[b"unknown navigator command: ", first]),
+            USAGE,
+        ]));
+    }
     let joined = |items: &[&[u8]]| items.join(&b" "[..]);
     match first {
         b"" => usage(),

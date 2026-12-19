@@ -61998,21 +61998,18 @@ fn loop_engine_session_limit_again_clears_used_marks() {
     let s = cruise_setup("engine-session-limit-again", &["claude", "codex"], dev);
     let id = s.add("Again clears used");
     cruise_prepare(&s, &id);
-    let mut all = s.ok(
+    let stop_line = format!("Stop: {id} round 01: no agent left\n");
+    let mut all = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[
-            ("CRUISE_LIMIT", "dev:claude dev:codex"),
-            ("BLT_LOOP_WAIT", "1"),
-        ],
+        &[("CRUISE_LIMIT", "dev:claude dev:codex")],
+        |out| out.contains(&stop_line),
     );
     let claude_limit = format!("Step: dev {id}, agent claude, round 01, usage limit\n");
     let codex_limit = format!("Step: dev {id}, agent codex, round 01, usage limit\n");
     assert!(all.contains(&claude_limit), "{all}");
     assert!(all.contains(&codex_limit), "{all}");
-    assert!(
-        all.contains(&format!("Stop: {id} round 01: no agent left\n")),
-        "{all}"
-    );
+    assert!(all.contains(&stop_line), "{all}");
     assert!(all.contains("  Agents tried: claude, codex\n"), "{all}");
     let answer = s.ok(&["answer", &id, "again", "--reason", "try again"], &[]);
     assert!(
@@ -62021,24 +62018,10 @@ fn loop_engine_session_limit_again_clears_used_marks() {
         )),
         "{answer}"
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
-        let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
-        let claude = calls
-            .lines()
-            .filter(|line| *line == format!("dev claude {id}"))
-            .count();
-        let codex = calls
-            .lines()
-            .filter(|line| *line == format!("dev codex {id}"))
-            .count();
-        if (claude >= 2 && codex >= 2 && all.matches(&claude_limit).count() >= 2)
-            || Instant::now() >= deadline
-        {
-            break;
-        }
-    }
+    let again = cruise_wait_until(&s, &["navigate", "cruise"], &[], |out| {
+        out.contains(&stop_line)
+    });
+    all.push_str(&again);
     let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
     assert_eq!(
         calls
@@ -64579,8 +64562,18 @@ fn loop_engine_worktree_preparation_runs_one_at_a_time() {
     cruise_prepare(&s, &second);
     let _ = s.ok(&["work", &first], &[("CRUISE_GATE", "lead")]);
     let _ = s.ok(&["work", &second], &[("CRUISE_GATE", "lead")]);
+    let worktree_ready = |id: &str| {
+        let Ok(text) = fs::read_to_string(round_handoff(&s.main, id, 1)) else {
+            return false;
+        };
+        let worktree = text
+            .lines()
+            .find_map(|line| line.strip_prefix("Worktree: "));
+        worktree.is_some_and(|path| Path::new(path).is_dir())
+            && text.lines().any(|line| line.starts_with("Branch: "))
+    };
     wait_until("worktree preparations did not finish", || {
-        round_handoff(&s.main, &first, 1).is_file() && round_handoff(&s.main, &second, 1).is_file()
+        worktree_ready(&first) && worktree_ready(&second)
     });
     assert!(
         !s.root.join("wt-overlap").exists(),
@@ -65013,10 +65006,11 @@ fn loop_engine_invalid_stop_file_is_treated_as_missing() {
     );
     let stop_file = state_dir_of(&s, &id).join("stop");
     fs::write(&stop_file, b"").unwrap();
-    wait_until("driver did not write the stop again", || {
-        s.ok(&["status", &id], &[])
-            .contains(&format!("Stop: {id} round 00: preparation\n"))
-    });
+    let again = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+    assert!(
+        again.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{again}"
+    );
     assert!(!fs::read(&stop_file).unwrap().is_empty());
     let answer = s.ok(
         &[

@@ -30,6 +30,39 @@ pub fn pid_running(pid: &[u8]) -> bool {
             return false;
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn sysctl(
+                name: *const c_int,
+                namelen: u32,
+                oldp: *mut core::ffi::c_void,
+                oldlenp: *mut usize,
+                newp: *mut core::ffi::c_void,
+                newlen: usize,
+            ) -> c_int;
+        }
+        const CTL_KERN: c_int = 1;
+        const KERN_PROC: c_int = 14;
+        const KERN_PROC_PID: c_int = 1;
+        const SZOMB: u8 = 5;
+        let mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid];
+        let mut info = [0u8; 648];
+        let mut len = info.len();
+        let got = unsafe {
+            sysctl(
+                mib.as_ptr(),
+                4,
+                info.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if got == 0 && len >= 37 && info[36] == SZOMB {
+            return false;
+        }
+    }
     const EPERM: c_int = 1;
     let result = unsafe { kill(pid, 0) };
     result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(EPERM)

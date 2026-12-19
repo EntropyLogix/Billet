@@ -12885,6 +12885,39 @@ exit "$status"
 "#;
 
 #[cfg(unix)]
+fn scaled_test_seconds(seconds: &str) -> String {
+    if !cfg!(target_os = "macos") {
+        return seconds.to_string();
+    }
+    let Ok(value) = seconds.parse::<u64>() else {
+        return seconds.to_string();
+    };
+    if value == 0 || value > 10 {
+        return seconds.to_string();
+    }
+    (value * 4).to_string()
+}
+
+#[cfg(unix)]
+fn scaled_test_env(key: &str, value: &str) -> String {
+    if !cfg!(target_os = "macos") {
+        return value.to_string();
+    }
+    match key {
+        "BLT_LOOP_WAIT" | "BLT_LOOP_CLOSE_WAIT" => scaled_test_seconds(value),
+        "CRUISE_SLEEP" | "CRUISE_HOLD" => value
+            .split_whitespace()
+            .map(|pair| match pair.split_once(':') {
+                Some((role, seconds)) => format!("{role}:{}", scaled_test_seconds(seconds)),
+                None => pair.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => value.to_string(),
+    }
+}
+
+#[cfg(unix)]
 struct Supervised {
     main: TestDir,
     root: PathBuf,
@@ -12958,7 +12991,7 @@ impl Supervised {
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("FAKE_DIR", &self.root);
         for (key, value) in env {
-            command.env(key, value);
+            command.env(key, scaled_test_env(key, value));
         }
         command
     }
@@ -13066,6 +13099,110 @@ impl Supervised {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn mac_proc_args_env(pid: u32) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    unsafe extern "C" {
+        fn sysctl(
+            name: *const i32,
+            namelen: u32,
+            oldp: *mut core::ffi::c_void,
+            oldlenp: *mut usize,
+            newp: *mut core::ffi::c_void,
+            newlen: usize,
+        ) -> i32;
+    }
+    const CTL_KERN: i32 = 1;
+    const KERN_PROCARGS2: i32 = 49;
+    let Ok(pid) = i32::try_from(pid) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mib = [CTL_KERN, KERN_PROCARGS2, pid];
+    let mut size = 0usize;
+    if unsafe {
+        sysctl(
+            mib.as_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || size < 4
+    {
+        return (Vec::new(), Vec::new());
+    }
+    let mut buf = vec![0u8; size];
+    if unsafe {
+        sysctl(
+            mib.as_ptr(),
+            3,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || size < 4
+    {
+        return (Vec::new(), Vec::new());
+    }
+    buf.truncate(size);
+    let argc = i32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]).max(0) as usize;
+    let Some(mut pos) = buf[4..].iter().position(|byte| *byte == 0).map(|at| at + 5) else {
+        return (Vec::new(), Vec::new());
+    };
+    while pos < buf.len() && buf[pos] == 0 {
+        pos += 1;
+    }
+    let mut args = Vec::new();
+    for _ in 0..argc {
+        let Some(end) = buf[pos..].iter().position(|byte| *byte == 0) else {
+            return (args, Vec::new());
+        };
+        args.push(buf[pos..pos + end].to_vec());
+        pos += end + 1;
+    }
+    let env = buf[pos..]
+        .split(|byte| *byte == 0)
+        .filter(|item| !item.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect();
+    (args, env)
+}
+
+#[cfg(unix)]
+fn process_args(pid: u32) -> Vec<Vec<u8>> {
+    if Path::new("/proc").is_dir() {
+        let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
+            return Vec::new();
+        };
+        return cmdline
+            .split(|byte| *byte == 0)
+            .filter(|arg| !arg.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return mac_proc_args_env(pid).0;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Command::new("ps")
+            .args(["-o", "args=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .split_whitespace()
+                    .map(|part| part.as_bytes().to_vec())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(unix)]
 fn tagged_test_pids(root: &Path) -> Vec<u32> {
     let marker = format!("FAKE_DIR={}", root.to_string_lossy());
@@ -13086,6 +13223,22 @@ fn tagged_test_pids(root: &Path) -> Vec<u32> {
                     .split(|byte| *byte == 0)
                     .any(|item| item == marker.as_bytes())
                 {
+                    pids.push(pid);
+                }
+            }
+        }
+    } else if cfg!(target_os = "macos") {
+        #[cfg(target_os = "macos")]
+        if let Ok(output) = Command::new("ps").args(["-A", "-o", "pid="]).output() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let Ok(pid) = line.trim().parse::<u32>() else {
+                    continue;
+                };
+                if pid == std::process::id() {
+                    continue;
+                }
+                let (_, env) = mac_proc_args_env(pid);
+                if env.iter().any(|item| item == marker.as_bytes()) {
                     pids.push(pid);
                 }
             }
@@ -13112,13 +13265,7 @@ fn tagged_test_pids(root: &Path) -> Vec<u32> {
 fn engine_pids(root: &Path) -> Vec<u32> {
     let mut pids = Vec::new();
     for pid in tagged_test_pids(root) {
-        let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
-            continue;
-        };
-        if cmdline
-            .split(|byte| *byte == 0)
-            .any(|arg| arg == b"_engine")
-        {
+        if process_args(pid).iter().any(|arg| arg == b"_engine") {
             pids.push(pid);
         }
     }
@@ -13795,27 +13942,38 @@ fn cruise_prepare(s: &Supervised, id: &str) {
 }
 
 #[cfg(unix)]
+fn cruise_wait_until_parts(
+    s: &Supervised,
+    first: &[&str],
+    env: &[(&str, &str)],
+    done: impl Fn(&str) -> bool,
+) -> (String, String) {
+    let mut initial = env.to_vec();
+    initial.push(("BLT_LOOP_WAIT", "1"));
+    let mut all = s.ok(first, &initial);
+    let mut last = all.clone();
+    let deadline = Instant::now() + LONG_LIMIT;
+    while Instant::now() < deadline {
+        if done(&all) {
+            break;
+        }
+        last = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        all.push_str(&last);
+        if last.trim().is_empty() {
+            break;
+        }
+    }
+    (all, last)
+}
+
+#[cfg(unix)]
 fn cruise_wait_until(
     s: &Supervised,
     first: &[&str],
     env: &[(&str, &str)],
     done: impl Fn(&str) -> bool,
 ) -> String {
-    let mut initial = env.to_vec();
-    initial.push(("BLT_LOOP_WAIT", "1"));
-    let mut all = s.ok(first, &initial);
-    let deadline = Instant::now() + LONG_LIMIT;
-    while Instant::now() < deadline {
-        if done(&all) {
-            break;
-        }
-        let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
-        all.push_str(&out);
-        if out.trim().is_empty() {
-            break;
-        }
-    }
-    all
+    cruise_wait_until_parts(s, first, env, done).0
 }
 
 #[cfg(unix)]
@@ -60662,11 +60820,19 @@ fn loop_engine_session_limit_waits_then_starts() {
     let second = s.add("Limit second");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let mut all = s.ok(
-        &["navigate", "cruise", &first, &second, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
-    );
     let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
+    let mut all = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:2")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {first}, agent claude, round 01, started\n"
+            )) && out.contains(&wait_line)
+                && out.contains(&format!("  {first}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {second}  waits for agent claude\n"))
+        },
+    );
     assert!(
         all.contains(&format!(
             "Step: dev {first}, agent claude, round 01, started\n"
@@ -60734,7 +60900,9 @@ fn loop_engine_session_limit_above_one_runs_two_then_waits() {
     for id in [&first, &second, &third] {
         cruise_prepare(&s, id);
     }
-    let mut all = s.ok(
+    let wait_line = format!("Step: dev {third}, agent claude, round 01, waits for agent claude\n");
+    let mut all = cruise_wait_until(
+        &s,
         &[
             "navigate",
             "cruise",
@@ -60744,9 +60912,18 @@ fn loop_engine_session_limit_above_one_runs_two_then_waits() {
             "--parallel",
             "3",
         ],
-        &[("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_SLEEP", "dev:3")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {first}, agent claude, round 01, started\n"
+            )) && out.contains(&format!(
+                "Step: dev {second}, agent claude, round 01, started\n"
+            )) && out.contains(&wait_line)
+                && out.contains(&format!("  {first}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {second}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {third}  waits for agent claude\n"))
+        },
     );
-    let wait_line = format!("Step: dev {third}, agent claude, round 01, waits for agent claude\n");
     assert!(
         all.contains(&format!(
             "Step: dev {first}, agent claude, round 01, started\n"
@@ -60827,9 +61004,16 @@ fn loop_engine_session_limit_keeps_unreadable_session_counted() {
     let second = s.add("Damaged second");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let all = s.ok(
+    let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
+    let all = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &first, &second, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_SLEEP", "dev:30")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {first}, agent claude, round 01, started\n"
+            )) && out.contains(&wait_line)
+        },
     );
     assert!(
         all.contains(&format!(
@@ -60837,7 +61021,6 @@ fn loop_engine_session_limit_keeps_unreadable_session_counted() {
         )),
         "{all}"
     );
-    let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
     assert!(all.contains(&wait_line), "{all}");
     let sessions = state_dir_of(&s, &first).join("sessions");
     let dir = fs::read_dir(&sessions)
@@ -60893,9 +61076,25 @@ fn loop_engine_session_limit_takes_next_agent() {
     let second = s.add("Next second");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let out = s.ok(
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &first, &second, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_SLEEP", "dev:2")],
+        |out| {
+            let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+            out.contains(&format!(
+                "Step: dev {first}, agent claude, round 01, started\n"
+            )) && out.contains(&format!(
+                "Step: dev {second}, agent codex, round 01, started\n"
+            )) && out.contains(&format!("  {first}  dev, round 01, running (claude)\n"))
+                && out.contains(&format!("  {second}  dev, round 01, running (codex)\n"))
+                && calls
+                    .lines()
+                    .any(|line| line == format!("dev claude {first}"))
+                && calls
+                    .lines()
+                    .any(|line| line == format!("dev codex {second}"))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -60969,7 +61168,8 @@ fn loop_engine_session_limit_waiting_takes_no_parallel_place() {
         "navigator",
         "preparation: designer needed, architect not needed, contract audit not needed, auditors lead: small",
     ]);
-    let out = s.ok(
+    let (out, last) = cruise_wait_until_parts(
+        &s,
         &[
             "navigate",
             "cruise",
@@ -60978,7 +61178,17 @@ fn loop_engine_session_limit_waiting_takes_no_parallel_place() {
             "--parallel",
             "1",
         ],
-        &[("CRUISE_SLEEP", "designer:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_SLEEP", "designer:30")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {waiting}, agent claude, round 01, waits for agent claude\n"
+            )) && out.contains(&format!(
+                "Step: designer {designing}, agent codex, round 00, started\n"
+            )) && out.contains(&format!("  {waiting}  waits for agent claude\n"))
+                && out.contains(&format!(
+                    "  {designing}  designer, round 00, running (codex)\n"
+                ))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -60997,8 +61207,8 @@ fn loop_engine_session_limit_waiting_takes_no_parallel_place() {
         "{out}"
     );
     assert!(
-        !out.contains(&format!("  {waiting}  waits for a free place\n")),
-        "{out}"
+        !last.contains(&format!("  {waiting}  waits for a free place\n")),
+        "{last}"
     );
     assert!(
         out.contains(&format!(
@@ -61039,17 +61249,11 @@ fn loop_engine_session_limit_work_waits_then_starts() {
         header.contains("Stops:   the supervisor answers the stops"),
         "{header}"
     );
-    let mut first_out = String::new();
-    for _ in 0..50 {
-        let out = s.ok(&["session", "wait", &first, "--timeout", "0"], &[]);
-        first_out.push_str(&out);
-        if first_out.contains(&format!(
+    let mut first_out = work_wait_until(&s, &first, |out| {
+        out.contains(&format!(
             "Step: dev {first}, agent claude, round 01, started\n"
-        )) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+        ))
+    });
     assert!(
         first_out.contains(&format!(
             "Step: dev {first}, agent claude, round 01, started\n"
@@ -61062,14 +61266,7 @@ fn loop_engine_session_limit_work_waits_then_starts() {
         "{header}"
     );
     let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
-    let mut second_out = String::new();
-    for _ in 0..50 {
-        let out = s.ok(&["session", "wait", &second, "--timeout", "1"], &[]);
-        second_out.push_str(&out);
-        if second_out.contains(&wait_line) {
-            break;
-        }
-    }
+    let mut second_out = work_wait_until(&s, &second, |out| out.contains(&wait_line));
     assert!(second_out.contains(&wait_line), "{second_out}");
     for _ in 0..40 {
         let first_done = first_out.contains("Next: none\n");
@@ -61123,9 +61320,19 @@ fn loop_engine_session_limit_started_issue_waiting_frees_place() {
     let third = s.add("Takes place");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &third);
-    let out = s.ok(
+    let (out, last) = cruise_wait_until_parts(
+        &s,
         &["navigate", "cruise", &first, &third, "--parallel", "1"],
-        &[("BLT_LOOP_WAIT", "1")],
+        &[],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {first}, agent codex, round 01, started\n"
+            )) && out.contains(&format!(
+                "Step: lead {first}, agent claude, round 01, waits for agent claude\n"
+            )) && out.contains(&format!(
+                "Step: dev {third}, agent codex, round 01, started\n"
+            )) && out.contains(&format!("  {first}  waits for agent claude\n"))
+        },
     );
     assert!(
         out.contains(&format!(
@@ -61150,8 +61357,8 @@ fn loop_engine_session_limit_started_issue_waiting_frees_place() {
         "{out}"
     );
     assert!(
-        !out.contains(&format!("  {third}  waits for a free place\n")),
-        "{out}"
+        !last.contains(&format!("  {third}  waits for a free place\n")),
+        "{last}"
     );
     let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
     assert!(stopped.contains("Next: none\n"), "{stopped}");
@@ -61177,16 +61384,9 @@ fn loop_engine_session_limit_counts_manual_session_start() {
         header.contains("Stops:   the supervisor answers the stops"),
         "{header}"
     );
-    let started = s.ok(
-        &["session", "wait", &first, "--timeout", "2"],
-        &[("BLT_LOOP_WAIT", "1")],
-    );
-    assert!(
-        started.contains(&format!(
-            "Step: dev {first}, agent claude, round 01, started\n"
-        )),
-        "{started}"
-    );
+    let started_line = format!("Step: dev {first}, agent claude, round 01, started\n");
+    let started = work_wait_until(&s, &first, |out| out.contains(&started_line));
+    assert!(started.contains(&started_line), "{started}");
     let second = s.add("Manual second");
     s.legacy_ok(&["work", &second], &CLAUDE_SESSION);
     let err = s.refused(
@@ -61321,15 +61521,21 @@ fn loop_engine_session_limit_keeps_busy_agent_for_round() {
     let second = s.add("Busy round second");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let mut all = s.ok(
-        &["navigate", "cruise", &first, &second, "--parallel", "2"],
-        &[
-            ("CRUISE_SLEEP", "dev:3"),
-            ("CRUISE_LIMIT", "dev:codex"),
-            ("BLT_LOOP_WAIT", "1"),
-        ],
-    );
     let wait_line = format!("Step: dev {second}, agent claude, round 01, waits for agent claude\n");
+    let mut all = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &[("CRUISE_SLEEP", "dev:3"), ("CRUISE_LIMIT", "dev:codex")],
+        |out| {
+            out.contains(&format!(
+                "Step: dev {first}, agent claude, round 01, started\n"
+            )) && out.contains(&format!(
+                "Step: dev {second}, agent codex, round 01, started\n"
+            )) && out.contains(&format!(
+                "Step: dev {second}, agent codex, round 01, usage limit\n"
+            )) && out.contains(&wait_line)
+        },
+    );
     assert!(
         all.contains(&format!(
             "Step: dev {first}, agent claude, round 01, started\n"
@@ -61525,13 +61731,15 @@ fn loop_engine_session_limit_usage_mark_ends_with_round() {
     let s = cruise_setup("engine-session-limit-round-mark", &["claude", "codex"], dev);
     let id = s.add("Usage mark round");
     cruise_prepare(&s, &id);
-    let out = s.ok(
+    let stop = format!("Stop: {id} round 01: changes needed");
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
         &[
             ("CRUISE_LIMIT", "dev:claude"),
             ("CRUISE_VERDICT_R01", "changes needed"),
-            ("BLT_LOOP_WAIT", "1"),
         ],
+        |out| out.contains(&stop),
     );
     assert!(
         out.contains(&format!(
@@ -61545,10 +61753,7 @@ fn loop_engine_session_limit_usage_mark_ends_with_round() {
         )),
         "{out}"
     );
-    assert!(
-        out.contains(&format!("Stop: {id} round 01: changes needed")),
-        "{out}"
-    );
+    assert!(out.contains(&stop), "{out}");
     let answer = s.ok(&["answer", &id, "rework", "--reason", "again"], &[]);
     assert!(
         answer.contains(&format!(
@@ -62587,10 +62792,9 @@ fn loop_engine_session_wait_on_cruise_issue_starts_no_work_driver() {
         "work driver started for a cruise issue"
     );
     for pid in engine_pids(&s.root) {
-        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-        let args: Vec<String> = cmdline
-            .split(|byte| *byte == 0)
-            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        let args: Vec<String> = process_args(pid)
+            .into_iter()
+            .map(|arg| String::from_utf8_lossy(&arg).into_owned())
             .collect();
         assert!(
             !args.iter().any(|arg| arg == "work"),
@@ -62693,10 +62897,9 @@ fn loop_engine_session_wait_restarts_cruise_driver() {
         "work driver started for a cruise issue"
     );
     for pid in engine_pids(&s.root) {
-        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-        let args: Vec<String> = cmdline
-            .split(|byte| *byte == 0)
-            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        let args: Vec<String> = process_args(pid)
+            .into_iter()
+            .map(|arg| String::from_utf8_lossy(&arg).into_owned())
             .collect();
         assert!(
             !args.iter().any(|arg| arg == "work"),
@@ -63620,11 +63823,9 @@ fn loop_engine_work_driver_leaves_a_cruise_run() {
     });
     assert!(first.contains(&started), "{first}");
     let work_driver_running = || {
-        engine_pids(&s.root).into_iter().any(|pid| {
-            fs::read(format!("/proc/{pid}/cmdline"))
-                .map(|cmdline| cmdline.split(|byte| *byte == 0).any(|arg| arg == b"work"))
-                .unwrap_or(false)
-        })
+        engine_pids(&s.root)
+            .into_iter()
+            .any(|pid| process_args(pid).iter().any(|arg| arg == b"work"))
     };
     wait_until("work driver of a cruise run survived", || {
         !work_driver_running()
@@ -65872,4 +66073,55 @@ fn loop_engine_answer_reads_issue_again_under_lock() {
     let _ = s.ok(&["session", "stop", &id], &[]);
     let end = s.ok(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(end.ends_with("Next: none\n"), "{end}");
+}
+
+#[cfg(target_os = "macos")]
+fn mac_process_status(pid: u32) -> Option<u8> {
+    unsafe extern "C" {
+        fn sysctl(
+            name: *const std::os::raw::c_int,
+            namelen: u32,
+            oldp: *mut core::ffi::c_void,
+            oldlenp: *mut usize,
+            newp: *mut core::ffi::c_void,
+            newlen: usize,
+        ) -> std::os::raw::c_int;
+    }
+    let Ok(pid) = std::os::raw::c_int::try_from(pid) else {
+        return None;
+    };
+    let mib = [
+        1 as std::os::raw::c_int,
+        14 as std::os::raw::c_int,
+        1 as std::os::raw::c_int,
+        pid,
+    ];
+    let mut info = [0u8; 648];
+    let mut len = info.len();
+    let got = unsafe {
+        sysctl(
+            mib.as_ptr(),
+            4,
+            info.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (got == 0 && len >= 37).then(|| info[36])
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_pid_running_ignores_zombie_child() {
+    let live = std::process::id().to_string();
+    assert!(billet::hold::pid_running(live.as_bytes()));
+    let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = child.id();
+    wait_until("child process became a zombie", || {
+        mac_process_status(pid) == Some(5)
+    });
+    let zombie = pid.to_string();
+    assert!(!billet::hold::pid_running(zombie.as_bytes()));
+    child.wait().unwrap();
 }

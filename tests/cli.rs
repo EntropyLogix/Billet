@@ -31681,11 +31681,15 @@ fn release_script_publishes_to_crates_io_after_the_release() {
     let view = calls
         .find(&format!("gh release view {tag}\n"))
         .unwrap_or_else(|| panic!("{calls}"));
+    let package = "cargo package --locked --target-dir target/package-check\n";
+    let publish_call = "cargo publish --locked --target-dir target/package-check\n";
+    assert!(calls.contains(package), "{calls}");
     let publish = calls
-        .find("cargo publish --locked\n")
+        .find(publish_call)
         .unwrap_or_else(|| panic!("{calls}"));
     let list = calls.find("blt list").unwrap_or_else(|| panic!("{calls}"));
     assert!(view < publish && publish < list, "{calls}");
+    assert_eq!(calls.matches("cargo package").count(), 1, "{calls}");
     assert_eq!(calls.matches("cargo publish").count(), 1, "{calls}");
     assert!(out.find("Publish").unwrap() < out.find("Next: blt-loop archive B1").unwrap());
 }
@@ -31700,13 +31704,16 @@ fn release_script_keeps_the_tag_when_the_publish_fails() {
     let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
     assert!(
         out.contains(&format!(
-            "release: cargo publish failed; {tag} and its release stay; on {tag}, run again: cargo publish --locked"
+            "release: cargo publish failed; {tag} and its release stay; on {tag}, run again: cargo publish --locked --target-dir target/package-check"
         )),
         "{out}"
     );
     assert!(!out.contains("Next:"), "{out}");
     let calls = r.calls();
-    assert!(calls.ends_with("cargo publish --locked\n"), "{calls}");
+    assert!(
+        calls.ends_with("cargo publish --locked --target-dir target/package-check\n"),
+        "{calls}"
+    );
     assert!(!calls.contains("gh release delete"), "{calls}");
     assert_eq!(r.git(&["tag", "-l"]), format!("{tag}\n"));
     assert_eq!(
@@ -31727,7 +31734,7 @@ fn release_script_publishes_only_after_a_yes() {
     assert!(out.contains("Push main and "), "{out}");
     assert!(
         out.contains(&format!(
-            "release: not published; {tag} and its release stay; on {tag}, run later: cargo publish --locked"
+            "release: not published; {tag} and its release stay; on {tag}, run later: cargo publish --locked --target-dir target/package-check"
         )),
         "{out}"
     );
@@ -31844,7 +31851,10 @@ fn release_script_ask_needs_a_terminal() {
         stderr.contains("release: no terminal to confirm"),
         "{stderr}"
     );
-    assert!(r.calls().ends_with("cargo package --locked\n"));
+    assert!(
+        r.calls()
+            .ends_with("cargo package --locked --target-dir target/package-check\n")
+    );
 }
 
 #[cfg(target_os = "linux")]

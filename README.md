@@ -591,7 +591,8 @@ Each step stops on an error:
    exist here or on `origin`.
 2. Run the gates: `cargo fmt --check`,
    `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`
-   and `cargo package --locked`.
+   and `cargo package --locked --target-dir target/package-check`. The package
+   check builds in `target/package-check`, not `target`.
 3. Ask, then push `main` and wait for its `ci` run.
 4. Start a trial run of `.github/workflows/release.yml` on `main` and wait for
    it. A trial run tests and builds, and publishes nothing.
@@ -599,13 +600,14 @@ Each step stops on an error:
    the `.blt` change and add the tag `v1.3.0`.
 6. Ask, then push `main` and the tag, wait for the `release.yml` run of the
    tag, and show `gh release view v1.3.0`.
-7. Ask, then run `cargo publish --locked`.
+7. Ask, then run `cargo publish --locked --target-dir target/package-check`.
 8. Print `Next:` with `blt-loop archive ID...` for the issues of the
    release.
 
 If the answer to the publish question is not `y`, or `cargo publish` fails,
 the tag and the GitHub release stay, and the script stops. When you are ready,
-or after you fix the problem, run `cargo publish --locked` on the tag, then
+or after you fix the problem, run
+`cargo publish --locked --target-dir target/package-check` on the tag, then
 `blt-loop archive ID...` for the issues of the release.
 
 The script reads each answer from the terminal, after it drops input typed

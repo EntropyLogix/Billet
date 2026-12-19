@@ -80,6 +80,7 @@ if [ "$#" -ne 1 ]; then
 fi
 version=$1
 tag=v$version
+package_target=target/package-check
 
 step "Check"
 for tool in git cargo blt gh; do
@@ -112,7 +113,7 @@ cargo clean -p blt
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo package --locked
+cargo package --locked --target-dir "$package_target"
 
 step "Push main"
 ask "Push main to origin?"
@@ -146,9 +147,9 @@ gh release view "$tag"
 
 step "Publish to crates.io"
 ask "Publish $tag to crates.io?" \
-    "not published; $tag and its release stay; on $tag, run later: cargo publish --locked"
-cargo publish --locked ||
-    fail "cargo publish failed; $tag and its release stay; on $tag, run again: cargo publish --locked"
+    "not published; $tag and its release stay; on $tag, run later: cargo publish --locked --target-dir $package_target"
+cargo publish --locked --target-dir "$package_target" ||
+    fail "cargo publish failed; $tag and its release stay; on $tag, run again: cargo publish --locked --target-dir $package_target"
 
 ids=$(blt list --release "$version" | awk '{print $1}' | tr '\n' ' ')
 echo

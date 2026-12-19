@@ -108,6 +108,7 @@ case $status in
 esac
 
 step "Gates"
+cargo clean -p blt
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked

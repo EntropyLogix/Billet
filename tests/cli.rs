@@ -30969,7 +30969,17 @@ fn release_script_refuses_before_network() {
         .unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
     };
-    stub(&tools, "cargo");
+    let cargo = tools.join("cargo");
+    fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\necho \"cargo $*\" >> '{}'\n[ \"$1\" = clean ] && [ ! -e '{}' ] && exit 0\nexit 1\n",
+            log.display(),
+            d.join("clean-fails").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
     stub(&tools, "blt");
     let gh_out = d.join("gh-out");
     fs::create_dir_all(&gh_out).unwrap();
@@ -31075,13 +31085,22 @@ fn release_script_refuses_before_network() {
 
     let (o, calls) = release(version, logged_in);
     assert_eq!(o.status.code(), Some(1));
-    assert_eq!(calls, "gh auth status\ncargo fmt --check\n");
+    assert_eq!(
+        calls,
+        "gh auth status\ncargo clean -p blt\ncargo fmt --check\n"
+    );
+
+    fs::write(d.join("clean-fails"), "").unwrap();
+    let (o, calls) = release(version, logged_in);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(calls, "gh auth status\ncargo clean -p blt\n");
+    fs::remove_file(d.join("clean-fails")).unwrap();
 
     let (o, calls) = run(version, &[&git_log, &gh_in]);
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(
         calls,
-        "gh auth status\ngit fetch --quiet origin main\ncargo fmt --check\n"
+        "gh auth status\ngit fetch --quiet origin main\ncargo clean -p blt\ncargo fmt --check\n"
     );
 
     let (o, calls) = run_with(version, &[&git_log, &gh_in], None);
@@ -31101,7 +31120,10 @@ fn release_script_refuses_before_network() {
     fs::write(home.join(".cargo/credentials.toml"), "").unwrap();
     let (o, calls) = run_with(version, &[&gh_in], None);
     assert_eq!(o.status.code(), Some(1));
-    assert_eq!(calls, "gh auth status\ncargo fmt --check\n");
+    assert_eq!(
+        calls,
+        "gh auth status\ncargo clean -p blt\ncargo fmt --check\n"
+    );
     fs::remove_dir_all(home.join(".cargo")).unwrap();
 
     let (o, calls) = run(version, &[&git_off, &gh_in]);

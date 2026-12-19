@@ -153,9 +153,12 @@ cargo install --locked --git https://github.com/EntropyLogix/Billet --tag v1.5.3
 cargo install --path . --locked    # from a checkout
 ```
 
-To install the agent skill from a checkout, run `loop/install.sh`. It uses
-`blt-loop` next to `blt` on `PATH`. Both programs must match the checkout's
-version. If they do not, run `cargo install --path . --locked` first.
+To install the agent skill from a checkout, run `loop/install.sh`. It uses a
+`blt-loop` built from the checkout, next to `blt` on `PATH`. Both programs
+must match the checkout's version. It ignores a `blt-loop` not built from the
+checkout, even with the same version. If it finds none, it refuses, names the
+file it found, and prints a `Next:` line. If they are missing or differ, run
+`cargo install --path . --locked` first.
 Add `--alias NAME` to install a second small skill with that name next to
 `blt-loop` for each agent. A call of the alias calls `/blt-loop` with the same
 arguments and reads `../blt-loop/SKILL.md`. It has the same `allowed-tools` as

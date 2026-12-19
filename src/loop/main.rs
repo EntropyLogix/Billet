@@ -187,6 +187,14 @@ fn run() -> io::Result<u8> {
         )?;
         return Ok(0);
     }
+    if internal && args == [OsStr::new("__source")] {
+        #[cfg(windows)]
+        let source = env!("CARGO_MANIFEST_DIR").replace('\\', "/");
+        #[cfg(not(windows))]
+        let source = env!("CARGO_MANIFEST_DIR").to_string();
+        writeln!(io::stdout().lock(), "{source}")?;
+        return Ok(0);
+    }
     if internal
         && args
             .first()

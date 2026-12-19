@@ -1041,12 +1041,14 @@ blt-loop, and `-Alias NAME` installs a short alias skill.
 `loop/install.sh` from a clone (or from the copy in
 `~/.local/share/blt/loop/`) is one more way. Requirements: `blt`, `git`,
 and a POSIX shell. The installer checks them and says how to get a missing one;
-it installs nothing else. In a clone it also needs the `blt-loop` command
-installed next to `blt` with the same version; run
-`cargo install --path . --locked` in the checkout first. The installer is a
-POSIX shell script; on Windows it runs from Git Bash or WSL. If it stops with
-`refusing to replace …: it is not a blt-loop link`, remove
-`~/.local/bin/blt-loop` and run it again.
+it installs nothing else. In a clone it looks for a `blt-loop` built from that
+checkout, next to `blt` on `PATH`, with the same version; run
+`cargo install --path . --locked` in the checkout first. It ignores a
+`blt-loop` that was not built from the checkout, even with the same version.
+If it finds none, it refuses, names the `blt-loop` it found, and prints a
+`Next:` line. The installer is a POSIX shell script; on Windows it runs from
+Git Bash or WSL. If it stops with `refusing to replace …: it is not a
+blt-loop link`, remove `~/.local/bin/blt-loop` and run it again.
 
 ```sh
 loop/install.sh                   # Claude Code, Codex, Devin, Antigravity, OpenCode, and Pi

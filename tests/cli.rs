@@ -8655,6 +8655,14 @@ fn loop_binary() -> PathBuf {
 }
 
 #[cfg(unix)]
+fn path_without_blt(dirs: &[&Path]) -> std::ffi::OsString {
+    let base: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|entry| !entry.join("blt").exists() && !entry.join("blt-loop").exists())
+        .collect();
+    test_paths::prepend_to(&std::env::join_paths(base).unwrap(), dirs)
+}
+
+#[cfg(unix)]
 fn loop_with(dir: &Path, args: &[&str], command_on_path: bool) -> Output {
     loop_with_root(dir, args, command_on_path, None)
 }
@@ -33448,7 +33456,7 @@ fn loop_install_checks_the_blt_loop_next_to_blt() {
         Command::new(source.join("install.sh"))
             .arg("--codex")
             .env("HOME", &home)
-            .env("PATH", test_paths::prepend(&[&first, &later]))
+            .env("PATH", path_without_blt(&[&first, &later]))
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("XDG_CONFIG_HOME")
             .output()
@@ -33476,6 +33484,105 @@ fn loop_install_checks_the_blt_loop_next_to_blt() {
     fs::remove_file(&blt).unwrap();
     write_script(&blt, "#!/bin/sh\nprintf 'blt 999.0.0\n'\n");
     refuse(&install());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_refuses_an_old_blt_loop_from_a_checkout() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let version = env!("CARGO_PKG_VERSION");
+    let d = dir("loopoldpair");
+    let older = d.join("older");
+    let newer = d.join("newer");
+    let other = d.join("other");
+    let home = d.join("home");
+    fs::create_dir_all(&older).unwrap();
+    fs::create_dir_all(&newer).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let marker = d.join("old-installed");
+    write_script(
+        &older.join("blt"),
+        &format!("#!/bin/sh\nprintf 'blt {version}\\n'\n"),
+    );
+    write_script(
+        &older.join("blt-loop"),
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then exec '{}' --version; fi\nif [ \"$1\" = __source ]; then printf '%s\\n' '{}'; exit 0; fi\n: > '{}'\n",
+            loop_binary().display(),
+            other.display(),
+            marker.display()
+        ),
+    );
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_blt"), newer.join("blt")).unwrap();
+    std::os::unix::fs::symlink(loop_binary(), newer.join("blt-loop")).unwrap();
+    let install = |path: std::ffi::OsString| {
+        Command::new(source.join("install.sh"))
+            .arg("--codex")
+            .env("HOME", &home)
+            .env("PATH", path)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap()
+    };
+    let skill = home.join(".agents/skills/blt-loop");
+    let o = install(path_without_blt(&[&older]));
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains(&older.join("blt-loop").display().to_string())
+            && out.lines().any(|line| line.starts_with("Next: ")),
+        "{out}"
+    );
+    assert!(!skill.exists(), "a refused install wrote the skill");
+    assert!(!marker.exists(), "the old blt-loop ran an install");
+
+    let o = install(path_without_blt(&[&older, &newer]));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(!marker.exists(), "the old blt-loop ran an install");
+    assert_eq!(
+        fs::read(skill.join("bin/loop")).unwrap(),
+        fs::read(loop_binary()).unwrap(),
+        "the install did not use the checkout blt-loop"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_install_accepts_a_checkout_build_that_differs_from_target() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("loop");
+    let d = dir("loopcheckoutbuild");
+    let bin = d.join("bin");
+    let home = d.join("home");
+    fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_blt"), bin.join("blt")).unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase $1 in\n--version) exec '{}' --version ;;\n__source) printf '%s\\n' '{}' ;;\n*) exec '{}' \"$@\" ;;\nesac\n",
+        loop_binary().display(),
+        env!("CARGO_MANIFEST_DIR"),
+        loop_binary().display()
+    );
+    let wrapper = bin.join("blt-loop");
+    write_script(&wrapper, &script);
+    assert!(loop_binary().exists());
+    assert_ne!(
+        fs::read(&wrapper).unwrap(),
+        fs::read(loop_binary()).unwrap()
+    );
+    let o = Command::new(source.join("install.sh"))
+        .arg("--codex")
+        .env("HOME", &home)
+        .env("PATH", path_without_blt(&[&bin]))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("XDG_CONFIG_HOME")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(
+        fs::read(home.join(".agents/skills/blt-loop/bin/loop")).unwrap(),
+        script.into_bytes(),
+        "the install did not use the checkout build"
+    );
 }
 
 #[cfg(unix)]

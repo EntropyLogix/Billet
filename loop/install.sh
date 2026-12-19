@@ -39,6 +39,58 @@ display() {
     esac
 }
 
+checkout_built() {
+    [ -n "${checkout_root:-}" ] || return 1
+    reported=$(BLT_LOOP_INTERNAL=1 "$1" __source 2>/dev/null) || return 1
+    [ -n "$reported" ] || return 1
+    reported=$(cd "$reported" 2>/dev/null && pwd -P) || return 1
+    [ "$reported" = "$checkout_root" ]
+}
+
+checkout_pair() {
+    checkout_root=$(cd "$SRC/.." && pwd -P) || return 1
+    pair_binary=
+    pair_name=loop
+    found_binary=
+    more=yes
+    rest=$PATH
+    while [ "$more" = yes ]; do
+        case $rest in
+            *:*) dir=${rest%%:*}; rest=${rest#*:} ;;
+            *) dir=$rest; more=no ;;
+        esac
+        [ -n "$dir" ] || dir=.
+        candidate=
+        candidate_name=loop
+        if [ -x "$dir/blt-loop.exe" ]; then
+            candidate="$dir/blt-loop.exe"
+            candidate_name=loop.exe
+        elif [ -x "$dir/blt-loop" ]; then
+            candidate="$dir/blt-loop"
+        fi
+        [ -n "$candidate" ] || continue
+        [ -n "$found_binary" ] || found_binary="$candidate"
+        [ -n "${version:-}" ] || continue
+        blt_candidate=
+        if [ -x "$dir/blt.exe" ]; then
+            blt_candidate="$dir/blt.exe"
+        elif [ -x "$dir/blt" ]; then
+            blt_candidate="$dir/blt"
+        fi
+        [ -n "$blt_candidate" ] || continue
+        blt_version=$("$blt_candidate" --version 2>/dev/null) || continue
+        [ "$blt_version" = "blt $version" ] || continue
+        loop_version=$(BLT_LOOP_INTERNAL=1 "$candidate" --version 2>/dev/null) || continue
+        [ "$loop_version" = "blt-loop $version" ] || continue
+        if checkout_built "$candidate"; then
+            pair_binary="$candidate"
+            pair_name="$candidate_name"
+            return 0
+        fi
+    done
+    return 1
+}
+
 ours() {
     [ -L "$1" ] || return 1
     case $(readlink "$1") in
@@ -106,24 +158,17 @@ resolve_binary() {
             echo "blt-loop: blt is not on PATH"
             exit 1
         fi
-        sibling=$(dirname "$blt_path")/blt-loop
-        if [ -x "$sibling.exe" ]; then
-            binary="$sibling.exe"
-            name=loop.exe
-        elif [ -x "$sibling" ]; then
-            binary="$sibling"
-        fi
-        matched=no
-        if [ -n "$binary" ] && [ -n "$version" ] \
-            && blt_version=$("$blt_path" --version 2>/dev/null) \
-            && loop_version=$(BLT_LOOP_INTERNAL=1 "$binary" --version 2>/dev/null) \
-            && [ "$blt_version" = "blt $version" ] \
-            && [ "$loop_version" = "blt-loop $version" ]; then
-            matched=yes
-        fi
-        if [ "$matched" != yes ]; then
-            echo "blt-loop: the blt-loop next to $blt_path is missing or has another version"
-            echo "install it first: cargo install --path . --locked"
+        if checkout_pair; then
+            binary="$pair_binary"
+            name="$pair_name"
+        else
+            if [ -n "${found_binary:-}" ]; then
+                echo "blt-loop: $found_binary is missing or has another version or was not built from this checkout"
+                echo "Next: run cargo install --path . --locked in this checkout, then put its bin directory before $found_binary on PATH"
+            else
+                echo "blt-loop: the blt-loop next to $blt_path is missing or has another version"
+                echo "Next: run cargo install --path . --locked in this checkout, then put its bin directory first on PATH"
+            fi
             exit 1
         fi
     fi
@@ -178,25 +223,10 @@ resolve_removal_binary() {
         binary="$SRC/bin/loop"
     else
         matched=no
-        if [ -f "$SRC/../Cargo.toml" ] && blt_path=$(command -v blt 2>/dev/null); then
-            sibling=$(dirname "$blt_path")/blt-loop
-            candidate=
-            candidate_name=loop
-            if [ -x "$sibling.exe" ]; then
-                candidate="$sibling.exe"
-                candidate_name=loop.exe
-            elif [ -x "$sibling" ]; then
-                candidate="$sibling"
-            fi
-            if [ -n "$candidate" ] && [ -n "$version" ] \
-                && blt_version=$("$blt_path" --version 2>/dev/null) \
-                && loop_version=$(BLT_LOOP_INTERNAL=1 "$candidate" --version 2>/dev/null) \
-                && [ "$blt_version" = "blt $version" ] \
-                && [ "$loop_version" = "blt-loop $version" ]; then
-                binary="$candidate"
-                name="$candidate_name"
-                matched=yes
-            fi
+        if [ -f "$SRC/../Cargo.toml" ] && checkout_pair; then
+            binary="$pair_binary"
+            name="$pair_name"
+            matched=yes
         fi
         if [ "$matched" != yes ] && installed=$(installed_loop_binary); then
             binary="$installed"

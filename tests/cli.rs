@@ -41374,7 +41374,7 @@ fn loop_contribute_stops_for_a_dependency_that_is_open_upstream() {
 
 #[cfg(unix)]
 #[test]
-fn loop_contribute_marks_every_secret_pattern_and_the_name_a_file_was_renamed_to() {
+fn loop_contribute_marks_every_secret_pattern_without_rename_detection() {
     let f = Fork::new("contribute-patterns");
     fs::write(f.owner.join("config.txt"), "c\n").unwrap();
     f.commit_all(&f.owner, "Add config.txt");
@@ -41419,7 +41419,7 @@ fn loop_contribute_marks_every_secret_pattern_and_the_name_a_file_was_renamed_to
     }
     assert!(out.contains("\n  A env.txt\n"), "{out}");
     assert!(
-        out.contains("\n  R config.txt -> config.pem (looks like a secret)\n"),
+        out.contains("\n  A config.pem (looks like a secret)\n  D config.txt\n"),
         "{out}"
     );
     assert!(err.contains("config.pem"), "{err}");

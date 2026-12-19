@@ -1038,7 +1038,13 @@ impl Contribution<'_> {
         let fork = self.fork;
         let (list, _) = Sync::out(&mut fork.git_opts(
             &[b"core.quotePath=false"],
-            &[b"diff", b"--name-status", b"-M", &fork.upref, b"HEAD"],
+            &[
+                b"diff",
+                b"--name-status",
+                b"--no-renames",
+                &fork.upref,
+                b"HEAD",
+            ],
         ))
         .unwrap_or_default();
         let lines: Vec<&[u8]> = trimmed(&list)

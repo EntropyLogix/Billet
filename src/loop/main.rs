@@ -284,5 +284,11 @@ fn unknown(command: &OsStr) -> io::Result<u8> {
 }
 
 fn main() -> ExitCode {
-    ExitCode::from(run().unwrap_or(2))
+    match run() {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => {
+            let _ = writeln!(io::stderr().lock(), "blt-loop: {error}");
+            ExitCode::from(2)
+        }
+    }
 }

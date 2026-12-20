@@ -770,6 +770,16 @@ pub(crate) fn dev(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(place) => place,
         Err(code) => return Ok(code),
     };
+    let prepare_run = std::env::var("BLT_LOOP_PREPARE_RUN_ID")
+        .ok()
+        .filter(|run_id| !run_id.is_empty());
+    let _prepare_guard = match &prepare_run {
+        Some(run_id) => match crate::engine::hold_cruise_run(&issue.root, run_id)? {
+            Some(guard) => Some(guard),
+            None => return Ok(2),
+        },
+        None => None,
+    };
     let mut claimed = Vec::new();
     if issue.status == "open" {
         let Some(taken) = claim_blt(&issue) else {

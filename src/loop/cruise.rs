@@ -345,9 +345,13 @@ fn wait_cruise(
             if !is_stop && !timed_out {
                 engine::pause_before_take(&paths.events);
             }
-            let Some(batch) = engine::consume_in_run(paths, run_id, &paths.offset)? else {
+            let Some(consumed) = engine::consume_in_run(paths, run_id, &paths.offset)? else {
                 return engine::print_run_gone(prefix, &seen);
             };
+            if consumed.ended {
+                break true;
+            }
+            let batch = consumed.batch;
             seen.extend(batch.text);
             seen_stops.extend(batch.stops);
             if paths.end.is_file() {
@@ -386,14 +390,19 @@ fn wait_cruise(
             }
         }
     }
+    let mut end_seen = false;
     if !ended && !stops.is_empty() {
-        let Some(batch) = engine::consume_in_run(paths, run_id, &paths.offset)? else {
+        let Some(consumed) = engine::consume_in_run(paths, run_id, &paths.offset)? else {
             return engine::print_run_gone(prefix, &seen);
         };
-        seen.extend(batch.text);
-        seen_stops.extend(batch.stops);
+        end_seen = consumed.ended;
+        if !consumed.ended {
+            let batch = consumed.batch;
+            seen.extend(batch.text);
+            seen_stops.extend(batch.stops);
+        }
     }
-    if !ended && paths.end.is_file() {
+    if !ended && (end_seen || paths.end.is_file()) {
         let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
         if !end.taken {
             return engine::print_run_gone(prefix, &seen);
@@ -1475,6 +1484,7 @@ fn attempt(
         lines.push(next);
         return Ok(deny(&message, &lines));
     }
+    engine::pause_at_gate("BLT_LOOP_TEST_FRESH_ISSUE_GATE");
     let mut to_add = Vec::new();
     let mut closed = Vec::new();
     let mut seen = Vec::new();
@@ -1492,8 +1502,15 @@ fn attempt(
             closed.push(id);
             continue;
         }
-        if let Some(code) = busy_issue(&issue) {
-            return Ok(code);
+        if issue_is_busy(&issue) {
+            let live = {
+                let _guard = engine::lock_cruise_end(paths)?;
+                paths.settings.is_file() && !paths.end.is_file()
+            };
+            if live {
+                return Err(retry());
+            }
+            return Ok(busy_issue_denial(&issue));
         }
         to_add.push(issue);
     }

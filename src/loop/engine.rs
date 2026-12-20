@@ -93,6 +93,10 @@ fn cruise_file_name(paths: &CruisePaths) -> String {
         .unwrap_or_else(|| "cruise".to_string())
 }
 
+pub(crate) fn hold_cruise_run(root: &Path, run_id: &str) -> io::Result<Option<File>> {
+    lock_run(&CruisePaths::new(root), Some(run_id))
+}
+
 pub(crate) fn lock_cruise_end(paths: &CruisePaths) -> io::Result<File> {
     let Some(parent) = paths.dir.parent() else {
         return Err(io::Error::other("cruise path has no parent"));
@@ -146,14 +150,27 @@ pub(crate) fn peek_in_run(
     })
 }
 
+pub(crate) struct ConsumedInRun {
+    pub(crate) batch: NewEvents,
+    pub(crate) ended: bool,
+}
+
 pub(crate) fn consume_in_run(
     paths: &CruisePaths,
     run_id: Option<&str>,
     offset_path: &Path,
-) -> io::Result<Option<NewEvents>> {
+) -> io::Result<Option<ConsumedInRun>> {
     pause_before_end_lock();
     in_run(paths, run_id, None, || {
-        consume_events_at(&paths.events, offset_path, &paths.events_guard)
+        let ended = paths.end.is_file();
+        let batch = consume_events_at(
+            &paths.events,
+            offset_path,
+            &paths.events_guard,
+            true,
+            !ended,
+        )?;
+        Ok(ConsumedInRun { batch, ended })
     })
 }
 
@@ -1237,6 +1254,17 @@ fn open_file_guard(guard_path: &Path) -> io::Result<File> {
     Ok(guard)
 }
 
+fn read_events_file(path: &Path, missing_empty: bool) -> io::Result<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if missing_empty && error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(io::Error::new(
+            error.kind(),
+            format!("cannot read {}: {error}", path.display()),
+        )),
+    }
+}
+
 fn peek_new_events_at(
     path: &Path,
     offset_path: &Path,
@@ -1244,7 +1272,7 @@ fn peek_new_events_at(
 ) -> io::Result<(Vec<u8>, u64)> {
     let _guard = open_file_guard(guard_path)?;
     let (offset, hash) = read_offset(offset_path);
-    let bytes = fs::read(path).unwrap_or_default();
+    let bytes = read_events_file(path, true)?;
     let new = new_events(&bytes, offset, hash);
     Ok((new, bytes.len() as u64))
 }
@@ -1259,21 +1287,39 @@ pub(crate) struct NewEvents {
     pub(crate) stops: Vec<StopRef>,
 }
 
-fn consume_events_at(path: &Path, offset_path: &Path, guard_path: &Path) -> io::Result<NewEvents> {
+fn consume_events_at(
+    path: &Path,
+    offset_path: &Path,
+    guard_path: &Path,
+    missing_empty: bool,
+    save_offset: bool,
+) -> io::Result<NewEvents> {
     let _guard = open_file_guard(guard_path)?;
     let (offset, hash) = read_offset(offset_path);
-    let bytes = fs::read(path).unwrap_or_default();
+    let bytes = read_events_file(path, missing_empty)?;
     let raw = new_slice(&bytes, offset, hash);
     let new = NewEvents {
         text: strip_stop_marks(raw),
         stops: stop_marks(raw),
     };
-    write_offset(offset_path, bytes.len() as u64, bytes_hash(&bytes))?;
+    if save_offset {
+        write_offset(offset_path, bytes.len() as u64, bytes_hash(&bytes))?;
+    }
     Ok(new)
 }
 
 pub(crate) fn consume_events(path: &Path, offset_path: &Path) -> io::Result<NewEvents> {
-    consume_events_at(path, offset_path, &path.with_extension("guard"))
+    consume_events_at(path, offset_path, &path.with_extension("guard"), true, true)
+}
+
+fn consume_events_strict(path: &Path, offset_path: &Path) -> io::Result<NewEvents> {
+    consume_events_at(
+        path,
+        offset_path,
+        &path.with_extension("guard"),
+        false,
+        false,
+    )
 }
 
 pub(crate) struct CruiseEnd {
@@ -1342,7 +1388,7 @@ fn cruise_end_locked(
     }
     let event_guard = open_file_guard(&paths.events_guard)?;
     let (offset, hash) = read_offset(offset_path);
-    let bytes = fs::read(&paths.events).unwrap_or_default();
+    let bytes = read_events_file(&paths.events, false)?;
     let raw = new_slice(&bytes, offset, hash);
     let batch = NewEvents {
         text: strip_stop_marks(raw),
@@ -2002,7 +2048,11 @@ pub(crate) fn wait_work(
         ended = true;
     }
     let mut stop = settled_stop(&state)?;
-    let events = consume_events(&events_path, &offset_path)?;
+    let events = if ended {
+        consume_events_strict(&events_path, &offset_path)?
+    } else {
+        consume_events(&events_path, &offset_path)?
+    };
     let saw_stop = text::lines(&events.text).any(|line| line.starts_with(b"Stop: "));
     if stop.is_none() && saw_stop {
         stop = read_stop(&state);
@@ -2124,9 +2174,13 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
             if !stopped && !timed_out {
                 pause_before_take(&paths.events);
             }
-            let Some(batch) = consume_in_run(&paths, run_id.as_deref(), &offset_path)? else {
+            let Some(consumed) = consume_in_run(&paths, run_id.as_deref(), &offset_path)? else {
                 return print_run_gone(b"", &seen);
             };
+            if consumed.ended {
+                break true;
+            }
+            let batch = consumed.batch;
             seen.extend(batch.text);
             seen_stops.extend(batch.stops);
             if paths.end.is_file() {
@@ -2173,19 +2227,24 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
         end_hold = Some(end);
     }
     let mut stop = settled_stop(&state)?;
+    let mut end_seen = false;
     if stop.is_some() {
         if !ended {
-            let Some(batch) = consume_in_run(&paths, run_id.as_deref(), &offset_path)? else {
+            let Some(consumed) = consume_in_run(&paths, run_id.as_deref(), &offset_path)? else {
                 return print_run_gone(b"", &seen);
             };
-            seen.extend(batch.text);
-            seen_stops.extend(batch.stops);
+            end_seen = consumed.ended;
+            if !consumed.ended {
+                let batch = consumed.batch;
+                seen.extend(batch.text);
+                seen_stops.extend(batch.stops);
+            }
         }
         saw_stop = own_stop(&seen);
     } else if saw_stop {
         stop = read_stop(&state);
     }
-    if !ended && paths.end.is_file() {
+    if !ended && (end_seen || paths.end.is_file()) {
         let mut end = take_cruise_end(&paths, run_id.as_deref(), &offset_path)?;
         if !end.taken {
             return print_run_gone(b"", &seen);

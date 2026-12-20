@@ -1163,7 +1163,7 @@ fn role_checks(
     })
 }
 
-fn prepare_dev(run: &mut Run, key: &str) -> Result<(), u8> {
+fn prepare_dev(run: &mut Run, key: &str, prepare_run: Option<&str>) -> Result<(), u8> {
     if key != "dev" {
         return Ok(());
     }
@@ -1183,6 +1183,7 @@ fn prepare_dev(run: &mut Run, key: &str) -> Result<(), u8> {
     } else {
         None
     };
+    crate::engine::pause_at_gate("BLT_LOOP_TEST_DEV_PREPARE_GATE");
     let program = env::current_exe().map_err(|_| 2u8)?;
     let mut cmd = std::process::Command::new(program);
     cmd.arg("dev")
@@ -1192,6 +1193,10 @@ fn prepare_dev(run: &mut Run, key: &str) -> Result<(), u8> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
+    cmd.env_remove("BLT_LOOP_PREPARE_RUN_ID");
+    if let Some(run_id) = prepare_run.filter(|run_id| !run_id.is_empty()) {
+        cmd.env("BLT_LOOP_PREPARE_RUN_ID", run_id);
+    }
     if let Some(dir) = &run.issue.blt_dir {
         cmd.env("BLT_DIR", os_from_bytes(dir));
     }
@@ -1232,6 +1237,7 @@ pub(crate) fn prepare_engine_role(
     entry: usize,
     notes_before: usize,
     extra_number: Option<&str>,
+    prepare_run: Option<&str>,
 ) -> io::Result<Result<PreparedEngineRole, u8>> {
     let (command_role, extra, gate, number) = match role_key {
         "designer" => ("design", false, false, None),
@@ -1272,7 +1278,7 @@ pub(crate) fn prepare_engine_role(
         entry,
         notes_before,
     });
-    if let Err(code) = prepare_dev(run, &role_call.key) {
+    if let Err(code) = prepare_dev(run, &role_call.key, prepare_run) {
         return Ok(Err(code));
     }
     Ok(Ok(PreparedEngineRole { role_call }))
@@ -1708,7 +1714,7 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
     }
     let limits = run.state().session_limits();
     if limits.is_empty() {
-        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+        if let Err(code) = prepare_dev(&mut run, &role_call.key, None) {
             return Ok(code);
         }
         return session_launch(&run, &role_call);
@@ -1722,7 +1728,7 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
                 PickSetting::Busy { agent, limit } => return Ok(limit_refusal(&agent, limit)),
             }
         }
-        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+        if let Err(code) = prepare_dev(&mut run, &role_call.key, None) {
             return Ok(code);
         }
         let _guard = session_state::project_lock(run.state())?;
@@ -1836,7 +1842,7 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
     }
     let limits = session_state::SessionLimits::parse(roles.sessions.as_deref().unwrap_or_default());
     if limits.is_empty() {
-        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+        if let Err(code) = prepare_dev(&mut run, &role_call.key, None) {
             return Ok(code);
         }
         new_run(&run, &roles, "one", "1")?;
@@ -1857,7 +1863,7 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
                 PickSetting::Busy { agent, limit } => return Ok(limit_refusal(&agent, limit)),
             }
         }
-        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+        if let Err(code) = prepare_dev(&mut run, &role_call.key, None) {
             return Ok(code);
         }
         let _guard = session_state::project_lock(run.state())?;

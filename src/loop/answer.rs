@@ -305,20 +305,25 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     };
     engine::write_answer(&state, &answer_file)?;
     engine::clear_stop(&state);
+    let run_kind = state.run_kind();
+    let cruise_run_id = state.run_value("run-id");
     drop(lock);
-    match state.run_kind().as_str() {
+    engine::pause_at_gate("BLT_LOOP_TEST_ANSWER_DRIVER_GATE");
+    match run_kind.as_str() {
         "work" => {
             let run = Run::from_issue(issue.clone(), self_path);
             engine::ensure_work_driver(&run)?;
         }
         "cruise" => {
-            let paths = engine::CruisePaths::new(&issue.root);
-            let run_id = engine::read_run_id(&paths);
-            engine::ensure_cruise_driver(&issue.root, issue.blt_dir.as_deref(), run_id.as_deref())?;
+            engine::ensure_cruise_driver(
+                &issue.root,
+                issue.blt_dir.as_deref(),
+                cruise_run_id.as_deref(),
+            )?;
         }
         _ => {}
     }
-    let next = if state.run_kind() == "cruise" {
+    let next = if run_kind == "cruise" {
         format!("run {loop_cmd} navigate cruise again")
     } else {
         format!("{loop_cmd} session wait {}", issue.id)

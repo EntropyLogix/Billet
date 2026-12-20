@@ -26,9 +26,29 @@ struct Driver {
     loop_name: Vec<u8>,
     self_path: PathBuf,
     paths: Option<CruisePaths>,
+    run_id: Option<String>,
     parallel: usize,
     allow_peak: bool,
     issues: Vec<IssueState>,
+}
+
+#[derive(Debug)]
+struct RunGone;
+
+impl std::fmt::Display for RunGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the cruise run changed")
+    }
+}
+
+impl std::error::Error for RunGone {}
+
+fn run_gone() -> io::Error {
+    io::Error::other(RunGone)
+}
+
+fn is_run_gone(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<RunGone>())
 }
 
 pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
@@ -53,6 +73,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 loop_name: issue::loop_name(self_path),
                 self_path: self_path.to_path_buf(),
                 paths: None,
+                run_id: None,
                 parallel: 1,
                 allow_peak: false,
                 issues: vec![IssueState {
@@ -82,6 +103,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             if wrote != Some(true) {
                 return Ok(0);
             }
+            engine::pause_at_gate("BLT_LOOP_TEST_DRIVER_START_GATE");
             let settings = engine::read_settings(&paths.settings);
             let parallel = engine::setting_value(&settings, "parallel")
                 .parse::<usize>()
@@ -96,6 +118,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 loop_name: issue::loop_name(self_path),
                 self_path: self_path.to_path_buf(),
                 paths: Some(paths),
+                run_id,
                 parallel,
                 allow_peak,
                 issues: Vec::new(),
@@ -112,13 +135,48 @@ impl Driver {
         loop {
             let ended = match self.mode {
                 Mode::Work => self.tick_work()?,
-                Mode::Cruise => self.tick_cruise()?,
+                Mode::Cruise => match self.tick_cruise() {
+                    Ok(ended) => ended,
+                    Err(error) if is_run_gone(&error) => return Ok(()),
+                    Err(error) => return Err(error),
+                },
             };
             if ended {
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    fn in_own_run<T>(&self, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        let Some(paths) = &self.paths else {
+            return f();
+        };
+        match engine::in_run(paths, self.run_id.as_deref(), None, f)? {
+            Some(value) => Ok(value),
+            None => Err(run_gone()),
+        }
+    }
+
+    fn ensure_run(&self) -> io::Result<()> {
+        if self.paths.is_none() {
+            return Ok(());
+        }
+        self.in_own_run(|| Ok(()))
+    }
+
+    fn append_events(&self, events: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.in_own_run(|| engine::append_events(events, bytes))
+    }
+
+    fn append_stop_block(
+        &self,
+        state: &SessionState,
+        events: &Path,
+        id: &str,
+        stop: &Stop,
+    ) -> io::Result<()> {
+        self.in_own_run(|| engine::append_stop_block(state, events, id, stop))
     }
 
     fn tick_work(&mut self) -> io::Result<bool> {
@@ -158,7 +216,12 @@ impl Driver {
             .as_ref()
             .cloned()
             .ok_or_else(|| io::Error::other("cruise paths"))?;
-        let ids = engine::with_queue_lock(&paths, || engine::read_queue(&paths))?;
+        let Some(ids) = engine::in_run(&paths, self.run_id.as_deref(), None, || {
+            engine::with_queue_lock(&paths, || engine::read_queue(&paths))
+        })?
+        else {
+            return Ok(true);
+        };
         for queued in &ids {
             if self
                 .issues
@@ -192,16 +255,19 @@ impl Driver {
                 .unwrap_or(usize::MAX)
         });
         let events = paths.events.clone();
-        for item in &self.issues {
-            let state = SessionState::new(&item.issue);
-            let Some(stop) = engine::read_stop(&state) else {
-                continue;
-            };
-            let block = engine::render_stop_block(&item.id, &stop);
-            if !engine::stop_block_announced(&state, &stop, &events, &block) {
-                engine::append_stop_block(&state, &events, &item.id, &stop)?;
+        self.in_own_run(|| -> io::Result<()> {
+            for item in &self.issues {
+                let state = SessionState::new(&item.issue);
+                let Some(stop) = engine::read_stop(&state) else {
+                    continue;
+                };
+                let block = engine::render_stop_block(&item.id, &stop);
+                if !engine::stop_block_announced(&state, &stop, &events, &block) {
+                    engine::append_stop_block(&state, &events, &item.id, &stop)?;
+                }
             }
-        }
+            Ok(())
+        })?;
         if self.issues.is_empty() {
             return self.finish_cruise(&paths, &events);
         }
@@ -300,31 +366,38 @@ impl Driver {
 
     fn finish_cruise(&self, paths: &CruisePaths, events: &Path) -> io::Result<bool> {
         engine::pause_before_finish_check();
-        engine::with_queue_lock(paths, || -> io::Result<bool> {
-            if paths.end.is_file() {
-                return Ok(true);
-            }
-            let queue = engine::read_queue(paths);
-            let unknown = queue
-                .iter()
-                .any(|id| !self.issues.iter().any(|item| item.queue_ids.contains(id)));
-            if unknown {
-                return Ok(false);
-            }
-            for id in &queue {
-                let live = issue::load_at(OsStr::new(id), self.root.clone(), self.blt_dir.clone())
-                    .ok()
-                    .is_some_and(|issue| !self.issue_terminal(&SessionState::new(&issue)));
-                if live {
+        let Some(result) = engine::in_run(paths, self.run_id.as_deref(), None, || {
+            engine::with_queue_lock(paths, || -> io::Result<bool> {
+                if paths.end.is_file() {
+                    return Ok(true);
+                }
+                let queue = engine::read_queue(paths);
+                let unknown = queue
+                    .iter()
+                    .any(|id| !self.issues.iter().any(|item| item.queue_ids.contains(id)));
+                if unknown {
                     return Ok(false);
                 }
-            }
-            let roster = engine::read_roster(paths);
-            let out = self.end_events(&roster)?;
-            engine::append_events(events, &out)?;
-            fs::write(&paths.end, b"1\n")?;
-            Ok(true)
+                for id in &queue {
+                    let live =
+                        issue::load_at(OsStr::new(id), self.root.clone(), self.blt_dir.clone())
+                            .ok()
+                            .is_some_and(|issue| !self.issue_terminal(&SessionState::new(&issue)));
+                    if live {
+                        return Ok(false);
+                    }
+                }
+                let roster = engine::read_roster(paths);
+                let out = self.end_events(&roster)?;
+                engine::append_events(events, &out)?;
+                fs::write(&paths.end, b"1\n")?;
+                Ok(true)
+            })
         })?
+        else {
+            return Ok(true);
+        };
+        result
     }
 
     fn issue_terminal(&self, state: &SessionState) -> bool {
@@ -424,6 +497,7 @@ impl Driver {
             return Ok(());
         }
         let mut lock = engine::IssueLock::new(&state)?;
+        self.ensure_run()?;
         if let Some(stop) = self.fingerprint_stop(&issue) {
             self.stop_issue(&issue, &state, events, &stop)?;
             return Ok(());
@@ -531,6 +605,7 @@ impl Driver {
     fn drive_issue(&mut self, idx: usize, events: &Path) -> io::Result<()> {
         let state = SessionState::new(&self.issues[idx].issue);
         let mut lock = engine::IssueLock::new(&state)?;
+        self.ensure_run()?;
         loop {
             let issue = self.issues[idx].issue.clone();
             let state = SessionState::new(&issue);
@@ -751,7 +826,7 @@ impl Driver {
                     &round,
                     "question",
                 );
-                engine::append_events(events, line.as_bytes())?;
+                self.append_events(events, line.as_bytes())?;
                 let mut stop = engine::question_stop(
                     &issue,
                     &self.loop_name,
@@ -760,7 +835,7 @@ impl Driver {
                     &question,
                 );
                 engine::write_stop(&state, &mut stop)?;
-                engine::append_stop_block(&state, events, &issue.id, &stop)?;
+                self.append_stop_block(&state, events, &issue.id, &stop)?;
                 if role == "closer" {
                     let _ = close_lock::release_run(&issue.root, &issue.id);
                 }
@@ -779,7 +854,7 @@ impl Driver {
                     let _ = close_lock::release_run(&issue.root, &issue.id);
                 }
                 if role == "gate" && result == "acceptance refused" {
-                    engine::append_events(events, line.as_bytes())?;
+                    self.append_events(events, line.as_bytes())?;
                     let stop = self.gate_refused_stop(&issue, &state);
                     self.stop_issue(&issue, &state, events, &stop)?;
                     return Ok(());
@@ -806,14 +881,14 @@ impl Driver {
                         }
                     }
                     gate_close(&issue.id);
-                    engine::append_events(events, &bytes)?;
+                    self.append_events(events, &bytes)?;
                     pause_after_close_write();
                     state.set_run_value("state", "closed")?;
                     pause_after_close_write();
                     engine::progress_set(&state, "waiting-close", "")?;
                     return Ok(());
                 }
-                engine::append_events(events, line.as_bytes())?;
+                self.append_events(events, line.as_bytes())?;
                 if (role == "lead" || role == "gate") && result == "changes needed" {
                     if self.mode == Mode::Cruise {
                         let decision_rel = format!(
@@ -836,7 +911,7 @@ impl Driver {
                             &["rework", "stop"],
                         );
                         engine::write_stop(&state, &mut stop)?;
-                        engine::append_stop_block(&state, events, &issue.id, &stop)?;
+                        self.append_stop_block(&state, events, &issue.id, &stop)?;
                         return Ok(());
                     }
                     if issue.status == "review" {
@@ -855,7 +930,7 @@ impl Driver {
                         &round,
                         "usage limit",
                     );
-                    engine::append_events(events, line.as_bytes())?;
+                    self.append_events(events, line.as_bytes())?;
                     self.mark_done(&dir)?;
                     if role == "closer" {
                         let _ = close_lock::release_run(&issue.root, &issue.id);
@@ -897,7 +972,7 @@ impl Driver {
                         &round,
                         &format!("retry after exit code {}", code.unwrap_or_default()),
                     );
-                    engine::append_events(events, line.as_bytes())?;
+                    self.append_events(events, line.as_bytes())?;
                     self.mark_done(&dir)?;
                     if role == "closer" {
                         let _ = close_lock::release_run(&issue.root, &issue.id);
@@ -912,7 +987,7 @@ impl Driver {
                 &round,
                 "not done",
             );
-            engine::append_events(events, line.as_bytes())?;
+            self.append_events(events, line.as_bytes())?;
             let mut lines = Vec::new();
             for log in role_logs(&state, &role, &round) {
                 lines.push(format!(
@@ -931,7 +1006,7 @@ impl Driver {
             );
             stop.role = Some(role.clone());
             engine::write_stop(&state, &mut stop)?;
-            engine::append_stop_block(&state, events, &issue.id, &stop)?;
+            self.append_stop_block(&state, events, &issue.id, &stop)?;
             self.mark_done(&dir)?;
             if role == "closer" {
                 let _ = close_lock::release_run(&issue.root, &issue.id);
@@ -1006,7 +1081,7 @@ impl Driver {
         if issue.status == "closed" && kind_next == status::NextStep::Closed {
             if !engine::reported_path(&state).is_file() {
                 let rendered = report::render(&issue);
-                engine::append_events(events, &rendered.text)?;
+                self.append_events(events, &rendered.text)?;
                 fs::write(
                     engine::statsline_path(&state),
                     format!("{}\n", rendered.stats.line(&issue.id)),
@@ -1393,7 +1468,7 @@ impl Driver {
         engine::progress_clear_prefix(state, "waiting-agent-")?;
         engine::write_stop(state, &mut stored)?;
         engine::progress_set(state, "answered", "0")?;
-        engine::append_stop_block(state, events, &issue.id, &stored)?;
+        self.append_stop_block(state, events, &issue.id, &stored)?;
         if stop.kind == "fingerprint" {
             engine::progress_set(state, "waiting-close", "")?;
         }
@@ -1531,13 +1606,15 @@ impl Driver {
                 round,
                 &format!("waits for agent {agent}"),
             );
-            engine::append_events(events, line.as_bytes())?;
+            self.append_events(events, line.as_bytes())?;
             engine::progress_set(state, &waiting_key, agent)?;
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn note_wait_until(
+        &self,
         issue: &Issue,
         state: &SessionState,
         events: &Path,
@@ -1557,7 +1634,7 @@ impl Driver {
                 issue.id,
                 setting.agent
             );
-            engine::append_events(events, line.as_bytes())?;
+            self.append_events(events, line.as_bytes())?;
             engine::peak_wait_add(state, &marker)?;
         }
         Ok(RolePick::WaitUntil)
@@ -1591,7 +1668,7 @@ impl Driver {
                 })
                 .min_by_key(|(_, until)| *until);
             if let Some((index, until)) = reset_wait {
-                return Self::note_wait_until(
+                return self.note_wait_until(
                     issue,
                     state,
                     events,
@@ -1650,7 +1727,7 @@ impl Driver {
             return Ok(RolePick::WaitAgent);
         }
         if let Some((index, until)) = time_wait {
-            return Self::note_wait_until(
+            return self.note_wait_until(
                 issue,
                 state,
                 events,
@@ -1705,7 +1782,7 @@ impl Driver {
                 "Step: closer {}, agent {agent}, round {round}, waits for the close of {holder}\n",
                 issue.id
             );
-            engine::append_events(events, line.as_bytes())?;
+            self.append_events(events, line.as_bytes())?;
             engine::progress_set(state, "waiting-close", &marker)?;
         }
         Ok(())
@@ -1790,7 +1867,13 @@ impl Driver {
             let extra_number = role_key.strip_prefix("audit-").map(str::to_string);
             let self_path = self.self_path.clone();
             let mut run = Run::from_issue(issue.clone(), &self_path);
+            self.ensure_run()?;
             lock.release();
+            let prepare_run = if self.mode == Mode::Cruise {
+                self.run_id.as_deref()
+            } else {
+                None
+            };
             let prepared = match session::prepare_engine_role(
                 &mut run,
                 role_key,
@@ -1798,6 +1881,7 @@ impl Driver {
                 chosen,
                 notes_before,
                 extra_number.as_deref(),
+                prepare_run,
             ) {
                 Ok(prepared) => prepared,
                 Err(error) => {
@@ -1807,6 +1891,7 @@ impl Driver {
             };
             lock.acquire(&state)?;
             self.reload_issue(idx)?;
+            self.ensure_run()?;
             let fresh = self.issues[idx].issue.clone();
             let fresh_state = SessionState::new(&fresh);
             if self.issue_terminal(&fresh_state)
@@ -1880,7 +1965,7 @@ impl Driver {
                 started.agent,
                 started.round
             );
-            engine::append_events(events, line.as_bytes())?;
+            self.append_events(events, line.as_bytes())?;
             engine::progress_set(&fresh_state, "last-role", role_key)?;
             engine::progress_set(&fresh_state, "last-round", &started.round)?;
             engine::progress_set(&fresh_state, "last-agent", &started.agent)?;

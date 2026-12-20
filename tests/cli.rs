@@ -23806,6 +23806,929 @@ fn loop_cruise_stop_overlap_keeps_both_removals() {
 
 #[cfg(unix)]
 #[test]
+fn loop_cruise_old_answer_starts_no_new_driver() {
+    for swap in ["other-cruise", "same-cruise", "same-work"] {
+        let s = cruise_setup(
+            &format!("cruise-old-answer-{swap}"),
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        let first = s
+            .blt_ok(&["add", "Old answer issue", "--proposed"])
+            .trim()
+            .to_string();
+        let out = s.ok(
+            &["navigate", "cruise", &first],
+            &[("BLT_LOOP_WAIT", LONG_WAIT)],
+        );
+        assert!(
+            out.contains(&format!("Stop: {first} round 00: not ready: proposed\n")),
+            "{out}"
+        );
+        let driver_pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+            .unwrap()
+            .trim()
+            .to_string();
+        let killed = Command::new("kill")
+            .args(["-KILL", "--", &driver_pid])
+            .status()
+            .unwrap();
+        assert!(killed.success() || gone(&driver_pid), "{driver_pid}");
+        wait_until("old answer driver stopped", || gone(&driver_pid));
+
+        let gate = s.root.join("answer-gate");
+        fs::create_dir_all(&gate).unwrap();
+        let gate_text = gate.to_str().unwrap().to_string();
+        let mut command = s.command(
+            &["answer", &first, "again", "--reason", "retry"],
+            &[("BLT_LOOP_TEST_ANSWER_DRIVER_GATE", &gate_text)],
+        );
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let answering = command.spawn().unwrap();
+        wait_until("answer paused after the issue lock", || {
+            gate.join("ready").is_file()
+        });
+
+        let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+        assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+        wait_for_path(&cruise_dir(&s).join("end"), "old answer run ended");
+        let old_end = s.run(&["navigate", "cruise"], &[]);
+        assert!(
+            old_end.status.success(),
+            "old end failed: {}",
+            String::from_utf8_lossy(&old_end.stderr)
+        );
+        let old_text = String::from_utf8_lossy(&old_end.stdout);
+        assert!(
+            old_text.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+            "{old_text}"
+        );
+        assert!(!cruise_dir(&s).exists(), "old run stayed");
+
+        let mut new_cruise_id = String::new();
+        match swap {
+            "other-cruise" => {
+                let second = s
+                    .blt_ok(&["add", "New answer issue", "--proposed"])
+                    .trim()
+                    .to_string();
+                let started = s.run(
+                    &["navigate", "cruise", &second],
+                    &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+                );
+                assert!(
+                    started.status.success(),
+                    "new start failed: {}",
+                    String::from_utf8_lossy(&started.stderr)
+                );
+                assert!(
+                    String::from_utf8_lossy(&started.stdout)
+                        .contains(&format!("Added:   {second}\n")),
+                    "{}",
+                    String::from_utf8_lossy(&started.stdout)
+                );
+                new_cruise_id = fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap();
+                assert!(!cruise_dir(&s).join("driver.pid").exists());
+            }
+            "same-cruise" => {
+                let started = s.run(
+                    &["navigate", "cruise", &first],
+                    &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+                );
+                assert!(
+                    started.status.success(),
+                    "new start failed: {}",
+                    String::from_utf8_lossy(&started.stderr)
+                );
+                assert!(
+                    String::from_utf8_lossy(&started.stdout)
+                        .contains(&format!("Added:   {first}\n")),
+                    "{}",
+                    String::from_utf8_lossy(&started.stdout)
+                );
+                new_cruise_id = fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap();
+                assert!(!cruise_dir(&s).join("driver.pid").exists());
+            }
+            "same-work" => {
+                let header = s.ok(&["work", &first], &[("BLT_LOOP_INTERNAL", "1")]);
+                assert!(header.contains("Role:  supervisor\n"), "{header}");
+                assert!(
+                    fs::read_to_string(state_dir_of(&s, &first).join("run"))
+                        .unwrap()
+                        .lines()
+                        .any(|line| line == "kind=work"),
+                    "{header}"
+                );
+                assert!(!state_dir_of(&s, &first).join("driver.pid").exists());
+            }
+            _ => unreachable!(),
+        }
+
+        fs::write(gate.join("open"), b"1\n").unwrap();
+        let answer = answering.wait_with_output().unwrap();
+        assert!(
+            answer.status.success(),
+            "answer failed: {}",
+            String::from_utf8_lossy(&answer.stderr)
+        );
+        let answer_text = String::from_utf8_lossy(&answer.stdout);
+        assert!(
+            answer_text.contains(&format!(
+                "Answer: {first} not ready round 00: again (note by navigator)\n"
+            )),
+            "{answer_text}"
+        );
+        assert!(
+            answer_text.contains("Next: run blt-loop navigate cruise again\n"),
+            "{answer_text}"
+        );
+        if swap == "same-work" {
+            assert!(
+                !state_dir_of(&s, &first).join("driver.pid").exists(),
+                "the old answer started a new work driver"
+            );
+            assert!(
+                fs::read_to_string(state_dir_of(&s, &first).join("run"))
+                    .unwrap()
+                    .lines()
+                    .any(|line| line == "kind=work"),
+                "the work run changed"
+            );
+            let _ = s.run(&["session", "stop", &first], &[]);
+        } else {
+            assert!(
+                !cruise_dir(&s).join("driver.pid").exists(),
+                "the old answer started the new run's driver"
+            );
+            assert_eq!(
+                fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap(),
+                new_cruise_id
+            );
+            let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+            let _ = s.run(&["navigate", "cruise"], &[]);
+        }
+    }
+
+    let s = cruise_setup(
+        "cruise-old-answer-live",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s
+        .blt_ok(&["add", "Live answer issue", "--proposed"])
+        .trim()
+        .to_string();
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: not ready: proposed\n")),
+        "{out}"
+    );
+    let old_pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &old_pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&old_pid), "{old_pid}");
+    wait_until("live answer driver stopped", || gone(&old_pid));
+    let live_run_id = fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap();
+    let gate = s.root.join("answer-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let mut command = s.command(
+        &["answer", &id, "again", "--reason", "retry"],
+        &[("BLT_LOOP_TEST_ANSWER_DRIVER_GATE", &gate_text)],
+    );
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let answering = command.spawn().unwrap();
+    wait_until("live answer paused after the issue lock", || {
+        gate.join("ready").is_file()
+    });
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let answer = answering.wait_with_output().unwrap();
+    assert!(
+        answer.status.success(),
+        "live answer failed: {}",
+        String::from_utf8_lossy(&answer.stderr)
+    );
+    let answer_text = String::from_utf8_lossy(&answer.stdout);
+    assert!(
+        answer_text.contains(&format!(
+            "Answer: {id} not ready round 00: again (note by navigator)\n"
+        )),
+        "{answer_text}"
+    );
+    assert!(
+        answer_text.contains("Next: run blt-loop navigate cruise again\n"),
+        "{answer_text}"
+    );
+    wait_until("live cruise restarted its driver", || {
+        fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+            .ok()
+            .map(|text| text.trim().to_string())
+            .is_some_and(|pid| pid != old_pid && !pid.is_empty() && !gone(&pid))
+    });
+    assert_eq!(
+        fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap(),
+        live_run_id
+    );
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_old_driver_acts_only_on_its_own_run() {
+    let s = cruise_setup(
+        "cruise-old-driver-run",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s
+        .blt_ok(&["add", "Old driver issue", "--proposed"])
+        .trim()
+        .to_string();
+    let started = s.run(
+        &["navigate", "cruise", &first],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(
+        started.status.success(),
+        "old start failed: {}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&started.stdout).contains(&format!("Added:   {first}\n")),
+        "{}",
+        String::from_utf8_lossy(&started.stdout)
+    );
+    let gate = s.root.join("driver-start-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let mut command = s.command(
+        &["_engine", "cruise"],
+        &[("BLT_LOOP_TEST_DRIVER_START_GATE", &gate_text)],
+    );
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut old_driver = command.spawn().unwrap();
+    wait_until("old driver paused after the PID write", || {
+        gate.join("ready").is_file()
+    });
+
+    let stopped = s.ok(&["session", "stop", &first], &[]);
+    assert!(stopped.contains(&first), "{stopped}");
+    let finishing = s.run(&["_engine", "cruise"], &[]);
+    assert!(
+        finishing.status.success(),
+        "old run finish failed: {}",
+        String::from_utf8_lossy(&finishing.stderr)
+    );
+    let old_end = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        old_end.status.success(),
+        "old end failed: {}",
+        String::from_utf8_lossy(&old_end.stderr)
+    );
+    let old_text = String::from_utf8_lossy(&old_end.stdout);
+    assert!(
+        old_text.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{old_text}"
+    );
+
+    let second = s
+        .blt_ok(&["add", "New driver issue", "--proposed"])
+        .trim()
+        .to_string();
+    let new_start = s.run(
+        &["navigate", "cruise", &second],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(
+        new_start.status.success(),
+        "new start failed: {}",
+        String::from_utf8_lossy(&new_start.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&new_start.stdout).contains(&format!("Added:   {second}\n")),
+        "{}",
+        String::from_utf8_lossy(&new_start.stdout)
+    );
+    assert!(!cruise_dir(&s).join("events").exists());
+
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(status) = old_driver.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(0), "{status}");
+            break;
+        }
+        assert!(
+            !cruise_dir(&s).join("events").exists(),
+            "the old driver acted on the new run"
+        );
+        assert!(Instant::now() < deadline, "the old driver did not exit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !state_dir_of(&s, &second).join("stop").is_file(),
+        "the old driver wrote a stop for the new run"
+    );
+    assert!(!cruise_dir(&s).join("events").exists());
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.run(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_old_driver_prepare_leaves_the_new_run() {
+    for mode in ["cruise", "work"] {
+        let s = cruise_setup(
+            &format!("cruise-old-driver-prepare-{mode}"),
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+        install_test_bin(
+            &s,
+            "blt",
+            &format!(
+                "#!/bin/sh\nif [ -n \"${{BLT_TEST_BLT_TRACE:-}}\" ]; then\n  case \"$1\" in claim|unclaim) printf '%s %s\\n' \"$1\" \"$2\" >> \"$BLT_TEST_BLT_TRACE\" ;; esac\nfi\nexec '{exe}' \"$@\"\n"
+            ),
+        );
+        let id = s.add("Old driver prepare");
+        cruise_prepare(&s, &id);
+        let worktree = s.main.parent().unwrap().join(format!(
+            "{}-{}",
+            s.main.file_name().unwrap().to_string_lossy(),
+            id.to_lowercase()
+        ));
+        assert!(!worktree.exists(), "{}", worktree.display());
+        let started = s.run(
+            &["navigate", "cruise", &id],
+            &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+        );
+        assert!(
+            started.status.success(),
+            "old start failed: {}",
+            String::from_utf8_lossy(&started.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&started.stdout).contains(&format!("Added:   {id}\n")),
+            "{}",
+            String::from_utf8_lossy(&started.stdout)
+        );
+        let gate = s.root.join("dev-prepare-gate");
+        fs::create_dir_all(&gate).unwrap();
+        let gate_text = gate.to_str().unwrap().to_string();
+        let trace = s.root.join("blt-trace");
+        let trace_text = trace.to_string_lossy().into_owned();
+        let mut command = s.command(
+            &["_engine", "cruise"],
+            &[
+                ("BLT_LOOP_TEST_DEV_PREPARE_GATE", &gate_text),
+                ("BLT_TEST_BLT_TRACE", &trace_text),
+            ],
+        );
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        let mut old_driver = command.spawn().unwrap();
+        wait_for_path(&gate.join("ready"), "dev prepare gate");
+        let pid = cruise_dir(&s).join("driver.pid");
+        assert!(pid.is_file());
+        fs::remove_file(&pid).unwrap();
+        let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+        assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+        let old_end = s.run(&["navigate", "cruise"], &[]);
+        assert!(
+            old_end.status.success(),
+            "old end failed: {}",
+            String::from_utf8_lossy(&old_end.stderr)
+        );
+        let old_text = String::from_utf8_lossy(&old_end.stdout);
+        assert!(
+            old_text.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+            "{old_text}"
+        );
+        assert!(!cruise_dir(&s).exists(), "old run stayed");
+        let new_run_id = if mode == "cruise" {
+            let new_start = s.run(
+                &["navigate", "cruise", &id],
+                &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+            );
+            assert!(
+                new_start.status.success(),
+                "new start failed: {}",
+                String::from_utf8_lossy(&new_start.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&new_start.stdout).contains(&format!("Added:   {id}\n")),
+                "{}",
+                String::from_utf8_lossy(&new_start.stdout)
+            );
+            assert!(!cruise_dir(&s).join("driver.pid").exists());
+            fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap()
+        } else {
+            let header = s.ok(&["work", &id], &[("BLT_LOOP_INTERNAL", "1")]);
+            assert!(header.contains("Role:  supervisor\n"), "{header}");
+            assert!(
+                fs::read_to_string(state_dir_of(&s, &id).join("run"))
+                    .unwrap()
+                    .lines()
+                    .any(|line| line == "kind=work"),
+                "{header}"
+            );
+            assert!(!state_dir_of(&s, &id).join("driver.pid").exists());
+            String::new()
+        };
+        s.blt_ok(&["claim", &id, "--by", "dev"]);
+        let key = key_of(&s.main, &id);
+        let issue_file = s.main.join(format!(".blt/open/{key}.md"));
+        let later_claim = billet::issue::decode(&fs::read_to_string(&issue_file).unwrap())
+            .unwrap()
+            .claim_id
+            .unwrap();
+        assert!(!later_claim.is_empty());
+        fs::write(gate.join("open"), b"1\n").unwrap();
+        let status = old_driver.wait().unwrap();
+        assert_eq!(status.code(), Some(0), "{status}");
+        let after = billet::issue::decode(&fs::read_to_string(&issue_file).unwrap()).unwrap();
+        assert_eq!(after.status.as_str(), "claimed");
+        assert_eq!(after.assignee.as_deref(), Some("dev"));
+        assert_eq!(after.claim_id.as_deref(), Some(later_claim.as_str()));
+        let calls = fs::read_to_string(&trace).unwrap_or_default();
+        assert!(
+            calls.is_empty(),
+            "old preparation called blt claim or unclaim: {calls}"
+        );
+        assert!(!worktree.exists(), "old driver made the worktree");
+        assert!(
+            !round_handoff(&s.main, &id, 1).exists(),
+            "old driver wrote the handoff"
+        );
+        let sessions = state_dir_of(&s, &id).join("sessions");
+        assert!(
+            !sessions.is_dir() || fs::read_dir(&sessions).unwrap().count() == 0,
+            "old driver started a role"
+        );
+        if mode == "cruise" {
+            assert_eq!(
+                fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap(),
+                new_run_id
+            );
+            assert!(!cruise_dir(&s).join("driver.pid").exists());
+            let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+            let _ = s.run(&["navigate", "cruise"], &[]);
+        } else {
+            assert!(
+                fs::read_to_string(state_dir_of(&s, &id).join("run"))
+                    .unwrap()
+                    .lines()
+                    .any(|line| line == "kind=work"),
+                "the work run changed"
+            );
+            let _ = s.run(&["session", "stop", &id], &[]);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_old_driver_prepare_holds_the_run_lock_for_claim() {
+    let s = cruise_setup(
+        "cruise-old-driver-claim-lock",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    install_claim_wait(&s);
+    let id = s.add("Old driver claim lock");
+    cruise_prepare(&s, &id);
+    let started = s.run(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(
+        started.status.success(),
+        "old start failed: {}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&started.stdout).contains(&format!("Added:   {id}\n")),
+        "{}",
+        String::from_utf8_lossy(&started.stdout)
+    );
+    let mut command = s.command(&["_engine", "cruise"], &[("BLT_TEST_CLAIM_WAIT", "1")]);
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut old_driver = command.spawn().unwrap();
+    wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+    let end_lock = state_root_of(&s).join("cruise.end.lock");
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&end_lock)
+        .unwrap();
+    assert!(
+        matches!(held.try_lock(), Err(fs::TryLockError::WouldBlock)),
+        "preparation did not hold the cruise end lock during blt claim"
+    );
+    drop(held);
+    #[cfg(target_os = "linux")]
+    let mut stopping = {
+        let (_fault_dir, so) = nav_fault_lib("cruise-old-driver-claim-lock");
+        let so_text = test_paths::path_entry(&so).to_string_lossy().into_owned();
+        let mut stop_command = s.command(
+            &["navigate", "cruise", "stop", &id],
+            &[
+                ("LD_PRELOAD", so_text.as_str()),
+                ("BLT_TEST_NAV_OBSERVE_LOCK", "1"),
+            ],
+        );
+        let mut stopping = NavChild::spawn(&mut stop_command);
+        stopping.wait_line(b"nav-blocked\n");
+        stopping
+    };
+    s.blt_ok(&["claim", &id, "--by", "dev"]);
+    let key = key_of(&s.main, &id);
+    let issue_file = s.main.join(format!(".blt/open/{key}.md"));
+    let later_claim = billet::issue::decode(&fs::read_to_string(&issue_file).unwrap())
+        .unwrap()
+        .claim_id
+        .unwrap();
+    fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let (code, out, err) = stopping.finish();
+        assert_eq!(code, Some(0), "{out}{err}");
+        assert!(out.contains(&format!("Stopped: {id} (")), "{out}");
+        assert!(out.ends_with("Next: none\n"), "{out}");
+    }
+    let available = || {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&end_lock)
+            .unwrap();
+        file.try_lock().is_ok()
+    };
+    wait_until("preparation released the cruise end lock", available);
+    let after = billet::issue::decode(&fs::read_to_string(&issue_file).unwrap()).unwrap();
+    assert_eq!(after.claim_id.as_deref(), Some(later_claim.as_str()));
+    let _ = old_driver.kill();
+    let _ = old_driver.wait();
+    let _ = fs::remove_file(cruise_dir(&s).join("driver.pid"));
+    let _ = s.run(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.run(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_two_fresh_starts_join_one_run() {
+    let s = cruise_setup(
+        "cruise-two-fresh-starts",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("Fresh first");
+    let second = s.add("Fresh second");
+    let gate = s.root.join("fresh-start-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let env = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("BLT_LOOP_WAIT", "0"),
+        ("BLT_LOOP_TEST_END_GATE", gate_text.as_str()),
+    ];
+    let mut command = s.command(&["navigate", "cruise", &second], &env);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let joining = command.spawn().unwrap();
+    wait_until("second fresh start before the run lock", || {
+        gate.join("ready").is_file()
+    });
+    let started = s.run(
+        &["navigate", "cruise", &first],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(
+        started.status.success(),
+        "first start failed: {}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&started.stdout).contains(&format!("Added:   {first}\n")),
+        "{}",
+        String::from_utf8_lossy(&started.stdout)
+    );
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let joined = joining.wait_with_output().unwrap();
+    assert!(
+        joined.status.success(),
+        "second start failed: {}",
+        String::from_utf8_lossy(&joined.stderr)
+    );
+    let joined_text = String::from_utf8_lossy(&joined.stdout);
+    assert!(
+        joined_text.contains(&format!("Added:   {second}\n")),
+        "{joined_text}"
+    );
+    let dir = cruise_dir(&s);
+    assert_eq!(
+        fs::read_to_string(dir.join("queue")).unwrap(),
+        format!("{first}\n{second}\n")
+    );
+    let run_id = fs::read_to_string(dir.join("run-id")).unwrap();
+    for id in [&first, &second] {
+        let run = fs::read_to_string(state_dir_of(&s, id).join("run")).unwrap();
+        assert!(run.contains(&format!("run-id={}", run_id.trim())), "{run}");
+    }
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.run(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_fresh_start_joins_live_run_on_shared_issue() {
+    for extra in [false, true] {
+        let name = if extra {
+            "cruise-fresh-issue-join-add"
+        } else {
+            "cruise-fresh-issue-join-alone"
+        };
+        let s = cruise_setup(
+            name,
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        let first = s.add("Fresh issue shared first");
+        let second = s.add("Fresh issue shared second");
+        cruise_prepare(&s, &first);
+        let gate = s.root.join("fresh-issue-gate");
+        fs::create_dir_all(&gate).unwrap();
+        let gate_text = gate.to_str().unwrap().to_string();
+        let waiting_args: Vec<&str> = if extra {
+            vec!["navigate", "cruise", &first, &second]
+        } else {
+            vec!["navigate", "cruise", &first]
+        };
+        let env = [
+            ("BLT_LOOP_WAIT", "0"),
+            ("BLT_LOOP_TEST_FRESH_ISSUE_GATE", gate_text.as_str()),
+        ];
+        let mut command = s.command(&waiting_args, &env);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let waiting = command.spawn().unwrap();
+        wait_until("fresh start at its first issue read", || {
+            gate.join("ready").is_file()
+        });
+        let hold = s.root.join("dev-running");
+        let hold_text = hold.to_string_lossy().into_owned();
+        let started = s.run(
+            &["navigate", "cruise", &first],
+            &[
+                ("BLT_LOOP_WAIT", "0"),
+                ("CRUISE_HOLD", "dev:30"),
+                ("CRUISE_HOLD_FILE", hold_text.as_str()),
+            ],
+        );
+        assert!(
+            started.status.success(),
+            "{name}: first start failed: {}",
+            String::from_utf8_lossy(&started.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&started.stdout).contains(&format!("Added:   {first}\n")),
+            "{name}: {}",
+            String::from_utf8_lossy(&started.stdout)
+        );
+        wait_for_path(&hold, "developer session running");
+        let dir = cruise_dir(&s);
+        let run_id = fs::read_to_string(dir.join("run-id")).unwrap();
+        fs::write(gate.join("open"), b"1\n").unwrap();
+        let joined = waiting.wait_with_output().unwrap();
+        assert!(
+            joined.status.success(),
+            "{name}: waiting start failed: {}",
+            String::from_utf8_lossy(&joined.stderr)
+        );
+        let out = String::from_utf8_lossy(&joined.stdout);
+        assert!(
+            out.contains(&format!("Already in the run: {first}\n")),
+            "{name}: {out}"
+        );
+        if extra {
+            assert!(
+                out.contains(&format!("Added:   {second}\n")),
+                "{name}: {out}"
+            );
+        } else {
+            assert!(!out.contains("Added:"), "{name}: {out}");
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("run-id")).unwrap(),
+            run_id,
+            "{name}: run ID changed"
+        );
+        let queue = fs::read_to_string(dir.join("queue")).unwrap();
+        assert_eq!(
+            queue.lines().filter(|line| *line == first).count(),
+            1,
+            "{name}: {queue}"
+        );
+        let expected = if extra {
+            format!("{first}\n{second}\n")
+        } else {
+            format!("{first}\n")
+        };
+        assert_eq!(queue, expected, "{name}");
+        for id in if extra {
+            vec![&first, &second]
+        } else {
+            vec![&first]
+        } {
+            let run = fs::read_to_string(state_dir_of(&s, id).join("run")).unwrap();
+            assert!(
+                run.contains(&format!("run-id={}", run_id.trim())),
+                "{name}: {run}"
+            );
+        }
+        let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+        let _ = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn late_failed_events_read_keeps_the_end() {
+    let s = cruise_setup(
+        "cruise-events-late-fail",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let id = s.add("Late events read fail");
+    let started = s.run(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(
+        started.status.success(),
+        "late start failed: {}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&started.stdout).contains(&format!("Added:   {id}\n")),
+        "{}",
+        String::from_utf8_lossy(&started.stdout)
+    );
+    let gate = s.root.join("late-end-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let (_fault_dir, so) = nav_fault_lib("cruise-late-events");
+    let so_text = test_paths::path_entry(&so).to_string_lossy().into_owned();
+    let guard_text = state_root_of(&s)
+        .join("cruise.events.guard")
+        .to_string_lossy()
+        .into_owned();
+    let env = [
+        ("LD_PRELOAD", so_text.as_str()),
+        ("BLT_TEST_NAV_FLOCK_PAUSE_AT", guard_text.as_str()),
+        ("BLT_TEST_NAV_FLOCK_PAUSE_COUNT", "3"),
+        ("BLT_LOOP_TEST_END_GATE", gate_text.as_str()),
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("BLT_LOOP_WAIT", "0"),
+    ];
+    let mut command = s.command(&["navigate", "cruise"], &env);
+    let mut reader = NavChild::spawn(&mut command);
+    wait_for_path(&gate.join("ready"), "live reader before taking events");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    let dir = cruise_dir(&s);
+    let events = dir.join("events");
+    assert!(dir.join("end").is_file());
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    reader.wait_line(b"nav-paused\n");
+    let saved = s.root.join("late-events.saved");
+    fs::rename(&events, &saved).unwrap();
+    reader.resume();
+    let (code, out, err) = reader.finish();
+    fs::rename(&saved, &events).unwrap();
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.contains(&events.to_string_lossy().into_owned()),
+        "{err}"
+    );
+    assert!(!err.contains('\x07'), "{err:?}");
+    assert!(dir.join("end").is_file(), "the end was removed");
+    assert!(dir.is_dir(), "the run was removed");
+    let retry = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        retry.status.success(),
+        "late end retry failed: {}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let out = String::from_utf8_lossy(&retry.stdout);
+    assert_eq!(
+        out.matches("Run ended: 1 issue: 0 closed, 1 stopped\n")
+            .count(),
+        1,
+        "{out}"
+    );
+    assert!(out.contains(&id), "{out}");
+    assert!(out.ends_with("Next: none\n"), "{out}");
+    assert_eq!(retry.stderr, b"\x07", "{:?}", retry.stderr);
+    assert!(!dir.exists(), "the ended run stayed");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_cruise_failed_events_read_keeps_the_end() {
+    let s = cruise_setup(
+        "cruise-events-read-fail",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let id = ended_cruise_without_stop(&s, "Events read fail");
+    let dir = cruise_dir(&s);
+    let events = dir.join("events");
+    let saved = s.root.join("events.saved");
+    fs::rename(&events, &saved).unwrap();
+    let failed = s.run(&["navigate", "cruise"], &[]);
+    assert_ne!(
+        failed.status.code(),
+        Some(0),
+        "the failed events read succeeded"
+    );
+    assert!(failed.stdout.is_empty(), "{:?}", failed.stdout);
+    let err = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        err.contains(&events.to_string_lossy().into_owned()),
+        "{err}"
+    );
+    assert!(!failed.stderr.contains(&7), "{:?}", failed.stderr);
+    assert!(dir.join("end").is_file(), "the end was removed");
+    assert!(dir.is_dir(), "the run was removed");
+    fs::rename(&saved, &events).unwrap();
+    let retry = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        retry.status.success(),
+        "end retry failed: {}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let out = String::from_utf8_lossy(&retry.stdout);
+    assert!(
+        out.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{out}"
+    );
+    assert!(out.contains(&id), "{out}");
+    assert!(out.ends_with("Next: none\n"), "{out}");
+    assert_eq!(retry.stderr, b"\x07", "{:?}", retry.stderr);
+    assert!(!dir.exists(), "the ended run stayed");
+
+    let blocked = ended_cruise_without_stop(&s, "Events unreadable");
+    let dir = cruise_dir(&s);
+    let events = dir.join("events");
+    fs::set_permissions(&events, fs::Permissions::from_mode(0o000)).unwrap();
+    let failed = s.run(&["navigate", "cruise"], &[]);
+    fs::set_permissions(&events, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_ne!(
+        failed.status.code(),
+        Some(0),
+        "the unreadable events read succeeded"
+    );
+    assert!(failed.stdout.is_empty(), "{:?}", failed.stdout);
+    let err = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        err.contains(&events.to_string_lossy().into_owned()),
+        "{err}"
+    );
+    assert!(!failed.stderr.contains(&7), "{:?}", failed.stderr);
+    assert!(dir.join("end").is_file(), "the unreadable end was removed");
+    let retry = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        retry.status.success(),
+        "unreadable end retry failed: {}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let out = String::from_utf8_lossy(&retry.stdout);
+    assert!(
+        out.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{out}"
+    );
+    assert!(out.contains(&blocked), "{out}");
+    assert!(out.ends_with("Next: none\n"), "{out}");
+    assert_eq!(retry.stderr, b"\x07", "{:?}", retry.stderr);
+    assert!(!dir.exists(), "the unreadable ended run stayed");
+    #[cfg(target_os = "linux")]
+    late_failed_events_read_keeps_the_end();
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_config_shows_the_loop_file_and_probes_agents() {
     let s = Supervised::new("sconfig", &["claude", "codex"]);
     let file = s.loop_file();
@@ -68367,13 +69290,18 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
         );
         let id = s.add("Stop role start cruise");
         cruise_prepare(&s, &id);
-        install_claim_wait(&s);
+        let gate = s.root.join("prepare-gate");
+        fs::create_dir_all(&gate).unwrap();
+        let gate_text = gate.to_str().unwrap().to_string();
         let out = s.ok(
             &["navigate", "cruise", &id],
-            &[("BLT_TEST_CLAIM_WAIT", "1"), ("BLT_LOOP_WAIT", "0")],
+            &[
+                ("BLT_LOOP_TEST_DEV_PREPARE_GATE", &gate_text),
+                ("BLT_LOOP_WAIT", "0"),
+            ],
         );
         assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
-        wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+        wait_for_path(&gate.join("ready"), "prepare gate");
         let state = state_dir_of(&s, &id);
         let stopped = std::thread::scope(|scope| {
             let releaser = scope.spawn(|| {
@@ -68381,7 +69309,7 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
                 while Instant::now() < deadline {
                     let run = fs::read_to_string(state.join("run")).unwrap_or_default();
                     if run.lines().any(|line| line == "state=stopped") {
-                        fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+                        fs::write(gate.join("open"), b"1\n").unwrap();
                         return;
                     }
                     std::thread::sleep(Duration::from_millis(10));
@@ -68990,18 +69918,26 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
         );
         let id = s.add("Role start reload");
         cruise_prepare(&s, &id);
-        install_claim_wait(&s);
+        let gate = s.root.join("prepare-gate");
+        fs::create_dir_all(&gate).unwrap();
+        let gate_text = gate.to_str().unwrap().to_string();
         if mode == "work" {
-            let header = s.ok(&["work", &id], &[("BLT_TEST_CLAIM_WAIT", "1")]);
+            let header = s.ok(
+                &["work", &id],
+                &[("BLT_LOOP_TEST_DEV_PREPARE_GATE", &gate_text)],
+            );
             assert!(header.contains("Role:  supervisor\n"), "{header}");
         } else {
             let out = s.ok(
                 &["navigate", "cruise", &id],
-                &[("BLT_TEST_CLAIM_WAIT", "1"), ("BLT_LOOP_WAIT", "0")],
+                &[
+                    ("BLT_LOOP_TEST_DEV_PREPARE_GATE", &gate_text),
+                    ("BLT_LOOP_WAIT", "0"),
+                ],
             );
             assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
         }
-        wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+        wait_for_path(&gate.join("ready"), "prepare gate");
         s.blt_ok(&[
             "note",
             &id,
@@ -69009,7 +69945,7 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
             "navigator",
             "preparation: designer not needed, architect not needed, contract audit not needed: no auditors",
         ]);
-        fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+        fs::write(gate.join("open"), b"1\n").unwrap();
         let mut all = String::new();
         for _ in 0..120 {
             let out = if mode == "work" {
@@ -70358,17 +71294,19 @@ fn loop_cruise_change_while_engine_prepares_start() {
         json!("one"),
     );
     s.write_loop_file(&file);
-    install_claim_wait(&s);
     let id = s.add("Prepare window");
     cruise_prepare(&s, &id);
+    let gate = s.root.join("prepare-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
     let env = [
-        ("BLT_TEST_CLAIM_WAIT", "1"),
+        ("BLT_LOOP_TEST_DEV_PREPARE_GATE", gate_text.as_str()),
         ("CRUISE_GATE", "dev"),
         ("BLT_LOOP_WAIT", "1"),
     ];
     let out = s.ok(&["navigate", "cruise", &id], &env);
     assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
-    wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+    wait_for_path(&gate.join("ready"), "prepare gate");
     let changed = s.ok(
         &["navigate", "cruise", &id, "--role", "dev=b"],
         &[("BLT_LOOP_WAIT", "1")],
@@ -70378,7 +71316,7 @@ fn loop_cruise_change_while_engine_prepares_start() {
         "{changed}"
     );
     assert!(!changed.contains("running:"), "{changed}");
-    fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+    fs::write(gate.join("open"), b"1\n").unwrap();
     wait_until("new dev codex starts", || {
         fs::read_to_string(s.root.join("cruise-calls"))
             .unwrap_or_default()

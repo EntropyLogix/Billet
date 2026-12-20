@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Billet is a file-based issue tracker and review loop for people and coding agents.">
-  <meta property="og:title" content="Billet — issue tracker and review loop for coding agents">
-  <meta property="og:description" content="A file-based issue tracker and review loop for people and coding agents.">
+  <meta name="description" content="Billet keeps a project's work in its Git repository, and blt-loop has one agent's work audited by another before it reaches main.">
+  <meta property="og:title" content="Billet: shared plan and review loop for coding agents">
+  <meta property="og:description" content="Billet keeps a project's work in its Git repository, and blt-loop has one agent's work audited by another before it reaches main.">
   <meta property="og:image" content="https://billet.entropylogix.com/social-preview.png">
   <meta property="og:url" content="https://billet.entropylogix.com/">
   <meta name="twitter:card" content="summary_large_image">
@@ -14,317 +14,808 @@
   <link rel="icon" href="favicon.png" type="image/png">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
-  <title>Billet — issue tracker and review loop for coding agents</title>
+  <title>Billet: shared plan and review loop for coding agents</title>
 </head>
 <body>
-  <header class="topbar">
-    <a class="wordmark" href="./">Billet</a>
-    <nav aria-label="Primary navigation">
-      <a href="https://github.com/EntropyLogix/Billet/blob/main/README.md">README</a>
-      <a href="https://github.com/EntropyLogix/Billet/blob/main/SPEC.md">Specification</a>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar container">
+    <a class="wordmark" href="#top" id="top">Billet</a>
+    <nav class="top-links" aria-label="Project links">
+      <a class="hide-xs" href="https://github.com/EntropyLogix/Billet/blob/main/README.md">README</a>
+      <a class="hide-xs" href="https://github.com/EntropyLogix/Billet/blob/main/SPEC.md">Specification</a>
       <a class="button button-small" href="https://github.com/EntropyLogix/Billet">GitHub</a>
     </nav>
   </header>
-  <main>
-    <section class="hero">
-      <div class="hero-copy">
-        <p class="eyebrow">File-based issue tracking</p>
-        <h1>Keep the work<br><em>close to the code.</em></h1>
-        <p class="lead">Billet is an issue tracker and review loop for people and coding agents. Issues are plain Markdown files in your repository, with a workflow for dependencies, claims, reviews, and history.</p>
+
+  <nav class="topic-nav" aria-label="Page topics">
+    <div class="topic-nav-inner container">
+      <a href="#billet">Billet</a>
+      <a href="#blt-loop">Loop</a>
+      <a href="#navigator">Navigator</a>
+      <a href="#cruise">Cruise</a>
+      <a href="#repositories">Repositories</a>
+      <a href="#how-to-work">How to work</a>
+      <a href="#faq">FAQ</a>
+      <a class="nav-install" href="#install">Install</a>
+    </div>
+  </nav>
+
+  <main id="main">
+    <section class="hero container" aria-labelledby="hero-title">
+      <div>
+        <h1 id="hero-title">Your coding agents need a shared plan <em>and a second pair of eyes.</em></h1>
+        <p class="hero-answer">Billet keeps a project's work in its Git repository, so people and AI coding agents plan, claim, and close issues in one place, with no outside tracker. blt-loop has one agent's work audited by another before it reaches <code>main</code>.</p>
+        <ul class="hero-features">
+          <li>Issues live as Markdown files beside your code.</li>
+          <li>Clear ownership and blockers stop duplicate work.</li>
+          <li>Independent review before code merges into <code>main</code>.</li>
+          <li>Decisions, notes, and history stay in Git.</li>
+          <li class="span-2">Works with Claude Code, Codex, Devin, Antigravity, OpenCode, and Pi.</li>
+        </ul>
         <div class="actions">
           <a class="button" href="#install">Install Billet</a>
-          <a class="text-link" href="https://github.com/EntropyLogix/Billet/releases">View releases <span aria-hidden="true">↗</span></a>
+          <a class="text-link" href="#how-to-work">See how to work</a>
         </div>
       </div>
+
       <div class="hero-art" aria-hidden="true">
         <div class="orbit orbit-one"></div>
         <div class="orbit orbit-two"></div>
         <div class="folder"><span></span></div>
-        <div class="paper paper-one"><b>B79</b><i></i><i></i></div>
-        <div class="paper paper-two"><b>B80</b><i></i><i></i></div>
-        <div class="paper paper-three"><b>B81</b><i></i><i></i></div>
-        <div class="dot dot-one"></div><div class="dot dot-two"></div><div class="dot dot-three"></div>
+        <div class="paper paper-one"><b>B12</b><i></i><i></i></div>
+        <div class="paper paper-two"><b>B13</b><i></i><i></i></div>
+        <div class="paper paper-three"><b>B14</b><i></i><i></i></div>
+        <div class="dot dot-one"></div>
+        <div class="dot dot-two"></div>
+        <div class="dot dot-three"></div>
       </div>
     </section>
-    <section class="flow-section" id="flow">
-      <p class="eyebrow">A small, visible workflow</p>
-      <h2>From idea to done in four commands.</h2>
-      <div class="flow-grid">
-        <div class="flow-card"><span>01</span><code>blt add</code><p>Write the work down.</p></div>
-        <div class="flow-card"><span>02</span><code>blt claim</code><p>Make ownership clear.</p></div>
-        <div class="flow-card"><span>03</span><code>blt review</code><p>Hand it over with evidence.</p></div>
-        <div class="flow-card"><span>04</span><code>blt close</code><p>Keep the result in history.</p></div>
+
+    <section class="topic-section alt" id="billet" aria-labelledby="billet-title">
+      <div class="container">
+        <p class="eyebrow">01 · Billet (blt)</p>
+        <h2 id="billet-title">Issues live in Git, next to the code.</h2>
+        <p class="section-lead">Every issue is a plain Markdown file with YAML frontmatter under <code>.blt/</code>.</p>
+        <p class="section-problem">Outside trackers drift away from the code, and agents cannot rely on them offline or across branches. Billet keeps issues, ownership, blockers, and history right inside the repository so people and coding agents read the same plan. There is no database, no background service, and no outside account; <code>blt</code> manages locks, claims, dependencies, and history.</p>
+
+        <div class="flow-grid" id="flow">
+          <div class="flow-card"><span>01</span><code>blt add</code><p>Write down an open issue (or add <code>--proposed</code> for an unclear idea).</p></div>
+          <div class="flow-card"><span>02</span><code>blt claim</code><p>Mark one owner so agents do not duplicate work.</p></div>
+          <div class="flow-card"><span>03</span><code>blt review</code><p>Hand the work over with a summary and evidence.</p></div>
+          <div class="flow-card"><span>04</span><code>blt close</code><p>Move the issue to <code>.blt/closed/</code> and keep its history.</p></div>
+        </div>
+
+        <div class="status-strip">
+          <strong>Five issue statuses</strong>
+          <ul class="status-list">
+            <li class="status-pill">proposed</li>
+            <li aria-hidden="true">→</li>
+            <li class="status-pill">open</li>
+            <li aria-hidden="true">→</li>
+            <li class="status-pill">claimed</li>
+            <li aria-hidden="true">→</li>
+            <li class="status-pill">review</li>
+            <li aria-hidden="true">→</li>
+            <li class="status-pill">closed</li>
+          </ul>
+          <p class="status-note">Approving (<code>blt approve</code>), revising (<code>blt revise</code>), returning for rework (<code>blt rework</code>), and closing (<code>blt close</code>) are human decisions unless you explicitly tell an agent otherwise.</p>
+        </div>
+
+        <div class="card-grid-3">
+          <article class="info-card">
+            <h3>Project memory</h3>
+            <p>Store durable project facts with <code>blt remember</code>, read them with <code>blt recall</code>, and remove old ones with <code>blt forget</code>. <code>blt start</code> prints the workflow and memory together.</p>
+          </article>
+          <article class="info-card">
+            <h3>Agent setup</h3>
+            <p><code>blt init</code> adds one line to <code>AGENTS.md</code> and SessionStart hooks for Claude Code and Codex (use <code>--no-hooks</code> to skip hooks). Optional <code>blt mcp</code> serves tools over stdio.</p>
+          </article>
+          <article class="info-card">
+            <h3>Worktrees &amp; checks</h3>
+            <p>Linked Git worktrees automatically read the main checkout's registry. Use <code>BLT_DIR</code> to point elsewhere. <code>blt check</code> reports registry problems without editing files.</p>
+          </article>
+        </div>
+
+        <div class="section-links">
+          <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/README.md">Read README.md ↗</a>
+          <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/SPEC.md">Read SPEC.md ↗</a>
+        </div>
       </div>
     </section>
-    <section class="loop-section" id="blt-loop">
-      <div class="loop-copy">
-        <p class="eyebrow">blt-loop</p>
-        <h2>Review loop for coding agents</h2>
-        <p class="loop-lead">Each role runs in its own agent session. A supervisor runs the loop and asks the person only for decisions.</p>
-        <p>Start a role with <code>blt-loop design ID</code>, <code>blt-loop arch ID</code> or <code>blt-loop navigate</code>.</p>
-      </div>
-      <figure class="loop-figure">
-        <svg class="loop-diagram" role="img" aria-labelledby="loop-diagram-title" aria-describedby="loop-diagram-desc">
-          <title id="loop-diagram-title">blt-loop review flow</title>
-          <desc id="loop-diagram-desc">Person starts /blt-loop work ID. The supervisor brings questions and decisions to the person. The supervisor passes work through optional Designer, Architect and Contract audit roles, then Developer, Auditors, Lead and Closer. Contract audit returns to Designer or Architect for another audit, 3 by default. Lead returns to Developer for another round, 3 by default. After the Closer, outside work, the person can run the optional Contribute step from a fork: it sends one closed issue to the upstream repository as a pull request.</desc>
-          <defs>
-            <marker id="loop-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
-            </marker>
-          </defs>
-          <svg class="loop-wide" viewBox="0 0 1124 728" width="100%" height="100%">
-            <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
-              <path d="M330 88V228"></path>
-              <path d="M210 228V92" marker-start="url(#loop-arrow)"></path>
-              <path d="M370 268H416"></path>
-              <path d="M620 268H666"></path>
-              <path d="M870 268H916"></path>
-              <path d="M1020 232V196H520V228"></path>
-              <path d="M770 196V228"></path>
-              <path d="M1020 304V368H270V424"></path>
-              <path d="M370 464H416"></path>
-              <path d="M620 464H666"></path>
-              <path d="M870 464H916"></path>
-              <path d="M770 500V552H270V504"></path>
+
+    <section class="topic-section" id="blt-loop" aria-labelledby="loop-title">
+      <div class="container">
+        <p class="eyebrow">02 · Loop (blt-loop)</p>
+        <h2 id="loop-title">One agent writes. Another checks.</h2>
+        <p class="section-lead">Each role runs in a fresh agent session, so work is checked before it merges.</p>
+        <p class="section-problem">When one agent writes and checks its own code in the same long chat, it misses its own mistakes and runs out of context. <code>blt-loop</code> splits the work into clear roles: optional design and architecture, developer, auditors, and closer. It stores handoffs and audit reports in <code>.blt/docs/</code>. A supervisor runs the roles in order and stops only when a decision needs you.</p>
+
+        <div class="command-callout">
+          <p class="label">Run the whole loop for one issue</p>
+          <p class="cmd"><code>/blt-loop work ID</code></p>
+          <p class="hint">Or run one role at a time: <code>design</code>, <code>arch</code>, <code>dev</code>, <code>audit</code>, or <code>close</code>.</p>
+        </div>
+
+        <figure class="diagram-figure">
+          <p class="diagram-caption">Review loop flow</p>
+          <svg class="diagram-svg diagram-wide" role="img" aria-labelledby="loop-wide-title" aria-describedby="loop-wide-desc" viewBox="0 0 1120 400">
+            <title id="loop-wide-title">blt-loop review flow</title>
+            <desc id="loop-wide-desc">Person starts /blt-loop work ID. The supervisor brings questions and decisions to the person and runs optional Designer, Architect, and Contract audit roles (3 audits by default). Then Developer builds the work. Optional Gate audit runs first (cannot accept; sends changes needed back to Developer). Optional Extra auditors run in parallel. Lead audits and returns changes needed to Developer (3 rounds by default) or accepts so Closer merges and closes the issue. Optional Contribute sends a closed fork issue as a pull request.</desc>
+            <defs>
+              <marker id="arr-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#778cbf"></path>
+              </marker>
+            </defs>
+            <g class="d-path" marker-end="url(#arr-w)">
+              <path d="M156 44H264"></path>
+              <path d="M268 70H160"></path>
+              <path d="M420 56H466"></path>
+              <path d="M642 56H692"></path>
+              <path d="M868 56H918"></path>
+              <path d="M1010 90V118H556V94"></path>
+              <path d="M782 118V94"></path>
+              <path d="M1010 90V158H103V200"></path>
+              <path d="M186 236H232"></path>
+              <path d="M402 236H448"></path>
+              <path d="M626 236H672"></path>
+              <path d="M842 236H888"></path>
+              <path d="M319 268V300H130V272"></path>
+              <path d="M759 268V340H76V272"></path>
             </g>
-            <g class="loop-path loop-optional" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
-              <path d="M1020 500V584"></path>
-              <path d="M1020 660V692"></path>
+            <g class="d-path is-opt" marker-end="url(#arr-w)">
+              <path d="M976 268V320"></path>
             </g>
-            <g class="loop-node" text-anchor="middle">
-              <rect x="170" y="16" width="200" height="72" rx="8"></rect>
-              <text x="270" y="60">Person</text>
-              <rect x="170" y="232" width="200" height="72" rx="8"></rect>
-              <text x="270" y="276">Supervisor</text>
-              <rect x="420" y="232" width="200" height="72" rx="8"></rect>
-              <text x="520" y="263">Designer</text>
-              <text x="520" y="289">(optional)</text>
-              <rect x="670" y="232" width="200" height="72" rx="8"></rect>
-              <text x="770" y="263">Architect</text>
-              <text x="770" y="289">(optional)</text>
-              <rect x="920" y="232" width="200" height="72" rx="8"></rect>
-              <text x="1020" y="263">Contract audit</text>
-              <text x="1020" y="289">(optional)</text>
-              <rect x="170" y="428" width="200" height="72" rx="8"></rect>
-              <text x="270" y="472">Developer</text>
-              <rect x="420" y="428" width="200" height="72" rx="8"></rect>
-              <text x="520" y="472">Auditors</text>
-              <rect x="670" y="428" width="200" height="72" rx="8"></rect>
-              <text x="770" y="472">Lead</text>
-              <rect x="920" y="428" width="200" height="72" rx="8"></rect>
-              <text x="1020" y="472">Closer</text>
-              <rect x="920" y="588" width="200" height="72" rx="8"></rect>
-              <text x="1020" y="619">Contribute</text>
-              <text x="1020" y="645">(optional)</text>
+            <g class="d-node" text-anchor="middle">
+              <rect x="20" y="22" width="136" height="68" rx="6"></rect>
+              <text x="88" y="62">Person</text>
+              <rect x="268" y="22" width="152" height="68" rx="6"></rect>
+              <text x="344" y="62">Supervisor</text>
+              <rect x="470" y="22" width="172" height="68" rx="6"></rect>
+              <text x="556" y="52">Designer</text>
+              <text class="sub" x="556" y="75">(optional)</text>
+              <rect x="696" y="22" width="172" height="68" rx="6"></rect>
+              <text x="782" y="52">Architect</text>
+              <text class="sub" x="782" y="75">(optional)</text>
+              <rect x="922" y="22" width="176" height="68" rx="6"></rect>
+              <text x="1010" y="52">Contract audit</text>
+              <text class="sub" x="1010" y="75">(optional)</text>
+
+              <rect x="20" y="204" width="166" height="64" rx="6"></rect>
+              <text x="103" y="242">Developer</text>
+              <rect x="236" y="204" width="166" height="64" rx="6"></rect>
+              <text x="319" y="233">Gate audit</text>
+              <text class="sub" x="319" y="255">(optional)</text>
+              <rect x="452" y="204" width="174" height="64" rx="6"></rect>
+              <text x="539" y="233">Extra auditors</text>
+              <text class="sub" x="539" y="255">(optional)</text>
+              <rect x="676" y="204" width="166" height="64" rx="6"></rect>
+              <text x="759" y="242">Lead</text>
+              <rect x="892" y="204" width="168" height="64" rx="6"></rect>
+              <text x="976" y="242">Closer</text>
             </g>
-            <g class="loop-label">
-              <text x="198" y="150" text-anchor="end">questions and</text>
-              <text x="198" y="177" text-anchor="end">decisions</text>
-              <text x="342" y="150">person starts</text>
-              <text x="342" y="177">/blt-loop work ID</text>
-              <text x="770" y="184" text-anchor="middle">3 audits by default</text>
-              <text x="645" y="396" text-anchor="middle">handoffs stay in .blt/docs/</text>
-              <text x="520" y="582" text-anchor="middle">another round, 3 by default</text>
-              <text x="900" y="619" text-anchor="end">in a fork,</text>
-              <text x="900" y="645" text-anchor="end">after work</text>
-              <text x="1020" y="716" text-anchor="middle">pull request</text>
+            <g class="d-node is-opt" text-anchor="middle">
+              <rect x="892" y="324" width="168" height="60" rx="6"></rect>
+              <text x="976" y="352">Contribute</text>
+              <text class="sub" x="976" y="372">(optional, fork)</text>
+            </g>
+            <g class="d-label sm">
+              <text x="212" y="35" text-anchor="middle">work ID</text>
+              <text x="212" y="88" text-anchor="middle">decisions</text>
+            </g>
+            <g class="d-label">
+              <text x="782" y="137" text-anchor="middle">another audit (3 by default)</text>
+              <text x="556" y="177" text-anchor="middle">handoffs and reports stay in .blt/docs/</text>
+              <text x="225" y="319" text-anchor="middle">changes needed</text>
+              <text x="430" y="361" text-anchor="middle">another round (3 by default)</text>
             </g>
           </svg>
-          <svg class="loop-tall" viewBox="0 0 400 1152" width="100%" height="100%">
-            <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
-              <path d="M176 30H18V214H172"></path>
-              <path d="M376 228H392V44H376" marker-start="url(#loop-arrow)"></path>
-              <path d="M274 260V292"></path>
-              <path d="M274 360V396"></path>
-              <path d="M274 464V500"></path>
-              <path d="M274 568V600"></path>
-              <path d="M274 668V704"></path>
-              <path d="M274 772V808"></path>
-              <path d="M274 876V912"></path>
-              <path d="M176 536H18V328H172"></path>
-              <path d="M18 432H172"></path>
-              <path d="M176 844H18V636H172"></path>
+
+          <svg class="diagram-svg diagram-tall" role="img" aria-labelledby="loop-tall-title" aria-describedby="loop-tall-desc" viewBox="0 0 340 872">
+            <title id="loop-tall-title">blt-loop review flow (mobile)</title>
+            <desc id="loop-tall-desc">Person starts /blt-loop work ID with Supervisor, which runs optional Designer, Architect, and Contract audit, then Developer, optional Gate audit, optional Extra auditors, Lead, Closer, and optional Contribute.</desc>
+            <defs>
+              <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#778cbf"></path>
+              </marker>
+            </defs>
+            <g class="d-path" marker-end="url(#arr-t)">
+              <path d="M190 62V84"></path>
+              <path d="M190 138V162"></path>
+              <path d="M190 216V240"></path>
+              <path d="M190 294V318"></path>
+              <path d="M190 372V396"></path>
+              <path d="M190 450V474"></path>
+              <path d="M190 528V552"></path>
+              <path d="M190 606V630"></path>
+              <path d="M190 684V708"></path>
+              <path d="M68 659H30V425H64"></path>
+              <path d="M68 503H34"></path>
             </g>
-            <g class="loop-path loop-optional" fill="none" stroke-width="3" marker-end="url(#loop-arrow)">
-              <path d="M274 980V1012"></path>
-              <path d="M274 1080V1112"></path>
+            <g class="d-path is-opt" marker-end="url(#arr-t)">
+              <path d="M190 762V792"></path>
             </g>
-            <g class="loop-node" text-anchor="middle">
-              <rect x="176" y="12" width="196" height="64" rx="8"></rect>
-              <text x="274" y="50">Person</text>
-              <rect x="176" y="196" width="196" height="64" rx="8"></rect>
-              <text x="274" y="234">Supervisor</text>
-              <rect x="176" y="296" width="196" height="64" rx="8"></rect>
-              <text x="274" y="324">Designer</text>
-              <text x="274" y="346">(optional)</text>
-              <rect x="176" y="400" width="196" height="64" rx="8"></rect>
-              <text x="274" y="428">Architect</text>
-              <text x="274" y="450">(optional)</text>
-              <rect x="176" y="504" width="196" height="64" rx="8"></rect>
-              <text x="274" y="532">Contract audit</text>
-              <text x="274" y="554">(optional)</text>
-              <rect x="176" y="604" width="196" height="64" rx="8"></rect>
-              <text x="274" y="642">Developer</text>
-              <rect x="176" y="708" width="196" height="64" rx="8"></rect>
-              <text x="274" y="746">Auditors</text>
-              <rect x="176" y="812" width="196" height="64" rx="8"></rect>
-              <text x="274" y="850">Lead</text>
-              <rect x="176" y="916" width="196" height="64" rx="8"></rect>
-              <text x="274" y="954">Closer</text>
-              <rect x="176" y="1016" width="196" height="64" rx="8"></rect>
-              <text x="274" y="1044">Contribute</text>
-              <text x="274" y="1066">(optional)</text>
+            <g class="d-node" text-anchor="middle">
+              <rect x="68" y="12" width="244" height="50" rx="6"></rect><text x="190" y="43">Person</text>
+              <rect x="68" y="88" width="244" height="50" rx="6"></rect><text x="190" y="119">Supervisor</text>
+              <rect x="68" y="166" width="244" height="50" rx="6"></rect><text x="190" y="197">Designer (opt.)</text>
+              <rect x="68" y="244" width="244" height="50" rx="6"></rect><text x="190" y="275">Architect (opt.)</text>
+              <rect x="68" y="322" width="244" height="50" rx="6"></rect><text x="190" y="353">Contract audit (opt.)</text>
+              <rect x="68" y="400" width="244" height="50" rx="6"></rect><text x="190" y="431">Developer</text>
+              <rect x="68" y="478" width="244" height="50" rx="6"></rect><text x="190" y="509">Gate audit (opt.)</text>
+              <rect x="68" y="556" width="244" height="50" rx="6"></rect><text x="190" y="587">Extra auditors (opt.)</text>
+              <rect x="68" y="634" width="244" height="50" rx="6"></rect><text x="190" y="665">Lead</text>
+              <rect x="68" y="712" width="244" height="50" rx="6"></rect><text x="190" y="743">Closer</text>
             </g>
-            <g class="loop-label">
-              <text x="28" y="104">person starts</text>
-              <text x="28" y="126">/blt-loop work ID</text>
-              <text x="382" y="150" text-anchor="end">questions and</text>
-              <text x="382" y="172" text-anchor="end">decisions</text>
-              <text x="28" y="470">another audit,</text>
-              <text x="28" y="490">3 by default</text>
-              <text x="28" y="730">another round,</text>
-              <text x="28" y="750">3 by default</text>
-              <text x="28" y="944">handoffs stay</text>
-              <text x="28" y="966">in .blt/docs/</text>
-              <text x="28" y="1044">in a fork,</text>
-              <text x="28" y="1066">after work</text>
-              <text x="274" y="1136" text-anchor="middle">pull request</text>
+            <g class="d-node is-opt" text-anchor="middle">
+              <rect x="68" y="796" width="244" height="56" rx="6"></rect>
+              <text x="190" y="821">Contribute</text>
+              <text class="sub" x="190" y="840">(optional, fork)</text>
+            </g>
+            <g class="d-label">
+              <text x="18" y="542" transform="rotate(-90 18 542)" text-anchor="middle">rework (3 rounds default)</text>
             </g>
           </svg>
-        </svg>
-      </figure>
-      <figure class="fork-figure">
-        <p class="eyebrow">Fork flow</p>
-        <svg class="fork-diagram fork-wide" role="img" aria-labelledby="fork-diagram-wide-title" aria-describedby="fork-diagram-wide-desc" viewBox="0 0 1124 640" width="100%" height="100%">
-          <title id="fork-diagram-wide-title">Fork and upstream review flow</title>
-          <desc id="fork-diagram-wide-desc">Contributor work ends at Closer. Contributor runs blt-loop contribute ID to open a pull request. The Owner runs blt-loop receive N to review it, then merges it on GitHub. Contributor runs blt-loop sync to take the merge; upstream numbers stay in order and local issue numbers change, with each change printed by blt-loop.</desc>
-          <defs>
-            <marker id="fork-arrow-wide" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
-            </marker>
-          </defs>
-          <g class="loop-label">
-            <text x="40" y="42">Contributor</text>
-            <text x="40" y="256">Owner</text>
-            <text x="40" y="468">Contributor</text>
-          </g>
-          <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#fork-arrow-wide)">
-            <path d="M240 136H300"></path>
-            <path d="M550 136H620"></path>
-            <path d="M720 172V224H465V300"></path>
-            <path d="M590 336H660"></path>
-            <path d="M770 372V424H450V500"></path>
-            <path d="M560 536H660"></path>
-          </g>
-          <g class="loop-node" text-anchor="middle">
-            <rect x="40" y="100" width="200" height="72" rx="8"></rect>
-            <text x="140" y="144">Closer</text>
-            <rect x="300" y="100" width="250" height="72" rx="8"></rect>
-            <text x="425" y="131">blt-loop contribute</text>
-            <text x="425" y="157">ID</text>
-            <rect x="620" y="100" width="200" height="72" rx="8"></rect>
-            <text x="720" y="144">Pull request</text>
-            <rect x="340" y="300" width="250" height="72" rx="8"></rect>
-            <text x="465" y="331">blt-loop receive</text>
-            <text x="465" y="357">N</text>
-            <rect x="660" y="300" width="220" height="72" rx="8"></rect>
-            <text x="770" y="344">Merge on GitHub</text>
-            <rect x="340" y="500" width="220" height="72" rx="8"></rect>
-            <text x="450" y="544">blt-loop sync</text>
-            <rect x="660" y="500" width="260" height="72" rx="8"></rect>
-            <text x="790" y="531">local issue numbers</text>
-            <text x="790" y="557">change</text>
-          </g>
-        </svg>
-        <svg class="fork-diagram fork-tall" role="img" aria-labelledby="fork-diagram-tall-title" aria-describedby="fork-diagram-tall-desc" viewBox="0 0 400 840" width="100%" height="100%">
-          <title id="fork-diagram-tall-title">Fork and upstream review flow</title>
-          <desc id="fork-diagram-tall-desc">Contributor work ends at Closer. Contributor runs blt-loop contribute ID to open a pull request. The Owner runs blt-loop receive N to review it, then merges it on GitHub. Contributor runs blt-loop sync to take the merge; upstream numbers stay in order and local issue numbers change, with each change printed by blt-loop.</desc>
-          <defs>
-            <marker id="fork-arrow-tall" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
-            </marker>
-          </defs>
-          <g class="loop-label">
-            <text x="50" y="34">Contributor</text>
-            <text x="50" y="350">Owner</text>
-            <text x="50" y="612">Contributor</text>
-          </g>
-          <g class="loop-path" fill="none" stroke-width="3" marker-end="url(#fork-arrow-tall)">
-            <path d="M200 122V150"></path>
-            <path d="M200 226V260"></path>
-            <path d="M200 324V368H245V392"></path>
-            <path d="M245 468V500"></path>
-            <path d="M245 576V600H200V642"></path>
-            <path d="M200 718V750"></path>
-          </g>
-          <g class="loop-node" text-anchor="middle">
-            <rect x="100" y="58" width="200" height="64" rx="8"></rect>
-            <text x="200" y="96">Closer</text>
-            <rect x="80" y="150" width="240" height="76" rx="8"></rect>
-            <text x="200" y="181">blt-loop contribute</text>
-            <text x="200" y="207">ID</text>
-            <rect x="100" y="260" width="200" height="64" rx="8"></rect>
-            <text x="200" y="298">Pull request</text>
-            <rect x="125" y="392" width="240" height="76" rx="8"></rect>
-            <text x="245" y="423">blt-loop receive</text>
-            <text x="245" y="449">N</text>
-            <rect x="145" y="500" width="200" height="76" rx="8"></rect>
-            <text x="245" y="544">Merge on GitHub</text>
-            <rect x="80" y="642" width="240" height="76" rx="8"></rect>
-            <text x="200" y="686">blt-loop sync</text>
-            <rect x="60" y="750" width="280" height="76" rx="8"></rect>
-            <text x="200" y="781">local issue numbers</text>
-            <text x="200" y="807">change</text>
-          </g>
-        </svg>
-      </figure>
-      <p class="fork-summary">Numbers upstream stay in order; local numbers change at sync, and blt-loop prints each change.</p>
-      <a class="text-link fork-readme-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md#issue-numbers-in-a-fork">Read Issue numbers in a fork <span aria-hidden="true">↗</span></a>
-      <div class="loop-details">
-        <p class="loop-command-label">Run the whole loop with</p>
-        <p class="loop-command"><code>/blt-loop work ID</code></p>
-        <p>Supported agents: Claude Code, Codex, Devin and Antigravity. Each role uses its own model and effort from a profile.</p>
-        <p>Handoffs, audit reports and decisions stay as files in <code>.blt/docs/</code>.</p>
-        <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md">Read loop/README.md <span aria-hidden="true">↗</span></a>
-      </div>
-      <div class="loop-fork">
-        <p class="eyebrow">Work in a fork</p>
-        <p>Keep your work in your fork. An issue that is only in your fork has a temporary number: it changes when you take new upstream work.</p>
-        <p><code>blt-loop contribute ID</code> sends one closed issue to the upstream repository as a pull request.</p>
-        <p><code>blt-loop sync</code> takes new upstream work and gives new numbers to the issues that are only in your fork.</p>
-        <p><code>blt-loop receive N</code> lets the upstream owner review and take the pull request in the main checkout: only the diff is audited, and GitHub CI is the code gate.</p>
-      </div>
-      <div class="loop-install">
-        <p class="eyebrow">Install blt-loop</p>
-        <p>blt-loop is part of Billet. The shell installer installs it with blt; it needs git. Add <code>--no-loop</code> to skip it. With Homebrew, run the Next: command that the installer prints; WSL uses the shell installer. On Windows, PowerShell installs blt-loop with no Git Bash.</p>
-        <div class="code-block"><code>curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh</code></div>
+        </figure>
+
+        <div class="card-grid-3">
+          <article class="info-card">
+            <h3>Plan &amp; contract (optional)</h3>
+            <p><strong>Designer</strong> (<code>design</code>), <strong>Architect</strong> (<code>arch</code>), and <strong>Contract audit</strong> (<code>audit</code>) agree on the contract before coding.</p>
+          </article>
+          <article class="info-card">
+            <h3>Build &amp; audit</h3>
+            <p><strong>Developer</strong> (<code>dev</code>) builds and calls <code>blt review</code>. Optional <strong>Gate</strong> (<code>audit --gate</code>) catches bugs early (cannot accept); <strong>Extra</strong> (<code>--extra</code>) and <strong>Lead</strong> review.</p>
+          </article>
+          <article class="info-card">
+            <h3>Close &amp; archive</h3>
+            <p><strong>Closer</strong> (<code>close</code>) merges accepted code and closes the issue. Later, <code>archive</code> summarizes closed docs.</p>
+          </article>
+        </div>
+
+        <p class="agents-intro">One agent is enough. Every role runs as a fresh session of it. Using different agents or models for writing and auditing is a choice.</p>
+        <details class="inline-fold">
+          <summary>How to call it in your agent</summary>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Agent</th>
+                  <th>What to type</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>Claude Code</td><td><code>/blt-loop dev ID</code></td></tr>
+                <tr><td>Codex</td><td><code>$blt-loop dev ID</code></td></tr>
+                <tr><td>Devin</td><td><code>/agents:blt-loop dev ID</code> (or <code>/claude:blt-loop</code>)</td></tr>
+                <tr><td>Google Antigravity</td><td><code>/blt-loop dev ID</code></td></tr>
+                <tr><td>OpenCode</td><td><code>@blt-loop dev ID</code></td></tr>
+                <tr><td>Pi</td><td><code>/skill:blt-loop dev ID</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+
+        <p class="note-line">Configure roles in <code>loop.json</code> and the project mode (<code>worktree</code> or <code>checkout</code>) in <code>.blt/config.json</code>; track progress with <code>status</code>, <code>report</code>, and <code>stats</code>. Only a person runs <code>accept</code> (or the navigator under the work contract).</p>
+
+        <div class="section-links">
+          <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md">Read loop/README.md ↗</a>
+          <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md#gate">Gate audit ↗</a>
+          <a class="text-link" href="#install">Install blt-loop</a>
+        </div>
       </div>
     </section>
-    <section class="install-section" id="install">
-      <div>
-        <p class="eyebrow">Start in a minute</p>
-        <h2>Install, initialize, and work.</h2>
+
+    <section class="topic-section alt" id="navigator" aria-labelledby="nav-title">
+      <div class="container">
+        <p class="eyebrow">03 · Navigator</p>
+        <h2 id="nav-title">One long session for the whole project.</h2>
+        <p class="section-lead">The navigator keeps the big picture across issues while role sessions end.</p>
+        <p class="section-problem">When an agent chat fills up and resets, knowledge is lost and you explain the project again.</p>
+        <p class="section-problem">The navigator logs decisions and open threads in notes as you go. <code>blt-loop</code>, not the model, keeps the files, numbers, index, and search in order so tokens go to the project instead of bookkeeping. Notes have chapters, one for each project area (for example release, promotion, or web). The start of a session loads only the current chapter's index and open threads, so other areas cost no context; you can switch at any time, and search covers all of them.</p>
+
+        <div class="command-callout">
+          <p class="label">Start the navigator</p>
+          <p class="cmd"><code>/blt-loop navigate</code></p>
+          <p class="hint">Remembers direction and explains stops; does not do role work unless asked.</p>
+        </div>
+
+        <div class="cycle-strip">
+          <strong class="cycle-label">How to reset well</strong>
+          <ol class="cycle-steps">
+            <li class="cycle-step">
+              <span>01</span>
+              <b>Save</b>
+              <p>Say "save the state, I will reset". The navigator runs <code>blt-loop navigate save</code> itself and adds what to do next. You type no command for it.</p>
+            </li>
+            <li class="cycle-step">
+              <span>02</span>
+              <b>Start a clean session</b>
+              <p>Reset your chat (for example <code>/clear</code> in Claude Code).</p>
+            </li>
+            <li class="cycle-step">
+              <span>03</span>
+              <b>Load and go on</b>
+              <p>Type <code>/blt-loop navigate load</code>. The new session gets the saved state, the index, and the open threads, not the whole old talk.</p>
+            </li>
+          </ol>
+        </div>
+
+        <div class="card-grid-2">
+          <article class="info-card">
+            <h3>Go on with the same work</h3>
+            <p>Use <code>/blt-loop navigate load</code>. It brings the saved state, the index, the open threads, and the last exchanges.</p>
+          </article>
+          <article class="info-card">
+            <h3>Start a new topic</h3>
+            <p>Type <code>/blt-loop navigate</code> in a clean session. It brings only the notes: index and open threads.</p>
+          </article>
+        </div>
+
+        <div class="reset-facts">
+          <p><strong>Tip:</strong> Reset at a good moment, for example after a closed issue or a decision, not when the context is already full. Issues in <a class="text-link" href="#cruise">cruise</a> go on in the background during a reset.</p>
+          <p><strong>Agent support:</strong> <code>save</code> can read the sessions of Claude Code, Codex, and Antigravity (<code>agy</code>). With another agent, the navigator writes the state as an open thread and you start with <code>/blt-loop navigate</code>. <code>save</code> does not depend on the <code>"invoke"</code> setting.</p>
+        </div>
+
+        <p class="note-line">You can ask the navigator how it works right inside your session.</p>
       </div>
-      <div class="code-block"><code><span class="muted"># Shell installer: blt and blt-loop (--no-loop: only blt)</span>
-curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh
+    </section>
 
-<span class="muted"># Homebrew: then run the Next: command that brew prints</span>
-brew install entropylogix/tap/blt
+    <section class="topic-section" id="cruise" aria-labelledby="cruise-title">
+      <div class="container">
+        <p class="eyebrow">04 · Cruise</p>
+        <h2 id="cruise-title">Many issues run. You decide the rules.</h2>
+        <p class="section-lead">The navigator runs issues in the background, answers stops from your decisions, and asks you the rest.</p>
+        <p class="section-problem">With many issues, you become the person who starts sessions, waits, and answers the same questions. In cruise mode, you talk a topic through once and the navigator writes your decisions down. Then it runs the issues in the background, also several at a time, and answers stops from those decisions and your work contract. It works only within the decisions you made: what your decisions do not cover, it asks you.</p>
 
-<span class="muted"># PowerShell: blt, blt-loop, and the skill; no Git Bash</span>
-irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex
+        <div class="compare-wrap" id="compare-ways">
+          <h3 class="subhead">Choose how much you control</h3>
+          <div class="compare-grid">
+            <article class="compare-card">
+              <h4>By hand</h4>
+              <dl class="compare-dl">
+                <div><dt>Choose it when</dt><dd><strong>you want full control</strong></dd></div>
+                <div><dt>You do</dt><dd>start each role and read each result</dd></div>
+                <div><dt>It does</dt><dd>one role at a time</dd></div>
+                <div><dt>Command</dt><dd><code>/blt-loop dev ID</code>, <code>/blt-loop audit ID</code>, ...</dd></div>
+              </dl>
+            </article>
+            <article class="compare-card">
+              <h4>Work</h4>
+              <dl class="compare-dl">
+                <div><dt>Choose it when</dt><dd><strong>you want speed and still decide</strong></dd></div>
+                <div><dt>You do</dt><dd>start one issue and answer its stops</dd></div>
+                <div><dt>It does</dt><dd>the whole loop for one issue</dd></div>
+                <div><dt>Command</dt><dd><code>/blt-loop work ID</code></dd></div>
+              </dl>
+            </article>
+            <article class="compare-card is-featured">
+              <h4>Navigator and cruise</h4>
+              <dl class="compare-dl">
+                <div><dt>Choose it when</dt><dd><strong>you can define the project and want it supervised for you</strong></dd></div>
+                <div><dt>You do</dt><dd>talk, decide, and set the work contract</dd></div>
+                <div><dt>It does</dt><dd>the loop for many issues, and answers stops within your decisions</dd></div>
+                <div><dt>Command</dt><dd><code>/blt-loop navigate</code></dd></div>
+              </dl>
+            </article>
+          </div>
+          <p class="compare-note">You can mix them and change at any time: the state is in the issue, not in the session.</p>
+        </div>
 
-<span class="muted"># Cargo: blt only</span>
-cargo install --locked blt
+        <div class="flow-grid">
+          <div class="flow-card"><span>01</span><strong>Talk and decide</strong><p>Talk a topic through once. The navigator writes each decision into your notes.</p></div>
+          <div class="flow-card"><span>02</span><strong>Work contract</strong><p>Set your 9-point limits once in notes chapter <code>cruise</code>.</p></div>
+          <div class="flow-card"><span>03</span><strong>Cruise runs the loop</strong><p>Runs many issues in parallel, switching agents on limits and peak hours.</p></div>
+          <div class="flow-card"><span>04</span><strong>Results and questions</strong><p>Accepted issues close in order. You get results and only the open questions.</p></div>
+        </div>
 
-<span class="muted"># Or from a clone: blt-loop only</span>
-git clone https://github.com/EntropyLogix/Billet
-Billet/loop/install.sh</code></div>
+        <div class="card-grid-2">
+          <article class="info-card">
+            <h3>The work contract</h3>
+            <p>You set the limits once in notes chapter <code>cruise</code>: agents, gates, cost and peak hours, rework, contract changes, commits, file removals, when to tell you, and <code>accept</code>. Push and release happen only when you say so, unless you decide otherwise.</p>
+          </article>
+          <article class="info-card">
+            <h3>Plain code, no tokens</h3>
+            <p>The engine is plain code, not an agent. Starting sessions, usage limits, peak hours, rounds, and closes use no tokens. Cruise changes no decision, handoff, or contract and pushes nothing.</p>
+          </article>
+        </div>
+
+        <div class="command-callout">
+          <p class="label">Run issues in cruise</p>
+          <p class="cmd"><code>blt-loop navigate cruise B1 B2 --parallel 2</code></p>
+          <p class="hint">Stop with <code>blt-loop navigate cruise stop</code>. Options on a new run: <code>--profile</code>, <code>--rounds</code>, <code>--allow-peak</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="topic-section alt" id="repositories" aria-labelledby="repos-title">
+      <div class="container">
+        <p class="eyebrow">05 · Repositories</p>
+        <h2 id="repos-title">Contribute from a fork. Receive safely.</h2>
+        <p class="section-lead">Work on your fork's <code>main</code>, send closed issues upstream, and audit only the diff.</p>
+        <p class="section-problem">Outside work comes with its own issues, numbers, and code you do not know yet. <code>receive</code> audits only the diff before it reaches <code>main</code>, without running pull request code on your machine. <code>sync</code> replays your local commits on <code>upstream/main</code> and brings the issue numbers in order.</p>
+
+        <figure class="diagram-figure">
+          <p class="diagram-caption">Fork and upstream flow</p>
+          <svg class="diagram-svg diagram-wide" role="img" aria-labelledby="fork-wide-title" aria-describedby="fork-wide-desc" viewBox="0 0 1120 264">
+            <title id="fork-wide-title">Fork and upstream review flow</title>
+            <desc id="fork-wide-desc">Contributor closes an issue and runs blt-loop contribute ID to open a pull request. Owner runs blt-loop receive N to audit only the diff and merge with rebase after GitHub CI passes. Contributor runs blt-loop sync to take upstream changes and renumber local-only issues.</desc>
+            <defs>
+              <marker id="farr-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#778cbf"></path>
+              </marker>
+            </defs>
+            <g class="d-label mono">
+              <text x="20" y="24">Contributor (fork)</text>
+              <text x="20" y="114">Owner (upstream)</text>
+              <text x="20" y="204">Contributor (fork)</text>
+            </g>
+            <g class="d-path" marker-end="url(#farr-w)">
+              <path d="M210 60H276"></path>
+              <path d="M540 60H616"></path>
+              <path d="M720 84V104H410V124"></path>
+              <path d="M540 150H616"></path>
+              <path d="M720 174V194H410V212"></path>
+              <path d="M540 236H616"></path>
+            </g>
+            <g class="d-node" text-anchor="middle">
+              <rect x="20" y="36" width="190" height="48" rx="6"></rect><text x="115" y="66">Closer</text>
+              <rect x="280" y="36" width="260" height="48" rx="6"></rect><text x="410" y="66">blt-loop contribute ID</text>
+              <rect x="620" y="36" width="200" height="48" rx="6"></rect><text x="720" y="66">Pull request</text>
+
+              <rect x="280" y="126" width="260" height="48" rx="6"></rect><text x="410" y="156">blt-loop receive N</text>
+              <rect x="620" y="126" width="240" height="48" rx="6"></rect><text x="740" y="156">CI + rebase merge</text>
+
+              <rect x="280" y="212" width="260" height="46" rx="6"></rect><text x="410" y="241">blt-loop sync</text>
+              <rect x="620" y="212" width="320" height="46" rx="6"></rect><text x="780" y="241">Local numbers updated</text>
+            </g>
+          </svg>
+
+          <svg class="diagram-svg diagram-tall" role="img" aria-labelledby="fork-tall-title" aria-describedby="fork-tall-desc" viewBox="0 0 340 540">
+            <title id="fork-tall-title">Fork and upstream flow (mobile)</title>
+            <desc id="fork-tall-desc">Closer leads to blt-loop contribute ID, Pull request, blt-loop receive N, CI and rebase merge, blt-loop sync, and updated local numbers.</desc>
+            <defs>
+              <marker id="farr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#778cbf"></path>
+              </marker>
+            </defs>
+            <g class="d-path" marker-end="url(#farr-t)">
+              <path d="M170 62V86"></path>
+              <path d="M170 138V164"></path>
+              <path d="M170 216V248"></path>
+              <path d="M170 300V326"></path>
+              <path d="M170 378V410"></path>
+              <path d="M170 462V486"></path>
+            </g>
+            <g class="d-node" text-anchor="middle">
+              <rect x="40" y="12" width="260" height="50" rx="6"></rect><text x="170" y="43">Closer (fork)</text>
+              <rect x="40" y="88" width="260" height="50" rx="6"></rect><text x="170" y="119">blt-loop contribute ID</text>
+              <rect x="40" y="166" width="260" height="50" rx="6"></rect><text x="170" y="197">Pull request</text>
+              <rect x="40" y="250" width="260" height="50" rx="6"></rect><text x="170" y="281">blt-loop receive N</text>
+              <rect x="40" y="328" width="260" height="50" rx="6"></rect><text x="170" y="359">CI + rebase merge</text>
+              <rect x="40" y="412" width="260" height="50" rx="6"></rect><text x="170" y="443">blt-loop sync</text>
+              <rect x="40" y="488" width="260" height="44" rx="6"></rect><text x="170" y="516">Local numbers updated</text>
+            </g>
+          </svg>
+        </figure>
+
+        <div class="card-grid-3">
+          <article class="info-card">
+            <h3><code>blt-loop contribute ID</code></h3>
+            <p>Syncs, checks gates and secret-like files, and opens or updates a PR. Needs <code>gh</code>.</p>
+          </article>
+          <article class="info-card">
+            <h3><code>blt-loop receive [N]</code></h3>
+            <p>Lists fork PRs, or audits only the diff and merges after green <code>ci</code>. Needs <code>gh</code>.</p>
+          </article>
+          <article class="info-card">
+            <h3><code>blt-loop sync</code></h3>
+            <p>Replays local commits on <code>upstream/main</code> and renumbers fork-only issues.</p>
+          </article>
+        </div>
+
+        <p class="note-line">Open upstream issues keep their number, closed ones keep upstream files, and a number hold pauses <code>blt add</code> while these commands run.</p>
+
+        <div class="section-links">
+          <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md#work-in-a-fork">Work in a fork ↗</a>
+          <a class="text-link" href="https://github.com/EntropyLogix/Billet/blob/main/loop/README.md#issue-numbers-in-a-fork">Issue numbers in a fork ↗</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="topic-section" id="how-to-work" aria-labelledby="guide-title">
+      <div class="container">
+        <p class="eyebrow">06 · How to work</p>
+        <h2 id="guide-title">From first issue to merged code.</h2>
+        <p class="plain-words-note"><strong>You do not have to type these commands.</strong> <code>blt init</code> tells your agent how Billet works, so you can ask in words, for example, "add an issue for the login bug" or "run the loop on B12". The commands below are there when you want them. Approving and closing stay yours unless you tell the agent.</p>
+        <p class="section-lead">Follow five steps for one issue or a queue. Run <code>blt-loop flow</code> to print the loop.</p>
+
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div>
+              <h3>Initialize the project once</h3>
+              <p>Run <code>blt init</code> in your repo. Optionally run <code>blt-loop config</code> to set <code>worktree</code> mode (each issue gets its own linked directory and branch) or <code>checkout</code> mode.</p>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div>
+              <h3>Write down the work</h3>
+              <p>Add an open issue with <code>blt add "Title" --body "What done looks like"</code>. For an idea that is not ready yet, add <code>--proposed</code> and run <code>blt approve ID</code> when you want it built.</p>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div>
+              <h3>Pick how to run it</h3>
+              <p>Run one role by hand, one issue with <code>/blt-loop work ID</code>, or many issues in cruise. See <a class="text-link" href="#compare-ways">Choose how much you control</a> to compare all three.</p>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div>
+              <h3>Check status and answer stops</h3>
+              <p>Run <code>blt-loop status</code> to see issues waiting for you, or <code>blt-loop status ID</code> for rounds, verdicts, and the exact next command. Keep approvals, contract changes, and releases human unless your work contract says otherwise.</p>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">5</span>
+            <div>
+              <h3>Keep history readable</h3>
+              <p>Closed issues move to <code>.blt/closed/</code> with their closing summary. After a release, optionally run <code>blt-loop archive ID...</code> to summarize long docs. Check usage with <code>blt-loop report ID</code> or <code>blt-loop stats</code>.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="topic-section alt" id="faq" aria-labelledby="faq-title">
+      <div class="container">
+        <p class="eyebrow">07 · FAQ</p>
+        <h2 id="faq-title">Common questions.</h2>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>Do I need blt-loop, or can I use blt alone?</summary>
+            <p>You can use <code>blt</code> alone as a plain file-based issue tracker. Pass <code>--no-loop</code> (shell) or <code>-NoLoop</code> (PowerShell) to skip <code>blt-loop</code>. <code>blt</code> never runs Git and does not depend on <code>blt-loop</code>.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Does Billet need a database, server, or hosted account?</summary>
+            <p>No. Issues are Markdown files under <code>.blt/</code> in your repository. <code>blt</code> uses a local file lock (<code>.blt/.lock</code>) and runs no daemon.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Which coding agents are supported?</summary>
+            <p><code>blt</code> works with any agent that has a shell (or MCP via <code>blt mcp</code>). <code>blt init</code> updates <code>AGENTS.md</code> and adds SessionStart hooks for Claude Code and Codex (Devin imports the Claude hook; Antigravity reads <code>AGENTS.md</code>). <code>blt-loop</code> ships the skill for Claude Code, Codex, Devin, Google Antigravity, OpenCode, and Pi.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What tools does blt-loop require?</summary>
+            <p><code>blt</code> and <code>git</code> are required. <code>gh</code> (GitHub CLI), logged in, is needed only if you use <code>receive</code> or <code>contribute</code>. On Windows, PowerShell installs <code>blt.exe</code> and <code>blt-loop.exe</code> without Git Bash.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Can two agents or people edit the same issue?</summary>
+            <p>In one checkout, <code>blt claim</code> marks one owner and <code>.blt/.lock</code> prevents overlapping writes. For duplicate issue numbers across branches or copies, see the next question.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What happens when two people or branches create the same issue number?</summary>
+            <p>Issue files have random keys (such as <code>5a3f35c9e1</code>), so two new issues never overwrite each other. Inside one repository, <code>blt</code> reports the duplicate in <code>blt check</code>, <code>blt list</code>, and <code>blt ready</code>, and a person gives one a free number with <code>blt update KEY --number N</code>. This is not automatic. Between a fork and its upstream, <code>blt-loop</code> gives new numbers by itself in <code>sync</code>, <code>contribute</code>, and <code>receive</code>.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Where do audit reports, designs, and decisions live?</summary>
+            <p>Under <code>.blt/docs/KEY/</code> in the main checkout's registry, never on feature branches. Feature branches carry only code, so merging never conflicts with <code>.blt/</code> changes.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How is code checked before it reaches main?</summary>
+            <p>The developer hands over with <code>blt review</code> and a code fingerprint. Optional gate and extra auditors check it, and the lead auditor accepts or sends it back for rework (3 rounds by default). The closer commits, merges, and closes only after an accepted decision.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How does blt-loop receive stay safe with fork pull requests?</summary>
+            <p><code>blt-loop receive N</code> checks out the pull request in a temporary worktree and asks audit roles to read only the diff; it never runs pull request code on your machine. GitHub CI is the code gate, and merging requires green <code>ci</code> for the exact head commit.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How do I update Billet and blt-loop?</summary>
+            <p>Run the shell or PowerShell installer again. With Homebrew, run <code>brew upgrade blt</code> and then re-run <code>sh "$(brew --prefix)/share/blt/loop/install.sh"</code>. With Cargo, run <code>cargo install --locked blt</code> (and reinstall the skill from the matching checkout if you use it).</p>
+          </details>
+          <details class="faq-item">
+            <summary>Can I skip the agent hooks during blt init?</summary>
+            <p>Yes. Run <code>blt init --no-hooks</code>. It creates <code>.blt/</code> and adds the <code>AGENTS.md</code> line, without editing <code>.claude/settings.json</code> or <code>.codex/hooks.json</code>.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="topic-section" id="install" aria-labelledby="install-title">
+      <div class="container">
+        <p class="eyebrow">Install</p>
+        <h2 id="install-title">Install Billet in one command.</h2>
+
+        <div class="install-box">
+          <div class="os-tablist" role="tablist" aria-label="Operating system">
+            <button class="os-tab" type="button" role="tab" id="tab-unix" aria-controls="panel-unix" aria-selected="true">macOS and Linux</button>
+            <button class="os-tab" type="button" role="tab" id="tab-win" aria-controls="panel-win" aria-selected="false" tabindex="-1">Windows (PowerShell)</button>
+          </div>
+
+          <div class="os-panel" id="panel-unix" role="tabpanel" aria-labelledby="tab-unix">
+            <p class="os-panel-heading">macOS and Linux (shell installer)</p>
+            <div class="code-wrap">
+              <pre><code id="cmd-unix">curl -fsSL https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.sh | sh</code></pre>
+              <button class="copy-btn" type="button" data-copy="cmd-unix" aria-label="Copy macOS and Linux install command">Copy</button>
+            </div>
+            <p class="install-summary">Installs <code>blt</code>, <code>blt-loop</code>, and the agent skill for Claude Code, Codex, Devin, Antigravity, OpenCode, and Pi.</p>
+            <p class="install-note">Also works in WSL. Needs <code>git</code> (and <code>gh</code> for <code>receive</code> or <code>contribute</code>). Add <code>--no-loop</code> after <code>sh -s --</code> for <code>blt</code> only, or <code>--alias NAME</code> for a short skill name.</p>
+          </div>
+
+          <div class="os-panel" id="panel-win" role="tabpanel" aria-labelledby="tab-win">
+            <p class="os-panel-heading">Windows (PowerShell)</p>
+            <div class="code-wrap">
+              <pre><code id="cmd-win">irm https://raw.githubusercontent.com/EntropyLogix/Billet/main/install.ps1 | iex</code></pre>
+              <button class="copy-btn" type="button" data-copy="cmd-win" aria-label="Copy Windows install command">Copy</button>
+            </div>
+            <p class="install-summary">Installs <code>blt.exe</code>, <code>blt-loop.exe</code>, and the agent skill for Claude Code, Codex, Devin, Antigravity, OpenCode, and Pi.</p>
+            <p class="install-note">No Git Bash needed. Needs <code>git</code> (and <code>gh</code> for <code>receive</code> or <code>contribute</code>). Installs to <code>%LOCALAPPDATA%\Programs\blt</code> and updates <code>PATH</code>. To pass <code>-NoLoop</code> or <code>-Alias NAME</code>, download <code>install.ps1</code> and run it directly.</p>
+          </div>
+        </div>
+
+        <div class="first-steps">
+          <h3>Three first steps</h3>
+          <p class="first-steps-note">Install and run <code>blt init</code> first; then you can ask your agent in words instead of typing steps 2 and 3.</p>
+          <div class="first-steps-grid">
+            <div class="first-step-card">
+              <span class="num">STEP 1</span>
+              <code>blt init</code>
+              <p>Create <code>.blt/</code>, add one line to <code>AGENTS.md</code>, and add project hooks.</p>
+            </div>
+            <div class="first-step-card">
+              <span class="num">STEP 2</span>
+              <code>blt add "Your first task"</code>
+              <p>Add an open issue (<code>B1</code>) to your repository.</p>
+            </div>
+            <div class="first-step-card">
+              <span class="num">STEP 3</span>
+              <code>/blt-loop work B1</code>
+              <p>Run the review loop (Codex: <code>$blt-loop</code>, OpenCode: <code>@blt-loop</code>, Pi: <code>/skill:blt-loop</code>, Devin: <code>/agents:blt-loop</code>).</p>
+            </div>
+          </div>
+        </div>
+
+        <details class="other-ways">
+          <summary>Other ways, choose one</summary>
+          <div class="other-ways-body">
+            <div class="alt-method">
+              <h4>Homebrew (macOS and Linux)</h4>
+              <div class="code-wrap">
+                <pre class="no-copy"><code>brew install entropylogix/tap/blt</code></pre>
+              </div>
+              <p><strong>Installs:</strong> <code>blt</code> and puts the <code>blt-loop</code> files in place (does not link the agent skill yet).</p>
+              <p><strong>Next step:</strong> Run <code>sh "$(brew --prefix)/share/blt/loop/install.sh"</code> (the <code>Next:</code> command that <code>brew</code> prints). Run it again after <code>brew upgrade blt</code>.</p>
+            </div>
+
+            <div class="alt-method">
+              <h4>Cargo (any platform, Rust 1.89 or newer)</h4>
+              <div class="code-wrap">
+                <pre class="no-copy"><code>cargo install --locked blt</code></pre>
+              </div>
+              <p><strong>Installs:</strong> both <code>blt</code> and <code>blt-loop</code> binaries (not the agent skill).</p>
+              <p><strong>Next step:</strong> Run <code>blt</code> and <code>blt-loop</code> from your terminal right away. To install the agent skill from a clone, run <code>cargo install --path . --locked</code> in that checkout, then run <code>loop/install.sh</code>.</p>
+            </div>
+          </div>
+        </details>
+      </div>
     </section>
   </main>
+
   <footer>
-    <span>Billet is open source under the MIT license.</span>
-    <div><a href="https://crates.io/crates/blt">crates.io</a><a href="https://github.com/EntropyLogix/Billet/releases">Releases</a><a href="https://github.com/EntropyLogix/Billet">Source</a></div>
+    <div class="container footer-inner">
+      <span>Billet is open source under the MIT license.</span>
+      <div class="footer-links">
+        <a href="https://crates.io/crates/blt">crates.io</a>
+        <a href="https://github.com/EntropyLogix/Billet/releases">Releases</a>
+        <a href="https://github.com/EntropyLogix/Billet">Source</a>
+        <a href="https://github.com/EntropyLogix/Billet/blob/main/README.md">README</a>
+        <a href="https://github.com/EntropyLogix/Billet/blob/main/SPEC.md">Specification</a>
+      </div>
+    </div>
   </footer>
+
+  <script>
+    (function () {
+      document.documentElement.classList.add('js');
+
+      var tabs = Array.prototype.slice.call(document.querySelectorAll('.os-tab'));
+      var panels = Array.prototype.slice.call(document.querySelectorAll('.os-panel'));
+
+      function selectTab(index, focus) {
+        tabs.forEach(function (tab, i) {
+          var active = i === index;
+          tab.setAttribute('aria-selected', active ? 'true' : 'false');
+          tab.tabIndex = active ? 0 : -1;
+          panels[i].hidden = !active;
+        });
+        if (focus) tabs[index].focus();
+      }
+
+      var isWin = /Win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent);
+      selectTab(isWin ? 1 : 0, false);
+
+      tabs.forEach(function (tab, index) {
+        tab.addEventListener('click', function () { selectTab(index, false); });
+        tab.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            selectTab((index + 1) % tabs.length, true);
+          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            selectTab((index - 1 + tabs.length) % tabs.length, true);
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            selectTab(0, true);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            selectTab(tabs.length - 1, true);
+          }
+        });
+      });
+
+      function selectTextFallback(el, btn) {
+        var range = document.createRange();
+        range.selectNodeContents(el);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        btn.textContent = 'Selected';
+        btn.setAttribute('aria-live', 'polite');
+        setTimeout(function () { btn.textContent = 'Copy'; }, 1600);
+      }
+
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var el = document.getElementById(btn.getAttribute('data-copy'));
+          if (!el) return;
+          var text = el.textContent;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              btn.textContent = 'Copied';
+              btn.setAttribute('aria-live', 'polite');
+              setTimeout(function () { btn.textContent = 'Copy'; }, 1600);
+            }).catch(function () {
+              selectTextFallback(el, btn);
+            });
+          } else {
+            selectTextFallback(el, btn);
+          }
+        });
+      });
+
+      var navLinks = Array.prototype.slice.call(document.querySelectorAll('.topic-nav a'));
+      var sections = navLinks.map(function (a) {
+        var id = a.getAttribute('href').slice(1);
+        return { id: id, el: document.getElementById(id), link: a };
+      }).filter(function (s) { return !!s.el; });
+      var activeIds = {};
+
+      function updateCurrentNav() {
+        var current = null;
+        for (var i = 0; i < sections.length; i++) {
+          if (activeIds[sections[i].id]) current = sections[i];
+        }
+        navLinks.forEach(function (a) { a.removeAttribute('aria-current'); });
+        if (current) current.link.setAttribute('aria-current', 'location');
+      }
+
+      if ('IntersectionObserver' in window) {
+        var observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              activeIds[entry.target.id] = true;
+            } else {
+              delete activeIds[entry.target.id];
+            }
+          });
+          updateCurrentNav();
+        }, { rootMargin: '-20% 0px -65% 0px', threshold: 0 });
+        sections.forEach(function (s) { observer.observe(s.el); });
+      }
+    })();
+  </script>
 </body>
 </html>

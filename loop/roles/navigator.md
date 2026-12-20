@@ -157,8 +157,21 @@ time, with a default for each:
   acceptance, findings, changes and time. Keep quality notes in your
   notes: false findings and missed faults, with issue links.
 - Run issues with `{{LOOP}} navigate cruise [ID...] [--profile NAME]
-  [--parallel N] [--rounds N] [--allow-peak]`. One engine in a background
-  process runs all issues of the run. For each issue it runs the whole loop:
+  [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N]
+  [--allow-peak]`. One engine in a background process runs all issues of
+  the run. `--profile` and `--role` apply only to the IDs of the same
+  command, when a run starts and when IDs are added to a running run. The
+  loop file may hold named agents in `supervisor.agents`; `--role` takes
+  those names for a role (`designer`, `architect`, `dev`, `gate`, `audit`,
+  `lead`, `closer`), a list for a usage limit, `lead` also sets the
+  contract auditor, `audit=A,B` is one extra auditor, `gate=none` turns the
+  gate off and `gate=NAME` turns it on. An ID without `--profile` takes the
+  default profile as it was when the run started. With `--profile` or
+  `--role` and an ID in the run, the command changes the choice of that
+  issue and prints one `Changed:` line for it; `--role` keeps the other
+  roles, `--profile` starts again with that profile and only the `--role`
+  options of the same command. A running session goes on with its agent.
+  For each issue it runs the whole loop:
   designer, architect and contract audit as the preparation note says, the developer, the gate
   auditor if the profile has a `gate` key, the extra auditors and the
   lead, and the closer. `--parallel N` (or profile key `"parallel"`) runs

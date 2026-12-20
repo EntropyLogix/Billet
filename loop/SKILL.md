@@ -1,7 +1,7 @@
 ---
 name: blt-loop
-description: "Billet review loop: designer, architect, contract auditor, developer, gate auditor, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use when the person talks about review, audit, handoff, rework or next step of a Billet issue. Start a role only when the person calls blt-loop by name, or asks in words and their loop file lets you. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] [--by navigator] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
-argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] [--by navigator] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
+description: "Billet review loop: designer, architect, contract auditor, developer, gate auditor, auditors, lead, closer, supervisor, archivist, archive auditor, configurator, navigator. Use when the person talks about review, audit, handoff, rework or next step of a Billet issue. Start a role only when the person calls blt-loop by name, or asks in words and their loop file lets you. Syntax: dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] [--by navigator] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
+argument-hint: "dev ID | audit ID | audit ID --extra [N] | audit ID --gate | audit ID... | design ID | arch ID | close ID | close ID... | accept ID --reason TEXT [--no-audit] [--by navigator] | contribute ID [--force] | sync | receive [N] [--no-audit|--audit-only] | work ID [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--rounds N] | answer ID ANSWER [KEY=VALUE...] --reason TEXT | archive ID... | config [--show] | status [ID [ROUND]] | stats [--by agent|role|issue] [--json] | report ID | navigate | flow"
 allowed-tools: Bash(blt-loop:*), Bash(~/.claude/skills/blt-loop/bin/loop:*), Bash(~/.agents/skills/blt-loop/bin/loop:*), Bash(~/.gemini/antigravity-cli/skills/blt-loop/bin/loop:*), Bash(~/.gemini/config/skills/blt-loop/bin/loop:*), Bash(~/.config/opencode/skills/blt-loop/bin/loop:*), Bash(~/.pi/agent/skills/blt-loop/bin/loop:*)
 ---
 
@@ -51,6 +51,12 @@ what its output says.
 
 When `blt-loop invoke` lets you, follow it to start the role the person
 asked for in words.
+
+**Loop file names.** `supervisor.agents` in the loop file holds named role
+entries. `--role ROLE=NAME[,NAME...]` picks named agents for a role (`lead`
+also sets the contract auditor, `audit=A,B` is one extra auditor,
+`gate=none` turns the gate off). `--profile` and `--role` apply only to the
+IDs of the same command.
 
 **Tools.** `blt-loop contribute ID [--force]` and `blt-loop sync` are tools, not
 roles; they ask nothing. Run one when the person starts it and show its output

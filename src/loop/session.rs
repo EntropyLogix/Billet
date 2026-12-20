@@ -44,7 +44,7 @@ impl<'a> Run<'a> {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Setting {
     pub agent: String,
     pub model: String,
@@ -129,7 +129,7 @@ fn need_run(run: &Run) -> Result<(), u8> {
             &[wait_or_stop(run)],
         ));
     }
-    if value(&run.state().run_file, "engine").as_deref() == Some("1") {
+    if run.state().run_value("engine").as_deref() == Some("1") {
         let mut next = b"Next: ".to_vec();
         next.extend_from_slice(&run.loop_name);
         next.extend_from_slice(b" session wait ");
@@ -182,8 +182,12 @@ fn loop_file_refusal(file: &config::LoopFile, problems: &[u8], loop_name: &[u8])
     deny(&message, &lines)
 }
 
-fn default_profile(value: &crate::json::J, agent: &str) -> Option<(String, String)> {
-    let d = value.get("supervisor")?.get("default")?;
+pub(crate) fn default_profile(value: &crate::json::J, agent: &str) -> Option<(String, String)> {
+    default_in_supervisor(value.get("supervisor")?, agent)
+}
+
+pub(crate) fn default_in_supervisor(sup: &crate::json::J, agent: &str) -> Option<(String, String)> {
+    let d = sup.get("default")?;
     if let Some(name) = d.str() {
         return Some((name.to_string(), "default".to_string()));
     }
@@ -198,10 +202,384 @@ fn default_profile(value: &crate::json::J, agent: &str) -> Option<(String, Strin
     None
 }
 
+pub(crate) const ROLE_ORDER: [&str; 7] = [
+    "designer",
+    "architect",
+    "dev",
+    "gate",
+    "audit",
+    "lead",
+    "closer",
+];
+
+pub(crate) fn role_rank(role: &str) -> usize {
+    ROLE_ORDER
+        .iter()
+        .position(|item| *item == role)
+        .unwrap_or(ROLE_ORDER.len())
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Choice {
+    pub profile: Option<String>,
+    pub roles: Vec<(String, Vec<String>)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RoleOption {
+    pub role: String,
+    pub names: Vec<String>,
+}
+
+fn quoted(text: &str) -> String {
+    crate::json::J::Str(text.to_string()).tojson()
+}
+
+pub(crate) fn parse_role_option(text: &str, seen: &[RoleOption]) -> Result<RoleOption, String> {
+    let Some((role, value)) = text.split_once('=') else {
+        return Err(format!("--role: no \"=\" in {}", quoted(text)));
+    };
+    if !ROLE_ORDER.contains(&role) {
+        return Err(format!(
+            "--role: unknown role {}; use designer, architect, dev, gate, audit, lead or closer",
+            quoted(role)
+        ));
+    }
+    if seen.iter().any(|item| item.role == role) {
+        return Err(format!("--role: role {role} is given two times"));
+    }
+    let names: Vec<String> = value.split(',').map(str::to_string).collect();
+    if names.iter().any(|name| name.is_empty()) {
+        return Err(format!("--role: empty agent name for {role}"));
+    }
+    if names.iter().any(|name| name == "none")
+        && !(role == "gate" && names.len() == 1 && names[0] == "none")
+    {
+        return Err("--role: none works only as gate=none".to_string());
+    }
+    for (index, name) in names.iter().enumerate() {
+        if names[..index].contains(name) {
+            return Err(format!(
+                "--role: agent name {} is given two times in {role}",
+                quoted(name)
+            ));
+        }
+    }
+    Ok(RoleOption {
+        role: role.to_string(),
+        names,
+    })
+}
+
+pub(crate) fn sorted_options(options: &[RoleOption]) -> Vec<RoleOption> {
+    let mut out = options.to_vec();
+    out.sort_by_key(|item| role_rank(&item.role));
+    out
+}
+
+pub(crate) fn roles_line(options: &[RoleOption]) -> String {
+    sorted_options(options)
+        .iter()
+        .map(|item| format!("{}={}", item.role, item.names.join(",")))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+pub(crate) fn append_choice(table: &[u8], choice: &Choice) -> Vec<u8> {
+    let mut out = table.to_vec();
+    if !out.is_empty() && out.last() != Some(&b'\n') {
+        out.push(b'\n');
+    }
+    if let Some(profile) = &choice.profile {
+        out.extend_from_slice(b"# choice profile ");
+        out.extend_from_slice(session_state::encode_profile_name(profile).as_bytes());
+        out.push(b'\n');
+    }
+    for role in ROLE_ORDER {
+        if let Some((_, names)) = choice.roles.iter().find(|(item, _)| item == role) {
+            out.extend_from_slice(b"# choice role ");
+            out.extend_from_slice(role.as_bytes());
+            out.push(b' ');
+            out.extend_from_slice(names.join(",").as_bytes());
+            out.push(b'\n');
+        }
+    }
+    out
+}
+
+pub(crate) fn choice_from_bytes(bytes: &[u8]) -> Choice {
+    let mut choice = Choice::default();
+    for line in text::lines(session_state::role_table_part(bytes)) {
+        if let Some(rest) = line.strip_prefix(b"# choice profile ") {
+            choice.profile = Some(session_state::decode_profile_name(
+                &String::from_utf8_lossy(rest),
+            ));
+        } else if let Some(rest) = line.strip_prefix(b"# choice role ") {
+            let text = String::from_utf8_lossy(rest).into_owned();
+            if let Some((role, names)) = text.split_once(' ') {
+                let names: Vec<String> = names.split(',').map(str::to_string).collect();
+                if let Some(entry) = choice.roles.iter_mut().find(|(item, _)| item == role) {
+                    entry.1 = names;
+                } else {
+                    choice.roles.push((role.to_string(), names));
+                }
+            }
+        }
+    }
+    choice.roles.sort_by_key(|(role, _)| role_rank(role));
+    choice
+}
+
+pub(crate) fn choice_suffix(choice: &Choice) -> String {
+    let mut parts = Vec::new();
+    if let Some(profile) = &choice.profile {
+        parts.push(format!("profile {profile}"));
+    }
+    for role in ROLE_ORDER {
+        if let Some((_, names)) = choice.roles.iter().find(|(item, _)| item == role) {
+            parts.push(format!("{role}={}", names.join(",")));
+        }
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("; {}", parts.join("; "))
+    }
+}
+
+pub(crate) fn apply_options_to_choice(
+    mut choice: Choice,
+    options: &[RoleOption],
+    reset_roles: bool,
+) -> Choice {
+    if reset_roles {
+        choice.roles.clear();
+    }
+    for option in options {
+        if let Some(entry) = choice
+            .roles
+            .iter_mut()
+            .find(|(role, _)| role == &option.role)
+        {
+            entry.1 = option.names.clone();
+        } else {
+            choice
+                .roles
+                .push((option.role.clone(), option.names.clone()));
+        }
+    }
+    choice.roles.sort_by_key(|(role, _)| role_rank(role));
+    choice
+}
+
+pub(crate) fn named_agents(sup: &crate::json::J) -> &[(String, crate::json::J)] {
+    sup.get("agents")
+        .and_then(crate::json::J::fields)
+        .unwrap_or(&[])
+}
+
+fn named_entry<'a>(
+    named: &'a [(String, crate::json::J)],
+    name: &str,
+) -> Option<&'a crate::json::J> {
+    named
+        .iter()
+        .find(|(known, _)| known == name)
+        .map(|(_, entry)| entry)
+}
+
+pub(crate) struct ProfileParts {
+    pub table: String,
+    pub rounds: Option<String>,
+    pub sessions: Option<String>,
+}
+
+pub(crate) fn profile_parts(sup: &crate::json::J, name: &str) -> Option<ProfileParts> {
+    let item = sup.get("profiles")?.get(name)?;
+    let named = named_agents(sup);
+    let (table, _) = config::profile_table_with(named, item);
+    let rounds = item
+        .get("rounds")
+        .and_then(crate::json::J::num)
+        .map(|n| format!("{}", n.floor()));
+    let sessions = item.get("sessions").map(crate::json::J::tojson);
+    Some(ProfileParts {
+        table,
+        rounds,
+        sessions,
+    })
+}
+
+pub(crate) fn table_agents(table: &str) -> BTreeSet<String> {
+    let mut agents = BTreeSet::new();
+    for line in String::from_utf8_lossy(session_state::role_table_part(table.as_bytes())).lines() {
+        if line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('\t');
+        let _ = fields.next();
+        if let Some(agent) = fields.next()
+            && !agent.is_empty()
+        {
+            agents.insert(agent.to_string());
+        }
+    }
+    agents
+}
+
+fn role_key_for_option(role: &str) -> String {
+    if role == "audit" {
+        "audit-2".to_string()
+    } else {
+        role.to_string()
+    }
+}
+
+pub(crate) fn table_map(table: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut map: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    let table = String::from_utf8_lossy(session_state::role_table_part(table.as_bytes()));
+    for line in table.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let key = line.split('\t').next().unwrap_or_default().to_string();
+        map.entry(key).or_default().push(line.to_string());
+    }
+    map
+}
+
+pub(crate) fn valid_role_table(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(session_state::role_table_part(bytes)) else {
+        return false;
+    };
+    let mut found = BTreeSet::new();
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 4 {
+            return false;
+        }
+        let key = fields[0];
+        let known = matches!(
+            key,
+            "designer" | "architect" | "dev" | "gate" | "lead" | "closer"
+        ) || key
+            .strip_prefix("audit-")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()));
+        if !known || fields[1].is_empty() {
+            return false;
+        }
+        found.insert(key);
+    }
+    ["designer", "architect", "dev", "lead", "closer"]
+        .iter()
+        .all(|role| found.contains(role))
+}
+
+fn role_key_order(key: &str) -> (u32, u32) {
+    match key {
+        "designer" => (0, 0),
+        "architect" => (1, 0),
+        "dev" => (2, 0),
+        "gate" => (3, 0),
+        "lead" => (4, 0),
+        "closer" => (6, 0),
+        other => {
+            if let Some(rest) = other.strip_prefix("audit-")
+                && let Ok(n) = rest.parse::<u32>()
+            {
+                return (5, n);
+            }
+            (7, 0)
+        }
+    }
+}
+
+pub(crate) fn build_table(map: &std::collections::BTreeMap<String, Vec<String>>) -> String {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort_by_key(|key| role_key_order(key));
+    let mut out = String::new();
+    for key in keys {
+        if let Some(lines) = map.get(key) {
+            for line in lines {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn resolve_role_options(
+    base_table: &str,
+    options: &[RoleOption],
+    named: &[(String, crate::json::J)],
+    file_path: &[u8],
+    loop_name: &[u8],
+) -> Result<String, (Vec<u8>, Vec<Vec<u8>>)> {
+    if options.is_empty() {
+        return Ok(base_table.to_string());
+    }
+    for option in options {
+        if option.role == "gate" && option.names == ["none"] {
+            continue;
+        }
+        for name in &option.names {
+            if named_entry(named, name).is_none() {
+                if named.is_empty() {
+                    let mut message = b"--role: the loop file ".to_vec();
+                    message.extend_from_slice(file_path);
+                    message.extend_from_slice(b" has no named agents");
+                    let mut next = b"Next: the person runs ".to_vec();
+                    next.extend_from_slice(loop_name);
+                    next.extend_from_slice(b" config");
+                    return Err((message, vec![next]));
+                }
+                let names: Vec<&str> = named.iter().map(|(known, _)| known.as_str()).collect();
+                let message = format!(
+                    "--role: no agent named {}; names: {}",
+                    quoted(name),
+                    names.join(", ")
+                )
+                .into_bytes();
+                return Err((message, Vec::new()));
+            }
+        }
+    }
+    let mut map = table_map(base_table);
+    for option in options {
+        if option.role == "gate" && option.names == ["none"] {
+            map.remove("gate");
+            continue;
+        }
+        let key = role_key_for_option(&option.role);
+        if option.role == "audit" {
+            map.retain(|existing, _| !existing.starts_with("audit-"));
+        }
+        let mut rows = Vec::new();
+        for name in &option.names {
+            if let Some(entry) = named_entry(named, name) {
+                let (mut more, _) = config::entry_rows(&key, entry, named);
+                rows.append(&mut more);
+            }
+        }
+        if rows.is_empty() {
+            map.remove(&key);
+        } else {
+            map.insert(key, rows);
+        }
+    }
+    Ok(build_table(&map))
+}
+
 pub(crate) fn choose_roles(
     run: &Run,
     file: &config::LoopFile,
     profile: Option<&str>,
+    role_options: &[RoleOption],
     extra_next: &[u8],
     form: Form,
 ) -> Result<Roles, u8> {
@@ -234,6 +612,18 @@ pub(crate) fn choose_roles(
             message.extend_from_slice(b"; it has no \"supervisor\" key.");
             return Err(deny(&message, &[next]));
         }
+        let needs_names = role_options
+            .iter()
+            .any(|option| !(option.role == "gate" && option.names == ["none"]));
+        if needs_names {
+            let mut message = b"--role: the loop file ".to_vec();
+            message.extend_from_slice(&file.path);
+            message.extend_from_slice(b" has no named agents");
+            let mut next = b"Next: the person runs ".to_vec();
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" config");
+            return Err(deny(&message, &[next]));
+        }
         let agent = own_agent();
         if agent.is_empty() {
             let mut message = if file.present {
@@ -254,7 +644,7 @@ pub(crate) fn choose_roles(
             return Err(deny(&message, &[next]));
         }
         let mut agents = BTreeSet::new();
-        agents.insert(agent.as_str());
+        agents.insert(agent.clone());
         let problems = config::agent_problems(&agents, &run.issue.root);
         if !problems.is_empty() {
             let mut lines: Vec<Vec<u8>> =
@@ -269,7 +659,8 @@ pub(crate) fn choose_roles(
         for role in ["designer", "architect", "dev", "lead", "audit-2", "closer"] {
             table.push_str(&format!("{role}\t{agent}\t\t\n"));
         }
-        roles.table = table.into_bytes();
+        let choice = apply_options_to_choice(Choice::default(), role_options, true);
+        roles.table = append_choice(table.as_bytes(), &choice);
         return Ok(roles);
     }
     if file.problems.is_empty() {
@@ -319,16 +710,41 @@ pub(crate) fn choose_roles(
                 (name, why)
             }
         };
-        let item = file
+        let sup = file
             .value
             .as_ref()
-            .and_then(|value| value.get("supervisor"))
+            .and_then(|value| value.get("supervisor"));
+        let named = sup.map(named_agents).unwrap_or(&[]);
+        let item = sup
             .and_then(|s| s.get("profiles"))
             .and_then(|p| p.get(&name));
-        let (table, agents) = match item {
-            Some(item) => config::profile_table(item),
+        let (base_table, _) = match item {
+            Some(item) => config::profile_table_with(named, item),
             None => (String::new(), BTreeSet::new()),
         };
+        let table = match resolve_role_options(
+            &base_table,
+            role_options,
+            named,
+            &file.path,
+            &run.loop_name,
+        ) {
+            Ok(table) => table,
+            Err((message, lines)) => return Err(deny(&message, &lines)),
+        };
+        let default_name = file
+            .value
+            .as_ref()
+            .and_then(|value| default_profile(value, &own_agent()))
+            .map(|(name, _)| name);
+        let mut choice = Choice::default();
+        if let Some(name) = profile
+            && default_name.as_deref() != Some(name)
+        {
+            choice.profile = Some(name.to_string());
+        }
+        let choice = apply_options_to_choice(choice, role_options, true);
+        roles.table = append_choice(table.as_bytes(), &choice);
         roles.chosen = name.clone();
         roles.why = why;
         roles.rounds = item
@@ -342,8 +758,8 @@ pub(crate) fn choose_roles(
         roles.sessions = item
             .and_then(|item| item.get("sessions"))
             .map(crate::json::J::tojson);
+        let agents = table_agents(&table);
         let problems = config::agent_problems(&agents, &run.issue.root);
-        roles.table = table.into_bytes();
         if !problems.is_empty() {
             return Err(loop_file_refusal(file, &problems, &run.loop_name));
         }
@@ -358,15 +774,9 @@ pub(crate) fn new_run(run: &Run, roles: &Roles, kind: &str, limit: &str) -> io::
     } else {
         run.state().run_limit().to_string()
     };
-    fs::create_dir_all(&run.state().dir)?;
-    fs::write(&run.state().roles_file, &roles.table)?;
-    let sessions = run.state().dir.join("sessions");
-    match fs::symlink_metadata(&sessions) {
-        Ok(meta) if meta.is_dir() => fs::remove_dir_all(&sessions),
-        Ok(_) => fs::remove_file(&sessions),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }?;
+    let state = run.state();
+    fs::create_dir_all(&state.dir)?;
+    let mut aside = vec![state.dir.join("sessions")];
     if kind != "one" {
         for name in [
             "stop",
@@ -385,35 +795,30 @@ pub(crate) fn new_run(run: &Run, roles: &Roles, kind: &str, limit: &str) -> io::
             "statsline",
             "stopped",
         ] {
-            let _ = fs::remove_file(run.state().dir.join(name));
+            aside.push(state.dir.join(name));
         }
     }
-    let mut text_out = Vec::new();
-    text_out.extend_from_slice(b"state=running\nkind=");
-    text_out.extend_from_slice(kind.as_bytes());
+    let mut settings = Vec::new();
+    session_state::put_setting(&mut settings, "state", "running");
+    session_state::put_setting(&mut settings, "kind", kind);
     if kind != "one" && env::var_os("BLT_LOOP_INTERNAL").as_deref() != Some(OsStr::new("1")) {
-        text_out.extend_from_slice(b"\nengine=1");
+        session_state::put_setting(&mut settings, "engine", "1");
     }
-    text_out.extend_from_slice(b"\nprofile=");
-    text_out.extend_from_slice(roles.chosen.as_bytes());
-    text_out.extend_from_slice(b"\nwhy=");
-    text_out.extend_from_slice(roles.why.as_bytes());
-    text_out.extend_from_slice(b"\nfile=");
-    text_out.extend_from_slice(&roles.file);
-    text_out.extend_from_slice(b"\nlimit=");
-    text_out.extend_from_slice(limit.as_bytes());
-    text_out.extend_from_slice(b"\nbase=");
-    text_out.extend_from_slice(run.issue.rounds.to_string().as_bytes());
-    text_out.extend_from_slice(b"\naudits=");
-    text_out.extend_from_slice(audits.as_bytes());
-    text_out.extend_from_slice(b"\nstarted=");
-    text_out.extend_from_slice(billet::clock::now_iso().as_bytes());
+    session_state::put_setting(&mut settings, "profile", &roles.chosen);
+    session_state::put_setting(&mut settings, "why", &roles.why);
+    session_state::put_setting(&mut settings, "file", &String::from_utf8_lossy(&roles.file));
+    session_state::put_setting(&mut settings, "limit", limit);
+    session_state::put_setting(&mut settings, "base", &run.issue.rounds.to_string());
+    session_state::put_setting(&mut settings, "audits", &audits);
+    session_state::put_setting(&mut settings, "started", &billet::clock::now_iso());
     if let Some(sessions) = &roles.sessions {
-        text_out.extend_from_slice(b"\nsessions=");
-        text_out.extend_from_slice(sessions.as_bytes());
+        session_state::put_setting(&mut settings, "sessions", sessions);
     }
-    text_out.push(b'\n');
-    fs::write(&run.state().run_file, text_out)
+    let combined = session_state::build_combined(&roles.table, &settings);
+    let writes = session_state::state_write_plan(state, &combined);
+    let moved = session_state::publish_writes(&writes, &aside)?;
+    session_state::drop_aside(&moved);
+    Ok(())
 }
 
 fn table_setting(table: &[u8], role: &str) -> Option<Setting> {
@@ -532,7 +937,9 @@ fn role_checks(
                 ));
             }
             if form == "start" {
-                let limit = value(&run.state().run_file, "limit")
+                let limit = run
+                    .state()
+                    .run_value("limit")
                     .and_then(|text| text.parse::<i64>().ok())
                     .unwrap_or(i64::MAX);
                 if run
@@ -540,7 +947,9 @@ fn role_checks(
                     .run_rounds(&run.issue)
                     .is_some_and(|rounds| rounds >= limit)
                 {
-                    set_value(&run.state().run_file, "state", "stopped").map_err(|_| 2u8)?;
+                    run.state()
+                        .set_run_value("state", "stopped")
+                        .map_err(|_| 2u8)?;
                     let mut next = b"Next: show ".to_vec();
                     next.extend_from_slice(&run.loop_name);
                     next.extend_from_slice(b" status ");
@@ -554,7 +963,7 @@ fn role_checks(
                     return Err(deny(
                         format!(
                             "the run of {id} reached its limit of {} review rounds; the run is stopped.",
-                            value(&run.state().run_file, "limit").unwrap_or_default()
+                            run.state().run_value("limit").unwrap_or_default()
                         )
                         .as_bytes(),
                         &[next],
@@ -1005,7 +1414,8 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
     info_field(
         &mut info,
         "run",
-        value(&run.state().run_file, "started")
+        run.state()
+            .run_value("started")
             .unwrap_or_default()
             .as_bytes(),
     );
@@ -1191,7 +1601,7 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
     if let Err(code) = need_run(&run) {
         return Ok(code);
     }
-    let table = fs::read(&run.state().roles_file).unwrap_or_default();
+    let table = run.state().table_bytes();
     let role_text = String::from_utf8_lossy(role.as_encoded_bytes()).into_owned();
     let mut role_call = match role_checks(
         &mut run,
@@ -1364,6 +1774,7 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
         &run,
         &file,
         None,
+        &[],
         b"Next: install what is missing, then ask for the role again",
         Form::One,
     ) {
@@ -1415,7 +1826,7 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
         return match session_launch(&run, &role_call) {
             Ok(0) => Ok(0),
             _ => {
-                let _ = set_value(&run.state().run_file, "state", "ended");
+                let _ = run.state().set_run_value("state", "ended");
                 Ok(2)
             }
         };
@@ -1440,7 +1851,7 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
         return match session_launch(&run, &role_call) {
             Ok(0) => Ok(0),
             _ => {
-                let _ = set_value(&run.state().run_file, "state", "ended");
+                let _ = run.state().set_run_value("state", "ended");
                 Ok(2)
             }
         };
@@ -1537,15 +1948,13 @@ fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8, Option<String>) {
         if let Ok(fresh) = contract_role::reload(&run.issue, OsStr::new(&run.issue.id)) {
             run.issue = fresh;
         }
-        if run.issue.status == "closed"
-            && set_value(&run.state().run_file, "state", "ended").is_err()
-        {
+        if run.issue.status == "closed" && run.state().set_run_value("state", "ended").is_err() {
             return (out, 2, None);
         }
     }
     if run.state().run_kind() == "one"
         && run.state().run_state() == "running"
-        && set_value(&run.state().run_file, "state", "ended").is_err()
+        && run.state().set_run_value("state", "ended").is_err()
     {
         return (out, 2, None);
     }
@@ -1577,8 +1986,8 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
         Err(code) => return Ok(code),
     };
     let signal_mode = config::read_loop_file(&run.issue.root, "").signal_mode();
-    let engine = value(&run.state().run_file, "engine").as_deref() == Some("1")
-        && run.state().run_kind() != "one";
+    let engine =
+        run.state().run_value("engine").as_deref() == Some("1") && run.state().run_kind() != "one";
     if engine || crate::engine::work_end_path(run.state()).is_file() {
         return crate::engine::wait_work(&mut run, limit, signal_mode);
     }
@@ -1771,7 +2180,7 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
         &pid_file,
         run.issue.blt_dir.as_deref(),
     )?;
-    if value(&run.state().run_file, "engine").as_deref() == Some("1")
+    if run.state().run_value("engine").as_deref() == Some("1")
         && let Some(stop) = crate::engine::read_stop(run.state())
         && stop.is_question()
     {
@@ -1845,8 +2254,8 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
         Ok(run) => run,
         Err(code) => return Ok(code),
     };
-    let needs_lock = value(&run.state().run_file, "engine").as_deref() == Some("1")
-        && run.state().run_kind() != "one";
+    let needs_lock =
+        run.state().run_value("engine").as_deref() == Some("1") && run.state().run_kind() != "one";
     let _lock = if needs_lock {
         Some(crate::engine::lock_issue(run.state())?)
     } else {
@@ -1858,8 +2267,8 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
             Err(code) => return Ok(code),
         };
     }
-    let engine_run = value(&run.state().run_file, "engine").as_deref() == Some("1")
-        && run.state().run_kind() != "one";
+    let engine_run =
+        run.state().run_value("engine").as_deref() == Some("1") && run.state().run_kind() != "one";
     let mut stopped = String::new();
     let running: Vec<PathBuf> = run
         .state()
@@ -1878,6 +2287,11 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
         if round.is_empty() {
             round = format!("{:02}", run.issue.rounds);
         }
+        let cruise_run_id = if run.state().run_kind() == "cruise" {
+            run.state().run_value("run-id")
+        } else {
+            None
+        };
         let info = crate::engine::StoppedInfo {
             kind: "stopped".to_string(),
             round,
@@ -1890,12 +2304,16 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
             reason: String::new(),
         };
         crate::engine::write_stopped(run.state(), &info)?;
-        set_value(&run.state().run_file, "state", "stopped")?;
+        run.state().set_run_value("state", "stopped")?;
         crate::engine::clear_stop(run.state());
         crate::engine::clear_answer(run.state());
         let _ = crate::engine::progress_set(run.state(), "waiting-close", "");
         if run.state().run_kind() == "cruise" {
-            crate::engine::remove_from_cruise_queue(&run.issue.root, &run.issue.id)?;
+            crate::engine::remove_from_cruise_queue(
+                &run.issue.root,
+                &run.issue.id,
+                cruise_run_id.as_deref(),
+            )?;
         }
         let _ = crate::close_lock::release_run(&run.issue.root, &run.issue.id);
     }
@@ -1925,8 +2343,8 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
         stopped.push(' ');
         stopped.push_str(&run.state().session_name(dir));
     }
-    if !engine_run && run.state().run_file.is_file() && run.state().run_state() == "running" {
-        set_value(&run.state().run_file, "state", "stopped")?;
+    if !engine_run && !run.state().settings().is_empty() && run.state().run_state() == "running" {
+        run.state().set_run_value("state", "stopped")?;
     }
     let mut out = io::stdout().lock();
     if !stopped.is_empty() {

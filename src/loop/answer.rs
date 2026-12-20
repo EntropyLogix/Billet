@@ -12,22 +12,12 @@ fn refuse(message: &str, next: Option<&str>) -> io::Result<u8> {
 }
 
 fn in_running_run(issue: &Issue, state: &SessionState) -> bool {
-    if state.run_state() != "running"
-        || issue::value(&state.run_file, "engine").as_deref() != Some("1")
-    {
+    if state.run_state() != "running" || state.run_value("engine").as_deref() != Some("1") {
         return false;
     }
     match state.run_kind().as_str() {
         "work" => true,
-        "cruise" => {
-            let paths = engine::CruisePaths::new(&issue.root);
-            if !paths.settings.is_file() || paths.end.is_file() {
-                return false;
-            }
-            let queue =
-                engine::with_queue_lock(&paths, || engine::read_queue(&paths)).unwrap_or_default();
-            queue.contains(&issue.id)
-        }
+        "cruise" => engine::in_live_cruise_run(issue, state),
         _ => false,
     }
 }

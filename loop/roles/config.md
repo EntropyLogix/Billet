@@ -30,7 +30,9 @@ issue in progress keeps the worktree its handoff records.
  "signal": "off",
  "navigator_commit": "off",
  "stats": "on",
- "supervisor": {"default": "main", "profiles": {"main": {
+ "supervisor": {"default": "main",
+  "agents": {"sonnet": {"agent": "claude", "model": "MODEL", "effort": "EFFORT"}},
+  "profiles": {"main": {
   "designer":  {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
   "architect": {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
   "dev":       {"agent": "claude", "model": "MODEL", "effort": "EFFORT"},
@@ -54,6 +56,18 @@ issue in progress keeps the worktree its handoff records.
   The header line `Signal:` shows the value. It applies to every signal.
 - `supervisor` is optional. With no `supervisor`, every role runs in the
   agent of the person's session, with its default model and effort.
+- `agents` is optional: an object of names and entries. A name is not
+  empty, is not `none`, and has no comma, `=`, white space or control
+  character. An entry has the same fields and checks as a profile entry,
+  `peak_hours` too. Everywhere a profile takes a role entry (`designer`,
+  `architect`, `dev`, `gate`, `closer`, `audit.lead`, each item of
+  `audit.extra`) it takes a name, or a list of names and entries. A name
+  gives the same result as its entry written there; a name cannot point to
+  another name. A missing name is a problem of the file with the path of
+  the place, for example `supervisor.profiles.P.dev: no agent named "x";
+  names: agy, sonnet`; in a list the path has the index. `config --show`
+  prints an `Agents:` part with one line for each name and lists problems
+  of these entries with the others.
 - A profile has every role. Each entry has `agent` (`claude`, `codex`, `agy`,
   `opencode`, `devin` or `pi`), `model`, `effort` and optional `peak_hours`.
   Nothing is taken from another profile or role. For `opencode`, `model` is
@@ -89,7 +103,13 @@ issue in progress keeps the worktree its handoff records.
   `{"claude": "main", "pi": "other", "*": "main"}`. Keys are
   `claude`, `codex`, `agy`, `opencode`, `devin`, `pi` and `*`. `work` takes the
   profile of the agent of its own session, else the `*` profile; with
-  neither, it refuses. `--profile NAME` chooses another for one run.
+  neither, it refuses. `--profile NAME` chooses another for a new run and
+  applies only to the IDs of its command. `--profile` is for the IDs of
+  its command, not the whole run. `--role ROLE=NAME[,NAME...]`
+  chooses named agents for one role (`designer`, `architect`, `dev`,
+  `gate`, `audit`, `lead` or `closer`) in a new run: a list is the order on
+  a usage limit, `lead` also sets the contract auditor, `audit=A,B` is one
+  extra auditor, `gate=none` turns the gate off and `gate=NAME` turns it on.
 - `navigator_commit` is optional: `"on"` commits the navigator notes
   after each notes edit; `"off"` (also with no key) does not. When the
   notes are inside the project repository, the header warns that the

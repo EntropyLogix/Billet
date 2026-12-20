@@ -538,15 +538,26 @@ impl Receive {
             .get("profiles")
             .and_then(|p| p.get(&profile_name))
             .and_then(|p| p.get("audit"));
-        let entry_to_role = |name: String, item: &J| AuditRole {
-            role: name,
-            agent: item.get("agent").and_then(J::str).unwrap_or("").to_string(),
-            model: item.get("model").and_then(J::str).unwrap_or("").to_string(),
-            effort: item
-                .get("effort")
-                .and_then(J::str)
-                .unwrap_or("")
-                .to_string(),
+        let named = sup.get("agents").and_then(J::fields).unwrap_or(&[]);
+        let entry_to_role = |name: String, item: &J| {
+            let item = match item {
+                J::Str(agent_name) => named
+                    .iter()
+                    .find(|(known, _)| known == agent_name)
+                    .map(|(_, entry)| entry)
+                    .unwrap_or(item),
+                other => other,
+            };
+            AuditRole {
+                role: name,
+                agent: item.get("agent").and_then(J::str).unwrap_or("").to_string(),
+                model: item.get("model").and_then(J::str).unwrap_or("").to_string(),
+                effort: item
+                    .get("effort")
+                    .and_then(J::str)
+                    .unwrap_or("")
+                    .to_string(),
+            }
         };
         let mut roles = Vec::new();
         if let Some(J::Arr(extras)) = audit_obj.and_then(|a| a.get("extra")) {

@@ -29,10 +29,10 @@
         "directory": true
       },
       "xdg/state/blt-loop/1111111111111111/c00000000001/roles": {
-        "file": "designer\tclaude\tm-des\thigh\narchitect\tcodex\tm-arch\tlow\ndev\tagy\tm-dev\tmedium\nlead\tclaude\tm-lead\thigh\naudit-2\tcodex\tm-a2\thigh\ncloser\tagy\tm-clo\tlow\n"
+        "symlink": "run"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000001/run": {
-        "file": "state=running\nkind=work\nprofile=mixed\nwhy=--profile\nfile=<case>/xdg/config/blt/loop.json\nlimit=4\nbase=0\naudits=4\nstarted=<iso>\n"
+        "file": "designer\tclaude\tm-des\thigh\narchitect\tcodex\tm-arch\tlow\ndev\tagy\tm-dev\tmedium\nlead\tclaude\tm-lead\thigh\naudit-2\tcodex\tm-a2\thigh\ncloser\tagy\tm-clo\tlow\n# choice profile mixed\n# state\nstate=running\nkind=work\nprofile=mixed\nwhy=--profile\nfile=<case>/xdg/config/blt/loop.json\nlimit=4\nbase=0\naudits=4\nstarted=<iso>\n"
       }
     },
     "status": 0,

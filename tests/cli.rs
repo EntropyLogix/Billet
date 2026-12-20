@@ -13466,7 +13466,7 @@ fn loop_id_commands_reject_bad_ids_without_writing() {
         assert!(o.stdout.is_empty(), "{args:?}");
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(
-            err.contains("usage: blt-loop work ID [--profile NAME] [--rounds N]"),
+            err.contains("usage: blt-loop work ID [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--rounds N]"),
             "{args:?}: {err}"
         );
         assert!(
@@ -13876,13 +13876,6 @@ for pair in ${CRUISE_FAIL_ALWAYS:-}; do
     exit 1
   fi
 done
-for pair in ${CRUISE_FAIL_ONCE:-}; do
-  if [ "$pair" = "$role:$name" ] && [ ! -e "$FAKE_DIR/fail-once-$role-$name" ]; then
-    touch "$FAKE_DIR/fail-once-$role-$name"
-    echo "network error" >&2
-    exit 1
-  fi
-done
 for pair in ${CRUISE_SLEEP:-}; do
   case $pair in
     "$role":*) sleep "${pair#*:}" ;;
@@ -13898,6 +13891,13 @@ for item in ${CRUISE_GATE:-}; do
       done
       ;;
   esac
+done
+for pair in ${CRUISE_FAIL_ONCE:-}; do
+  if [ "$pair" = "$role:$name" ] && [ ! -e "$FAKE_DIR/fail-once-$role-$name" ]; then
+    touch "$FAKE_DIR/fail-once-$role-$name"
+    echo "network error" >&2
+    exit 1
+  fi
 done
 for pair in ${CRUISE_HOLD:-}; do
   case $pair in
@@ -16155,7 +16155,7 @@ fn loop_cruise_refuses_allow_peak_on_a_running_run() {
     assert_eq!(String::from_utf8_lossy(&refused.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&refused.stderr),
-        "blt-loop: a cruise run is running; --parallel, --profile, --rounds and --allow-peak apply to a new run.\nNext: run blt-loop navigate cruise again with no options, or blt-loop navigate cruise stop\n"
+        "blt-loop: a cruise run is running; --parallel, --rounds and --allow-peak apply to a new run.\nNext: run blt-loop navigate cruise again with no options, or blt-loop navigate cruise stop\n"
     );
     let queue_after = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
     assert_eq!(queue_after, queue_before, "queue changed");
@@ -16982,7 +16982,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     let err = s.refused(&["work", &id, "--profile", "nope"], &[], "is not valid:");
     assert!(
         err.contains(&format!(
-            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+            "blt-loop: the loop file {} is not valid:\n- unknown key \"other\"\n- supervisor: unknown key \"extra\"\n- supervisor.profiles.bad: \"supervisor\" is not a role here: choose the supervisor model in your own session\n- supervisor.profiles.bad: unknown key \"foo\"\n- supervisor.profiles.bad: no \"designer\" key\n- supervisor.profiles.bad: no \"architect\" key\n- supervisor.profiles.bad.dev: unknown key \"x\"\n- supervisor.profiles.bad.dev.model: not a text\n- supervisor.profiles.bad.dev: no \"effort\" key\n- supervisor.profiles.bad.dev.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"\n- supervisor.profiles.bad.closer: no \"agent\" key\n- supervisor.profiles.bad.closer: no \"model\" key\n- supervisor.profiles.bad.closer: no \"effort\" key\n- supervisor.profiles.bad.audit.lead: not a JSON object\n- supervisor.profiles.bad.audit.extra: not a JSON array\n- supervisor.default: no profile named \"gone\"\n- --profile: no profile named \"nope\"; profiles: bad\nNext: the person runs blt-loop config, or corrects the file by hand\n",
             file.display()
         )),
         "{err}"
@@ -16997,7 +16997,7 @@ fn loop_work_checks_the_loop_file_and_chooses_a_profile() {
     s.refused(
         &["work", &id, "--profile", "nope"],
         &[],
-        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"\n- --profile: no profile named \"nope\"\n",
+        "- supervisor.profiles.other.closer.agent: unsupported agent \"gemini\"; use \"claude\", \"codex\", \"agy\", \"opencode\", \"devin\" or \"pi\"\n- --profile: no profile named \"nope\"; profiles: mixed, lone, other\n",
     );
     s.write_loop_file(&mixed_loop_file(&profile_json("", "nobody")));
     s.refused(&["work", &id], &[], "unsupported agent \"nobody\"");
@@ -19601,8 +19601,11 @@ fn loop_session_one_runs_one_role() {
     let (run, _, _) = run_snapshot(&s, &key);
     let run = run.unwrap();
     assert!(
-        run.starts_with("state=running\nkind=one\nprofile=solo\n")
-            && run.contains("\nlimit=1\nbase=0\n"),
+        run.lines().any(|line| line == "state=running")
+            && run.lines().any(|line| line == "kind=one")
+            && run.lines().any(|line| line == "profile=solo")
+            && run.lines().any(|line| line == "limit=1")
+            && run.lines().any(|line| line == "base=0"),
         "{run}"
     );
     let wait_or_stop = format!(
@@ -20161,7 +20164,7 @@ fn loop_work_keeps_its_run_and_round_limit() {
     let out = s.legacy_ok(&["work", &id, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 0 of 1, review rounds: 1 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 0 of 1, review rounds: 1 of 1\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "after a supervisor crash, work attaches to the same run and its counter: {out}"
     );
     s.ok(&["session", "start", &id, "audit"], &[]);
@@ -20190,9 +20193,37 @@ fn loop_work_keeps_its_run_and_round_limit() {
         s.refused(
             &argv,
             &CLAUDE_SESSION,
-            "usage: blt-loop work ID [--profile NAME] [--rounds N]",
+            "usage: blt-loop work ID [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--rounds N]",
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_attach_uses_the_combined_run_without_the_roles_link() {
+    let s = Supervised::new("swork-combined-attach", &["claude", "codex"]);
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = add(&s.main, "Combined work attach");
+    s.legacy_ok(&["work", &id, "--role", "dev=b"], &[]);
+    let state = state_dir_of(&s, &id);
+    let roles = state.join("roles");
+    assert!(roles.is_symlink());
+    fs::remove_file(&roles).unwrap();
+    let out = s.legacy_ok(&["work", &id, "--role", "dev=a"], &[]);
+    assert!(
+        out.contains("\nRun:   attached to the run started ")
+            && out.contains("the run keeps its profile, roles and round limit"),
+        "{out}"
+    );
+    let combined = fs::read_to_string(state.join("run")).unwrap();
+    assert!(combined.contains("dev\tcodex\tm-b\tlow\n"), "{combined}");
+    assert!(!roles.exists());
 }
 
 #[cfg(unix)]
@@ -20236,7 +20267,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     let out = s.legacy_ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 0 of 2, review rounds: 1 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 0 of 2, review rounds: 1 of 2\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
 
@@ -20246,7 +20277,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     let out = s.legacy_ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 0 of 2, review rounds: 2 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 0 of 2, review rounds: 2 of 2\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
     write_decision(&s.main, &still, &still_key, 2, "changes needed");
@@ -20260,7 +20291,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     let out = s.legacy_ok(&["work", &still, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 0 of 2, review rounds: 2 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 0 of 2, review rounds: 2 of 2\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
 
@@ -20328,7 +20359,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     let out = s.legacy_ok(&["work", &ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 1 of 2, review rounds: 0 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 1 of 2, review rounds: 0 of 2\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
 
@@ -20358,7 +20389,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     let out = s.legacy_ok(&["work", &ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 2 of 2, review rounds: 0 of 2\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 2 of 2, review rounds: 0 of 2\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
 
@@ -20405,7 +20436,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     let out = s.legacy_ok(&["work", &ok_ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
 
@@ -20444,7 +20475,7 @@ fn loop_work_starts_a_new_run_at_its_limit() {
     let out = s.legacy_ok(&["work", &to_dev, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
 }
@@ -20493,7 +20524,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
     let out = s.legacy_ok(&["work", &q_ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
     let resumed = s.answer(&q_ca, &question, "Yes");
@@ -20539,7 +20570,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
     let out = s.legacy_ok(&["work", &prep_ca, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
     ok(
@@ -20582,7 +20613,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
     s.ok(&["session", "stop", &busy], &[]);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 0 of 1, review rounds: 1 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n")
+            && out.contains("; contract audits: 0 of 1, review rounds: 1 of 1\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n")
             && out.contains("\nRunning sessions: 01-lead (attached: wait for them, do not start them again)\n"),
         "{out}"
     );
@@ -20624,7 +20655,7 @@ fn loop_work_starts_a_new_run_at_its_limit_guards() {
     let out = s.legacy_ok(&["work", &pf, "--rounds", "5"], &CLAUDE_SESSION);
     assert!(
         out.contains("\nRun:   attached to the run started ")
-            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n"),
+            && out.contains("; contract audits: 1 of 1, review rounds: 0 of 1\n       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"),
         "{out}"
     );
     ok(
@@ -23072,6 +23103,75 @@ fn loop_cruise_old_end_reader_keeps_a_new_run() {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
+fn loop_cruise_no_id_reader_keeps_the_end_it_saw() {
+    let s = cruise_setup(
+        "scruise-end-check-run-id",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let _old = ended_cruise_without_stop(&s, "End check old");
+    let gate = s.root.join("end-check-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let old_out = s.root.join("end-check-old-out");
+    let out_file = fs::File::create(&old_out).unwrap();
+    let mut command = s.command(
+        &["navigate", "cruise"],
+        &[("BLT_LOOP_TEST_END_CHECK_GATE", &gate_text)],
+    );
+    command.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+    let old_reader = command.spawn().unwrap();
+    wait_until("no-ID reader after the end check", || {
+        gate.join("ready").is_file()
+    });
+
+    let old_end = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        old_end.status.success(),
+        "old end failed: {}",
+        String::from_utf8_lossy(&old_end.stderr)
+    );
+    let old_text = String::from_utf8_lossy(&old_end.stdout);
+    assert!(old_text.contains("Run ended:"), "{old_text}");
+    assert_eq!(old_end.stderr, b"\x07", "{:?}", old_end.stderr);
+    let new = ended_cruise_without_stop(&s, "End check new");
+    assert!(cruise_dir(&s).join("end").is_file());
+
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let old_output = old_reader.wait_with_output().unwrap();
+    assert!(
+        old_output.status.success(),
+        "old reader failed: {}",
+        String::from_utf8_lossy(&old_output.stderr)
+    );
+    assert!(
+        old_output.stderr.is_empty(),
+        "old reader signal: {:?}",
+        old_output.stderr
+    );
+    assert_eq!(fs::read_to_string(&old_out).unwrap(), "Next: none\n");
+    assert!(
+        cruise_dir(&s).join("end").is_file(),
+        "old reader removed the new end"
+    );
+
+    let new_end = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        new_end.status.success(),
+        "new end failed: {}",
+        String::from_utf8_lossy(&new_end.stderr)
+    );
+    let new_text = String::from_utf8_lossy(&new_end.stdout);
+    assert!(new_text.contains("Run ended:"), "{new_text}");
+    assert!(new_text.contains(&new), "{new_text}");
+    assert!(new_text.ends_with("Next: none\n"), "{new_text}");
+    assert_eq!(new_end.stderr, b"\x07", "{:?}", new_end.stderr);
+    assert!(!cruise_dir(&s).exists(), "new end stayed");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
 fn loop_session_wait_keeps_its_own_cruise_run() {
     let s = cruise_setup(
         "scruise-wait-own-run",
@@ -23260,6 +23360,9 @@ fn loop_cruise_end_retry_and_second_reader() {
     assert!(stdout.ends_with("Next: none\n"), "{stdout}");
     assert_eq!(retry.stderr, b"\x07", "{:?}", retry.stderr);
     assert!(!cruise_dir(&s).exists());
+    for name in ["cruise.queue.guard", "cruise.events.guard"] {
+        assert!(state_root_of(&s).join(name).is_file(), "{name} removed");
+    }
 
     let s = cruise_setup(
         "scruise-end-retry-kill",
@@ -23273,7 +23376,7 @@ fn loop_cruise_end_retry_and_second_reader() {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(cruise_dir(&s).join("events.guard"))
+        .open(state_root_of(&s).join("cruise.events.guard"))
         .unwrap();
     event_guard.lock().unwrap();
     let killed_out = s.root.join("killed-end-out");
@@ -23321,7 +23424,7 @@ fn loop_cruise_end_retry_and_second_reader() {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(cruise_dir(&s).join("events.guard"))
+        .open(state_root_of(&s).join("cruise.events.guard"))
         .unwrap();
     event_guard.lock().unwrap();
     let first_out = s.root.join("second-reader-first-out");
@@ -23428,6 +23531,10 @@ fn loop_cruise_restart_collects_new_stops_in_one_signal() {
     assert!(stdout.contains("Run ended:"), "{stdout}");
     assert!(stdout.contains(&new_block), "{stdout}");
     assert_eq!(out.stderr, b"\x07\x07", "{:?}", out.stderr);
+    assert!(
+        !cruise_dir(&s).join("stop-shown.loop-old").exists(),
+        "stop-shown.loop-old left behind"
+    );
     let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
     let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
 }
@@ -23451,8 +23558,8 @@ fn loop_cruise_old_driver_start_leaves_a_new_run() {
     assert!(cruise_dir(&s).join("driver.pid").is_file());
     let (_dir, so) = nav_fault_lib("cruise-old-driver-start");
     let so_text = test_paths::path_entry(&so).to_string_lossy().into_owned();
-    let lock_text = cruise_dir(&s)
-        .join("driver.lock")
+    let lock_text = state_root_of(&s)
+        .join("cruise.driver.lock")
         .to_string_lossy()
         .into_owned();
     let env = [
@@ -23494,8 +23601,12 @@ fn loop_cruise_old_driver_start_leaves_a_new_run() {
         "old reader wrote the new driver pid"
     );
     assert!(
+        state_root_of(&s).join("cruise.driver.lock").is_file(),
+        "driver lock removed with the run"
+    );
+    assert!(
         !cruise_dir(&s).join("driver.lock").exists(),
-        "old reader wrote the new driver lock"
+        "driver lock written in the run dir"
     );
 }
 
@@ -23526,8 +23637,8 @@ fn loop_cruise_stop_overlap_keeps_both_removals() {
     );
     let (_dir, so) = nav_fault_lib("cruise-stop-overlap");
     let so_text = test_paths::path_entry(&so).to_string_lossy().into_owned();
-    let guard_text = cruise_dir(&s)
-        .join("queue.guard")
+    let guard_text = state_root_of(&s)
+        .join("cruise.queue.guard")
         .to_string_lossy()
         .into_owned();
     let first_env = [
@@ -23551,10 +23662,10 @@ fn loop_cruise_stop_overlap_keeps_both_removals() {
 
     stopping.resume();
     stopping.wait_line(b"nav-paused\n");
-    let (code, out, err) = other.finish();
-    assert_eq!(code, Some(0), "{out}{err}");
     stopping.resume();
     let (code, out, err) = stopping.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    let (code, out, err) = other.finish();
     assert_eq!(code, Some(0), "{out}{err}");
     assert_eq!(
         fs::read_to_string(cruise_dir(&s).join("queue")).unwrap(),
@@ -28541,7 +28652,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "session answer ID QUESTION-FILE",
             "session stop ID",
             "session probe AGENT MODEL EFFORT",
-            "navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak]",
+            "navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak]",
             "navigate cruise stop [ID...]",
             "navigate make",
             "navigate place DIR",
@@ -28636,8 +28747,11 @@ fn loop_shows_people_only_the_usage_forms() {
         "session one ID ROLE",
         "session one ID ROLE --extra",
         "session one ID ROLE --extra N",
-        "work ID --profile NAME --rounds N",
-        "work ID --rounds N",
+        "work ID --profile NAME ... --rounds N",
+        "work ID ... --rounds N",
+        "work ID --role ROLE=NAME... --rounds N",
+        "navigate cruise ID... --profile NAME ... --rounds N",
+        "navigate cruise ID... --role ROLE=NAME... --rounds N",
         "navigate topic TOPIC",
         "navigate topic TOPIC TEXT",
         "navigate decide TOPIC TEXT",
@@ -28759,7 +28873,7 @@ fn loop_shows_people_only_the_usage_forms() {
         loop_prose.contains("In Antigravity (`agy`), start a role with `/blt-loop dev ID`."),
         "loop/README.md must name Antigravity (`agy`) and its explicit invocation"
     );
-    let planned = ["audit ID --gate"];
+    let planned = ["audit ID --gate", "work ID", "navigate cruise"];
     for doc in ["loop/README.md", "loop/SKILL.md", "README.md"] {
         let text = fs::read_to_string(root.join(doc)).unwrap();
         for code in text.split('`').skip(1).step_by(2) {
@@ -51258,7 +51372,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+            "blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
         ),
         "{err}"
     );
@@ -63723,7 +63837,7 @@ fn loop_engine_cruise_add_options_and_ended_read() {
     let err = s.run(&["navigate", "cruise", "--parallel", "2"], &[]);
     assert_eq!(
         String::from_utf8_lossy(&err.stderr),
-        "blt-loop: a cruise run is running; --parallel, --profile, --rounds and --allow-peak apply to a new run.\nNext: run blt-loop navigate cruise again with no options, or blt-loop navigate cruise stop\n"
+        "blt-loop: a cruise run is running; --parallel, --rounds and --allow-peak apply to a new run.\nNext: run blt-loop navigate cruise again with no options, or blt-loop navigate cruise stop\n"
     );
     let added = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
     assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
@@ -63751,7 +63865,7 @@ fn loop_engine_cruise_add_options_and_ended_read() {
     let usage = s.run(&["navigate", "cruise"], &[]);
     assert_eq!(
         String::from_utf8_lossy(&usage.stderr),
-        "blt-loop: usage: blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]\n"
+        "blt-loop: usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]\n"
     );
 }
 
@@ -66928,17 +67042,19 @@ fn loop_engine_cruise_driver_drives_run_without_kind() {
     let started = |id: &str| format!("Step: dev {id}, agent claude, round 01, started\n");
     let out = cruise_wait_until(
         &s,
-        &["navigate", "cruise", &first],
+        &["navigate", "cruise", &first, "--parallel", "2"],
         &[("CRUISE_GATE", "dev")],
         |out| out.contains(&started(&first)),
     );
     assert!(out.contains(&started(&first)), "{out}");
     let state = state_dir_of(&s, &incomplete);
     fs::create_dir_all(&state).unwrap();
-    fs::copy(state_dir_of(&s, &first).join("roles"), state.join("roles")).unwrap();
+    let combined = fs::read(state_dir_of(&s, &first).join("roles")).unwrap();
+    let marker = combined.windows(8).position(|w| w == b"# state\n").unwrap();
+    fs::write(state.join("roles"), &combined[..marker]).unwrap();
     fs::write(
         state.join("run"),
-        "state=running\nengine=1\nlimit=3\nbase=0\nstarted=2026-01-01T00:00:00Z\n",
+        "state=running\nengine=1\nlimit=3\nbase=0\nstarted=2026-01-01T00:00:00Z\nsessions={\"claude\":1}\n",
     )
     .unwrap();
     let ids = format!("{first}\n{incomplete}\n");
@@ -66947,6 +67063,16 @@ fn loop_engine_cruise_driver_drives_run_without_kind() {
         fs::write(&changed, &ids).unwrap();
         fs::rename(&changed, cruise_dir(&s).join(name)).unwrap();
     }
+    wait_until("split old state waits for the agent", || {
+        fs::read_to_string(state.join("engine"))
+            .unwrap_or_default()
+            .contains("waiting-agent-")
+    });
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert!(
+        !calls.contains(&format!("dev claude {incomplete}\n")),
+        "the old session cap was ignored: {calls}"
+    );
     open_gate(&s);
     let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
     let all = format!("{out}{rest}");
@@ -69197,4 +69323,3506 @@ fn mac_pid_running_ignores_zombie_child() {
     let zombie = pid.to_string();
     assert!(!billet::hold::pid_running(zombie.as_bytes()));
     child.wait().unwrap();
+}
+
+#[cfg(unix)]
+fn named_entry(agent: &str, model: &str, effort: &str) -> Value {
+    json!({"agent": agent, "model": model, "effort": effort})
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_agents_config_show_names_and_problems() {
+    let s = Supervised::new("agents-config", &["claude", "codex", "agy"]);
+    let profile = json!({
+        "supervisor": {
+            "default": "P",
+            "agents": {
+                "sonnet": named_entry("claude", "m-s", "medium"),
+                "agy": {
+                    "agent": "agy",
+                    "model": "m-a",
+                    "effort": "",
+                    "peak_hours": [{"days": "mon-fri", "hours": ["01:00-02:00"]}]
+                }
+            },
+            "profiles": {
+                "P": {
+                    "designer": "sonnet",
+                    "architect": ["sonnet"],
+                    "dev": ["agy", "sonnet"],
+                    "gate": "sonnet",
+                    "audit": {"lead": ["sonnet"], "extra": [["sonnet"]]},
+                    "closer": "sonnet"
+                }
+            }
+        }
+    });
+    s.write_loop_file(&profile.to_string());
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(shown.contains("Agents:\n"), "{shown}");
+    assert!(
+        shown.contains("  sonnet     claude, m-s, medium\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "  agy        agy, m-a, default effort, peak hours mon-fri 01:00-02:00 UTC\n"
+        ),
+        "{shown}"
+    );
+    assert!(!shown.contains("Problems:\n"), "{shown}");
+
+    let bad = json!({
+        "supervisor": {
+            "default": "P",
+            "agents": {"a": named_entry("claude", "m", "e")},
+            "profiles": {
+                "P": {
+                    "designer": "a",
+                    "architect": "a",
+                    "dev": ["a", "x"],
+                    "audit": {"lead": ["z"], "extra": [["a", "y"]]},
+                    "closer": "q"
+                }
+            }
+        }
+    });
+    s.write_loop_file(&bad.to_string());
+    let shown = s.ok(&["config", "--show"], &[]);
+    for line in [
+        "- supervisor.profiles.P.dev[1]: no agent named \"x\"; names: a",
+        "- supervisor.profiles.P.audit.lead[0]: no agent named \"z\"; names: a",
+        "- supervisor.profiles.P.audit.extra[0][1]: no agent named \"y\"; names: a",
+        "- supervisor.profiles.P.closer: no agent named \"q\"; names: a",
+    ] {
+        assert!(shown.contains(line), "{line}: {shown}");
+    }
+
+    let bad_entry = json!({
+        "supervisor": {
+            "default": "P",
+            "agents": {"a": {"agent": "claude", "model": "m", "effort": "e", "x": 1}},
+            "profiles": {
+                "P": {
+                    "designer": "a",
+                    "architect": "a",
+                    "dev": "a",
+                    "audit": {"lead": "a", "extra": []},
+                    "closer": "a"
+                }
+            }
+        }
+    });
+    s.write_loop_file(&bad_entry.to_string());
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("- supervisor.agents.a: unknown key \"x\""),
+        "{shown}"
+    );
+
+    for name in ["", "none", "a,b", "a=b", "a b", "\u{1}"] {
+        let mut value = profile.clone();
+        value["supervisor"]["agents"] = json!({name: named_entry("claude", "m", "e")});
+        value["supervisor"]["profiles"]["P"]["designer"] = json!("sonnet");
+        value["supervisor"]["profiles"]["P"]["dev"] = json!(["sonnet", "sonnet"]);
+        s.write_loop_file(&value.to_string());
+        let shown = s.ok(&["config", "--show"], &[]);
+        assert!(shown.contains("bad agent name"), "name {name:?}: {shown}");
+    }
+
+    let rows = json!({
+        "supervisor": {
+            "default": "P",
+            "agents": {
+                "#backup": named_entry("claude", "m-back", "low"),
+                "profile": named_entry("codex", "m-prof", "low"),
+                "pair": {"agent": ["claude", "codex"], "model": "m-p", "effort": "low"}
+            },
+            "profiles": {
+                "P": {
+                    "designer": "#backup",
+                    "architect": "#backup",
+                    "dev": "#backup",
+                    "audit": {"lead": "#backup", "extra": []},
+                    "closer": "#backup"
+                }
+            }
+        }
+    });
+    s.write_loop_file(&rows.to_string());
+    let shown = s.ok(&["config", "--show"], &[]);
+    for line in [
+        format!("  {:<10} claude, m-back, low\n", "#backup"),
+        format!("  {:<10} codex, m-prof, low\n", "profile"),
+        format!("  {:<10} claude, codex, m-p, low\n", "pair"),
+    ] {
+        assert!(shown.contains(&line), "{line}: {shown}");
+    }
+    assert_eq!(
+        shown
+            .lines()
+            .filter(|line| line.trim_start().starts_with("pair "))
+            .count(),
+        1,
+        "{shown}"
+    );
+
+    let s_install = Supervised::new("agents-config-install", &["claude"]);
+    let missing = json!({
+        "supervisor": {
+            "default": "P",
+            "agents": {
+                "sonnet": named_entry("claude", "m-s", "medium"),
+                "missing": named_entry("codex", "m-c", "low")
+            },
+            "profiles": {
+                "P": {
+                    "designer": "sonnet",
+                    "architect": "sonnet",
+                    "dev": "sonnet",
+                    "audit": {"lead": "sonnet", "extra": []},
+                    "closer": "sonnet"
+                }
+            }
+        }
+    });
+    s_install.write_loop_file(&missing.to_string());
+    let shown = s_install.ok(&["config", "--show"], &[]);
+    assert!(shown.contains("- agent codex is not on PATH\n"), "{shown}");
+    assert!(
+        shown.contains(&format!("  {:<10} codex, m-c, low\n", "missing")),
+        "{shown}"
+    );
+    let mut broken = missing.clone();
+    broken["supervisor"]["agents"]["bad"] = json!("a");
+    s_install.write_loop_file(&broken.to_string());
+    let shown = s_install.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("- supervisor.agents.bad: not a JSON object\n"),
+        "{shown}"
+    );
+    assert!(shown.contains("- agent codex is not on PATH\n"), "{shown}");
+    assert!(
+        shown.contains(&format!("  {:<10} codex, m-c, low\n", "missing")),
+        "{shown}"
+    );
+
+    let direct_extra = json!({
+        "supervisor": {
+            "default": "P",
+            "agents": {"a": named_entry("claude", "m", "e")},
+            "profiles": {
+                "P": {
+                    "designer": "a",
+                    "architect": "a",
+                    "dev": "a",
+                    "audit": {"lead": "a", "extra": ["q"]},
+                    "closer": "a"
+                }
+            }
+        }
+    });
+    s.write_loop_file(&direct_extra.to_string());
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("- supervisor.profiles.P.audit.extra[0]: no agent named \"q\"; names: a\n"),
+        "{shown}"
+    );
+
+    let old = format!(
+        r#"{{"supervisor":{{"default":"P","profiles":{{"P":{} }}}}}}"#,
+        profile_json("", "claude")
+    );
+    s.write_loop_file(&old);
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(!shown.contains("Agents:"), "{shown}");
+
+    let no_named = json!({
+        "supervisor": {
+            "default": "P",
+            "profiles": {
+                "P": {
+                    "designer": named_entry("claude", "m", "e"),
+                    "architect": named_entry("claude", "m", "e"),
+                    "dev": "x",
+                    "audit": {"lead": named_entry("claude", "m", "e"), "extra": []},
+                    "closer": named_entry("claude", "m", "e")
+                }
+            }
+        }
+    });
+    s.write_loop_file(&no_named.to_string());
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains(
+            "- supervisor.profiles.P.dev: no agent named \"x\"; the file has no named agents"
+        ),
+        "{shown}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_role_options_header_and_refusals() {
+    let s = Supervised::new("work-role", &["claude", "codex", "agy"]);
+    let agents = json!({
+        "a": named_entry("claude", "m-a", "low"),
+        "b": named_entry("codex", "m-b", "low"),
+        "g": named_entry("agy", "m-g", "low")
+    });
+    let profile = json!({
+        "supervisor": {
+            "default": "P",
+            "agents": agents,
+            "profiles": {
+                "P": {
+                    "designer": "a",
+                    "architect": "a",
+                    "dev": "a",
+                    "gate": "a",
+                    "audit": {"lead": "a", "extra": []},
+                    "closer": "a"
+                }
+            }
+        }
+    });
+    s.write_loop_file(&profile.to_string());
+    let id = add(&s.main, "Work roles");
+    let out = s.legacy_ok(
+        &[
+            "work",
+            &id,
+            "--role",
+            "dev=b,a",
+            "--role",
+            "gate=none",
+            "--role",
+            "audit=b,a",
+            "--role",
+            "lead=g",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.contains("Roles:   dev=b,a; gate=none; audit=b,a; lead=g\n"),
+        "{out}"
+    );
+    assert!(out.contains("  dev        codex, m-b, low\n"), "{out}");
+    assert!(out.contains("  dev        claude, m-a, low\n"), "{out}");
+    assert!(out.contains("  lead       agy, m-g, low\n"), "{out}");
+    assert!(out.contains("  audit-2    codex, m-b, low\n"), "{out}");
+    assert!(out.contains("  audit-2    claude, m-a, low\n"), "{out}");
+    assert!(!out.contains("  gate       "), "{out}");
+    assert!(out.contains("Extra auditors: 1\n"), "{out}");
+    assert!(
+        out.contains(
+            "the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"
+        ) || !out.contains("attached"),
+        "{out}"
+    );
+
+    let attached = s.legacy_ok(&["work", &id, "--role", "dev=a"], &CLAUDE_SESSION);
+    assert!(
+        attached.contains(
+            "the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n"
+        ),
+        "{attached}"
+    );
+    assert!(
+        attached.contains("  dev        codex, m-b, low\n"),
+        "{attached}"
+    );
+    assert!(
+        attached.contains("  dev        claude, m-a, low\n"),
+        "{attached}"
+    );
+
+    let id2 = add(&s.main, "Work roles refusals");
+    for (args, message) in [
+        (
+            vec!["work", &id2, "--role", "x=a"],
+            "--role: unknown role \"x\"; use designer, architect, dev, gate, audit, lead or closer",
+        ),
+        (
+            vec!["work", &id2, "--role", "dev=z"],
+            "--role: no agent named \"z\"; names: a, b, g",
+        ),
+        (
+            vec!["work", &id2, "--role", "dev=none"],
+            "--role: none works only as gate=none",
+        ),
+        (
+            vec!["work", &id2, "--role", "dev=a,none"],
+            "--role: none works only as gate=none",
+        ),
+        (
+            vec!["work", &id2, "--role", "dev=a,a"],
+            "--role: agent name \"a\" is given two times in dev",
+        ),
+        (
+            vec!["work", &id2, "--role", "dev="],
+            "--role: empty agent name for dev",
+        ),
+        (
+            vec!["work", &id2, "--role", "dev"],
+            "--role: no \"=\" in \"dev\"",
+        ),
+        (
+            vec!["work", &id2, "--role", "dev=a", "--role", "dev=b"],
+            "--role: role dev is given two times",
+        ),
+    ] {
+        let err = s.refused(&args, &[], message);
+        assert!(err.contains(message), "{args:?}: {err}");
+    }
+    assert_eq!(show_value(&s.main, &id2)["status"], "open");
+
+    let s2 = Supervised::new("work-role-noagents", &["claude"]);
+    let no_agents = format!(
+        r#"{{"supervisor":{{"default":"P","profiles":{{"P":{} }}}}}}"#,
+        profile_json("", "claude")
+    );
+    s2.write_loop_file(&no_agents);
+    let id3 = add(&s2.main, "No named agents");
+    let err = s2.refused(
+        &["work", &id3, "--role", "dev=a"],
+        &[],
+        "--role: the loop file ",
+    );
+    assert!(err.contains(" has no named agents\n"), "{err}");
+    assert!(
+        err.ends_with("Next: the person runs blt-loop config\n"),
+        "{err}"
+    );
+
+    let s3 = Supervised::new("work-role-install", &["claude"]);
+    let install = json!({
+        "supervisor": {
+            "default": "P",
+            "agents": {
+                "a": named_entry("claude", "m-a", "low"),
+                "missing": named_entry("codex", "m-c", "low")
+            },
+            "profiles": {
+                "P": {
+                    "designer": "a",
+                    "architect": "a",
+                    "dev": "a",
+                    "audit": {"lead": "a", "extra": []},
+                    "closer": "a"
+                }
+            }
+        }
+    });
+    s3.write_loop_file(&install.to_string());
+    let id4 = add(&s3.main, "Work missing agent");
+    let err = s3.refused(
+        &["work", &id4, "--role", "dev=missing"],
+        &[],
+        "agent codex is not on PATH",
+    );
+    assert!(err.contains("agent codex is not on PATH"), "{err}");
+    assert_eq!(show_value(&s3.main, &id4)["status"], "open");
+    assert!(!s3.root.join("state/blt-loop").exists());
+}
+
+#[cfg(unix)]
+fn cruise_named_file(agents: &[(&str, &str, &str)], profiles: Value, default: Value) -> String {
+    let mut map = serde_json::Map::new();
+    for (name, agent, model) in agents {
+        map.insert((*name).to_string(), named_entry(agent, model, "low"));
+    }
+    json!({"supervisor": {"default": default, "agents": Value::Object(map), "profiles": profiles}})
+        .to_string()
+}
+
+#[cfg(unix)]
+fn named_profile(designer: &str, dev: Value, lead: &str, closer: &str) -> Value {
+    json!({
+        "designer": designer,
+        "architect": designer,
+        "dev": dev,
+        "audit": {"lead": lead, "extra": []},
+        "closer": closer
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_two_issues_different_developers_and_added_role() {
+    let s = cruise_setup(
+        "cruise-two-devs",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("First issue");
+    let second = s.add("Second issue");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            "--role",
+            "dev=b",
+            "--parallel",
+            "2",
+        ],
+        &env,
+    );
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    assert!(out.contains("Profile: one (default)\n"), "{out}");
+    let mut all = out;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!(
+        "  {first}  dev, round 01, running (codex); dev=b\n"
+    )) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let added = s.ok(&["navigate", "cruise", &second, "--role", "dev=a"], &env);
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    let mut all = added;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!(
+        "  {second}  dev, round 01, running (claude); dev=a\n"
+    )) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert!(calls.contains(&format!("dev codex {first}\n")), "{calls}");
+    assert!(calls.contains(&format!("dev claude {second}\n")), "{calls}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_added_profile_role_and_default_profile() {
+    let s = cruise_setup(
+        "cruise-added-profile",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "night": named_profile("a", json!("b"), "b", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("First");
+    let second = s.add("Second");
+    let third = s.add("Third");
+    let fourth = s.add("Fourth");
+    for id in [&first, &second, &third, &fourth] {
+        cruise_prepare(&s, id);
+    }
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            "--profile",
+            "night",
+            "--parallel",
+            "4",
+        ],
+        &env,
+    );
+    assert!(out.contains("Profile: one (default)\n"), "{out}");
+    let mut all = out;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!(
+        "  {first}  dev, round 01, running (codex); profile night\n"
+    )) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let out = s.ok(&["navigate", "cruise", &second], &env);
+    assert!(out.contains(&format!("Added:   {second}\n")), "{out}");
+    let mut all = out;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!("  {second}  dev, round 01, running (claude)\n")) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let out = s.ok(&["navigate", "cruise", &third, "--profile", "night"], &env);
+    assert!(out.contains(&format!("Added:   {third}\n")), "{out}");
+    let mut all = out;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!(
+        "  {third}  dev, round 01, running (codex); profile night\n"
+    )) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let out = s.ok(&["navigate", "cruise", &fourth, "--role", "dev=b"], &env);
+    assert!(out.contains(&format!("Added:   {fourth}\n")), "{out}");
+    let mut all = out;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!(
+        "  {fourth}  dev, round 01, running (codex); dev=b\n"
+    )) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    for line in [
+        format!("dev codex {first}\n"),
+        format!("dev claude {second}\n"),
+        format!("dev codex {third}\n"),
+        format!("dev codex {fourth}\n"),
+    ] {
+        assert!(calls.contains(&line), "{line}: {calls}");
+    }
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_issue_rounds_sessions_restart_and_profile_change() {
+    let s = cruise_setup(
+        "cruise-issue-profile",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let mut one = named_profile("a", json!("a"), "a", "a");
+    one["rounds"] = json!(5);
+    one["sessions"] = json!({"claude": 1});
+    let mut two = named_profile("a", json!("b"), "b", "a");
+    two["rounds"] = json!(9);
+    two["sessions"] = json!({"codex": 2});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        json!({"one": one, "two": two}),
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("First profile issue");
+    let second = s.add("Second profile issue");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &first], &env);
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    let run = state_dir_of(&s, &first).join("run");
+    wait_until("first dev running", || {
+        fs::read_to_string(&run)
+            .unwrap_or_default()
+            .contains("limit=5\n")
+    });
+    let text = fs::read_to_string(&run).unwrap();
+    assert!(text.contains("limit=5\n"), "{text}");
+    assert!(text.contains("audits=5\n"), "{text}");
+    assert!(text.contains("sessions={\"claude\":1}\n"), "{text}");
+    for pid in engine_pids(&s.root) {
+        kill_pid(pid, 9);
+        wait_until("driver stopped", || gone(&pid.to_string()));
+    }
+    let _ = s.ok(&["session", "wait", &first, "--timeout", "1"], &env);
+    let text = fs::read_to_string(&run).unwrap();
+    assert!(text.contains("limit=5\n"), "{text}");
+    assert!(text.contains("sessions={\"claude\":1}\n"), "{text}");
+    let changed = s.ok(
+        &["navigate", "cruise", &first, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!(
+            "Changed: {first}: applies from the next role; running: dev (claude)\n"
+        )),
+        "{changed}"
+    );
+    assert!(
+        changed.contains(&format!(
+            "  {first}  dev, round 01, running (claude); profile two\n"
+        )),
+        "{changed}"
+    );
+    let text = fs::read_to_string(&run).unwrap();
+    assert!(text.contains("limit=5\n"), "{text}");
+    assert!(text.contains("audits=5\n"), "{text}");
+    assert!(text.contains("sessions={\"codex\":2}\n"), "{text}");
+    let added = s.ok(
+        &["navigate", "cruise", &second, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    let second_run = state_dir_of(&s, &second).join("run");
+    let text = fs::read_to_string(&second_run).unwrap();
+    assert!(text.contains("limit=9\n"), "{text}");
+    assert!(text.contains("audits=9\n"), "{text}");
+    assert!(text.contains("sessions={\"codex\":2}\n"), "{text}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let s = cruise_setup(
+        "cruise-rounds-override",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let mut one = named_profile("a", json!("a"), "a", "a");
+    one["rounds"] = json!(5);
+    one["sessions"] = json!({"claude": 1});
+    let mut two = named_profile("a", json!("b"), "b", "a");
+    two["rounds"] = json!(9);
+    two["sessions"] = json!({"codex": 2});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        json!({"one": one, "two": two}),
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Run rounds first");
+    let second = s.add("Run rounds second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [
+        ("CRUISE_GATE", "dev"),
+        ("BLT_LOOP_WAIT", "1"),
+        ("CLAUDECODE", "1"),
+    ];
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            "--rounds",
+            "8",
+            "--parallel",
+            "2",
+        ],
+        &env,
+    );
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    let first_run = state_dir_of(&s, &first).join("run");
+    wait_until("first run round option", || {
+        fs::read_to_string(&first_run)
+            .unwrap_or_default()
+            .contains("limit=8\n")
+    });
+    let text = fs::read_to_string(&first_run).unwrap();
+    assert!(text.contains("limit=8\n"), "{text}");
+    assert!(text.contains("audits=8\n"), "{text}");
+    let added = s.ok(&["navigate", "cruise", &second, "--profile", "two"], &env);
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    let second_run = state_dir_of(&s, &second).join("run");
+    let text = fs::read_to_string(&second_run).unwrap();
+    assert!(text.contains("limit=8\n"), "{text}");
+    assert!(text.contains("audits=8\n"), "{text}");
+    assert!(text.contains("sessions={\"codex\":2}\n"), "{text}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_change_running_keeps_other_roles_and_profile_removes_them() {
+    let s = cruise_setup(
+        "cruise-change-running",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "night": named_profile("a", json!("b"), "a", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Change running");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let start = s.ok(&["navigate", "cruise", &id, "--role", "lead=b"], &env);
+    let mut all = start;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!(
+        "  {id}  dev, round 01, running (claude); lead=b\n"
+    )) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--role", "dev=a"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Changed: {id}: applies from the next role; running: dev (claude)\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  {id}  dev, round 01, running (claude); dev=a; lead=b\n"
+        )),
+        "{out}"
+    );
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--profile", "night"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Changed: {id}: applies from the next role; running: dev (claude)\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  {id}  dev, round 01, running (claude); profile night\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("dev=a; lead=b"), "{out}");
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--profile", "one"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Changed: {id}: applies from the next role; running: dev (claude)\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {id}  dev, round 01, running (claude)\n")),
+        "{out}"
+    );
+    assert!(!out.contains("profile one"), "{out}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_change_at_stop_and_question() {
+    let s = cruise_setup(
+        "cruise-change-stop",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Change at stop");
+    cruise_prepare(&s, &id);
+    let env = [
+        ("CRUISE_VERDICT_R01", "changes needed"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    let mut all = out;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains("Stop: ") {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "lead=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!(
+            "Changed: {id}: applies after the answer to the stop\n"
+        )),
+        "{changed}"
+    );
+    assert!(!changed.contains("running:"), "{changed}");
+    assert!(
+        changed.contains(&format!("  {id}  stop: changes needed; lead=b\n")),
+        "{changed}"
+    );
+    let answer = s.ok(&["answer", &id, "rework", "--reason", "fix"], &[]);
+    assert!(
+        answer.contains("rework") || answer.contains("Next:"),
+        "{answer}"
+    );
+    wait_until("round two lead codex", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("lead codex {id}\n"))
+    });
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let s = cruise_setup(
+        "cruise-change-question",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Change at question");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_QUESTION_ROLE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    let mut all = out;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains("Stop: ") {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let changed = s.ok(
+        &[
+            "navigate", "cruise", &id, "--role", "dev=b", "--role", "lead=b",
+        ],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!(
+            "Changed: {id}: applies from the next role; waits for an answer: dev (claude)\n"
+        )),
+        "{changed}"
+    );
+    let question = all
+        .lines()
+        .find_map(|line| line.strip_prefix("  Question: "))
+        .unwrap()
+        .to_string();
+    let resumed = s.answer(&id, &question, "go");
+    assert!(resumed.contains("Resumed:"), "{resumed}");
+    wait_until("next lead codex after question", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("lead codex {id}\n"))
+    });
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_change_while_engine_prepares_start() {
+    let s = cruise_setup(
+        "cruise-change-prepare",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    install_claim_wait(&s);
+    let id = s.add("Prepare window");
+    cruise_prepare(&s, &id);
+    let env = [
+        ("BLT_TEST_CLAIM_WAIT", "1"),
+        ("CRUISE_GATE", "dev"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "dev=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!("Changed: {id}: applies from the next role\n")),
+        "{changed}"
+    );
+    assert!(!changed.contains("running:"), "{changed}");
+    fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+    wait_until("new dev codex starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {id}\n"))
+    });
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert!(!calls.contains(&format!("dev claude {id}\n")), "{calls}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_role_lists_usage_limit_and_agent_identity() {
+    let s = cruise_setup(
+        "cruise-list-limit",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!(["a", "b"]), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("List usage limit");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[("CRUISE_LIMIT", "dev:claude"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    let claude = calls.find(&format!("dev claude {id}\n")).unwrap();
+    let codex = calls.find(&format!("dev codex {id}\n")).unwrap();
+    assert!(claude < codex, "{calls}");
+
+    let s = cruise_setup(
+        "cruise-identity",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[
+            ("a", "claude", "m1"),
+            ("same", "claude", "m1"),
+            ("higher", "claude", "m1"),
+            ("model", "claude", "m2"),
+            ("peak", "claude", "m1"),
+            ("b", "codex", "m1"),
+        ],
+        profiles,
+        json!("one"),
+    );
+    let value: Value = serde_json::from_str(&file).unwrap();
+    let mut value = value;
+    value["supervisor"]["agents"]["higher"]["effort"] = json!("high");
+    value["supervisor"]["agents"]["a"]["effort"] = json!("low");
+    value["supervisor"]["agents"]["same"]["effort"] = json!("low");
+    value["supervisor"]["agents"]["model"]["effort"] = json!("low");
+    value["supervisor"]["agents"]["peak"]["effort"] = json!("low");
+    value["supervisor"]["agents"]["peak"]["peak_hours"] =
+        json!([{"days": "mon-sun", "hours": ["00:00-23:59"]}]);
+    s.write_loop_file(&value.to_string());
+    let script = CRUISE_AGENT.replace(
+        "for item in ${CRUISE_LIMIT_ISSUE:-}; do",
+        "sleep ${CRUISE_WAIT_BEFORE_LIMIT:-0}\nfor item in ${CRUISE_LIMIT_ISSUE:-}; do",
+    );
+    write_script(&s.root.join("bin/claude"), &script);
+    let id = s.add("Identity marks");
+    cruise_prepare(&s, &id);
+    let env = [
+        ("CRUISE_LIMIT", "dev:claude"),
+        ("CRUISE_WAIT_BEFORE_LIMIT", "3"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let out = s.ok(&["navigate", "cruise", &id, "--allow-peak"], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    let mut all = out;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!("  {id}  dev, round 01, running (claude)")) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    let changed = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &id,
+            "--role",
+            "dev=same,model,higher,peak",
+        ],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!(
+            "Changed: {id}: applies from the next role; running: dev (claude)\n"
+        )),
+        "{changed}"
+    );
+    let sessions = state_dir_of(&s, &id).join("sessions");
+    wait_until("no agent left stop after identity tries", || {
+        fs::read_to_string(state_dir_of(&s, &id).join("stop"))
+            .unwrap_or_default()
+            .contains("no agent left")
+    });
+    let mut dev_sessions = Vec::new();
+    for entry in fs::read_dir(&sessions).unwrap() {
+        let info = fs::read_to_string(entry.unwrap().path().join("info")).unwrap_or_default();
+        if info.contains("role=dev\n") {
+            let model = info
+                .lines()
+                .find_map(|line| line.strip_prefix("model="))
+                .unwrap_or_default()
+                .to_string();
+            let effort = info
+                .lines()
+                .find_map(|line| line.strip_prefix("effort="))
+                .unwrap_or_default()
+                .to_string();
+            dev_sessions.push((model, effort));
+        }
+    }
+    assert!(
+        dev_sessions.contains(&("m1".to_string(), "low".to_string())),
+        "{dev_sessions:?}"
+    );
+    assert!(
+        dev_sessions.contains(&("m2".to_string(), "low".to_string())),
+        "{dev_sessions:?}"
+    );
+    assert!(
+        dev_sessions.contains(&("m1".to_string(), "high".to_string())),
+        "{dev_sessions:?}"
+    );
+    assert_eq!(dev_sessions.len(), 3, "{dev_sessions:?}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_audit_option_takes_one_extra_auditor() {
+    let s = cruise_setup(
+        "cruise-audit-option",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let mut one = named_profile("a", json!("a"), "a", "a");
+    one["audit"]["extra"] = json!(["a", "b"]);
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        json!({"one": one}),
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Audit change");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let env = [("CRUISE_GATE", "audit-extra"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    let sessions = state_dir_of(&s, &id).join("sessions");
+    wait_until("both extras run", || {
+        let Ok(entries) = fs::read_dir(&sessions) else {
+            return false;
+        };
+        let mut roles = Vec::new();
+        for entry in entries.flatten() {
+            let info = fs::read_to_string(entry.path().join("info")).unwrap_or_default();
+            let role = info
+                .lines()
+                .find_map(|line| line.strip_prefix("role="))
+                .unwrap_or_default()
+                .to_string();
+            if role.starts_with("audit-") && !roles.contains(&role) {
+                roles.push(role);
+            }
+        }
+        roles.len() == 2
+    });
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "audit=b,a"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!("Changed: {id}: applies from the next role")),
+        "{changed}"
+    );
+    assert!(
+        changed.contains("running: audit-2 (claude), audit-3 (codex)"),
+        "{changed}"
+    );
+    assert!(
+        changed.contains(&format!("  {id}  stop: question; audit=b,a\n"))
+            || changed.contains("; audit=b,a\n"),
+        "{changed}"
+    );
+    let roles = fs::read_to_string(state_dir_of(&s, &id).join("roles")).unwrap();
+    assert!(!roles.contains("audit-3\t"), "{roles}");
+    let codex_row = roles
+        .find("audit-2\tcodex\tm-b\tlow\n")
+        .unwrap_or_else(|| panic!("no codex audit-2 row: {roles}"));
+    let claude_row = roles
+        .find("audit-2\tclaude\tm-a\tlow\n")
+        .unwrap_or_else(|| panic!("no claude audit-2 row: {roles}"));
+    assert!(codex_row < claude_row, "{roles}");
+    open_gate(&s);
+    wait_until("audit change finished", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("lead claude {id}\n"))
+    });
+    let mut audit_sessions = 0;
+    for entry in fs::read_dir(&sessions).unwrap() {
+        let info = fs::read_to_string(entry.unwrap().path().join("info")).unwrap_or_default();
+        if info.contains("role=audit-2\n") || info.contains("role=audit-3\n") {
+            audit_sessions += 1;
+        }
+    }
+    assert_eq!(audit_sessions, 2, "no new extra auditor started");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let s = cruise_setup(
+        "cruise-audit-order",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let mut one = named_profile("a", json!("a"), "a", "a");
+    one["audit"]["extra"] = json!(["a", "b"]);
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        json!({"one": one}),
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Audit order");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id, "--role", "audit=b,a"],
+        &[
+            ("CRUISE_LIMIT", "audit-extra:codex"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+    let roles = fs::read_to_string(state_dir_of(&s, &id).join("roles")).unwrap();
+    assert!(!roles.contains("audit-3\t"), "{roles}");
+    let codex_row = roles
+        .find("audit-2\tcodex\tm-b\tlow\n")
+        .unwrap_or_else(|| panic!("no codex audit-2 row: {roles}"));
+    let claude_row = roles
+        .find("audit-2\tclaude\tm-a\tlow\n")
+        .unwrap_or_else(|| panic!("no claude audit-2 row: {roles}"));
+    assert!(codex_row < claude_row, "{roles}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    let codex = calls.find(&format!("audit-extra codex {id}\n")).unwrap();
+    let claude = calls.find(&format!("audit-extra claude {id}\n")).unwrap();
+    assert!(codex < claude, "{calls}");
+    assert_eq!(calls.matches("audit-extra ").count(), 2, "{calls}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_gate_off_while_running_and_gate_on_without_profile_gate() {
+    let s = cruise_setup(
+        "cruise-gate-change",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let mut one = named_profile("a", json!("a"), "a", "a");
+    one["gate"] = json!("a");
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        json!({"one": one}),
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Gate off");
+    cruise_prepare(&s, &id);
+    let env = [
+        ("CRUISE_GATE", "gate"),
+        ("CRUISE_FAIL_ONCE", "gate:claude"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    let sessions = state_dir_of(&s, &id).join("sessions");
+    wait_until("gate running", || {
+        let Ok(entries) = fs::read_dir(&sessions) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            fs::read_to_string(entry.path().join("info"))
+                .unwrap_or_default()
+                .contains("role=gate\n")
+        })
+    });
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "gate=none"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!(
+            "Changed: {id}: applies from the next role; running: gate (claude)\n"
+        )),
+        "{changed}"
+    );
+    assert!(changed.contains("; gate=none\n"), "{changed}");
+    open_gate(&s);
+    wait_until("lead after gate off", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("lead claude {id}\n"))
+    });
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("gate claude {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+    let events = fs::read_to_string(cruise_dir(&s).join("events")).unwrap_or_default();
+    assert!(!events.contains("retry after exit code"), "{events}");
+    assert!(!events.contains(": failed"), "{events}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let s = cruise_setup(
+        "cruise-gate-on",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Gate on");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_for_path(&s.root.join("cruise-calls"), "calls");
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "gate=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!(
+            "Changed: {id}: applies from the next role; running: dev (claude)\n"
+        )),
+        "{changed}"
+    );
+    assert!(changed.contains("; gate=b\n"), "{changed}");
+    open_gate(&s);
+    wait_until("gate codex starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("gate codex {id}\n"))
+    });
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_choice_restart_and_leave_run() {
+    let s = cruise_setup(
+        "cruise-choice-restart",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Choice restart");
+    let other = s.add("Choice restart other");
+    cruise_prepare(&s, &id);
+    cruise_prepare(&s, &other);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &id,
+            "--role",
+            "dev=b",
+            "--parallel",
+            "2",
+        ],
+        &env,
+    );
+    assert!(out.contains("; dev=b\n"), "{out}");
+    let roles = state_dir_of(&s, &id).join("roles");
+    wait_until("choice stored", || {
+        fs::read_to_string(&roles)
+            .unwrap_or_default()
+            .contains("# choice role dev b\n")
+    });
+    for pid in engine_pids(&s.root) {
+        kill_pid(pid, 9);
+        wait_until("driver stopped", || gone(&pid.to_string()));
+    }
+    let _ = s.ok(&["session", "wait", &id, "--timeout", "1"], &env);
+    let row = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(row.contains("; dev=b\n"), "{row}");
+    wait_until("dev codex still", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {id}\n"))
+    });
+    let added = s.ok(&["navigate", "cruise", &other], &env);
+    assert!(added.contains(&format!("Added:   {other}\n")), "{added}");
+    s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(!cruise_dir(&s).join("end").exists());
+    let readd = s.ok(&["navigate", "cruise", &id], &env);
+    let roles_text = fs::read_to_string(&roles).unwrap_or_default();
+    assert!(!roles_text.contains("# choice"), "{roles_text}");
+    let mut all = readd;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !all.contains(&format!("  {id}  dev, round 01, running (claude)\n")) {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]));
+    }
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_refusals_change_nothing_and_keep_ended_events() {
+    let s = cruise_setup(
+        "cruise-refusals",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("a", json!("b"), "a", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Refusal issue");
+    let good = s.add("Good issue");
+    cruise_prepare(&s, &id);
+    cruise_prepare(&s, &good);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    let roles = state_dir_of(&s, &id).join("roles");
+    wait_until("dev running", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    let roles_before = fs::read(&roles).unwrap();
+    let queue = cruise_dir(&s).join("queue");
+    let queue_before = fs::read(&queue).unwrap();
+    let usage = "usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]";
+    for args in [
+        vec!["navigate", "cruise", "--profile", "two"],
+        vec!["navigate", "cruise", "--role", "dev=b"],
+    ] {
+        let err = s.refused(&args, &[], "--profile and --role need an ID.");
+        assert!(
+            err.contains("--profile and --role need an ID."),
+            "{args:?}: {err}"
+        );
+    }
+    let cases: Vec<(Vec<&str>, &str)> = vec![
+        (
+            vec!["navigate", "cruise", &id, "--role", "x=a"],
+            "--role: unknown role \"x\"; use designer, architect, dev, gate, audit, lead or closer",
+        ),
+        (
+            vec!["navigate", "cruise", &id, "--role", "dev=z"],
+            "--role: no agent named \"z\"; names: a, b",
+        ),
+        (
+            vec!["navigate", "cruise", &id, "--role", "dev=none"],
+            "--role: none works only as gate=none",
+        ),
+        (
+            vec!["navigate", "cruise", &id, "--role", "dev=a,a"],
+            "--role: agent name \"a\" is given two times in dev",
+        ),
+        (
+            vec!["navigate", "cruise", &id, "--role", "dev="],
+            "--role: empty agent name for dev",
+        ),
+        (
+            vec!["navigate", "cruise", &id, "--role", "dev"],
+            "--role: no \"=\" in \"dev\"",
+        ),
+        (
+            vec![
+                "navigate", "cruise", &id, "--role", "dev=a", "--role", "dev=b",
+            ],
+            "--role: role dev is given two times",
+        ),
+        (
+            vec!["navigate", "cruise", &id, "--profile", "nope"],
+            "--profile: no profile named \"nope\"; profiles: one, two",
+        ),
+    ];
+    for (args, message) in cases {
+        let err = s.refused(&args, &[], message);
+        assert!(err.contains(message), "{args:?}: {err}");
+    }
+    for args in [
+        vec!["navigate", "cruise", &id, "--role", "dev=b", &good, "BAD"],
+        vec!["navigate", "cruise", &id, "--profile", "two", &good, "BAD"],
+    ] {
+        let o = s.run(&args, &[]);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    assert_eq!(fs::read(&roles).unwrap(), roles_before, "roles changed");
+    assert_eq!(fs::read(&queue).unwrap(), queue_before, "queue changed");
+    for args in [
+        vec!["navigate", "cruise", "stop", "--role", "dev=a"],
+        vec!["navigate", "cruise", "stop", "--profile", "one"],
+    ] {
+        let o = s.run(&args, &[]);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains(usage), "{args:?}: {err}");
+    }
+    assert_eq!(
+        fs::read(&roles).unwrap(),
+        roles_before,
+        "stop option changed roles"
+    );
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    wait_for_path(&cruise_dir(&s).join("end"), "ended refusals run");
+    let events = cruise_dir(&s).join("events");
+    let offset = cruise_dir(&s).join("events.offset");
+    let events_before = fs::read(&events).unwrap_or_default();
+    let offset_before = fs::read(&offset).unwrap_or_default();
+    let err = s.refused(
+        &["navigate", "cruise", &id, "--role", "dev=nope"],
+        &[],
+        "--role: no agent named \"nope\"; names: a, b",
+    );
+    assert!(
+        err.contains("--role: no agent named \"nope\"; names: a, b"),
+        "{err}"
+    );
+    assert_eq!(fs::read(&events).unwrap_or_default(), events_before);
+    assert_eq!(fs::read(&offset).unwrap_or_default(), offset_before);
+    assert!(cruise_dir(&s).join("end").is_file(), "ended run was read");
+
+    let s2 = Supervised::new("cruise-noagents-refusal", &["claude"]);
+    let no_agents = format!(
+        r#"{{"supervisor":{{"default":"one","profiles":{{"one":{}}}}}}}"#,
+        profile_json("", "claude")
+    );
+    s2.write_loop_file(&no_agents);
+    let id2 = s2.add("No named");
+    let err = s2.refused(
+        &["navigate", "cruise", &id2, "--role", "dev=a"],
+        &[],
+        "--role: the loop file ",
+    );
+    assert!(err.contains(" has no named agents\n"), "{err}");
+    assert!(
+        err.ends_with("Next: the person runs blt-loop config\n"),
+        "{err}"
+    );
+    assert_eq!(show_value(&s2.main, &id2)["status"], "open");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_one_reads_named_agents() {
+    let s = Supervised::new("session-one-names", &["claude"]);
+    let profile = json!({
+        "invoke": "here",
+        "supervisor": {
+            "default": "one",
+            "agents": {"a": named_entry("claude", "m-a", "low")},
+            "profiles": {
+                "one": {
+                    "designer": "a",
+                    "architect": "a",
+                    "dev": "a",
+                    "audit": {"lead": "a", "extra": []},
+                    "closer": "a"
+                }
+            }
+        }
+    });
+    s.write_loop_file(&profile.to_string());
+    let id = s.add("One named");
+    let out = s.ok(&["session", "one", &id, "dev"], &CLAUDE_SESSION);
+    assert!(out.starts_with("Step: 01-dev (claude, m-a, low)"), "{out}");
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_no_default_profile_header_and_added_refusal() {
+    let s = cruise_setup(
+        "cruise-no-default",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("a", json!("b"), "b", "a")
+    });
+    let mut value: Value = serde_json::from_str(&cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!({"codex": "one"}),
+    ))
+    .unwrap();
+    value["supervisor"]["agents"]["a"]["model"] = json!("m-a");
+    s.write_loop_file(&value.to_string());
+    let first = s.add("No default first");
+    let second = s.add("No default second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [
+        ("CLAUDECODE", "1"),
+        ("CRUISE_GATE", "dev"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let out = s.ok(&["navigate", "cruise", &first, "--profile", "two"], &env);
+    assert!(
+        out.contains("Profile: no default; an added issue needs --profile\n"),
+        "{out}"
+    );
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    assert!(out.contains("; profile two\n"), "{out}");
+    let err = s.refused(&["navigate", "cruise", &second], &env, "profiles: one, two");
+    assert!(err.contains("--profile"), "{err}");
+    assert_eq!(show_value(&s.main, &second)["status"], "open");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_reads_named_agents_in_the_audit_profile() {
+    let f = Fork::new("receive-named-agents");
+    f.receive_setup();
+    let profile = json!({
+        "supervisor": {
+            "default": "one",
+            "agents": {
+                "a": named_entry("claude", "m-a", "low"),
+                "b": named_entry("codex", "m-b", "low")
+            },
+            "profiles": {
+                "one": {
+                    "designer": "a",
+                    "architect": "a",
+                    "dev": "a",
+                    "audit": {"lead": "a", "extra": ["b"]},
+                    "closer": "a"
+                }
+            }
+        }
+    });
+    f.receive_loop_file(&profile.to_string());
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "action_required", Value::Null)]);
+    fs::write(f.d.join("response-lead"), "Clean.\n\nVerdict: accepted\n").unwrap();
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(!err.contains("role without an agent"), "{out} {err}");
+    assert!(out.contains("Verdict: accepted\n"), "{out} {err}");
+    let calls = f.agent_calls();
+    assert!(calls.iter().any(|call| call.0 == "claude"), "{calls:?}");
+    assert!(calls.iter().any(|call| call.0 == "codex"), "{calls:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_change_at_stop_while_extra_auditor_runs() {
+    let s = cruise_setup(
+        "cruise-stop-extra-running",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let mut one = named_profile("a", json!("a"), "a", "a");
+    one["audit"]["extra"] = json!(["a"]);
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        json!({"one": one}),
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Stop extra running");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    let env = [("CRUISE_GATE", "audit-extra"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_until("extra auditor runs", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("audit-extra claude {id}\n"))
+    });
+    let stop = r#"{"kind":"changes needed","detail":"","round":"01","lines":[],"answers":[],"commands":[],"next":"","question":null,"role":null,"occurrence":"test"}"#;
+    fs::write(state_dir_of(&s, &id).join("stop"), stop).unwrap();
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "lead=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!(
+            "Changed: {id}: applies after the answer to the stop; running: audit-2 (claude)\n"
+        )),
+        "{changed}"
+    );
+    assert!(
+        changed.contains(&format!("  {id}  stop: changes needed; lead=b\n")),
+        "{changed}"
+    );
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_unused_default_missing_agent_and_install_refusals() {
+    let s = cruise_setup(
+        "cruise-unused-default",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("b", json!("b"), "b", "b")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Unused default first");
+    let second = s.add("Unused default second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            "--profile",
+            "two",
+            "--parallel",
+            "2",
+        ],
+        &env,
+    );
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    wait_until("first profile two dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {first}\n"))
+    });
+    let mut changed_file: Value = serde_json::from_str(&file).unwrap();
+    changed_file["supervisor"]["profiles"]["one"]["dev"] =
+        json!({"agent":"pi","model":"m","effort":"low"});
+    s.write_loop_file(&changed_file.to_string());
+    let changed = s.ok(&["navigate", "cruise", &first, "--role", "lead=b"], &env);
+    assert!(changed.contains(&format!("Changed: {first}:")), "{changed}");
+    assert!(!changed.contains("agent pi is not on PATH"), "{changed}");
+    assert!(changed.contains("; profile two; lead=b\n"), "{changed}");
+    let added = s.ok(&["navigate", "cruise", &second, "--role", "lead=b"], &env);
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    assert!(!added.contains("agent pi is not on PATH"), "{added}");
+    assert!(added.contains("; lead=b\n"), "{added}");
+    wait_until("second saved default dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {second}\n"))
+    });
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let s = cruise_setup(
+        "cruise-install-option",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("missing", "codex", "m-c")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Install option issue");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_until("install option dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    let roles = state_dir_of(&s, &id).join("roles");
+    let roles_before = fs::read(&roles).unwrap();
+    let queue = cruise_dir(&s).join("queue");
+    let queue_before = fs::read(&queue).unwrap();
+    let err = s.refused(
+        &["navigate", "cruise", &id, "--role", "dev=missing"],
+        &env,
+        "agent codex is not on PATH",
+    );
+    assert!(err.contains("agent codex is not on PATH"), "{err}");
+    assert_eq!(fs::read(&roles).unwrap(), roles_before, "roles changed");
+    assert_eq!(fs::read(&queue).unwrap(), queue_before, "queue changed");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    wait_for_path(&cruise_dir(&s).join("end"), "ended install run");
+    let events = cruise_dir(&s).join("events");
+    let offset = cruise_dir(&s).join("events.offset");
+    let events_before = fs::read(&events).unwrap_or_default();
+    let offset_before = fs::read(&offset).unwrap_or_default();
+    let err = s.refused(
+        &["navigate", "cruise", &id, "--role", "dev=missing"],
+        &[("BLT_LOOP_WAIT", "1")],
+        "agent codex is not on PATH",
+    );
+    assert!(err.contains("agent codex is not on PATH"), "{err}");
+    assert_eq!(fs::read(&events).unwrap_or_default(), events_before);
+    assert_eq!(fs::read(&offset).unwrap_or_default(), offset_before);
+    assert!(cruise_dir(&s).join("end").is_file(), "ended run was read");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_add_race_does_not_reset_live_issue() {
+    let s = cruise_setup(
+        "cruise-add-race",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Race first");
+    let second = s.add("Race second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &first, "--parallel", "2"], &env);
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    wait_until("race first dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {first}\n"))
+    });
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    let marker = s.root.join("show-args");
+    let marker_sh = shell_path(&marker);
+    install_test_bin(
+        &s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = show ]; then\n  printf '%s\\n' \"$2\" >> '{marker_sh}'\nfi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+    let lock_path = state_dir_of(&s, &first).join("issue.lock");
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    lock_file.lock().unwrap();
+    let (added, out, sessions, before_sessions) = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| {
+            s.ok(
+                &["navigate", "cruise", &first, &second, "--role", "dev=b"],
+                &[("BLT_LOOP_WAIT", "1")],
+            )
+        });
+        wait_until("first command loaded both IDs", || {
+            fs::read_to_string(&marker)
+                .unwrap_or_default()
+                .lines()
+                .any(|line| line == second)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let added = s.ok(&["navigate", "cruise", &second], &env);
+        wait_until("race second dev starts", || {
+            fs::read_to_string(s.root.join("cruise-calls"))
+                .unwrap_or_default()
+                .contains(&format!("dev claude {second}\n"))
+        });
+        let sessions = state_dir_of(&s, &second).join("sessions");
+        let before_sessions: Vec<_> = fs::read_dir(&sessions)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        drop(lock_file);
+        (added, handle.join().unwrap(), sessions, before_sessions)
+    });
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    assert!(out.contains(&format!("Changed: {first}:")), "{out}");
+    assert!(out.contains(&format!("Changed: {second}:")), "{out}");
+    assert!(
+        !out.contains(&format!("Already in the run: {second}")),
+        "{out}"
+    );
+    let roles = fs::read_to_string(state_dir_of(&s, &second).join("roles")).unwrap();
+    assert!(roles.contains("# choice role dev b\n"), "{roles}");
+    assert!(roles.contains("dev\tcodex\tm-b\tlow\n"), "{roles}");
+    assert!(roles.contains("lead\tclaude\tm-a\tlow\n"), "{roles}");
+    assert!(!roles.contains("dev\tclaude\t"), "{roles}");
+    let kept = before_sessions.iter().any(|name| {
+        fs::read_to_string(sessions.join(name).join("info"))
+            .unwrap_or_default()
+            .contains("role=dev\n")
+    });
+    assert!(kept, "the second issue state was reset");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_failed_profile_write_keeps_state() {
+    let s = cruise_setup(
+        "cruise-failed-profile-write",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let mut one = named_profile("a", json!("a"), "a", "a");
+    one["rounds"] = json!(5);
+    one["sessions"] = json!({"claude": 1});
+    let mut two = named_profile("a", json!("b"), "b", "a");
+    two["rounds"] = json!(9);
+    two["sessions"] = json!({"codex": 2});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        json!({"one": one, "two": two}),
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Failed profile write");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_until("failed write dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    let state = state_dir_of(&s, &id);
+    let roles = state.join("roles");
+    let run = state.join("run");
+    let roles_before = fs::read(&roles).unwrap();
+    let run_before = fs::read(&run).unwrap();
+    let blocker = state.join("run.loop-tmp");
+    fs::create_dir(&blocker).unwrap();
+    let o = s.run(
+        &["navigate", "cruise", &id, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert_ne!(o.status.code(), Some(0), "blocked write succeeded");
+    assert_eq!(fs::read(&roles).unwrap(), roles_before, "roles changed");
+    assert_eq!(fs::read(&run).unwrap(), run_before, "run changed");
+    fs::remove_dir(&blocker).unwrap();
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(changed.contains(&format!("Changed: {id}:")), "{changed}");
+    let text = fs::read_to_string(&run).unwrap();
+    assert!(text.contains("limit=5\n"), "{text}");
+    assert!(text.contains("audits=5\n"), "{text}");
+    assert!(text.contains("profile=two\n"), "{text}");
+    assert!(text.contains("sessions={\"codex\":2}\n"), "{text}");
+    let role_text = fs::read_to_string(&roles).unwrap();
+    assert!(role_text.contains("# choice profile two\n"), "{role_text}");
+    assert!(role_text.contains("dev\tcodex\tm-b\tlow\n"), "{role_text}");
+    for pid in engine_pids(&s.root) {
+        kill_pid(pid, 9);
+        wait_until("driver stopped", || gone(&pid.to_string()));
+    }
+    let _ = s.ok(&["session", "wait", &id, "--timeout", "1"], &env);
+    let restarted = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(
+        restarted.contains("; profile two\n") || restarted.contains("profile two"),
+        "{restarted}"
+    );
+    assert_eq!(
+        fs::read_to_string(&run).unwrap(),
+        text,
+        "run changed on restart"
+    );
+    assert_eq!(
+        fs::read_to_string(&roles).unwrap(),
+        role_text,
+        "roles changed on restart"
+    );
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_role_change_refuses_bad_roles_and_keeps_others() {
+    let s = cruise_setup(
+        "cruise-bad-roles",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Bad roles change");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_until("bad roles dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    let roles = state_dir_of(&s, &id).join("run");
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "dev=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(changed.contains(&format!("Changed: {id}:")), "{changed}");
+    let good = fs::read(&roles).unwrap();
+    let text = String::from_utf8_lossy(&good);
+    assert!(text.contains("dev\tcodex\tm-b\tlow\n"), "{text}");
+    assert!(text.contains("lead\tclaude\tm-a\tlow\n"), "{text}");
+    assert!(text.contains("# choice role dev b\n"), "{text}");
+    let marker = good.windows(8).position(|w| w == b"# state\n").unwrap();
+    let no_table = good[marker..].to_vec();
+    for _ in 0..1 {
+        fs::write(&roles, &no_table).unwrap();
+        let err = s.refused(
+            &["navigate", "cruise", &id, "--role", "dev=a"],
+            &[("BLT_LOOP_WAIT", "1")],
+            "not valid",
+        );
+        assert!(err.contains("not valid"), "{err}");
+        assert_eq!(
+            fs::read(&roles).unwrap(),
+            no_table,
+            "table-less state changed"
+        );
+        fs::write(&roles, b"").unwrap();
+        let err = s.refused(
+            &["navigate", "cruise", &id, "--role", "dev=a"],
+            &[("BLT_LOOP_WAIT", "1")],
+            "not valid",
+        );
+        assert!(err.contains("not valid"), "{err}");
+        assert_eq!(fs::read(&roles).unwrap(), b"", "empty roles file changed");
+        fs::write(&roles, b"not a roles table\n").unwrap();
+        let err = s.refused(
+            &["navigate", "cruise", &id, "--role", "dev=a"],
+            &[("BLT_LOOP_WAIT", "1")],
+            "not valid",
+        );
+        assert!(err.contains("not valid"), "{err}");
+        assert_eq!(
+            fs::read(&roles).unwrap(),
+            b"not a roles table\n",
+            "foreign roles file changed"
+        );
+        fs::remove_file(&roles).unwrap();
+        fs::create_dir(&roles).unwrap();
+        let err = s.refused(
+            &["navigate", "cruise", &id, "--role", "dev=a"],
+            &[("BLT_LOOP_WAIT", "1")],
+            "not valid",
+        );
+        assert!(err.contains("not valid"), "{err}");
+        assert!(roles.is_dir(), "roles directory was replaced");
+        fs::remove_dir(&roles).unwrap();
+        fs::write(&roles, &good).unwrap();
+    }
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_empty_default_profile_name() {
+    let s = cruise_setup(
+        "cruise-empty-default",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!(""),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Empty default first");
+    let second = s.add("Empty default second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &first, "--parallel", "2"], &env);
+    assert!(out.contains("Profile:  (default)\n"), "{out}");
+    assert!(!out.contains("no default"), "{out}");
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    wait_until("empty default first starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {first}\n"))
+    });
+    for pid in engine_pids(&s.root) {
+        kill_pid(pid, 9);
+        wait_until("driver stopped", || gone(&pid.to_string()));
+    }
+    let added = s.ok(&["navigate", "cruise", &second], &env);
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    assert!(!added.contains("no default"), "{added}");
+    wait_until("empty default second starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {second}\n"))
+    });
+    let roles = fs::read_to_string(state_dir_of(&s, &second).join("roles")).unwrap();
+    assert!(!roles.contains("# choice"), "{roles}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_closed_issue_is_not_changed() {
+    let s = cruise_setup(
+        "cruise-closed-in-run",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Closed in run");
+    let second = s.add("Stays running");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &env,
+    );
+    assert!(
+        out.contains(&format!("Added:   {first}, {second}\n")),
+        "{out}"
+    );
+    wait_until("closed issue dev starts", || {
+        let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+        calls.contains(&format!("dev claude {first}\n"))
+            && calls.contains(&format!("dev claude {second}\n"))
+    });
+    s.blt_ok(&["close", &first, "--reason", "done"]);
+    let roles = state_dir_of(&s, &first).join("roles");
+    let before = fs::read(&roles).unwrap();
+    let changed = s.ok(
+        &["navigate", "cruise", &first, "--role", "dev=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        changed.contains(&format!("Closed, not changed: {first}\n")),
+        "{changed}"
+    );
+    assert_eq!(
+        fs::read(&roles).unwrap(),
+        before,
+        "closed issue roles changed"
+    );
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_failed_multi_write_and_wait_write_keep_state() {
+    let s = cruise_setup(
+        "cruise-failed-multi-write",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("a", json!("b"), "b", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Failed multi first");
+    let second = s.add("Failed multi second");
+    let third = s.add("Failed multi third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &env,
+    );
+    assert!(
+        out.contains(&format!("Added:   {first}, {second}\n")),
+        "{out}"
+    );
+    wait_until("both failed multi dev start", || {
+        let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+        calls.contains(&format!("dev claude {first}\n"))
+            && calls.contains(&format!("dev claude {second}\n"))
+    });
+    let first_state = state_dir_of(&s, &first);
+    let second_state = state_dir_of(&s, &second);
+    let third_state = state_dir_of(&s, &third);
+    let roles1 = fs::read(first_state.join("roles")).unwrap();
+    let roles2 = fs::read(second_state.join("roles")).unwrap();
+    let engine1 = fs::read(first_state.join("engine")).unwrap_or_default();
+    let engine2 = fs::read(second_state.join("engine")).unwrap_or_default();
+    let queue = cruise_dir(&s).join("queue");
+    let roster = cruise_dir(&s).join("roster");
+    let queue_before = fs::read(&queue).unwrap();
+    let roster_before = fs::read(&roster).unwrap();
+    let blocker = second_state.join("run.loop-tmp");
+    fs::create_dir(&blocker).unwrap();
+    let o = s.run(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            &second,
+            &third,
+            "--profile",
+            "two",
+        ],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert_ne!(o.status.code(), Some(0), "blocked write succeeded");
+    assert_eq!(fs::read(first_state.join("roles")).unwrap(), roles1);
+    assert_eq!(fs::read(second_state.join("roles")).unwrap(), roles2);
+    assert_eq!(
+        fs::read(first_state.join("engine")).unwrap_or_default(),
+        engine1
+    );
+    assert_eq!(
+        fs::read(second_state.join("engine")).unwrap_or_default(),
+        engine2
+    );
+    assert_eq!(fs::read(&queue).unwrap(), queue_before, "queue changed");
+    assert_eq!(fs::read(&roster).unwrap(), roster_before, "roster changed");
+    assert!(!third_state.join("roles").exists(), "third roles written");
+    assert!(!third_state.join("run").exists(), "third run written");
+    fs::remove_dir(&blocker).unwrap();
+    let changed = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            &second,
+            &third,
+            "--profile",
+            "two",
+        ],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(changed.contains(&format!("Changed: {first}:")), "{changed}");
+    assert!(
+        changed.contains(&format!("Changed: {second}:")),
+        "{changed}"
+    );
+    assert!(
+        changed.contains(&format!("Added:   {third}\n")),
+        "{changed}"
+    );
+    assert!(
+        fs::read_to_string(third_state.join("roles"))
+            .unwrap()
+            .contains("dev\tcodex\tm-b\tlow\n"),
+        "third profile two dev not written"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let s = cruise_setup(
+        "cruise-failed-wait-write",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("a", json!("b"), "b", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Failed wait write");
+    cruise_prepare(&s, &id);
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_until("failed wait dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    let state = state_dir_of(&s, &id);
+    let roles = state.join("roles");
+    let run = state.join("run");
+    let roles_before = fs::read(&roles).unwrap();
+    let run_before = fs::read(&run).unwrap();
+    let engine_before = fs::read(state.join("engine")).unwrap_or_default();
+    let blocker = state.join("engine.loop-tmp");
+    fs::create_dir(&blocker).unwrap();
+    let o = s.run(
+        &["navigate", "cruise", &id, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert_ne!(o.status.code(), Some(0), "blocked wait write succeeded");
+    assert_eq!(fs::read(&roles).unwrap(), roles_before, "roles changed");
+    assert_eq!(fs::read(&run).unwrap(), run_before, "run changed");
+    assert_eq!(
+        fs::read(state.join("engine")).unwrap_or_default(),
+        engine_before,
+        "engine changed"
+    );
+    fs::remove_dir(&blocker).unwrap();
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(changed.contains(&format!("Changed: {id}:")), "{changed}");
+    let text = fs::read_to_string(&run).unwrap();
+    assert!(text.contains("profile=two\n"), "{text}");
+    assert!(text.contains("sessions="), "{text}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stop_race_adds_live_issue() {
+    let s = cruise_setup(
+        "cruise-stop-race-add",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Stop race first");
+    let second = s.add("Stop race second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(
+        &["navigate", "cruise", &first, &second, "--parallel", "2"],
+        &env,
+    );
+    assert!(
+        out.contains(&format!("Added:   {first}, {second}\n")),
+        "{out}"
+    );
+    wait_until("stop race dev starts", || {
+        let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+        calls.contains(&format!("dev claude {first}\n"))
+            && calls.contains(&format!("dev claude {second}\n"))
+    });
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    let marker = s.root.join("show-args");
+    let marker_sh = shell_path(&marker);
+    install_test_bin(
+        &s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = show ]; then\n  printf '%s\\n' \"$2\" >> '{marker_sh}'\nfi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+    let lock_path = state_dir_of(&s, &first).join("issue.lock");
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    lock_file.lock().unwrap();
+    let (stopped, out) = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| {
+            s.ok(
+                &["navigate", "cruise", &first, &second, "--role", "dev=b"],
+                &[("BLT_LOOP_WAIT", "1")],
+            )
+        });
+        wait_until("stop race command loaded both IDs", || {
+            fs::read_to_string(&marker)
+                .unwrap_or_default()
+                .lines()
+                .any(|line| line == second)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let stopped = s.ok(&["navigate", "cruise", "stop", &second], &[]);
+        let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+        assert!(!queue.lines().any(|line| line == second), "{queue}");
+        drop(lock_file);
+        (stopped, handle.join().unwrap())
+    });
+    assert!(stopped.contains(&format!("Stopped: {second}")), "{stopped}");
+    assert!(out.contains(&format!("Changed: {first}:")), "{out}");
+    assert!(out.contains(&format!("Added:   {second}\n")), "{out}");
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert!(queue.lines().any(|line| line == first), "{queue}");
+    assert!(queue.lines().any(|line| line == second), "{queue}");
+    let roles = fs::read_to_string(state_dir_of(&s, &second).join("roles")).unwrap();
+    assert!(roles.contains("# choice role dev b\n"), "{roles}");
+    assert!(roles.contains("dev\tcodex\tm-b\tlow\n"), "{roles}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_role_change_refuses_missing_required_role_row() {
+    let s = cruise_setup(
+        "cruise-partial-roles",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({"one": named_profile("a", json!("a"), "a", "a")});
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Partial roles");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_until("partial roles dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    let roles = state_dir_of(&s, &id).join("roles");
+    let good = fs::read(&roles).unwrap();
+    let text = String::from_utf8_lossy(&good);
+    let without_lead: String = text
+        .lines()
+        .filter(|line| !line.starts_with("lead\t"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    fs::write(&roles, without_lead.as_bytes()).unwrap();
+    let before = fs::read(&roles).unwrap();
+    let err = s.refused(
+        &["navigate", "cruise", &id, "--role", "dev=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+        "not valid",
+    );
+    assert!(err.contains("not valid"), "{err}");
+    assert_eq!(
+        fs::read(&roles).unwrap(),
+        before,
+        "partial roles file was changed"
+    );
+    fs::write(&roles, &good).unwrap();
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "dev=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(changed.contains(&format!("Changed: {id}:")), "{changed}");
+    let after = fs::read_to_string(&roles).unwrap();
+    assert!(after.contains("dev\tcodex\tm-b\tlow\n"), "{after}");
+    assert!(!after.contains("gate\t"), "{after}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_profile_name_with_line_break_stays_data() {
+    let s = cruise_setup(
+        "cruise-profile-newline",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two\nnight": named_profile("a", json!("b"), "a", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Profile newline");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &id], &env);
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    wait_until("profile newline dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--profile", "two\nnight"],
+        &env,
+    );
+    assert!(changed.contains(&format!("Changed: {id}:")), "{changed}");
+    let roles = state_dir_of(&s, &id).join("roles");
+    let stored = fs::read_to_string(&roles).unwrap();
+    assert!(
+        !stored.lines().any(|line| line == "night"),
+        "profile name became a role row: {stored}"
+    );
+    assert!(stored.contains("dev\tcodex\tm-b\tlow\n"), "{stored}");
+    for pid in engine_pids(&s.root) {
+        kill_pid(pid, 9);
+        wait_until("driver stopped", || gone(&pid.to_string()));
+    }
+    let _ = s.ok(&["session", "wait", &id, "--timeout", "1"], &env);
+    let row = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(row.contains("profile two\nnight"), "{row}");
+    let kept = s.ok(
+        &["navigate", "cruise", &id, "--role", "lead=b"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(kept.contains(&format!("Changed: {id}:")), "{kept}");
+    assert!(kept.contains("profile two\nnight"), "{kept}");
+    let stored = fs::read_to_string(&roles).unwrap();
+    assert!(!stored.lines().any(|line| line == "night"), "{stored}");
+    assert!(stored.contains("lead\tcodex\tm-b\tlow\n"), "{stored}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_default_change_marks_add_and_change_with_saved_default() {
+    let s = cruise_setup(
+        "cruise-saved-default-choice",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("a", json!("a"), "a", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Saved default first");
+    let second = s.add("Saved default second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let out = s.ok(&["navigate", "cruise", &first], &env);
+    assert!(out.contains(&format!("Added:   {first}\n")), "{out}");
+    wait_until("saved default first starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {first}\n"))
+    });
+    let path = s.loop_file();
+    let mut value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    value["supervisor"]["default"] = json!("two");
+    value["supervisor"]["profiles"]["one"]["dev"] = json!("b");
+    value["supervisor"]["profiles"]["two"]["dev"] = json!("a");
+    s.write_loop_file(&value.to_string());
+    let changed = s.ok(
+        &["navigate", "cruise", &first, &second, "--profile", "two"],
+        &env,
+    );
+    assert!(changed.contains(&format!("Changed: {first}:")), "{changed}");
+    assert!(
+        changed.contains(&format!("Added:   {second}\n")),
+        "{changed}"
+    );
+    let mut all = changed;
+    let deadline = Instant::now() + LONG_LIMIT;
+    while all.matches("; profile two").count() < 2 {
+        assert!(Instant::now() < deadline, "{all}");
+        all.push_str(&s.ok(&["navigate", "cruise"], &env));
+    }
+    assert!(
+        all.contains(&format!(
+            "  {first}  dev, round 01, running (claude); profile two\n"
+        )),
+        "{all}"
+    );
+    assert!(all.contains("; profile two\n"), "{all}");
+    let cleared = s.ok(&["navigate", "cruise", &first, "--profile", "one"], &env);
+    assert!(cleared.contains(&format!("Changed: {first}:")), "{cleared}");
+    assert!(!cleared.contains("; profile one"), "{cleared}");
+    let stored = fs::read_to_string(state_dir_of(&s, &first).join("roles")).unwrap();
+    assert!(!stored.contains("# choice profile"), "{stored}");
+    assert!(stored.contains("dev\tcodex\tm-b\tlow\n"), "{stored}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+fn two_profile_setup(name: &str) -> Supervised {
+    let s = cruise_setup(
+        name,
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("a", json!("b"), "b", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    s
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_live_add_failed_cleanup_keeps_all_state() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = two_profile_setup("cruise-live-add-cleanup");
+    let first = s.add("Cleanup first");
+    let second = s.add("Cleanup second");
+    let third = s.add("Cleanup third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    s.ok(&["navigate", "cruise", &first], &env);
+    wait_until("cleanup dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {first}\n"))
+    });
+    let first_state = state_dir_of(&s, &first);
+    let second_state = state_dir_of(&s, &second);
+    let third_state = state_dir_of(&s, &third);
+    fs::create_dir_all(second_state.join("sessions").join("stale")).unwrap();
+    fs::write(
+        second_state.join("sessions").join("stale").join("info"),
+        b"role=dev\n",
+    )
+    .unwrap();
+    fs::write(
+        second_state.join("sessions").join("stale").join("exit"),
+        b"0\n",
+    )
+    .unwrap();
+    let held = second_state.join("sessions.loop-old").join("held");
+    fs::create_dir_all(&held).unwrap();
+    fs::write(held.join("file"), b"1\n").unwrap();
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o555)).unwrap();
+    let run_before = fs::read(first_state.join("run")).unwrap();
+    let queue = cruise_dir(&s).join("queue");
+    let roster = cruise_dir(&s).join("roster");
+    let queue_before = fs::read(&queue).unwrap();
+    let roster_before = fs::read(&roster).unwrap();
+    let args = ["navigate", "cruise", &first, &second, "--profile", "two"];
+    let o = s.run(&args, &[("BLT_LOOP_WAIT", "1")]);
+    assert_ne!(o.status.code(), Some(0), "blocked cleanup succeeded");
+    assert_eq!(fs::read(first_state.join("run")).unwrap(), run_before);
+    assert_eq!(fs::read(&queue).unwrap(), queue_before, "queue changed");
+    assert_eq!(fs::read(&roster).unwrap(), roster_before, "roster changed");
+    assert!(!second_state.join("run").exists(), "new issue state kept");
+    assert!(
+        second_state
+            .join("sessions")
+            .join("stale")
+            .join("info")
+            .is_file(),
+        "old sessions lost"
+    );
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = s.ok(&args, &[("BLT_LOOP_WAIT", "1")]);
+    assert!(out.contains(&format!("Changed: {first}:")), "{out}");
+    assert!(out.contains(&format!("Added:   {second}\n")), "{out}");
+    assert!(!second_state.join("sessions").join("stale").exists());
+    let queue_now = fs::read_to_string(&queue).unwrap();
+    assert!(queue_now.lines().any(|line| line == second), "{queue_now}");
+
+    let locked = third_state.join("sessions");
+    fs::create_dir_all(locked.join("stale")).unwrap();
+    fs::write(locked.join("stale").join("info"), b"role=dev\n").unwrap();
+    fs::write(locked.join("stale").join("exit"), b"0\n").unwrap();
+    fs::set_permissions(locked.join("stale"), fs::Permissions::from_mode(0o555)).unwrap();
+    let added = s.ok(&["navigate", "cruise", &third], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(added.contains(&format!("Added:   {third}\n")), "{added}");
+    assert!(!third_state.join("sessions").join("stale").exists());
+    let leftover = third_state.join("sessions.loop-old").join("stale");
+    if leftover.exists() {
+        fs::set_permissions(&leftover, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_failed_new_start_keeps_old_run_and_events() {
+    let s = two_profile_setup("cruise-failed-new-start");
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let first = s.add("New start first");
+    let second = s.add("New start second");
+    let third = s.add("New start third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    let end_old_run = |label: &str| {
+        s.ok(&["navigate", "cruise", &third], &env);
+        wait_until(label, || {
+            fs::read_to_string(s.root.join("cruise-calls"))
+                .unwrap_or_default()
+                .contains(&format!("dev claude {third}\n"))
+        });
+        s.ok(&["navigate", "cruise", "stop"], &[]);
+        wait_for_path(&cruise_dir(&s).join("end"), "old run ended");
+    };
+    end_old_run("new start old dev starts");
+    s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    let dir = cruise_dir(&s);
+    assert!(!dir.exists(), "ended run was not read");
+    let first_state = state_dir_of(&s, &first);
+    let second_state = state_dir_of(&s, &second);
+    fs::create_dir_all(&second_state).unwrap();
+    let blocker = second_state.join("run.loop-tmp");
+    fs::create_dir_all(&blocker).unwrap();
+    let args = ["navigate", "cruise", &first, &second, "--profile", "two"];
+    let o = s.run(&args, &[("BLT_LOOP_WAIT", "1")]);
+    assert_ne!(o.status.code(), Some(0), "blocked start succeeded");
+    for name in ["settings", "queue", "roster", "roles"] {
+        assert!(!dir.join(name).exists(), "{name} written");
+    }
+    assert!(!first_state.join("run").exists(), "first state written");
+    assert!(!second_state.join("run").exists(), "second state written");
+    fs::remove_dir(&blocker).unwrap();
+
+    end_old_run("new start second old dev starts");
+    let events = fs::read(dir.join("events")).unwrap();
+    let offset = fs::read(dir.join("events.offset")).unwrap_or_default();
+    let settings = fs::read(dir.join("settings")).unwrap();
+    let queue = fs::read(dir.join("queue")).unwrap();
+    fs::create_dir_all(&blocker).unwrap();
+    let o = s.run(&args, &[("BLT_LOOP_WAIT", "1")]);
+    assert_ne!(o.status.code(), Some(0), "blocked start succeeded");
+    assert!(dir.join("end").is_file(), "ended run was removed");
+    assert_eq!(fs::read(dir.join("events")).unwrap(), events);
+    assert_eq!(
+        fs::read(dir.join("events.offset")).unwrap_or_default(),
+        offset
+    );
+    assert_eq!(fs::read(dir.join("settings")).unwrap(), settings);
+    assert_eq!(fs::read(dir.join("queue")).unwrap(), queue);
+    assert!(!first_state.join("run").exists(), "first state written");
+    assert!(!second_state.join("run").exists(), "second state written");
+    fs::remove_dir(&blocker).unwrap();
+    let out = s.run(&args, &env);
+    assert!(
+        out.status.success(),
+        "replacement start failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stderr, b"\x07", "{:?}", out.stderr);
+    let out = String::from_utf8_lossy(&out.stdout);
+    assert!(out.contains("Run ended:"), "{out}");
+    assert!(
+        out.contains(&format!("Added:   {first}, {second}\n")),
+        "{out}"
+    );
+    assert!(!dir.join("end").exists(), "old end kept");
+    let queue_now = fs::read_to_string(dir.join("queue")).unwrap();
+    assert_eq!(queue_now, format!("{first}\n{second}\n"));
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_cruise_replacement_prints_each_old_end_once() {
+    let s = two_profile_setup("cruise-replacement-end-order");
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let first = ended_cruise_without_stop(&s, "Replacement first end");
+    let second = s.add("Replacement second end");
+    let third = s.add("Replacement third end");
+    cruise_prepare(&s, &third);
+    let dir = cruise_dir(&s);
+    let first_run_id = fs::read_to_string(dir.join("run-id")).unwrap();
+
+    let second_output_gate = s.root.join("second-output-gate");
+    let third_end_gate = s.root.join("third-end-gate");
+    let third_output_gate = s.root.join("third-output-gate");
+    for gate in [&second_output_gate, &third_end_gate, &third_output_gate] {
+        fs::create_dir_all(gate).unwrap();
+    }
+    let second_output_text = second_output_gate.to_str().unwrap().to_string();
+    let third_end_text = third_end_gate.to_str().unwrap().to_string();
+    let third_output_text = third_output_gate.to_str().unwrap().to_string();
+
+    let second_out = s.root.join("replacement-second-out");
+    let out_file = fs::File::create(&second_out).unwrap();
+    let mut command = s.command(
+        &["navigate", "cruise", &second],
+        &[
+            ("BLT_LOOP_INTERNAL", "1"),
+            ("BLT_LOOP_WAIT", "1"),
+            (
+                "BLT_LOOP_TEST_START_OUTPUT_GATE",
+                second_output_text.as_str(),
+            ),
+        ],
+    );
+    command.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+    let second_start = command.spawn().unwrap();
+    wait_until("second start before the old end output", || {
+        second_output_gate.join("ready").is_file()
+    });
+    assert_eq!(
+        fs::read_to_string(dir.join("run-id")).unwrap(),
+        first_run_id
+    );
+    assert!(fs::read_to_string(dir.join("queue")).unwrap().is_empty());
+    assert!(dir.join("end").is_file(), "first end moved before output");
+    assert!(
+        !state_dir_of(&s, &second).join("run").exists(),
+        "second was published before the first end output"
+    );
+    let early_stop = s.run(&["navigate", "cruise", "stop", &second], &[]);
+    assert_eq!(early_stop.status.code(), Some(2), "{early_stop:?}");
+    assert!(
+        String::from_utf8_lossy(&early_stop.stderr).contains("no cruise run is running"),
+        "{:?}",
+        early_stop.stderr
+    );
+
+    let third_out = s.root.join("replacement-third-out");
+    let out_file = fs::File::create(&third_out).unwrap();
+    let mut command = s.command(
+        &["navigate", "cruise", &third],
+        &[
+            ("BLT_LOOP_INTERNAL", "1"),
+            ("BLT_LOOP_WAIT", "1"),
+            ("BLT_LOOP_TEST_END_GATE", third_end_text.as_str()),
+            (
+                "BLT_LOOP_TEST_START_OUTPUT_GATE",
+                third_output_text.as_str(),
+            ),
+        ],
+    );
+    command.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+    let third_start = command.spawn().unwrap();
+    wait_until("third start before the end lock", || {
+        third_end_gate.join("ready").is_file()
+    });
+
+    fs::write(second_output_gate.join("open"), b"1\n").unwrap();
+    let second_output = second_start.wait_with_output().unwrap();
+    assert!(
+        second_output.status.success(),
+        "second start failed: {}",
+        String::from_utf8_lossy(&second_output.stderr)
+    );
+    assert_eq!(second_output.stderr, b"\x07", "{:?}", second_output.stderr);
+    let second_text = fs::read_to_string(&second_out).unwrap();
+    assert_eq!(
+        second_text.matches("Run ended:").count(),
+        1,
+        "{second_text}"
+    );
+    assert!(second_text.contains(&first), "{second_text}");
+    assert!(
+        second_text.contains(&format!("Added:   {second}\n")),
+        "{second_text}"
+    );
+    assert!(!dir.join("end").exists(), "first end stayed live");
+    assert_eq!(
+        fs::read_to_string(dir.join("queue")).unwrap(),
+        format!("{second}\n")
+    );
+
+    let stopped = s.ok(&["navigate", "cruise", "stop", &second], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    wait_for_path(&dir.join("end"), "second replacement end");
+    fs::write(third_end_gate.join("open"), b"1\n").unwrap();
+    wait_until("third start before the second end output", || {
+        third_output_gate.join("ready").is_file()
+    });
+    assert!(dir.join("end").is_file(), "second end moved before output");
+    assert!(fs::read_to_string(dir.join("queue")).unwrap().is_empty());
+    assert!(
+        !state_dir_of(&s, &third).join("run").exists(),
+        "third was published before the second end output"
+    );
+
+    fs::write(third_output_gate.join("open"), b"1\n").unwrap();
+    let third_output = third_start.wait_with_output().unwrap();
+    assert!(
+        third_output.status.success(),
+        "third start failed: {}",
+        String::from_utf8_lossy(&third_output.stderr)
+    );
+    assert_eq!(third_output.stderr, b"\x07", "{:?}", third_output.stderr);
+    let third_text = fs::read_to_string(&third_out).unwrap();
+    assert_eq!(third_text.matches("Run ended:").count(), 1, "{third_text}");
+    assert!(third_text.contains(&second), "{third_text}");
+    assert!(!third_text.contains(&first), "{third_text}");
+    assert!(
+        third_text.contains(&format!("Added:   {third}\n")),
+        "{third_text}"
+    );
+    assert!(!dir.join("end").exists(), "second end stayed live");
+    assert_eq!(
+        fs::read_to_string(dir.join("queue")).unwrap(),
+        format!("{third}\n")
+    );
+    let settings = fs::read_to_string(dir.join("settings")).unwrap();
+    assert!(settings.contains("profile=one\n"), "{settings}");
+    assert!(settings.contains("default_set=1\n"), "{settings}");
+    let third_run_id = fs::read_to_string(dir.join("run-id")).unwrap();
+    let run = fs::read_to_string(state_dir_of(&s, &third).join("run")).unwrap();
+    assert!(run.contains("state=running\n"), "{run}");
+    assert!(
+        run.contains(&format!("run-id={}", third_run_id.trim())),
+        "{run}"
+    );
+    let roles = fs::read_to_string(state_dir_of(&s, &third).join("roles")).unwrap();
+    assert!(roles.contains("dev\tclaude\tm-a\tlow\n"), "{roles}");
+    for entry in fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".loop-old"), "{name} left aside");
+    }
+    let mut driver = s
+        .command(&["_engine", "cruise"], &[("CRUISE_GATE", "dev")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_until("third next role dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {third}\n"))
+    });
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    open_gate(&s);
+    let _ = driver.wait();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_cruise_replacement_output_failure_keeps_the_old_end() {
+    let s = two_profile_setup("cruise-output-failure-old-end");
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let old = ended_cruise_without_stop(&s, "Output failure old end");
+    let new = s.add("Output failure new");
+    let dir = cruise_dir(&s);
+    let mut before = Vec::new();
+    for name in [
+        "end",
+        "events",
+        "events.offset",
+        "settings",
+        "queue",
+        "roster",
+        "roles",
+        "run-id",
+        "default.table",
+    ] {
+        before.push((name.to_string(), fs::read(dir.join(name)).unwrap()));
+    }
+    let devfull = fs::File::options().write(true).open("/dev/full").unwrap();
+    let output = s
+        .command(
+            &["navigate", "cruise", &new],
+            &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "1")],
+        )
+        .stdout(Stdio::from(devfull))
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "write to /dev/full succeeded"
+    );
+    for (name, bytes) in before {
+        assert_eq!(fs::read(dir.join(&name)).unwrap(), bytes, "{name} changed");
+    }
+    assert!(
+        !state_dir_of(&s, &new).join("run").exists(),
+        "failed start wrote the new issue state"
+    );
+    for entry in fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".loop-old"), "{name} left aside");
+    }
+
+    let read = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        read.status.success(),
+        "old end retry failed: {}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&read.stdout);
+    assert!(stdout.contains("Run ended:"), "{stdout}");
+    assert!(stdout.contains(&old), "{stdout}");
+    assert!(stdout.ends_with("Next: none\n"), "{stdout}");
+    assert!(!stdout.contains(&new), "{stdout}");
+    assert!(!cruise_dir(&s).exists(), "old end stayed after its retry");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_split_old_state_change_killed_between_files_stays_whole() {
+    let s = two_profile_setup("cruise-split-kill");
+    let id = s.add("Split kill");
+    cruise_prepare(&s, &id);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    s.ok(&["navigate", "cruise", &id], &env);
+    wait_until("split kill dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    for pid in engine_pids(&s.root) {
+        kill_pid(pid, 9);
+        wait_until("driver stopped", || gone(&pid.to_string()));
+    }
+    let state = state_dir_of(&s, &id);
+    let combined = fs::read(state.join("run")).unwrap();
+    let marker = combined.windows(8).position(|w| w == b"# state\n").unwrap();
+    let table = combined[..marker].to_vec();
+    fs::remove_file(state.join("roles")).unwrap();
+    fs::write(state.join("roles"), &table).unwrap();
+    fs::write(state.join("run"), &combined[marker + 8..]).unwrap();
+    let limits_before: Vec<String> = String::from_utf8_lossy(&combined[marker + 8..])
+        .lines()
+        .filter(|line| line.starts_with("limit=") || line.starts_with("audits="))
+        .map(str::to_string)
+        .collect();
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(changed.contains(&format!("Changed: {id}:")), "{changed}");
+    for pid in engine_pids(&s.root) {
+        kill_pid(pid, 9);
+        wait_until("driver stopped", || gone(&pid.to_string()));
+    }
+    fs::remove_file(state.join("roles")).unwrap();
+    fs::write(state.join("roles"), &table).unwrap();
+    let row = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(row.contains("; profile two"), "{row}");
+    open_gate(&s);
+    wait_until("split kill lead uses the new profile", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("lead codex {id}\n"))
+    });
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert!(!calls.contains(&format!("lead claude {id}\n")), "{calls}");
+    let run = fs::read_to_string(state.join("run")).unwrap();
+    for line in &limits_before {
+        assert!(run.lines().any(|found| found == line), "{line}: {run}");
+    }
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_add_waiting_for_lock_while_last_issue_stops() {
+    let s = two_profile_setup("cruise-add-last-stops");
+    let first = s.add("Last stops first");
+    let second = s.add("Last stops second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    s.ok(&["navigate", "cruise", &first], &env);
+    wait_until("last stops dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {first}\n"))
+    });
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    let marker = s.root.join("show-args");
+    let marker_sh = shell_path(&marker);
+    install_test_bin(
+        &s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = show ]; then\n  printf '%s\\n' \"$2\" >> '{marker_sh}'\nfi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+    let second_state = state_dir_of(&s, &second);
+    fs::create_dir_all(&second_state).unwrap();
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(second_state.join("issue.lock"))
+        .unwrap();
+    lock_file.lock().unwrap();
+    let out = std::thread::scope(|scope| {
+        let handle =
+            scope.spawn(|| s.ok(&["navigate", "cruise", &second, "--profile", "two"], &env));
+        wait_until("last stops command loaded the ID", || {
+            fs::read_to_string(&marker)
+                .unwrap_or_default()
+                .lines()
+                .any(|line| line == second)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        s.ok(&["navigate", "cruise", "stop", &first], &[]);
+        wait_for_path(&cruise_dir(&s).join("end"), "last stops run ended");
+        drop(lock_file);
+        handle.join().unwrap()
+    });
+    assert!(out.contains(&format!("Added:   {second}\n")), "{out}");
+    assert!(!cruise_dir(&s).join("end").exists(), "run ended: {out}");
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert_eq!(queue, format!("{second}\n"));
+    wait_until("last stops added issue starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {second}\n"))
+    });
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_waiting_add_uses_the_run_that_is_live() {
+    let s = two_profile_setup("cruise-waiting-add-run-id");
+    let first = s.add("Waiting run first");
+    let second = s.add("Waiting run second");
+    let third = s.add("Waiting run third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    s.ok(&["navigate", "cruise", &first], &env);
+    wait_until("waiting run first dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {first}\n"))
+    });
+    let first_run_id = fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap();
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    let marker = s.root.join("waiting-add-loaded");
+    let marker_sh = shell_path(&marker);
+    install_test_bin(
+        &s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = show ]; then\n  printf '%s\n' \"$2\" >> '{marker_sh}'\nfi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+    let second_state = state_dir_of(&s, &second);
+    fs::create_dir_all(&second_state).unwrap();
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(second_state.join("issue.lock"))
+        .unwrap();
+    lock_file.lock().unwrap();
+    let out = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| s.ok(&["navigate", "cruise", &second], &env));
+        wait_until("waiting add loaded the ID", || {
+            fs::read_to_string(&marker)
+                .unwrap_or_default()
+                .lines()
+                .any(|line| line == second)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        s.ok(&["navigate", "cruise", "stop", &first], &[]);
+        wait_for_path(&cruise_dir(&s).join("end"), "waiting add first run ended");
+        set_profile_value(&s, |value| value["supervisor"]["default"] = json!("two"));
+        s.ok(&["navigate", "cruise", &third], &env);
+        wait_until("waiting add replacement dev starts", || {
+            fs::read_to_string(s.root.join("cruise-calls"))
+                .unwrap_or_default()
+                .contains(&format!("dev codex {third}\n"))
+        });
+        drop(lock_file);
+        handle.join().unwrap()
+    });
+    assert!(out.contains(&format!("Added:   {second}\n")), "{out}");
+    let second_run = fs::read_to_string(second_state.join("run")).unwrap();
+    let current_run_id = fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap();
+    assert_ne!(first_run_id, current_run_id);
+    assert!(
+        second_run.contains(&format!("run-id={}", current_run_id.trim())),
+        "{second_run}"
+    );
+    let roles = fs::read_to_string(second_state.join("roles")).unwrap();
+    assert!(roles.contains("dev\tcodex\tm-b\tlow\n"), "{roles}");
+    open_gate(&s);
+    wait_until("waiting add second uses the replacement profile", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {second}\n"))
+    });
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert!(
+        !calls.contains(&format!("dev claude {second}\n")),
+        "{calls}"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_waiting_add_replans_with_the_replacement_default() {
+    let s = two_profile_setup("cruise-add-replan-default");
+    set_profile_value(&s, |value| {
+        value["supervisor"]["default"] = json!({"claude": "one"})
+    });
+    let first = s.add("Replan default first");
+    let second = s.add("Replan default second");
+    let third = s.add("Replan default third");
+    let start_env = [("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")];
+    s.ok(
+        &["navigate", "cruise", &first, "--profile", "one"],
+        &start_env,
+    );
+    let first_run_id = fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap();
+    let gate = s.root.join("add-settings-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let env = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_ADD_SETTINGS_GATE", gate_text.as_str()),
+    ];
+    let mut command = s.command(&["navigate", "cruise", &second], &env);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let add = command.spawn().unwrap();
+    wait_until("add read the run settings", || gate.join("ready").is_file());
+
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    wait_for_path(&cruise_dir(&s).join("end"), "first replan run end");
+    let end = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(end.contains("Run ended:"), "{end}");
+    assert!(!cruise_dir(&s).exists(), "first replan end stayed");
+    set_profile_value(&s, |value| value["supervisor"]["default"] = json!("two"));
+    s.ok(&["navigate", "cruise", &third], &start_env);
+    let replacement_run_id = fs::read_to_string(cruise_dir(&s).join("run-id")).unwrap();
+    assert_ne!(first_run_id, replacement_run_id);
+
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let output = add.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "add failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(&format!("Added:   {second}\n")), "{stdout}");
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert_eq!(queue, format!("{third}\n{second}\n"));
+    let roles = fs::read_to_string(state_dir_of(&s, &second).join("roles")).unwrap();
+    assert!(roles.contains("dev\tcodex\tm-b\tlow\n"), "{roles}");
+    let run = fs::read_to_string(state_dir_of(&s, &second).join("run")).unwrap();
+    assert!(
+        run.contains(&format!("run-id={}", replacement_run_id.trim())),
+        "{run}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_waiting_add_lists_profiles_of_the_replacement_run() {
+    let s = two_profile_setup("cruise-add-replan-no-default");
+    let first = s.add("Replan no default first");
+    let second = s.add("Replan no default second");
+    let third = s.add("Replan no default third");
+    let start_env = [("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")];
+    s.ok(&["navigate", "cruise", &first], &start_env);
+    let gate = s.root.join("add-settings-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let env = [
+        ("BLT_LOOP_INTERNAL", "1"),
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_ADD_SETTINGS_GATE", gate_text.as_str()),
+    ];
+    let mut command = s.command(&["navigate", "cruise", &second], &env);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let add = command.spawn().unwrap();
+    wait_until("add read the run settings", || gate.join("ready").is_file());
+
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    wait_for_path(&cruise_dir(&s).join("end"), "first no-default run end");
+    let end = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(end.contains("Run ended:"), "{end}");
+    assert!(!cruise_dir(&s).exists(), "first no-default end stayed");
+    set_profile_value(&s, |value| {
+        value["supervisor"]["default"] = json!({"claude": "one"})
+    });
+    s.ok(
+        &["navigate", "cruise", &third, "--profile", "one"],
+        &start_env,
+    );
+
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let output = add.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--profile: no default profile for the agent; profiles: one, two"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("the saved default roles of the run are not valid"),
+        "{stderr}"
+    );
+    let queue = fs::read_to_string(cruise_dir(&s).join("queue")).unwrap();
+    assert_eq!(queue, format!("{third}\n"));
+    assert!(
+        !state_dir_of(&s, &second).join("run").exists(),
+        "refused add wrote issue state"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_finish_rereads_a_queued_issue_state() {
+    let s = cruise_setup(
+        "cruise-finish-recheck",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Finish recheck");
+    cruise_prepare(&s, &id);
+    let gate = s.root.join("finish-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let env = [
+        ("CRUISE_GATE", "dev"),
+        ("BLT_LOOP_WAIT", "1"),
+        ("BLT_LOOP_TEST_FINISH_GATE", gate_text.as_str()),
+    ];
+    s.ok(&["navigate", "cruise", &id], &env);
+    wait_until("finish recheck dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {id}\n"))
+    });
+    s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    wait_until("finish recheck driver is before its end write", || {
+        gate.join("ready").is_file()
+    });
+    let added = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(added.contains(&format!("Added:   {id}\n")), "{added}");
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    wait_until("finish recheck issue starts again", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .matches(&format!("dev claude {id}\n"))
+            .count()
+            >= 2
+    });
+    assert!(
+        !cruise_dir(&s).join("end").exists(),
+        "driver ended a run with a live queued issue"
+    );
+    s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    wait_for_path(&cruise_dir(&s).join("end"), "finish recheck cleanup end");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_default_name_with_line_break_is_kept_whole() {
+    let s = cruise_setup(
+        "cruise-default-newline",
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two\nnight": named_profile("a", json!("b"), "a", "a")
+    });
+    let file = cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!("two\nnight"),
+    );
+    s.write_loop_file(&file);
+    let first = s.add("Default newline first");
+    let second = s.add("Default newline second");
+    let third = s.add("Default newline third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    s.ok(&["navigate", "cruise", &first, "--profile", "one"], &env);
+    wait_until("default newline dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {first}\n"))
+    });
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &first,
+            &second,
+            "--profile",
+            "two\nnight",
+        ],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(out.contains(&format!("Changed: {first}:")), "{out}");
+    assert!(out.contains(&format!("Added:   {second}\n")), "{out}");
+    assert!(!out.contains("; profile"), "{out}");
+    for id in [&first, &second] {
+        let stored = fs::read_to_string(state_dir_of(&s, id).join("roles")).unwrap();
+        assert!(!stored.contains("# choice profile"), "{stored}");
+        assert!(stored.contains("dev\tcodex\tm-b\tlow\n"), "{stored}");
+    }
+    let added = s.ok(&["navigate", "cruise", &third], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(added.contains(&format!("Added:   {third}\n")), "{added}");
+    assert!(!added.contains("; profile"), "{added}");
+    let stored = fs::read_to_string(state_dir_of(&s, &third).join("roles")).unwrap();
+    assert!(stored.contains("dev\tcodex\tm-b\tlow\n"), "{stored}");
+    assert!(stored.contains("profile=\\0two\\nnight\n"), "{stored}");
+    assert!(!stored.contains("# choice profile"), "{stored}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_add_refuses_a_bad_saved_default_table() {
+    let s = two_profile_setup("cruise-bad-default-table");
+    let first = s.add("Bad default first");
+    let second = s.add("Bad default second");
+    let third = s.add("Bad default third");
+    for id in [&first, &second, &third] {
+        cruise_prepare(&s, id);
+    }
+    let env = [("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")];
+    s.ok(&["navigate", "cruise", &first], &env);
+    wait_until("bad default dev starts", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {first}\n"))
+    });
+    let dir = cruise_dir(&s);
+    let table = dir.join("default.table");
+    let good = fs::read(&table).unwrap();
+    let queue = dir.join("queue");
+    let queue_before = fs::read(&queue).unwrap();
+    let second_state = state_dir_of(&s, &second);
+    for case in 0..4 {
+        let _ = fs::remove_dir(&table);
+        let _ = fs::remove_file(&table);
+        match case {
+            0 => {}
+            1 => fs::write(&table, b"").unwrap(),
+            2 => fs::write(&table, b"not a role table\n").unwrap(),
+            _ => fs::create_dir(&table).unwrap(),
+        }
+        for extra in [&[][..], &["--role", "dev=b"][..]] {
+            let mut args = vec!["navigate", "cruise", second.as_str()];
+            args.extend_from_slice(extra);
+            let err = s.refused(
+                &args,
+                &[("BLT_LOOP_WAIT", "1")],
+                "the saved default roles of the run are not valid",
+            );
+            assert!(err.contains("no issue is added"), "case {case}: {err}");
+            assert_eq!(fs::read(&queue).unwrap(), queue_before, "case {case}");
+            assert!(!second_state.join("run").exists(), "case {case}");
+        }
+    }
+    let added = s.ok(
+        &["navigate", "cruise", &second, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
+    let _ = fs::remove_dir(&table);
+    fs::write(&table, &good).unwrap();
+    let added = s.ok(&["navigate", "cruise", &third], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(added.contains(&format!("Added:   {third}\n")), "{added}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
 }

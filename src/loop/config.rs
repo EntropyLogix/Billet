@@ -160,6 +160,7 @@ pub struct LoopFile {
     pub present: bool,
     pub problems: Vec<u8>,
     pub value: Option<J>,
+    pub raw: Option<J>,
 }
 
 impl LoopFile {
@@ -257,21 +258,56 @@ fn entry_one(p: &str, value: &J, out: &mut Vec<String>) {
     }
 }
 
-fn entry(p: &str, value: &J, out: &mut Vec<String>) {
+pub(crate) fn valid_agent_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "none"
+        && !name.chars().any(|c| {
+            c == ','
+                || c == '='
+                || c.is_whitespace()
+                || matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
+        })
+}
+
+fn entry_item(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
     match value {
-        J::Arr(items) => {
-            if items.is_empty() {
-                out.push(format!("{p}: empty list; give at least one role entry"));
+        J::Str(name) => {
+            if named.iter().any(|(known, _)| known == name) {
+                return;
             }
-            for (i, item) in items.iter().enumerate() {
-                entry_one(&format!("{p}[{i}]"), item, out);
+            if named.is_empty() {
+                out.push(format!(
+                    "{p}: no agent named {}; the file has no named agents",
+                    tojson(name)
+                ));
+            } else {
+                let names: Vec<&str> = named.iter().map(|(known, _)| known.as_str()).collect();
+                out.push(format!(
+                    "{p}: no agent named {}; names: {}",
+                    tojson(name),
+                    names.join(", ")
+                ));
             }
         }
         _ => entry_one(p, value, out),
     }
 }
 
-fn audit(p: &str, value: &J, out: &mut Vec<String>) {
+fn entry(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
+    match value {
+        J::Arr(items) => {
+            if items.is_empty() {
+                out.push(format!("{p}: empty list; give at least one role entry"));
+            }
+            for (i, item) in items.iter().enumerate() {
+                entry_item(&format!("{p}[{i}]"), item, named, out);
+            }
+        }
+        _ => entry_item(p, value, named, out),
+    }
+}
+
+fn audit(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
     let Some(fields) = value.fields() else {
         out.push(format!("{p}: not a JSON object"));
         return;
@@ -282,14 +318,14 @@ fn audit(p: &str, value: &J, out: &mut Vec<String>) {
         }
     }
     match value.get("lead") {
-        Some(lead) => entry(&format!("{p}.lead"), lead, out),
+        Some(lead) => entry(&format!("{p}.lead"), lead, named, out),
         None => out.push(format!("{p}: no \"lead\" key")),
     }
     match value.get("extra") {
         None => out.push(format!("{p}: no \"extra\" key")),
         Some(J::Arr(items)) => {
             for (i, item) in items.iter().enumerate() {
-                entry(&format!("{p}.extra[{i}]"), item, out);
+                entry(&format!("{p}.extra[{i}]"), item, named, out);
             }
         }
         Some(_) => out.push(format!("{p}.extra: not a JSON array")),
@@ -302,7 +338,7 @@ fn whole(value: &J, max: f64) -> bool {
         .is_some_and(|n| !(n < 1.0 || n != n.floor() || n > max))
 }
 
-fn profile(p: &str, value: &J, out: &mut Vec<String>) {
+fn profile(p: &str, value: &J, named: &[(String, J)], out: &mut Vec<String>) {
     let Some(fields) = value.fields() else {
         out.push(format!("{p}: not a JSON object"));
         return;
@@ -366,11 +402,11 @@ fn profile(p: &str, value: &J, out: &mut Vec<String>) {
     }
     for role in ["designer", "architect", "dev", "gate", "closer"] {
         if let Some(item) = value.get(role) {
-            entry(&format!("{p}.{role}"), item, out);
+            entry(&format!("{p}.{role}"), item, named, out);
         }
     }
     if let Some(item) = value.get("audit") {
-        audit(&format!("{p}.audit"), item, out);
+        audit(&format!("{p}.audit"), item, named, out);
     }
 }
 
@@ -380,8 +416,25 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
         return;
     };
     for (key, _) in fields {
-        if key != "default" && key != "profiles" {
+        if key != "default" && key != "profiles" && key != "agents" {
             out.push(format!("supervisor: unknown key {}", tojson(key)));
+        }
+    }
+    let named: &[(String, J)] = s.get("agents").and_then(J::fields).unwrap_or(&[]);
+    if let Some(agents) = s.get("agents") {
+        match agents.fields() {
+            None => out.push("supervisor.agents: not a JSON object".into()),
+            Some(entries) => {
+                for (name, item) in entries {
+                    let path = format!("supervisor.agents.{name}");
+                    if !valid_agent_name(name) {
+                        out.push(format!(
+                            "{path}: bad agent name; an agent name is not empty, not \"none\", and has no comma, \"=\", white space or control character"
+                        ));
+                    }
+                    entry_one(&path, item, out);
+                }
+            }
         }
     }
     let profiles = s.get("profiles");
@@ -396,7 +449,7 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
         }
         Some(_) => {
             for (name, item) in profile_object.unwrap_or_default() {
-                profile(&format!("supervisor.profiles.{name}"), item, out);
+                profile(&format!("supervisor.profiles.{name}"), item, named, out);
             }
         }
     }
@@ -439,7 +492,20 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
         Some(_) => out.push("supervisor.default: not a text or a JSON object".into()),
     }
     if !chosen.is_empty() && missing(chosen) {
-        out.push(format!("--profile: no profile named {}", tojson(chosen)));
+        let names: Vec<String> = s
+            .get("profiles")
+            .and_then(J::fields)
+            .map(|items| items.iter().map(|(name, _)| name.clone()).collect())
+            .unwrap_or_default();
+        let list = if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        };
+        out.push(format!(
+            "--profile: no profile named {}; profiles: {list}",
+            tojson(chosen)
+        ));
     }
 }
 
@@ -553,6 +619,7 @@ pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
         present: false,
         problems: Vec::new(),
         value: None,
+        raw: None,
     };
     let Some(fs_path) = file.fs_path(root) else {
         return file;
@@ -574,6 +641,7 @@ pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
     }
     let value = values.remove(0);
     let problems = loop_problems(&value, chosen);
+    file.raw = Some(value.clone());
     if !problems.is_empty() {
         file.problems = lines_with(&problems.join("\n"), |line| format!("- {line}"));
         return file;
@@ -679,12 +747,7 @@ pub(crate) fn mode_block(
     }
 }
 
-pub(crate) fn role_row<'a>(
-    table: &mut String,
-    agents: &mut BTreeSet<&'a str>,
-    role: &str,
-    item: &'a J,
-) {
+pub(crate) fn role_row(table: &mut String, agents: &mut BTreeSet<String>, role: &str, item: &J) {
     let model = item.get("model").and_then(J::str).unwrap_or_default();
     let effort = item.get("effort").and_then(J::str).unwrap_or_default();
     let peak = item
@@ -702,27 +765,95 @@ pub(crate) fn role_row<'a>(
         Some(J::Arr(list)) if !list.is_empty() => {
             for agent in list {
                 let agent = agent.str().unwrap_or_default();
-                agents.insert(agent);
+                agents.insert(agent.to_string());
                 let _ = writeln!(table, "{}", row(agent));
             }
         }
         _ => {
             let agent = item.get("agent").and_then(J::str).unwrap_or_default();
-            agents.insert(agent);
+            agents.insert(agent.to_string());
             let _ = writeln!(table, "{}", row(agent));
         }
     }
 }
 
-fn role_entries<'a>(table: &mut String, agents: &mut BTreeSet<&'a str>, role: &str, item: &'a J) {
+fn role_item(
+    table: &mut String,
+    agents: &mut BTreeSet<String>,
+    role: &str,
+    item: &J,
+    named: &[(String, J)],
+) {
     match item {
+        J::Str(name) => {
+            if let Some((_, entry)) = named.iter().find(|(known, _)| known == name) {
+                role_row(table, agents, role, entry);
+            }
+        }
         J::Arr(items) if !items.is_empty() => {
             for entry in items {
-                role_row(table, agents, role, entry);
+                role_item(table, agents, role, entry, named);
             }
         }
         _ => role_row(table, agents, role, item),
     }
+}
+
+fn role_entries(
+    table: &mut String,
+    agents: &mut BTreeSet<String>,
+    role: &str,
+    item: &J,
+    named: &[(String, J)],
+) {
+    role_item(table, agents, role, item, named);
+}
+
+pub(crate) fn entry_rows(
+    role: &str,
+    item: &J,
+    named: &[(String, J)],
+) -> (Vec<String>, BTreeSet<String>) {
+    let mut table = String::new();
+    let mut agents = BTreeSet::new();
+    role_item(&mut table, &mut agents, role, item, named);
+    let rows = table.lines().map(str::to_string).collect();
+    (rows, agents)
+}
+
+fn setting_row(
+    out: &mut impl Write,
+    name: &[u8],
+    agent: &[u8],
+    model: &[u8],
+    effort: &[u8],
+    peak: &[u8],
+) -> io::Result<()> {
+    out.write_all(b"  ")?;
+    out.write_all(name)?;
+    for _ in name.len()..10 {
+        out.write_all(b" ")?;
+    }
+    out.write_all(b" ")?;
+    out.write_all(agent)?;
+    out.write_all(b", ")?;
+    out.write_all(if model.is_empty() {
+        b"default model"
+    } else {
+        model
+    })?;
+    out.write_all(b", ")?;
+    out.write_all(if effort.is_empty() {
+        b"default effort"
+    } else {
+        effort
+    })?;
+    if !peak.is_empty() {
+        out.write_all(b", peak hours ")?;
+        out.write_all(peak)?;
+        out.write_all(b" UTC")?;
+    }
+    out.write_all(b"\n")
 }
 
 pub(crate) fn role_rows(out: &mut impl Write, table: &[u8]) -> io::Result<()> {
@@ -730,39 +861,83 @@ pub(crate) fn role_rows(out: &mut impl Write, table: &[u8]) -> io::Result<()> {
         let mut fields = line.split(|b| *b == b'\t');
         let role = fields.next().unwrap_or_default();
         let agent = fields.next().unwrap_or_default();
+        if role.starts_with(b"#") {
+            continue;
+        }
         if role == b"profile" {
             out.write_all(agent)?;
             out.write_all(b"\n")?;
             continue;
         }
-        out.write_all(b"  ")?;
-        out.write_all(role)?;
-        for _ in role.len()..10 {
-            out.write_all(b" ")?;
-        }
-        out.write_all(b" ")?;
-        out.write_all(agent)?;
-        out.write_all(b", ")?;
         let model = fields.next().unwrap_or_default();
-        out.write_all(if model.is_empty() {
-            b"default model"
-        } else {
-            model
-        })?;
-        out.write_all(b", ")?;
         let effort = fields.next().unwrap_or_default();
-        out.write_all(if effort.is_empty() {
-            b"default effort"
-        } else {
-            effort
-        })?;
         let peak = fields.next().unwrap_or_default();
-        if !peak.is_empty() {
-            out.write_all(b", peak hours ")?;
-            out.write_all(peak)?;
-            out.write_all(b" UTC")?;
+        setting_row(out, role, agent, model, effort, peak)?;
+    }
+    Ok(())
+}
+
+fn readable_agent_list(item: &J) -> Option<Vec<String>> {
+    item.fields()?;
+    let mut agents = Vec::new();
+    match item.get("agent")? {
+        J::Arr(list) => {
+            if list.is_empty() {
+                return None;
+            }
+            for entry in list {
+                let name = entry.str()?;
+                if name.is_empty() {
+                    return None;
+                }
+                agents.push(name.to_string());
+            }
         }
-        out.write_all(b"\n")?;
+        other => {
+            let name = other.str()?;
+            if name.is_empty() {
+                return None;
+            }
+            agents.push(name.to_string());
+        }
+    }
+    Some(agents)
+}
+
+fn named_agents_block(
+    out: &mut impl Write,
+    supervisor: &J,
+    agents: &mut BTreeSet<String>,
+) -> io::Result<()> {
+    if supervisor.get("agents").is_none() {
+        return Ok(());
+    }
+    out.write_all(b"Agents:\n")?;
+    let Some(entries) = supervisor.get("agents").and_then(J::fields) else {
+        return Ok(());
+    };
+    for (name, item) in entries {
+        let Some(list) = readable_agent_list(item) else {
+            continue;
+        };
+        for agent in &list {
+            agents.insert(agent.clone());
+        }
+        let model = item.get("model").and_then(J::str).unwrap_or_default();
+        let effort = item.get("effort").and_then(J::str).unwrap_or_default();
+        let peak = item
+            .get("peak_hours")
+            .and_then(crate::peak::canonical_json)
+            .unwrap_or_default();
+        let names = list.join(", ");
+        setting_row(
+            out,
+            name.as_bytes(),
+            names.as_bytes(),
+            model.as_bytes(),
+            effort.as_bytes(),
+            peak.as_bytes(),
+        )?;
     }
     Ok(())
 }
@@ -877,7 +1052,7 @@ fn skill_file(agent: &str, root: &Path) -> Option<Vec<u8>> {
     })
 }
 
-pub(crate) fn agent_problems(agents: &BTreeSet<&str>, root: &Path) -> Vec<u8> {
+pub(crate) fn agent_problems(agents: &BTreeSet<String>, root: &Path) -> Vec<u8> {
     let mut out = Vec::new();
     for agent in agents {
         if on_path(agent, Some(root)).is_none() {
@@ -898,7 +1073,12 @@ pub(crate) fn agent_problems(agents: &BTreeSet<&str>, root: &Path) -> Vec<u8> {
     out
 }
 
-pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
+#[cfg(test)]
+pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<String>) {
+    profile_table_with(&[], item)
+}
+
+pub(crate) fn profile_table_with(named: &[(String, J)], item: &J) -> (String, BTreeSet<String>) {
     let mut table = String::new();
     let mut agents = BTreeSet::new();
     role_entries(
@@ -906,21 +1086,24 @@ pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
         &mut agents,
         "designer",
         item.get("designer").unwrap_or(&J::Null),
+        named,
     );
     role_entries(
         &mut table,
         &mut agents,
         "architect",
         item.get("architect").unwrap_or(&J::Null),
+        named,
     );
     role_entries(
         &mut table,
         &mut agents,
         "dev",
         item.get("dev").unwrap_or(&J::Null),
+        named,
     );
     if let Some(gate) = item.get("gate") {
-        role_entries(&mut table, &mut agents, "gate", gate);
+        role_entries(&mut table, &mut agents, "gate", gate, named);
     }
     let audit = item.get("audit").unwrap_or(&J::Null);
     role_entries(
@@ -928,6 +1111,7 @@ pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
         &mut agents,
         "lead",
         audit.get("lead").unwrap_or(&J::Null),
+        named,
     );
     if let Some(J::Arr(extras)) = audit.get("extra") {
         for (index, extra) in extras.iter().enumerate() {
@@ -936,6 +1120,7 @@ pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
                 &mut agents,
                 &format!("audit-{}", index + 2),
                 extra,
+                named,
             );
         }
     }
@@ -944,16 +1129,19 @@ pub(crate) fn profile_table(item: &J) -> (String, BTreeSet<&'_ str>) {
         &mut agents,
         "closer",
         item.get("closer").unwrap_or(&J::Null),
+        named,
     );
     (table, agents)
 }
 
-fn profile_rows<'a>(out: &mut impl Write, supervisor: &'a J) -> io::Result<BTreeSet<&'a str>> {
+fn profile_rows(out: &mut impl Write, supervisor: &J) -> io::Result<BTreeSet<String>> {
     let mut table = String::new();
     let mut agents = BTreeSet::new();
-    let Some(profiles) = supervisor.get("profiles").and_then(J::fields) else {
-        return Ok(agents);
-    };
+    let named: &[(String, J)] = supervisor.get("agents").and_then(J::fields).unwrap_or(&[]);
+    let profiles = supervisor
+        .get("profiles")
+        .and_then(J::fields)
+        .unwrap_or_default();
     for (name, item) in profiles {
         let mark = match supervisor.get("default") {
             Some(J::Str(default)) => {
@@ -1010,11 +1198,12 @@ fn profile_rows<'a>(out: &mut impl Write, supervisor: &'a J) -> io::Result<BTree
             table,
             "profile\tProfile {name}{mark}, rounds: {rounds}{parallel}{sessions}"
         );
-        let (rows, more) = profile_table(item);
+        let (rows, more) = profile_table_with(named, item);
         table.push_str(&rows);
         agents.extend(more);
     }
     role_rows(out, table.as_bytes())?;
+    named_agents_block(out, supervisor, &mut agents)?;
     Ok(agents)
 }
 
@@ -1100,8 +1289,17 @@ fn settings_block(
             out,
             &[b"Profile: none: work refuses the file until its problems are corrected"],
         )?;
+        let mut agents = BTreeSet::new();
+        if let Some(supervisor) = file.raw.as_ref().and_then(|value| value.get("supervisor")) {
+            named_agents_block(out, supervisor, &mut agents)?;
+        }
         parts_line(out, &[b"Problems:"])?;
-        return indented(out, &file.problems);
+        indented(out, &file.problems)?;
+        let install = agent_problems(&agents, root);
+        if !install.is_empty() {
+            indented(out, &install)?;
+        }
+        return Ok(());
     }
     if let Some(model) = file.navigator_model() {
         parts_line(out, &[b"Navigator model: ", model.as_bytes()])?;
@@ -1429,7 +1627,7 @@ mod tests {
             .unwrap()[0];
         assert_eq!(
             loop_problems(value, "z").last().unwrap(),
-            "--profile: no profile named \"z\""
+            "--profile: no profile named \"z\"; profiles: p"
         );
     }
 
@@ -1495,7 +1693,7 @@ mod tests {
                 .unwrap()[0]
                 .clone();
         let mut problems = Vec::new();
-        profile("p", &listed, &mut problems);
+        profile("p", &listed, &[], &mut problems);
         assert!(
             problems
                 .iter()
@@ -1511,7 +1709,7 @@ mod tests {
         )
         .unwrap()[0];
         let mut problems = Vec::new();
-        profile("p", value, &mut problems);
+        profile("p", value, &[], &mut problems);
         assert!(
             problems
                 .iter()

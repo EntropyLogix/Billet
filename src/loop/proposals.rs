@@ -1,4 +1,4 @@
-use crate::issue::{self, Issue};
+use crate::issue::Issue;
 use crate::report::epoch;
 use crate::session_state::SessionState;
 use crate::status;
@@ -75,7 +75,7 @@ fn prefix(issue: &Issue) -> String {
 
 fn loop_started(issue: &Issue) -> String {
     let state = SessionState::new(issue);
-    let started = issue::value(&state.run_file, "started").unwrap_or_default();
+    let started = state.run_value("started").unwrap_or_default();
     if !started.is_empty() {
         return started;
     }

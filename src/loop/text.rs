@@ -28,11 +28,15 @@ pub const USAGE: &str = r#"Usage:
                                   --audit-only: audit and report only;
                                   --no-audit: take without audit, only
                                   when the person said so
-  blt-loop work ID [--profile NAME] [--rounds N]
+  blt-loop work ID [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--rounds N]
                                   supervisor: run the whole loop for one issue
                                   in one background engine;
-                                  --profile NAME: that profile; else the
-                                  default of your agent (loop file);
+                                  --profile NAME: that profile for the new run;
+                                  else the default of your agent (loop file);
+                                  --role ROLE=NAME[,NAME...]: role entries from
+                                  named agents in the loop file (repeat per role);
+                                  --profile and --role apply only to the IDs of
+                                  the same command;
                                   N limits contract audits and review rounds,
                                   each on its own (default: "rounds" of the
                                   profile, else 3)
@@ -75,12 +79,14 @@ Internal forms, for agents, not for people:
     blt-loop session answer ID QUESTION-FILE
     blt-loop session stop ID
     blt-loop session probe AGENT MODEL EFFORT
-    blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak]
+    blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak]
                                   navigator: run the loop in one background
                                   engine; waits, prints events, stops and
-                                  Next; --parallel N runs up to N issues at
-                                  the same time; --rounds N sets the limits;
-                                  --allow-peak allows peak hours for one run
+                                  Next; --profile and --role apply to the IDs
+                                  of this command; --parallel N runs up to N
+                                  issues at the same time; --rounds N sets the
+                                  limits; --allow-peak allows peak hours for
+                                  one run
     blt-loop navigate cruise stop [ID...]
                                   navigator: stop the running sessions of
                                   those issues and take them out of the run

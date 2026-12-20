@@ -1,7 +1,7 @@
 use crate::config;
 use crate::issue::{self, Issue};
 use crate::session::{self, Form, Run};
-use crate::session_state::{SessionState, set_value};
+use crate::session_state::{self, SessionState};
 use crate::signal::{self, SignalMode};
 use crate::{close, close_lock, engine, status, text};
 use std::ffi::{OsStr, OsString};
@@ -10,7 +10,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const USAGE: &[u8] = b"usage: blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]";
+const USAGE: &[u8] = b"usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]";
 
 fn deny(message: &[u8], lines: &[Vec<u8>]) -> u8 {
     close::refuse_lines(message, lines)
@@ -19,6 +19,7 @@ fn deny(message: &[u8], lines: &[Vec<u8>]) -> u8 {
 struct Options {
     ids: Vec<String>,
     profile: Option<String>,
+    roles: Vec<session::RoleOption>,
     parallel: Option<String>,
     rounds: Option<String>,
     allow_peak: bool,
@@ -28,6 +29,7 @@ fn parse_options(args: &[OsString]) -> Result<Options, u8> {
     let mut options = Options {
         ids: Vec::new(),
         profile: None,
+        roles: Vec::new(),
         parallel: None,
         rounds: None,
         allow_peak: false,
@@ -42,6 +44,18 @@ fn parse_options(args: &[OsString]) -> Result<Options, u8> {
                 }
                 options.allow_peak = true;
                 index += 1;
+            }
+            b"--role" => {
+                if index + 1 >= args.len() {
+                    return Err(deny(USAGE, &[]));
+                }
+                let value = args[index + 1].as_encoded_bytes();
+                let text = String::from_utf8_lossy(value).into_owned();
+                match session::parse_role_option(&text, &options.roles) {
+                    Ok(option) => options.roles.push(option),
+                    Err(message) => return Err(deny(message.as_bytes(), &[])),
+                }
+                index += 2;
             }
             b"--profile" | b"--parallel" | b"--rounds" => {
                 if index + 1 >= args.len() {
@@ -123,7 +137,7 @@ fn role_label(role: &str) -> &str {
     engine::role_label(role)
 }
 
-fn busy_issue(issue: &Issue) -> Option<u8> {
+fn issue_is_busy(issue: &Issue) -> bool {
     let state = SessionState::new(issue);
     let active_run = state.run_state() == "running";
     let running = state
@@ -131,11 +145,12 @@ fn busy_issue(issue: &Issue) -> Option<u8> {
         .iter()
         .any(|dir| state.session_running(dir));
     if !active_run && !running {
-        return None;
+        return false;
     }
-    if active_run && state.run_kind() == "cruise" && !running {
-        return None;
-    }
+    !(active_run && state.run_kind() == "cruise" && !running)
+}
+
+fn busy_issue_denial(issue: &Issue) -> u8 {
     let message = format!(
         "{} has a running run or session; cruise starts no second one.",
         issue.id
@@ -145,7 +160,11 @@ fn busy_issue(issue: &Issue) -> Option<u8> {
         issue.id, issue.id
     )
     .into_bytes();
-    Some(deny(message.as_bytes(), &[next]))
+    deny(message.as_bytes(), &[next])
+}
+
+fn busy_issue(issue: &Issue) -> Option<u8> {
+    issue_is_busy(issue).then(|| busy_issue_denial(issue))
 }
 
 fn load_issue(root: &Path, blt_dir: Option<&[u8]>, id: &str) -> Result<Issue, u8> {
@@ -160,40 +179,29 @@ fn read_settings(path: &Path) -> Vec<(String, String)> {
     engine::read_settings(path)
 }
 
-fn write_queue(paths: &engine::CruisePaths, ids: &[String]) -> io::Result<()> {
-    engine::with_queue_lock(paths, || engine::write_queue(paths, ids))?
+#[derive(Debug)]
+struct Retry;
+
+impl std::fmt::Display for Retry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the cruise run changed")
+    }
 }
 
-fn append_queue(paths: &engine::CruisePaths, add: &[String]) -> io::Result<Vec<String>> {
-    engine::with_queue_lock(paths, || -> io::Result<Vec<String>> {
-        let mut ids = engine::read_queue(paths);
-        let mut roster = engine::read_roster(paths);
-        let mut already = Vec::new();
-        for id in add {
-            if ids.contains(id) {
-                already.push(id.clone());
-            } else {
-                ids.push(id.clone());
-                if !roster.contains(id) {
-                    roster.push(id.clone());
-                }
-            }
-        }
-        engine::write_roster(paths, &roster)?;
-        engine::write_queue(paths, &ids)?;
-        Ok(already)
-    })?
+impl std::error::Error for Retry {}
+
+fn retry() -> io::Error {
+    io::Error::other(Retry)
 }
 
-fn new_issue_state(
-    issue: &Issue,
-    roles: &session::Roles,
-    table: &[u8],
-    limit: &str,
-    started: &str,
-    run_id: Option<&str>,
-) -> io::Result<()> {
-    engine::reset_issue_state(issue, "cruise", table, roles, limit, started, run_id)
+fn is_retry(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Retry>())
+}
+
+fn with_choice(state: &SessionState, row: String) -> String {
+    let bytes = state.roles_bytes().unwrap_or_default();
+    let choice = session::choice_from_bytes(&bytes);
+    format!("{row}{}", session::choice_suffix(&choice))
 }
 
 fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) -> Option<String> {
@@ -206,13 +214,19 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) ->
     }
     if let Some(stop) = engine::read_stop(&state) {
         if stop.is_question() {
-            return Some(format!(
-                "  {id}  {}, round {}, stop: question",
-                role_label(stop.question_role()),
-                stop.round
+            return Some(with_choice(
+                &state,
+                format!(
+                    "  {id}  {}, round {}, stop: question",
+                    role_label(stop.question_role()),
+                    stop.round
+                ),
             ));
         }
-        return Some(format!("  {id}  stop: {}", stop.short_kind()));
+        return Some(with_choice(
+            &state,
+            format!("  {id}  stop: {}", stop.short_kind()),
+        ));
     }
     for dir in state.session_dirs() {
         if state.session_running(&dir) {
@@ -220,43 +234,61 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) ->
             let role = issue::value(&info, "role").unwrap_or_default();
             let round = issue::value(&info, "round").unwrap_or_default();
             let agent = issue::value(&info, "agent").unwrap_or_default();
-            return Some(format!(
-                "  {id}  {}, round {round}, running ({agent})",
-                role_label(&role)
+            return Some(with_choice(
+                &state,
+                format!(
+                    "  {id}  {}, round {round}, running ({agent})",
+                    role_label(&role)
+                ),
             ));
         }
     }
     let waiting = engine::peak_wait_active(&issue, &state, loop_name);
     if let Some(marker) = waiting.iter().min_by_key(|marker| marker.time.clone()) {
-        return Some(format!(
-            "  {id}  waits until {} ({})",
-            marker.time, marker.agent
+        return Some(with_choice(
+            &state,
+            format!("  {id}  waits until {} ({})", marker.time, marker.agent),
         ));
     }
     if let Some(waiting) = engine::progress_get(&state, "waiting-close")
         && !waiting.is_empty()
         && let Some(holder) = waiting.rsplit('|').next()
     {
-        return Some(format!("  {id}  waits for the close of {holder}"));
+        return Some(with_choice(
+            &state,
+            format!("  {id}  waits for the close of {holder}"),
+        ));
     }
     if let Some(agent) = engine::waiting_agent(&state) {
-        return Some(format!("  {id}  waits for agent {agent}"));
+        return Some(with_choice(
+            &state,
+            format!("  {id}  waits for agent {agent}"),
+        ));
     }
     if engine::peak_wait_pending(&issue, &state, loop_name)
         || (state.session_dirs().is_empty()
             && engine::progress_get(&state, "started").as_deref() != Some("1"))
     {
-        return Some(format!("  {id}  waits for a free place"));
+        return Some(with_choice(
+            &state,
+            format!("  {id}  waits for a free place"),
+        ));
     }
     let role = engine::progress_get(&state, "last-role").unwrap_or_default();
     let round = engine::progress_get(&state, "last-round").unwrap_or_default();
     let agent = engine::progress_get(&state, "last-agent").unwrap_or_default();
     if role.is_empty() {
-        Some(format!("  {id}  waits for a free place"))
+        Some(with_choice(
+            &state,
+            format!("  {id}  waits for a free place"),
+        ))
     } else {
-        Some(format!(
-            "  {id}  {}, round {round}, running ({agent})",
-            role_label(&role)
+        Some(with_choice(
+            &state,
+            format!(
+                "  {id}  {}, round {round}, running ({agent})",
+                role_label(&role)
+            ),
         ))
     }
 }
@@ -442,11 +474,11 @@ fn has_stop_line(events: &[u8]) -> bool {
 
 fn ended_run_read(
     paths: &engine::CruisePaths,
+    run_id: Option<&str>,
     signal_mode: SignalMode,
     stop_signaled: &mut bool,
 ) -> io::Result<()> {
-    let run_id = engine::read_run_id(paths);
-    let mut end = engine::take_cruise_end(paths, run_id.as_deref(), &paths.offset)?;
+    let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
     if !end.taken {
         let mut stdout = io::stdout().lock();
         stdout.write_all(b"Next: none\n")?;
@@ -468,6 +500,768 @@ fn ended_run_read(
     Ok(())
 }
 
+fn supervisor_profile_names(sup: Option<&crate::json::J>) -> Vec<String> {
+    sup.and_then(|s| s.get("profiles"))
+        .and_then(crate::json::J::fields)
+        .map(|items| items.iter().map(|(name, _)| name.clone()).collect())
+        .unwrap_or_default()
+}
+
+fn run_profile_names(root: &Path, file: Option<&config::LoopFile>) -> Vec<String> {
+    if let Some(file) = file {
+        return supervisor_profile_names(
+            file.value
+                .as_ref()
+                .and_then(|value| value.get("supervisor")),
+        );
+    }
+    let current = config::read_loop_file(root, "");
+    supervisor_profile_names(
+        current
+            .value
+            .as_ref()
+            .and_then(|value| value.get("supervisor")),
+    )
+}
+
+fn agent_denial(file_path: &[u8], problems: &[u8], loop_name: &[u8]) -> u8 {
+    let mut message = b"the loop file ".to_vec();
+    message.extend_from_slice(file_path);
+    message.extend_from_slice(b" is not valid:");
+    let mut lines: Vec<Vec<u8>> = text::lines(problems).map(|line| line.to_vec()).collect();
+    let mut next = b"Next: the person runs ".to_vec();
+    next.extend_from_slice(loop_name);
+    next.extend_from_slice(b" config, or corrects the file by hand");
+    lines.push(next);
+    deny(&message, &lines)
+}
+
+struct RunDefaults {
+    new_format: bool,
+    has_supervisor: bool,
+    has_default: bool,
+    profile: String,
+    why: String,
+    table: String,
+    rounds: String,
+    sessions: String,
+    run_rounds_set: bool,
+    run_rounds: String,
+    started: String,
+    file_text: String,
+}
+
+fn run_defaults(
+    settings: &[(String, String)],
+    default_table: &[u8],
+    roles_table: &[u8],
+) -> RunDefaults {
+    let new_format = engine::setting_value(settings, "default_known") == "1";
+    if new_format {
+        let table = String::from_utf8_lossy(default_table).into_owned();
+        let profile =
+            session_state::decode_profile_name(&engine::setting_value(settings, "default_profile"));
+        let why = engine::setting_value(settings, "default_why");
+        let has_default = if settings.iter().any(|(key, _)| key == "default_set") {
+            engine::setting_value(settings, "default_set") == "1"
+        } else {
+            !profile.is_empty() || !why.is_empty()
+        };
+        RunDefaults {
+            new_format,
+            has_supervisor: engine::setting_value(settings, "has_supervisor") == "1",
+            has_default,
+            profile,
+            why,
+            table,
+            rounds: engine::setting_value(settings, "default_rounds"),
+            sessions: engine::setting_value(settings, "default_sessions"),
+            run_rounds_set: engine::setting_value(settings, "run_rounds_set") == "1",
+            run_rounds: engine::setting_value(settings, "run_rounds"),
+            started: engine::setting_value(settings, "started"),
+            file_text: engine::setting_value(settings, "file"),
+        }
+    } else {
+        let table = String::from_utf8_lossy(roles_table).into_owned();
+        let profile =
+            session_state::decode_profile_name(&engine::setting_value(settings, "profile"));
+        let why = engine::setting_value(settings, "profile_why");
+        RunDefaults {
+            new_format,
+            has_supervisor: true,
+            has_default: !profile.is_empty() || !why.is_empty(),
+            profile,
+            why,
+            table,
+            rounds: engine::setting_value(settings, "rounds"),
+            sessions: engine::setting_value(settings, "sessions"),
+            run_rounds_set: true,
+            run_rounds: engine::setting_value(settings, "rounds"),
+            started: engine::setting_value(settings, "started"),
+            file_text: engine::setting_value(settings, "file"),
+        }
+    }
+}
+
+fn run_still_live(paths: &engine::CruisePaths, run_id: Option<&str>) -> io::Result<bool> {
+    let live = engine::in_run(paths, run_id, None, || {
+        Ok(paths.settings.is_file() && !paths.end.is_file())
+    })?;
+    Ok(live == Some(true))
+}
+
+fn changed_line(state: &SessionState, issue: &Issue, id: &str) -> io::Result<String> {
+    let stop = engine::read_stop(state);
+    let plain_stop = stop
+        .as_ref()
+        .is_some_and(|stop| !stop.is_question() && !engine::answer_path(state).is_file());
+    let start = if plain_stop {
+        "applies after the answer to the stop"
+    } else {
+        "applies from the next role"
+    };
+    let mut running = Vec::new();
+    let mut waiting = Vec::new();
+    for dir in state.session_dirs() {
+        let info = dir.join("info");
+        let role = issue::value(&info, "role").unwrap_or_default();
+        let agent = issue::value(&info, "agent").unwrap_or_default();
+        let label = engine::role_label(&role);
+        if state.session_running(&dir) {
+            running.push(format!("{label} ({agent})"));
+        } else if state.question_pending(&issue.root, &dir) {
+            waiting.push(format!("{label} ({agent})"));
+        }
+    }
+    let mut parts = vec![start.to_string()];
+    if !running.is_empty() {
+        parts.push(format!("running: {}", running.join(", ")));
+    }
+    if !waiting.is_empty() {
+        parts.push(format!("waits for an answer: {}", waiting.join(", ")));
+    }
+    Ok(format!("Changed: {id}: {}", parts.join("; ")))
+}
+
+fn option_role_keys(
+    options: &[session::RoleOption],
+    old_map: &std::collections::BTreeMap<String, Vec<String>>,
+    new_map: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut add = |key: &str| {
+        if !keys.iter().any(|item| item == key) {
+            keys.push(key.to_string());
+        }
+    };
+    for option in options {
+        match option.role.as_str() {
+            "lead" => {
+                add("lead");
+                add("contract-audit");
+            }
+            "audit" => {
+                for map in [old_map, new_map] {
+                    for key in map.keys() {
+                        if key.starts_with("audit-") {
+                            add(key);
+                        }
+                    }
+                }
+            }
+            other => add(other),
+        }
+    }
+    keys
+}
+
+struct PlannedAdd {
+    issue: Issue,
+    state: SessionState,
+    combined: Vec<u8>,
+}
+
+struct PlannedChange {
+    state: SessionState,
+    combined: Vec<u8>,
+    engine_bytes: Option<Vec<u8>>,
+    changed_line: String,
+}
+
+enum Outcome {
+    Already(String),
+    ClosedNotChanged(String),
+    ClosedNotAdded(String),
+    Changed(String),
+    Add(String),
+}
+
+fn roles_denial(id: &str) -> u8 {
+    let message =
+        format!("the roles of {id} are not valid; a role-only change keeps its other roles");
+    deny(message.as_bytes(), &[])
+}
+
+fn loop_tmp(path: &Path) -> std::path::PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(".loop-tmp");
+    std::path::PathBuf::from(value)
+}
+
+fn ids_bytes(ids: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for id in ids {
+        out.extend_from_slice(id.as_bytes());
+        out.push(b'\n');
+    }
+    out
+}
+
+fn new_start_check(
+    paths: &engine::CruisePaths,
+    to_add: &[Issue],
+    end_taken: bool,
+) -> io::Result<Result<(), usize>> {
+    if paths.settings.is_file() && !paths.end.is_file() {
+        return Err(retry());
+    }
+    if !end_taken && paths.end.is_file() {
+        return Err(retry());
+    }
+    for (index, issue) in to_add.iter().enumerate() {
+        if issue_is_busy(issue) {
+            return Ok(Err(index));
+        }
+    }
+    Ok(Ok(()))
+}
+
+enum Classified {
+    Already(String),
+    ClosedNotChanged(String),
+    ClosedNotAdded(String),
+    Change(Issue),
+    Add(Issue),
+}
+
+struct CommandContext<'a> {
+    root: &'a Path,
+    blt_dir: Option<&'a [u8]>,
+    paths: &'a engine::CruisePaths,
+    loop_name: &'a [u8],
+    self_path: &'a Path,
+}
+
+fn running_run(
+    context: &CommandContext,
+    options: &Options,
+    file: Option<&config::LoopFile>,
+    run_id: Option<String>,
+    signal_mode: SignalMode,
+    stop_signaled: &mut bool,
+) -> io::Result<u8> {
+    let root = context.root;
+    let blt_dir = context.blt_dir;
+    let paths = context.paths;
+    let loop_name = context.loop_name;
+    let optioned = options.profile.is_some() || !options.roles.is_empty();
+    let sup_option = file
+        .and_then(|file| file.value.as_ref())
+        .and_then(|value| value.get("supervisor"));
+    let named: &[(String, crate::json::J)] = sup_option.map(session::named_agents).unwrap_or(&[]);
+    let mut seen: Vec<String> = Vec::new();
+    let mut loaded: Vec<Issue> = Vec::new();
+    for typed in &options.ids {
+        let issue = match load_issue(root, blt_dir, typed) {
+            Ok(issue) => issue,
+            Err(code) => return Ok(code),
+        };
+        if seen.contains(&issue.id) {
+            continue;
+        }
+        seen.push(issue.id.clone());
+        loaded.push(issue);
+    }
+    let mut lock_ids: Vec<String> = loaded
+        .iter()
+        .filter(|issue| issue.status != "closed")
+        .map(|issue| issue.id.clone())
+        .collect();
+    lock_ids.sort();
+    lock_ids.dedup();
+    let mut locks: Vec<engine::IssueLock> = Vec::new();
+    for id in &lock_ids {
+        let issue = loaded
+            .iter()
+            .find(|issue| &issue.id == id)
+            .cloned()
+            .unwrap();
+        let state = SessionState::new(&issue);
+        locks.push(engine::IssueLock::new(&state)?);
+    }
+    let Some(Some((queue_now, settings, default_table, roles_table))) =
+        engine::in_run(paths, run_id.as_deref(), None, || {
+            if !paths.settings.is_file() || paths.end.is_file() {
+                return Ok(None);
+            }
+            engine::with_queue_lock(paths, || {
+                (
+                    engine::read_queue(paths),
+                    read_settings(&paths.settings),
+                    fs::read(paths.dir.join("default.table")).unwrap_or_default(),
+                    fs::read(&paths.roles).unwrap_or_default(),
+                )
+            })
+            .map(Some)
+        })?
+    else {
+        return Err(retry());
+    };
+    let defaults = run_defaults(&settings, &default_table, &roles_table);
+    engine::pause_at_gate("BLT_LOOP_TEST_ADD_SETTINGS_GATE");
+    let loop_path: Vec<u8> = file
+        .map(|file| file.path.clone())
+        .unwrap_or_else(|| defaults.file_text.as_bytes().to_vec());
+    let mut classified: Vec<Classified> = Vec::new();
+    for issue in loaded {
+        let id = issue.id.clone();
+        if issue.status == "closed" {
+            if queue_now.contains(&id) {
+                if optioned {
+                    classified.push(Classified::ClosedNotChanged(id));
+                } else {
+                    classified.push(Classified::Already(id));
+                }
+            } else {
+                classified.push(Classified::ClosedNotAdded(id));
+            }
+            continue;
+        }
+        let fresh = match load_issue(root, blt_dir, &id) {
+            Ok(issue) => issue,
+            Err(code) => return Ok(code),
+        };
+        if queue_now.contains(&id) {
+            if optioned {
+                if fresh.status == "closed" {
+                    classified.push(Classified::ClosedNotChanged(id));
+                } else {
+                    classified.push(Classified::Change(fresh));
+                }
+            } else {
+                classified.push(Classified::Already(id));
+            }
+        } else if fresh.status == "closed" {
+            classified.push(Classified::ClosedNotAdded(id));
+        } else if let Some(code) = busy_issue(&fresh) {
+            return Ok(code);
+        } else {
+            classified.push(Classified::Add(fresh));
+        }
+    }
+    let mut outcomes: Vec<Outcome> = Vec::new();
+    let mut planned_adds: Vec<PlannedAdd> = Vec::new();
+    let mut planned_changes: std::collections::BTreeMap<String, PlannedChange> =
+        std::collections::BTreeMap::new();
+    for item in classified {
+        match item {
+            Classified::Already(id) => outcomes.push(Outcome::Already(id)),
+            Classified::ClosedNotChanged(id) => outcomes.push(Outcome::ClosedNotChanged(id)),
+            Classified::ClosedNotAdded(id) => outcomes.push(Outcome::ClosedNotAdded(id)),
+            Classified::Add(issue) => {
+                if options.profile.is_none() {
+                    if defaults.new_format && defaults.has_supervisor && !defaults.has_default {
+                        if !run_still_live(paths, run_id.as_deref())? {
+                            return Err(retry());
+                        }
+                        let names = run_profile_names(root, file);
+                        let message = format!(
+                            "--profile: no default profile for the agent; profiles: {}",
+                            names.join(", ")
+                        );
+                        return Ok(deny(message.as_bytes(), &[]));
+                    }
+                    if !session::valid_role_table(defaults.table.as_bytes()) {
+                        if !run_still_live(paths, run_id.as_deref())? {
+                            return Err(retry());
+                        }
+                        let mut next = b"Next: add with --profile NAME, or run ".to_vec();
+                        next.extend_from_slice(loop_name);
+                        next.extend_from_slice(b" navigate cruise stop and start the run again");
+                        return Ok(deny(
+                            b"the saved default roles of the run are not valid; no issue is added.",
+                            &[next],
+                        ));
+                    }
+                }
+                let mut profile_used = defaults.profile.clone();
+                let mut why = defaults.why.clone();
+                let mut base_table = defaults.table.clone();
+                let mut choice_profile = None;
+                let mut limit = if defaults.new_format {
+                    if defaults.run_rounds_set {
+                        defaults.run_rounds.clone()
+                    } else if defaults.rounds.is_empty() {
+                        "3".to_string()
+                    } else {
+                        defaults.rounds.clone()
+                    }
+                } else if defaults.rounds.is_empty() {
+                    "3".to_string()
+                } else {
+                    defaults.rounds.clone()
+                };
+                let mut sessions = defaults.sessions.clone();
+                let (table_bytes, roles_path) = if optioned {
+                    if let Some(name) = options.profile.as_deref() {
+                        let parts = sup_option.and_then(|sup| session::profile_parts(sup, name));
+                        let Some(parts) = parts else {
+                            let names = supervisor_profile_names(sup_option);
+                            let message = format!(
+                                "--profile: no profile named {}; profiles: {}",
+                                crate::json::J::Str(name.to_string()).tojson(),
+                                names.join(", ")
+                            );
+                            return Ok(deny(message.as_bytes(), &[]));
+                        };
+                        base_table = parts.table.clone();
+                        limit = if defaults.new_format && defaults.run_rounds_set {
+                            defaults.run_rounds.clone()
+                        } else if !defaults.new_format {
+                            limit
+                        } else {
+                            parts.rounds.clone().unwrap_or_else(|| "3".to_string())
+                        };
+                        sessions = parts.sessions.clone().unwrap_or_default();
+                        profile_used = name.to_string();
+                        why = "--profile".to_string();
+                        if !defaults.has_default || defaults.profile != name {
+                            choice_profile = Some(name.to_string());
+                        }
+                    }
+                    let Some(file) = file else {
+                        return Ok(dispose_usage(loop_name));
+                    };
+                    let table = match session::resolve_role_options(
+                        &base_table,
+                        &options.roles,
+                        named,
+                        &file.path,
+                        loop_name,
+                    ) {
+                        Ok(table) => table,
+                        Err((message, lines)) => return Ok(deny(&message, &lines)),
+                    };
+                    let choice = session::apply_options_to_choice(
+                        session::Choice {
+                            profile: choice_profile,
+                            roles: Vec::new(),
+                        },
+                        &options.roles,
+                        true,
+                    );
+                    let table_bytes = session::append_choice(table.as_bytes(), &choice);
+                    let agents = session::table_agents(&table);
+                    let problems = config::agent_problems(&agents, &issue.root);
+                    if !problems.is_empty() {
+                        return Ok(agent_denial(&file.path, &problems, loop_name));
+                    }
+                    (table_bytes, file.path.clone())
+                } else {
+                    let table = session::build_table(&session::table_map(&base_table));
+                    let choice = session::Choice::default();
+                    let table_bytes = session::append_choice(table.as_bytes(), &choice);
+                    let agents = session::table_agents(&table);
+                    let problems = config::agent_problems(&agents, &issue.root);
+                    if !problems.is_empty() {
+                        return Ok(agent_denial(&loop_path, &problems, loop_name));
+                    }
+                    (table_bytes, loop_path.clone())
+                };
+                let mut add_settings = Vec::new();
+                session_state::put_setting(&mut add_settings, "state", "running");
+                session_state::put_setting(&mut add_settings, "kind", "cruise");
+                session_state::put_setting(&mut add_settings, "engine", "1");
+                session_state::put_setting(&mut add_settings, "profile", &profile_used);
+                session_state::put_setting(&mut add_settings, "why", &why);
+                session_state::put_setting(
+                    &mut add_settings,
+                    "file",
+                    &String::from_utf8_lossy(&roles_path),
+                );
+                session_state::put_setting(&mut add_settings, "limit", &limit);
+                session_state::put_setting(&mut add_settings, "base", &issue.rounds.to_string());
+                session_state::put_setting(&mut add_settings, "audits", &limit);
+                session_state::put_setting(&mut add_settings, "started", &defaults.started);
+                if let Some(run_id) = run_id.as_deref() {
+                    session_state::put_setting(&mut add_settings, "run-id", run_id);
+                }
+                if !sessions.is_empty() {
+                    session_state::put_setting(&mut add_settings, "sessions", &sessions);
+                }
+                let combined = session_state::build_combined(&table_bytes, &add_settings);
+                let state = SessionState::new(&issue);
+                let id = issue.id.clone();
+                outcomes.push(Outcome::Add(id));
+                planned_adds.push(PlannedAdd {
+                    issue,
+                    state,
+                    combined,
+                });
+            }
+            Classified::Change(fresh) => {
+                let id = fresh.id.clone();
+                let state = SessionState::new(&fresh);
+                let (base_table, choice_seed, sessions_update, profile_changed, old_map) =
+                    if let Some(name) = options.profile.as_deref() {
+                        let parts = sup_option.and_then(|sup| session::profile_parts(sup, name));
+                        let Some(parts) = parts else {
+                            let names = supervisor_profile_names(sup_option);
+                            let message = format!(
+                                "--profile: no profile named {}; profiles: {}",
+                                crate::json::J::Str(name.to_string()).tojson(),
+                                names.join(", ")
+                            );
+                            return Ok(deny(message.as_bytes(), &[]));
+                        };
+                        let current_bytes = state.roles_bytes().unwrap_or_default();
+                        let old_map = session::table_map(&String::from_utf8_lossy(&current_bytes));
+                        let own_profile = if defaults.has_default && defaults.profile == name {
+                            None
+                        } else {
+                            Some(name.to_string())
+                        };
+                        (
+                            parts.table.clone(),
+                            session::Choice {
+                                profile: own_profile,
+                                roles: Vec::new(),
+                            },
+                            Some(parts.sessions.clone().unwrap_or_default()),
+                            true,
+                            old_map,
+                        )
+                    } else {
+                        let current_bytes = match state.roles_bytes() {
+                            Ok(bytes) => bytes,
+                            Err(_) => return Ok(roles_denial(&id)),
+                        };
+                        if !session::valid_role_table(&current_bytes) {
+                            return Ok(roles_denial(&id));
+                        }
+                        let current_text = String::from_utf8_lossy(&current_bytes).into_owned();
+                        let old_map = session::table_map(&current_text);
+                        let current_table = session::build_table(&old_map);
+                        let current_choice = session::choice_from_bytes(&current_bytes);
+                        (current_table, current_choice, None, false, old_map)
+                    };
+                let Some(file) = file else {
+                    return Ok(dispose_usage(loop_name));
+                };
+                let table_rows = match session::resolve_role_options(
+                    &base_table,
+                    &options.roles,
+                    named,
+                    &file.path,
+                    loop_name,
+                ) {
+                    Ok(table) => table,
+                    Err((message, lines)) => return Ok(deny(&message, &lines)),
+                };
+                let choice = if profile_changed {
+                    session::apply_options_to_choice(choice_seed, &options.roles, true)
+                } else {
+                    session::apply_options_to_choice(choice_seed, &options.roles, false)
+                };
+                let changed_keys = if profile_changed {
+                    let new_map = session::table_map(&table_rows);
+                    let mut keys = Vec::new();
+                    for key in old_map.keys().chain(new_map.keys()) {
+                        if !keys.contains(key) {
+                            keys.push(key.clone());
+                        }
+                    }
+                    keys
+                } else {
+                    let new_map = session::table_map(&table_rows);
+                    option_role_keys(&options.roles, &old_map, &new_map)
+                };
+                let table_bytes = session::append_choice(table_rows.as_bytes(), &choice);
+                let agents = session::table_agents(&table_rows);
+                let problems = config::agent_problems(&agents, &fresh.root);
+                if !problems.is_empty() {
+                    return Ok(agent_denial(&file.path, &problems, loop_name));
+                }
+                let changed = changed_line(&state, &fresh, &id)?;
+                let mut settings = state.settings();
+                if let Some(name) = options.profile.as_deref() {
+                    session_state::put_setting(&mut settings, "profile", name);
+                    session_state::put_setting(&mut settings, "why", "--profile");
+                    session_state::put_setting(
+                        &mut settings,
+                        "sessions",
+                        sessions_update.as_deref().unwrap_or(""),
+                    );
+                }
+                let combined = session_state::build_combined(&table_bytes, &settings);
+                let engine_bytes = if profile_changed {
+                    let (bytes, _) = engine::cleared_waits(&state, true, &[]);
+                    Some(bytes)
+                } else {
+                    let (bytes, changed) = engine::cleared_waits(&state, false, &changed_keys);
+                    changed.then_some(bytes)
+                };
+                outcomes.push(Outcome::Changed(id.clone()));
+                planned_changes.insert(
+                    id,
+                    PlannedChange {
+                        state,
+                        combined,
+                        engine_bytes,
+                        changed_line: changed,
+                    },
+                );
+            }
+        }
+    }
+    let change_writes = |writes: &mut Vec<session_state::PendingWrite>| {
+        for change in planned_changes.values() {
+            writes.extend(session_state::state_write_plan(
+                &change.state,
+                &change.combined,
+            ));
+            if let Some(bytes) = &change.engine_bytes {
+                let path = engine::progress_file(&change.state);
+                writes.push(session_state::PendingWrite {
+                    temp: loop_tmp(&path),
+                    path,
+                    content: session_state::WriteContent::Bytes(bytes.clone()),
+                });
+            }
+        }
+    };
+    let mut ids_added: Vec<String> = Vec::new();
+    let Some(moved) = engine::in_run(paths, run_id.as_deref(), None, || {
+        engine::with_queue_lock(paths, || -> io::Result<Vec<session_state::Aside>> {
+            if !paths.settings.is_file() || paths.end.is_file() {
+                return Err(retry());
+            }
+            let queue = engine::read_queue(paths);
+            let mut roster = engine::read_roster(paths);
+            let mut active: Vec<&PlannedAdd> = Vec::new();
+            let mut queue_final = queue.clone();
+            for planned in &planned_adds {
+                let id = &planned.issue.id;
+                if queue.contains(id) {
+                    for outcome in outcomes.iter_mut() {
+                        if let Outcome::Add(found) = outcome
+                            && found == id
+                        {
+                            *outcome = Outcome::Already(id.clone());
+                        }
+                    }
+                } else {
+                    queue_final.push(id.clone());
+                    if !roster.contains(id) {
+                        roster.push(id.clone());
+                    }
+                    ids_added.push(id.clone());
+                    active.push(planned);
+                }
+            }
+            let mut writes = Vec::new();
+            let mut aside = Vec::new();
+            for planned in &active {
+                writes.extend(session_state::state_write_plan(
+                    &planned.state,
+                    &planned.combined,
+                ));
+                aside.extend(engine::issue_run_paths(&planned.state));
+            }
+            change_writes(&mut writes);
+            if !active.is_empty() {
+                writes.push(session_state::PendingWrite {
+                    temp: loop_tmp(&paths.queue),
+                    path: paths.queue.clone(),
+                    content: session_state::WriteContent::Bytes(ids_bytes(&queue_final)),
+                });
+                writes.push(session_state::PendingWrite {
+                    temp: loop_tmp(&paths.roster),
+                    path: paths.roster.clone(),
+                    content: session_state::WriteContent::Bytes(ids_bytes(&roster)),
+                });
+            }
+            session_state::publish_writes(&writes, &aside)
+        })
+    })?
+    else {
+        return Err(retry());
+    };
+    let moved = moved?;
+    session_state::drop_aside(&moved);
+    drop(locks);
+    let mut prefix = Vec::new();
+    if optioned {
+        for outcome in &outcomes {
+            match outcome {
+                Outcome::ClosedNotChanged(id) => {
+                    prefix.extend_from_slice(format!("Closed, not changed: {id}\n").as_bytes());
+                }
+                Outcome::Changed(id) => {
+                    if let Some(change) = planned_changes.get(id) {
+                        prefix.extend_from_slice(change.changed_line.as_bytes());
+                        prefix.push(b'\n');
+                    }
+                }
+                Outcome::ClosedNotAdded(id) => {
+                    prefix.extend_from_slice(format!("Closed, not added: {id}\n").as_bytes());
+                }
+                Outcome::Add(_) => {}
+                Outcome::Already(id) => {
+                    prefix.extend_from_slice(format!("Already in the run: {id}\n").as_bytes());
+                }
+            }
+        }
+        if !ids_added.is_empty() {
+            prefix.extend_from_slice(format!("Added:   {}\n", ids_added.join(", ")).as_bytes());
+        }
+    } else {
+        for outcome in &outcomes {
+            if let Outcome::Already(id) = outcome {
+                prefix.extend_from_slice(format!("Already in the run: {id}\n").as_bytes());
+            }
+        }
+        for outcome in &outcomes {
+            if let Outcome::ClosedNotAdded(id) = outcome {
+                prefix.extend_from_slice(format!("Closed, not added: {id}\n").as_bytes());
+            }
+        }
+        if !ids_added.is_empty() {
+            prefix.extend_from_slice(format!("Added:   {}\n", ids_added.join(", ")).as_bytes());
+        }
+    }
+    if !engine::ensure_cruise_driver(root, blt_dir, run_id.as_deref())? {
+        return engine::print_run_gone(&prefix, &[]);
+    }
+    wait_cruise(
+        root,
+        blt_dir,
+        Attached {
+            paths,
+            run_id: run_id.as_deref(),
+        },
+        loop_name,
+        &prefix,
+        signal_mode,
+        stop_signaled,
+    )
+}
+
+fn dispose_usage(loop_name: &[u8]) -> u8 {
+    let _ = loop_name;
+    deny(USAGE, &[])
+}
+
 pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let Some((first, rest)) = args.split_first() else {
         return crate::refuse(USAGE, None);
@@ -485,6 +1279,10 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(options) => options,
         Err(code) => return Ok(code),
     };
+    let optioned = options.profile.is_some() || !options.roles.is_empty();
+    if optioned && options.ids.is_empty() {
+        return Ok(deny(b"--profile and --role need an ID.", &[]));
+    }
     let here = match issue::working_dir_and_tools() {
         Ok(here) => here,
         Err(code) => return Ok(code),
@@ -497,144 +1295,173 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let signal_mode = config::read_loop_file(&root, "").signal_mode();
     let paths = engine::CruisePaths::new(&root);
     let mut stop_signaled = false;
-    if paths.end.is_file() {
-        ended_run_read(&paths, signal_mode, &mut stop_signaled)?;
-        if options.ids.is_empty() {
-            return Ok(0);
+    let mut early_file: Option<config::LoopFile> = None;
+    if optioned {
+        let file = config::read_loop_file(&root, options.profile.as_deref().unwrap_or(""));
+        if !file.problems.is_empty() {
+            let mut message = b"the loop file ".to_vec();
+            message.extend_from_slice(&file.path);
+            message.extend_from_slice(b" is not valid:");
+            let mut lines: Vec<Vec<u8>> = text::lines(&file.problems)
+                .map(|line| line.to_vec())
+                .collect();
+            let mut next = b"Next: the person runs ".to_vec();
+            next.extend_from_slice(&loop_name);
+            next.extend_from_slice(b" config, or corrects the file by hand");
+            lines.push(next);
+            return Ok(deny(&message, &lines));
         }
+        if let Some(name) = options.profile.as_deref() {
+            let sup = file
+                .value
+                .as_ref()
+                .and_then(|value| value.get("supervisor"));
+            if sup.is_none() {
+                let mut message = b"--profile needs the loop file ".to_vec();
+                message.extend_from_slice(&file.path);
+                if !file.present {
+                    message.extend_from_slice(b", and it does not exist.");
+                } else {
+                    message.extend_from_slice(b"; it has no \"supervisor\" key.");
+                }
+                let mut next = b"Next: the person runs ".to_vec();
+                next.extend_from_slice(&loop_name);
+                next.extend_from_slice(b" config");
+                return Ok(deny(&message, &[next]));
+            }
+            let exists = sup
+                .and_then(|s| s.get("profiles"))
+                .is_some_and(|profiles| profiles.has(name));
+            if !exists {
+                let names = supervisor_profile_names(sup);
+                let message = format!(
+                    "--profile: no profile named {}; profiles: {}",
+                    crate::json::J::Str(name.to_string()).tojson(),
+                    names.join(", ")
+                );
+                return Ok(deny(message.as_bytes(), &[]));
+            }
+        }
+        let sup = file
+            .value
+            .as_ref()
+            .and_then(|value| value.get("supervisor"));
+        let named: &[(String, crate::json::J)] = sup.map(session::named_agents).unwrap_or(&[]);
+        if !options.roles.is_empty()
+            && let Err((message, lines)) =
+                session::resolve_role_options("", &options.roles, named, &file.path, &loop_name)
+        {
+            return Ok(deny(&message, &lines));
+        }
+        early_file = Some(file);
+    }
+    let context = CommandContext {
+        root: &root,
+        blt_dir: blt_dir.as_deref(),
+        paths: &paths,
+        loop_name: &loop_name,
+        self_path,
+    };
+    let mut tries = 0;
+    loop {
+        match attempt(
+            &options,
+            &context,
+            early_file.as_ref(),
+            signal_mode,
+            &mut stop_signaled,
+        ) {
+            Err(error) if is_retry(&error) && tries < 5 => tries += 1,
+            Err(error) if is_retry(&error) => {
+                return Ok(deny(
+                    b"the cruise run changed while the command waited; run it again.",
+                    &[],
+                ));
+            }
+            other => return other,
+        }
+    }
+}
+
+fn attempt(
+    options: &Options,
+    context: &CommandContext,
+    early_file: Option<&config::LoopFile>,
+    signal_mode: SignalMode,
+    stop_signaled: &mut bool,
+) -> io::Result<u8> {
+    let root = context.root;
+    let blt_dir = context.blt_dir;
+    let paths = context.paths;
+    let loop_name = context.loop_name;
+    let self_path = context.self_path;
+    let seen_run_id = engine::read_run_id(paths);
+    let ended_pending = paths.end.is_file();
+    if ended_pending && options.ids.is_empty() {
+        engine::pause_at_gate("BLT_LOOP_TEST_END_CHECK_GATE");
+        ended_run_read(paths, seen_run_id.as_deref(), signal_mode, stop_signaled)?;
+        return Ok(0);
     }
     let run_exists = paths.settings.is_file() && !paths.end.is_file();
     if run_exists {
-        let run_id = engine::read_run_id(&paths);
-        let any_option = options.profile.is_some()
-            || options.parallel.is_some()
-            || options.rounds.is_some()
-            || options.allow_peak;
-        if any_option {
+        let forbidden =
+            options.parallel.is_some() || options.rounds.is_some() || options.allow_peak;
+        if forbidden {
             let message =
-                b"a cruise run is running; --parallel, --profile, --rounds and --allow-peak apply to a new run.";
+                b"a cruise run is running; --parallel, --rounds and --allow-peak apply to a new run.";
             let mut next = b"Next: run ".to_vec();
-            next.extend_from_slice(&loop_name);
+            next.extend_from_slice(loop_name);
             next.extend_from_slice(
                 b" navigate cruise again with no options, or blt-loop navigate cruise stop",
             );
             return Ok(deny(message, &[next]));
         }
-        let mut prefix = Vec::new();
+        let run_id = engine::read_run_id(paths);
         if !options.ids.is_empty() {
-            let Some((settings, table, queue)) =
-                engine::in_run(&paths, run_id.as_deref(), None, || {
-                    Ok((
-                        read_settings(&paths.settings),
-                        fs::read(&paths.roles).unwrap_or_default(),
-                        engine::with_queue_lock(&paths, || engine::read_queue(&paths))?,
-                    ))
-                })?
-            else {
-                return engine::print_run_gone(&prefix, &[]);
-            };
-            let roles = session::Roles {
-                table,
-                chosen: engine::setting_value(&settings, "profile"),
-                why: engine::setting_value(&settings, "profile_why"),
-                file: engine::setting_value(&settings, "file").into_bytes(),
-                rounds: Some(engine::setting_value(&settings, "rounds")),
-                parallel: Some(engine::setting_value(&settings, "parallel")),
-                sessions: Some(engine::setting_value(&settings, "sessions"))
-                    .filter(|value| !value.is_empty()),
-            };
-            let limit = engine::setting_value(&settings, "rounds");
-            let started = engine::setting_value(&settings, "started");
-            let mut to_add = Vec::new();
-            let mut already = Vec::new();
-            let mut closed = Vec::new();
-            let mut seen = Vec::new();
-            for typed in &options.ids {
-                let issue = match load_issue(&root, blt_dir.as_deref(), typed) {
-                    Ok(issue) => issue,
-                    Err(code) => return Ok(code),
-                };
-                let id = issue.id.clone();
-                if seen.contains(&id) {
-                    continue;
-                }
-                seen.push(id.clone());
-                if queue.contains(&id) {
-                    already.push(id);
-                    continue;
-                }
-                if issue.status == "closed" {
-                    closed.push(id);
-                    continue;
-                }
-                if let Some(code) = busy_issue(&issue) {
-                    return Ok(code);
-                }
-                to_add.push((id, issue));
-            }
-            let new_ids: Vec<String> = to_add.iter().map(|(id, _)| id.clone()).collect();
-            if !new_ids.is_empty() {
-                let Some(duplicated) = engine::in_run(&paths, run_id.as_deref(), None, || {
-                    for (_, issue) in &to_add {
-                        new_issue_state(
-                            issue,
-                            &roles,
-                            &roles.table,
-                            &limit,
-                            &started,
-                            run_id.as_deref(),
-                        )?;
-                    }
-                    append_queue(&paths, &new_ids)
-                })?
-                else {
-                    return engine::print_run_gone(&prefix, &[]);
-                };
-                for id in duplicated {
-                    if !already.contains(&id) {
-                        already.push(id);
-                    }
-                }
-            }
-            for id in &already {
-                prefix.extend_from_slice(format!("Already in the run: {id}\n").as_bytes());
-            }
-            for id in &closed {
-                prefix.extend_from_slice(format!("Closed, not added: {id}\n").as_bytes());
-            }
-            if !new_ids.is_empty() {
-                prefix.extend_from_slice(format!("Added:   {}\n", new_ids.join(", ")).as_bytes());
-            }
+            return running_run(
+                context,
+                options,
+                early_file,
+                run_id,
+                signal_mode,
+                stop_signaled,
+            );
         }
-        if !engine::ensure_cruise_driver(&root, blt_dir.as_deref(), run_id.as_deref())? {
-            return engine::print_run_gone(&prefix, &[]);
+        if !engine::ensure_cruise_driver(root, blt_dir, run_id.as_deref())? {
+            return engine::print_run_gone(&[], &[]);
         }
         return wait_cruise(
-            &root,
-            blt_dir.as_deref(),
+            root,
+            blt_dir,
             Attached {
-                paths: &paths,
+                paths,
                 run_id: run_id.as_deref(),
             },
-            &loop_name,
-            &prefix,
+            loop_name,
+            &[],
             signal_mode,
-            &mut stop_signaled,
+            stop_signaled,
         );
     }
     if options.ids.is_empty() {
         return crate::refuse(USAGE, None);
     }
-    let project = config::read_project(&root, blt_dir.as_deref());
+    let project = config::read_project(root, blt_dir);
     if !project.problems.is_empty() {
         let mut message = project.shown.clone();
         message.extend_from_slice(b" is not valid:");
         let mut next = b"Next: the person runs ".to_vec();
-        next.extend_from_slice(&loop_name);
+        next.extend_from_slice(loop_name);
         next.extend_from_slice(b" config, or corrects the section by hand");
         return Ok(deny(&message, &[project.problems.clone(), next]));
     }
-    let file = config::read_loop_file(&root, options.profile.as_deref().unwrap_or(""));
+    let loaded;
+    let file: &config::LoopFile = if let Some(file) = early_file {
+        file
+    } else {
+        loaded = config::read_loop_file(root, options.profile.as_deref().unwrap_or(""));
+        &loaded
+    };
     if !file.problems.is_empty() {
         let mut message = b"the loop file ".to_vec();
         message.extend_from_slice(&file.path);
@@ -643,7 +1470,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             .map(|line| line.to_vec())
             .collect();
         let mut next = b"Next: the person runs ".to_vec();
-        next.extend_from_slice(&loop_name);
+        next.extend_from_slice(loop_name);
         next.extend_from_slice(b" config, or corrects the file by hand");
         lines.push(next);
         return Ok(deny(&message, &lines));
@@ -652,7 +1479,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let mut closed = Vec::new();
     let mut seen = Vec::new();
     for typed in &options.ids {
-        let issue = match load_issue(&root, blt_dir.as_deref(), typed) {
+        let issue = match load_issue(root, blt_dir, typed) {
             Ok(issue) => issue,
             Err(code) => return Ok(code),
         };
@@ -675,6 +1502,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         out_header.extend_from_slice(format!("Closed, not added: {id}\n").as_bytes());
     }
     if to_add.is_empty() {
+        if ended_pending {
+            ended_run_read(paths, seen_run_id.as_deref(), signal_mode, stop_signaled)?;
+        }
         let mut stdout = io::stdout().lock();
         stdout.write_all(&out_header)?;
         stdout.write_all(b"Next: none\n")?;
@@ -685,8 +1515,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let first_run = Run::from_issue(to_add[0].clone(), self_path);
     let roles = match session::choose_roles(
         &first_run,
-        &file,
+        file,
         chosen_profile.as_deref(),
+        &options.roles,
         b"Next: install what is missing, then run this command again",
         Form::Cruise,
     ) {
@@ -717,33 +1548,48 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     } else {
         "default".to_string()
     };
-    let start_lock = engine::lock_cruise_end(&paths)?;
-    fs::create_dir_all(&paths.dir)?;
+    let sup = file
+        .value
+        .as_ref()
+        .and_then(|value| value.get("supervisor"));
+    let starter_agent = session::own_agent();
+    let default_resolved = sup.and_then(|sup| session::default_in_supervisor(sup, &starter_agent));
+    let default_parts = default_resolved
+        .as_ref()
+        .and_then(|(name, _)| sup.and_then(|sup| session::profile_parts(sup, name)));
+    let default_table = if let Some(parts) = &default_parts {
+        session::build_table(&session::table_map(&parts.table))
+    } else if sup.is_none() {
+        session::build_table(&session::table_map(&String::from_utf8_lossy(&roles.table)))
+    } else {
+        String::new()
+    };
     let started = billet::clock::now_iso();
-    fs::write(&paths.roles, &roles.table)?;
+    let run_id = engine::new_run_id();
     let ids: Vec<String> = to_add.iter().map(|issue| issue.id.clone()).collect();
-    for name in [
-        "events",
-        "events.offset",
-        "events.guard",
-        "stop-shown",
-        "stop-shown.guard",
-        "end",
-        "driver.pid",
-        "run-id",
-        "run-id.loop-tmp",
-    ] {
-        let _ = fs::remove_file(paths.dir.join(name));
-    }
-    let run_id = engine::write_run_id(&paths)?;
-    write_queue(&paths, &ids)?;
-    engine::write_roster(&paths, &ids)?;
-    for issue in &to_add {
-        new_issue_state(issue, &roles, &roles.table, &limit, &started, Some(&run_id))?;
-    }
+    let default_profile = default_resolved
+        .as_ref()
+        .map(|(name, _)| name.clone())
+        .unwrap_or_default();
+    let default_why = default_resolved
+        .as_ref()
+        .map(|(_, why)| why.clone())
+        .unwrap_or_default();
+    let default_present = default_resolved.is_some();
+    let default_rounds = default_parts
+        .as_ref()
+        .and_then(|parts| parts.rounds.clone())
+        .unwrap_or_default();
+    let default_sessions = default_parts
+        .as_ref()
+        .and_then(|parts| parts.sessions.clone())
+        .unwrap_or_default();
     let settings = vec![
         ("started".to_string(), started.clone()),
-        ("profile".to_string(), roles.chosen.clone()),
+        (
+            "profile".to_string(),
+            session_state::encode_profile_name(&roles.chosen),
+        ),
         ("profile_why".to_string(), roles.why.clone()),
         (
             "file".to_string(),
@@ -759,9 +1605,145 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             "allow_peak".to_string(),
             if options.allow_peak { "1" } else { "0" }.to_string(),
         ),
+        ("default_known".to_string(), "1".to_string()),
+        (
+            "default_set".to_string(),
+            if default_present { "1" } else { "0" }.to_string(),
+        ),
+        (
+            "default_profile".to_string(),
+            session_state::encode_profile_name(&default_profile),
+        ),
+        ("default_why".to_string(), default_why.clone()),
+        ("default_rounds".to_string(), default_rounds),
+        ("default_sessions".to_string(), default_sessions),
+        (
+            "has_supervisor".to_string(),
+            if sup.is_some() { "1" } else { "0" }.to_string(),
+        ),
+        ("agent".to_string(), starter_agent),
+        (
+            "run_rounds".to_string(),
+            options.rounds.clone().unwrap_or_default(),
+        ),
+        (
+            "run_rounds_set".to_string(),
+            if options.rounds.is_some() { "1" } else { "0" }.to_string(),
+        ),
     ];
-    engine::write_settings(&paths.settings, &settings)?;
-    drop(start_lock);
+    let mut lock_order: Vec<&Issue> = to_add.iter().collect();
+    lock_order.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut locks: Vec<engine::IssueLock> = Vec::new();
+    for issue in &lock_order {
+        locks.push(engine::IssueLock::new(&SessionState::new(issue))?);
+    }
+    let default_table_path = paths.dir.join("default.table");
+    let end_guard = engine::lock_cruise_end_for_replace(paths)?;
+    let precheck = engine::with_queue_lock(paths, || {
+        new_start_check(paths, &to_add, paths.end.is_file())
+    })??;
+    if let Err(index) = precheck {
+        return Ok(busy_issue_denial(&to_add[index]));
+    }
+    let mut old_end = engine::cruise_end_with_lock(paths, &paths.offset, end_guard)?;
+    old_end.release_events();
+    let mut old_stops = Vec::new();
+    if old_end.taken {
+        engine::pause_at_gate("BLT_LOOP_TEST_START_OUTPUT_GATE");
+        let batch = old_end.take_batch();
+        old_stops = batch.stops;
+        let mut out = batch.text;
+        out.extend_from_slice(b"Next: none\n");
+        engine::write_cruise_end_output(&out)?;
+    }
+    let Some(published) = engine::in_run(paths, old_end.run_id(), Some(&old_end), || {
+        engine::with_queue_lock(
+            paths,
+            || -> io::Result<Result<Vec<session_state::Aside>, u8>> {
+                if let Err(index) = new_start_check(paths, &to_add, old_end.taken)? {
+                    return Ok(Err(busy_issue_denial(&to_add[index])));
+                }
+                fs::create_dir_all(&paths.dir)?;
+                let mut writes = Vec::new();
+                let mut aside = Vec::new();
+                for issue in &to_add {
+                    let state = SessionState::new(issue);
+                    let combined = engine::issue_state_bytes(
+                        issue,
+                        "cruise",
+                        &roles.table,
+                        &roles,
+                        &limit,
+                        &started,
+                        Some(&run_id),
+                    );
+                    writes.extend(session_state::state_write_plan(&state, &combined));
+                    aside.extend(engine::issue_run_paths(&state));
+                }
+                let bytes_write = |path: &Path, bytes: Vec<u8>| session_state::PendingWrite {
+                    temp: loop_tmp(path),
+                    path: path.to_path_buf(),
+                    content: session_state::WriteContent::Bytes(bytes),
+                };
+                writes.push(bytes_write(&paths.roles, roles.table.clone()));
+                if default_table.is_empty() {
+                    aside.push(default_table_path.clone());
+                } else {
+                    writes.push(bytes_write(
+                        &default_table_path,
+                        default_table.as_bytes().to_vec(),
+                    ));
+                }
+                writes.push(bytes_write(&paths.queue, ids_bytes(&ids)));
+                writes.push(bytes_write(&paths.roster, ids_bytes(&ids)));
+                writes.push(bytes_write(
+                    &paths.settings,
+                    engine::settings_bytes(&settings),
+                ));
+                writes.push(bytes_write(
+                    &paths.run_id,
+                    format!("{run_id}\n").into_bytes(),
+                ));
+                aside.extend([
+                    paths.events.clone(),
+                    paths.offset.clone(),
+                    paths.dir.join("stop-shown"),
+                    paths.end.clone(),
+                    paths.pid.clone(),
+                ]);
+                session_state::publish_writes(&writes, &aside).map(Ok)
+            },
+        )
+    })?
+    else {
+        return Err(retry());
+    };
+    let published = published?;
+    let moved = match published {
+        Ok(moved) => moved,
+        Err(code) => return Ok(code),
+    };
+    let end_replaced = moved.iter().any(|item| item.from == paths.end);
+    let shown_aside = session_state::aside_path(&paths.dir.join("stop-shown"));
+    let new_stop = if end_replaced {
+        let stop = engine::record_shown_aside(&shown_aside, &paths.stop_shown_guard, &old_stops);
+        let _ = fs::remove_file(&shown_aside);
+        stop
+    } else {
+        None
+    };
+    session_state::drop_aside(&moved);
+    drop(old_end);
+    drop(locks);
+    if end_replaced {
+        if let Some(id) = new_stop
+            && !*stop_signaled
+        {
+            *stop_signaled = true;
+            signal::stop(signal_mode, &id);
+        }
+        signal::ended(signal_mode, "blt-loop");
+    }
     let mut header = Vec::new();
     header.extend_from_slice(
         format!(
@@ -770,13 +1752,17 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         )
         .as_bytes(),
     );
-    if !roles.chosen.is_empty() {
-        let why = if roles.why.is_empty() {
-            String::new()
+    if sup.is_some() {
+        if default_present {
+            let why = if default_why.is_empty() {
+                String::new()
+            } else {
+                format!(" ({default_why})")
+            };
+            header.extend_from_slice(format!("Profile: {default_profile}{why}\n").as_bytes());
         } else {
-            format!(" ({})", roles.why)
-        };
-        header.extend_from_slice(format!("Profile: {}{why}\n", roles.chosen).as_bytes());
+            header.extend_from_slice(b"Profile: no default; an added issue needs --profile\n");
+        }
     } else {
         let agent = text::lines(&roles.table)
             .next()
@@ -792,20 +1778,20 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     header.extend_from_slice(format!("Added:   {}\n", ids.join(", ")).as_bytes());
     let mut prefix = out_header;
     prefix.extend_from_slice(&header);
-    if !engine::ensure_cruise_driver(&root, blt_dir.as_deref(), Some(&run_id))? {
+    if !engine::ensure_cruise_driver(root, blt_dir, Some(&run_id))? {
         return engine::print_run_gone(&prefix, &[]);
     }
     wait_cruise(
-        &root,
-        blt_dir.as_deref(),
+        root,
+        blt_dir,
         Attached {
-            paths: &paths,
+            paths,
             run_id: Some(&run_id),
         },
-        &loop_name,
+        loop_name,
         &prefix,
         signal_mode,
-        &mut stop_signaled,
+        stop_signaled,
     )
 }
 
@@ -935,7 +1921,7 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             reason: String::new(),
         };
         engine::write_stopped(&state, &info)?;
-        set_value(&state.run_file, "state", "stopped")?;
+        state.set_run_value("state", "stopped")?;
         engine::clear_stop(&state);
         engine::clear_answer(&state);
         engine::progress_set(&state, "waiting-close", "")?;

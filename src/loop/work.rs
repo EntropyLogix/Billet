@@ -1,6 +1,6 @@
-use crate::issue::{self, value};
+use crate::issue;
 use crate::session::{self, Run};
-use crate::session_state::{self, set_value};
+use crate::session_state;
 use crate::{close, config, engine, proposals, review_role, status, text};
 use std::env;
 use std::ffi::OsString;
@@ -111,7 +111,7 @@ fn contract_audit_is_next(run: &Run) -> bool {
 }
 
 fn work_limit_stop(run: &Run) -> Option<String> {
-    if let Some(limit_text) = value(&run.state().run_file, "limit")
+    if let Some(limit_text) = run.state().run_value("limit")
         && !limit_text.is_empty()
         && let Ok(limit) = limit_text.parse::<i64>()
         && run
@@ -155,7 +155,7 @@ fn record_supervisor(run: &Run) -> io::Result<()> {
         _ => String::new(),
     };
     let began = billet::clock::now_iso();
-    let run_started = value(&run.state().run_file, "started").unwrap_or_default();
+    let run_started = run.state().run_value("started").unwrap_or_default();
     let mut fields = vec![
         ("role", "supervisor"),
         ("round", ""),
@@ -190,7 +190,7 @@ fn planned_roles(table: &[u8]) -> String {
     let mut roles: Vec<String> = Vec::new();
     for line in text::lines(table) {
         let role = line.split(|byte| *byte == b'\t').next().unwrap_or_default();
-        if role.is_empty() || role == b"profile" {
+        if role.is_empty() || role == b"profile" || role.starts_with(b"#") {
             continue;
         }
         let name = String::from_utf8_lossy(role).into_owned();
@@ -214,8 +214,10 @@ fn planned_roles(table: &[u8]) -> String {
 const SUPERVISOR_TEMPLATE: &str = include_str!("../../loop/roles/supervisor.md");
 
 pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
-    let usage = b"usage: blt-loop work ID [--profile NAME] [--rounds N]";
-    let next = b"Next: blt-loop work ID [--profile NAME] [--rounds N]";
+    let usage =
+        b"usage: blt-loop work ID [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--rounds N]";
+    let next =
+        b"Next: blt-loop work ID [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--rounds N]";
     let Some((id, rest)) = args.split_first() else {
         return Ok(deny(usage, &[next.to_vec()]));
     };
@@ -223,6 +225,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         return Ok(deny(usage, &[next.to_vec()]));
     }
     let mut profile: Option<String> = None;
+    let mut role_options: Vec<session::RoleOption> = Vec::new();
     let mut limit: Option<String> = None;
     let mut index = 0;
     while index < rest.len() {
@@ -237,6 +240,13 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                     return Ok(deny(usage, &[next.to_vec()]));
                 }
                 profile = Some(String::from_utf8_lossy(arg.as_encoded_bytes()).into_owned());
+            }
+            b"--role" => {
+                let text = String::from_utf8_lossy(arg.as_encoded_bytes()).into_owned();
+                match session::parse_role_option(&text, &role_options) {
+                    Ok(option) => role_options.push(option),
+                    Err(message) => return Ok(deny(message.as_bytes(), &[])),
+                }
             }
             b"--rounds" => {
                 let text = arg.as_encoded_bytes();
@@ -288,7 +298,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let mut attached = false;
     let mut stopped_run = String::new();
     let mut stopped_reason = String::new();
-    let engine_run = value(&run.state().run_file, "engine").as_deref() == Some("1");
+    let engine_run = run.state().run_value("engine").as_deref() == Some("1");
     if (run.state().run_state() == "running" && run.state().run_kind() == "cruise")
         || engine::in_live_cruise_run(&run.issue, run.state())
     {
@@ -310,7 +320,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     if run.state().run_state() == "running"
         && run.state().run_kind() == "work"
-        && run.state().roles_file.is_file()
+        && run.state().roles_bytes().is_ok()
     {
         if !engine_run {
             let mut active = false;
@@ -322,7 +332,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 }
             }
             if !active && let Some(reason) = work_limit_stop(&run) {
-                stopped_run = value(&run.state().run_file, "started").unwrap_or_default();
+                stopped_run = run.state().run_value("started").unwrap_or_default();
                 stopped_reason = reason;
             } else {
                 attached = true;
@@ -343,6 +353,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             &run,
             &file,
             profile.as_deref(),
+            &role_options,
             &extra_next,
             session::Form::Work,
         ) {
@@ -354,7 +365,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             .or_else(|| roles.rounds.clone())
             .unwrap_or_else(|| "3".to_string());
         if !stopped_run.is_empty() {
-            set_value(&run.state().run_file, "state", "stopped")?;
+            run.state().set_run_value("state", "stopped")?;
         }
         session::new_run(&run, &roles, "work", &limit)?;
     }
@@ -373,19 +384,19 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             .run_rounds(&run.issue)
             .map(|rounds| rounds.to_string())
             .unwrap_or_default(),
-        value(&run.state().run_file, "limit").unwrap_or_default()
+        run.state().run_value("limit").unwrap_or_default()
     );
     if attached {
         out.extend_from_slice(
             format!(
                 "Run:   attached to the run started {}; {counts}\n",
-                value(&run.state().run_file, "started").unwrap_or_default()
+                run.state().run_value("started").unwrap_or_default()
             )
             .as_bytes(),
         );
-        if profile.is_some() || limit.is_some() {
+        if profile.is_some() || limit.is_some() || !role_options.is_empty() {
             out.extend_from_slice(
-                b"       the run keeps its profile and round limit; --profile and --rounds apply to a new run\n",
+                b"       the run keeps its profile, roles and round limit; --profile, --role and --rounds apply to a new run\n",
             );
         }
     } else {
@@ -397,21 +408,23 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             );
         }
     }
-    let chosen = value(&run.state().run_file, "profile").unwrap_or_default();
+    let chosen = run.state().run_value("profile").unwrap_or_default();
     if !chosen.is_empty() {
-        let why = value(&run.state().run_file, "why")
+        let why = run
+            .state()
+            .run_value("why")
             .filter(|why| !why.is_empty())
-            .or_else(|| value(&run.state().run_file, "file"))
+            .or_else(|| run.state().run_value("file"))
             .unwrap_or_default();
         if !why.is_empty() {
             out.extend_from_slice(format!("Profile: {chosen} ({why})\n").as_bytes());
         } else {
             out.extend_from_slice(format!("Profile: {chosen}\n").as_bytes());
         }
-        let table = fs::read(&run.state().roles_file).unwrap_or_default();
+        let table = run.state().table_bytes();
         config::role_rows(&mut out, &table)?;
     } else {
-        let table = fs::read(&run.state().roles_file).unwrap_or_default();
+        let table = run.state().table_bytes();
         let agent = text::lines(&table)
             .next()
             .and_then(|line| line.split(|b| *b == b'\t').nth(1))
@@ -425,13 +438,23 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         out.extend_from_slice(&run.loop_name);
         out.extend_from_slice(b" config\n");
     }
+    if !role_options.is_empty() {
+        out.extend_from_slice(
+            format!("Roles:   {}\n", session::roles_line(&role_options)).as_bytes(),
+        );
+    }
     out.extend_from_slice(
         b"Stops:   the supervisor answers the stops `preparation` and `auditors`; it asks the person at other stops\n",
     );
-    let table = fs::read(&run.state().roles_file).unwrap_or_default();
-    let extras = text::lines(&table)
-        .filter(|line| line.starts_with(b"audit-"))
-        .count();
+    let table = run.state().table_bytes();
+    let mut extra_keys: Vec<&[u8]> = Vec::new();
+    for line in text::lines(&table) {
+        let role = line.split(|byte| *byte == b'\t').next().unwrap_or_default();
+        if role.starts_with(b"audit-") && !extra_keys.contains(&role) {
+            extra_keys.push(role);
+        }
+    }
+    let extras = extra_keys.len();
     out.extend_from_slice(format!("Extra auditors: {extras}\n").as_bytes());
     out.extend_from_slice(format!("Planned roles: {}\n", planned_roles(&table)).as_bytes());
     let mut running = String::new();

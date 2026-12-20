@@ -328,6 +328,372 @@ pub(crate) fn record_session(
     out.write_all(&line)
 }
 
+const COMBINED_MARKER: &[u8] = b"# state";
+
+pub(crate) fn encode_profile_name(name: &str) -> String {
+    if !name.chars().any(|ch| ch == '\\' || ch.is_control()) {
+        return name.to_string();
+    }
+    let mut out = String::from("\\0");
+    for ch in name.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other if other.is_control() => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{{{:x}}}", other as u32);
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+pub(crate) fn decode_profile_name(text: &str) -> String {
+    let Some(rest) = text.strip_prefix("\\0") else {
+        return text.to_string();
+    };
+    let mut out = String::new();
+    let mut chars = rest.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('u') => {
+                let mut hex = String::new();
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if next == '}' {
+                            break;
+                        }
+                        hex.push(next);
+                    }
+                }
+                if let Ok(code) = u32::from_str_radix(&hex, 16)
+                    && let Some(found) = char::from_u32(code)
+                {
+                    out.push(found);
+                }
+            }
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+pub(crate) fn role_table_part(bytes: &[u8]) -> &[u8] {
+    let mut start = 0usize;
+    while start < bytes.len() {
+        let end = bytes[start..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(bytes.len(), |offset| start + offset);
+        if &bytes[start..end] == COMBINED_MARKER {
+            return &bytes[..start];
+        }
+        start = end + 1;
+    }
+    bytes
+}
+
+pub(crate) fn has_combined(bytes: &[u8]) -> bool {
+    role_table_part(bytes).len() != bytes.len()
+        || bytes.starts_with(b"# state\n")
+        || bytes == COMBINED_MARKER
+}
+
+pub(crate) fn combined_settings(bytes: &[u8]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if !has_combined(bytes) {
+        return out;
+    }
+    let mut after = false;
+    for line in crate::text::lines(bytes) {
+        if !after {
+            if line == COMBINED_MARKER {
+                after = true;
+            }
+            continue;
+        }
+        if let Some(pos) = line.iter().position(|byte| *byte == b'=') {
+            out.push((
+                String::from_utf8_lossy(&line[..pos]).into_owned(),
+                String::from_utf8_lossy(&line[pos + 1..]).into_owned(),
+            ));
+        }
+    }
+    out
+}
+
+pub(crate) fn stored_setting(key: &str, value_str: &str) -> String {
+    if key == "profile" {
+        encode_profile_name(value_str)
+    } else {
+        value_str.to_string()
+    }
+}
+
+pub(crate) fn decoded_setting(key: &str, value_str: &str) -> String {
+    if key == "profile" {
+        decode_profile_name(value_str)
+    } else {
+        value_str.to_string()
+    }
+}
+
+pub(crate) fn put_setting(settings: &mut Vec<(String, String)>, key: &str, value_str: &str) {
+    settings.retain(|(known, _)| known != key);
+    settings.push((key.to_string(), stored_setting(key, value_str)));
+}
+
+pub(crate) fn setting_raw(settings: &[(String, String)], key: &str) -> Option<String> {
+    settings
+        .iter()
+        .rev()
+        .find(|(known, _)| known == key)
+        .map(|(_, value)| value.clone())
+}
+
+pub(crate) fn setting_value_of(settings: &[(String, String)], key: &str) -> Option<String> {
+    setting_raw(settings, key).map(|value| decoded_setting(key, &value))
+}
+
+pub(crate) fn build_combined(table: &[u8], settings: &[(String, String)]) -> Vec<u8> {
+    let table = role_table_part(table);
+    let mut out = table.to_vec();
+    if !out.is_empty() && out.last() != Some(&b'\n') {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(COMBINED_MARKER);
+    out.push(b'\n');
+    for (key, value_str) in settings {
+        out.extend_from_slice(key.as_bytes());
+        out.push(b'=');
+        out.extend_from_slice(value_str.as_bytes());
+        out.push(b'\n');
+    }
+    out
+}
+
+pub(crate) enum WriteContent {
+    Bytes(Vec<u8>),
+    #[cfg(unix)]
+    Symlink(PathBuf),
+}
+
+pub(crate) struct PendingWrite {
+    pub path: PathBuf,
+    pub temp: PathBuf,
+    pub content: WriteContent,
+}
+
+enum OldFile {
+    Missing,
+    Bytes(Vec<u8>),
+    #[cfg(unix)]
+    Symlink(PathBuf),
+}
+
+fn snapshot_old(path: &Path) -> io::Result<OldFile> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(OldFile::Missing),
+        Err(error) => Err(error),
+        Ok(meta) => {
+            #[cfg(unix)]
+            if meta.file_type().is_symlink() {
+                return Ok(OldFile::Symlink(fs::read_link(path)?));
+            }
+            if meta.is_file() {
+                return Ok(OldFile::Bytes(fs::read(path)?));
+            }
+            Err(io::Error::other(format!(
+                "{} is not a file",
+                path.display()
+            )))
+        }
+    }
+}
+
+fn restore_old(path: &Path, old: &OldFile) {
+    let _ = fs::remove_file(path);
+    match old {
+        OldFile::Missing => {}
+        OldFile::Bytes(bytes) => {
+            let _ = fs::write(path, bytes);
+        }
+        #[cfg(unix)]
+        OldFile::Symlink(target) => {
+            let _ = std::os::unix::fs::symlink(target, path);
+        }
+    }
+}
+
+pub(crate) struct Aside {
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+pub(crate) fn aside_path(path: &Path) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(".loop-old");
+    PathBuf::from(value)
+}
+
+fn remove_path(path: &Path) {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => {
+            let _ = fs::remove_dir_all(path);
+        }
+        Ok(_) => {
+            let _ = fs::remove_file(path);
+        }
+        Err(_) => {}
+    }
+}
+
+fn put_back(moved: &[Aside]) {
+    for item in moved.iter().rev() {
+        let _ = fs::rename(&item.to, &item.from);
+    }
+}
+
+pub(crate) fn drop_aside(moved: &[Aside]) {
+    for item in moved {
+        remove_path(&item.to);
+    }
+}
+
+pub(crate) fn publish_writes(writes: &[PendingWrite], aside: &[PathBuf]) -> io::Result<Vec<Aside>> {
+    for (staged, item) in writes.iter().enumerate() {
+        let result = match &item.content {
+            WriteContent::Bytes(bytes) => fs::write(&item.temp, bytes),
+            #[cfg(unix)]
+            WriteContent::Symlink(target) => {
+                let removed = match fs::remove_file(&item.temp) {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(error),
+                };
+                removed.and_then(|()| std::os::unix::fs::symlink(target, &item.temp))
+            }
+        };
+        if let Err(error) = result {
+            for done in &writes[..staged] {
+                let _ = fs::remove_file(&done.temp);
+            }
+            return Err(error);
+        }
+    }
+    let drop_temps = || {
+        for item in writes {
+            let _ = fs::remove_file(&item.temp);
+        }
+    };
+    let mut old = Vec::with_capacity(writes.len());
+    for item in writes {
+        match snapshot_old(&item.path) {
+            Ok(previous) => old.push(previous),
+            Err(error) => {
+                drop_temps();
+                return Err(error);
+            }
+        }
+    }
+    let mut moved: Vec<Aside> = Vec::new();
+    for path in aside {
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                put_back(&moved);
+                drop_temps();
+                return Err(error);
+            }
+            Ok(_) => {}
+        }
+        let to = aside_path(path);
+        remove_path(&to);
+        if let Err(error) = fs::rename(path, &to) {
+            put_back(&moved);
+            drop_temps();
+            return Err(error);
+        }
+        moved.push(Aside {
+            from: path.clone(),
+            to,
+        });
+    }
+    for index in 0..writes.len() {
+        if let Err(error) = fs::rename(&writes[index].temp, &writes[index].path) {
+            for back in (0..index).rev() {
+                restore_old(&writes[back].path, &old[back]);
+            }
+            put_back(&moved);
+            for rest in &writes[index..] {
+                let _ = fs::remove_file(&rest.temp);
+            }
+            return Err(error);
+        }
+    }
+    Ok(moved)
+}
+
+fn loop_tmp(path: &Path) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(".loop-tmp");
+    PathBuf::from(value)
+}
+
+pub(crate) fn state_write_plan(state: &SessionState, bytes: &[u8]) -> Vec<PendingWrite> {
+    let mut out = vec![PendingWrite {
+        path: state.run_file.clone(),
+        temp: loop_tmp(&state.run_file),
+        content: WriteContent::Bytes(bytes.to_vec()),
+    }];
+    #[cfg(unix)]
+    {
+        let name = state
+            .run_file
+            .file_name()
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let already = fs::symlink_metadata(&state.roles_file)
+            .ok()
+            .filter(|meta| meta.file_type().is_symlink())
+            .and_then(|_| fs::read_link(&state.roles_file).ok())
+            .is_some_and(|target| target == name);
+        if !already {
+            let mut temp = state.roles_file.as_os_str().to_os_string();
+            temp.push(".loop-link");
+            out.push(PendingWrite {
+                path: state.roles_file.clone(),
+                temp: PathBuf::from(temp),
+                content: WriteContent::Symlink(name),
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let mut temp = state.roles_file.as_os_str().to_os_string();
+        temp.push(".loop-mirror");
+        out.push(PendingWrite {
+            path: state.roles_file.clone(),
+            temp: PathBuf::from(temp),
+            content: WriteContent::Bytes(bytes.to_vec()),
+        });
+    }
+    out
+}
+
 pub struct SessionState {
     pub dir: PathBuf,
     pub run_file: PathBuf,
@@ -413,25 +779,84 @@ impl SessionState {
         )
     }
 
+    pub fn combined_bytes(&self) -> Option<Vec<u8>> {
+        let bytes = fs::read(&self.run_file).ok()?;
+        has_combined(&bytes).then_some(bytes)
+    }
+
+    pub fn roles_bytes(&self) -> io::Result<Vec<u8>> {
+        match self.combined_bytes() {
+            Some(bytes) => Ok(bytes),
+            None => fs::read(&self.roles_file),
+        }
+    }
+
+    pub fn table_bytes(&self) -> Vec<u8> {
+        let bytes = self.roles_bytes().unwrap_or_default();
+        role_table_part(&bytes).to_vec()
+    }
+
+    pub fn settings(&self) -> Vec<(String, String)> {
+        if let Some(bytes) = self.combined_bytes() {
+            return combined_settings(&bytes);
+        }
+        let bytes = fs::read(&self.run_file).unwrap_or_default();
+        let mut out = Vec::new();
+        for line in crate::text::lines(&bytes) {
+            if let Some(pos) = line.iter().position(|byte| *byte == b'=') {
+                out.push((
+                    String::from_utf8_lossy(&line[..pos]).into_owned(),
+                    String::from_utf8_lossy(&line[pos + 1..]).into_owned(),
+                ));
+            }
+        }
+        out
+    }
+
+    pub fn run_value(&self, key: &str) -> Option<String> {
+        if let Some(bytes) = self.combined_bytes() {
+            let settings = combined_settings(&bytes);
+            return setting_value_of(&settings, key);
+        }
+        value(&self.run_file, key)
+    }
+
+    pub fn set_run_value(&self, key: &str, value_str: &str) -> io::Result<()> {
+        if let Some(bytes) = self.combined_bytes() {
+            let table = role_table_part(&bytes);
+            let mut settings = combined_settings(&bytes);
+            put_setting(&mut settings, key, value_str);
+            let combined = build_combined(table, &settings);
+            return self.write_state_bytes(&combined);
+        }
+        set_value(&self.run_file, key, value_str)
+    }
+
+    pub fn write_state_bytes(&self, bytes: &[u8]) -> io::Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        let writes = state_write_plan(self, bytes);
+        publish_writes(&writes, &[]).map(|_| ())
+    }
+
     pub fn run_state(&self) -> String {
-        value(&self.run_file, "state").unwrap_or_default()
+        self.run_value("state").unwrap_or_default()
     }
 
     pub fn run_kind(&self) -> String {
-        value(&self.run_file, "kind")
+        self.run_value("kind")
             .filter(|kind| !kind.is_empty())
             .unwrap_or_else(|| "work".to_string())
     }
 
     pub fn session_limits(&self) -> SessionLimits {
-        let text = value(&self.run_file, "sessions").unwrap_or_default();
+        let text = self.run_value("sessions").unwrap_or_default();
         SessionLimits::parse(&text)
     }
 
     pub fn run_limit(&self) -> i64 {
-        let mut limit = value(&self.run_file, "audits").unwrap_or_default();
+        let mut limit = self.run_value("audits").unwrap_or_default();
         if limit.is_empty() && self.run_kind() != "one" {
-            limit = value(&self.run_file, "limit").unwrap_or_default();
+            limit = self.run_value("limit").unwrap_or_default();
         }
         if limit.is_empty() {
             3
@@ -606,10 +1031,8 @@ impl SessionState {
     }
 
     pub fn no_extra_auditor_roles(&self) -> bool {
-        self.roles_file.is_file()
-            && fs::read(&self.roles_file)
-                .map(|text| !crate::text::lines(&text).any(|line| line.starts_with(b"audit-")))
-                .unwrap_or(false)
+        let present = self.combined_bytes().is_some() || self.roles_file.is_file();
+        present && !crate::text::lines(&self.table_bytes()).any(|line| line.starts_with(b"audit-"))
     }
 
     pub fn session_open_role_allowed(&self, issue: &Issue, role: &str) -> bool {
@@ -627,7 +1050,7 @@ impl SessionState {
     }
 
     pub(crate) fn run_rounds(&self, issue: &Issue) -> Option<i64> {
-        let base = value(&self.run_file, "base").filter(|base| !base.is_empty())?;
+        let base = self.run_value("base").filter(|base| !base.is_empty())?;
         Some(issue.rounds - base.parse::<i64>().unwrap_or_default())
     }
 
@@ -773,6 +1196,35 @@ mod tests {
             dir,
         };
         (issue, state)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_link_stage_removes_the_earlier_temp_file() {
+        use super::{PendingWrite, WriteContent, publish_writes};
+
+        let sand = TestDir::new("link-stage-cleanup");
+        let first_temp = sand.0.join("run.loop-tmp");
+        let link_temp = sand.0.join("roles.loop-link");
+        fs::create_dir(&link_temp).unwrap();
+        let writes = vec![
+            PendingWrite {
+                path: sand.0.join("run"),
+                temp: first_temp.clone(),
+                content: WriteContent::Bytes(
+                    b"run
+"
+                    .to_vec(),
+                ),
+            },
+            PendingWrite {
+                path: sand.0.join("roles"),
+                temp: link_temp,
+                content: WriteContent::Symlink("run".into()),
+            },
+        ];
+        assert!(publish_writes(&writes, &[]).is_err());
+        assert!(!first_temp.exists());
     }
 
     #[test]

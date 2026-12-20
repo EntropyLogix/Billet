@@ -128,10 +128,10 @@
         "directory": true
       },
       "xdg/state/blt-loop/1111111111111111/c00000000003/roles": {
-        "file": "designer\tclaude\tm-des\te-des\narchitect\tclaude\tm-arc\te-arc\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-led\te-led\naudit-2\tcodex\tm-au2\te-au2\ncloser\tclaude\tm-clo\te-clo\n"
+        "symlink": "run"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000003/run": {
-        "file": "state=running\nkind=one\nprofile=p\nwhy=default for *\nfile=<case>/xdg/config/blt/loop.json\nlimit=1\nbase=0\naudits=3\nstarted=<iso>\n"
+        "file": "designer\tclaude\tm-des\te-des\narchitect\tclaude\tm-arc\te-arc\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-led\te-led\naudit-2\tcodex\tm-au2\te-au2\ncloser\tclaude\tm-clo\te-clo\n# state\nstate=running\nkind=one\nprofile=p\nwhy=default for *\nfile=<case>/xdg/config/blt/loop.json\nlimit=1\nbase=0\naudits=3\nstarted=<iso>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000003/sessions": {
         "directory": true
@@ -177,10 +177,10 @@
         "directory": true
       },
       "xdg/state/blt-loop/1111111111111111/c00000000004/roles": {
-        "file": "designer\tclaude\tm-des\te-des\narchitect\tclaude\tm-arc\te-arc\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-led\te-led\naudit-2\tcodex\tm-au2\te-au2\ncloser\tclaude\tm-clo\te-clo\n"
+        "symlink": "run"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000004/run": {
-        "file": "state=running\nkind=one\nprofile=p\nwhy=default for *\nfile=<case>/xdg/config/blt/loop.json\nlimit=1\nbase=1\naudits=3\nstarted=<iso>\n"
+        "file": "designer\tclaude\tm-des\te-des\narchitect\tclaude\tm-arc\te-arc\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-led\te-led\naudit-2\tcodex\tm-au2\te-au2\ncloser\tclaude\tm-clo\te-clo\n# state\nstate=running\nkind=one\nprofile=p\nwhy=default for *\nfile=<case>/xdg/config/blt/loop.json\nlimit=1\nbase=1\naudits=3\nstarted=<iso>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000004/sessions": {
         "directory": true
@@ -226,10 +226,10 @@
         "directory": true
       },
       "xdg/state/blt-loop/1111111111111111/c00000000006/roles": {
-        "file": "designer\tclaude\tm-des\te-des\narchitect\tclaude\tm-arc\te-arc\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-led\te-led\naudit-2\tcodex\tm-au2\te-au2\ncloser\tclaude\tm-clo\te-clo\n"
+        "symlink": "run"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000006/run": {
-        "file": "state=running\nkind=one\nprofile=p\nwhy=default for *\nfile=<case>/xdg/config/blt/loop.json\nlimit=1\nbase=2\naudits=3\nstarted=<iso>\n"
+        "file": "designer\tclaude\tm-des\te-des\narchitect\tclaude\tm-arc\te-arc\ndev\tclaude\tm-dev\te-dev\nlead\tclaude\tm-led\te-led\naudit-2\tcodex\tm-au2\te-au2\ncloser\tclaude\tm-clo\te-clo\n# state\nstate=running\nkind=one\nprofile=p\nwhy=default for *\nfile=<case>/xdg/config/blt/loop.json\nlimit=1\nbase=2\naudits=3\nstarted=<iso>\n"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000006/sessions": {
         "directory": true

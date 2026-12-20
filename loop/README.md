@@ -103,7 +103,7 @@ which issues the cruise uses the gate.
 
 ## Supervisor
 
-`blt-loop work ID [--profile NAME] [--rounds N]` runs the loop of one issue
+`blt-loop work ID [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--rounds N]` runs the loop of one issue
 in one background engine. The agent in the person's session is the
 supervisor: it starts no role. It waits with `blt-loop session wait ID`,
 shows stops to the person and answers them. In `work`, the supervisor
@@ -132,7 +132,32 @@ the two modes differ only in who answers a stop and in `changes needed`
   see the file; problems are listed all at once. Without the file, every
   role runs in the agent of the supervisor session with its default model
   and effort, and one extra auditor runs. `--profile NAME` chooses another
-  profile for one run.
+  profile for a new run; it applies only to the IDs of its command.
+- The optional key `supervisor.agents` is an object of names and entries.
+  An agent name is not empty, is not `none`, and has no comma, `=`, white
+  space or control character. An entry has the same fields and checks as a
+  profile entry, `peak_hours` too. Everywhere a profile takes a role entry
+  (`designer`, `architect`, `dev`, `gate`, `closer`, `audit.lead`, each
+  item of `audit.extra`) it takes a name, or a list of names and entries.
+  A name gives the same result as its entry written there, in `work`,
+  cruise, `session one` and `receive` (a name with one agent). A name
+  cannot point to another name. A missing name is a problem of the file,
+  for example `supervisor.profiles.P.dev: no agent named "x"; names: agy,
+  sonnet`; in a list the path has the index. A problem in a named entry
+  has the path `supervisor.agents.NAME`. With no named agents in the file
+  the message says `the file has no named agents`. Files without `agents`
+  work as before. `blt-loop config --show` has one `Agents:` part with one
+  line for each name and lists problems of these entries with the others.
+- `--role ROLE=NAME[,NAME...]` sets the role entries for a new `work` run.
+  ROLE is `designer`, `architect`, `dev`, `gate`, `audit`, `lead` or
+  `closer`. A list is the order on a usage limit. `lead` also sets the
+  contract auditor. `audit=A,B` is one extra auditor (number 2): A, then B
+  on a usage limit; it replaces all extra auditors of the profile.
+  `gate=NAME` works when the profile has no gate; `gate=none` turns the
+  gate off. `none` is refused for other roles and in a list. On a run that
+  exists `work` keeps its profile, roles and round limit; its header says
+  the options apply to a new run. The header has a `Roles:` line when
+  `--role` was given.
 - `"rounds"` limits review rounds and contract audits, each on its own;
   `--rounds N` comes before it; without both, 3. `"parallel"` (1 to 99)
   limits issues that run at the same time in cruise; `--parallel N` comes
@@ -758,7 +783,7 @@ the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so.
 
-`blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak]`
+`blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak]`
 runs issues in the background engine, in the cruise mode of
 `work`. The command starts a run or adds issues to the running one, waits
 up to about 9 minutes, prints every event since the last call, the
@@ -766,8 +791,55 @@ up to about 9 minutes, prints every event since the last call, the
 `Next:` says `run blt-loop navigate cruise again`, or `answer each stop
 above, then run ... again`, or `none` at the end of the run. A run that
 ended with events not yet read prints them and the end lines once, then is
-gone. `--profile`, `--parallel`, `--rounds` and `--allow-peak` on a running
-run are refused.
+gone. `--parallel`, `--rounds` and `--allow-peak` on a running run are
+refused. `--profile` and `--role` apply only to the IDs of the same command,
+when a run starts and when IDs are added to a running run. The default
+profile of the run is the default profile of the loop file for the agent
+that starts the run, also when the first command has `--profile`. An ID
+without `--profile` takes it as it was when the run started. When the loop
+file has no default for that agent, a start with `--profile` works; a later
+added ID without `--profile` is refused, and the message lists the
+profiles. The run header names the default profile, or prints
+`Profile: no default; an added issue needs --profile`. The usage is
+`usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role
+ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] |
+blt-loop navigate cruise stop [ID...]`. `navigate cruise stop` refuses
+every option. `--profile` and `--role` need an ID; without one the command
+refuses with `--profile and --role need an ID.`
+
+With `--profile` or `--role` and an ID that is in the run, the command
+changes the choice of that issue. `--role` changes only the roles it names;
+earlier choices for other roles stay. `--profile NAME` starts again: that
+profile and only the `--role` options of the same command. With the name of
+the default profile and no `--role`, the issue has no own choice. The round
+limit of the issue does not change, also when the new profile has other
+`rounds` or after the answer `one-more-round`; `sessions` comes from the
+new profile. The command reads the loop file as it is now, also for the
+name of the default profile. A running session, or a session that waits
+for the answer to its question, goes on with its agent. Every role start
+after the command uses the new choice, also a second start after a failure
+or a usage limit, and also when the command comes while the engine prepares
+a start. A role that is no longer in the choice (gate off, fewer extra
+auditors) does not start and gives no `failed` or `no agent left` stop; its
+running session goes on. A usage-limit mark follows the entry: its agent,
+model and effort together; its name and `peak_hours` do not count. A limit
+of an old session never marks another entry of the new list. A stop stays a
+stop until its answer. A choice stays after a restart of the engine and
+ends when the issue leaves the run.
+
+The command prints one line for each changed ID: `Changed: B1: ` and these
+parts in order, with `; ` between them: `applies after the answer to the
+stop` when the issue is at a stop without an answer that is not a question,
+else `applies from the next role`; `running: dev (pi)` when sessions run;
+`waits for an answer: dev (pi)` when sessions wait for an answer. More
+sessions in one part are separated by commas. An ID in the run that is
+closed prints `Closed, not changed: B1`; with no option it prints `Already
+in the run: B1` as before. A row of the `Issues:` table ends with the choice
+of the issue, if it has one: `; profile NAME` when it is not the default,
+then `; ROLE=NAME[,NAME...]` for each role in the order designer, architect,
+dev, gate, audit, lead, closer. Rows `closed` and `stopped` do not change.
+All checks come before any write, for all IDs of the command: no run starts,
+no issue is added or changed, and events of an ended run stay unread.
 An issue with a running `work` run or session is refused as today. Every
 step prints one line: role, agent, round, result. Agent logs are in the
 loop state folder, not in the repository.
@@ -817,7 +889,7 @@ ends for an entry without a usage limit, and prints one line for each waiting
 role with the agent and the time. A start still needs a free place. If every entry hit a usage limit, cruise stops with
 `no agent left`. A role that started before the peak goes on.
 `--allow-peak` skips peak hours for one new run; it is refused on a running
-run like `--profile`. Peak hours change cruise only.
+run. Peak hours change cruise only.
 
 Cruise stops at a role question, the preparation and auditors choices, a
 contract audit limit, a conflict at close, and `changes needed`. Every

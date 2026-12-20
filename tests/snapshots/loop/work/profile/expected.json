@@ -2,7 +2,7 @@
   {
     "files": {},
     "status": 2,
-    "stderr": "blt-loop: the loop file <case>/xdg/config/blt/loop.json is not valid:\n- --profile: no profile named \"missing\"\nNext: the person runs blt-loop config, or corrects the file by hand\n",
+    "stderr": "blt-loop: the loop file <case>/xdg/config/blt/loop.json is not valid:\n- --profile: no profile named \"missing\"; profiles: solo\nNext: the person runs blt-loop config, or corrects the file by hand\n",
     "stdout": ""
   },
   {
@@ -20,10 +20,10 @@
         "directory": true
       },
       "xdg/state/blt-loop/1111111111111111/c00000000001/roles": {
-        "file": "designer\tclaude\tm-des\thigh\narchitect\tclaude\tm-arch\tlow\ndev\tclaude\tm-dev\tmedium\nlead\tclaude\tm-lead\thigh\ncloser\tclaude\tm-clo\tlow\n"
+        "symlink": "run"
       },
       "xdg/state/blt-loop/1111111111111111/c00000000001/run": {
-        "file": "state=running\nkind=work\nprofile=solo\nwhy=--profile\nfile=<case>/xdg/config/blt/loop.json\nlimit=4\nbase=0\naudits=4\nstarted=<iso>\n"
+        "file": "designer\tclaude\tm-des\thigh\narchitect\tclaude\tm-arch\tlow\ndev\tclaude\tm-dev\tmedium\nlead\tclaude\tm-lead\thigh\ncloser\tclaude\tm-clo\tlow\n# choice profile solo\n# state\nstate=running\nkind=work\nprofile=solo\nwhy=--profile\nfile=<case>/xdg/config/blt/loop.json\nlimit=4\nbase=0\naudits=4\nstarted=<iso>\n"
       }
     },
     "status": 0,

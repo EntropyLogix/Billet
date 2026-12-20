@@ -181,9 +181,10 @@ time, with a default for each:
   auditor if the profile has a `gate` key, the extra auditors and the
   lead, and the closer. `--parallel N` (or profile key `"parallel"`) runs
   up to N issues at the same time. An issue takes a place while it has a
-  running session, also when another of its roles waits for peak hours.
-  An issue that only waits for peak hours takes no place. A stop of one
-  issue does not stop the others. Closes run one at a time.
+  running session, also when another of its roles waits for peak hours
+  or for a reset time. An issue that only waits for a time takes no
+  place. A stop of one issue does not stop the others. Closes run one at a
+  time.
 - The command starts or adds issues, waits up to about 9 minutes, prints
   every event since the last call, the `Issues:` table and `Next:`.
   Run it again with no options to wait again. `Next:` says what to do:
@@ -202,19 +203,22 @@ time, with a default for each:
   loop state folder.
 - A role of a profile can be a list of agent entries. The engine starts
   the next agent when a role ends with a usage limit message and its
-  work is not done. An entry that hit a usage limit does not start again
-  in the same round without an answer `again`. On another failure it starts
-  the same role once more, then stops with `failed`.
-- An agent entry can have `peak_hours`: days and UTC time ranges in the
-  loop file. Cruise skips an entry in its peak hours or at a usage limit, and
-  takes the next entry of the role list. If none can start now, cruise first
-  waits for a busy agent outside its peak hours. With no such agent, it waits
-  until a peak ends for an entry without a usage limit, and prints one line
-  for each waiting role with the agent and the time. A start still needs a
-  free place. If every entry hit a usage limit,
-  cruise stops with `no agent left`. A role that started before the peak goes
-  on. `--allow-peak` skips peak hours for one new run; it is refused on a
-  running run.
+  work is not done. When the message names a reset time, the entry is
+  limited until that time; after it, the entry can start again in the same
+  round. Without a reset time it does not start again in that round
+  without an answer `again`. On another failure it starts the same role
+  once more, then stops with `failed`.
+- An agent entry can have `peak_hours`: days and UTC time ranges in
+  the loop file. Cruise skips an entry in its peak hours or at a usage
+  limit, and takes the next entry of the role list. If none can start now,
+  cruise first waits for a busy agent outside its peak hours. With no such
+  agent, it waits until a peak ends for an entry without a usage limit,
+  and prints one line for each waiting role with the agent and the time.
+  A start still needs a free place. If every entry hit a usage limit and
+  none has a reset in the future, cruise stops with `no agent left`; with
+  a reset in the future, it waits for the first reset. A role that started
+  before the peak goes on. `--allow-peak` skips peak hours for one new
+  run; it is refused on a running run.
 - Add an issue when the person asks or agrees (`{{BLT}} add`); else use
   `--proposed`. The description is a contract: what is wrong, what must
   change, when it is done. Keep talk reasons in notes, not in the

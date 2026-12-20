@@ -13812,6 +13812,8 @@ print_usage_limit() {
     printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You'"'"'ve hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}'
     pi_agent_end
     printf '%s\n' '{"type":"agent_settled","aborted":false}'
+  elif [ "$name" = devin ]; then
+    echo "Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch to a different model. Your limit will reset in 11 minutes (at 14:16 UTC)." >&2
   else
     echo "usage limit reached" >&2
   fi
@@ -13854,6 +13856,13 @@ if [ -n "${FAKE_DIR:-}" ]; then
 fi
 for item in ${CRUISE_LIMIT_ISSUE:-}; do
   if [ "$item" = "$role:$name:$id" ]; then
+    print_usage_limit
+    exit 0
+  fi
+done
+for pair in ${CRUISE_LIMIT_ONCE:-}; do
+  if [ "$pair" = "$role:$name" ] && [ ! -e "$FAKE_DIR/limit-once-$role-$name-$id" ]; then
+    touch "$FAKE_DIR/limit-once-$role-$name-$id"
     print_usage_limit
     exit 0
   fi
@@ -14832,6 +14841,128 @@ fn loop_cruise_uses_the_next_agent_after_a_usage_limit() {
         "{out}"
     );
     assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_uses_the_next_agent_after_a_devin_usage_limit() {
+    let dev = r#"[{"agent":"devin","model":"m-free","effort":""},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup(
+        "cruise-devin-limit-next",
+        &["devin", "codex", "claude"],
+        dev,
+    );
+    let id = s.add("Devin limit next");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_LIMIT", "dev:devin"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
+        ],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent devin, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent codex, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let progress = fs::read_to_string(state_dir_of(&s, &id).join("engine")).unwrap();
+    assert!(
+        progress
+            .lines()
+            .any(|line| { line.starts_with("used2-dev-01-") && line.ends_with("=1797776160") }),
+        "{progress}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_waits_for_a_devin_usage_limit_reset() {
+    let dev = r#"{"agent":"devin","model":"m-free","effort":""}"#;
+    let s = cruise_setup("cruise-devin-limit-wait", &["devin", "claude"], dev);
+    let id = s.add("Devin limit wait");
+    cruise_prepare(&s, &id);
+    let env = [
+        ("CRUISE_LIMIT_ONCE", "dev:devin"),
+        ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let _ = s.ok(&["navigate", "cruise", &id], &env);
+    let wait_line =
+        format!("Step: dev {id}, agent devin, round 01, waits until 2026-12-20 14:16 UTC\n");
+    let events = wait_for_events(&s, |text| text.contains(&wait_line));
+    assert!(
+        events.contains(&format!(
+            "Step: dev {id}, agent devin, round 01, usage limit\n"
+        )),
+        "{events}"
+    );
+    assert!(!events.contains("no agent left"), "{events}");
+    let progress = fs::read_to_string(state_dir_of(&s, &id).join("engine")).unwrap();
+    assert!(
+        progress
+            .lines()
+            .any(|line| { line.starts_with("used2-dev-01-") && line.ends_with("=1797776160") }),
+        "{progress}"
+    );
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let rest = cruise_finish(
+        &s,
+        &["navigate", "cruise"],
+        &[
+            ("CRUISE_LIMIT_ONCE", "dev:devin"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T14:16:00Z"),
+        ],
+    );
+    assert!(
+        rest.contains(&format!("Step: dev {id}, agent devin, round 01, started\n")),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent devin, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev devin {id}\n")).count(),
+        2,
+        "{calls}"
+    );
 }
 
 #[cfg(unix)]

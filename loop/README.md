@@ -127,9 +127,13 @@ the two modes differ only in who answers a stop and in `changes needed`
   `effort` and optional `peak_hours` (cruise only, see
   [Navigator](#navigator)). A role may be one entry or a list of entries.
   On a usage limit the engine takes the next entry of the role's list in
-  both modes; on another non-zero exit it starts the same role once more
-  in that round, then stops with `failed`. Use `blt-loop config --show` to
-  see the file; problems are listed all at once. Without the file, every
+  both modes. When the message names a reset time, the entry is limited
+  until that time; after it, the entry can start again in the same round.
+  Without a reset time it does not start again in that round without an
+  answer `again`. On another non-zero exit the engine starts the same
+  role once more in that round, then stops with `failed`. Use
+  `blt-loop config --show` to see the file; problems are listed all at
+  once. Without the file, every
   role runs in the agent of the supervisor session with its default model
   and effort, and one extra auditor runs. `--profile NAME` chooses another
   profile for a new run; it applies only to the IDs of its command.
@@ -864,18 +868,17 @@ loop state folder, not in the repository.
 
 Cruise runs up to N issues at the same time: `--parallel N`, else the
 profile key `"parallel"` (1 to 99), else 1. An issue with a session
-running takes a place, also when another role waits for peak hours. An
-issue at a stop, an issue that only waits for peak hours, an issue waiting
-for an agent, or an issue that waits for the close lock takes no place;
-an issue with a new answer goes before issues that did not start. A stop
-of one issue does not stop the others.
+running takes a place, also when another role waits for peak hours or
+for a reset time. An issue at a stop, an issue that only waits for a
+time, an issue waiting for an agent, or an issue that waits for the close
+lock takes no place; an issue with a new answer goes before issues that
+did not start. A stop of one issue does not stop the others.
 Closes run one at a time in the project, also a close by hand. Cruise runs
 the same roles as `work`: the preparation roles the preparation note says,
 the developer, the extra auditors (all at once, then the lead) when the
 note says `auditors extra`, the lead, and the closer. On a usage limit it
-takes the next agent entry; an entry that hit a usage limit does not start
-again in the same round without an answer `again`. On another failure it
-starts the role once more, then stops with `failed`.
+takes the next agent entry. On another failure it starts the role once
+more, then stops with `failed`.
 
 The profile key `"sessions"` (see [Supervisor](#supervisor)) limits how
 many sessions of one agent run at the same time in the project. When a
@@ -900,14 +903,16 @@ whole day. Example:
 ]
 ```
 
-Cruise skips an entry in its peak hours or at a usage limit, and takes the
-next entry of the role's list. If none can start now, cruise first waits for a
-busy agent outside its peak hours. With no such agent, it waits until a peak
-ends for an entry without a usage limit, and prints one line for each waiting
-role with the agent and the time. A start still needs a free place. If every entry hit a usage limit, cruise stops with
-`no agent left`. A role that started before the peak goes on.
-`--allow-peak` skips peak hours for one new run; it is refused on a running
-run. Peak hours change cruise only.
+Cruise skips an entry in its peak hours or at a usage limit, and takes
+the next entry of the role's list. If none can start now, cruise first
+waits for a busy agent outside its peak hours. With no such agent, it
+waits until a peak ends for an entry without a usage limit, and prints
+one line for each waiting role with the agent and the time. A start still
+needs a free place. If every entry hit a usage limit and none has a reset
+in the future, cruise stops with `no agent left`; with a reset in the
+future, it waits for the first reset. A role that started before the peak
+goes on. `--allow-peak` skips peak hours for one new run; it is refused
+on a running run. Peak hours change cruise only.
 
 Cruise stops at a role question, the preparation and auditors choices, a
 contract audit limit, a conflict at close, and `changes needed`. Every

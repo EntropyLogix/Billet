@@ -81,13 +81,15 @@ issue in progress keeps the worktree its handoff records.
   `days` and `hours`: days are `mon` to `sun` with commas and ranges, for
   example `mon-fri`; hours are `HH:MM-HH:MM` in UTC inside one day, for
   example `["01:00-04:00", "06:00-10:00"]`. Cruise skips an entry
-  in its peak hours or at a usage limit, and takes the next entry of the role
-  list. If none can start now, cruise first waits for a busy agent outside its
-  peak hours. With no such agent, it waits until a peak ends for an entry
-  without a usage limit. A start still needs a free place. If every entry hit a usage limit, cruise stops with
-  `no agent left`. A role that started before the peak goes on.
-  `--allow-peak` skips peak hours for one new run; it is refused on a running
-  run.
+  in its peak hours or at a usage limit, and takes the next entry of
+  the role list. If none can start now, cruise first waits for a busy
+  agent outside its peak hours. With no such agent, it waits until a peak
+  ends for an entry without a usage limit. A start still needs a free
+  place. If every entry hit a usage limit and none has a reset in the
+  future, cruise stops with `no agent left`; with a reset in the future,
+  it waits for the first reset. A role that started before the peak goes
+  on. `--allow-peak` skips peak hours for one new run; it is refused on a
+  running run.
 - For `agy` and `devin`, `effort` may be `""`. For `agy`, the session gets
   no `--effort` and the model uses its own level. Use it when the model
   name has a level (for example `-low`) or is an Orchestrator model; these

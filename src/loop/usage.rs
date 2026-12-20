@@ -12,6 +12,11 @@ enum LineKind {
     Skip,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UsageLimit {
+    pub(crate) reset_at: Option<i64>,
+}
+
 fn strip_ansi(raw: &str) -> Cow<'_, str> {
     if !raw.contains('\x1b') {
         return Cow::Borrowed(raw);
@@ -90,6 +95,76 @@ fn prefix_window(text: &str, max: usize) -> &str {
 fn has_limit_or_quota(rest: &str) -> bool {
     let window = prefix_window(rest, 48);
     has_phrase(window, "limit") || has_phrase(window, "quota")
+}
+
+fn duration_reset_unix(tail: &str, now: i64) -> Option<i64> {
+    let rest = tail.strip_prefix("in ")?;
+    let digits = rest
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits == 0 {
+        return None;
+    }
+    let amount = rest[..digits].parse::<i64>().ok()?;
+    let unit = rest[digits..].trim_start();
+    for (word, seconds) in [
+        ("minutes", 60),
+        ("minute", 60),
+        ("seconds", 1),
+        ("second", 1),
+        ("hours", 3600),
+        ("hour", 3600),
+    ] {
+        if starts_with_phrase(unit, word) {
+            return amount.checked_mul(seconds)?.checked_add(now);
+        }
+    }
+    None
+}
+
+fn utc_clock_reset_unix(tail: &str, now: i64) -> Option<i64> {
+    let pos = tail.find("at ")?;
+    let clock = &tail[pos + 3..];
+    let bytes = clock.as_bytes();
+    if bytes.len() < 8
+        || !bytes[0].is_ascii_digit()
+        || !bytes[1].is_ascii_digit()
+        || bytes[2] != b':'
+        || !bytes[3].is_ascii_digit()
+        || !bytes[4].is_ascii_digit()
+        || !clock[5..].starts_with(" utc")
+    {
+        return None;
+    }
+    let hour = clock[..2].parse::<i64>().ok()?;
+    let minute = clock[3..5].parse::<i64>().ok()?;
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    let day = now.div_euclid(86_400);
+    let mut reset = day * 86_400 + hour * 3600 + minute * 60;
+    if reset <= now {
+        reset += 86_400;
+    }
+    Some(reset)
+}
+
+fn reset_unix(text: &str, now: i64) -> Option<i64> {
+    let lower = text.to_ascii_lowercase();
+    let pos = lower.find("your limit will reset")?;
+    let tail = lower[pos + "your limit will reset".len()..].trim_start();
+    if let Some(reset) = duration_reset_unix(tail, now) {
+        return Some(reset);
+    }
+    utc_clock_reset_unix(tail, now)
+}
+
+fn usage_limit_result(line: &str, now: i64) -> UsageLimit {
+    let line = strip_ansi(line);
+    UsageLimit {
+        reset_at: reset_unix(&line, now),
+    }
 }
 
 fn limit_statement_rest(lower: &str) -> Option<&str> {
@@ -208,9 +283,13 @@ fn starts_with_limit_statement(lower: &str) -> bool {
     limit_statement_rest(lower).is_some()
 }
 
+fn devin_rate_limit_statement(lower: &str) -> bool {
+    starts_with_phrase(lower, "agent error: reached free model rate limit")
+}
+
 fn error_message_is_usage_limit(text: &str) -> bool {
     let lower = text.trim_start().to_ascii_lowercase();
-    if starts_with_limit_statement(&lower) {
+    if devin_rate_limit_statement(&lower) || starts_with_limit_statement(&lower) {
         return true;
     }
     const PHRASES: &[&str] = &[
@@ -603,11 +682,9 @@ fn classify_log_line(raw: &str) -> LineKind {
 }
 
 #[cfg(test)]
-fn usage_limit_bytes(bytes: &[u8], truncated_head: bool) -> bool {
+fn usage_limit_scan_bytes(bytes: &[u8], truncated_head: bool, now: i64) -> Option<UsageLimit> {
     let bytes = if truncated_head {
-        let Some(pos) = bytes.iter().position(|b| *b == b'\n') else {
-            return false;
-        };
+        let pos = bytes.iter().position(|b| *b == b'\n')?;
         &bytes[pos + 1..]
     } else {
         bytes
@@ -620,12 +697,19 @@ fn usage_limit_bytes(bytes: &[u8], truncated_head: bool) -> bool {
         .collect();
     for line in lines.iter().rev().take(4) {
         match classify_log_line(line) {
-            LineKind::UsageLimit => return true,
+            LineKind::UsageLimit => {
+                return Some(usage_limit_result(line, now));
+            }
             LineKind::ErrorOther | LineKind::ContinuationHint | LineKind::Skip => continue,
-            LineKind::Normal => return false,
+            LineKind::Normal => return None,
         }
     }
-    false
+    None
+}
+
+#[cfg(test)]
+fn usage_limit_bytes(bytes: &[u8], truncated_head: bool) -> bool {
+    usage_limit_scan_bytes(bytes, truncated_head, 0).is_some()
 }
 
 struct ReverseLines {
@@ -682,10 +766,9 @@ impl ReverseLines {
     }
 }
 
-pub(crate) fn usage_limit(log: &Path) -> bool {
-    let Some(mut lines) = ReverseLines::open(log) else {
-        return false;
-    };
+pub(crate) fn usage_limit(log: &Path) -> Option<UsageLimit> {
+    let now = billet::clock::unix_now();
+    let mut lines = ReverseLines::open(log)?;
     let mut seen = 0;
     while let Some(raw) = lines.next_line() {
         let text = String::from_utf8_lossy(&raw);
@@ -695,15 +778,17 @@ pub(crate) fn usage_limit(log: &Path) -> bool {
         }
         seen += 1;
         match classify_log_line(line) {
-            LineKind::UsageLimit => return true,
+            LineKind::UsageLimit => {
+                return Some(usage_limit_result(line, now));
+            }
             LineKind::ErrorOther | LineKind::ContinuationHint | LineKind::Skip => {}
-            LineKind::Normal => return false,
+            LineKind::Normal => return None,
         }
         if seen >= 4 {
-            return false;
+            return None;
         }
     }
-    false
+    None
 }
 
 #[cfg(test)]
@@ -754,7 +839,10 @@ pub(crate) fn pi_role_failed(log: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{pi_role_failed, pi_role_failed_bytes, usage_limit, usage_limit_bytes};
+    use super::{
+        pi_role_failed, pi_role_failed_bytes, usage_limit, usage_limit_bytes,
+        usage_limit_scan_bytes,
+    };
     use std::env;
     use std::fs;
     use std::io;
@@ -820,7 +908,7 @@ mod tests {
                 }
                 let path = dir.0.join(format!("{name}-{kind}"));
                 fs::write(&path, text).unwrap();
-                assert_eq!(usage_limit(&path), limit, "{name} {kind}");
+                assert_eq!(usage_limit(&path).is_some(), limit, "{name} {kind}");
                 assert_eq!(pi_role_failed(&path), failed, "{name} {kind}");
             }
         }
@@ -891,6 +979,34 @@ mod tests {
             br#"{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"429: rate_limit_error"}"#,
             false,
         ));
+        assert!(usage_limit_bytes(
+            b"Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch to a different model. Your limit will reset in 11 minutes (at 14:16 UTC).\n",
+            false,
+        ));
+    }
+
+    #[test]
+    fn usage_limit_reads_the_devin_reset_time() {
+        let minutes = b"Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch to a different model. Your limit will reset in 11 minutes (at 14:16 UTC).\n";
+        assert_eq!(
+            usage_limit_scan_bytes(minutes, false, 1_797_775_500).and_then(|limit| limit.reset_at),
+            Some(1_797_776_160)
+        );
+        let seconds = b"Error: Agent error: Reached free model rate limit. Your limit will reset in 31 seconds (at 14:21 UTC).\n";
+        assert_eq!(
+            usage_limit_scan_bytes(seconds, false, 1_797_776_400).and_then(|limit| limit.reset_at),
+            Some(1_797_776_431)
+        );
+        let clock = b"Error: Agent error: Reached free model rate limit. Your limit will reset at 14:16 UTC.\n";
+        assert_eq!(
+            usage_limit_scan_bytes(clock, false, 1_797_775_500).and_then(|limit| limit.reset_at),
+            Some(1_797_776_160)
+        );
+        let no_reset = b"Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits.\n";
+        assert_eq!(
+            usage_limit_scan_bytes(no_reset, false, 1_797_775_500).and_then(|limit| limit.reset_at),
+            None
+        );
     }
 
     #[test]
@@ -947,6 +1063,10 @@ mod tests {
         ));
         assert!(!usage_limit_bytes(
             b"Usage limit reached means the agent stops before its handoff.\n",
+            false,
+        ));
+        assert!(!usage_limit_bytes(
+            b"The agent says that a free model rate limit resets in 11 minutes and stops at 14:16 UTC.\n",
             false,
         ));
         assert!(usage_limit_bytes(

@@ -6,7 +6,7 @@ use crate::session::{self, Run, Setting};
 use crate::session_state::{self, SessionState};
 use crate::status;
 use crate::{fingerprint, os_from_bytes, path_bytes};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -847,7 +847,7 @@ impl Driver {
             }
             let log = dir.join("log");
             {
-                if crate::usage::usage_limit(&log) {
+                if let Some(limit) = crate::usage::usage_limit(&log) {
                     let line = step_text(
                         engine::role_label(&role),
                         &issue.id,
@@ -866,27 +866,11 @@ impl Driver {
                         effort: issue::value(&info, "effort").unwrap_or_default(),
                         peak: None,
                     };
-                    engine::progress_set(&state, &used_key(&role, &round, &used_setting), "1")?;
-                    let settings = engine::table_settings(&table, lookup);
-                    if settings.is_empty() {
-                        continue;
-                    }
-                    let used = used_keys(&state, &role, &round);
-                    if settings
-                        .iter()
-                        .all(|setting| setting_used(&used, &role, &round, setting))
-                    {
-                        let tried: Vec<String> = settings
-                            .iter()
-                            .filter(|setting| setting_used(&used, &role, &round, setting))
-                            .map(|setting| setting.agent.clone())
-                            .collect();
-                        let mut stop =
-                            self.no_agent_left_stop(&issue, &state, &role, &round, &tried);
-                        engine::write_stop(&state, &mut stop)?;
-                        engine::append_stop_block(&state, events, &issue.id, &stop)?;
-                        return Ok(());
-                    }
+                    let mark = limit
+                        .reset_at
+                        .map(|reset| reset.to_string())
+                        .unwrap_or_else(|| "1".to_string());
+                    engine::progress_set(&state, &used_key(&role, &round, &used_setting), &mark)?;
                     continue;
                 }
             }
@@ -1313,7 +1297,7 @@ impl Driver {
                 if !settings.is_empty() {
                     match self.pick_role(&issue, &state, "closer", &round, &settings, events)? {
                         RolePick::Free { .. } => {}
-                        RolePick::WaitAgent | RolePick::WaitPeak => {
+                        RolePick::WaitAgent | RolePick::WaitUntil => {
                             engine::progress_set(&state, "waiting-close", "")?;
                             return Ok(());
                         }
@@ -1553,6 +1537,32 @@ impl Driver {
         Ok(())
     }
 
+    fn note_wait_until(
+        issue: &Issue,
+        state: &SessionState,
+        events: &Path,
+        role_key: &str,
+        round: &str,
+        setting: &Setting,
+        until: i64,
+    ) -> io::Result<RolePick> {
+        let waiting_key = format!("waiting-agent-{role_key}-{round}");
+        engine::progress_set(state, &waiting_key, "")?;
+        let time = billet::clock::stamp_minute_from_unix(until);
+        let marker = format!("{role_key}|{round}|{}|{time}", setting.agent);
+        if !engine::peak_wait_has(state, &marker) {
+            let line = format!(
+                "Step: {} {}, agent {}, round {round}, waits until {time}\n",
+                engine::role_label(role_key),
+                issue.id,
+                setting.agent
+            );
+            engine::append_events(events, line.as_bytes())?;
+            engine::peak_wait_add(state, &marker)?;
+        }
+        Ok(RolePick::WaitUntil)
+    }
+
     fn pick_role(
         &self,
         issue: &Issue,
@@ -1567,18 +1577,39 @@ impl Driver {
         let peak_active = self.mode == Mode::Cruise && !self.allow_peak;
         let now = billet::clock::unix_now();
         let untried: Vec<usize> = (0..settings.len())
-            .filter(|index| !setting_used(&used, role_key, round, &settings[*index]))
+            .filter(|index| !setting_used(&used, role_key, round, &settings[*index], now))
             .collect();
         if untried.is_empty() {
+            let reset_wait = settings
+                .iter()
+                .enumerate()
+                .filter_map(|(index, setting)| {
+                    match used.get(&used_key(role_key, round, setting)) {
+                        Some(Some(until)) if *until > now => Some((index, *until)),
+                        _ => None,
+                    }
+                })
+                .min_by_key(|(_, until)| *until);
+            if let Some((index, until)) = reset_wait {
+                return Self::note_wait_until(
+                    issue,
+                    state,
+                    events,
+                    role_key,
+                    round,
+                    &settings[index],
+                    until,
+                );
+            }
             engine::peak_wait_clear_role(state, role_key)?;
             let tried = settings
                 .iter()
-                .filter(|setting| setting_used(&used, role_key, round, setting))
+                .filter(|setting| setting_used(&used, role_key, round, setting, now))
                 .map(|setting| setting.agent.clone())
                 .collect();
             return Ok(RolePick::Used { tried });
         }
-        let mut peak_wait: Option<(usize, i64)> = None;
+        let mut time_wait: Option<(usize, i64)> = None;
         let mut busy_agent: Option<String> = None;
         {
             let _guard = if limits.is_empty() {
@@ -1593,9 +1624,9 @@ impl Driver {
                     && peak.in_peak(now)
                 {
                     if let Some(until) = peak.peak_end(now)
-                        && peak_wait.is_none_or(|(_, best)| until < best)
+                        && time_wait.is_none_or(|(_, best)| until < best)
                     {
-                        peak_wait = Some((*index, until));
+                        time_wait = Some((*index, until));
                     }
                     continue;
                 }
@@ -1618,23 +1649,16 @@ impl Driver {
             self.note_waiting_agent(issue, state, events, role_key, round, &agent)?;
             return Ok(RolePick::WaitAgent);
         }
-        if let Some((index, until)) = peak_wait {
-            let waiting_key = format!("waiting-agent-{role_key}-{round}");
-            engine::progress_set(state, &waiting_key, "")?;
-            let setting = &settings[index];
-            let time = billet::clock::stamp_minute_from_unix(until);
-            let marker = format!("{role_key}|{round}|{}|{time}", setting.agent);
-            if !engine::peak_wait_has(state, &marker) {
-                let line = format!(
-                    "Step: {} {}, agent {}, round {round}, waits until {time}\n",
-                    engine::role_label(role_key),
-                    issue.id,
-                    setting.agent
-                );
-                engine::append_events(events, line.as_bytes())?;
-                engine::peak_wait_add(state, &marker)?;
-            }
-            return Ok(RolePick::WaitPeak);
+        if let Some((index, until)) = time_wait {
+            return Self::note_wait_until(
+                issue,
+                state,
+                events,
+                role_key,
+                round,
+                &settings[index],
+                until,
+            );
         }
         engine::peak_wait_clear_role(state, role_key)?;
         let index = untried[0];
@@ -1657,7 +1681,7 @@ impl Driver {
         let now = billet::clock::unix_now();
         let peak_active = self.mode == Mode::Cruise && !self.allow_peak;
         let untried: Vec<usize> = (0..settings.len())
-            .filter(|index| !setting_used(&used, "closer", round, &settings[*index]))
+            .filter(|index| !setting_used(&used, "closer", round, &settings[*index], now))
             .collect();
         let entry = untried
             .iter()
@@ -1755,7 +1779,7 @@ impl Driver {
                 .pick_role(&issue, &state, role_key, &round, &settings, events)?
             {
                 RolePick::Free { index, setting } => (index, setting),
-                RolePick::WaitAgent | RolePick::WaitPeak => return Ok(false),
+                RolePick::WaitAgent | RolePick::WaitUntil => return Ok(false),
                 RolePick::Used { tried } => {
                     let stop = self.no_agent_left_stop(&issue, &state, role_key, &round, &tried);
                     self.stop_issue(&issue, &state, events, &stop)?;
@@ -1871,7 +1895,7 @@ impl Driver {
 enum RolePick {
     Free { index: usize, setting: Setting },
     WaitAgent,
-    WaitPeak,
+    WaitUntil,
     Used { tried: Vec<String> },
 }
 
@@ -1892,16 +1916,33 @@ fn used_key(role: &str, round: &str, setting: &Setting) -> String {
     format!("{}{hex}", used_prefix(role, round))
 }
 
-fn used_keys(state: &SessionState, role: &str, round: &str) -> BTreeSet<String> {
+fn used_keys(state: &SessionState, role: &str, round: &str) -> BTreeMap<String, Option<i64>> {
     let prefix = used_prefix(role, round);
     engine::progress_prefix(state, &prefix)
         .into_iter()
-        .map(|(key, _)| key)
+        .map(|(key, value)| {
+            let reset = if value == "1" {
+                None
+            } else {
+                value.parse::<i64>().ok()
+            };
+            (key, reset)
+        })
         .collect()
 }
 
-fn setting_used(used: &BTreeSet<String>, role: &str, round: &str, setting: &Setting) -> bool {
-    used.contains(&used_key(role, round, setting))
+fn setting_used(
+    used: &BTreeMap<String, Option<i64>>,
+    role: &str,
+    round: &str,
+    setting: &Setting,
+    now: i64,
+) -> bool {
+    match used.get(&used_key(role, round, setting)) {
+        Some(None) => true,
+        Some(Some(until)) => *until > now,
+        None => false,
+    }
 }
 
 fn same_issue_decision(before: &Issue, after: &Issue, role_key: &str) -> bool {

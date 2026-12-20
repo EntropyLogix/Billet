@@ -6,7 +6,12 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. In rework, also read
 - Work in `Worktree:`. Change only the contract scope. Record unrelated
   work with `{{BLT}} add TITLE --body TEXT --proposed`; do not fix it.
 - Fix the cause of a finding and all cases of its case group (same cause,
-  same path), not only the named case.
+  same path), not only the named case. Before the fix, check the finding
+  on the code: reproduce it. If it is not true or is against the contract,
+  change no code for it; put it under `Disputed` with the proof.
+- When a fix from an earlier round did not work, name the cause with proof
+  before the code change. If the approach itself is the cause, say so in
+  the handoff and propose a simpler one.
 - Run required checks. Commit, push or tag only when the person asks.
 - Release work: prepare metadata and packaging; a person releases, tags and
   publishes.
@@ -34,7 +39,9 @@ Implement {{ID}} from `{{BLT}} show {{ID}}`. In rework, also read
 1. Fill in `{{HANDOFF}}`. For each contract or decision item, give evidence
    (test and assertion, or command and result), or mark not verified.
    For each fixed finding, name the case group and the tests that cover
-   each case.
+   each case. For each fault fix, show in the handoff that the new test
+   fails without the fix, with the command and the failure. If a test is
+   not possible, say why.
 2. If `Contract notes:` is in the header, list each ID under
    `Contract notes` in `{{HANDOFF}}`: `done` with evidence or `not done`
    with a reason.

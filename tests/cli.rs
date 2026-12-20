@@ -9081,7 +9081,7 @@ fn loop_review_loop() {
             .contains("`status` and the lead cannot show auditors that have not started"),
         "loop/README.md tells people about auditors that have not started"
     );
-    for (file, limit) in [("dev.md", 480), ("lead.md", 400)] {
+    for (file, limit) in [("dev.md", 600), ("lead.md", 400)] {
         let text = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("loop/roles")
@@ -9548,7 +9548,10 @@ fn loop_review_loop() {
         "Without yes, do not update; record the decision in the handoff",
         "Approving, revising, closing, reopening and releasing are for people; your role names the only exceptions.",
         "Fix the cause of a finding and all cases of its case group (same cause, same path), not only the named case.",
+        "Before the fix, check the finding on the code: reproduce it. If it is not true or is against the contract, change no code for it; put it under `Disputed` with the proof.",
+        "When a fix from an earlier round did not work, name the cause with proof before the code change. If the approach itself is the cause, say so in the handoff and propose a simpler one.",
         "For each fixed finding, name the case group and the tests that cover each case.",
+        "For each fault fix, show in the handoff that the new test fails without the fix, with the command and the failure. If a test is not possible, say why.",
     ] {
         assert!(
             dev_prose.contains(rule),

@@ -352,6 +352,50 @@
           </article>
         </div>
 
+        <div class="compare-wrap" id="brainstorm">
+          <h3 class="subhead">Brainstorm an idea first</h3>
+          <p class="section-problem">An idea is talked through in a chat, and the result is lost with the chat or becomes work that nobody questioned.</p>
+
+          <div class="command-callout">
+            <p class="label">Start a brainstorm</p>
+            <p class="cmd"><code>/blt-loop navigate brainstorm TOPIC</code></p>
+            <p class="hint">Or say "let's brainstorm TOPIC" in a navigator session. Use <code>CHAPTER.TOPIC</code> when your notes have chapters. List open talks with <code>blt-loop navigate brainstorm</code> (<code>--history</code> adds closed ones).</p>
+          </div>
+
+          <div class="cycle-strip">
+            <strong class="cycle-label">How a brainstorm works</strong>
+            <ol class="cycle-steps">
+              <li class="cycle-step">
+                <span>01</span>
+                <b>Talk</b>
+                <p>One question at a time, each with a proposed answer so "yes" is enough. The navigator checks facts itself and says when the idea is not needed.</p>
+              </li>
+              <li class="cycle-step">
+                <span>02</span>
+                <b>Choose</b>
+                <p>When the problem, goal, and limits are clear, you see 2 or 3 real options ("do nothing" can be one). The navigator advises one with its reason.</p>
+              </li>
+              <li class="cycle-step">
+                <span>03</span>
+                <b>Keep</b>
+                <p>After your yes, the result is saved under <code>brainstorm/</code>. The next session goes on from its open points. Issues are added only after your yes, and <a class="text-link" href="#cruise">cruise</a> can run them.</p>
+              </li>
+            </ol>
+          </div>
+
+          <div class="cycle-strip">
+            <strong class="cycle-label">Example: a simple terminal game</strong>
+            <div class="cycle-step">
+              <p><strong>You:</strong> I want a tiny guessing game in the terminal.</p>
+              <p><strong>Navigator:</strong> Who plays it first? I propose: only you, to try the idea. Yes?</p>
+              <p><strong>You:</strong> Yes.</p>
+              <p><strong>Navigator:</strong> Three options: do nothing, one round, or a game with levels. I advise one round: it shows if the game is fun. Save this?</p>
+              <p><strong>You:</strong> Yes.</p>
+            </div>
+            <p class="status-note">The result is saved, and after one more yes the work is added as issues.</p>
+          </div>
+        </div>
+
         <div class="reset-facts">
           <p><strong>Tip:</strong> Reset at a good moment, for example after a closed issue or a decision, not when the context is already full. Issues in <a class="text-link" href="#cruise">cruise</a> go on in the background during a reset.</p>
           <p><strong>Agent support:</strong> <code>save</code> can read the sessions of Claude Code, Codex, and Antigravity (<code>agy</code>). With another agent, the navigator writes the state as an open thread and you start with <code>/blt-loop navigate</code>. <code>save</code> does not depend on the <code>"invoke"</code> setting.</p>

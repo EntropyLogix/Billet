@@ -1,0 +1,28 @@
+:root{--blue:#3f63b5;--blue-text:#34539c;--edge:#b9b3a6;--tint:#eef1f8}
+p code,li code,.compare-dl dd code,.note-line code,.reset-facts code{color:#37434c!important;font-weight:500!important;background:rgba(23,32,39,.055);border-radius:3px;padding:1px 4px}
+.hero code,.lead code{background:none;padding:0}
+.command-callout{border:1px solid var(--edge);border-left:4px solid var(--blue);box-shadow:none}
+.compare-card{border-color:var(--line)}
+.compare-card.is-featured{border:1px solid var(--blue);background:var(--tint);box-shadow:none}
+.cycle-step,details.inline-fold,.alt-method{border:1px solid var(--line)}
+.flow-grid,.faq-list{border-top-width:1px}
+.status-pill{font-weight:600;border-color:var(--edge)}
+.text-link{border-bottom:1px solid var(--blue-text);color:var(--blue-text);font-weight:600}
+.step-num{background:var(--tint);color:var(--blue-text);border:1px solid #cdd6ea}
+.d-node rect{stroke:#7d868c;stroke-width:1.5}
+.d-node text{font-weight:600}
+.d-path path{stroke-width:1.75}
+section h2{font-weight:700;letter-spacing:-.02em}
+.command-callout .cmd,.command-callout .cmd code,p.cmd code{background:none!important;padding:0!important;font-weight:700!important;color:var(--ink)!important}
+@media (min-width:700px){p code,li code,dd code{white-space:nowrap}}
+.d-path path{stroke:#8296c6;stroke-width:1.75}
+.code-wrap{background:var(--card);color:var(--ink);border:1px solid var(--edge);box-shadow:none}
+.copy-btn{background:var(--blue);border-color:var(--blue);color:#fff}
+.copy-btn:hover{background:var(--blue-text);border-color:var(--blue-text)}
+.install-summary{font-weight:500}
+details.other-ways,.other-ways{border:1px solid var(--line)}
+.os-tablist{gap:24px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.os-tab{padding:8px 0 9px;margin-bottom:-1px;border:0;border-bottom:3px solid transparent;border-radius:0;background:none;font-weight:600;color:var(--muted)}
+.os-tab:hover{color:var(--blue-text)}
+.os-tab[aria-selected="true"]{background:none;color:var(--blue-text);border-bottom-color:var(--blue)}
+.js .os-panel .code-wrap{border-radius:var(--radius)}

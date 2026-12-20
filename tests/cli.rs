@@ -23506,6 +23506,50 @@ fn loop_cruise_end_retry_and_second_reader() {
     }
 
     let s = cruise_setup(
+        "scruise-end-retry-output",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let id = ended_cruise_without_stop(&s, "End retry output");
+    let offset_path = cruise_dir(&s).join("events.offset");
+    let offset_before = fs::read(&offset_path).unwrap_or_default();
+    let (stream, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(peer);
+    let output_fd: std::os::unix::io::OwnedFd = stream.into();
+    let mut command = s.command(&["navigate", "cruise"], &[]);
+    command
+        .stdout(Stdio::from(output_fd))
+        .stderr(Stdio::piped());
+    let first = command.output().unwrap();
+    assert!(
+        !first.status.success(),
+        "the failed output write succeeded: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(cruise_dir(&s).join("end").is_file(), "the end was removed");
+    assert_eq!(
+        fs::read(&offset_path).unwrap_or_default(),
+        offset_before,
+        "a failed output write moved the end offset"
+    );
+    let retry = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        retry.status.success(),
+        "output retry failed: {}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&retry.stdout);
+    assert!(
+        stdout.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(&id), "{stdout}");
+    assert!(stdout.ends_with("Next: none\n"), "{stdout}");
+    assert_eq!(retry.stderr, b"\x07", "{:?}", retry.stderr);
+    assert!(!cruise_dir(&s).exists());
+
+    let s = cruise_setup(
         "scruise-end-retry-kill",
         &["claude"],
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,

@@ -1,4 +1,5 @@
 mod batch;
+mod brainstorm;
 mod commit;
 mod edits;
 mod model;
@@ -936,6 +937,7 @@ impl Nav {
                 "history.md",
                 ".state.json",
                 ":(glob)topics/*.md",
+                ":(glob)brainstorm/*.md",
                 ":(glob)chapters/*/about.md",
                 ":(glob)chapters/*/index.md",
                 ":(glob)chapters/*/open.md",
@@ -947,6 +949,7 @@ impl Nav {
                 ":(exclude,glob)open.md/**",
                 ":(exclude,glob)history.md/**",
                 ":(exclude,glob).state.json/**",
+                ":(exclude,glob)brainstorm/*.md/**",
                 ":(exclude,glob)chapters/*/about.md/**",
                 ":(exclude,glob)chapters/*/index.md/**",
                 ":(exclude,glob)chapters/*/open.md/**",
@@ -1340,6 +1343,16 @@ impl Nav {
             out.extend_from_slice(
                 b"Work contract: none; run the interview before the first cruise\n",
             );
+        }
+        let open_brainstorms = self.brainstorm_open_count();
+        if open_brainstorms > 0 {
+            out.extend_from_slice(&cat(&[
+                b"Brainstorms: ",
+                open_brainstorms.to_string().as_bytes(),
+                b" open (list: ",
+                &self.loop_name,
+                b" navigate brainstorm)\n",
+            ]));
         }
         self.emit(&out);
         if let Some(chap) = chap {
@@ -1756,10 +1769,24 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         }
         b"open" if rest.len() >= 2 => nav.open_thread(rest[0], &joined(&rest[1..])),
         b"done" if rest.len() == 1 => nav.done(rest[0]),
+        b"brainstorm" => match rest {
+            [] => nav.brainstorm_list(false),
+            [b"--history"] => nav.brainstorm_list(true),
+            [topic, b"--save"] => nav.brainstorm_save(topic),
+            [_, b"--history"] => usage(),
+            [topic] if *topic != b"--save" && *topic != b"--history" => nav.brainstorm_start(topic),
+            _ => usage(),
+        },
         b"show" if matches!(rest, [b"chapter", name] if *name != b"--history") => {
             nav.show_chapter(rest[1], false)
         }
         b"show" if matches!(rest, [b"chapter", _, b"--history"]) => nav.show_chapter(rest[1], true),
+        b"show" if matches!(rest, [b"brainstorm", topic] if *topic != b"--history") => {
+            nav.brainstorm_show(rest[1], None)
+        }
+        b"show" if matches!(rest, [b"brainstorm", topic, date] if *topic != b"--history" && *date != b"--history") => {
+            nav.brainstorm_show(rest[1], Some(rest[2]))
+        }
         b"show" if matches!(rest, [_, b"--history"]) => nav.show_topic(rest[0], true),
         b"show" if rest.len() == 1 => nav.show_topic(rest[0], false),
         b"find" => {
@@ -1770,6 +1797,7 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
             nav.find(&text, full)
         }
         b"close" => match rest {
+            [b"brainstorm", raw, ..] => nav.brainstorm_close(raw, &joined(&rest[2..])),
             [b"chapter", name, ..] => nav.close(Target::Chapter(name), Some(joined(&rest[2..]))),
             [b"topic", raw, ..] => nav.close(Target::Topic(raw), Some(joined(&rest[2..]))),
             [b"decision", raw, n] if rest.len() == 3 => {
@@ -1781,8 +1809,16 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
             ),
             _ => usage(),
         },
-        b"reopen" => nav.reopen(target(rest)?),
-        b"remove" => nav.remove(target(rest)?),
+        b"reopen" => match rest {
+            [b"brainstorm", raw] => nav.brainstorm_reopen(raw, None),
+            [b"brainstorm", raw, date] => nav.brainstorm_reopen(raw, Some(date)),
+            _ => nav.reopen(target(rest)?),
+        },
+        b"remove" => match rest {
+            [b"brainstorm", raw] => nav.brainstorm_remove(raw, None),
+            [b"brainstorm", raw, date] => nav.brainstorm_remove(raw, Some(date)),
+            _ => nav.remove(target(rest)?),
+        },
         b"rename" => match rest {
             [b"chapter", old, new] if rest.len() == 3 => nav.rename_chapter(old, new),
             [b"topic", raw, new] if rest.len() == 3 => nav.rename_topic(raw, new),

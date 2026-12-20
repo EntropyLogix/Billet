@@ -899,6 +899,9 @@ set (`general` in the root directory) or split into chapters under
   `## Decisions`. A topic may have a `Summary:` line and a
   `Closed DATE: SUMMARY` line. A closed decision or thread stays in
   the notes with its original number, date and text.
+- `brainstorm/YYYY-MM-DD-CHAPTER.TOPIC.md`: one file for each brainstorm.
+  Its head has the topic, chapter, date and state; the text is below it.
+  A closed brainstorm has `State: closed DATE: SUMMARY` in its head.
 - `.state.json`: counters, replacement links and the pause state, one
   JSON object made by blt-loop; do not edit it.
 
@@ -931,6 +934,12 @@ nothing (`blt-loop navigate` prints them in its rules):
     show [CHAPTER.]TOPIC [--history]
     show chapter CHAPTER [--history]
     find TEXT [--full]
+    brainstorm [--history]
+    brainstorm [CHAPTER.]TOPIC [--save]
+    show brainstorm [CHAPTER.]TOPIC [DATE]
+    close brainstorm [CHAPTER.]TOPIC SUMMARY
+    reopen brainstorm [CHAPTER.]TOPIC [DATE]
+    remove brainstorm [CHAPTER.]TOPIC [DATE]
     close chapter CHAPTER SUMMARY
     close topic [CHAPTER.]TOPIC SUMMARY
     close decision [CHAPTER.]TOPIC N
@@ -962,6 +971,23 @@ character borders. The last line says how to see the full text.
 TOPIC is a topic name, THREAD is `TN` with its number, CHAPTER is a
 chapter name. In `decide TOPIC -- TEXT`, text after `--` is literal,
 even `--replaces`.
+
+`brainstorm` commands keep a guided talk's result in `brainstorm/` as
+`YYYY-MM-DD-CHAPTER.TOPIC.md` (a second file on the same day ends with
+`-2`, `-3`, and so on). The file head has the topic, chapter, date and state.
+`blt-loop navigate brainstorm TOPIC` prints the open brainstorm in full, the
+closed ones as rows, the notes with the same name, and the text of
+`loop/roles/brainstorm.md`. `--save` reads the result from standard input and
+needs the headings `## Question`, `## Options`, `## Choice`, `## Open points`,
+`## Next` in this order. It replaces the open brainstorm, or makes a new file
+after a close. `brainstorm` lists the open ones; `--history` adds the closed
+ones. `show`, `close`, `reopen` and `remove` take `[CHAPTER.]TOPIC [DATE]`;
+a bare topic means the current chapter. Closing, renaming or removing a
+chapter leaves these files in place. A bad file in `brainstorm/`, or two
+open files of one topic, stops the brainstorm commands and `find` with a
+refusal that names the files; `navigate` and `navigate load` count only valid
+files. A start with no open brainstorm refuses when its chapter is missing or
+closed.
 
 `move FROM.TOPIC TO` moves `topics/TOPIC.md` whole between any two
 chapters (`general` included), closes each open thread of `TOPIC` in
@@ -1016,8 +1042,8 @@ With `Commit notes: off` (the default), blt-loop does not commit the
 notes. When the notes directory is in Git, the start and each change
 other than `remove` end with a `Not committed:` line that names the notes
 files with changes (covering root `about.md`, `current.md`, `index.md`,
-`open.md`, `history.md`, `.state.json`, `topics/*.md`, and chapter files
-under `chapters/*/`); outside Git, and when Git ignores the notes, there
+`open.md`, `history.md`, `.state.json`, `topics/*.md`, `brainstorm/*.md`,
+and chapter files under `chapters/*/`); outside Git, and when Git ignores the notes, there
 is no such line. `commit` commits all changed notes files, and only them
 (`git commit --only -- PATHS`), in the repository that holds the notes.
 It does not touch other staged or changed files. The message names the
@@ -1146,7 +1172,8 @@ binary.
   role session gets. `invoke-off.md` and `invoke.md` are the rules that
   `blt-loop invoke` prints for an agent that picked the skill on its own. `archivist.md` is the
   archivist of `archive`, and `archive-audit.md` is the archive auditor of
-  `audit` on closed issues. `navigator.md` is the navigator.
+  `audit` on closed issues. `navigator.md` is the navigator, and
+  `brainstorm.md` is the role of a brainstorm talk.
 - `templates/`: `design.md`, `architecture.md`, `handoff.md`, `audit.md`,
   `contract-audit.md`, `decision.md`, `summary.md`.
 

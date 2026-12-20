@@ -46,6 +46,8 @@ what its output says.
 - `blt-loop archive ID...`, you are its archivist.
 - `blt-loop navigate`, you are the navigator for the whole session: run the
   commands its role text names.
+- `blt-loop navigate brainstorm TOPIC`, you lead this talk: do what its
+  output says.
 
 When `blt-loop invoke` lets you, follow it to start the role the person
 asked for in words.

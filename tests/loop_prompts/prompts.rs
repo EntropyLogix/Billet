@@ -102,6 +102,7 @@ fn role(name: &str) -> Option<(Output, Fields<'static>)> {
             ],
         ),
         "auditing" => (EXTRA, &[("AUDITOR", "3")]),
+        "brainstorm" => (Output("navigate/start", 9, "stdout"), &[("LOOP", LOOP)]),
         "closer-branch" => (
             BRANCH_CLOSE,
             &[

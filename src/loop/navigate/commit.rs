@@ -23,6 +23,7 @@ const NOTE_PATHS: &[&str] = &[
     "history.md",
     ".state.json",
     ":(glob)topics/*.md",
+    ":(glob)brainstorm/*.md",
     ":(glob)chapters/*/about.md",
     ":(glob)chapters/*/index.md",
     ":(glob)chapters/*/open.md",
@@ -34,6 +35,7 @@ const NOTE_PATHS: &[&str] = &[
     ":(exclude,glob)open.md/**",
     ":(exclude,glob)history.md/**",
     ":(exclude,glob).state.json/**",
+    ":(exclude,glob)brainstorm/*.md/**",
     ":(exclude,glob)chapters/*/about.md/**",
     ":(exclude,glob)chapters/*/index.md/**",
     ":(exclude,glob)chapters/*/open.md/**",
@@ -379,6 +381,7 @@ enum NoteKind {
     Current,
     State,
     Topic(Vec<u8>, Vec<u8>),
+    Brainstorm,
     Other,
 }
 
@@ -398,6 +401,15 @@ fn parse_note(path: &[u8]) -> NoteKind {
         && !stem.contains(&b'/')
     {
         return NoteKind::Topic(GENERAL.to_vec(), stem.to_vec());
+    }
+    if let Some(name) = path
+        .strip_prefix(b"brainstorm/")
+        .and_then(|rest| rest.strip_suffix(b".md"))
+        && !name.is_empty()
+        && !name.contains(&b'/')
+        && !name.starts_with(b".")
+    {
+        return NoteKind::Brainstorm;
     }
     if let Some(rest) = path.strip_prefix(b"chapters/")
         && let Some(at) = rest.iter().position(|b| *b == b'/')
@@ -517,6 +529,11 @@ fn describe(nav: &Nav, paths: &[Vec<u8>]) -> Vec<Vec<u8>> {
         });
         if threads_changed {
             describe_threads(nav, ch, has_chapters, &mut descs);
+        }
+    }
+    for (path, kind) in &kinds {
+        if let NoteKind::Brainstorm = kind {
+            describe_brainstorm(nav, path, &mut descs);
         }
     }
     if changed.contains(b"current.md".as_slice()) {
@@ -750,6 +767,50 @@ fn compare_topics(old: &model::Topic, new: &model::Topic, label: &[u8], descs: &
         let mut text = b"Update topic ".to_vec();
         text.extend_from_slice(label);
         add_desc(descs, text);
+    }
+}
+
+fn describe_brainstorm(nav: &Nav, path: &[u8], descs: &mut Vec<Vec<u8>>) {
+    let name = path.strip_prefix(b"brainstorm/").unwrap_or(path);
+    let old = old_file(nav, path);
+    let new = new_file(nav, path);
+    let parsed = |bytes: &Option<Vec<u8>>| {
+        bytes
+            .as_deref()
+            .and_then(|raw| super::brainstorm::parse(name, raw))
+    };
+    let old_entry = parsed(&old);
+    let new_entry = parsed(&new);
+    let desc = match (&old_entry, &new_entry) {
+        (None, Some(entry)) => Some(cat(&[b"Add brainstorm ", &entry.label, b" ", &entry.id])),
+        (Some(entry), None) => Some(cat(&[b"Remove brainstorm ", &entry.label, b" ", &entry.id])),
+        (Some(old_entry), Some(new_entry)) => match (&old_entry.closed, &new_entry.closed) {
+            (None, Some(_)) => Some(cat(&[
+                b"Close brainstorm ",
+                &new_entry.label,
+                b" ",
+                &new_entry.id,
+            ])),
+            (Some(_), None) => Some(cat(&[
+                b"Reopen brainstorm ",
+                &new_entry.label,
+                b" ",
+                &new_entry.id,
+            ])),
+            _ if old != new => Some(cat(&[
+                b"Update brainstorm ",
+                &new_entry.label,
+                b" ",
+                &new_entry.id,
+            ])),
+            _ => None,
+        },
+        _ => None,
+    };
+    match desc {
+        Some(desc) => add_desc(descs, desc),
+        None if old != new => add_desc(descs, b"Update brainstorm".to_vec()),
+        None => {}
     }
 }
 

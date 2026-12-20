@@ -755,6 +755,35 @@ impl Nav {
         Ok(())
     }
 
+    pub(super) fn named_notes(&self, chaps: &[Chapter], name: &[u8]) -> Vec<Vec<u8>> {
+        let mut chapters = Vec::new();
+        let mut topics = Vec::new();
+        for chap in chaps {
+            for e in Self::entries(chap) {
+                let state = self.state_words(&e);
+                match &e.kind {
+                    Kind::Chapter if e.ch == name => {
+                        chapters.push(cat(&[b"- chapter ", &e.ch, b" (", &state, b")"]));
+                    }
+                    Kind::Topic if e.topic == name => {
+                        topics.push(cat(&[
+                            b"- topic ",
+                            &e.ch,
+                            b".",
+                            &e.topic,
+                            b" (",
+                            &state,
+                            b")",
+                        ]));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        chapters.extend(topics);
+        chapters
+    }
+
     pub(super) fn find(&mut self, text: &[u8], full: bool) -> R<()> {
         self.need_dir()?;
         if text.is_empty() {
@@ -778,6 +807,12 @@ impl Nav {
                         out.extend_from_slice(&self.closed_row(&e, text));
                     }
                 }
+            }
+        }
+        for entry in self.brainstorm_files()? {
+            if entry.matches(text) {
+                out.extend_from_slice(&super::brainstorm::row_line(&entry, false));
+                out.push(b'\n');
             }
         }
         if out.is_empty() {

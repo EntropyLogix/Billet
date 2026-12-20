@@ -84,7 +84,7 @@ impl Nav {
         ])
     }
 
-    fn close_summary(&self, what: &[u8], summary: &[u8]) -> R<Vec<u8>> {
+    pub(super) fn close_summary(&self, what: &[u8], summary: &[u8]) -> R<Vec<u8>> {
         let text = String::from_utf8_lossy(summary);
         let ok = !text.trim().is_empty()
             && !has_cntrl(summary)

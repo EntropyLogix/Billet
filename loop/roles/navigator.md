@@ -45,6 +45,8 @@ what is open, what comes next. Do no role work unless asked.
   session reader for your agent), tell the person to start a new session with
   `{{LOOP}} navigate` and use the open thread. When a loaded text has an
   INSTRUCTION, do it as the person's next message.
+- When the person asks for brainstorming, also in words, run `{{LOOP}}
+  navigate brainstorm TOPIC` (or `CHAPTER.TOPIC`) and do what it prints.
 
 ## Chapters
 

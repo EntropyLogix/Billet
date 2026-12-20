@@ -96,6 +96,12 @@ Internal forms, for agents, not for people:
     blt-loop navigate show [CHAPTER.]TOPIC [--history]
     blt-loop navigate show chapter CHAPTER [--history]
     blt-loop navigate find TEXT [--full]
+    blt-loop navigate brainstorm [--history]
+    blt-loop navigate brainstorm [CHAPTER.]TOPIC [--save]
+    blt-loop navigate show brainstorm [CHAPTER.]TOPIC [DATE]
+    blt-loop navigate close brainstorm [CHAPTER.]TOPIC SUMMARY
+    blt-loop navigate reopen brainstorm [CHAPTER.]TOPIC [DATE]
+    blt-loop navigate remove brainstorm [CHAPTER.]TOPIC [DATE]
     blt-loop navigate close chapter CHAPTER SUMMARY
     blt-loop navigate close topic [CHAPTER.]TOPIC SUMMARY
     blt-loop navigate close decision [CHAPTER.]TOPIC N
@@ -143,6 +149,7 @@ static ROLE_AND_TEMPLATE_TEXTS: &[&str] = embed![
     "../../loop/roles/archivist.md",
     "../../loop/roles/auditing.md",
     "../../loop/roles/audit.md",
+    "../../loop/roles/brainstorm.md",
     "../../loop/roles/closer-branch.md",
     "../../loop/roles/closer-main.md",
     "../../loop/roles/closer.md",

@@ -27463,6 +27463,12 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate show [CHAPTER.]TOPIC [--history]",
             "navigate show chapter CHAPTER [--history]",
             "navigate find TEXT [--full]",
+            "navigate brainstorm [--history]",
+            "navigate brainstorm [CHAPTER.]TOPIC [--save]",
+            "navigate show brainstorm [CHAPTER.]TOPIC [DATE]",
+            "navigate close brainstorm [CHAPTER.]TOPIC SUMMARY",
+            "navigate reopen brainstorm [CHAPTER.]TOPIC [DATE]",
+            "navigate remove brainstorm [CHAPTER.]TOPIC [DATE]",
             "navigate close chapter CHAPTER SUMMARY",
             "navigate close topic [CHAPTER.]TOPIC SUMMARY",
             "navigate close decision [CHAPTER.]TOPIC N",
@@ -49393,7 +49399,51 @@ impl Navigator {
         assert!(out.is_empty(), "{out}");
         err
     }
+
+    fn run_day(
+        &self,
+        args: &[&str],
+        now: &str,
+        stdin: Option<&[u8]>,
+    ) -> (Option<i32>, String, String) {
+        let mut command = self.command(&self.main, args);
+        command.env("BLT_LOOP_TEST_NOW", now);
+        if let Some(input) = stdin {
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(input).unwrap();
+            let out = child.wait_with_output().unwrap();
+            (
+                out.status.code(),
+                String::from_utf8(out.stdout).unwrap(),
+                String::from_utf8(out.stderr).unwrap(),
+            )
+        } else {
+            self.output(command)
+        }
+    }
+
+    fn ok_day(&self, args: &[&str], now: &str, stdin: Option<&[u8]>) -> String {
+        let (code, out, err) = self.run_day(args, now, stdin);
+        assert_eq!(code, Some(0), "{args:?}: {err}");
+        assert!(err.is_empty(), "{args:?}: {err}");
+        out
+    }
+
+    fn refused_day(&self, args: &[&str], now: &str, stdin: Option<&[u8]>) -> String {
+        let (code, out, err) = self.run_day(args, now, stdin);
+        assert_eq!(code, Some(2), "{args:?}: {out}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        err
+    }
 }
+
+#[cfg(unix)]
+const BRAINSTORM_BODY: &str = "## Question\nWhat is wrong?\n\n## Options\n- NAME: one option.\n\n## Choice\nOne option.\n\n## Open points\n- none\n\n## Next\n- do the work\n";
 
 #[cfg(unix)]
 fn nav_run_env(
@@ -50116,7 +50166,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+            "blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
         ),
         "{err}"
     );
@@ -52082,6 +52132,1032 @@ fn loop_navigator_role_text_and_docs() {
             "missing `{needle}` in loop/README.md:\n{nav_doc}"
         );
     }
+}
+
+#[cfg(unix)]
+fn brainstorm_role() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::read_to_string(root.join("loop/roles/brainstorm.md"))
+        .unwrap()
+        .replace("{{LOOP}}", "blt-loop")
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_brainstorm_start_save_close_and_suffixes() {
+    let (n, git) = Navigator::new("navbrain");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["topic", "brainstorm", "Topic named brainstorm"]);
+    let shown = n.ok(&["show", "brainstorm"]);
+    assert!(shown.contains("Summary: Topic named brainstorm"), "{shown}");
+    let history = n.ok(&["show", "brainstorm", "--history"]);
+    assert!(history.starts_with("History of brainstorm:\n"), "{history}");
+    n.ok(&["chapter", "pricing", "Pricing area"]);
+    n.ok(&["chapter", "release-1", "Release one"]);
+    n.ok(&["topic", "general.pricing", "Pricing topic"]);
+    n.ok(&["topic", "release-1.pricing", "Release pricing"]);
+    n.ok(&["close", "chapter", "release-1", "Done"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+
+    let role = brainstorm_role();
+    let day1 = "2026-12-20T10:00:00Z";
+    let day2 = "2026-12-21T10:00:00Z";
+    let day3 = "2026-12-22T10:00:00Z";
+    let day5 = "2026-12-24T10:00:00Z";
+    let notes_none = "- chapter pricing (open)\n- topic general.pricing (open)\n- topic release-1.pricing (closed by chapter release-1)\n";
+    let expected_none = format!(
+        "Role:  brainstorm\nRoot:  {}\nTopic: general.pricing\nNotes: {} (default)\n\n--- open brainstorm ---\n\n- none\n\n--- closed brainstorms ---\n\n- none\n\n--- notes with this name ---\n\n{notes_none}\n--- instructions ---\n\n{role}\n",
+        n.main.display(),
+        notes.display()
+    );
+
+    let files = nav_files(&notes);
+    let out = n.ok_day(&["brainstorm", "pricing"], day1, None);
+    assert_eq!(out, expected_none, "{out}");
+    assert_eq!(nav_files(&notes), files, "start wrote notes files");
+    let state = n.home.join(".state");
+    if state.exists() {
+        let mut found = Vec::new();
+        files_named(&state, "started", &mut found);
+        assert!(found.is_empty(), "start wrote the start mark: {found:?}");
+    }
+    let (code, out, err) = nav_run_env(
+        &n,
+        &["brainstorm", "pricing"],
+        &[
+            ("BLT_LOOP_TEST_NOW", day1),
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "brainstorm-start"),
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, expected_none, "{out}");
+    if state.exists() {
+        let mut found = Vec::new();
+        files_named(&state, "started", &mut found);
+        assert!(found.is_empty(), "start wrote the start mark: {found:?}");
+    }
+
+    let body1 = format!("\n\n{BRAINSTORM_BODY}\n\n");
+    let out = n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        day1,
+        Some(body1.as_bytes()),
+    );
+    assert_eq!(
+        out,
+        "Brainstorm general.pricing added: brainstorm/2026-12-20-general.pricing.md\nNot committed: brainstorm/2026-12-20-general.pricing.md\n",
+        "{out}"
+    );
+    let file1 = notes.join("brainstorm/2026-12-20-general.pricing.md");
+    let expected_file1 = format!(
+        "<!-- blt-loop navigator v2 -->\n# Brainstorm pricing\n\nChapter: general\nDate: 2026-12-20\nState: open\n\n{BRAINSTORM_BODY}"
+    );
+    assert_eq!(fs::read_to_string(&file1).unwrap(), expected_file1);
+
+    let files = nav_files(&notes);
+    let out = n.ok_day(&["brainstorm", "pricing"], day2, None);
+    let expected_open = format!(
+        "Role:  brainstorm\nRoot:  {}\nTopic: general.pricing\nNotes: {} (default)\n\n--- open brainstorm ---\n\n{expected_file1}\n--- closed brainstorms ---\n\n- none\n\n--- notes with this name ---\n\n{notes_none}\n--- instructions ---\n\n{role}\n",
+        n.main.display(),
+        notes.display()
+    );
+    assert_eq!(out, expected_open, "{out}");
+    assert_eq!(
+        nav_files(&notes),
+        files,
+        "start with an open one wrote notes"
+    );
+
+    let body2 = BRAINSTORM_BODY.replace("What is wrong?", "Changed question.");
+    let out = n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        day2,
+        Some(body2.as_bytes()),
+    );
+    assert_eq!(
+        out,
+        "Brainstorm general.pricing updated: brainstorm/2026-12-20-general.pricing.md\nNot committed: brainstorm/2026-12-20-general.pricing.md\n",
+        "{out}"
+    );
+    let expected_file2 = format!(
+        "<!-- blt-loop navigator v2 -->\n# Brainstorm pricing\n\nChapter: general\nDate: 2026-12-20\nState: open\n\n{body2}"
+    );
+    assert_eq!(fs::read_to_string(&file1).unwrap(), expected_file2);
+    assert_eq!(
+        fs::read_dir(notes.join("brainstorm")).unwrap().count(),
+        1,
+        "second save made another file"
+    );
+
+    let files = nav_files(&notes);
+    let order_error = n.refused_day(
+        &["brainstorm", "pricing", "--save"],
+        day2,
+        Some(b"## Question\nq\n## Options\no\n## Choice\nc\n## Open points\np\n"),
+    );
+    assert_eq!(
+        order_error,
+        "blt-loop: the text has no line \"## Next\" after \"## Open points\".\nIt needs these headings in this order: ## Question, ## Options, ## Choice, ## Open points, ## Next.\nNext: correct the text, then run blt-loop navigate brainstorm general.pricing --save again\n",
+        "{order_error}"
+    );
+    let wrong_order = n.refused_day(
+        &["brainstorm", "pricing", "--save"],
+        day2,
+        Some(b"## Question\nq\n## Choice\nc\n## Options\no\n## Open points\np\n## Next\nn\n"),
+    );
+    assert_eq!(
+        wrong_order,
+        "blt-loop: the text has no line \"## Choice\" after \"## Options\".\nIt needs these headings in this order: ## Question, ## Options, ## Choice, ## Open points, ## Next.\nNext: correct the text, then run blt-loop navigate brainstorm general.pricing --save again\n",
+        "{wrong_order}"
+    );
+    let empty = n.refused_day(&["brainstorm", "pricing", "--save"], day2, Some(b"\n\n"));
+    assert_eq!(
+        empty,
+        "blt-loop: the text on standard input is empty.\nIt needs these headings in this order: ## Question, ## Options, ## Choice, ## Open points, ## Next.\nNext: correct the text, then run blt-loop navigate brainstorm general.pricing --save again\n",
+        "{empty}"
+    );
+    let bad_utf8 = n.refused_day(
+        &["brainstorm", "pricing", "--save"],
+        day2,
+        Some(b"\xff\xfe"),
+    );
+    assert_eq!(
+        bad_utf8,
+        "blt-loop: the text on standard input is not UTF-8.\nIt needs these headings in this order: ## Question, ## Options, ## Choice, ## Open points, ## Next.\nNext: correct the text, then run blt-loop navigate brainstorm general.pricing --save again\n",
+        "{bad_utf8}"
+    );
+    let refused_new = n.refused_day(
+        &["brainstorm", "other", "--save"],
+        day2,
+        Some(b"## Question\nq\n## Options\no\n"),
+    );
+    assert!(
+        refused_new.starts_with("blt-loop: the text has no line \"## Choice\""),
+        "{refused_new}"
+    );
+    assert_eq!(nav_files(&notes), files, "refused save changed the notes");
+
+    let out = n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        day3,
+        Some(body2.as_bytes()),
+    );
+    assert!(
+        out.starts_with(
+            "Brainstorm general.pricing updated: brainstorm/2026-12-20-general.pricing.md\n"
+        ),
+        "{out}"
+    );
+    let close_day = "2026-12-23T10:00:00Z";
+    let out = n.ok_day(
+        &["close", "brainstorm", "pricing", "One price"],
+        close_day,
+        None,
+    );
+    assert_eq!(
+        out,
+        "Closed brainstorm general.pricing 2026-12-20\nNot committed: brainstorm/2026-12-20-general.pricing.md\n",
+        "{out}"
+    );
+    let closed_file = fs::read_to_string(&file1).unwrap();
+    assert!(
+        closed_file.contains("\nState: closed 2026-12-23: One price\n\n"),
+        "{closed_file}"
+    );
+    assert_eq!(
+        n.refused_day(
+            &["close", "brainstorm", "pricing", "Again"],
+            close_day,
+            None
+        ),
+        "blt-loop: brainstorm general.pricing is already closed.\n"
+    );
+
+    let files = nav_files(&notes);
+    let start_closed = n.ok_day(&["brainstorm", "pricing"], close_day, None);
+    let closed_row = "- brainstorm general.pricing (2026-12-20; closed 2026-12-23): brainstorm/2026-12-20-general.pricing.md: One price\n";
+    assert!(
+        start_closed
+            .contains("\n--- open brainstorm ---\n\n- none\n\n--- closed brainstorms ---\n\n"),
+        "{start_closed}"
+    );
+    assert!(start_closed.contains(closed_row), "{start_closed}");
+    assert!(
+        !start_closed.contains("Changed question."),
+        "{start_closed}"
+    );
+    assert_eq!(
+        n.ok_day(&["brainstorm"], close_day, None),
+        "Open brainstorms:\n- none\nClosed: 1 (list: blt-loop navigate brainstorm --history)\n"
+    );
+    let list_history = n.ok_day(&["brainstorm", "--history"], close_day, None);
+    assert_eq!(
+        list_history,
+        format!("Open brainstorms:\n- none\nClosed brainstorms:\n{closed_row}")
+    );
+    let found = n.ok_day(&["find", "Changed question."], close_day, None);
+    assert_eq!(
+        found,
+        "- brainstorm general.pricing (2026-12-20; closed 2026-12-23): brainstorm/2026-12-20-general.pricing.md\n",
+        "{found}"
+    );
+    assert!(
+        !found.contains("One price") && !found.contains("Changed question."),
+        "{found}"
+    );
+    let found_summary = n.ok_day(&["find", "One price"], close_day, None);
+    assert_eq!(
+        found_summary,
+        "- brainstorm general.pricing (2026-12-20; closed 2026-12-23): brainstorm/2026-12-20-general.pricing.md\n",
+        "{found_summary}"
+    );
+    assert!(
+        !found_summary.contains("One price") && !found_summary.contains("Changed question."),
+        "{found_summary}"
+    );
+    let shown = n.ok_day(
+        &["show", "brainstorm", "pricing", "2026-12-20"],
+        close_day,
+        None,
+    );
+    assert_eq!(shown, closed_file);
+    assert!(shown.contains("Changed question."), "{shown}");
+    assert_eq!(nav_files(&notes), files, "reads changed the notes");
+
+    let out = n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        close_day,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    assert!(
+        out.starts_with(
+            "Brainstorm general.pricing added: brainstorm/2026-12-23-general.pricing.md\n"
+        ),
+        "{out}"
+    );
+    n.ok_day(
+        &["close", "brainstorm", "pricing", "Second"],
+        close_day,
+        None,
+    );
+    let out = n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        close_day,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    assert!(
+        out.starts_with(
+            "Brainstorm general.pricing added: brainstorm/2026-12-23-general.pricing-2.md\n"
+        ),
+        "{out}"
+    );
+    let listed = n.ok_day(&["brainstorm"], close_day, None);
+    assert!(
+        listed.contains("- brainstorm general.pricing (2026-12-23-2; open): brainstorm/2026-12-23-general.pricing-2.md\n"),
+        "{listed}"
+    );
+
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let api_body = BRAINSTORM_BODY.replace("What is wrong?", "API question.");
+    let api2_body = BRAINSTORM_BODY.replace("What is wrong?", "API two question.");
+    let beta_body = BRAINSTORM_BODY.replace("What is wrong?", "Beta question.");
+    n.ok_day(
+        &["brainstorm", "api", "--save"],
+        day5,
+        Some(api_body.as_bytes()),
+    );
+    n.ok_day(&["close", "brainstorm", "api", "API closed"], day5, None);
+    n.ok_day(
+        &["brainstorm", "api-2", "--save"],
+        day5,
+        Some(api2_body.as_bytes()),
+    );
+    n.ok_day(
+        &["brainstorm", "api", "--save"],
+        day5,
+        Some(api_body.as_bytes()),
+    );
+    let api2_shown = n.ok_day(&["show", "brainstorm", "api-2", "2026-12-24"], day5, None);
+    assert!(api2_shown.contains("API two question."), "{api2_shown}");
+    assert!(!api2_shown.contains("API question."), "{api2_shown}");
+    let api_shown = n.ok_day(&["show", "brainstorm", "api", "2026-12-24-3"], day5, None);
+    assert!(api_shown.contains("API question."), "{api_shown}");
+    assert!(!api_shown.contains("API two question."), "{api_shown}");
+    let listed = n.ok_day(&["brainstorm"], day5, None);
+    assert!(
+        listed.contains("- brainstorm general.api (2026-12-24-3; open): brainstorm/2026-12-24-general.api-3.md\n"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("- brainstorm general.api-2 (2026-12-24; open): brainstorm/2026-12-24-general.api-2.md\n"),
+        "{listed}"
+    );
+    n.ok_day(
+        &["brainstorm", "beta", "--save"],
+        day5,
+        Some(beta_body.as_bytes()),
+    );
+    n.ok_day(&["close", "brainstorm", "beta", "Beta closed"], day5, None);
+    n.ok_day(
+        &["brainstorm", "beta", "--save"],
+        day5,
+        Some(beta_body.as_bytes()),
+    );
+    let beta_shown = n.ok_day(&["show", "brainstorm", "beta", "2026-12-24-2"], day5, None);
+    assert!(beta_shown.contains("Beta question."), "{beta_shown}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_brainstorm_list_show_reopen_remove() {
+    let (n, git) = Navigator::new("navbrainmanage");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let day1 = "2026-12-19T10:00:00Z";
+    let day2 = "2026-12-20T10:00:00Z";
+    let day3 = "2026-12-21T10:00:00Z";
+
+    assert_eq!(
+        n.ok_day(&["brainstorm"], day1, None),
+        "Open brainstorms:\n- none\nClosed: 0\n"
+    );
+    assert_eq!(
+        n.ok_day(&["brainstorm", "--history"], day1, None),
+        "Open brainstorms:\n- none\nClosed brainstorms:\n- none\n"
+    );
+    n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        day1,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok_day(
+        &["brainstorm", "plan", "--save"],
+        day2,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    assert_eq!(
+        n.ok_day(&["brainstorm"], day2, None),
+        "Open brainstorms:\n- brainstorm general.plan (2026-12-20; open): brainstorm/2026-12-20-general.plan.md\n- brainstorm general.pricing (2026-12-19; open): brainstorm/2026-12-19-general.pricing.md\nClosed: 0\n"
+    );
+    let out = n.ok_day(
+        &["close", "brainstorm", "pricing", "Pricing done"],
+        day2,
+        None,
+    );
+    assert!(
+        out.starts_with("Closed brainstorm general.pricing 2026-12-19\n"),
+        "{out}"
+    );
+    assert_eq!(
+        n.ok_day(&["brainstorm"], day2, None),
+        "Open brainstorms:\n- brainstorm general.plan (2026-12-20; open): brainstorm/2026-12-20-general.plan.md\nClosed: 1 (list: blt-loop navigate brainstorm --history)\n"
+    );
+    let closed_row = "- brainstorm general.pricing (2026-12-19; closed 2026-12-20): brainstorm/2026-12-19-general.pricing.md: Pricing done\n";
+    assert_eq!(
+        n.ok_day(&["brainstorm", "--history"], day2, None),
+        format!(
+            "Open brainstorms:\n- brainstorm general.plan (2026-12-20; open): brainstorm/2026-12-20-general.plan.md\nClosed brainstorms:\n{closed_row}"
+        )
+    );
+
+    n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        day3,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    let open_row_d3 = "- brainstorm general.pricing (2026-12-21; open): brainstorm/2026-12-21-general.pricing.md\n";
+    let more = n.refused_day(&["show", "brainstorm", "pricing"], day3, None);
+    assert_eq!(
+        more,
+        format!(
+            "blt-loop: more than one brainstorm general.pricing fits; give DATE.\n{open_row_d3}{closed_row}Next: blt-loop navigate show brainstorm general.pricing DATE\n"
+        ),
+        "{more}"
+    );
+    let no_date = n.refused_day(&["show", "brainstorm", "pricing", "2026-12-18"], day3, None);
+    assert_eq!(
+        no_date,
+        format!(
+            "blt-loop: there is no brainstorm general.pricing with DATE 2026-12-18.\n{open_row_d3}{closed_row}Next: blt-loop navigate show brainstorm general.pricing DATE\n"
+        ),
+        "{no_date}"
+    );
+    assert_eq!(
+        n.refused_day(&["show", "brainstorm", "pricing", "20.12"], day3, None),
+        "blt-loop: \"20.12\" is not a DATE: give YYYY-MM-DD or YYYY-MM-DD-N, for example 2026-12-20-2.\n"
+    );
+    assert_eq!(
+        n.refused_day(&["reopen", "brainstorm", "pricing"], day3, None),
+        "blt-loop: brainstorm general.pricing is already open: brainstorm/2026-12-21-general.pricing.md.\nNext: blt-loop navigate close brainstorm general.pricing SUMMARY\n"
+    );
+    assert_eq!(
+        n.refused_day(&["reopen", "brainstorm", "none"], day3, None),
+        format!(
+            "blt-loop: there is no brainstorm general.none in {}.\nNext: blt-loop navigate brainstorm --history\n",
+            notes.display()
+        )
+    );
+
+    n.ok_day(&["close", "brainstorm", "pricing", "Again"], day3, None);
+    let closed_d3 = "- brainstorm general.pricing (2026-12-21; closed 2026-12-21): brainstorm/2026-12-21-general.pricing.md: Again\n";
+    let more_reopen = n.refused_day(&["reopen", "brainstorm", "pricing"], day3, None);
+    assert_eq!(
+        more_reopen,
+        format!(
+            "blt-loop: more than one brainstorm general.pricing fits; give DATE.\n{closed_d3}{closed_row}Next: blt-loop navigate reopen brainstorm general.pricing DATE\n"
+        ),
+        "{more_reopen}"
+    );
+    let reopened = n.ok_day(
+        &["reopen", "brainstorm", "pricing", "2026-12-21"],
+        day3,
+        None,
+    );
+    assert!(
+        reopened.starts_with("Reopened brainstorm general.pricing 2026-12-21\n"),
+        "{reopened}"
+    );
+    let reopened_file =
+        fs::read_to_string(notes.join("brainstorm/2026-12-21-general.pricing.md")).unwrap();
+    assert!(reopened_file.contains("\nState: open\n"), "{reopened_file}");
+    assert!(!reopened_file.contains("Again"), "{reopened_file}");
+
+    let open_row_d3 = "- brainstorm general.pricing (2026-12-21; open): brainstorm/2026-12-21-general.pricing.md\n";
+    let more_remove = n.refused_day(&["remove", "brainstorm", "pricing"], day3, None);
+    assert_eq!(
+        more_remove,
+        format!(
+            "blt-loop: more than one brainstorm general.pricing fits; give DATE.\n{open_row_d3}{closed_row}Next: blt-loop navigate remove brainstorm general.pricing DATE\n"
+        ),
+        "{more_remove}"
+    );
+    let removed = n.ok_day(
+        &["remove", "brainstorm", "pricing", "2026-12-21"],
+        day3,
+        None,
+    );
+    assert_eq!(
+        removed,
+        "Removed brainstorm general.pricing 2026-12-21.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n"
+    );
+    assert!(
+        !notes
+            .join("brainstorm/2026-12-21-general.pricing.md")
+            .exists()
+    );
+    let shown = n.ok_day(&["show", "brainstorm", "pricing"], day3, None);
+    assert!(
+        shown.contains("## Question") && shown.contains("State: closed 2026-12-20: Pricing done"),
+        "{shown}"
+    );
+    let reopened = n.ok_day(
+        &["reopen", "brainstorm", "pricing", "2026-12-19"],
+        day3,
+        None,
+    );
+    assert!(
+        reopened.starts_with("Reopened brainstorm general.pricing 2026-12-19\n"),
+        "{reopened}"
+    );
+    let removed = n.ok_day(
+        &["remove", "brainstorm", "pricing", "2026-12-19"],
+        day3,
+        None,
+    );
+    assert!(
+        removed.starts_with("Removed brainstorm general.pricing 2026-12-19.\n"),
+        "{removed}"
+    );
+    assert_eq!(
+        n.refused_day(&["show", "brainstorm", "pricing"], day3, None),
+        format!(
+            "blt-loop: there is no brainstorm general.pricing in {}.\nNext: blt-loop navigate brainstorm --history\n",
+            notes.display()
+        )
+    );
+
+    n.ok_day(
+        &["brainstorm", "solo", "--save"],
+        day3,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok_day(&["close", "brainstorm", "solo", "Solo closed"], day3, None);
+    n.ok_day(
+        &["brainstorm", "solo", "--save"],
+        day3,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok_day(&["remove", "brainstorm", "solo", "2026-12-21"], day3, None);
+    let no_number = n.refused_day(&["show", "brainstorm", "solo", "2026-12-21"], day3, None);
+    assert_eq!(
+        no_number,
+        "blt-loop: there is no brainstorm general.solo with DATE 2026-12-21.\n- brainstorm general.solo (2026-12-21-2; open): brainstorm/2026-12-21-general.solo-2.md\nNext: blt-loop navigate show brainstorm general.solo DATE\n"
+    );
+    let shown = n.ok_day(&["show", "brainstorm", "solo"], day3, None);
+    assert!(shown.contains("State: open"), "{shown}");
+    let bad_usage = n.refused_day(&["brainstorm", "pricing", "--history"], day3, None);
+    assert!(
+        bad_usage.starts_with("blt-loop: usage: blt-loop navigate, or "),
+        "{bad_usage}"
+    );
+    assert!(
+        bad_usage.contains("| brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY |"),
+        "{bad_usage}"
+    );
+    let bad_show_usage = n.refused_day(&["show", "brainstorm", "pricing", "--history"], day3, None);
+    assert_eq!(bad_show_usage, bad_usage);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_brainstorm_crlf_save() {
+    let (n, git) = Navigator::new("navbraincrlf");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let day = "2026-12-20T10:00:00Z";
+    let crlf: &[u8] = b"## Question\r\nq\r\n## Options\r\no\r\n## Choice\r\nc\r\n## Open points\r\nn\r\n## Next\r\nn\r\n";
+    let out = n.ok_day(&["brainstorm", "crlf", "--save"], day, Some(crlf));
+    assert_eq!(
+        out,
+        "Brainstorm general.crlf added: brainstorm/2026-12-20-general.crlf.md\nNot committed: brainstorm/2026-12-20-general.crlf.md\n",
+        "{out}"
+    );
+    let file = notes.join("brainstorm/2026-12-20-general.crlf.md");
+    let expected = format!(
+        "<!-- blt-loop navigator v2 -->\n# Brainstorm crlf\n\nChapter: general\nDate: 2026-12-20\nState: open\n\n{}",
+        String::from_utf8_lossy(crlf)
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+    let files = nav_files(&notes);
+    let missing = n.refused_day(
+        &["brainstorm", "crlf", "--save"],
+        day,
+        Some(b"## Question\r\nq\r\n## Options\r\no\r\n## Choice\r\nc\r\n## Next\r\nn\r\n"),
+    );
+    assert_eq!(
+        missing,
+        "blt-loop: the text has no line \"## Open points\" after \"## Choice\".\nIt needs these headings in this order: ## Question, ## Options, ## Choice, ## Open points, ## Next.\nNext: correct the text, then run blt-loop navigate brainstorm general.crlf --save again\n",
+        "{missing}"
+    );
+    assert_eq!(
+        nav_files(&notes),
+        files,
+        "refused CRLF save changed the notes"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_brainstorm_chapters_and_paused_edges() {
+    let (n, git) = Navigator::new("navbrainchapters");
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    n.ok(&["chapter", "auth", "Authentication"]);
+    n.ok(&["use", "auth"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let day1 = "2026-12-19T10:00:00Z";
+    let day2 = "2026-12-20T10:00:00Z";
+    let day3 = "2026-12-21T10:00:00Z";
+
+    n.ok_day(
+        &["brainstorm", "tokens", "--save"],
+        day1,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    let token_file = notes.join("brainstorm/2026-12-19-auth.tokens.md");
+    assert!(token_file.is_file());
+    let start = n.ok_day(&["brainstorm", "tokens"], day1, None);
+    assert!(
+        start.starts_with(&format!(
+            "Role:  brainstorm\nRoot:  {}\nTopic: auth.tokens\n",
+            n.main.display()
+        )),
+        "{start}"
+    );
+    assert!(start.contains("## Question"), "{start}");
+
+    let missing = n.refused_day(&["brainstorm", "missing.idea"], day1, None);
+    assert_eq!(
+        missing,
+        format!(
+            "blt-loop: there is no chapter missing in {}.\nNext: blt-loop navigate chapter missing TEXT\n",
+            notes.display()
+        )
+    );
+
+    let before = fs::read(&token_file).unwrap();
+    let out = n.ok_day(&["close", "chapter", "auth", "Closed auth"], day2, None);
+    assert!(out.starts_with("Closed chapter auth\n"), "{out}");
+    assert_eq!(
+        fs::read(&token_file).unwrap(),
+        before,
+        "close chapter changed the file"
+    );
+    let start = n.ok_day(&["brainstorm", "auth.tokens"], day2, None);
+    assert!(start.starts_with("Role:  brainstorm\n"), "{start}");
+    assert!(start.contains("## Question"), "{start}");
+    let closed_chapter = n.refused_day(&["brainstorm", "auth.idea"], day2, None);
+    assert_eq!(
+        closed_chapter,
+        "blt-loop: chapter auth is closed.\nNext: blt-loop navigate reopen chapter auth\n"
+    );
+    let shown = n.ok_day(&["show", "brainstorm", "auth.tokens"], day2, None);
+    assert!(shown.contains("## Question"), "{shown}");
+    let updated_body = BRAINSTORM_BODY.replace("What is wrong?", "Updated after close.");
+    let out = n.ok_day(
+        &["brainstorm", "auth.tokens", "--save"],
+        day2,
+        Some(updated_body.as_bytes()),
+    );
+    assert!(
+        out.starts_with("Brainstorm auth.tokens updated: brainstorm/2026-12-19-auth.tokens.md\n"),
+        "{out}"
+    );
+    assert!(token_file.is_file());
+    let out = n.ok_day(&["reopen", "chapter", "auth"], day2, None);
+    assert!(out.starts_with("Reopened chapter auth\n"), "{out}");
+    let out = n.ok_day(&["rename", "chapter", "auth", "aurora"], day2, None);
+    assert!(out.starts_with("Renamed chapter auth to aurora\n"), "{out}");
+    assert_eq!(
+        fs::read(&token_file).unwrap(),
+        {
+            let mut expected = before.clone();
+            let old = String::from_utf8(expected.clone()).unwrap();
+            expected = old
+                .replace("What is wrong?", "Updated after close.")
+                .into_bytes();
+            expected
+        },
+        "rename chapter changed the file"
+    );
+    let shown = n.ok_day(&["show", "brainstorm", "auth.tokens"], day2, None);
+    assert!(shown.contains("Updated after close."), "{shown}");
+    let out = n.ok_day(&["close", "chapter", "aurora", "Closed aurora"], day2, None);
+    assert!(out.starts_with("Closed chapter aurora\n"), "{out}");
+    let out = n.ok_day(
+        &["close", "brainstorm", "auth.tokens", "Token sum"],
+        day2,
+        None,
+    );
+    assert!(
+        out.starts_with("Closed brainstorm auth.tokens 2026-12-19\n"),
+        "{out}"
+    );
+    let out = n.ok_day(
+        &["reopen", "brainstorm", "auth.tokens", "2026-12-19"],
+        day2,
+        None,
+    );
+    assert!(
+        out.starts_with("Reopened brainstorm auth.tokens 2026-12-19\n"),
+        "{out}"
+    );
+
+    let out = n.ok_day(&["remove", "chapter", "aurora"], day2, None);
+    assert!(out.starts_with("Removed chapter aurora.\n"), "{out}");
+    assert!(
+        token_file.is_file(),
+        "remove chapter removed the brainstorm"
+    );
+    assert_eq!(
+        n.refused_day(&["brainstorm", "auth.idea"], day2, None),
+        format!(
+            "blt-loop: there is no chapter auth in {}.\nNext: blt-loop navigate chapter auth TEXT\n",
+            notes.display()
+        )
+    );
+    let shown = n.ok_day(&["show", "brainstorm", "auth.tokens"], day2, None);
+    assert!(shown.contains("Updated after close."), "{shown}");
+    let after_gone = BRAINSTORM_BODY.replace("What is wrong?", "After chapter gone.");
+    let out = n.ok_day(
+        &["brainstorm", "auth.tokens", "--save"],
+        day3,
+        Some(after_gone.as_bytes()),
+    );
+    assert!(
+        out.starts_with("Brainstorm auth.tokens updated: brainstorm/2026-12-19-auth.tokens.md\n"),
+        "{out}"
+    );
+    let out = n.ok_day(
+        &["close", "brainstorm", "auth.tokens", "Gone sum"],
+        day3,
+        None,
+    );
+    assert!(
+        out.starts_with("Closed brainstorm auth.tokens 2026-12-19\n"),
+        "{out}"
+    );
+    let out = n.ok_day(
+        &["reopen", "brainstorm", "auth.tokens", "2026-12-19"],
+        day3,
+        None,
+    );
+    assert!(
+        out.starts_with("Reopened brainstorm auth.tokens 2026-12-19\n"),
+        "{out}"
+    );
+    let out = n.ok_day(
+        &["remove", "brainstorm", "auth.tokens", "2026-12-19"],
+        day3,
+        None,
+    );
+    assert!(
+        out.starts_with("Removed brainstorm auth.tokens 2026-12-19.\n"),
+        "{out}"
+    );
+    assert!(!token_file.exists());
+
+    n.ok(&["chapter", "beta", "Beta"]);
+    n.ok_day(
+        &["brainstorm", "beta.plan", "--save"],
+        day3,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok_day(
+        &["close", "brainstorm", "beta.plan", "Plan done"],
+        day3,
+        None,
+    );
+    n.ok(&["close", "chapter", "beta", "Beta done"]);
+    assert_eq!(
+        n.refused_day(&["brainstorm", "beta.plan"], day3, None),
+        "blt-loop: chapter beta is closed.\nNext: blt-loop navigate reopen chapter beta\n"
+    );
+    let closed_beta = n.refused_day(
+        &["brainstorm", "beta.new", "--save"],
+        day3,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    assert_eq!(
+        closed_beta,
+        "blt-loop: chapter beta is closed.\nNext: blt-loop navigate reopen chapter beta\n"
+    );
+
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let day4 = "2026-12-22T10:00:00Z";
+    n.ok_day(
+        &["brainstorm", "talk", "--save"],
+        day4,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok_day(&["pause"], day4, None);
+    let paused = n.refused_day(
+        &["brainstorm", "talk", "--save"],
+        day4,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    assert_eq!(
+        paused,
+        format!(
+            "blt-loop: notes in {} are paused since 2026-12-22T10:00:00Z.\nNext: blt-loop navigate resume\n",
+            notes.display()
+        )
+    );
+    let start_paused = n.ok_day(&["brainstorm", "talk"], day4, None);
+    assert!(start_paused.contains(&format!(
+        "Notes: {} (default)\nPaused: since 2026-12-22T10:00:00Z (end with blt-loop navigate resume)\n\n--- open brainstorm ---\n\n",
+        notes.display()
+    )), "{start_paused}");
+    assert!(
+        n.ok_day(&["brainstorm"], day4, None)
+            .contains("Open brainstorms:\n")
+    );
+    assert!(
+        n.ok_day(&["show", "brainstorm", "talk"], day4, None)
+            .contains("## Question")
+    );
+    assert!(
+        n.ok_day(&["find", "What is wrong?"], day4, None)
+            .contains("- brainstorm general.talk (2026-12-22; open):")
+    );
+    assert_eq!(
+        n.refused_day(&["close", "brainstorm", "talk", "Paused close"], day4, None),
+        format!(
+            "blt-loop: notes in {} are paused since 2026-12-22T10:00:00Z.\nNext: blt-loop navigate resume\n",
+            notes.display()
+        )
+    );
+    let removed = n.ok_day(&["remove", "brainstorm", "talk"], day4, None);
+    assert!(
+        removed.starts_with("Removed brainstorm general.talk 2026-12-22.\n"),
+        "{removed}"
+    );
+    assert!(!notes.join("brainstorm/2026-12-22-general.talk.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_brainstorm_invalid_two_open_and_commit_subjects() {
+    let (n, git) = Navigator::new("navbraininvalid");
+    git(&n.main, &["config", "user.name", "t"]);
+    git(&n.main, &["config", "user.email", "t@t"]);
+    let notes = n.main.join(".navigator");
+    n.ok(&["make"]);
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "notes"]);
+    let day = "2026-12-20T10:00:00Z";
+    n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        day,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    git(&n.main, &["add", ".navigator"]);
+    git(&n.main, &["commit", "-qm", "brainstorm"]);
+
+    fs::write(
+        notes.join("brainstorm/2026-12-19-general.pricing.md"),
+        "<!-- blt-loop navigator v2 -->\n# Brainstorm pricing\n\nChapter: general\nDate: 2026-12-19\nState: open\n\n## Question\nx\n",
+    )
+    .unwrap();
+    let two_open = "blt-loop: more than one brainstorm general.pricing is open:\n- brainstorm general.pricing (2026-12-20; open): brainstorm/2026-12-20-general.pricing.md\n- brainstorm general.pricing (2026-12-19; open): brainstorm/2026-12-19-general.pricing.md\nNext: ask the person which one stays open; in the others, change the State line to \"State: closed DATE: SUMMARY\"\n";
+    assert_eq!(
+        n.refused_day(&["brainstorm", "pricing"], day, None),
+        two_open
+    );
+    assert_eq!(
+        n.refused_day(
+            &["brainstorm", "pricing", "--save"],
+            day,
+            Some(BRAINSTORM_BODY.as_bytes())
+        ),
+        two_open
+    );
+    assert_eq!(
+        n.refused_day(&["close", "brainstorm", "pricing", "x"], day, None),
+        two_open
+    );
+    assert_eq!(
+        n.refused_day(&["reopen", "brainstorm", "pricing"], day, None),
+        two_open
+    );
+    let listed = n.ok_day(&["brainstorm"], day, None);
+    assert!(
+        listed.contains("(2026-12-20; open)") && listed.contains("(2026-12-19; open)"),
+        "{listed}"
+    );
+    fs::remove_file(notes.join("brainstorm/2026-12-19-general.pricing.md")).unwrap();
+
+    let invalid_a = notes.join("brainstorm/a.md");
+    let invalid_z = notes.join("brainstorm/z.md");
+    fs::write(&invalid_a, "not a brainstorm\n").unwrap();
+    fs::write(&invalid_z, "not a brainstorm\n").unwrap();
+    let bad = format!(
+        "blt-loop: the file {} was not made by blt-loop.\nNext: correct its head or move it out of brainstorm/, then run the command again\n",
+        invalid_a.display()
+    );
+    assert_eq!(n.refused_day(&["brainstorm"], day, None), bad);
+    assert_eq!(n.refused_day(&["brainstorm", "pricing"], day, None), bad);
+    assert_eq!(n.refused_day(&["find", "Question"], day, None), bad);
+    let start = n.ok_day(&[], day, None);
+    assert!(
+        start.contains("Brainstorms: 1 open (list: blt-loop navigate brainstorm)\n"),
+        "{start}"
+    );
+    assert!(!start.contains("was not made by blt-loop"), "{start}");
+    fs::remove_file(&invalid_a).unwrap();
+    fs::remove_file(&invalid_z).unwrap();
+
+    let updated = BRAINSTORM_BODY.replace("What is wrong?", "Updated.");
+    let out = n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        day,
+        Some(updated.as_bytes()),
+    );
+    assert_eq!(
+        out,
+        "Brainstorm general.pricing updated: brainstorm/2026-12-20-general.pricing.md\nNot committed: brainstorm/2026-12-20-general.pricing.md\n"
+    );
+    assert_eq!(
+        n.ok(&["commit"]),
+        "Committed: Update brainstorm general.pricing 2026-12-20\n"
+    );
+    let out = n.ok_day(&["close", "brainstorm", "pricing", "Sum"], day, None);
+    assert_eq!(
+        out,
+        "Closed brainstorm general.pricing 2026-12-20\nNot committed: brainstorm/2026-12-20-general.pricing.md\n"
+    );
+    assert_eq!(
+        n.ok(&["commit"]),
+        "Committed: Close brainstorm general.pricing 2026-12-20\n"
+    );
+    let out = n.ok_day(
+        &["reopen", "brainstorm", "pricing", "2026-12-20"],
+        day,
+        None,
+    );
+    assert_eq!(
+        out,
+        "Reopened brainstorm general.pricing 2026-12-20\nNot committed: brainstorm/2026-12-20-general.pricing.md\n"
+    );
+    assert_eq!(
+        n.ok(&["commit"]),
+        "Committed: Reopen brainstorm general.pricing 2026-12-20\n"
+    );
+    let out = n.ok_day(
+        &["remove", "brainstorm", "pricing", "2026-12-20"],
+        day,
+        None,
+    );
+    assert_eq!(
+        out,
+        "Removed brainstorm general.pricing 2026-12-20.\nIf these notes are kept in Git or another tool, older copies may still have this text.\n"
+    );
+    assert_eq!(
+        n.ok(&["commit"]),
+        "Committed: Remove brainstorm general.pricing 2026-12-20\n"
+    );
+
+    let out = n.ok_day(
+        &["brainstorm", "commit-topic", "--save"],
+        day,
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    assert_eq!(
+        out,
+        "Brainstorm general.commit-topic added: brainstorm/2026-12-20-general.commit-topic.md\nNot committed: brainstorm/2026-12-20-general.commit-topic.md\n"
+    );
+    assert_eq!(
+        n.ok(&["commit"]),
+        "Committed: Add brainstorm general.commit-topic 2026-12-20\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_brainstorm_load_line() {
+    let (n, _git) = Navigator::new("navbrainload");
+    n.ok(&["make"]);
+    n.ok_day(
+        &["brainstorm", "pricing", "--save"],
+        "2026-12-20T10:00:00Z",
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    let main = n.main.to_string_lossy().to_string();
+    let claude = n.home.join("claude");
+    let transcript = claude.join("projects/project/s1.jsonl");
+    nav_write_jsonl(
+        &transcript,
+        &[
+            json!({
+                "type": "user",
+                "timestamp": "2026-12-16T10:00:00.000Z",
+                "cwd": main,
+                "gitBranch": "main",
+                "sessionId": "s1",
+                "message": {"role": "user", "content": [
+                    {"type": "text", "text": "talk"}
+                ]}
+            }),
+            json!({
+                "type": "assistant",
+                "timestamp": "2026-12-16T10:00:05.000Z",
+                "cwd": main,
+                "gitBranch": "main",
+                "message": {"id": "m1", "role": "assistant", "content": [
+                    {"type": "text", "text": "answer"}
+                ]}
+            }),
+        ],
+    );
+    let (code, out, err) = nav_run_env(
+        &n,
+        &["save"],
+        &[
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "s1"),
+            ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved navigator state 1: "), "{out}");
+    let notes = n.main.join(".navigator");
+    fs::write(notes.join("brainstorm/bad.md"), "not a brainstorm\n").unwrap();
+    let session = [
+        ("BLT_LOOP_TEST_NOW", "2026-12-20T10:00:00Z"),
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "load-session"),
+    ];
+    let (code, first, err) = nav_run_env(&n, &["load"], &session);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        first.contains("Brainstorms: 1 open (list: blt-loop navigate brainstorm)\n"),
+        "{first}"
+    );
+    assert!(!first.contains("was not made by blt-loop"), "{first}");
+    let (code, second, err) = nav_run_env(&n, &["load", "1"], &session);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!second.contains("Role:  navigator\n"), "{second}");
+    assert!(!second.contains("Brainstorms:"), "{second}");
 }
 
 #[cfg(unix)]

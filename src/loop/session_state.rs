@@ -1204,12 +1204,14 @@ mod tests {
         use super::{PendingWrite, WriteContent, publish_writes};
 
         let sand = TestDir::new("link-stage-cleanup");
+        let run = sand.0.join("run");
+        fs::write(&run, b"old run\n").unwrap();
         let first_temp = sand.0.join("run.loop-tmp");
         let link_temp = sand.0.join("roles.loop-link");
         fs::create_dir(&link_temp).unwrap();
         let writes = vec![
             PendingWrite {
-                path: sand.0.join("run"),
+                path: run.clone(),
                 temp: first_temp.clone(),
                 content: WriteContent::Bytes(
                     b"run
@@ -1225,6 +1227,7 @@ mod tests {
         ];
         assert!(publish_writes(&writes, &[]).is_err());
         assert!(!first_temp.exists());
+        assert_eq!(fs::read(&run).unwrap(), b"old run\n");
     }
 
     #[test]

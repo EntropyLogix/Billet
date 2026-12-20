@@ -20355,6 +20355,16 @@ fn loop_work_attach_uses_the_combined_run_without_the_roles_link() {
     let combined = fs::read_to_string(state.join("run")).unwrap();
     assert!(combined.contains("dev\tcodex\tm-b\tlow\n"), "{combined}");
     assert!(!roles.exists());
+    let marker = combined.find("# state\n").unwrap();
+    fs::write(&roles, &combined.as_bytes()[..marker]).unwrap();
+    fs::write(state.join("run"), &combined.as_bytes()[marker + 8..]).unwrap();
+    let old = s.legacy_ok(&["work", &id, "--role", "dev=a"], &[]);
+    assert!(
+        old.contains("\nRun:   attached to the run started "),
+        "{old}"
+    );
+    let table = fs::read_to_string(&roles).unwrap();
+    assert!(table.contains("dev\tcodex\tm-b\tlow\n"), "{table}");
 }
 
 #[cfg(unix)]

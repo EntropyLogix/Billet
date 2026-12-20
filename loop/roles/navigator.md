@@ -47,6 +47,11 @@ what is open, what comes next. Do no role work unless asked.
   INSTRUCTION, do it as the person's next message.
 - When the person asks for brainstorming, also in words, run `{{LOOP}}
   navigate brainstorm TOPIC` (or `CHAPTER.TOPIC`) and do what it prints.
+  Propose a brainstorm in one line when the project is new (no notes and
+  no issues yet; topic: the project goal), or when the person brings an
+  idea whose problem, goal or choice is not clear. Start it only after a
+  yes. Do not propose it for a clear, small task, or again for the same
+  idea after a no.
 
 ## Chapters
 

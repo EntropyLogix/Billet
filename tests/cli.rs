@@ -51902,7 +51902,7 @@ fn loop_navigator_role_text_and_docs() {
         "6. Commit, push, release: alone or ask.",
         "7. Removing files: where it may do it alone.",
         "8. When to tell the person: after each close, at set times, or only on a problem.",
-        "9. Accept (`blt-loop accept ID --reason TEXT [--no-audit]`): never, only when the last changes are P2 or lower, or always. Default: never.",
+        "9. Accept (`blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]`): never, only when the changes of the last lead decision are P2 or lower, or always. Default: never.",
     ];
     for question in questions {
         assert!(
@@ -52052,7 +52052,7 @@ fn loop_navigator_role_text_and_docs() {
         "6. Commit, push, release: alone or ask.",
         "7. Removing files: where it may do it alone.",
         "8. When to tell the person: after each close, at set times, or only on a problem.",
-        "9. Accept (`blt-loop accept ID --reason TEXT [--no-audit]`): never, only when the last changes are P2 or lower, or always. Default: never.",
+        "9. Accept (`blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]`): never, only when the changes of the last lead decision are P2 or lower, or always. Default: never.",
         "The answers are decisions in the notes chapter `cruise`, one decision for each point.",
         "The person can change a point later; the navigator records the new decision with `--replaces`.",
         "Work contract: none; run the interview before the first cruise",
@@ -54561,7 +54561,9 @@ fn loop_accept_refusals_leave_files_unchanged() {
         assert_eq!(accept_state(&c), before, "{args:?} changed files");
     };
     let usage = |next: &str| {
-        format!("blt-loop: usage: blt-loop accept ID --reason TEXT [--no-audit]\nNext: {next}\n")
+        format!(
+            "blt-loop: usage: blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]\nNext: {next}\n"
+        )
     };
     for args in [
         vec!["accept"],
@@ -54580,8 +54582,21 @@ fn loop_accept_refusals_leave_files_unchanged() {
         vec!["accept", id, "--reason", "a\u{2028}b"],
         vec!["accept", id, "--reason", "x", "--reason", "y"],
         vec!["accept", id, "--reason", "x", "--no-audit", "--no-audit"],
+        vec!["accept", id, "--reason", "x", "--by"],
+        vec!["accept", id, "--reason", "x", "--by", "person"],
+        vec![
+            "accept",
+            id,
+            "--reason",
+            "x",
+            "--by",
+            "navigator",
+            "--by",
+            "navigator",
+        ],
         vec!["accept", id, "--reason", "x", "extra"],
         vec!["accept", id, "--reason", "--no-audit"],
+        vec!["accept", id, "--reason", "--by"],
         vec!["accept", id, "--no-audit"],
     ] {
         check(
@@ -54823,6 +54838,107 @@ fn loop_accept_without_audit_closes_round_one() {
         c.run_step(n, &command);
     }
     c.assert_closed();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_by_navigator_names_the_navigator_in_note_and_decision() {
+    let c = Closer::new("accept-navigator-no-audit", "main", false, true, false);
+    let decision = c.round().join("decision.md");
+    fs::remove_file(&decision).unwrap();
+    let out = c.loop_ok(&[
+        "accept",
+        &c.id,
+        "--by",
+        "navigator",
+        "--reason",
+        "cruise.accept 12",
+        "--no-audit",
+    ]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with no audit: cruise.accept 12\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(&decision).unwrap(),
+        format!(
+            "# Decision: {}, round 01\n\n## Verdict\n\naccepted\n\n## Changes\n\nNone.\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the navigator\n\nThe navigator accepted this round with no audit: cruise.accept 12\n\n## Sources\n",
+            c.id
+        )
+    );
+    let issue = show_value(&c.root, &c.id);
+    let notes = issue["notes"].as_str().unwrap();
+    assert!(
+        notes.contains("navigator: accepted round 01 with no audit: cruise.accept 12"),
+        "{notes}"
+    );
+    assert!(!notes.contains("person: accepted"), "{notes}");
+
+    let c = Closer::new("accept-navigator-audit", "main", false, true, false);
+    let decision1 = fs::read(c.round().join("decision.md")).unwrap();
+    fs::write(c.code.join("code.txt"), "y\n").unwrap();
+    let out = c.loop_ok(&[
+        "accept",
+        &c.id,
+        "--reason",
+        "cruise.accept 12",
+        "--by",
+        "navigator",
+    ]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: cruise.accept 12 (round 02)\nNext: blt-loop audit {}\n",
+            c.id
+        )
+    );
+    let issue = show_value(&c.root, &c.id);
+    let notes = issue["notes"].as_str().unwrap();
+    assert!(
+        notes.contains("navigator: accepted change after round 01: cruise.accept 12 (round 02)"),
+        "{notes}"
+    );
+    assert!(!notes.contains("person: accepted"), "{notes}");
+    assert_eq!(fs::read(c.round().join("decision.md")).unwrap(), decision1);
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    assert!(!round2.join("decision.md").exists());
+
+    let c = Closer::new("accept-navigator-change", "main", false, true, false);
+    fs::write(c.code.join("code.txt"), "y\n").unwrap();
+    let out = c.loop_ok(&[
+        "accept",
+        &c.id,
+        "--no-audit",
+        "--by",
+        "navigator",
+        "--reason",
+        "cruise.accept 12",
+    ]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted change after round 01: cruise.accept 12 (round 02)\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    let round2 = c.root.join(format!(".blt/docs/{}/review/round-02", c.key));
+    assert_eq!(
+        fs::read_to_string(round2.join("decision.md")).unwrap(),
+        format!(
+            "# Decision: {}, round 02\n\n## Verdict\n\naccepted\n\n## Changes\n\nNone.\n\n## Rejected points\n\n| Point | Reason |\n| --- | --- |\n\n## Decided by the navigator\n\nThe navigator accepted this round with no audit: cruise.accept 12\n\n## Sources\n",
+            c.id
+        )
+    );
+    let issue = show_value(&c.root, &c.id);
+    let notes = issue["notes"].as_str().unwrap();
+    assert!(
+        notes.contains("navigator: accepted change after round 01: cruise.accept 12 (round 02)"),
+        "{notes}"
+    );
+    assert!(!notes.contains("person: accepted"), "{notes}");
 }
 
 #[cfg(unix)]

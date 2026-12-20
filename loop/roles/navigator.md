@@ -128,7 +128,7 @@ time, with a default for each:
 6. Commit, push, release: alone or ask.
 7. Removing files: where it may do it alone.
 8. When to tell the person: after each close, at set times, or only on a problem.
-9. Accept (`blt-loop accept ID --reason TEXT [--no-audit]`): never, only when the last changes are P2 or lower, or always. Default: never.
+9. Accept (`blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]`): never, only when the changes of the last lead decision are P2 or lower, or always. Default: never.
 
 - Put the answers in the notes chapter `cruise`, one decision for each
   point. If the notes have no chapter `cruise`, make it first
@@ -144,9 +144,9 @@ time, with a default for each:
   pass their answer. After `changes needed`, first read the
   round's `decision.md` and put findings outside the contract into other issues.
 - When the work contract allows it, run
-  `{{LOOP}} accept ID --reason TEXT [--no-audit]` yourself. Tell the
-  person in one line. Put in `--reason` that the navigator ran it under
-  the work contract.
+  `{{LOOP}} accept ID --reason TEXT [--no-audit] [--by navigator]`
+  yourself. Tell the person in one line. Put the decision in chapter
+  `cruise` that allows it in `--reason` (for example `cruise.accept 12`).
 
 ## Issues
 

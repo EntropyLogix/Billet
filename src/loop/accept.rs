@@ -6,7 +6,29 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-const USAGE: &[u8] = b"blt-loop accept ID --reason TEXT [--no-audit]";
+const USAGE: &[u8] = b"blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    Person,
+    Navigator,
+}
+
+impl Caller {
+    fn label(self) -> &'static str {
+        match self {
+            Caller::Person => "person",
+            Caller::Navigator => "navigator",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Caller::Person => "The person",
+            Caller::Navigator => "The navigator",
+        }
+    }
+}
 
 const DECISION: &str = include_str!("../../loop/templates/decision.md");
 
@@ -77,7 +99,7 @@ fn rework_next(issue: &Issue) -> Vec<u8> {
     next
 }
 
-fn decision_doc(id: &[u8], round: &str, person: &str) -> Vec<u8> {
+fn decision_doc(id: &[u8], round: &str, body: &str, caller: Caller) -> Vec<u8> {
     let template = DECISION
         .replace("changes needed | accepted", "accepted")
         .replace(
@@ -90,11 +112,12 @@ fn decision_doc(id: &[u8], round: &str, person: &str) -> Vec<u8> {
         &template,
         &[(b"ID", id), (b"ROUND", round.as_bytes())],
     );
+    let heading = format!("## Decided by the {}\n\n", caller.label());
     String::from_utf8(rendered)
         .unwrap_or_default()
         .replacen(
             "## Decided by the person\n\n",
-            &format!("## Decided by the person\n\n{person}\n\n"),
+            &format!("{heading}{body}\n\n"),
             1,
         )
         .into_bytes()
@@ -315,6 +338,7 @@ fn preflight(
     loop_name: &[u8],
     reason: &str,
     no_audit: bool,
+    caller: Caller,
     round: &str,
     files: &RoundFiles,
 ) -> Result<Plan, u8> {
@@ -333,12 +357,15 @@ fn preflight(
             );
             return Err(refused(message.as_bytes(), &next));
         }
-        let person = format!("The person accepted this round with no audit: {reason}");
+        let body = format!(
+            "{} accepted this round with no audit: {reason}",
+            caller.title()
+        );
         let digits = round.strip_prefix("round-").unwrap_or(round);
         return Ok(Plan {
             dir: None,
             handoff: None,
-            decision: Some(decision_doc(id, digits, &person)),
+            decision: Some(decision_doc(id, digits, &body, caller)),
             decision_bytes: Vec::new(),
             code: None,
         });
@@ -488,8 +515,11 @@ fn preflight(
         &place,
     );
     let decision = no_audit.then(|| {
-        let person = format!("The person accepted this round with no audit: {reason}");
-        decision_doc(id, &next, &person)
+        let body = format!(
+            "{} accepted this round with no audit: {reason}",
+            caller.title()
+        );
+        decision_doc(id, &next, &body, caller)
     });
     Ok(Plan {
         dir: Some(next_dir),
@@ -516,6 +546,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     let mut reason: Option<Vec<u8>> = None;
     let mut no_audit = false;
+    let mut by_navigator = false;
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_encoded_bytes() {
@@ -523,11 +554,24 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 no_audit = true;
                 i += 1;
             }
+            b"--by" if !by_navigator => {
+                let Some(value) = rest.get(i + 1) else {
+                    return usage_refuse(&loop_name, Some(id));
+                };
+                if value.as_encoded_bytes() != b"navigator" {
+                    return usage_refuse(&loop_name, Some(id));
+                }
+                by_navigator = true;
+                i += 2;
+            }
             b"--reason" if reason.is_none() => {
                 let Some(value) = rest.get(i + 1) else {
                     return usage_refuse(&loop_name, Some(id));
                 };
-                if matches!(value.as_encoded_bytes(), b"--no-audit" | b"--reason") {
+                if matches!(
+                    value.as_encoded_bytes(),
+                    b"--no-audit" | b"--reason" | b"--by"
+                ) {
                     return usage_refuse(&loop_name, Some(id));
                 }
                 reason = Some(value.as_encoded_bytes().to_vec());
@@ -536,6 +580,11 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             _ => return usage_refuse(&loop_name, Some(id)),
         }
     }
+    let caller = if by_navigator {
+        Caller::Navigator
+    } else {
+        Caller::Person
+    };
     let Some(reason_bytes) = reason else {
         return usage_refuse(&loop_name, Some(id));
     };
@@ -633,7 +682,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         handoff_bytes,
         decision: issue.path(&format!("{rel}/decision.md")),
     };
-    let plan = match preflight(&issue, &loop_name, &reason, no_audit, &round, &files) {
+    let plan = match preflight(
+        &issue, &loop_name, &reason, no_audit, caller, &round, &files,
+    ) {
         Ok(plan) => plan,
         Err(code) => return Ok(code),
     };
@@ -697,7 +748,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     if !saved.notes.is_empty() {
         saved.notes.push('\n');
     }
-    saved.notes.push_str(&format!("- {stamp} person: {note}"));
+    saved
+        .notes
+        .push_str(&format!("- {stamp} {}: {note}", caller.label()));
     if plan.dir.is_some() {
         if !saved.history.is_empty() {
             saved.history.push('\n');

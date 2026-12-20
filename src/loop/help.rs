@@ -62,7 +62,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         path: &["accept"],
-        usage: "usage: blt-loop accept ID --reason TEXT [--no-audit]",
+        usage: "usage: blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]",
         handler: Some(Handler::Accept),
     },
     Command {

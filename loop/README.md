@@ -57,8 +57,11 @@ shows one round in full: the paths of its documents, each full verdict,
 and the titles of the findings and changes. `blt-loop flow` prints this
 person-facing loop. Every role ends its work with this `Next:` line.
 
-Only a person runs `blt-loop accept ID --reason TEXT [--no-audit]`, or the
+Only a person runs
+`blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]`, or the
 navigator when the work contract allows it. No other role runs it.
+The navigator adds `--by navigator`: then the note and the decision name
+the navigator, not the person. Without it, they name the person.
 To accept a round with no lead decision, use `--no-audit`. If code
 changed after acceptance, the command starts a new round. The lead
 checks the difference, or the full change if the accepted code is not
@@ -827,16 +830,16 @@ questions, one at a time, with a default for each:
 6. Commit, push, release: alone or ask.
 7. Removing files: where it may do it alone.
 8. When to tell the person: after each close, at set times, or only on a problem.
-9. Accept (`blt-loop accept ID --reason TEXT [--no-audit]`): never, only when the last changes are P2 or lower, or always. Default: never.
+9. Accept (`blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]`): never, only when the changes of the last lead decision are P2 or lower, or always. Default: never.
 
 The answers are decisions in the notes chapter `cruise`, one decision for
 each point. The person can change a point later; the navigator records
 the new decision with `--replaces`. The agent for the gate audit (point 2) goes to the
 `gate` key of the cruise profile, in the same form as in `work`. When the
 work contract allows it, the navigator runs
-`blt-loop accept ID --reason TEXT [--no-audit]` itself, tells the person
-in one line, and says in `--reason` that the navigator ran it under the
-work contract. The start prints
+`blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]` itself,
+tells the person in one line, and puts the decision in chapter `cruise`
+that allows it in `--reason` (for example `cruise.accept 12`). The start prints
 `Work contract: none; run the interview before the first cruise`
 when the notes have no chapter `cruise`, and `Work contract: chapter
 cruise` when it is present.

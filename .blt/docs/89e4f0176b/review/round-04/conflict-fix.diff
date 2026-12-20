@@ -1,0 +1,176 @@
+Approval: the person said yes in the session.
+Gates: passed for a4c56df6f1c756489b71862d10291375fb9fc29d
+Accepted: 45779a165621f40cae59cf33f821e434d22e8a7a..53a065f2c00c67da6c8dfec311f7959c36c8796c
+Merged: 5e3c1c22c42044514ceed9c1aa9e291de3881713..a4c56df6f1c756489b71862d10291375fb9fc29d
+
+diff --git accepted.diff merged.diff
+index 30b35ef..4d25d1f 100644
+--- accepted.diff
++++ merged.diff
+@@ -174,7 +174,7 @@ index ef1babc7f37287f1fa103576a742bf5cf360dc0a..d6d90c23c6b5cbd948c62304c5192077
+ -    if !ended && paths.end.is_file() {
+ +    if !ended && (end_seen || paths.end.is_file()) {
+ diff --git a/src/loop/engine/driver.rs b/src/loop/engine/driver.rs
+-index 3282435f37c71495aabaa5d2cbc966a3663fbda0..64aea44081addddd65a7ef3152a720ecece52dfd 100644
++index 6fbcd70dbdac534e22cbc71092bdc53566631d16..cac007dcf92e5c584202048d49aaf8fcc0d42a31 100644
+ --- a/src/loop/engine/driver.rs
+ +++ b/src/loop/engine/driver.rs
+ @@ -28,0 +29 @@ struct Driver {
+@@ -354,46 +354,53 @@ index 3282435f37c71495aabaa5d2cbc966a3663fbda0..64aea44081addddd65a7ef3152a720ec
+ @@ -858 +933 @@ impl Driver {
+ -                    engine::append_events(events, line.as_bytes())?;
+ +                    self.append_events(events, line.as_bytes())?;
+-@@ -887 +962 @@ impl Driver {
+--                        engine::append_stop_block(&state, events, &issue.id, &stop)?;
+-+                        self.append_stop_block(&state, events, &issue.id, &stop)?;
+-@@ -916 +991 @@ impl Driver {
++@@ -900 +975 @@ impl Driver {
+ -                    engine::append_events(events, line.as_bytes())?;
+ +                    self.append_events(events, line.as_bytes())?;
+-@@ -931 +1006 @@ impl Driver {
++@@ -915 +990 @@ impl Driver {
+ -            engine::append_events(events, line.as_bytes())?;
+ +            self.append_events(events, line.as_bytes())?;
+-@@ -950 +1025 @@ impl Driver {
++@@ -934 +1009 @@ impl Driver {
+ -            engine::append_stop_block(&state, events, &issue.id, &stop)?;
+ +            self.append_stop_block(&state, events, &issue.id, &stop)?;
+-@@ -1025 +1100 @@ impl Driver {
++@@ -1009 +1084 @@ impl Driver {
+ -                engine::append_events(events, &rendered.text)?;
+ +                self.append_events(events, &rendered.text)?;
+-@@ -1412 +1487 @@ impl Driver {
++@@ -1396 +1471 @@ impl Driver {
+ -        engine::append_stop_block(state, events, &issue.id, &stored)?;
+ +        self.append_stop_block(state, events, &issue.id, &stored)?;
+-@@ -1550 +1625 @@ impl Driver {
++@@ -1534 +1609 @@ impl Driver {
+ -            engine::append_events(events, line.as_bytes())?;
+ +            self.append_events(events, line.as_bytes())?;
+-@@ -1634 +1709 @@ impl Driver {
+--                engine::append_events(events, line.as_bytes())?;
+-+                self.append_events(events, line.as_bytes())?;
+-@@ -1684 +1759 @@ impl Driver {
++@@ -1539,0 +1615 @@ impl Driver {
+++    #[allow(clippy::too_many_arguments)]
++@@ -1540,0 +1617 @@ impl Driver {
+++        &self,
++@@ -1560 +1637 @@ impl Driver {
++-            engine::append_events(events, line.as_bytes())?;
+++            self.append_events(events, line.as_bytes())?;
++@@ -1594 +1671 @@ impl Driver {
++-                return Self::note_wait_until(
+++                return self.note_wait_until(
++@@ -1653 +1730 @@ impl Driver {
++-            return Self::note_wait_until(
+++            return self.note_wait_until(
++@@ -1708 +1785 @@ impl Driver {
+ -            engine::append_events(events, line.as_bytes())?;
+ +            self.append_events(events, line.as_bytes())?;
+-@@ -1768,0 +1844 @@ impl Driver {
++@@ -1792,0 +1870 @@ impl Driver {
+ +            self.ensure_run()?;
+-@@ -1769,0 +1846,5 @@ impl Driver {
++@@ -1793,0 +1872,5 @@ impl Driver {
+ +            let prepare_run = if self.mode == Mode::Cruise {
+ +                self.run_id.as_deref()
+ +            } else {
+ +                None
+ +            };
+-@@ -1776,0 +1858 @@ impl Driver {
++@@ -1800,0 +1884 @@ impl Driver {
+ +                prepare_run,
+-@@ -1785,0 +1868 @@ impl Driver {
++@@ -1809,0 +1894 @@ impl Driver {
+ +            self.ensure_run()?;
+-@@ -1859 +1942 @@ impl Driver {
++@@ -1883 +1968 @@ impl Driver {
+ -            engine::append_events(events, line.as_bytes())?;
+ +            self.append_events(events, line.as_bytes())?;
+ diff --git a/src/loop/main.rs b/src/loop/main.rs
+@@ -456,10 +463,10 @@ index 17d1174b8e8e8e05516b5b5157815f765f9229df..051cb9c1db87d1906abe8299468924e4
+ -        if let Err(code) = prepare_dev(&mut run, &role_call.key) {
+ +        if let Err(code) = prepare_dev(&mut run, &role_call.key, None) {
+ diff --git a/tests/cli.rs b/tests/cli.rs
+-index 358d48cc6146283e251875a40f1e249392b2e55b..729d89f086ab913b1fa9ff34f2033a732f6fd848 100644
++index 4ea6acb5f8ed07d259ec0a0b3f8cca8aa1825b5a..c2fb1fa63d25ce07078550c8e57b8f546d762525 100644
+ --- a/tests/cli.rs
+ +++ b/tests/cli.rs
+-@@ -23675,0 +23676,923 @@ fn loop_cruise_stop_overlap_keeps_both_removals() {
++@@ -23806,0 +23807,923 @@ fn loop_cruise_stop_overlap_keeps_both_removals() {
+ +#[cfg(unix)]
+ +#[test]
+ +fn loop_cruise_old_answer_starts_no_new_driver() {
+@@ -1383,58 +1390,58 @@ index 358d48cc6146283e251875a40f1e249392b2e55b..729d89f086ab913b1fa9ff34f2033a73
+ +    late_failed_events_read_keeps_the_end();
+ +}
+ +
+-@@ -68239 +69162,3 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
++@@ -68370 +69293,3 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
+ -        install_claim_wait(&s);
+ +        let gate = s.root.join("prepare-gate");
+ +        fs::create_dir_all(&gate).unwrap();
+ +        let gate_text = gate.to_str().unwrap().to_string();
+-@@ -68242 +69167,4 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
++@@ -68373 +69298,4 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
+ -            &[("BLT_TEST_CLAIM_WAIT", "1"), ("BLT_LOOP_WAIT", "0")],
+ +            &[
+ +                ("BLT_LOOP_TEST_DEV_PREPARE_GATE", &gate_text),
+ +                ("BLT_LOOP_WAIT", "0"),
+ +            ],
+-@@ -68245 +69173 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
++@@ -68376 +69304 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
+ -        wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+ +        wait_for_path(&gate.join("ready"), "prepare gate");
+-@@ -68253 +69181 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
++@@ -68384 +69312 @@ fn loop_engine_cruise_stop_while_role_starts_starts_no_session() {
+ -                        fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+ +                        fs::write(gate.join("open"), b"1\n").unwrap();
+-@@ -68862 +69790,3 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
++@@ -68993 +69921,3 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
+ -        install_claim_wait(&s);
+ +        let gate = s.root.join("prepare-gate");
+ +        fs::create_dir_all(&gate).unwrap();
+ +        let gate_text = gate.to_str().unwrap().to_string();
+-@@ -68864 +69794,4 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
++@@ -68995 +69925,4 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
+ -            let header = s.ok(&["work", &id], &[("BLT_TEST_CLAIM_WAIT", "1")]);
+ +            let header = s.ok(
+ +                &["work", &id],
+ +                &[("BLT_LOOP_TEST_DEV_PREPARE_GATE", &gate_text)],
+ +            );
+-@@ -68869 +69802,4 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
++@@ -69000 +69933,4 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
+ -                &[("BLT_TEST_CLAIM_WAIT", "1"), ("BLT_LOOP_WAIT", "0")],
+ +                &[
+ +                    ("BLT_LOOP_TEST_DEV_PREPARE_GATE", &gate_text),
+ +                    ("BLT_LOOP_WAIT", "0"),
+ +                ],
+-@@ -68873 +69809 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
++@@ -69004 +69940 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
+ -        wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+ +        wait_for_path(&gate.join("ready"), "prepare gate");
+-@@ -68881 +69817 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
++@@ -69012 +69948 @@ fn loop_engine_role_start_reads_issue_again_after_preparation() {
+ -        fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+ +        fs::write(gate.join("open"), b"1\n").unwrap();
+-@@ -70230 +71165,0 @@ fn loop_cruise_change_while_engine_prepares_start() {
++@@ -70361 +71296,0 @@ fn loop_cruise_change_while_engine_prepares_start() {
+ -    install_claim_wait(&s);
+-@@ -70232,0 +71168,3 @@ fn loop_cruise_change_while_engine_prepares_start() {
++@@ -70363,0 +71299,3 @@ fn loop_cruise_change_while_engine_prepares_start() {
+ +    let gate = s.root.join("prepare-gate");
+ +    fs::create_dir_all(&gate).unwrap();
+ +    let gate_text = gate.to_str().unwrap().to_string();
+-@@ -70234 +71172 @@ fn loop_cruise_change_while_engine_prepares_start() {
++@@ -70365 +71303 @@ fn loop_cruise_change_while_engine_prepares_start() {
+ -        ("BLT_TEST_CLAIM_WAIT", "1"),
+ +        ("BLT_LOOP_TEST_DEV_PREPARE_GATE", gate_text.as_str()),
+-@@ -70240 +71178 @@ fn loop_cruise_change_while_engine_prepares_start() {
++@@ -70371 +71309 @@ fn loop_cruise_change_while_engine_prepares_start() {
+ -    wait_for_path(&s.root.join("claim-wait-started"), "claim wait");
+ +    wait_for_path(&gate.join("ready"), "prepare gate");
+-@@ -70250 +71188 @@ fn loop_cruise_change_while_engine_prepares_start() {
++@@ -70381 +71319 @@ fn loop_cruise_change_while_engine_prepares_start() {
+ -    fs::write(s.root.join("claim-wait-release"), b"1\n").unwrap();
+ +    fs::write(gate.join("open"), b"1\n").unwrap();

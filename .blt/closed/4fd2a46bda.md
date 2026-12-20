@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-17T16:01:37Z"
-updated_at: "2026-12-19T08:35:21Z"
+updated_at: "2026-12-20T05:06:41Z"
 closed_at: "2026-12-18T00:22:51Z"
 release: "1.5.3"
 claim_id: null
@@ -51,4 +51,5 @@ Later audit rounds check the previous decision and the fix, and look little past
 - 2026-12-18 00:01:08 UTC navigator: Final lead audit by Opus: the DeepSeek lead accepted; its report is now report 2 of round-01 (copy in tmp/night/final-B195-round-01). Opus decides.
 - 2026-12-18 00:18:47 UTC navigator: Final lead audit by Opus: the DeepSeek lead accepted; its report is now report 2 of round-02 (copy in tmp/night/final-B195-round-02). Opus decides.
 - 2026-12-18 00:22:51 UTC closer: code commits: f256e221324707631e2a9384e51fd07bec5770bb 010ebea3cce8de9c7703bf3834ccc45705f812bc
+- 2026-12-20 05:06:41 UTC archivist: archive: summary written
 

@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-16T04:59:44Z"
-updated_at: "2026-12-19T08:35:21Z"
+updated_at: "2026-12-20T05:02:27Z"
 closed_at: "2026-12-16T21:19:35Z"
 release: "1.5.3"
 claim_id: null
@@ -46,4 +46,5 @@ The test suite leaves its directories in `/tmp/billet-tests`. On this machine th
 ## Notes
 
 - 2026-12-16 21:19:35 UTC closer: code commits: 14dd1ce82be147993067543bf1cc14fd7412ced3 7a89bf66babca56d68bf62d5bbfd239a24037019
+- 2026-12-20 05:02:27 UTC archivist: archive: summary written
 

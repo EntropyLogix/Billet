@@ -8,7 +8,7 @@ depends_on: ["50887669ec"]
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-09T16:05:47Z"
-updated_at: "2026-12-19T08:35:21Z"
+updated_at: "2026-12-20T05:01:48Z"
 closed_at: "2026-12-17T06:02:03Z"
 release: "1.5.3"
 claim_id: null
@@ -42,4 +42,5 @@ In 1.5.1 blt-loop is a native program, but on Windows the skill is still install
 ## Notes
 
 - 2026-12-17 06:02:03 UTC closer: code commits: 32fa9b668c79db76c46007958ff65f189295a078 70e1d6a086e93b70e9170050226e230e403aeea0
+- 2026-12-20 05:01:48 UTC archivist: archive: summary written
 

@@ -8,7 +8,7 @@ depends_on: ["50887669ec"]
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-08T17:07:41Z"
-updated_at: "2026-12-19T08:35:21Z"
+updated_at: "2026-12-20T05:01:48Z"
 closed_at: "2026-12-16T21:50:13Z"
 release: "1.5.3"
 claim_id: null
@@ -32,4 +32,5 @@ Check numbers already in the local registry before taking a pull request with a 
 ## Notes
 
 - 2026-12-16 21:50:13 UTC closer: code commits: cb21ae31777bd72fba53d7643d23967d16d0a418 07726457aeb8fa9d06f05b28b6b25e65c552e65d
+- 2026-12-20 05:01:48 UTC archivist: archive: summary written
 

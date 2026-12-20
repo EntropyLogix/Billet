@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-16T14:46:25Z"
-updated_at: "2026-12-19T08:35:21Z"
+updated_at: "2026-12-20T05:03:43Z"
 closed_at: "2026-12-17T05:12:27Z"
 release: "1.5.3"
 claim_id: null
@@ -43,4 +43,5 @@ Find why the cleanup does not stop a child in a new process group on that Mac, a
 ## Notes
 
 - 2026-12-17 05:12:27 UTC closer: code commits: a3c68bd71859fba210965bcf12a89648cb95888e 30570c378301884cec3878facec7e84d6b2beb74
+- 2026-12-20 05:03:43 UTC archivist: archive: summary written
 

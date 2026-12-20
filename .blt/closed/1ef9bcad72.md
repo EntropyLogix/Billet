@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-16T21:17:52Z"
-updated_at: "2026-12-19T08:35:21Z"
+updated_at: "2026-12-20T05:04:19Z"
 closed_at: "2026-12-17T05:14:24Z"
 release: "1.5.3"
 claim_id: null
@@ -34,4 +34,5 @@ hold::acquire checks the state, then writes the file. Two runs that start togeth
 
 - 2026-12-17 05:04:36 UTC lead: lead-2 accepted: hold::acquire uses fs::hard_link, so the registry file system must support hard links
 - 2026-12-17 05:14:24 UTC closer: code commits: fc2df8f812fceebbf282dcd314b2cf689a98fa63 95dae47463d99517902a87bead0858ab958a901f
+- 2026-12-20 05:04:19 UTC archivist: archive: summary written
 

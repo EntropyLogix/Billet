@@ -27462,7 +27462,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate done [CHAPTER.]THREAD",
             "navigate show [CHAPTER.]TOPIC [--history]",
             "navigate show chapter CHAPTER [--history]",
-            "navigate find TEXT",
+            "navigate find TEXT [--full]",
             "navigate close chapter CHAPTER SUMMARY",
             "navigate close topic [CHAPTER.]TOPIC SUMMARY",
             "navigate close decision [CHAPTER.]TOPIC N",
@@ -50116,7 +50116,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+            "blt-loop navigate cruise [ID...] [--profile NAME] [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
         ),
         "{err}"
     );
@@ -51861,6 +51861,15 @@ fn loop_navigator_role_text_and_docs() {
         "{role}"
     );
     assert!(
+        flat_role.contains("Keep your context small: it holds the direction of the project. Read only what the talk needs now. Give long reading and work to other sessions. Keep long results in files and give the path."),
+        "{role}"
+    );
+    assert!(
+        !flat_role.contains("Keep answers short. Run no loops or long work unless asked."),
+        "{role}"
+    );
+    assert!(flat_role.contains("find TEXT [--full]"), "{role}");
+    assert!(
         flat_role.contains("If the person starts a loop role in this navigator session, warn first: role work fills the navigator's context; propose another session; go on only if the person says so."),
         "{role}"
     );
@@ -51994,7 +52003,11 @@ fn loop_navigator_role_text_and_docs() {
         "done [CHAPTER.]THREAD",
         "show [CHAPTER.]TOPIC [--history]",
         "show chapter CHAPTER [--history]",
-        "find TEXT",
+        "find TEXT [--full]",
+        "`find TEXT` prints open notes in full.",
+        "A closed note is one line: place, number, state, and about 160 characters around the first match, cut at character borders.",
+        "The last line says how to see the full text.",
+        "`find TEXT --full` prints closed notes in full.",
         "close thread [CHAPTER.]THREAD [RESULT]",
         "reopen thread [CHAPTER.]THREAD",
         "remove thread [CHAPTER.]THREAD",
@@ -56916,6 +56929,114 @@ fn loop_navigator_replaces_chains_and_find() {
         history.contains("- decision zed.more 3 (") && history.contains("closed"),
         "{history}"
     );
+
+    let (f, _git) = Navigator::new("navfindshort");
+    f.ok(&["make"]);
+    f.ok(&["topic", "notes", "Find notes"]);
+    let long = format!(
+        "{} middle {} end {}",
+        "a".repeat(200),
+        "needle",
+        "z".repeat(200)
+    );
+    f.ok(&["decide", "notes", &long]);
+    f.ok(&["close", "decision", "notes", "1"]);
+    let start = format!("START {} {}", "needle", "b".repeat(300));
+    f.ok(&["decide", "notes", &start]);
+    f.ok(&["close", "decision", "notes", "2"]);
+    let end = format!("{} {} END", "c".repeat(300), "needle");
+    f.ok(&["decide", "notes", &end]);
+    f.ok(&["close", "decision", "notes", "3"]);
+    let unicode = format!("{} needle {}", "żółć".repeat(60), "日本".repeat(60));
+    f.ok(&["decide", "notes", &unicode]);
+    f.ok(&["close", "decision", "notes", "4"]);
+    let thread = format!("{} needle {}", "t".repeat(300), "u".repeat(300));
+    f.ok(&["open", "notes", &thread]);
+    f.ok(&["close", "thread", "T1", "done"]);
+    f.ok(&["topic", "live", "Open notes"]);
+    let open_long = format!("{} needle {}", "o".repeat(200), "p".repeat(200));
+    f.ok(&["decide", "live", &open_long]);
+
+    let found = f.ok(&["find", "needle"]);
+    let lines: Vec<&str> = found.lines().collect();
+    let open_line = lines
+        .iter()
+        .find(|line| line.starts_with("- decision general.live ") && line.contains(" (open): "))
+        .copied()
+        .unwrap_or_else(|| panic!("{found}"));
+    assert!(
+        open_line.ends_with(&format!(" (open): {open_long}")),
+        "{found}"
+    );
+    let decisions: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.starts_with("- decision general.notes "))
+        .copied()
+        .collect();
+    assert_eq!(decisions.len(), 4, "{found}");
+    for line in &decisions {
+        assert!(line.contains("needle"), "{line}");
+        assert!(line.chars().count() < 260, "{line}");
+        assert!(line.starts_with("- decision general.notes "), "{line}");
+    }
+    assert!(
+        decisions[0].contains("middle needle end") && !decisions[0].contains(&"a".repeat(200)),
+        "{}",
+        decisions[0]
+    );
+    assert!(
+        decisions[1].starts_with("- decision general.notes 2 (closed): START needle"),
+        "{}",
+        decisions[1]
+    );
+    assert!(decisions[2].ends_with("needle END"), "{}", decisions[2]);
+    assert!(
+        decisions[3].contains("żółć")
+            && decisions[3].contains("日本")
+            && !decisions[3].contains('\u{fffd}'),
+        "{}",
+        decisions[3]
+    );
+    let thread_line = lines
+        .iter()
+        .find(|line| line.starts_with("- thread general.T1 in general.notes (closed): "))
+        .unwrap();
+    assert!(thread_line.contains("needle"), "{thread_line}");
+    assert!(thread_line.chars().count() < 260, "{thread_line}");
+    assert_eq!(
+        lines.last().copied(),
+        Some("Next: blt-loop navigate find needle --full"),
+        "{found}"
+    );
+
+    let full = f.ok(&["find", "needle", "--full"]);
+    assert!(
+        full.contains(&format!("- decision general.notes 1 (closed): {long}\n")),
+        "{full}"
+    );
+    assert!(
+        full.contains(&format!("- decision general.notes 2 (closed): {start}\n")),
+        "{full}"
+    );
+    assert!(
+        full.contains(&format!("- decision general.notes 3 (closed): {end}\n")),
+        "{full}"
+    );
+    assert!(
+        full.contains(&format!("- decision general.notes 4 (closed): {unicode}\n")),
+        "{full}"
+    );
+    assert!(
+        full.contains(&format!(
+            "- thread general.T1 in general.notes (closed): {thread}; result: done\n"
+        )),
+        "{full}"
+    );
+    assert!(full.contains(&format!(" (open): {open_long}\n")), "{full}");
+    assert!(
+        !full.lines().last().unwrap().starts_with("Next: "),
+        "{full}"
+    );
 }
 
 #[cfg(unix)]
@@ -58657,7 +58778,7 @@ fn loop_navigator_legacy_orphan_stays_out_of_recreated_topic() {
     );
     assert_eq!(
         n.ok(&["find", "Old orphan"]),
-        "- thread general.T1 in general.api (closed): Old orphan\n"
+        "- thread general.T1 in general.api (closed): Old orphan\nNext: blt-loop navigate find 'Old orphan' --full\n"
     );
 
     let files = nav_files(&notes);
@@ -58831,7 +58952,8 @@ fn loop_navigator_stale_open_row_is_not_in_force() {
     assert!(out.contains("--- open threads ---\n\n- none\n"), "{out}");
     let found = n.ok(&["find", "Stuck"]);
     assert_eq!(
-        found, "- thread general.T1 in general.api (closed by topic general.api): Stuck work\n",
+        found,
+        "- thread general.T1 in general.api (closed by topic general.api): Stuck work\nNext: blt-loop navigate find Stuck --full\n",
         "{found}"
     );
     assert_eq!(nav_files(&notes), before, "reads changed notes files");
@@ -59402,7 +59524,7 @@ fn loop_navigator_start_counts_stale_legacy_chapter_threads() {
     assert!(show.contains("Open threads: 0 (open.md)"), "{show}");
     assert_eq!(
         n.ok(&["find", "alpha.T9"]),
-        "- thread alpha.T9 in alpha.api (closed): Old done\n"
+        "- thread alpha.T9 in alpha.api (closed): Old done\nNext: blt-loop navigate find alpha.T9 --full\n"
     );
     assert_eq!(nav_files(&notes), before, "reads changed notes");
 }
@@ -59527,7 +59649,7 @@ fn loop_navigator_legacy_move_row_stays_out_of_recreated_topic() {
     );
     assert_eq!(
         n.ok(&["find", "general.T1"]),
-        "- thread general.T1 in general.api (closed): Old thread\n"
+        "- thread general.T1 in general.api (closed): Old thread\nNext: blt-loop navigate find general.T1 --full\n"
     );
     assert_eq!(nav_files(&notes), before, "reads changed notes");
 

@@ -95,7 +95,7 @@ Internal forms, for agents, not for people:
     blt-loop navigate done [CHAPTER.]THREAD
     blt-loop navigate show [CHAPTER.]TOPIC [--history]
     blt-loop navigate show chapter CHAPTER [--history]
-    blt-loop navigate find TEXT
+    blt-loop navigate find TEXT [--full]
     blt-loop navigate close chapter CHAPTER SUMMARY
     blt-loop navigate close topic [CHAPTER.]TOPIC SUMMARY
     blt-loop navigate close decision [CHAPTER.]TOPIC N

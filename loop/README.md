@@ -930,7 +930,7 @@ nothing (`blt-loop navigate` prints them in its rules):
     done [CHAPTER.]THREAD
     show [CHAPTER.]TOPIC [--history]
     show chapter CHAPTER [--history]
-    find TEXT
+    find TEXT [--full]
     close chapter CHAPTER SUMMARY
     close topic [CHAPTER.]TOPIC SUMMARY
     close decision [CHAPTER.]TOPIC N
@@ -953,6 +953,11 @@ nothing (`blt-loop navigate` prints them in its rules):
     save [INSTRUCTION]
     load [N]
     load --list
+
+`find TEXT` prints open notes in full. A closed note is one line: place,
+number, state, and about 160 characters around the first match, cut at
+character borders. The last line says how to see the full text.
+`find TEXT --full` prints closed notes in full.
 
 TOPIC is a topic name, THREAD is `TN` with its number, CHAPTER is a
 chapter name. In `decide TOPIC -- TEXT`, text after `--` is literal,

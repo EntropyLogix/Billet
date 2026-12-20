@@ -1762,7 +1762,13 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"show" if matches!(rest, [b"chapter", _, b"--history"]) => nav.show_chapter(rest[1], true),
         b"show" if matches!(rest, [_, b"--history"]) => nav.show_topic(rest[0], true),
         b"show" if rest.len() == 1 => nav.show_topic(rest[0], false),
-        b"find" => nav.find(&joined(rest)),
+        b"find" => {
+            let (text, full) = match rest.split_last() {
+                Some((last, text)) if *last == b"--full" => (joined(text), true),
+                _ => (joined(rest), false),
+            };
+            nav.find(&text, full)
+        }
         b"close" => match rest {
             [b"chapter", name, ..] => nav.close(Target::Chapter(name), Some(joined(&rest[2..]))),
             [b"topic", raw, ..] => nav.close(Target::Topic(raw), Some(joined(&rest[2..]))),

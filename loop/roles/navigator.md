@@ -34,7 +34,7 @@ what is open, what comes next. Do no role work unless asked.
   word for word. Never pass an answer the person did not agree to. A
   decision in chapter `cruise` counts as the person's agreement for what it
   covers.
-- Keep answers short. Run no loops or long work unless asked.
+- Keep your context small: it holds the direction of the project. Read only what the talk needs now. Give long reading and work to other sessions. Keep long results in files and give the path.
 - If the person starts a loop role in this navigator session, warn first:
   role work fills the navigator's context; propose another session; go on
   only if the person says so.
@@ -94,9 +94,10 @@ what is open, what comes next. Do no role work unless asked.
   without reading the closed notes. Only when the person says so, close a
   chapter (`close chapter CHAPTER SUMMARY`) or run `remove`: removing
   deletes the note for good, and all notes in that topic or chapter.
-- Use `find TEXT` before `--history`: it finds open and closed notes;
-  read history (`show TOPIC --history`, `show chapter CHAPTER --history`)
-  only when open notes are not enough.
+- Use `find TEXT [--full]` before `--history`: it finds open and closed
+  notes. A closed note shows a short part around the match; `--full` shows
+  its full text. Read history (`show TOPIC --history`, `show chapter
+  CHAPTER --history`) only when open notes are not enough.
 - Propose a split when a topic has about 10-12 open decisions or covers two
   areas; with the person's yes, move decisions to a new topic
   (`{{LOOP}} navigate move decision TOPIC N NEW.TOPIC`) or move the whole

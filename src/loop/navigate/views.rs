@@ -1,6 +1,80 @@
 use super::model::{self, Chapter, Row};
 use super::{Nav, R, cat, deny};
+use crate::quote;
 use std::collections::BTreeSet;
+
+const FIND_CHARS: usize = 160;
+
+fn find_at(text: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > text.len() {
+        return None;
+    }
+    text.windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn find_snippet(text: &[u8], needle: &[u8]) -> Vec<u8> {
+    let lossy;
+    let text = match std::str::from_utf8(text) {
+        Ok(value) => value,
+        Err(_) => {
+            lossy = String::from_utf8_lossy(text);
+            &lossy
+        }
+    };
+    let bytes = text.as_bytes();
+    let found = find_at(bytes, needle);
+    let at = found.unwrap_or(0);
+    let mut bounds: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    bounds.push(text.len());
+    let chars = bounds.len() - 1;
+    if chars <= FIND_CHARS {
+        return bytes.to_vec();
+    }
+    let char_of = |byte: usize| {
+        bounds
+            .iter()
+            .position(|&bound| bound >= byte)
+            .map(|index| index.min(chars))
+            .unwrap_or(chars)
+    };
+    let start_match = char_of(at);
+    let end_match = if found.is_some() {
+        char_of(at.saturating_add(needle.len()).min(bytes.len()))
+    } else {
+        start_match
+    };
+    let match_len = end_match.saturating_sub(start_match);
+    let (start, end) = if match_len >= FIND_CHARS {
+        (start_match, end_match)
+    } else {
+        let width = FIND_CHARS - 6;
+        let before = width.saturating_sub(match_len) / 2;
+        let mut start = start_match.saturating_sub(before);
+        let mut end = start + width;
+        if end > chars {
+            end = chars;
+            start = end - width;
+        }
+        if end < end_match {
+            end = end_match;
+            start = end.saturating_sub(width);
+        }
+        if start > start_match {
+            start = start_match;
+        }
+        (start, end)
+    };
+    let mut out = Vec::new();
+    if start > 0 {
+        out.extend_from_slice(b"...");
+    }
+    out.extend_from_slice(&bytes[bounds[start]..bounds[end]]);
+    if end < chars {
+        out.extend_from_slice(b"...");
+    }
+    out
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hidden {
@@ -263,6 +337,90 @@ impl Nav {
                 }
                 out.extend_from_slice(b"\n");
                 out
+            }
+        }
+    }
+
+    fn closed_row(&self, e: &Entry, needle: &[u8]) -> Vec<u8> {
+        let state = self.state_words(e);
+        let hit =
+            |bytes: &[u8]| !needle.is_empty() && bytes.windows(needle.len()).any(|w| w == needle);
+        match e.kind {
+            Kind::Chapter => {
+                let summary = match &e.closed {
+                    Some(c) if hit(&c.summary) => c.summary.clone(),
+                    _ => e.open_summary.clone().unwrap_or_default(),
+                };
+                let snippet = find_snippet(&summary, needle);
+                cat(&[
+                    b"- chapter ",
+                    &e.ch,
+                    b" (",
+                    &state,
+                    b")",
+                    &if snippet.is_empty() {
+                        Vec::new()
+                    } else {
+                        cat(&[b": ", &snippet])
+                    },
+                    b"\n",
+                ])
+            }
+            Kind::Topic => {
+                let summary = match &e.closed {
+                    Some(c) if hit(&c.summary) => c.summary.clone(),
+                    _ => e.open_summary.clone().unwrap_or_default(),
+                };
+                let snippet = find_snippet(&summary, needle);
+                cat(&[
+                    b"- topic ",
+                    &e.ch,
+                    b".",
+                    &e.topic,
+                    b" (",
+                    &state,
+                    b")",
+                    &if snippet.is_empty() {
+                        Vec::new()
+                    } else {
+                        cat(&[b": ", &snippet])
+                    },
+                    b"\n",
+                ])
+            }
+            Kind::Decision => cat(&[
+                b"- decision ",
+                &e.ch,
+                b".",
+                &e.topic,
+                b" ",
+                e.number.to_string().as_bytes(),
+                b" (",
+                &state,
+                b"): ",
+                &find_snippet(&e.text, needle),
+                b"\n",
+            ]),
+            Kind::Thread => {
+                let mut text = e.text.clone();
+                if let Some(result) = &e.result {
+                    text.extend_from_slice(&cat(&[b"; result: ", result]));
+                }
+                cat(&[
+                    b"- thread ",
+                    &e.ch,
+                    b".T",
+                    e.number.to_string().as_bytes(),
+                    b" in ",
+                    &e.ch,
+                    b".",
+                    &e.topic,
+                    b" (",
+                    &state,
+                    b"): ",
+                    &find_snippet(&text, needle),
+                    b"\n",
+                ])
             }
         }
     }
@@ -597,7 +755,7 @@ impl Nav {
         Ok(())
     }
 
-    pub(super) fn find(&mut self, text: &[u8]) -> R<()> {
+    pub(super) fn find(&mut self, text: &[u8], full: bool) -> R<()> {
         self.need_dir()?;
         if text.is_empty() {
             return Err(deny(&[b"give text to find.", &self.next(b"find TEXT")]));
@@ -605,6 +763,7 @@ impl Nav {
         let meta = self.numbering()?;
         let chaps = self.load_all(&meta)?;
         let mut out = Vec::new();
+        let mut shortened = false;
         for chap in &chaps {
             for e in Self::entries(chap) {
                 let hay = self.find_haystacks(&e);
@@ -612,13 +771,25 @@ impl Nav {
                     .iter()
                     .any(|bytes| bytes.windows(text.len()).any(|w| w == text))
                 {
-                    out.extend_from_slice(&self.find_row(&e, text));
+                    if full || (e.closed.is_none() && e.hidden == Hidden::None) {
+                        out.extend_from_slice(&self.find_row(&e, text));
+                    } else {
+                        shortened = true;
+                        out.extend_from_slice(&self.closed_row(&e, text));
+                    }
                 }
             }
         }
         if out.is_empty() {
             self.emit(b"No notes match.\n");
         } else {
+            if shortened {
+                out.extend_from_slice(&self.next(&cat(&[
+                    b"find ",
+                    &quote(text, true),
+                    b" --full\n",
+                ])));
+            }
             self.emit(&out);
         }
         Ok(())

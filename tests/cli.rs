@@ -37386,7 +37386,8 @@ fn loop_report_reads_pi_supervisor_tokens_from_recorded_session_file() {
     let id = add(&s.main, "Pi recorded file");
     let key = key_of(&s.main, &id);
     let docs = s.main.join(format!(".blt/docs/{key}"));
-    let file = s.root.join("custom-pi/2026-12-05T10-00-01-000Z_sup.jsonl");
+    let sessions_dir = s.root.join("home/.pi/agent/sessions");
+    let file = sessions_dir.join("2026-12-05T10-00-01-000Z_sup.jsonl");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let out = s.legacy_ok(
         &["work", &id],
@@ -37460,9 +37461,7 @@ fn loop_report_reads_pi_supervisor_tokens_from_recorded_session_file() {
         ],
         "{report}"
     );
-    let fallback = s
-        .root
-        .join("home/.pi/agent/sessions/2026-12-05T10-00-01-000Z_sup.jsonl");
+    let fallback = sessions_dir.join("--p--/2026-12-05T10-00-01-000Z_sup.jsonl");
     write_session(&fallback, "sup", [7, 8, 9, 10]);
     write_session(&file, "replacement", [99, 98, 97, 96]);
     let report = s.ok(&["report", &id], &[]);
@@ -37499,6 +37498,26 @@ fn loop_report_reads_pi_supervisor_tokens_from_recorded_session_file() {
             "8",
             "9",
             "10"
+        ],
+        "{report}"
+    );
+    write_session(&file, "replacement", [99, 98, 97, 96]);
+    fs::remove_file(&fallback).unwrap();
+    let report = s.ok(&["report", &id], &[]);
+    assert_eq!(
+        supervisor_cells(&report),
+        [
+            "supervisor",
+            "-",
+            "1",
+            "pi",
+            "n/a",
+            "n/a",
+            "-",
+            "n/a",
+            "n/a",
+            "n/a",
+            "n/a"
         ],
         "{report}"
     );

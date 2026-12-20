@@ -628,9 +628,21 @@ fn tokens_from(
             return None;
         }
         let mut joined: Vec<u8> = Vec::new();
+        let mut matched = false;
         for file in &files {
             let text = fs::read(file).ok()?;
+            let decoded: Vec<Cow<str>> = crate::text::lines(&text)
+                .map(String::from_utf8_lossy)
+                .collect();
+            let refs: Vec<&str> = decoded.iter().map(Cow::as_ref).collect();
+            if !pi_session_matches(&refs, sid) {
+                continue;
+            }
+            matched = true;
             joined.extend_from_slice(&text);
+        }
+        if !matched {
+            return None;
         }
         let decoded: Vec<Cow<str>> = crate::text::lines(&joined)
             .map(String::from_utf8_lossy)

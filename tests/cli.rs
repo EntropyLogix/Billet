@@ -70960,6 +70960,180 @@ fn loop_receive_reads_named_agents_in_the_audit_profile() {
 
 #[cfg(unix)]
 #[test]
+fn loop_receive_uses_first_entry_and_agent_from_audit_lists() {
+    let cases = [
+        (
+            "lists-objects-and-agent",
+            json!({}),
+            json!({
+                "lead": [
+                    {"agent": "claude", "model": "m-lead-1", "effort": "low"},
+                    {"agent": "codex", "model": "m-lead-2", "effort": "high"}
+                ],
+                "extra": [
+                    [
+                        {"agent": ["codex", "agy"], "model": "m-extra-1", "effort": "medium"},
+                        {"agent": "claude", "model": "m-extra-2", "effort": "low"}
+                    ],
+                    {"agent": ["agy", "devin"], "model": "m-extra-3", "effort": ""}
+                ]
+            }),
+            vec![
+                (
+                    "codex",
+                    "Role: audit-2",
+                    vec!["-m", "m-extra-1", "model_reasoning_effort=medium"],
+                    vec![],
+                ),
+                (
+                    "agy",
+                    "Role: audit-3",
+                    vec!["--model", "m-extra-3"],
+                    vec!["--effort"],
+                ),
+                (
+                    "claude",
+                    "Role: lead",
+                    vec!["--model", "m-lead-1", "--effort", "low"],
+                    vec![],
+                ),
+            ],
+        ),
+        (
+            "lists-with-named-agents",
+            json!({
+                "first_lead": {"agent": ["claude", "codex"], "model": "m-named-lead", "effort": "low"},
+                "first_extra": {"agent": ["codex", "claude"], "model": "m-named-extra", "effort": "high"},
+                "other": {"agent": "agy", "model": "m-other", "effort": ""}
+            }),
+            json!({
+                "lead": ["first_lead", "other"],
+                "extra": [["first_extra", "other"]]
+            }),
+            vec![
+                (
+                    "codex",
+                    "Role: audit-2",
+                    vec!["-m", "m-named-extra", "model_reasoning_effort=high"],
+                    vec![],
+                ),
+                (
+                    "claude",
+                    "Role: lead",
+                    vec!["--model", "m-named-lead", "--effort", "low"],
+                    vec![],
+                ),
+            ],
+        ),
+        (
+            "single-with-agent-list",
+            json!({
+                "extra_named": {"agent": ["codex", "claude"], "model": "m-single-named", "effort": "low"}
+            }),
+            json!({
+                "lead": {"agent": ["claude", "codex"], "model": "m-single-list-lead", "effort": "medium"},
+                "extra": ["extra_named"]
+            }),
+            vec![
+                (
+                    "codex",
+                    "Role: audit-2",
+                    vec!["-m", "m-single-named", "model_reasoning_effort=low"],
+                    vec![],
+                ),
+                (
+                    "claude",
+                    "Role: lead",
+                    vec!["--model", "m-single-list-lead", "--effort", "medium"],
+                    vec![],
+                ),
+            ],
+        ),
+        (
+            "single-entries",
+            json!({}),
+            json!({
+                "lead": {"agent": "claude", "model": "m-single-lead", "effort": "low"},
+                "extra": [{"agent": "codex", "model": "m-single-extra", "effort": "medium"}]
+            }),
+            vec![
+                (
+                    "codex",
+                    "Role: audit-2",
+                    vec!["-m", "m-single-extra", "model_reasoning_effort=medium"],
+                    vec![],
+                ),
+                (
+                    "claude",
+                    "Role: lead",
+                    vec!["--model", "m-single-lead", "--effort", "low"],
+                    vec![],
+                ),
+            ],
+        ),
+    ];
+
+    for (name, agents, audit, expected) in cases {
+        let f = Fork::new(&format!("receive-audit-lists-{name}"));
+        f.receive_setup();
+        let mut supervisor = json!({
+            "default": "one",
+            "profiles": {
+                "one": {
+                    "designer": {"agent": "claude", "model": "m-d", "effort": "low"},
+                    "architect": {"agent": "claude", "model": "m-a", "effort": "low"},
+                    "dev": {"agent": "claude", "model": "m-v", "effort": "low"},
+                    "audit": audit,
+                    "closer": {"agent": "claude", "model": "m-c", "effort": "low"}
+                }
+            }
+        });
+        if !agents.as_object().unwrap().is_empty() {
+            supervisor["agents"] = agents;
+        }
+        let profile = json!({ "supervisor": supervisor });
+        f.receive_loop_file(&profile.to_string());
+        let sha = f.pr_branch("work", |dir| {
+            fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+        });
+        f.write_pr(7, "work", &sha, true);
+        f.write_runs(&[f.ci_run(7, &sha, 555, "action_required", Value::Null)]);
+        fs::write(f.d.join("response-lead"), "Clean.\n\nVerdict: accepted\n").unwrap();
+        let o = f.receive(&["receive", "7", "--audit-only"], None);
+        let out = String::from_utf8_lossy(&o.stdout).to_string();
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        assert_eq!(o.status.code(), Some(0), "{name}: {out} {err}");
+        assert!(
+            !err.contains("role without an agent"),
+            "{name}: {out} {err}"
+        );
+        assert!(out.contains("Verdict: accepted\n"), "{name}: {out} {err}");
+        let calls = f.agent_calls();
+        assert_eq!(calls.len(), expected.len(), "{name}: {calls:?}");
+        for (call, (agent, role, want_args, forbid_args)) in calls.iter().zip(expected.iter()) {
+            assert_eq!(call.0, *agent, "{name}: {calls:?}");
+            let argv: Vec<&str> = call.2.lines().collect();
+            let prompt = if *agent == "agy" {
+                call.2.as_str()
+            } else {
+                call.1.as_str()
+            };
+            assert!(prompt.contains(role), "{name}: missing {role} in {prompt}");
+            for want in want_args {
+                assert!(argv.contains(want), "{name}: missing {want} in {argv:?}");
+            }
+            for forbid in forbid_args {
+                assert!(
+                    !argv.contains(forbid),
+                    "{name}: unexpected {forbid} in {argv:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_cruise_change_at_stop_while_extra_auditor_runs() {
     let s = cruise_setup(
         "cruise-stop-extra-running",

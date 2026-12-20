@@ -541,6 +541,10 @@ impl Receive {
         let named = sup.get("agents").and_then(J::fields).unwrap_or(&[]);
         let entry_to_role = |name: String, item: &J| {
             let item = match item {
+                J::Arr(items) => items.first().unwrap_or(item),
+                other => other,
+            };
+            let item = match item {
                 J::Str(agent_name) => named
                     .iter()
                     .find(|(known, _)| known == agent_name)
@@ -548,9 +552,15 @@ impl Receive {
                     .unwrap_or(item),
                 other => other,
             };
+            let agent = match item.get("agent") {
+                Some(J::Arr(list)) => list.first().and_then(J::str),
+                Some(other) => other.str(),
+                None => None,
+            }
+            .unwrap_or("");
             AuditRole {
                 role: name,
-                agent: item.get("agent").and_then(J::str).unwrap_or("").to_string(),
+                agent: agent.to_string(),
                 model: item.get("model").and_then(J::str).unwrap_or("").to_string(),
                 effort: item
                     .get("effort")

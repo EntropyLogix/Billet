@@ -65805,12 +65805,9 @@ fn loop_engine_contract_audit_runs_designer_and_architect_fixes() {
 
 #[cfg(unix)]
 fn state_root_of(s: &Supervised) -> PathBuf {
-    let base = s.root.join("state/blt-loop");
-    fs::read_dir(&base)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.is_dir())
-        .expect("state root")
+    let root = fs::canonicalize(&s.main).unwrap();
+    let hash = fp_hash_stdin(&s.main, root.as_os_str().as_encoded_bytes());
+    s.root.join("state/blt-loop").join(&hash[..16])
 }
 
 #[cfg(unix)]
@@ -72999,4 +72996,624 @@ fn loop_cruise_add_refuses_a_bad_saved_default_table() {
     assert!(added.contains(&format!("Added:   {third}\n")), "{added}");
     open_gate(&s);
     s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_supervisor_projects_applies_to_work_session_one_cruise_and_config() {
+    let s = two_profile_setup("supervisor-projects");
+    git_repo(&s.main, &["add", "-A"]);
+    git_repo(&s.main, &["commit", "-qm", "track project"]);
+    let wt = s.main.with_file_name("main-wt");
+    add_linked_worktree(&s.main, &wt);
+    let other = s.root.join("other");
+    fs::create_dir_all(&other).unwrap();
+    git_repo(&other, &["init", "-q", "-b", "main"]);
+    disable_git_maintenance(&other);
+    ok(&other, &["init", "--no-hooks"]);
+    git_repo(&other, &["add", "-A"]);
+    git_repo(&other, &["commit", "-qm", "init other"]);
+    let other_id = {
+        let o = blt_command()
+            .args(["add", "Other issue"])
+            .current_dir(&other)
+            .env("HOME", s.root.join("home"))
+            .env("XDG_CONFIG_HOME", s.root.join("config"))
+            .env("XDG_STATE_HOME", s.root.join("state"))
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    let main_key = fs::canonicalize(&s.main).unwrap();
+    let main_key = main_key.to_string_lossy().into_owned();
+    let base_profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("a", json!("b"), "b", "a")
+    });
+    let write_cfg = |projects: Option<Value>| {
+        let mut value: Value = serde_json::from_str(&cruise_named_file(
+            &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+            base_profiles.clone(),
+            json!({"claude": "one"}),
+        ))
+        .unwrap();
+        value["invoke"] = json!("here");
+        if let Some(projects) = projects {
+            value["supervisor"]["projects"] = projects;
+        }
+        s.write_loop_file(&value.to_string());
+    };
+    let run_in = |dir: &Path, args: &[&str], env: &[(&str, &str)]| -> String {
+        let mut cmd = s.command(args, env);
+        cmd.current_dir(dir);
+        loop_checked_ok(cmd.output().unwrap(), args)
+    };
+    let profile_line = |out: &str| {
+        out.lines()
+            .find(|line| line.starts_with("Profile: "))
+            .unwrap_or_else(|| panic!("no Profile line in:\n{out}"))
+            .to_owned()
+    };
+    let read_run = |base: &Path, id: &str| -> String {
+        let key = key_of(base, id);
+        s.root
+            .join("state/blt-loop")
+            .read_dir()
+            .unwrap()
+            .map(|e| e.unwrap().path().join(&key).join("run"))
+            .find(|p| p.exists())
+            .map(|p| fs::read_to_string(p).unwrap())
+            .unwrap_or_default()
+    };
+
+    write_cfg(Some(json!({ main_key.clone(): "two" })));
+    let shown_main = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown_main.contains("\nProfile one (default for claude), rounds: 3\n")
+            && shown_main.contains(
+                "\nProfile two (default for this project, from project entry), rounds: 3\n"
+            ),
+        "{shown_main}"
+    );
+    let shown_wt = run_in(&wt, &["config", "--show"], &[]);
+    assert!(
+        shown_wt
+            .contains("\nProfile two (default for this project, from project entry), rounds: 3\n"),
+        "{shown_wt}"
+    );
+    let shown_other = run_in(&other, &["config", "--show"], &[]);
+    assert!(
+        shown_other.contains("\nProfile one (default for claude), rounds: 3\n")
+            && shown_other.contains("\nProfile two, rounds: 3\n")
+            && !shown_other.contains("project entry"),
+        "{shown_other}"
+    );
+
+    let work_claude = s.add("Work claude");
+    let work_unknown = s.add("Work unknown");
+    let work_override = s.add("Work override");
+    let work_wt = s.add("Work wt");
+    assert_eq!(
+        profile_line(&s.ok(&["work", &work_claude], &CLAUDE_SESSION)),
+        "Profile: two (project entry)"
+    );
+    assert_eq!(
+        profile_line(&s.ok(&["work", &work_unknown], &[])),
+        "Profile: two (project entry)"
+    );
+    assert_eq!(
+        profile_line(&s.ok(
+            &["work", &work_override, "--profile", "one"],
+            &CLAUDE_SESSION
+        )),
+        "Profile: one (--profile)"
+    );
+    assert_eq!(
+        profile_line(&run_in(&wt, &["work", &work_wt], &CLAUDE_SESSION)),
+        "Profile: two (project entry)"
+    );
+    assert_eq!(
+        profile_line(&run_in(&other, &["work", &other_id], &CLAUDE_SESSION)),
+        "Profile: one (default for claude)"
+    );
+
+    let one_main = s.add("One main");
+    let one_wt = s.add("One wt");
+    let one_unknown = s.add("One unknown");
+    for id in [&one_main, &one_wt, &one_unknown] {
+        cruise_prepare(&s, id);
+    }
+    s.ok(&["session", "one", &one_main, "dev"], &CLAUDE_SESSION);
+    let stored = read_run(&s.main, &one_main);
+    assert!(
+        stored.contains("profile=two\n")
+            && stored.contains("why=project entry\n")
+            && stored.contains("dev\tcodex\tm-b\t"),
+        "{stored}"
+    );
+    run_in(&wt, &["session", "one", &one_wt, "dev"], &CLAUDE_SESSION);
+    let stored_wt = read_run(&s.main, &one_wt);
+    assert!(
+        stored_wt.contains("profile=two\n")
+            && stored_wt.contains("why=project entry\n")
+            && stored_wt.contains("dev\tcodex\tm-b\t"),
+        "{stored_wt}"
+    );
+    s.ok(&["session", "one", &one_unknown, "dev"], &[]);
+    let stored_unknown = read_run(&s.main, &one_unknown);
+    assert!(
+        stored_unknown.contains("profile=two\n")
+            && stored_unknown.contains("why=project entry\n")
+            && stored_unknown.contains("dev\tcodex\tm-b\t"),
+        "{stored_unknown}"
+    );
+    let other_one = {
+        let o = blt_command()
+            .args(["add", "Other one"])
+            .current_dir(&other)
+            .env("HOME", s.root.join("home"))
+            .env("XDG_CONFIG_HOME", s.root.join("config"))
+            .env("XDG_STATE_HOME", s.root.join("state"))
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    let handoff = other.join(format!(
+        ".blt/docs/{}/review/round-01/handoff.md",
+        key_of(&other, &other_one)
+    ));
+    fs::create_dir_all(handoff.parent().unwrap()).unwrap();
+    fs::write(&handoff, "# Handoff\n").unwrap();
+    run_in(
+        &other,
+        &["session", "one", &other_one, "dev"],
+        &CLAUDE_SESSION,
+    );
+    let stored_other = read_run(&other, &other_one);
+    assert!(
+        stored_other.contains("profile=one\n")
+            && stored_other.contains("why=default for claude\n")
+            && stored_other.contains("dev\tclaude\tm-a\t"),
+        "{stored_other}"
+    );
+
+    let cruise_main = s.add("Cruise main");
+    let cruise_wt = s.add("Cruise wt");
+    let cruise_override = s.add("Cruise override");
+    let cruise_unknown = s.add("Cruise unknown");
+    for id in [&cruise_main, &cruise_wt, &cruise_override, &cruise_unknown] {
+        cruise_prepare(&s, id);
+    }
+    let cruise_env = [
+        ("CLAUDECODE", "1"),
+        ("CRUISE_GATE", "dev"),
+        ("BLT_LOOP_WAIT", "1"),
+    ];
+    let out = s.ok(&["navigate", "cruise", &cruise_main], &cruise_env);
+    assert_eq!(profile_line(&out), "Profile: two (project entry)");
+    wait_until("project entry cruise dev starts codex", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {cruise_main}\n"))
+    });
+    let over = s.ok(
+        &["navigate", "cruise", &cruise_override, "--profile", "one"],
+        &[("CLAUDECODE", "1"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        over.contains(&format!("Added:   {cruise_override}\n")),
+        "{over}"
+    );
+    assert!(over.contains("; profile one\n"), "{over}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let wt_out = run_in(&wt, &["navigate", "cruise", &cruise_wt], &cruise_env);
+    assert_eq!(profile_line(&wt_out), "Profile: two (project entry)");
+    wait_until("linked worktree cruise dev starts codex", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {cruise_wt}\n"))
+    });
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let unknown_out = s.ok(
+        &["navigate", "cruise", &cruise_unknown],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert_eq!(profile_line(&unknown_out), "Profile: two (project entry)");
+    wait_until("unknown agent cruise dev starts codex", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {cruise_unknown}\n"))
+    });
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let other_cruise = {
+        let o = blt_command()
+            .args(["add", "Other cruise"])
+            .current_dir(&other)
+            .env("HOME", s.root.join("home"))
+            .env("XDG_CONFIG_HOME", s.root.join("config"))
+            .env("XDG_STATE_HOME", s.root.join("state"))
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    let o = blt_command()
+        .args([
+            "note",
+            &other_cruise,
+            "--by",
+            "navigator",
+            "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
+        ])
+        .current_dir(&other)
+        .env("HOME", s.root.join("home"))
+        .env("XDG_CONFIG_HOME", s.root.join("config"))
+        .env("XDG_STATE_HOME", s.root.join("state"))
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let other_out = run_in(&other, &["navigate", "cruise", &other_cruise], &cruise_env);
+    assert_eq!(
+        profile_line(&other_out),
+        "Profile: one (default for claude)"
+    );
+    wait_until("other project cruise dev starts claude", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {other_cruise}\n"))
+    });
+    run_in(&other, &["navigate", "cruise", "stop"], &[]);
+
+    let cruise_start = s.add("Cruise start override");
+    let cruise_later = s.add("Cruise later default");
+    for id in [&cruise_start, &cruise_later] {
+        cruise_prepare(&s, id);
+    }
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let start = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &cruise_start,
+            "--profile",
+            "one",
+            "--parallel",
+            "2",
+        ],
+        &cruise_env,
+    );
+    assert_eq!(profile_line(&start), "Profile: two (project entry)");
+    wait_until("explicit cruise dev starts claude", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev claude {cruise_start}\n"))
+    });
+    let first_roles = fs::read_to_string(state_dir_of(&s, &cruise_start).join("roles")).unwrap();
+    assert!(
+        first_roles.contains("profile=one\n") && first_roles.contains("dev\tclaude\tm-a\tlow\n"),
+        "{first_roles}"
+    );
+    let added = s.ok(
+        &["navigate", "cruise", &cruise_later],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        added.contains(&format!("Added:   {cruise_later}\n")),
+        "{added}"
+    );
+    wait_until("project default cruise dev starts codex", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev codex {cruise_later}\n"))
+    });
+    let later_roles = fs::read_to_string(state_dir_of(&s, &cruise_later).join("roles")).unwrap();
+    assert!(
+        later_roles.contains("profile=two\n")
+            && later_roles.contains("why=project entry\n")
+            && later_roles.contains("dev\tcodex\tm-b\tlow\n")
+            && !later_roles.contains("# choice profile"),
+        "{later_roles}"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    write_cfg(Some(json!({ main_key.clone(): "one" })));
+    let shown_same = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown_same.contains(
+            "\nProfile one (default for claude, and for this project from project entry), rounds: 3\n"
+        ),
+        "{shown_same}"
+    );
+
+    write_cfg(Some(json!({ "/no/such/dir": "two" })));
+    let shown_missing_dir = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown_missing_dir.contains("\nProblems: none\n")
+            && shown_missing_dir.contains("\nProfile one (default for claude), rounds: 3\n")
+            && shown_missing_dir.contains("\nProfile two, rounds: 3\n"),
+        "{shown_missing_dir}"
+    );
+
+    write_cfg(Some(json!(["two"])));
+    let bad_obj = s.ok(&["config", "--show"], &[]);
+    assert!(
+        bad_obj.contains("- supervisor.projects: not a JSON object\n"),
+        "{bad_obj}"
+    );
+    write_cfg(Some(json!({ "/a": 3, "/b": "", "/c": "missing" })));
+    let bad_entries = s.ok(&["config", "--show"], &[]);
+    for expected in [
+        "- supervisor.projects./a: not a text\n",
+        "- supervisor.projects./b: no profile named \"\"\n",
+        "- supervisor.projects./c: no profile named \"missing\"\n",
+    ] {
+        assert!(
+            bad_entries.contains(expected),
+            "{expected} in:\n{bad_entries}"
+        );
+    }
+
+    write_cfg(Some(json!({ main_key.clone(): "missing" })));
+    let mut broken: Value =
+        serde_json::from_str(&fs::read_to_string(s.loop_file()).unwrap()).unwrap();
+    broken["supervisor"]
+        .as_object_mut()
+        .unwrap()
+        .remove("profiles");
+    s.write_loop_file(&broken.to_string());
+    let no_profiles = s.ok(&["config", "--show"], &[]);
+    let project_missing =
+        format!("- supervisor.projects.{main_key}: no profile named \"missing\"\n");
+    assert!(
+        no_profiles.contains("- supervisor: no \"profiles\" key\n")
+            && no_profiles.contains(&project_missing),
+        "{no_profiles}"
+    );
+    broken["supervisor"]
+        .as_object_mut()
+        .unwrap()
+        .insert("profiles".to_string(), json!([]));
+    s.write_loop_file(&broken.to_string());
+    let bad_profiles = s.ok(&["config", "--show"], &[]);
+    assert!(
+        bad_profiles.contains("- supervisor.profiles: not a JSON object\n")
+            && bad_profiles.contains(&project_missing),
+        "{bad_profiles}"
+    );
+
+    write_cfg(None);
+    let shown_plain = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown_plain.contains("\nProfile one (default for claude), rounds: 3\n")
+            && shown_plain.contains("\nProfile two, rounds: 3\n")
+            && !shown_plain.contains("project entry"),
+        "{shown_plain}"
+    );
+    let work_plain = s.add("Work plain");
+    assert_eq!(
+        profile_line(&s.ok(&["work", &work_plain], &CLAUDE_SESSION)),
+        "Profile: one (default for claude)"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_supervisor_projects_empty_profile_name() {
+    let s = two_profile_setup("supervisor-projects-empty");
+    let main_key = fs::canonicalize(&s.main)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let profiles = json!({
+        "": named_profile("a", json!("b"), "b", "a"),
+        "one": named_profile("a", json!("a"), "a", "a")
+    });
+    let mut value: Value = serde_json::from_str(&cruise_named_file(
+        &[("a", "claude", "m-a"), ("b", "codex", "m-b")],
+        profiles,
+        json!({"claude": "one"}),
+    ))
+    .unwrap();
+    value["invoke"] = json!("here");
+    value["supervisor"]["projects"] = json!({ main_key: "" });
+    s.write_loop_file(&value.to_string());
+
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown.contains("\nProblems: none\n")
+            && shown
+                .contains("\nProfile  (default for this project, from project entry), rounds: 3\n"),
+        "{shown}"
+    );
+
+    let work_id = s.add("Work empty project profile");
+    let out = s.ok(&["work", &work_id], &CLAUDE_SESSION);
+    let line = out
+        .lines()
+        .find(|line| line.starts_with("Profile: "))
+        .unwrap_or_else(|| panic!("no Profile line in:\n{out}"));
+    assert_eq!(line, "Profile:  (project entry)");
+    let stored = fs::read_to_string(state_dir_of(&s, &work_id).join("roles")).unwrap();
+    assert!(
+        stored.contains("profile=\n")
+            && stored.contains("why=project entry\n")
+            && stored.contains("dev\tcodex\tm-b\tlow\n"),
+        "{stored}"
+    );
+
+    let one_id = s.add("One empty project profile");
+    cruise_prepare(&s, &one_id);
+    s.ok(&["session", "one", &one_id, "dev"], &CLAUDE_SESSION);
+    let stored_one = fs::read_to_string(state_dir_of(&s, &one_id).join("roles")).unwrap();
+    assert!(
+        stored_one.contains("profile=\n")
+            && stored_one.contains("why=project entry\n")
+            && stored_one.contains("dev\tcodex\tm-b\tlow\n"),
+        "{stored_one}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_receive_uses_project_entry_profile_and_default_for_other_project() {
+    let f = Fork::new("receive-projects");
+    f.receive_setup();
+    let owner_key = fs::canonicalize(&f.owner)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let make_file = |projects: Value| {
+        json!({
+            "supervisor": {
+                "default": {"claude": "one"},
+                "projects": projects,
+                "agents": {
+                    "c": named_entry("claude", "m-c", "low"),
+                    "x": named_entry("codex", "m-x", "low")
+                },
+                "profiles": {
+                    "": {
+                        "designer": "x",
+                        "architect": "x",
+                        "dev": "x",
+                        "audit": {"lead": "x", "extra": []},
+                        "closer": "x"
+                    },
+                    "one": {
+                        "designer": "c",
+                        "architect": "c",
+                        "dev": "c",
+                        "audit": {"lead": "c", "extra": []},
+                        "closer": "c"
+                    },
+                    "two": {
+                        "designer": "x",
+                        "architect": "x",
+                        "dev": "x",
+                        "audit": {"lead": "x", "extra": []},
+                        "closer": "x"
+                    }
+                }
+            }
+        })
+        .to_string()
+    };
+    let sha = f.pr_branch("work", |dir| {
+        fs::write(dir.join("feature.txt"), "feature\n").unwrap();
+    });
+    f.write_pr(7, "work", &sha, true);
+    f.write_runs(&[f.ci_run(7, &sha, 555, "action_required", Value::Null)]);
+    fs::write(f.d.join("response-lead"), "Clean.\n\nVerdict: accepted\n").unwrap();
+
+    let reset_audit = || {
+        let _ = fs::remove_dir_all(f.d.join("agent-calls"));
+        let _ = fs::remove_dir_all(f.owner.join(".git/blt-loop-receive"));
+    };
+
+    f.receive_loop_file(&make_file(json!({ owner_key.clone(): "two" })));
+    let o = f.receive(&["receive", "7", "--audit-only"], None);
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(out.contains("Verdict: accepted\n"), "{out} {err}");
+    let calls = f.agent_calls();
+    assert!(
+        calls.iter().any(|call| call.0 == "codex") && !calls.iter().any(|call| call.0 == "claude"),
+        "{calls:?}"
+    );
+
+    reset_audit();
+    let mut cmd = f.receive_command(&["receive", "7", "--audit-only"]);
+    cmd.env_remove("CLAUDECODE");
+    let o_unknown = output_with_limit(cmd, None, RECEIVE_TEST_LIMIT, "receive");
+    let out_unknown = String::from_utf8_lossy(&o_unknown.stdout).to_string();
+    let err_unknown = String::from_utf8_lossy(&o_unknown.stderr).to_string();
+    assert!(
+        out_unknown.contains("Verdict: accepted\n"),
+        "{out_unknown} {err_unknown}"
+    );
+    let calls_unknown = f.agent_calls();
+    assert!(
+        calls_unknown.iter().any(|call| call.0 == "codex")
+            && !calls_unknown.iter().any(|call| call.0 == "claude"),
+        "{calls_unknown:?}"
+    );
+
+    reset_audit();
+    f.receive_loop_file(&make_file(json!({ owner_key.clone(): "" })));
+    let o_empty = f.receive(&["receive", "7", "--audit-only"], None);
+    let out_empty = String::from_utf8_lossy(&o_empty.stdout).to_string();
+    let err_empty = String::from_utf8_lossy(&o_empty.stderr).to_string();
+    assert!(
+        out_empty.contains("Verdict: accepted\n"),
+        "{out_empty} {err_empty}"
+    );
+    let calls_empty = f.agent_calls();
+    assert!(
+        calls_empty.iter().any(|call| call.0 == "codex")
+            && !calls_empty.iter().any(|call| call.0 == "claude"),
+        "{calls_empty:?}"
+    );
+
+    reset_audit();
+    f.receive_loop_file(&make_file(json!({ "/no/such/other": "two" })));
+    let o_other = f.receive(&["receive", "7", "--audit-only"], None);
+    let out_other = String::from_utf8_lossy(&o_other.stdout).to_string();
+    let err_other = String::from_utf8_lossy(&o_other.stderr).to_string();
+    assert!(
+        out_other.contains("Verdict: accepted\n"),
+        "{out_other} {err_other}"
+    );
+    let calls_other = f.agent_calls();
+    assert!(
+        calls_other.iter().any(|call| call.0 == "claude")
+            && !calls_other.iter().any(|call| call.0 == "codex"),
+        "{calls_other:?}"
+    );
+
+    reset_audit();
+    let mut without_projects: Value = serde_json::from_str(&make_file(json!({}))).unwrap();
+    without_projects["supervisor"]
+        .as_object_mut()
+        .unwrap()
+        .remove("projects");
+    f.receive_loop_file(&without_projects.to_string());
+    let o_plain = f.receive(&["receive", "7", "--audit-only"], None);
+    let out_plain = String::from_utf8_lossy(&o_plain.stdout).to_string();
+    let err_plain = String::from_utf8_lossy(&o_plain.stderr).to_string();
+    assert!(
+        out_plain.contains("Verdict: accepted\n"),
+        "{out_plain} {err_plain}"
+    );
+    let calls_plain = f.agent_calls();
+    assert!(
+        calls_plain.iter().any(|call| call.0 == "claude")
+            && !calls_plain.iter().any(|call| call.0 == "codex"),
+        "{calls_plain:?}"
+    );
+
+    reset_audit();
+    let mut empty_default = without_projects.clone();
+    empty_default["supervisor"]["default"] = json!("");
+    f.receive_loop_file(&empty_default.to_string());
+    let o_empty_default = f.receive(&["receive", "7", "--audit-only"], None);
+    let out_empty_default = String::from_utf8_lossy(&o_empty_default.stdout).to_string();
+    let err_empty_default = String::from_utf8_lossy(&o_empty_default.stderr).to_string();
+    assert_eq!(
+        o_empty_default.status.code(),
+        Some(2),
+        "{out_empty_default} {err_empty_default}"
+    );
+    assert!(
+        err_empty_default.contains("has no default profile for the agent claude"),
+        "{out_empty_default} {err_empty_default}"
+    );
+    assert!(f.agent_calls().is_empty(), "{:?}", f.agent_calls());
 }

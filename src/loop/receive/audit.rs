@@ -506,23 +506,15 @@ impl Receive {
                 },
             ]);
         };
-        let profile_name = match sup.get("default") {
-            Some(J::Str(s)) => s.clone(),
-            Some(J::Obj(_)) => sup
-                .get("default")
-                .and_then(|d| {
-                    if !agent.is_empty() {
-                        d.get(agent).and_then(J::str)
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| sup.get("default").and_then(|d| d.get("*")).and_then(J::str))
-                .unwrap_or("")
-                .to_string(),
-            _ => String::new(),
-        };
-        if profile_name.is_empty() {
+        let resolved = crate::session::default_in_supervisor(sup, &self.main, agent);
+        let profile_name = resolved
+            .as_ref()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_default();
+        let empty_project_profile = resolved
+            .as_ref()
+            .is_some_and(|(name, why)| name.is_empty() && why == "project entry");
+        if profile_name.is_empty() && !empty_project_profile {
             let who = if agent.is_empty() {
                 "an agent that blt-loop cannot tell".to_string()
             } else {

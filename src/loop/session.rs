@@ -182,11 +182,28 @@ fn loop_file_refusal(file: &config::LoopFile, problems: &[u8], loop_name: &[u8])
     deny(&message, &lines)
 }
 
-pub(crate) fn default_profile(value: &crate::json::J, agent: &str) -> Option<(String, String)> {
-    default_in_supervisor(value.get("supervisor")?, agent)
+pub(crate) fn project_profile<'a>(sup: &'a crate::json::J, root: &Path) -> Option<&'a str> {
+    let root_bytes = crate::path_bytes(root);
+    let root_text = String::from_utf8_lossy(&root_bytes);
+    sup.get("projects")?.get(&root_text)?.str()
 }
 
-pub(crate) fn default_in_supervisor(sup: &crate::json::J, agent: &str) -> Option<(String, String)> {
+pub(crate) fn default_profile(
+    value: &crate::json::J,
+    root: &Path,
+    agent: &str,
+) -> Option<(String, String)> {
+    default_in_supervisor(value.get("supervisor")?, root, agent)
+}
+
+pub(crate) fn default_in_supervisor(
+    sup: &crate::json::J,
+    root: &Path,
+    agent: &str,
+) -> Option<(String, String)> {
+    if let Some(name) = project_profile(sup, root) {
+        return Some((name.to_string(), "project entry".to_string()));
+    }
     let d = sup.get("default")?;
     if let Some(name) = d.str() {
         return Some((name.to_string(), "default".to_string()));
@@ -671,7 +688,7 @@ pub(crate) fn choose_roles(
                 let Some(value) = &file.value else {
                     return Err(loop_file_refusal(file, &file.problems, &run.loop_name));
                 };
-                let resolved = default_profile(value, &agent);
+                let resolved = default_profile(value, &run.issue.root, &agent);
                 let Some((name, why)) = resolved else {
                     let (who, mut next_part) = if agent.is_empty() {
                         (
@@ -735,7 +752,7 @@ pub(crate) fn choose_roles(
         let default_name = file
             .value
             .as_ref()
-            .and_then(|value| default_profile(value, &own_agent()))
+            .and_then(|value| default_profile(value, &run.issue.root, &own_agent()))
             .map(|(name, _)| name);
         let mut choice = Choice::default();
         if let Some(name) = profile

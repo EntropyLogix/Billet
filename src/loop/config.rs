@@ -416,7 +416,7 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
         return;
     };
     for (key, _) in fields {
-        if key != "default" && key != "profiles" && key != "agents" {
+        if key != "default" && key != "profiles" && key != "agents" && key != "projects" {
             out.push(format!("supervisor: unknown key {}", tojson(key)));
         }
     }
@@ -454,6 +454,8 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
         }
     }
     let missing = |name: &str| profiles.is_some_and(|p| p.fields().is_some() && !p.has(name));
+    let missing_project =
+        |name: &str| !profiles.is_some_and(|p| p.fields().is_some() && p.has(name));
     match s.get("default") {
         None => out.push("supervisor: no \"default\" key".into()),
         Some(J::Str(name)) => {
@@ -490,6 +492,25 @@ fn supervisor(s: &J, chosen: &str, out: &mut Vec<String>) {
             }
         }
         Some(_) => out.push("supervisor.default: not a text or a JSON object".into()),
+    }
+    if let Some(projects) = s.get("projects") {
+        match projects.fields() {
+            None => out.push("supervisor.projects: not a JSON object".into()),
+            Some(entries) => {
+                for (root, name) in entries {
+                    if name.str().is_none() {
+                        out.push(format!("supervisor.projects.{root}: not a text"));
+                    } else if let Some(name) = name.str()
+                        && missing_project(name)
+                    {
+                        out.push(format!(
+                            "supervisor.projects.{root}: no profile named {}",
+                            tojson(name)
+                        ));
+                    }
+                }
+            }
+        }
     }
     if !chosen.is_empty() && missing(chosen) {
         let names: Vec<String> = s
@@ -1134,7 +1155,7 @@ pub(crate) fn profile_table_with(named: &[(String, J)], item: &J) -> (String, BT
     (table, agents)
 }
 
-fn profile_rows(out: &mut impl Write, supervisor: &J) -> io::Result<BTreeSet<String>> {
+fn profile_rows(out: &mut impl Write, supervisor: &J, root: &Path) -> io::Result<BTreeSet<String>> {
     let mut table = String::new();
     let mut agents = BTreeSet::new();
     let named: &[(String, J)] = supervisor.get("agents").and_then(J::fields).unwrap_or(&[]);
@@ -1142,8 +1163,9 @@ fn profile_rows(out: &mut impl Write, supervisor: &J) -> io::Result<BTreeSet<Str
         .get("profiles")
         .and_then(J::fields)
         .unwrap_or_default();
+    let project_default = crate::session::project_profile(supervisor, root);
     for (name, item) in profiles {
-        let mark = match supervisor.get("default") {
+        let mut mark = match supervisor.get("default") {
             Some(J::Str(default)) => {
                 if default == name {
                     " (default)".to_string()
@@ -1167,6 +1189,14 @@ fn profile_rows(out: &mut impl Write, supervisor: &J) -> io::Result<BTreeSet<Str
             }
             None => String::new(),
         };
+        if project_default == Some(name.as_str()) {
+            if mark.is_empty() {
+                mark = " (default for this project, from project entry)".to_string();
+            } else {
+                mark.pop();
+                mark.push_str(", and for this project from project entry)");
+            }
+        }
         let rounds = item.get("rounds").and_then(J::num).unwrap_or(3.0).floor();
         let parallel = item
             .get("parallel")
@@ -1339,7 +1369,7 @@ fn settings_block(
         )?;
         return parts_line(out, &[b"Problems: none"]);
     };
-    let agents = profile_rows(out, supervisor)?;
+    let agents = profile_rows(out, supervisor, root)?;
     let problems = agent_problems(&agents, root);
     if problems.is_empty() {
         parts_line(out, &[b"Problems: none"])
@@ -1629,6 +1659,66 @@ mod tests {
             loop_problems(value, "z").last().unwrap(),
             "--profile: no profile named \"z\"; profiles: p"
         );
+    }
+
+    #[test]
+    fn supervisor_projects_checks_object_text_and_profile() {
+        let valid = r#"{"supervisor": {"default": "p", "projects": {"/no/such/dir": "p", "/empty": ""}, "profiles": {"p": {}, "": {}}}}"#;
+        assert!(
+            !problems(valid)
+                .iter()
+                .any(|line| line.starts_with("supervisor.projects")),
+            "{:?}",
+            problems(valid)
+        );
+        let empty = r#"{"supervisor": {"default": "p", "projects": {}, "profiles": {"p": {}}}}"#;
+        assert!(
+            !problems(empty)
+                .iter()
+                .any(|line| line.starts_with("supervisor.projects")),
+            "{:?}",
+            problems(empty)
+        );
+        let not_object =
+            r#"{"supervisor": {"default": "p", "projects": ["p"], "profiles": {"p": {}}}}"#;
+        assert!(
+            problems(not_object)
+                .iter()
+                .any(|line| line == "supervisor.projects: not a JSON object"),
+            "{:?}",
+            problems(not_object)
+        );
+        let bad_entries = r#"{"supervisor": {"default": "p", "projects": {"/a": 3, "/b": "", "/c": "missing"}, "profiles": {"p": {}}}}"#;
+        let found = problems(bad_entries);
+        for expected in [
+            "supervisor.projects./a: not a text",
+            "supervisor.projects./b: no profile named \"\"",
+            "supervisor.projects./c: no profile named \"missing\"",
+        ] {
+            assert!(
+                found.iter().any(|line| line == expected),
+                "missing {expected} in {found:?}"
+            );
+        }
+        for (text, broken) in [
+            (
+                r#"{"supervisor": {"default": "p", "projects": {"/r": "missing"}}}"#,
+                "supervisor: no \"profiles\" key",
+            ),
+            (
+                r#"{"supervisor": {"default": "p", "projects": {"/r": "missing"}, "profiles": []}}"#,
+                "supervisor.profiles: not a JSON object",
+            ),
+        ] {
+            let found = problems(text);
+            assert!(found.iter().any(|line| line == broken), "{found:?}");
+            assert!(
+                found
+                    .iter()
+                    .any(|line| line == "supervisor.projects./r: no profile named \"missing\""),
+                "{found:?}"
+            );
+        }
     }
 
     #[test]

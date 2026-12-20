@@ -1553,7 +1553,8 @@ fn attempt(
         .as_ref()
         .and_then(|value| value.get("supervisor"));
     let starter_agent = session::own_agent();
-    let default_resolved = sup.and_then(|sup| session::default_in_supervisor(sup, &starter_agent));
+    let default_resolved =
+        sup.and_then(|sup| session::default_in_supervisor(sup, root, &starter_agent));
     let default_parts = default_resolved
         .as_ref()
         .and_then(|(name, _)| sup.and_then(|sup| session::profile_parts(sup, name)));

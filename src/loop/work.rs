@@ -409,13 +409,14 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         }
     }
     let chosen = run.state().run_value("profile").unwrap_or_default();
-    if !chosen.is_empty() {
-        let why = run
-            .state()
-            .run_value("why")
-            .filter(|why| !why.is_empty())
-            .or_else(|| run.state().run_value("file"))
-            .unwrap_or_default();
+    let source = run.state().run_value("why").unwrap_or_default();
+    let empty_project_profile = chosen.is_empty() && source == "project entry";
+    if !chosen.is_empty() || empty_project_profile {
+        let why = if source.is_empty() {
+            run.state().run_value("file").unwrap_or_default()
+        } else {
+            source
+        };
         if !why.is_empty() {
             out.extend_from_slice(format!("Profile: {chosen} ({why})\n").as_bytes());
         } else {

@@ -66,7 +66,22 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             let here = issue::working_dir_and_tools().map_err(|_| io::Error::other("cwd"))?;
             let (root, blt_dir) = issue::locate(&here).map_err(|_| io::Error::other("locate"))?;
             let paths = CruisePaths::new(&root);
-            engine::driver_write_pid(&paths.pid)?;
+            let run_id = if let Some(value) = rest.first() {
+                let text = value.to_string_lossy().trim().to_string();
+                (!text.is_empty()).then_some(text)
+            } else {
+                engine::read_run_id(&paths)
+            };
+            let wrote = engine::in_run(&paths, run_id.as_deref(), None, || {
+                if paths.end.is_file() {
+                    return Ok(false);
+                }
+                engine::driver_write_pid(&paths.pid)?;
+                Ok(true)
+            })?;
+            if wrote != Some(true) {
+                return Ok(0);
+            }
             let settings = engine::read_settings(&paths.settings);
             let parallel = engine::setting_value(&settings, "parallel")
                 .parse::<usize>()

@@ -323,9 +323,9 @@ Agents use these internal forms; people do not need them:
   minutes and print every `Step:`, `Stop:` block and report event since
   the last call; it ends with `running` (wait again), a stop (answer it)
   or the end lines of the run. For a run with no engine (loop by hand) it
-  prints the sessions that ended or ask a question as before. When it
-  returns a question for the person, blt-loop rings the terminal bell and
-  shows a desktop notification where the system has one.
+  prints the sessions that ended or ask a question as before. It signals
+  as the `"signal"` setting of the loop file says; see
+  [Signal](#signal).
 - `blt-loop answer ID ANSWER [KEY=VALUE...] --reason TEXT`: answer a stop
   that is not a role question and write its note by `supervisor` or
   `navigator`: `prepare`, `rework`, `one-more-round`, `one-more-audit`,
@@ -494,6 +494,29 @@ session.
 A new session is better for audits: the auditor sees only the contract
 and the code, not the talk that made them, so its eyes are independent,
 and it runs with the agent, model and effort of the default profile of its agent.
+
+## Signal
+
+The top-level key `"signal"` of the person's loop file sets the signal of
+blt-loop (`blt-loop config` sets it):
+
+| Value | Signal |
+| --- | --- |
+| `"all"` | terminal bell and desktop notification where the system has one |
+| `"bell"` | terminal bell only |
+| `"off"` (also with no key, and for a wrong value) | nothing |
+
+A wrong value counts as `"off"` and does not stop a run.
+`blt-loop config --show` shows the value in its `Signal:` line. For a wrong
+value it names the wrong value and the valid values.
+
+It applies to every signal, also in a loop by hand. A loop by hand signals
+when `session wait` returns a question for the person. `session wait` of an
+engine run (`work` or `cruise`) and `blt-loop navigate cruise` signal when
+they print a new `Stop:` block: one signal for each call that prints new
+stops, not again for a stop already shown. `blt-loop navigate cruise` also
+signals at the end of the run. There is no signal for steps, closes or
+waiting.
 
 ## Worktrees
 

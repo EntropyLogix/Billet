@@ -12796,7 +12796,7 @@ fn loop_config_role() {
     let out = loop_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
@@ -14573,6 +14573,8 @@ fn loop_cruise_wait_stops_at_a_close_while_another_issue_runs() {
         &["claude"],
         r#"{"agent":"claude","model":"m1","effort":"low"}"#,
     );
+    set_profile_value(&s, |value| value["signal"] = json!("all"));
+    install_notifier(&s);
     let first = s.add("Cruise wait first");
     let second = s.add("Cruise wait second");
     cruise_prepare(&s, &first);
@@ -14580,17 +14582,32 @@ fn loop_cruise_wait_stops_at_a_close_while_another_issue_runs() {
     let close = format!("Step: closer {first}, agent claude, round 01, closed\n");
     let gate = format!("dev:{second}");
     let env = [("CRUISE_GATE", gate.as_str()), ("BLT_LOOP_WAIT", "30")];
-    let mut out = s.ok(&["navigate", "cruise", &first, &second], &env);
+    let out = s.run(&["navigate", "cruise", &first, &second], &env);
+    assert!(
+        out.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty(), "close signal: {:?}", out.stderr);
+    let mut out = String::from_utf8(out.stdout).unwrap();
     for _ in 0..10 {
         if out.contains(&close) {
             break;
         }
-        out = s.ok(&["navigate", "cruise"], &env);
+        let o = s.run(&["navigate", "cruise"], &env);
+        assert!(
+            o.status.success(),
+            "cruise failed: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(o.stderr.is_empty(), "close signal: {:?}", o.stderr);
+        out = String::from_utf8(o.stdout).unwrap();
     }
     assert!(out.contains(&close), "{out}");
     assert!(!out.contains("Run ended:"), "{out}");
     assert!(!out.contains(&format!("Step: closer {second},")), "{out}");
     assert!(!out.ends_with("Next: none\n"), "{out}");
+    no_notify(&s);
     open_gate(&s);
     let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
     assert!(
@@ -16941,9 +16958,14 @@ fn loop_role_texts_name_stats_and_quality_notes() {
     let config = fs::read_to_string(root.join("loop/roles/config.md")).unwrap();
     assert!(config.contains("\"stats\""), "{config}");
     assert!(config.contains("Stats:"), "{config}");
+    assert!(config.contains("\"signal\""), "{config}");
+    assert!(config.contains("Signal:"), "{config}");
+    assert!(config.contains("4. Signal:"), "{config}");
     let readme = fs::read_to_string(root.join("loop/README.md")).unwrap();
     assert!(readme.contains("blt-loop stats [--by agent|role|issue] [--json]"));
     assert!(readme.contains("\"stats\""));
+    assert!(readme.contains("\"signal\""));
+    assert!(readme.contains("## Signal"));
 }
 
 #[cfg(unix)]
@@ -19443,11 +19465,11 @@ fn loop_file_with_invoke_and_without_supervisor() {
     let id = add(&s.main, "Invoke file");
     s.write_loop_file(r#"{"invoke": "here"}"#);
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: here\nCommit notes: off\nStats: on\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile: none: "
     )));
     s.write_loop_file("{}");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile: none: "
     )));
     s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")).replacen(
         "{",
@@ -19455,13 +19477,13 @@ fn loop_file_with_invoke_and_without_supervisor() {
         1,
     ));
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: session\nCommit notes: off\nStats: on\nProfile mixed (default), rounds: 3\n"
+        "\nLoop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile mixed (default), rounds: 3\n"
     )));
     s.write_loop_file(r#"{"invoke": "always"}"#);
     let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
     assert!(
         s.ok(&["config"], &[])
-            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
+            .contains(&format!("\nLoop file: {file}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  {problem}"))
     );
     s.refused(
         &["work", &id],
@@ -22388,53 +22410,33 @@ fn loop_status_does_not_list_a_running_session_with_a_question() {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn loop_session_wait_signals_a_question() {
-    let s = Supervised::new("ssignal", &["claude"]);
-    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
-    let id = s.add("Signal");
-    let docs = format!(".blt/docs/{}", key_of(&s.main, &id));
-    let question = format!("{docs}/questions/01-dev.md");
-    let (tool, expected) = if cfg!(target_os = "macos") {
-        (
-            "osascript",
-            vec![
-                "-e".to_string(),
-                format!(
-                    "display notification \"{id}: question for the person in {question}\" with title \"blt-loop\""
-                ),
-            ],
-        )
+fn install_notifier(s: &Supervised) {
+    let tool = if cfg!(target_os = "macos") {
+        "osascript"
     } else {
-        (
-            "notify-send",
-            vec![
-                "blt-loop".to_string(),
-                format!("{id}: question for the person in {question}"),
-            ],
-        )
+        "notify-send"
     };
     let notifier = s.root.join("bin").join(tool);
     write_script(
         &notifier,
         "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$FAKE_DIR/notify.tmp\" && mv \"$FAKE_DIR/notify.tmp\" \"$FAKE_DIR/notify\"\n",
     );
-    let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "question")]);
-    assert!(
-        out.contains(&format!("\nQuestion file: {question}\n")),
-        "{out}"
-    );
-    let out = s.run(&["session", "wait", &id, "--timeout", "30"], &[]);
-    assert!(
-        out.status.success(),
-        "wait failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        format!("01-dev: question for the person in {question}\n")
-    );
-    assert_eq!(out.stderr, b"\x07");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn expected_notify(message: &str) -> Vec<String> {
+    if cfg!(target_os = "macos") {
+        vec![
+            "-e".to_string(),
+            format!("display notification \"{message}\" with title \"blt-loop\""),
+        ]
+    } else {
+        vec!["blt-loop".to_string(), message.to_string()]
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn take_notify(s: &Supervised) -> Vec<String> {
     let notify = s.root.join("notify");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !notify.is_file() {
@@ -22445,28 +22447,1118 @@ fn loop_session_wait_signals_a_question() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let delivered = fs::read(&notify).unwrap();
-    let delivered: Vec<String> = delivered
+    fs::remove_file(&notify).unwrap();
+    delivered
         .split(|byte| *byte == 0)
         .filter(|part| !part.is_empty())
         .map(|part| String::from_utf8_lossy(part).into_owned())
-        .collect();
-    assert_eq!(delivered, expected);
-    fs::remove_file(&notify).unwrap();
-    s.answer(&id, &question, "Yes.");
-    let out = s.run(&["session", "wait", &id, "--timeout", "30"], &[]);
+        .collect()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn no_notify(s: &Supervised) {
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        !s.root.join("notify").exists(),
+        "unexpected desktop notification"
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_session_wait_signals_follow_the_signal_setting() {
+    let cases: [(&str, &str, &str, bool, bool); 5] = [
+        (
+            "none",
+            r#""invoke": "session", "#,
+            "off (not set)",
+            false,
+            false,
+        ),
+        (
+            "off",
+            r#""invoke": "session", "signal": "off", "#,
+            "off",
+            false,
+            false,
+        ),
+        (
+            "bell",
+            r#""invoke": "session", "signal": "bell", "#,
+            "bell",
+            true,
+            false,
+        ),
+        (
+            "all",
+            r#""invoke": "session", "signal": "all", "#,
+            "all",
+            true,
+            true,
+        ),
+        (
+            "wrong",
+            r#""invoke": "session", "signal": "loud", "#,
+            r#"off (unknown value "loud"; use "all", "bell" or "off")"#,
+            false,
+            false,
+        ),
+    ];
+    for (name, setting, line, bell, notify) in cases {
+        let s = Supervised::new(&format!("ssignal-{name}"), &["claude"]);
+        s.write_loop_file(&solo_loop_file(setting));
+        install_notifier(&s);
+        let shown = s.ok(&["config", "--show"], &[]);
+        assert!(
+            shown.contains(&format!("\nSignal: {line}\n")),
+            "{name}: {shown}"
+        );
+        assert!(shown.contains("\nProblems: none\n"), "{name}: {shown}");
+        let id = s.add("Signal");
+        let docs = format!(".blt/docs/{}", key_of(&s.main, &id));
+        let question = format!("{docs}/questions/01-dev.md");
+        let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "question")]);
+        assert!(
+            out.contains(&format!("\nQuestion file: {question}\n")),
+            "{name}: {out}"
+        );
+        let out = s.run(&["session", "wait", &id, "--timeout", "30"], &[]);
+        assert!(
+            out.status.success(),
+            "{name}: wait failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("01-dev: question for the person in {question}\n"),
+            "{name}"
+        );
+        if bell {
+            assert_eq!(out.stderr, b"\x07", "{name}");
+        } else {
+            assert!(out.stderr.is_empty(), "{name}: {:?}", out.stderr);
+        }
+        if notify {
+            assert_eq!(
+                take_notify(&s),
+                expected_notify(&format!("{id}: question for the person in {question}")),
+                "{name}"
+            );
+        } else {
+            no_notify(&s);
+        }
+        s.answer(&id, &question, "Yes.");
+        let out = s.run(&["session", "wait", &id, "--timeout", "30"], &[]);
+        assert!(
+            out.status.success(),
+            "{name}: wait failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "01-dev: ended, exit code 0\n",
+            "{name}"
+        );
+        assert!(out.stderr.is_empty(), "{name}: {:?}", out.stderr);
+        no_notify(&s);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_engine_work_signals_a_new_stop_once() {
+    let s = cruise_setup(
+        "ssignal-work",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("all"));
+    install_notifier(&s);
+    let id = ok(&s.main, &["add", "Work signal", "--proposed"])
+        .trim()
+        .to_string();
+    let block = format!("Stop: {id} round 00: not ready: proposed\n");
+    s.ok(&["work", &id], &[]);
+    let out = s.run(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
         out.status.success(),
         "wait failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(&block), "{stdout}");
+    assert_eq!(out.stderr, b"\x07");
     assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        "01-dev: ended, exit code 0\n"
+        take_notify(&s),
+        expected_notify(&format!("{id}: stop for the person"))
+    );
+    let again = s.run(&["session", "wait", &id, "--timeout", "1"], &[]);
+    assert!(
+        again.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert!(again.stderr.is_empty(), "{:?}", again.stderr);
+    no_notify(&s);
+    s.ok(&["session", "stop", &id], &[]);
+    let _ = s.run(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_engine_cruise_signals_a_new_stop_and_the_end() {
+    let s = cruise_setup(
+        "ssignal-cruise",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("all"));
+    install_notifier(&s);
+    let id = ok(&s.main, &["add", "Cruise signal", "--proposed"])
+        .trim()
+        .to_string();
+    let block = format!("Stop: {id} round 00: not ready: proposed\n");
+    let out = s.run(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        out.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(&block), "{stdout}");
+    assert_eq!(out.stderr, b"\x07");
+    assert_eq!(
+        take_notify(&s),
+        expected_notify(&format!("{id}: stop for the person"))
+    );
+    let again = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        again.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&again.stdout).contains(&block),
+        "{}",
+        String::from_utf8_lossy(&again.stdout)
+    );
+    assert!(again.stderr.is_empty(), "{:?}", again.stderr);
+    no_notify(&s);
+    s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);
+    let end = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+    assert!(
+        end.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&end.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&end.stdout);
+    assert!(stdout.ends_with("Next: none\n"), "{stdout}");
+    assert_eq!(end.stderr, b"\x07");
+    assert_eq!(
+        take_notify(&s),
+        expected_notify("blt-loop: cruise run ended")
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_engine_wrong_signal_counts_as_off_and_does_not_stop_the_run() {
+    let s = cruise_setup(
+        "ssignal-wrong",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("loud"));
+    install_notifier(&s);
+    let shown = s.ok(&["config", "--show"], &[]);
+    assert!(
+        shown
+            .contains("\nSignal: off (unknown value \"loud\"; use \"all\", \"bell\" or \"off\")\n"),
+        "{shown}"
+    );
+    assert!(shown.contains("\nProblems: none\n"), "{shown}");
+    let id = ok(&s.main, &["add", "Wrong signal", "--proposed"])
+        .trim()
+        .to_string();
+    let out = s.run(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        out.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(&format!("Stop: {id} round 00: not ready: proposed\n")),
+        "{stdout}"
     );
     assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+    no_notify(&s);
+    let _ = s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);
+    let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_engine_cruise_session_wait_signals_a_new_stop_once() {
+    let s = cruise_setup(
+        "ssignal-cruise-session-wait",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("all"));
+    install_notifier(&s);
+    let id = ok(
+        &s.main,
+        &["add", "Cruise session wait signal", "--proposed"],
+    )
+    .trim()
+    .to_string();
+    let block = format!("Stop: {id} round 00: not ready: proposed\n");
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", "0"), ("BLT_LOOP_INTERNAL", "1")],
+    );
+    let out = s.run(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
     assert!(
-        !s.root.join("notify").exists(),
-        "no desktop notification without a question"
+        out.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(&block), "{stdout}");
+    assert_eq!(out.stderr, b"\x07");
+    assert_eq!(
+        take_notify(&s),
+        expected_notify(&format!("{id}: stop for the person"))
+    );
+    let again = s.run(&["session", "wait", &id, "--timeout", "1"], &[]);
+    assert!(
+        again.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert!(again.stderr.is_empty(), "{:?}", again.stderr);
+    no_notify(&s);
+    let _ = s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);
+    let _ = s.run(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_engine_cruise_waiting_does_not_signal() {
+    let s = cruise_setup(
+        "ssignal-wait",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("all"));
+    install_notifier(&s);
+    let id = s.add("Cruise wait signal");
+    cruise_prepare(&s, &id);
+    let out = s.run(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", "0"), ("CRUISE_HOLD", "dev:5")],
+    );
+    assert!(
+        out.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("Stop: "),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
+    no_notify(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_engine_cruise_signals_two_new_stops_once() {
+    let s = cruise_setup(
+        "ssignal-two-stops",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let first = ok(&s.main, &["add", "Two signal stops one", "--proposed"])
+        .trim()
+        .to_string();
+    let second = ok(&s.main, &["add", "Two signal stops two", "--proposed"])
+        .trim()
+        .to_string();
+    let first_block = format!("Stop: {first} round 00: not ready: proposed\n");
+    let second_block = format!("Stop: {second} round 00: not ready: proposed\n");
+    s.ok(
+        &["navigate", "cruise", &first, &second],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    let mut driver = s
+        .command(&["_engine", "cruise"], &[])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for_events(&s, |text| {
+        text.contains(&first_block) && text.contains(&second_block)
+    });
+    let out = s.run(
+        &["navigate", "cruise"],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        out.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(&first_block), "{stdout}");
+    assert!(stdout.contains(&second_block), "{stdout}");
+    assert_eq!(out.stderr, b"\x07");
+    let stopped = s.run(&["navigate", "cruise", "stop"], &[]);
+    assert!(
+        stopped.status.success(),
+        "stop failed: {}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    let _ = driver.wait();
+    let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_engine_cruise_signals_new_stops_across_readers() {
+    let s = cruise_setup(
+        "ssignal-cruise-readers",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let old = ok(&s.main, &["add", "Old stop", "--proposed"])
+        .trim()
+        .to_string();
+    let new = s.add("New question stop");
+    cruise_prepare(&s, &new);
+    let old_block = format!("Stop: {old} round 00: not ready: proposed\n");
+    let new_block = format!("Stop: {new} round 01: question of the dev\n");
+    let env = [
+        ("CRUISE_GATE", "dev"),
+        ("CRUISE_QUESTION_ROLE", "dev"),
+        ("BLT_LOOP_WAIT", LONG_WAIT),
+    ];
+    let out = s.run(&["navigate", "cruise", &new, &old, "--parallel", "2"], &env);
+    assert!(
+        out.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(&old_block), "{stdout}");
+    assert_eq!(out.stderr, b"\x07");
+    let again = s.run(&["session", "wait", &new, "--timeout", "1"], &[]);
+    assert!(
+        again.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&again.stdout);
+    assert!(stdout.contains(&old_block), "{stdout}");
+    assert!(again.stderr.is_empty(), "{:?}", again.stderr);
+    open_gate(&s);
+    wait_for_events(&s, |text| text.contains(&new_block));
+    let both = s.run(&["session", "wait", &old, "--timeout", "1"], &[]);
+    assert!(
+        both.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&both.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&both.stdout);
+    assert!(stdout.contains(&old_block), "{stdout}");
+    assert!(stdout.contains(&new_block), "{stdout}");
+    assert_eq!(both.stderr, b"\x07");
+    let _ = s.run(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_engine_cruise_end_read_skips_a_stop_already_shown() {
+    let s = cruise_setup(
+        "ssignal-cruise-end-read",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let id = s.add("End read signal");
+    cruise_prepare(&s, &id);
+    let block = format!("Stop: {id} round 01: question of the dev\n");
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    let out = s.run(
+        &["session", "wait", &id, "--timeout", LONG_WAIT],
+        &[("CRUISE_QUESTION_ROLE", "dev")],
+    );
+    assert!(
+        out.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(&block), "{stdout}");
+    assert_eq!(out.stderr, b"\x07");
+    let stopped = s.run(&["navigate", "cruise", "stop"], &[]);
+    assert!(
+        stopped.status.success(),
+        "stop failed: {}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    let end = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+    assert!(
+        end.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&end.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&end.stdout);
+    assert!(stdout.contains(&block), "{stdout}");
+    assert!(stdout.ends_with("Next: none\n"), "{stdout}");
+    assert_eq!(end.stderr, b"\x07");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_signal_state_write_failure_keeps_stop_output() {
+    for mode in ["work", "cruise"] {
+        let s = cruise_setup(
+            &format!("ssignal-write-fail-{mode}"),
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        let id = ok(&s.main, &["add", "Signal write fail", "--proposed"])
+            .trim()
+            .to_string();
+        let block = format!("Stop: {id} round 00: not ready: proposed\n");
+        if mode == "work" {
+            s.ok(&["work", &id], &[]);
+            fs::create_dir_all(state_dir_of(&s, &id).join("stop-shown.loop-tmp")).unwrap();
+        } else {
+            s.ok(
+                &["navigate", "cruise", &id],
+                &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+            );
+            fs::create_dir_all(cruise_dir(&s).join("stop-shown.loop-tmp")).unwrap();
+        }
+        let out = s.run(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
+        assert!(
+            out.status.success(),
+            "{mode}: wait failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains(&block), "{mode}: {stdout}");
+        assert!(stdout.contains("Next: blt-loop"), "{mode}: {stdout}");
+        assert!(out.stderr.is_empty(), "{mode}: {:?}", out.stderr);
+        if mode == "work" {
+            let _ = s.run(&["session", "stop", &id], &[]);
+            let _ = s.run(&["session", "wait", &id, "--timeout", LONG_WAIT], &[]);
+        } else {
+            let _ = s.run(&["navigate", "cruise", "stop"], &[]);
+            let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn ended_cruise_without_stop(s: &Supervised, title: &str) -> String {
+    let id = ok(&s.main, &["add", title, "--proposed"])
+        .trim()
+        .to_string();
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    assert!(cruise_dir(s).join("end").is_file());
+    id
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_cruise_old_end_reader_keeps_a_new_run() {
+    for kind in ["cruise", "session"] {
+        let s = cruise_setup(
+            &format!("scruise-end-old-reader-{kind}"),
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        set_profile_value(&s, |value| value["signal"] = json!("bell"));
+        let old = ended_cruise_without_stop(&s, "Old end reader");
+        let gate = s.root.join("end-gate");
+        fs::create_dir_all(&gate).unwrap();
+        let gate_text = gate.to_str().unwrap().to_string();
+        let old_out = s.root.join("old-reader-out");
+        let out_file = fs::File::create(&old_out).unwrap();
+        let mut command = if kind == "cruise" {
+            s.command(
+                &["navigate", "cruise"],
+                &[("BLT_LOOP_TEST_END_GATE", &gate_text)],
+            )
+        } else {
+            s.command(
+                &["session", "wait", &old, "--timeout", LONG_WAIT],
+                &[("BLT_LOOP_TEST_END_GATE", &gate_text)],
+            )
+        };
+        command.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+        let old_reader = command.spawn().unwrap();
+        wait_until("old reader before end lock", || {
+            gate.join("ready").is_file()
+        });
+        let old_end = s.run(&["navigate", "cruise"], &[]);
+        assert!(
+            old_end.status.success(),
+            "{kind}: old end failed: {}",
+            String::from_utf8_lossy(&old_end.stderr)
+        );
+        let old_text = String::from_utf8_lossy(&old_end.stdout);
+        assert!(old_text.contains("Run ended:"), "{kind}: {old_text}");
+        assert!(old_text.ends_with("Next: none\n"), "{kind}: {old_text}");
+        assert_eq!(old_end.stderr, b"\x07", "{kind}: {:?}", old_end.stderr);
+        let new = ended_cruise_without_stop(&s, "New end reader");
+        assert!(cruise_dir(&s).join("end").is_file());
+        fs::write(gate.join("open"), b"1\n").unwrap();
+        let old_output = old_reader.wait_with_output().unwrap();
+        assert!(
+            old_output.status.success(),
+            "{kind}: old reader failed: {}",
+            String::from_utf8_lossy(&old_output.stderr)
+        );
+        assert!(
+            old_output.stderr.is_empty(),
+            "{kind}: old reader signal: {:?}",
+            old_output.stderr
+        );
+        let old_text = fs::read_to_string(&old_out).unwrap();
+        assert_eq!(old_text, "Next: none\n", "{kind}: {old_text}");
+        assert!(
+            cruise_dir(&s).join("end").is_file(),
+            "{kind}: old reader removed the new end"
+        );
+        let new_end = s.run(&["navigate", "cruise"], &[]);
+        assert!(
+            new_end.status.success(),
+            "{kind}: new end failed: {}",
+            String::from_utf8_lossy(&new_end.stderr)
+        );
+        let new_text = String::from_utf8_lossy(&new_end.stdout);
+        assert!(new_text.contains("Run ended:"), "{kind}: {new_text}");
+        assert!(new_text.contains(&new), "{kind}: {new_text}");
+        assert!(new_text.ends_with("Next: none\n"), "{kind}: {new_text}");
+        assert_eq!(new_end.stderr, b"\x07", "{kind}: {:?}", new_end.stderr);
+        assert!(!cruise_dir(&s).exists(), "{kind}: new end stayed");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_session_wait_keeps_its_own_cruise_run() {
+    let s = cruise_setup(
+        "scruise-wait-own-run",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let old = ended_cruise_without_stop(&s, "Old wait issue");
+    let first = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        first.status.success(),
+        "old end failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let first_text = String::from_utf8_lossy(&first.stdout);
+    assert!(first_text.contains("Run ended:"), "{first_text}");
+    assert!(first_text.ends_with("Next: none\n"), "{first_text}");
+    assert_eq!(first.stderr, b"\x07", "{:?}", first.stderr);
+    assert!(!cruise_dir(&s).exists());
+
+    let new = ok(&s.main, &["add", "New wait issue", "--proposed"])
+        .trim()
+        .to_string();
+    let new_block = format!("Stop: {new} round 00: not ready: proposed\n");
+    let started = s.ok(&["navigate", "cruise", &new], &[("BLT_LOOP_WAIT", "10")]);
+    assert!(started.contains(&new_block), "{started}");
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    assert!(cruise_dir(&s).join("end").is_file());
+
+    let wait = s.run(&["session", "wait", &old, "--timeout", "1"], &[]);
+    assert!(
+        wait.status.success(),
+        "wait failed: {}",
+        String::from_utf8_lossy(&wait.stderr)
+    );
+    let wait_text = String::from_utf8_lossy(&wait.stdout);
+    assert!(!wait_text.contains(&new_block), "{wait_text}");
+    assert!(!wait_text.contains("Run ended:"), "{wait_text}");
+    assert!(wait.stderr.is_empty(), "{:?}", wait.stderr);
+    assert!(cruise_dir(&s).join("end").is_file(), "wait removed new end");
+
+    let end = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        end.status.success(),
+        "new end failed: {}",
+        String::from_utf8_lossy(&end.stderr)
+    );
+    let end_text = String::from_utf8_lossy(&end.stdout);
+    assert!(
+        end_text.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{end_text}"
+    );
+    assert!(end_text.contains(&new), "{end_text}");
+    assert!(!end_text.contains(&new_block), "{end_text}");
+    assert!(end_text.ends_with("Next: none\n"), "{end_text}");
+    assert_eq!(end.stderr, b"\x07", "{:?}", end.stderr);
+    assert!(!cruise_dir(&s).exists(), "new end stayed");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_old_live_reader_keeps_a_new_cruise_run() {
+    for kind in ["session", "cruise"] {
+        let s = cruise_setup(
+            &format!("scruise-live-old-reader-{kind}"),
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        set_profile_value(&s, |value| value["signal"] = json!("bell"));
+        let old = ok(&s.main, &["add", "Old live reader", "--proposed"])
+            .trim()
+            .to_string();
+        s.ok(
+            &["navigate", "cruise", &old],
+            &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+        );
+        let gate = s.root.join("end-gate");
+        fs::create_dir_all(&gate).unwrap();
+        let gate_text = gate.to_str().unwrap().to_string();
+        let old_out = s.root.join("old-live-out");
+        let out_file = fs::File::create(&old_out).unwrap();
+        let env = [
+            ("BLT_LOOP_INTERNAL", "1"),
+            ("BLT_LOOP_WAIT", "1"),
+            ("BLT_LOOP_TEST_END_GATE", gate_text.as_str()),
+        ];
+        let mut command = if kind == "session" {
+            s.command(&["session", "wait", &old, "--timeout", "1"], &env)
+        } else {
+            s.command(&["navigate", "cruise"], &env)
+        };
+        command.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+        let old_reader = command.spawn().unwrap();
+        wait_until("old reader before it takes events", || {
+            gate.join("ready").is_file()
+        });
+        let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+        assert!(stopped.ends_with("Next: none\n"), "{kind}: {stopped}");
+        let ended = s.run(&["navigate", "cruise"], &[]);
+        let ended_text = String::from_utf8_lossy(&ended.stdout);
+        assert!(ended_text.contains("Run ended:"), "{kind}: {ended_text}");
+        assert!(!cruise_dir(&s).exists(), "{kind}: old run stayed");
+        let new = ok(&s.main, &["add", "New live reader", "--proposed"])
+            .trim()
+            .to_string();
+        let new_block = format!("Stop: {new} round 00: not ready: proposed\n");
+        s.ok(
+            &["navigate", "cruise", &new],
+            &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+        );
+        let mut driver = s
+            .command(&["_engine", "cruise"], &[])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        wait_for_events(&s, |text| text.contains(&new_block));
+        let offset_path = cruise_dir(&s).join("events.offset");
+        let offset_before = fs::read(&offset_path).unwrap_or_default();
+        fs::write(gate.join("open"), b"1\n").unwrap();
+        let old_output = old_reader.wait_with_output().unwrap();
+        assert!(
+            old_output.status.success(),
+            "{kind}: old reader failed: {}",
+            String::from_utf8_lossy(&old_output.stderr)
+        );
+        assert!(
+            old_output.stderr.is_empty(),
+            "{kind}: old reader signal: {:?}",
+            old_output.stderr
+        );
+        let old_text = fs::read_to_string(&old_out).unwrap();
+        assert_eq!(old_text, "Next: none\n", "{kind}: {old_text}");
+        assert_eq!(
+            fs::read(&offset_path).unwrap_or_default(),
+            offset_before,
+            "{kind}: old reader moved the new offset"
+        );
+        let read = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", LONG_WAIT)]);
+        assert!(
+            read.status.success(),
+            "{kind}: new reader failed: {}",
+            String::from_utf8_lossy(&read.stderr)
+        );
+        let read_text = String::from_utf8_lossy(&read.stdout);
+        assert!(read_text.contains(&new_block), "{kind}: {read_text}");
+        assert_eq!(read.stderr, b"\x07", "{kind}: {:?}", read.stderr);
+        let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+        let _ = driver.wait();
+        let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_cruise_end_retry_and_second_reader() {
+    let s = cruise_setup(
+        "scruise-end-retry-offset",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let _id = ended_cruise_without_stop(&s, "End retry offset");
+    let fault = cruise_dir(&s).join("events.loop-tmp");
+    fs::create_dir_all(&fault).unwrap();
+    let first = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        !first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stdout)
+    );
+    assert!(cruise_dir(&s).join("end").is_file());
+    fs::remove_dir_all(&fault).unwrap();
+    let retry = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        retry.status.success(),
+        "offset retry failed: {}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&retry.stdout);
+    assert!(
+        stdout.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{stdout}"
+    );
+    assert!(stdout.ends_with("Next: none\n"), "{stdout}");
+    assert_eq!(retry.stderr, b"\x07", "{:?}", retry.stderr);
+    assert!(!cruise_dir(&s).exists());
+
+    let s = cruise_setup(
+        "scruise-end-retry-kill",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let _id = ended_cruise_without_stop(&s, "End retry kill");
+    let event_guard = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(cruise_dir(&s).join("events.guard"))
+        .unwrap();
+    event_guard.lock().unwrap();
+    let killed_out = s.root.join("killed-end-out");
+    let out_file = fs::File::create(&killed_out).unwrap();
+    let mut command = s.command(&["navigate", "cruise"], &[]);
+    command.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+    let mut killed = command.spawn().unwrap();
+    let end_lock = state_root_of(&s).join("cruise.end.lock");
+    wait_until("reader waits for events.guard", || {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&end_lock)
+            .unwrap();
+        matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+    });
+    killed.kill().unwrap();
+    let _ = killed.wait();
+    drop(event_guard);
+    assert!(cruise_dir(&s).join("end").is_file());
+    let retry = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        retry.status.success(),
+        "kill retry failed: {}",
+        String::from_utf8_lossy(&retry.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&retry.stdout);
+    assert!(
+        stdout.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{stdout}"
+    );
+    assert!(stdout.ends_with("Next: none\n"), "{stdout}");
+    assert_eq!(retry.stderr, b"\x07", "{:?}", retry.stderr);
+    assert!(!cruise_dir(&s).exists());
+
+    let s = cruise_setup(
+        "scruise-end-second-reader",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let _id = ended_cruise_without_stop(&s, "End second reader");
+    let event_guard = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(cruise_dir(&s).join("events.guard"))
+        .unwrap();
+    event_guard.lock().unwrap();
+    let first_out = s.root.join("second-reader-first-out");
+    let out_file = fs::File::create(&first_out).unwrap();
+    let mut command = s.command(&["navigate", "cruise"], &[]);
+    command.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+    let first = command.spawn().unwrap();
+    let end_lock = state_root_of(&s).join("cruise.end.lock");
+    wait_until("first reader holds end lock", || {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&end_lock)
+            .unwrap();
+        matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+    });
+    let gate = s.root.join("end-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_str().unwrap().to_string();
+    let second_out = s.root.join("second-reader-second-out");
+    let out_file = fs::File::create(&second_out).unwrap();
+    let mut command = s.command(
+        &["navigate", "cruise"],
+        &[("BLT_LOOP_TEST_END_GATE", &gate_text)],
+    );
+    command.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+    let second = command.spawn().unwrap();
+    wait_until("second reader before end lock", || {
+        gate.join("ready").is_file()
+    });
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    drop(event_guard);
+    let first_output = first.wait_with_output().unwrap();
+    assert!(
+        first_output.status.success(),
+        "first failed: {}",
+        String::from_utf8_lossy(&first_output.stderr)
+    );
+    assert_eq!(first_output.stderr, b"\x07", "{:?}", first_output.stderr);
+    let first_text = fs::read_to_string(&first_out).unwrap();
+    assert!(
+        first_text.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+        "{first_text}"
+    );
+    assert!(first_text.ends_with("Next: none\n"), "{first_text}");
+    let second_output = second.wait_with_output().unwrap();
+    assert!(
+        second_output.status.success(),
+        "second failed: {}",
+        String::from_utf8_lossy(&second_output.stderr)
+    );
+    assert!(
+        second_output.stderr.is_empty(),
+        "second signal: {:?}",
+        second_output.stderr
+    );
+    assert_eq!(fs::read_to_string(&second_out).unwrap(), "Next: none\n");
+    assert!(!cruise_dir(&s).exists());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn loop_cruise_restart_collects_new_stops_in_one_signal() {
+    let s = cruise_setup(
+        "scruise-restart-stop-signal",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let old = ok(&s.main, &["add", "Old restart stop", "--proposed"])
+        .trim()
+        .to_string();
+    let new = ok(&s.main, &["add", "New restart stop", "--proposed"])
+        .trim()
+        .to_string();
+    let old_block = format!("Stop: {old} round 00: not ready: proposed\n");
+    let new_block = format!("Stop: {new} round 00: not ready: proposed\n");
+    s.ok(
+        &["navigate", "cruise", &old],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    let mut driver = s
+        .command(&["_engine", "cruise"], &[])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for_events(&s, |text| text.contains(&old_block));
+    let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(stopped.ends_with("Next: none\n"), "{stopped}");
+    let _ = driver.wait();
+    assert!(cruise_dir(&s).join("end").is_file());
+    let out = s.run(
+        &["navigate", "cruise", &new],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        out.status.success(),
+        "cruise failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(&old_block), "{stdout}");
+    assert!(stdout.contains("Run ended:"), "{stdout}");
+    assert!(stdout.contains(&new_block), "{stdout}");
+    assert_eq!(out.stderr, b"\x07\x07", "{:?}", out.stderr);
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = s.run(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_cruise_old_driver_start_leaves_a_new_run() {
+    let s = cruise_setup(
+        "scruise-old-driver-start",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| value["signal"] = json!("bell"));
+    let old = s.add("Old driver start");
+    cruise_prepare(&s, &old);
+    let started = s.ok(
+        &["navigate", "cruise", &old],
+        &[("BLT_LOOP_WAIT", "0"), ("CRUISE_HOLD", "dev:30")],
+    );
+    assert!(started.contains(&format!("Added:   {old}\n")), "{started}");
+    assert!(cruise_dir(&s).join("driver.pid").is_file());
+    let (_dir, so) = nav_fault_lib("cruise-old-driver-start");
+    let so_text = test_paths::path_entry(&so).to_string_lossy().into_owned();
+    let lock_text = cruise_dir(&s)
+        .join("driver.lock")
+        .to_string_lossy()
+        .into_owned();
+    let env = [
+        ("LD_PRELOAD", so_text.as_str()),
+        ("BLT_TEST_NAV_FLOCK_PAUSE_AT", lock_text.as_str()),
+        ("BLT_LOOP_WAIT", LONG_WAIT),
+    ];
+    let mut command = s.command(&["navigate", "cruise"], &env);
+    let mut reader = NavChild::spawn(&mut command);
+    reader.wait_line(b"nav-paused\n");
+
+    let _ = s.ok(&["session", "stop", &old], &[]);
+    wait_for_path(&cruise_dir(&s).join("end"), "old cruise end");
+    let end = s.run(&["navigate", "cruise"], &[]);
+    assert!(
+        end.status.success(),
+        "old end failed: {}",
+        String::from_utf8_lossy(&end.stderr)
+    );
+    let end_text = String::from_utf8_lossy(&end.stdout);
+    assert!(end_text.contains("Run ended:"), "{end_text}");
+    assert!(!cruise_dir(&s).exists(), "old run stayed");
+
+    let new = ok(&s.main, &["add", "New driver start", "--proposed"])
+        .trim()
+        .to_string();
+    s.ok(
+        &["navigate", "cruise", &new],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(cruise_dir(&s).is_dir());
+    reader.resume();
+    let (code, out, err) = reader.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(out, "Next: none\n", "{out}");
+    assert!(!err.contains('\x07'), "old reader signal: {err}");
+    assert!(
+        !cruise_dir(&s).join("driver.pid").exists(),
+        "old reader wrote the new driver pid"
+    );
+    assert!(
+        !cruise_dir(&s).join("driver.lock").exists(),
+        "old reader wrote the new driver lock"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_cruise_stop_overlap_keeps_both_removals() {
+    let s = cruise_setup(
+        "scruise-stop-overlap",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = ok(&s.main, &["add", "Stop overlap one", "--proposed"])
+        .trim()
+        .to_string();
+    let second = ok(&s.main, &["add", "Stop overlap two", "--proposed"])
+        .trim()
+        .to_string();
+    let third = ok(&s.main, &["add", "Stop overlap three", "--proposed"])
+        .trim()
+        .to_string();
+    s.ok(
+        &["navigate", "cruise", &first, &second, &third],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert_eq!(
+        fs::read_to_string(cruise_dir(&s).join("queue")).unwrap(),
+        format!("{first}\n{second}\n{third}\n")
+    );
+    let (_dir, so) = nav_fault_lib("cruise-stop-overlap");
+    let so_text = test_paths::path_entry(&so).to_string_lossy().into_owned();
+    let guard_text = cruise_dir(&s)
+        .join("queue.guard")
+        .to_string_lossy()
+        .into_owned();
+    let first_env = [
+        ("LD_PRELOAD", so_text.as_str()),
+        ("BLT_TEST_NAV_FLOCK_PAUSE_AT", guard_text.as_str()),
+        ("BLT_TEST_NAV_FLOCK_PAUSE_COUNT", "3"),
+        ("BLT_TEST_NAV_CLOSE_PAUSE_AT", guard_text.as_str()),
+        ("BLT_TEST_NAV_CLOSE_PAUSE_COUNT", "3"),
+    ];
+    let mut command = s.command(&["navigate", "cruise", "stop", &first], &first_env);
+    let mut stopping = NavChild::spawn(&mut command);
+    stopping.wait_line(b"nav-paused\n");
+
+    let second_env = [
+        ("LD_PRELOAD", so_text.as_str()),
+        ("BLT_TEST_NAV_OBSERVE_LOCK", "1"),
+    ];
+    let mut command = s.command(&["session", "stop", &second], &second_env);
+    let mut other = NavChild::spawn(&mut command);
+    other.wait_line(b"nav-blocked\n");
+
+    stopping.resume();
+    stopping.wait_line(b"nav-paused\n");
+    let (code, out, err) = other.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    stopping.resume();
+    let (code, out, err) = stopping.finish();
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(
+        fs::read_to_string(cruise_dir(&s).join("queue")).unwrap(),
+        format!("{third}\n")
     );
 }
 
@@ -22478,7 +23570,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
             file.display()
         )),
         "{out}"
@@ -22496,7 +23588,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile mixed (default), rounds: 3\n",
+            "\nLoop file: {}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile mixed (default), rounds: 3\n",
             file.display()
         )),
         "{out}"
@@ -22508,7 +23600,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     );
     s.write_loop_file("[]");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
+        "\nLoop file: {}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nStats: on\nProfile: none: work refuses the file until its problems are corrected\nProblems:\n  - the file is not a JSON object\nRead:",
         file.display()
     )));
 
@@ -27301,7 +28393,7 @@ fn loop_config_show_prints_the_settings() {
         (
             None,
             format!(
-                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nCommit notes: off\nStats: on\n{none}Problems: none\n"
+                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\n{none}Problems: none\n"
             ),
         ),
         (
@@ -27310,7 +28402,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -27323,7 +28415,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: here\nCommit notes: off\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -27335,7 +28427,7 @@ fn loop_config_show_prints_the_settings() {
                 )
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\nCommit notes: off\nStats: on\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
+                "{mode}Loop file: {file}\nInvoke: off (the loop file is not valid)\nSignal: off (the loop file is not valid)\nCommit notes: off\nStats: on\n{refused}Problems:\n  - invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n  - supervisor.profiles.solo: unknown key \"tester\"\n  - supervisor.profiles.solo: no \"closer\" key\n"
             ),
         ),
         (
@@ -27344,7 +28436,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "codex")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nCommit notes: off\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
                 solo.strip_suffix("  closer     claude, haiku, low\n")
                     .unwrap(),
                 skill.display()
@@ -27353,7 +28445,7 @@ fn loop_config_show_prints_the_settings() {
         (
             Some(r#"{"invoke": "session"}"#.to_string()),
             format!(
-                "{mode}Loop file: {file}\nInvoke: session\nCommit notes: off\nStats: on\n{none}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nStats: on\n{none}Problems: none\n"
             ),
         ),
     ];

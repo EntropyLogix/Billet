@@ -3,6 +3,7 @@ mod driver;
 use crate::issue::{self, Issue};
 use crate::session::{self, Run, Setting};
 use crate::session_state::{self, SessionState};
+use crate::signal::{self, SignalMode};
 use crate::{os_from_bytes, status, text};
 use serde_json::{Value, json};
 use std::env;
@@ -40,6 +41,7 @@ pub(crate) struct CruisePaths {
     pub(crate) end: PathBuf,
     pub(crate) pid: PathBuf,
     pub(crate) lock: PathBuf,
+    pub(crate) run_id: PathBuf,
 }
 
 impl CruisePaths {
@@ -51,7 +53,10 @@ impl CruisePaths {
     }
 
     pub(crate) fn from_hash_dir(hash_dir: &Path) -> CruisePaths {
-        let dir = hash_dir.join("cruise");
+        Self::from_dir(hash_dir.join("cruise"))
+    }
+
+    pub(crate) fn from_dir(dir: PathBuf) -> CruisePaths {
         CruisePaths {
             settings: dir.join("settings"),
             queue: dir.join("queue"),
@@ -62,9 +67,125 @@ impl CruisePaths {
             end: dir.join("end"),
             pid: dir.join("driver.pid"),
             lock: dir.join("driver.lock"),
+            run_id: dir.join("run-id"),
             dir,
         }
     }
+}
+
+fn cruise_file_name(paths: &CruisePaths) -> String {
+    paths
+        .dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "cruise".to_string())
+}
+
+pub(crate) fn lock_cruise_end(paths: &CruisePaths) -> io::Result<File> {
+    let Some(parent) = paths.dir.parent() else {
+        return Err(io::Error::other("cruise path has no parent"));
+    };
+    fs::create_dir_all(parent)?;
+    let lock_path = parent.join(format!("{}.end.lock", cruise_file_name(paths)));
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)?;
+    guard.lock()?;
+    Ok(guard)
+}
+
+fn lock_run(paths: &CruisePaths, run_id: Option<&str>) -> io::Result<Option<File>> {
+    let guard = lock_cruise_end(paths)?;
+    let same = paths.dir.is_dir() && read_run_id(paths).as_deref() == run_id;
+    Ok(same.then_some(guard))
+}
+
+pub(crate) fn in_run<T>(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+    held: Option<&CruiseEnd>,
+    f: impl FnOnce() -> io::Result<T>,
+) -> io::Result<Option<T>> {
+    let _guard = match held {
+        Some(end) if end.taken => None,
+        _ => match lock_run(paths, run_id)? {
+            Some(guard) => Some(guard),
+            None => return Ok(None),
+        },
+    };
+    f().map(Some)
+}
+
+pub(crate) fn peek_in_run(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+    offset_path: &Path,
+) -> io::Result<Option<Vec<u8>>> {
+    in_run(paths, run_id, None, || {
+        peek_new_events(&paths.events, offset_path).map(|(new, _)| new)
+    })
+}
+
+pub(crate) fn consume_in_run(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+    offset_path: &Path,
+) -> io::Result<Option<NewEvents>> {
+    pause_before_end_lock();
+    in_run(paths, run_id, None, || {
+        consume_events(&paths.events, offset_path)
+    })
+}
+
+pub(crate) fn record_in_run(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+    stops: &[StopRef],
+) -> Option<String> {
+    in_run(paths, run_id, None, || {
+        Ok(record_shown(&paths.events, stops))
+    })
+    .ok()
+    .flatten()
+    .flatten()
+}
+
+pub(crate) fn queue_in_run(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+    held: Option<&CruiseEnd>,
+) -> io::Result<Option<Vec<String>>> {
+    in_run(paths, run_id, held, || {
+        with_queue_lock(paths, || read_queue(paths))
+    })
+}
+
+pub(crate) fn print_run_gone(prefix: &[u8], seen: &[u8]) -> io::Result<u8> {
+    let mut out = prefix.to_vec();
+    out.extend_from_slice(seen);
+    out.extend_from_slice(b"Next: none\n");
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&out)?;
+    stdout.flush()?;
+    Ok(0)
+}
+
+pub(crate) fn read_run_id(paths: &CruisePaths) -> Option<String> {
+    let bytes = fs::read(&paths.run_id).ok()?;
+    let id = String::from_utf8_lossy(&bytes).trim().to_string();
+    (!id.is_empty()).then_some(id)
+}
+
+pub(crate) fn write_run_id(paths: &CruisePaths) -> io::Result<String> {
+    fs::create_dir_all(&paths.dir)?;
+    let id = new_stop_occurrence();
+    let tmp = paths.dir.join("run-id.loop-tmp");
+    fs::write(&tmp, format!("{id}\n"))?;
+    fs::rename(&tmp, &paths.run_id)?;
+    Ok(id)
 }
 
 pub(crate) fn stop_path(state: &SessionState) -> PathBuf {
@@ -536,6 +657,71 @@ pub(crate) fn clear_stop(state: &SessionState) {
     let _ = fs::remove_file(stop_event_path(state));
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct StopRef {
+    pub(crate) occurrence: String,
+    pub(crate) id: String,
+}
+
+fn read_shown(path: &Path) -> Vec<String> {
+    fs::read(path)
+        .map(|bytes| {
+            text::lines(&bytes)
+                .map(|line| String::from_utf8_lossy(line).into_owned())
+                .filter(|line| !line.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn record_shown(events: &Path, stops: &[StopRef]) -> Option<String> {
+    if stops.is_empty() {
+        return None;
+    }
+    let dir = events.parent().unwrap_or_else(|| Path::new("."));
+    let path = dir.join("stop-shown");
+    let guard_path = path.with_extension("guard");
+    let guard = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&guard_path)
+        .ok();
+    if let Some(file) = &guard {
+        let _ = file.lock();
+    }
+    let mut known = read_shown(&path);
+    let mut first_new = None;
+    let mut changed = false;
+    for stop in stops {
+        if stop.occurrence.is_empty() || known.iter().any(|item| item == &stop.occurrence) {
+            continue;
+        }
+        known.push(stop.occurrence.clone());
+        changed = true;
+        if first_new.is_none() {
+            first_new = Some(if stop.id.is_empty() {
+                "blt-loop".to_string()
+            } else {
+                stop.id.clone()
+            });
+        }
+    }
+    if changed {
+        let tmp = path.with_extension("loop-tmp");
+        let mut content = Vec::new();
+        for occurrence in &known {
+            content.extend_from_slice(occurrence.as_bytes());
+            content.push(b'\n');
+        }
+        if fs::write(&tmp, &content).is_ok() {
+            let _ = fs::rename(&tmp, &path);
+        }
+    }
+    first_new
+}
+
 fn read_stop_marker(state: &SessionState) -> Option<(String, u64, u64)> {
     let bytes = fs::read(stop_event_path(state)).ok()?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
@@ -581,6 +767,33 @@ pub(crate) fn stop_block_announced(
 }
 
 const STOP_MARK_PREFIX: &[u8] = b"# blt-loop stop ";
+
+fn stop_marks(raw: &[u8]) -> Vec<StopRef> {
+    let mut out = Vec::new();
+    let mut pending: Option<String> = None;
+    for line in text::lines(raw) {
+        if let Some(rest) = line.strip_prefix(STOP_MARK_PREFIX) {
+            pending = Some(String::from_utf8_lossy(rest).trim().to_string());
+            continue;
+        }
+        let Some(occurrence) = pending.take() else {
+            continue;
+        };
+        if occurrence.is_empty() {
+            continue;
+        }
+        let Some(rest) = line.strip_prefix(b"Stop: ") else {
+            continue;
+        };
+        let id = rest
+            .split(|byte| *byte == b' ')
+            .next()
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default();
+        out.push(StopRef { occurrence, id });
+    }
+    out
+}
 
 fn stop_mark_line(stop: &Stop) -> Vec<u8> {
     let mut line = Vec::with_capacity(STOP_MARK_PREFIX.len() + stop.occurrence.len() + 1);
@@ -889,17 +1102,21 @@ fn write_offset(path: &Path, offset: u64, hash: u64) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-fn new_events(bytes: &[u8], offset: u64, hash: Option<u64>) -> Vec<u8> {
+fn new_slice(bytes: &[u8], offset: u64, hash: Option<u64>) -> &[u8] {
     let start = usize::try_from(offset).unwrap_or(usize::MAX);
     if start > bytes.len()
         || hash.is_some_and(|hash| hash != bytes_hash(&bytes[..start.min(bytes.len())]))
     {
-        return strip_stop_marks(bytes);
+        return bytes;
     }
     if start == bytes.len() {
-        return Vec::new();
+        return &[];
     }
-    strip_stop_marks(&bytes[start..])
+    &bytes[start..]
+}
+
+fn new_events(bytes: &[u8], offset: u64, hash: Option<u64>) -> Vec<u8> {
+    strip_stop_marks(new_slice(bytes, offset, hash))
 }
 
 pub(crate) fn peek_new_events(path: &Path, offset_path: &Path) -> io::Result<(Vec<u8>, u64)> {
@@ -920,7 +1137,13 @@ pub(crate) fn peek_new_events(path: &Path, offset_path: &Path) -> io::Result<(Ve
     Ok((new, bytes.len() as u64))
 }
 
-pub(crate) fn consume_events(path: &Path, offset_path: &Path) -> io::Result<Vec<u8>> {
+#[derive(Default)]
+pub(crate) struct NewEvents {
+    pub(crate) text: Vec<u8>,
+    pub(crate) stops: Vec<StopRef>,
+}
+
+fn event_guard(path: &Path) -> io::Result<File> {
     let guard_path = path.with_extension("guard");
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -932,11 +1155,109 @@ pub(crate) fn consume_events(path: &Path, offset_path: &Path) -> io::Result<Vec<
         .truncate(false)
         .open(&guard_path)?;
     guard.lock()?;
+    Ok(guard)
+}
+
+pub(crate) fn consume_events(path: &Path, offset_path: &Path) -> io::Result<NewEvents> {
+    let _guard = event_guard(path)?;
     let (offset, hash) = read_offset(offset_path);
     let bytes = fs::read(path).unwrap_or_default();
-    let new = new_events(&bytes, offset, hash);
+    let raw = new_slice(&bytes, offset, hash);
+    let new = NewEvents {
+        text: strip_stop_marks(raw),
+        stops: stop_marks(raw),
+    };
     write_offset(offset_path, bytes.len() as u64, bytes_hash(&bytes))?;
     Ok(new)
+}
+
+pub(crate) struct CruiseEnd {
+    end_guard: Option<File>,
+    event_guard: Option<File>,
+    paths: CruisePaths,
+    offset_path: PathBuf,
+    pub(crate) taken: bool,
+    pub(crate) batch: NewEvents,
+    offset: u64,
+    hash: u64,
+}
+
+impl CruiseEnd {
+    pub(crate) fn take_batch(&mut self) -> NewEvents {
+        std::mem::take(&mut self.batch)
+    }
+}
+
+fn pause_before_end_lock() {
+    let Some(dir) = env::var_os("BLT_LOOP_TEST_END_GATE").map(PathBuf::from) else {
+        return;
+    };
+    let _ = fs::write(dir.join("ready"), b"1\n");
+    let started = std::time::Instant::now();
+    while !dir.join("open").is_file() && started.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+pub(crate) fn take_cruise_end(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+    offset_path: &Path,
+) -> io::Result<CruiseEnd> {
+    pause_before_end_lock();
+    let Some(end_guard) = lock_run(paths, run_id)?.filter(|_| paths.end.is_file()) else {
+        return Ok(CruiseEnd {
+            end_guard: None,
+            event_guard: None,
+            paths: paths.clone(),
+            offset_path: offset_path.to_path_buf(),
+            taken: false,
+            batch: NewEvents::default(),
+            offset: 0,
+            hash: 0,
+        });
+    };
+    let event_guard = event_guard(&paths.events)?;
+    let (offset, hash) = read_offset(offset_path);
+    let bytes = fs::read(&paths.events).unwrap_or_default();
+    let raw = new_slice(&bytes, offset, hash);
+    let batch = NewEvents {
+        text: strip_stop_marks(raw),
+        stops: stop_marks(raw),
+    };
+    let offset = bytes.len() as u64;
+    let hash = bytes_hash(&bytes);
+    Ok(CruiseEnd {
+        end_guard: Some(end_guard),
+        event_guard: Some(event_guard),
+        paths: paths.clone(),
+        offset_path: offset_path.to_path_buf(),
+        taken: true,
+        batch,
+        offset,
+        hash,
+    })
+}
+
+pub(crate) fn finish_cruise_end(
+    end: CruiseEnd,
+    output: &[u8],
+    shown: &[StopRef],
+) -> io::Result<Option<String>> {
+    if !end.taken {
+        return Ok(None);
+    }
+    {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(output)?;
+        stdout.flush()?;
+    }
+    write_offset(&end.offset_path, end.offset, end.hash)?;
+    let new_stop = record_shown(&end.paths.events, shown);
+    let _ = fs::remove_dir_all(&end.paths.dir);
+    drop(end.event_guard);
+    drop(end.end_guard);
+    Ok(new_stop)
 }
 
 pub(crate) fn write_note(issue: &Issue, by: &str, note: &str) -> io::Result<()> {
@@ -1020,6 +1341,7 @@ pub(crate) fn reset_issue_state(
     roles: &session::Roles,
     limit: &str,
     started: &str,
+    run_id: Option<&str>,
 ) -> io::Result<()> {
     let state = SessionState::new(issue);
     fs::create_dir_all(&state.dir)?;
@@ -1034,6 +1356,8 @@ pub(crate) fn reset_issue_state(
     for name in [
         "stop",
         "stop-event",
+        "stop-shown",
+        "stop-shown.guard",
         "answer",
         "engine",
         "events",
@@ -1066,6 +1390,10 @@ pub(crate) fn reset_issue_state(
     text_out.extend_from_slice(limit.as_bytes());
     text_out.extend_from_slice(b"\nstarted=");
     text_out.extend_from_slice(started.as_bytes());
+    if let Some(run_id) = run_id {
+        text_out.extend_from_slice(b"\nrun-id=");
+        text_out.extend_from_slice(run_id.as_bytes());
+    }
     if let Some(sessions) = &roles.sessions {
         text_out.extend_from_slice(b"\nsessions=");
         text_out.extend_from_slice(sessions.as_bytes());
@@ -1119,6 +1447,37 @@ fn write_own_pid(path: &Path) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+fn open_driver_lock(lock_file: &Path) -> io::Result<File> {
+    if let Some(parent) = lock_file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_file)
+}
+
+fn driver_start_needed(pid_file: &Path, end_file: &Path) -> bool {
+    !end_file.is_file() && running_pid(pid_file).is_none()
+}
+
+fn start_driver_if_needed(
+    args: &[OsString],
+    cwd: &Path,
+    pid_file: &Path,
+    end_file: &Path,
+    blt_dir: Option<&[u8]>,
+) -> io::Result<()> {
+    if !driver_start_needed(pid_file, end_file) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(pid_file);
+    session::process::detach(args, cwd, pid_file, blt_dir)?;
+    Ok(())
+}
+
 fn start_driver_locked(
     args: &[OsString],
     cwd: &Path,
@@ -1127,25 +1486,9 @@ fn start_driver_locked(
     end_file: &Path,
     blt_dir: Option<&[u8]>,
 ) -> io::Result<()> {
-    if let Some(parent) = lock_file.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let guard = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock_file)?;
+    let guard = open_driver_lock(lock_file)?;
     guard.lock()?;
-    if end_file.is_file() {
-        return Ok(());
-    }
-    if running_pid(pid_file).is_some() {
-        return Ok(());
-    }
-    let _ = fs::remove_file(pid_file);
-    session::process::detach(args, cwd, pid_file, blt_dir)?;
-    Ok(())
+    start_driver_if_needed(args, cwd, pid_file, end_file, blt_dir)
 }
 
 fn internal_skip_driver() -> bool {
@@ -1172,13 +1515,45 @@ pub(crate) fn ensure_work_driver(run: &Run) -> io::Result<()> {
     )
 }
 
-pub(crate) fn ensure_cruise_driver(root: &Path, blt_dir: Option<&[u8]>) -> io::Result<()> {
+pub(crate) fn ensure_cruise_driver(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    run_id: Option<&str>,
+) -> io::Result<bool> {
     if internal_skip_driver() {
-        return Ok(());
+        return Ok(true);
     }
     let paths = CruisePaths::new(root);
-    let args = vec![OsString::from("_engine"), OsString::from("cruise")];
-    start_driver_locked(&args, root, &paths.pid, &paths.lock, &paths.end, blt_dir)
+    let mut args = vec![OsString::from("_engine"), OsString::from("cruise")];
+    args.push(OsString::from(run_id.unwrap_or("")));
+    let Some(guard) = in_run(&paths, run_id, None, || open_driver_lock(&paths.lock))? else {
+        return Ok(false);
+    };
+    guard.lock()?;
+    let Some(needed) = in_run(&paths, run_id, None, || {
+        let needed = driver_start_needed(&paths.pid, &paths.end);
+        if needed {
+            let _ = fs::remove_file(&paths.pid);
+        }
+        Ok(needed)
+    })?
+    else {
+        return Ok(false);
+    };
+    if !needed {
+        return Ok(true);
+    }
+    if let Err(error) = session::process::detach(&args, root, &paths.pid, blt_dir) {
+        let ready = in_run(&paths, run_id, None, || {
+            Ok(paths.end.is_file() || running_pid(&paths.pid).is_some())
+        })?;
+        return match ready {
+            None => Ok(false),
+            Some(true) => Ok(true),
+            Some(false) => Err(error),
+        };
+    }
+    Ok(true)
 }
 
 pub(crate) fn run_driver(args: &[OsString], self_path: &Path) -> io::Result<u8> {
@@ -1254,9 +1629,12 @@ pub(crate) fn cruise_issues_remain(
     root: &Path,
     blt_dir: Option<&[u8]>,
     paths: &CruisePaths,
+    run_id: Option<&str>,
     done: &[&[u8]],
 ) -> bool {
-    let ids = with_queue_lock(paths, || read_queue(paths)).unwrap_or_default();
+    let Ok(Some(ids)) = queue_in_run(paths, run_id, None) else {
+        return false;
+    };
     ids.iter().any(|id| {
         !done.contains(&id.as_bytes())
             && issue::load_at(
@@ -1286,12 +1664,13 @@ pub(crate) fn run_end_due(
     root: &Path,
     blt_dir: Option<&[u8]>,
     paths: &CruisePaths,
+    run_id: Option<&str>,
     events: &[u8],
     own: Option<&[u8]>,
 ) -> bool {
     let mut done = closed_ids(events);
     done.extend(own);
-    !done.is_empty() && !cruise_issues_remain(root, blt_dir, paths, &done)
+    !done.is_empty() && !cruise_issues_remain(root, blt_dir, paths, run_id, &done)
 }
 
 pub(crate) fn read_queue(paths: &CruisePaths) -> Vec<String> {
@@ -1424,9 +1803,13 @@ pub(crate) fn run_blt(issue: &Issue, args: &[&str]) -> io::Result<()> {
     }
 }
 
-pub(crate) fn wait_work(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
+pub(crate) fn wait_work(
+    run: &mut Run,
+    timeout_secs: u64,
+    signal_mode: SignalMode,
+) -> io::Result<u8> {
     if run.state().run_kind() == "cruise" {
-        return wait_cruise_issue(run, timeout_secs);
+        return wait_cruise_issue(run, timeout_secs, signal_mode);
     }
     let state_dir = run.state().dir.clone();
     let state = SessionState {
@@ -1474,22 +1857,26 @@ pub(crate) fn wait_work(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
     }
     let mut stop = settled_stop(&state)?;
     let events = consume_events(&events_path, &offset_path)?;
-    let saw_stop = text::lines(&events).any(|line| line.starts_with(b"Stop: "));
+    let saw_stop = text::lines(&events.text).any(|line| line.starts_with(b"Stop: "));
     if stop.is_none() && saw_stop {
         stop = read_stop(&state);
     }
     let mut out = Vec::new();
-    out.extend_from_slice(&events);
+    out.extend_from_slice(&events.text);
+    let mut printed_stops = events.stops;
     if ended {
         out.extend_from_slice(b"Next: none\n");
         let mut stdout = io::stdout().lock();
         stdout.write_all(&out)?;
         stdout.flush()?;
         drop(stdout);
+        let new_stop = record_shown(&events_path, &printed_stops);
         write_ended_run_file(&state)?;
         for name in [
             "stop",
             "stop-event",
+            "stop-shown",
+            "stop-shown.guard",
             "answer",
             "engine",
             "events",
@@ -1504,12 +1891,19 @@ pub(crate) fn wait_work(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
         ] {
             let _ = fs::remove_file(state_dir.join(name));
         }
+        if let Some(id) = new_stop {
+            signal::stop(signal_mode, &id);
+        }
         return Ok(0);
     }
     let loop_cmd = loop_command_owned(&run.issue, &run.loop_name);
     if let Some(stop) = stop {
         if !saw_stop {
             out.extend_from_slice(&render_stop_block(&run.issue.id, &stop));
+            printed_stops.push(StopRef {
+                occurrence: stop.occurrence.clone(),
+                id: run.issue.id.clone(),
+            });
         }
         out.extend_from_slice(&stop_next_line(&stop));
     } else if saw_stop {
@@ -1525,16 +1919,23 @@ pub(crate) fn wait_work(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
     let mut stdout = io::stdout().lock();
     stdout.write_all(&out)?;
     stdout.flush()?;
+    drop(stdout);
+    if let Some(id) = record_shown(&events_path, &printed_stops) {
+        signal::stop(signal_mode, &id);
+    }
     Ok(0)
 }
 
-fn wait_cruise_issue(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
+fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) -> io::Result<u8> {
     let state = SessionState {
         dir: run.state().dir.clone(),
         run_file: run.state().run_file.clone(),
         roles_file: run.state().roles_file.clone(),
     };
     let paths = CruisePaths::new(&run.issue.root);
+    let run_id = issue::value(&state.run_file, "run-id")
+        .filter(|id| !id.is_empty())
+        .or_else(|| read_run_id(&paths));
     let offset_path = work_offset_path(&state);
     let timeout = std::time::Duration::from_secs(timeout_secs);
     let started = std::time::Instant::now();
@@ -1548,16 +1949,27 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
     };
     let root = run.issue.root.clone();
     let blt_dir = run.issue.blt_dir.clone();
-    let end_due = |events: &[u8]| run_end_due(&root, blt_dir.as_deref(), &paths, events, Some(own));
+    let end_due = |events: &[u8]| {
+        run_end_due(
+            &root,
+            blt_dir.as_deref(),
+            &paths,
+            run_id.as_deref(),
+            events,
+            Some(own),
+        )
+    };
     let mut seen = Vec::new();
+    let mut seen_stops: Vec<StopRef> = Vec::new();
     let mut saw_stop = false;
     let mut ended = loop {
         if paths.end.is_file() {
-            seen.extend(consume_events(&paths.events, &offset_path)?);
             break true;
         }
         let timed_out = started.elapsed() >= timeout;
-        let (new, _) = peek_new_events(&paths.events, &offset_path)?;
+        let Some(new) = peek_in_run(&paths, run_id.as_deref(), &offset_path)? else {
+            return print_run_gone(b"", &seen);
+        };
         let mut all = seen.clone();
         all.extend_from_slice(&new);
         let stopped = read_stop(&state).is_some() || own_stop(&all);
@@ -1566,9 +1978,12 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
             if !stopped && !timed_out {
                 pause_before_take(&paths.events);
             }
-            seen.extend(consume_events(&paths.events, &offset_path)?);
+            let Some(batch) = consume_in_run(&paths, run_id.as_deref(), &offset_path)? else {
+                return print_run_gone(b"", &seen);
+            };
+            seen.extend(batch.text);
+            seen_stops.extend(batch.stops);
             if paths.end.is_file() {
-                seen.extend(consume_events(&paths.events, &offset_path)?);
                 break true;
             }
             saw_stop = own_stop(&seen);
@@ -1582,39 +1997,81 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
             }
             break false;
         }
-        if running_pid(&paths.pid).is_none() && !paths.end.is_file() {
-            ensure_cruise_driver(&run.issue.root, run.issue.blt_dir.as_deref())?;
+        let driver_running = in_run(&paths, run_id.as_deref(), None, || {
+            Ok(paths.end.is_file() || running_pid(&paths.pid).is_some())
+        })?;
+        match driver_running {
+            None => return print_run_gone(b"", &seen),
+            Some(true) => {}
+            Some(false) => {
+                if !ensure_cruise_driver(
+                    &run.issue.root,
+                    run.issue.blt_dir.as_deref(),
+                    run_id.as_deref(),
+                )? {
+                    return print_run_gone(b"", &seen);
+                }
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
+    let mut end_hold = None;
+    if ended {
+        let mut end = take_cruise_end(&paths, run_id.as_deref(), &offset_path)?;
+        if !end.taken {
+            return print_run_gone(b"", &seen);
+        }
+        let batch = end.take_batch();
+        seen.extend(batch.text);
+        seen_stops.extend(batch.stops);
+        end_hold = Some(end);
+    }
     let mut stop = settled_stop(&state)?;
     if stop.is_some() {
-        seen.extend(consume_events(&paths.events, &offset_path)?);
+        if !ended {
+            let Some(batch) = consume_in_run(&paths, run_id.as_deref(), &offset_path)? else {
+                return print_run_gone(b"", &seen);
+            };
+            seen.extend(batch.text);
+            seen_stops.extend(batch.stops);
+        }
         saw_stop = own_stop(&seen);
     } else if saw_stop {
         stop = read_stop(&state);
     }
     if !ended && paths.end.is_file() {
-        seen.extend(consume_events(&paths.events, &offset_path)?);
+        let mut end = take_cruise_end(&paths, run_id.as_deref(), &offset_path)?;
+        if !end.taken {
+            return print_run_gone(b"", &seen);
+        }
+        let batch = end.take_batch();
+        seen.extend(batch.text);
+        seen_stops.extend(batch.stops);
         ended = true;
+        end_hold = Some(end);
     }
     let loop_cmd = loop_command_owned(&run.issue, &run.loop_name);
     let mut out = seen;
+    let out_has_stop = text::lines(&out).any(|line| line.starts_with(b"Stop: "));
+    let mut printed_stops = seen_stops;
     if ended {
         out.extend_from_slice(b"Next: none\n");
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(&out)?;
-        stdout.flush()?;
-        drop(stdout);
-        let _ = fs::remove_dir_all(&paths.dir);
+        let new_stop = finish_cruise_end(end_hold.unwrap(), &out, &printed_stops)?;
+        if let Some(id) = new_stop {
+            signal::stop(signal_mode, &id);
+        }
         return Ok(0);
     }
     if let Some(stop) = stop {
-        if !text::lines(&out).any(|line| line.starts_with(b"Stop: ")) {
+        if !out_has_stop {
             out.extend_from_slice(&render_stop_block(&run.issue.id, &stop));
+            printed_stops.push(StopRef {
+                occurrence: stop.occurrence.clone(),
+                id: run.issue.id.clone(),
+            });
         }
         out.extend_from_slice(&stop_next_line(&stop));
-    } else if saw_stop {
+    } else if saw_stop || out_has_stop {
         out.extend_from_slice(
             format!("Next: {loop_cmd} session wait {}\n", run.issue.id).as_bytes(),
         );
@@ -1627,6 +2084,10 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64) -> io::Result<u8> {
     let mut stdout = io::stdout().lock();
     stdout.write_all(&out)?;
     stdout.flush()?;
+    drop(stdout);
+    if let Some(id) = record_in_run(&paths, run_id.as_deref(), &printed_stops) {
+        signal::stop(signal_mode, &id);
+    }
     Ok(0)
 }
 

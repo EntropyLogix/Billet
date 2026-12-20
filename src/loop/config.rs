@@ -452,7 +452,13 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
     for (key, _) in fields {
         if !matches!(
             key.as_str(),
-            "invoke" | "supervisor" | "navigator" | "receive" | "navigator_commit" | "stats"
+            "invoke"
+                | "signal"
+                | "supervisor"
+                | "navigator"
+                | "receive"
+                | "navigator_commit"
+                | "stats"
         ) {
             out.push(format!("unknown key {}", tojson(key)));
         }
@@ -579,6 +585,15 @@ pub fn read_loop_file(root: &Path, chosen: &str) -> LoopFile {
 impl LoopFile {
     pub(crate) fn invoke_value(&self) -> Option<&str> {
         self.value.as_ref()?.get("invoke")?.str()
+    }
+
+    pub(crate) fn signal_mode(&self) -> crate::signal::SignalMode {
+        let value = self
+            .value
+            .as_ref()
+            .and_then(|value| value.get("signal"))
+            .and_then(J::str);
+        crate::signal::SignalMode::parse(value)
     }
 
     pub(crate) fn navigator_model(&self) -> Option<&str> {
@@ -1075,6 +1090,7 @@ fn settings_block(
     )?;
     if !file.problems.is_empty() {
         parts_line(out, &[b"Invoke: off (the loop file is not valid)"])?;
+        parts_line(out, &[b"Signal: off (the loop file is not valid)"])?;
         parts_line(out, &[b"Commit notes: off"])?;
         parts_line(out, &[b"Stats: on"])?;
         if warning {
@@ -1093,6 +1109,22 @@ fn settings_block(
     match file.invoke_value() {
         Some(value) => parts_line(out, &[b"Invoke: ", value.as_bytes()])?,
         None => parts_line(out, &[b"Invoke: off (not set)"])?,
+    }
+    match file.value.as_ref().and_then(|value| value.get("signal")) {
+        None => parts_line(out, &[b"Signal: off (not set)"])?,
+        Some(value) => match value.str() {
+            Some("all") => parts_line(out, &[b"Signal: all"])?,
+            Some("bell") => parts_line(out, &[b"Signal: bell"])?,
+            Some("off") => parts_line(out, &[b"Signal: off"])?,
+            _ => parts_line(
+                out,
+                &[format!(
+                    "Signal: off (unknown value {}; use \"all\", \"bell\" or \"off\")",
+                    value.tojson()
+                )
+                .as_bytes()],
+            )?,
+        },
     }
     parts_line(
         out,
@@ -1300,6 +1332,24 @@ mod tests {
             problems(r#"{"stats": "yes"}"#),
             vec!["stats: unknown value \"yes\"; use \"on\" or \"off\""]
         );
+    }
+
+    #[test]
+    fn signal_setting_accepts_values_and_ignores_a_wrong_one() {
+        for value in ["all", "bell", "off", "loud", "3", "null", "[]"] {
+            assert!(
+                problems(&format!(
+                    r#"{{"signal": {}}}"#,
+                    if value == "3" || value == "null" || value == "[]" {
+                        value.to_string()
+                    } else {
+                        format!("\"{value}\"")
+                    }
+                ))
+                .is_empty(),
+                "{value}"
+            );
+        }
     }
 
     #[test]

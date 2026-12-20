@@ -2,6 +2,7 @@ use crate::config;
 use crate::issue::{self, Issue};
 use crate::session::{self, Form, Run};
 use crate::session_state::{SessionState, set_value};
+use crate::signal::{self, SignalMode};
 use crate::{close, close_lock, engine, status, text};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -190,8 +191,9 @@ fn new_issue_state(
     table: &[u8],
     limit: &str,
     started: &str,
+    run_id: Option<&str>,
 ) -> io::Result<()> {
-    engine::reset_issue_state(issue, "cruise", table, roles, limit, started)
+    engine::reset_issue_state(issue, "cruise", table, roles, limit, started, run_id)
 }
 
 fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) -> Option<String> {
@@ -259,16 +261,10 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) ->
     }
 }
 
-fn issue_table(
-    root: &Path,
-    blt_dir: Option<&[u8]>,
-    paths: &engine::CruisePaths,
-    loop_name: &[u8],
-) -> Vec<u8> {
+fn issue_table(root: &Path, blt_dir: Option<&[u8]>, ids: &[String], loop_name: &[u8]) -> Vec<u8> {
     let mut out = b"Issues:\n".to_vec();
-    let ids = engine::with_queue_lock(paths, || engine::read_queue(paths)).unwrap_or_default();
     for id in ids {
-        if let Some(row) = table_row(root, blt_dir, &id, loop_name) {
+        if let Some(row) = table_row(root, blt_dir, id, loop_name) {
             out.extend_from_slice(row.as_bytes());
             out.push(b'\n');
         }
@@ -276,42 +272,58 @@ fn issue_table(
     out
 }
 
+struct Attached<'a> {
+    paths: &'a engine::CruisePaths,
+    run_id: Option<&'a str>,
+}
+
 fn wait_cruise(
     root: &Path,
     blt_dir: Option<&[u8]>,
-    paths: &engine::CruisePaths,
+    attached: Attached,
     loop_name: &[u8],
     prefix: &[u8],
+    signal_mode: SignalMode,
+    stop_signaled: &mut bool,
 ) -> io::Result<u8> {
+    let Attached { paths, run_id } = attached;
     let timeout = Duration::from_secs(engine::wait_seconds());
     let started = Instant::now();
     let mut seen = Vec::new();
+    let mut seen_stops = Vec::new();
     let mut ended = loop {
         if paths.end.is_file() {
-            seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
             break true;
         }
         let timed_out = started.elapsed() >= timeout;
-        let (new, _) = engine::peek_new_events(&paths.events, &paths.offset)?;
+        let Some(new) = engine::peek_in_run(paths, run_id, &paths.offset)? else {
+            return engine::print_run_gone(prefix, &seen);
+        };
         let mut all = seen.clone();
         all.extend_from_slice(&new);
         let is_stop = has_stop_line(&all);
         if is_stop || !engine::closed_ids(&all).is_empty() || timed_out {
-            if !is_stop && !timed_out && engine::run_end_due(root, blt_dir, paths, &all, None) {
+            if !is_stop
+                && !timed_out
+                && engine::run_end_due(root, blt_dir, paths, run_id, &all, None)
+            {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
             if !is_stop && !timed_out {
                 engine::pause_before_take(&paths.events);
             }
-            seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
+            let Some(batch) = engine::consume_in_run(paths, run_id, &paths.offset)? else {
+                return engine::print_run_gone(prefix, &seen);
+            };
+            seen.extend(batch.text);
+            seen_stops.extend(batch.stops);
             if paths.end.is_file() {
-                seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
                 break true;
             }
             if !timed_out
                 && !has_stop_line(&seen)
-                && engine::run_end_due(root, blt_dir, paths, &seen, None)
+                && engine::run_end_due(root, blt_dir, paths, run_id, &seen, None)
             {
                 continue;
             }
@@ -319,7 +331,20 @@ fn wait_cruise(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let ids = engine::with_queue_lock(paths, || engine::read_queue(paths)).unwrap_or_default();
+    let mut end_hold = None;
+    if ended {
+        let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
+        if !end.taken {
+            return engine::print_run_gone(prefix, &seen);
+        }
+        let batch = end.take_batch();
+        seen.extend(batch.text);
+        seen_stops.extend(batch.stops);
+        end_hold = Some(end);
+    }
+    let Some(ids) = engine::queue_in_run(paths, run_id, end_hold.as_ref())? else {
+        return engine::print_run_gone(prefix, &seen);
+    };
     let mut stops = Vec::new();
     for id in &ids {
         if let Ok(issue) = load_issue(root, blt_dir, id) {
@@ -329,44 +354,84 @@ fn wait_cruise(
             }
         }
     }
-    if !stops.is_empty() {
-        seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
+    if !ended && !stops.is_empty() {
+        let Some(batch) = engine::consume_in_run(paths, run_id, &paths.offset)? else {
+            return engine::print_run_gone(prefix, &seen);
+        };
+        seen.extend(batch.text);
+        seen_stops.extend(batch.stops);
     }
     if !ended && paths.end.is_file() {
-        seen.extend(engine::consume_events(&paths.events, &paths.offset)?);
+        let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
+        if !end.taken {
+            return engine::print_run_gone(prefix, &seen);
+        }
+        let batch = end.take_batch();
+        seen.extend(batch.text);
+        seen_stops.extend(batch.stops);
         ended = true;
+        end_hold = Some(end);
     }
     let events = seen;
     let mut out = Vec::new();
     out.extend_from_slice(prefix);
     out.extend_from_slice(&events);
+    let mut printed_stops = seen_stops;
     for (id, state, stop) in &stops {
         let block = engine::render_stop_block(id, stop);
-        if !engine::stop_block_announced(state, stop, &paths.events, &block)
-            && !engine::bytes_contain(&events, &block)
-        {
+        let in_events = engine::bytes_contain(&events, &block);
+        let Some(announced) = engine::in_run(paths, run_id, end_hold.as_ref(), || {
+            Ok(engine::stop_block_announced(
+                state,
+                stop,
+                &paths.events,
+                &block,
+            ))
+        })?
+        else {
+            return engine::print_run_gone(prefix, &events);
+        };
+        if !announced && !in_events {
             out.extend_from_slice(&block);
+            printed_stops.push(engine::StopRef {
+                occurrence: stop.occurrence.clone(),
+                id: id.to_string(),
+            });
         }
     }
     let loop_cmd = String::from_utf8_lossy(loop_name).into_owned();
     if ended {
         out.extend_from_slice(b"Next: none\n");
     } else if !stops.is_empty() {
-        out.extend_from_slice(&issue_table(root, blt_dir, paths, loop_name));
+        out.extend_from_slice(&issue_table(root, blt_dir, &ids, loop_name));
         out.extend_from_slice(
             format!("Next: answer each stop above, then run {loop_cmd} navigate cruise again\n")
                 .as_bytes(),
         );
     } else {
-        out.extend_from_slice(&issue_table(root, blt_dir, paths, loop_name));
+        out.extend_from_slice(&issue_table(root, blt_dir, &ids, loop_name));
         out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
+    }
+    if ended {
+        let new_stop = engine::finish_cruise_end(end_hold.unwrap(), &out, &printed_stops)?;
+        if let Some(id) = new_stop
+            && !*stop_signaled
+        {
+            *stop_signaled = true;
+            signal::stop(signal_mode, &id);
+        }
+        signal::ended(signal_mode, "blt-loop");
+        return Ok(0);
     }
     let mut stdout = io::stdout().lock();
     stdout.write_all(&out)?;
     stdout.flush()?;
     drop(stdout);
-    if ended {
-        let _ = fs::remove_dir_all(&paths.dir);
+    if let Some(id) = engine::record_in_run(paths, run_id, &printed_stops)
+        && !*stop_signaled
+    {
+        *stop_signaled = true;
+        signal::stop(signal_mode, &id);
     }
     Ok(0)
 }
@@ -375,15 +440,31 @@ fn has_stop_line(events: &[u8]) -> bool {
     text::lines(events).any(|line| line.starts_with(b"Stop: "))
 }
 
-fn ended_run_read(paths: &engine::CruisePaths) -> io::Result<()> {
-    let events = engine::consume_events(&paths.events, &paths.offset)?;
-    let mut out = events;
+fn ended_run_read(
+    paths: &engine::CruisePaths,
+    signal_mode: SignalMode,
+    stop_signaled: &mut bool,
+) -> io::Result<()> {
+    let run_id = engine::read_run_id(paths);
+    let mut end = engine::take_cruise_end(paths, run_id.as_deref(), &paths.offset)?;
+    if !end.taken {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(b"Next: none\n")?;
+        stdout.flush()?;
+        return Ok(());
+    }
+    let batch = end.take_batch();
+    let stops = batch.stops;
+    let mut out = batch.text;
     out.extend_from_slice(b"Next: none\n");
-    let mut stdout = io::stdout().lock();
-    stdout.write_all(&out)?;
-    stdout.flush()?;
-    drop(stdout);
-    let _ = fs::remove_dir_all(&paths.dir);
+    let new_stop = engine::finish_cruise_end(end, &out, &stops)?;
+    if let Some(id) = new_stop
+        && !*stop_signaled
+    {
+        *stop_signaled = true;
+        signal::stop(signal_mode, &id);
+    }
+    signal::ended(signal_mode, "blt-loop");
     Ok(())
 }
 
@@ -413,15 +494,18 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Err(code) => return Ok(code),
     };
     let loop_name = issue::loop_name(self_path);
+    let signal_mode = config::read_loop_file(&root, "").signal_mode();
     let paths = engine::CruisePaths::new(&root);
+    let mut stop_signaled = false;
     if paths.end.is_file() {
-        ended_run_read(&paths)?;
+        ended_run_read(&paths, signal_mode, &mut stop_signaled)?;
         if options.ids.is_empty() {
             return Ok(0);
         }
     }
     let run_exists = paths.settings.is_file() && !paths.end.is_file();
     if run_exists {
+        let run_id = engine::read_run_id(&paths);
         let any_option = options.profile.is_some()
             || options.parallel.is_some()
             || options.rounds.is_some()
@@ -438,9 +522,19 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         }
         let mut prefix = Vec::new();
         if !options.ids.is_empty() {
-            let settings = read_settings(&paths.settings);
+            let Some((settings, table, queue)) =
+                engine::in_run(&paths, run_id.as_deref(), None, || {
+                    Ok((
+                        read_settings(&paths.settings),
+                        fs::read(&paths.roles).unwrap_or_default(),
+                        engine::with_queue_lock(&paths, || engine::read_queue(&paths))?,
+                    ))
+                })?
+            else {
+                return engine::print_run_gone(&prefix, &[]);
+            };
             let roles = session::Roles {
-                table: fs::read(&paths.roles).unwrap_or_default(),
+                table,
                 chosen: engine::setting_value(&settings, "profile"),
                 why: engine::setting_value(&settings, "profile_why"),
                 file: engine::setting_value(&settings, "file").into_bytes(),
@@ -455,7 +549,6 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             let mut already = Vec::new();
             let mut closed = Vec::new();
             let mut seen = Vec::new();
-            let queue = engine::with_queue_lock(&paths, || engine::read_queue(&paths))?;
             for typed in &options.ids {
                 let issue = match load_issue(&root, blt_dir.as_deref(), typed) {
                     Ok(issue) => issue,
@@ -481,10 +574,22 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             }
             let new_ids: Vec<String> = to_add.iter().map(|(id, _)| id.clone()).collect();
             if !new_ids.is_empty() {
-                for (_, issue) in &to_add {
-                    new_issue_state(issue, &roles, &roles.table, &limit, &started)?;
-                }
-                let duplicated = append_queue(&paths, &new_ids)?;
+                let Some(duplicated) = engine::in_run(&paths, run_id.as_deref(), None, || {
+                    for (_, issue) in &to_add {
+                        new_issue_state(
+                            issue,
+                            &roles,
+                            &roles.table,
+                            &limit,
+                            &started,
+                            run_id.as_deref(),
+                        )?;
+                    }
+                    append_queue(&paths, &new_ids)
+                })?
+                else {
+                    return engine::print_run_gone(&prefix, &[]);
+                };
                 for id in duplicated {
                     if !already.contains(&id) {
                         already.push(id);
@@ -501,8 +606,21 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
                 prefix.extend_from_slice(format!("Added:   {}\n", new_ids.join(", ")).as_bytes());
             }
         }
-        engine::ensure_cruise_driver(&root, blt_dir.as_deref())?;
-        return wait_cruise(&root, blt_dir.as_deref(), &paths, &loop_name, &prefix);
+        if !engine::ensure_cruise_driver(&root, blt_dir.as_deref(), run_id.as_deref())? {
+            return engine::print_run_gone(&prefix, &[]);
+        }
+        return wait_cruise(
+            &root,
+            blt_dir.as_deref(),
+            Attached {
+                paths: &paths,
+                run_id: run_id.as_deref(),
+            },
+            &loop_name,
+            &prefix,
+            signal_mode,
+            &mut stop_signaled,
+        );
     }
     if options.ids.is_empty() {
         return crate::refuse(USAGE, None);
@@ -599,6 +717,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     } else {
         "default".to_string()
     };
+    let start_lock = engine::lock_cruise_end(&paths)?;
     fs::create_dir_all(&paths.dir)?;
     let started = billet::clock::now_iso();
     fs::write(&paths.roles, &roles.table)?;
@@ -607,15 +726,20 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         "events",
         "events.offset",
         "events.guard",
+        "stop-shown",
+        "stop-shown.guard",
         "end",
         "driver.pid",
+        "run-id",
+        "run-id.loop-tmp",
     ] {
         let _ = fs::remove_file(paths.dir.join(name));
     }
+    let run_id = engine::write_run_id(&paths)?;
     write_queue(&paths, &ids)?;
     engine::write_roster(&paths, &ids)?;
     for issue in &to_add {
-        new_issue_state(issue, &roles, &roles.table, &limit, &started)?;
+        new_issue_state(issue, &roles, &roles.table, &limit, &started, Some(&run_id))?;
     }
     let settings = vec![
         ("started".to_string(), started.clone()),
@@ -637,6 +761,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         ),
     ];
     engine::write_settings(&paths.settings, &settings)?;
+    drop(start_lock);
     let mut header = Vec::new();
     header.extend_from_slice(
         format!(
@@ -667,8 +792,21 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     header.extend_from_slice(format!("Added:   {}\n", ids.join(", ")).as_bytes());
     let mut prefix = out_header;
     prefix.extend_from_slice(&header);
-    engine::ensure_cruise_driver(&root, blt_dir.as_deref())?;
-    wait_cruise(&root, blt_dir.as_deref(), &paths, &loop_name, &prefix)
+    if !engine::ensure_cruise_driver(&root, blt_dir.as_deref(), Some(&run_id))? {
+        return engine::print_run_gone(&prefix, &[]);
+    }
+    wait_cruise(
+        &root,
+        blt_dir.as_deref(),
+        Attached {
+            paths: &paths,
+            run_id: Some(&run_id),
+        },
+        &loop_name,
+        &prefix,
+        signal_mode,
+        &mut stop_signaled,
+    )
 }
 
 fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
@@ -699,6 +837,7 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         next.extend_from_slice(b" navigate cruise ID...");
         return Ok(deny(b"no cruise run is running.", &[next]));
     }
+    let run_id = engine::read_run_id(&paths);
     let stop_all = ids.is_empty();
     let given = if stop_all {
         Vec::new()
@@ -715,18 +854,18 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         }
         given
     };
-    let targets = engine::with_queue_lock(&paths, || {
-        let queue = engine::read_queue(&paths);
-        if stop_all {
-            queue
-        } else {
-            given
-                .iter()
-                .filter(|id| queue.contains(id))
-                .cloned()
-                .collect()
-        }
-    })?;
+    let Some(queue) = engine::queue_in_run(&paths, run_id.as_deref(), None)? else {
+        return engine::print_run_gone(&[], &[]);
+    };
+    let targets: Vec<String> = if stop_all {
+        queue
+    } else {
+        given
+            .iter()
+            .filter(|id| queue.contains(id))
+            .cloned()
+            .collect()
+    };
     let mut issues = Vec::new();
     for id in &targets {
         if issues.iter().any(|(existing, _)| existing == id) {
@@ -752,11 +891,8 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         issues[idx].1 = fresh;
         let issue = issues[idx].1.clone();
         let state = SessionState::new(&issue);
-        let queued = engine::with_queue_lock(&paths, || -> io::Result<bool> {
-            Ok(engine::read_queue(&paths)
-                .iter()
-                .any(|item| item == &issue.id))
-        })??;
+        let queued = engine::queue_in_run(&paths, run_id.as_deref(), None)?
+            .is_some_and(|queue| queue.iter().any(|item| item == &issue.id));
         if !queued {
             continue;
         }
@@ -824,16 +960,6 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         };
         entries.push((id.clone(), role, round, phrase));
     }
-    let remaining_queue = engine::with_queue_lock(&paths, || -> io::Result<Vec<String>> {
-        let queue = engine::read_queue(&paths);
-        let remaining: Vec<String> = queue
-            .into_iter()
-            .filter(|id| !targets.contains(id))
-            .collect();
-        engine::write_queue(&paths, &remaining)?;
-        Ok(remaining)
-    })??;
-    drop(locks);
     let mut out = Vec::new();
     for (id, role, round, phrase) in entries {
         out.extend_from_slice(
@@ -844,6 +970,21 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             .as_bytes(),
         );
     }
+    let remaining_queue = engine::in_run(&paths, run_id.as_deref(), None, || {
+        engine::with_queue_lock(&paths, || -> io::Result<Vec<String>> {
+            let queue = engine::read_queue(&paths);
+            let remaining: Vec<String> = queue
+                .into_iter()
+                .filter(|id| !targets.contains(id))
+                .collect();
+            engine::write_queue(&paths, &remaining)?;
+            Ok(remaining)
+        })?
+    })?;
+    drop(locks);
+    let Some(remaining_queue) = remaining_queue else {
+        return engine::print_run_gone(&out, &[]);
+    };
     let remaining = remaining_queue.iter().any(|id| {
         load_issue(&root, blt_dir.as_deref(), id)
             .ok()
@@ -856,7 +997,9 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             .unwrap_or(false)
     });
     if !remaining && !paths.end.is_file() {
-        engine::ensure_cruise_driver(&root, blt_dir.as_deref())?;
+        if !engine::ensure_cruise_driver(&root, blt_dir.as_deref(), run_id.as_deref())? {
+            return engine::print_run_gone(&out, &[]);
+        }
         let started = std::time::Instant::now();
         while started.elapsed() < Duration::from_secs(2) && !paths.end.is_file() {
             std::thread::sleep(Duration::from_millis(50));

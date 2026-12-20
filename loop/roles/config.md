@@ -5,9 +5,10 @@ with every problem:
 
 - the loop mode of this project: the `loop` section of `{{CONFIG}}`;
 - the person's loop file `{{LOOP_FILE}}`: if an agent may start a role
-  when the person asks in words (`invoke`), the agent, model and effort of
-  each role that `{{LOOP}} work ID` starts, and if the navigator commits
-  its notes after each edit (`navigator_commit`).
+  when the person asks in words (`invoke`), when blt-loop signals (`signal`),
+  the agent, model and effort of each role that `{{LOOP}} work ID` starts,
+  and if the navigator commits its notes after each edit
+  (`navigator_commit`).
 
 ## The modes
 
@@ -26,6 +27,7 @@ issue in progress keeps the worktree its handoff records.
 
 ```json
 {"invoke": "session",
+ "signal": "off",
  "navigator_commit": "off",
  "stats": "on",
  "supervisor": {"default": "main", "profiles": {"main": {
@@ -46,6 +48,10 @@ issue in progress keeps the worktree its handoff records.
   takes the role in its own session; `session`: it starts the role in a
   new session, with the default profile of its agent. The person's words ("here", "in
   a new session") override the value.
+- `signal` is optional: `"all"` rings the bell and shows a desktop
+  notification, `"bell"` rings only the bell, and `"off"` (also with no key,
+  and for a wrong value) gives no signal. A wrong value does not stop a run.
+  The header line `Signal:` shows the value. It applies to every signal.
 - `supervisor` is optional. With no `supervisor`, every role runs in the
   agent of the person's session, with its default model and effort.
 - A profile has every role. Each entry has `agent` (`claude`, `codex`, `agy`,
@@ -111,14 +117,17 @@ issue in progress keeps the worktree its handoff records.
    `navigator` key as it is.
 3. Invoke: explain the three values in short and ask which one. Do not
    choose for the person.
-4. Commit notes: explain `on` and `off` in short and ask which one. Do not
+4. Signal: explain `all`, `bell` and `off` in short and ask which one. Do
+   not choose for the person. Keep the other keys of the loop file as they
+   are.
+5. Commit notes: explain `on` and `off` in short and ask which one. Do not
    choose for the person. If the notes are inside the project repository,
    tell the person that commits go on the current branch of the project.
    Keep the other keys of the loop file as they are.
-5. Stats: explain `on` and `off` in short and ask which one. Do not
+6. Stats: explain `on` and `off` in short and ask which one. Do not
    choose for the person. Keep the other keys of the loop file as they
    are.
-6. Profile: make one only when the person wants one; a file with only
+7. Profile: make one only when the person wants one; a file with only
    `"invoke"` is valid. Ask its name, and the agent, model and effort of
    each role (for `devin`, use `""` as `effort`), peak hours if
    any, how many extra auditors with which agents, the optional gate
@@ -126,15 +135,15 @@ issue in progress keeps the worktree its handoff records.
    may propose one, and the person says yes to each.
    With two or more profiles, ask which profile each agent takes
    (`default` as an object, `*` for the rest). Keep the loop file's
-   `navigator` (including `model`), `receive`, `navigator_commit` and
-   `stats` keys as they are.
-7. Show each whole new file. Write a file only after the person says yes
+   `navigator` (including `model`), `receive`, `signal`, `navigator_commit`
+   and `stats` keys as they are.
+8. Show each whole new file. Write a file only after the person says yes
    to that file. Without a yes, change nothing, and never write over an
    existing file.
-8. Run `{{LOOP}} config` again. Its `Loop mode:` line and the lines from
+9. Run `{{LOOP}} config` again. Its `Loop mode:` line and the lines from
    `Loop file:` to `Problems:` must show the choice and no problems. Run
    `{{BLT}} check`.
-9. For each changed profile, run one probe for each different agent,
+10. For each changed profile, run one probe for each different agent,
    model and effort: `{{LOOP}} session probe AGENT MODEL EFFORT`, or
    `{{LOOP}} session probe agy MODEL ""`, or
    `{{LOOP}} session probe devin MODEL ""` for an empty effort. Give

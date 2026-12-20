@@ -371,6 +371,8 @@ pub(crate) fn new_run(run: &Run, roles: &Roles, kind: &str, limit: &str) -> io::
         for name in [
             "stop",
             "stop-event",
+            "stop-shown",
+            "stop-shown.guard",
             "answer",
             "engine",
             "events",
@@ -1574,10 +1576,11 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
         Ok(run) => run,
         Err(code) => return Ok(code),
     };
+    let signal_mode = config::read_loop_file(&run.issue.root, "").signal_mode();
     let engine = value(&run.state().run_file, "engine").as_deref() == Some("1")
         && run.state().run_kind() != "one";
     if engine || crate::engine::work_end_path(run.state()).is_file() {
-        return crate::engine::wait_work(&mut run, limit);
+        return crate::engine::wait_work(&mut run, limit, signal_mode);
     }
     let started = Instant::now();
     loop {
@@ -1622,7 +1625,7 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
             out.flush()?;
             drop(out);
             for question in &questions {
-                crate::signal::question(&run.issue.id, question);
+                crate::signal::question(signal_mode, &run.issue.id, question);
             }
             return Ok(0);
         }

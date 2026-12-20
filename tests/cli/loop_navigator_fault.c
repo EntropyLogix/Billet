@@ -313,22 +313,72 @@ int unlinkat(int dirfd, const char *path, int flags) {
     return rc;
 }
 
+static int fd_path(int fd, char *path, size_t size) {
+    char link[64];
+    ssize_t len;
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    len = readlink(link, path, size);
+    if (len < 0 || (size_t)len >= size)
+        return 0;
+    path[len] = '\0';
+    return 1;
+}
+
+static int env_count(const char *name) {
+    const char *text = getenv(name);
+    return text == NULL ? 1 : atoi(text);
+}
+
 int flock(int fd, int op) {
     static int (*real)(int, int);
+    static int pauses;
+    char path[PATH_MAX];
+    const char *pause_at = getenv("BLT_TEST_NAV_FLOCK_PAUSE_AT");
+    int pause_path = pause_at != NULL && fd_path(fd, path, sizeof(path))
+        && strcmp(path, pause_at) == 0;
+    int rc;
     if (real == NULL)
         real = dlsym(RTLD_NEXT, "flock");
     if (op == LOCK_EX && getenv("BLT_TEST_NAV_OBSERVE_LOCK") != NULL) {
-        if (real(fd, op | LOCK_NB) == 0) {
+        rc = real(fd, op | LOCK_NB);
+        if (rc == 0) {
             fputs("nav-not-blocked\n", stderr);
             fflush(stderr);
-            return 0;
-        }
-        if (errno == EWOULDBLOCK) {
+        } else if (errno == EWOULDBLOCK) {
             fputs("nav-blocked\n", stderr);
             fflush(stderr);
-            return real(fd, op);
+            rc = real(fd, op);
+        } else {
+            return -1;
         }
-        return -1;
+    } else {
+        rc = real(fd, op);
     }
-    return real(fd, op);
+    if (rc == 0 && op == LOCK_EX && pause_path) {
+        pauses++;
+        if (pauses == env_count("BLT_TEST_NAV_FLOCK_PAUSE_COUNT"))
+            (void)pause_here();
+    }
+    return rc;
+}
+
+int close(int fd) {
+    static int (*real)(int);
+    static int pauses;
+    char path[PATH_MAX];
+    const char *pause_at = getenv("BLT_TEST_NAV_CLOSE_PAUSE_AT");
+    int pause_path = pause_at != NULL && fd_path(fd, path, sizeof(path))
+        && strcmp(path, pause_at) == 0;
+    int hit = 0;
+    int rc;
+    if (real == NULL)
+        real = dlsym(RTLD_NEXT, "close");
+    if (pause_path) {
+        pauses++;
+        hit = pauses == env_count("BLT_TEST_NAV_CLOSE_PAUSE_COUNT");
+    }
+    rc = real(fd);
+    if (rc == 0 && hit)
+        (void)pause_here();
+    return rc;
 }

@@ -322,7 +322,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             engine::ensure_work_driver(&run)?;
         }
         "cruise" => {
-            engine::ensure_cruise_driver(&issue.root, issue.blt_dir.as_deref())?;
+            let paths = engine::CruisePaths::new(&issue.root);
+            let run_id = engine::read_run_id(&paths);
+            engine::ensure_cruise_driver(&issue.root, issue.blt_dir.as_deref(), run_id.as_deref())?;
         }
         _ => {}
     }

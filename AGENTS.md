@@ -20,8 +20,7 @@
   code once.
 - Before handing work over, pass the gates from the README: `cargo fmt`,
   `cargo clippy -D warnings` and the full test suite.
-- No comments in code, except for an external constraint the code cannot
-  express.
+- No comments in code. Names and tests say why.
 - Write all text that agents read in Basic English, also when you change it.
   Goal: as few tokens as possible, clear, one meaning. Examples:
   `loop/SKILL.md`, `loop/roles/*.md`, `loop/templates/*.md`,

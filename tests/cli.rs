@@ -55,6 +55,11 @@ fn new_dir(base: &Path, name: &str) -> PathBuf {
     }
 }
 
+fn stop_git_at_broken_gitfile_because_git_skips_empty_git_dir(root: &Path, scratch: &Path) {
+    fs::write(root.join(".git"), "gitdir: missing\n").unwrap();
+    fs::create_dir_all(scratch.join(".git")).unwrap();
+}
+
 fn dir(name: &str) -> TestDir {
     let base = std::env::temp_dir().join("billet-tests");
     fs::create_dir_all(&base).unwrap();
@@ -62,9 +67,7 @@ fn dir(name: &str) -> TestDir {
     let base = fs::canonicalize(&base).unwrap();
     let root = new_dir(&base, "run");
     let scratch = root.join("scratch");
-    // Git skips an empty .git directory, so stop it at a broken gitfile above it.
-    fs::write(root.join(".git"), "gitdir: missing\n").unwrap();
-    fs::create_dir_all(scratch.join(".git")).unwrap();
+    stop_git_at_broken_gitfile_because_git_skips_empty_git_dir(&root, &scratch);
     TestDir(new_dir(&scratch, name), root)
 }
 
@@ -2974,18 +2977,21 @@ fn list_sort_by_creation_date() {
 }
 
 #[cfg(unix)]
+fn broken_pipe_fd_shutdown_for_macos_fork_without_sock_cloexec() -> std::os::unix::io::OwnedFd {
+    use std::os::unix::net::UnixStream;
+    let (stream, peer) = UnixStream::pair().unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    drop(peer);
+    stream.into()
+}
+
+#[cfg(unix)]
 #[test]
 fn broken_pipe_stdout_exits_zero() {
-    use std::os::unix::io::OwnedFd;
-    use std::os::unix::net::UnixStream;
     let d = dir("bpipe");
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "s");
-    let (a, b) = UnixStream::pair().unwrap();
-    // macOS has no SOCK_CLOEXEC, so a sibling fork can keep b open.
-    a.shutdown(std::net::Shutdown::Write).unwrap();
-    drop(b);
-    let fd: OwnedFd = a.into();
+    let fd = broken_pipe_fd_shutdown_for_macos_fork_without_sock_cloexec();
     let o = blt_command()
         .args(["show", &id, "--json"])
         .current_dir(&d)
@@ -23740,11 +23746,7 @@ fn loop_cruise_end_retry_and_second_reader() {
     let id = ended_cruise_without_stop(&s, "End retry output");
     let offset_path = cruise_dir(&s).join("events.offset");
     let offset_before = fs::read(&offset_path).unwrap_or_default();
-    let (stream, peer) = std::os::unix::net::UnixStream::pair().unwrap();
-    // macOS has no SOCK_CLOEXEC, so a sibling fork can keep peer open.
-    stream.shutdown(std::net::Shutdown::Write).unwrap();
-    drop(peer);
-    let output_fd: std::os::unix::io::OwnedFd = stream.into();
+    let output_fd = broken_pipe_fd_shutdown_for_macos_fork_without_sock_cloexec();
     let mut command = s.command(&["navigate", "cruise"], &[]);
     command
         .stdout(Stdio::from(output_fd))

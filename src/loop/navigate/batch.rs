@@ -1682,7 +1682,6 @@ fn undo_publish(target: &[u8], staged: &[u8]) -> Result<(), AtPath> {
     let target = fsp(target);
     let staged = fsp(staged);
     if present(&marker).map_err(at_path(&marker))? {
-        // A marked stage is consumed only by a successful exclusive rename.
         if !present(&staged).map_err(at_path(&staged))? {
             match fs::rename(&target, &staged) {
                 Ok(()) => {}

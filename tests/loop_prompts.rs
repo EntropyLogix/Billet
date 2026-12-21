@@ -1544,6 +1544,41 @@ fn snapshot_reports_what_changed() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn snapshot_windows_accepts_roles_mirror_only_with_run_bytes() {
+    let sand = Sandbox::new("roles-mirror").unwrap();
+    let before = sandbox::snapshot(&sand.root, false).unwrap();
+    let dir = sand.work.join("state");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("run"), "state\n").unwrap();
+    fs::write(dir.join("roles"), "state\n").unwrap();
+    let expected = vec![serde_json::json!({
+        "files": {
+            "work/state": {"directory": true},
+            "work/state/roles": {"symlink": "run"},
+            "work/state/run": {"file": "state\n"}
+        },
+        "status": 0,
+        "stderr": "",
+        "stdout": ""
+    })];
+    let actual = || {
+        let after = sandbox::snapshot(&sand.root, false).unwrap();
+        let out = CallOut {
+            status: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: sandbox::delta(&before, &after),
+            days: Vec::new(),
+        };
+        vec![out_json(&out)]
+    };
+    compare(&actual(), &expected, "roles-mirror").unwrap();
+    fs::write(dir.join("roles"), "other\n").unwrap();
+    assert!(compare(&actual(), &expected, "roles-mirror").is_err());
+}
+
 #[test]
 fn snapshot_skips_git_internal_but_keeps_close_state() {
     let sand = Sandbox::new("snap-git").unwrap();

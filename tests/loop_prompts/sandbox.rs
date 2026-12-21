@@ -449,9 +449,33 @@ fn walk(root: &Path, dir: &Path, out: &mut Snap, skip_git_internal: bool) -> Res
     Ok(())
 }
 
+fn link_roles_mirrors(snap: &mut Snap) {
+    let keys: Vec<String> = snap
+        .keys()
+        .filter(|key| key.as_str() == "roles" || key.ends_with("/roles"))
+        .cloned()
+        .collect();
+    for key in keys {
+        let Some(prefix) = key.strip_suffix("roles") else {
+            continue;
+        };
+        let run = format!("{prefix}run");
+        let same = matches!(
+            (snap.get(&key), snap.get(&run)),
+            (Some(Entry::File(roles)), Some(Entry::File(run))) if roles == run
+        );
+        if same {
+            snap.insert(key, Entry::Link(b"run".to_vec()));
+        }
+    }
+}
+
 pub fn snapshot(root: &Path, skip_git_internal: bool) -> Result<Snap, String> {
     let mut out = Snap::new();
     walk(root, root, &mut out, skip_git_internal)?;
+    if cfg!(windows) {
+        link_roles_mirrors(&mut out);
+    }
     Ok(out)
 }
 

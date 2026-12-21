@@ -2982,6 +2982,8 @@ fn broken_pipe_stdout_exits_zero() {
     ok(&d, &["init", "--no-hooks"]);
     let id = add(&d, "s");
     let (a, b) = UnixStream::pair().unwrap();
+    // macOS has no SOCK_CLOEXEC, so a sibling fork can keep b open.
+    a.shutdown(std::net::Shutdown::Write).unwrap();
     drop(b);
     let fd: OwnedFd = a.into();
     let o = blt_command()

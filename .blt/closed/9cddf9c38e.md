@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-21T06:05:01Z"
-updated_at: "2026-12-21T13:26:13Z"
+updated_at: "2026-12-21T15:02:22Z"
 closed_at: "2026-12-21T07:15:28Z"
 release: "1.5.5"
 claim_id: null
@@ -50,4 +50,5 @@ On billet-mac, the full `cargo test --locked` at 7b30a1d failed one test: tests/
 - 2026-12-21 07:00:55 UTC navigator: D1 evidence, run by the navigator on billet-mac: (1) full cargo test --locked on the B240 worktree: exit 0, 963 passed, 0 failed; log tmp/remote/billet-mac-20261221-075137.log (main checkout). (2) Probe tmp/b240-probe/probe.rs (main checkout) on billet-mac: leaked peer, drop only: write Ok(()); shutdown(Write) then drop: Err BrokenPipe (os 32). Dev: put these in the handoff for D1; no new code. A dev session cannot reach billet-mac.
 - 2026-12-21 07:00:55 UTC navigator: changes needed round 01: rework: Navigator under decision 320: lead advice, no contract change; billet-mac evidence is in a navigator note on B240.
 - 2026-12-21 07:15:28 UTC closer: code commits: 3b1e40d750c1dc45b71fad9a5063c5896d18740d 6fa8b80a20d9fc85839fc355da00832977bef6c9
+- 2026-12-21 15:02:22 UTC archivist: archive: summary written
 

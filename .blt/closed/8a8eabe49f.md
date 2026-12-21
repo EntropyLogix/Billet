@@ -8,7 +8,7 @@ depends_on: []
 assignee: "dev"
 defer_until: null
 created_at: "2026-12-20T05:04:23Z"
-updated_at: "2026-12-21T13:26:13Z"
+updated_at: "2026-12-21T15:00:35Z"
 closed_at: "2026-12-20T05:19:32Z"
 release: "1.5.5"
 claim_id: null
@@ -36,4 +36,5 @@ Done when: Cargo.lock holds no yanked version of these packages, and the README 
 
 - 2026-12-20 05:09:19 UTC navigator: preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: Navigator under the work contract (cruise.cost 319, cruise.gate 318): small issue with a clear contract; Opus roles only with Adam's yes
 - 2026-12-20 05:19:32 UTC closer: code commits: a97ea18f3e880bbd8790e084c2dfea509817bbe5 40109d0a4808b9d7c1fc9d781664ff1374e4c055
+- 2026-12-21 15:00:35 UTC archivist: archive: summary written
 

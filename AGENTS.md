@@ -4,6 +4,11 @@
   when asked separately. A commit contains only the current task. Subject: a
   short English imperative, capitalized, no trailing period, no prefix, no
   issue number.
+- No AI attribution in commits or pull requests (no `Co-authored-by`,
+  `Claude-Session`, or "Generated with" lines). Many models write the code,
+  so who did what is in `blt-loop stats` and issue documents.
+  `.githooks/commit-msg` removes these lines from commit messages; run
+  `git config core.hooksPath .githooks` once in each clone.
 - Every issue is worked on its own branch in a linked worktree next to the
   main checkout (`../Billet-bN`), created from the current `main`, and
   integrated with `git rebase main` and `git merge --ff-only`. Create new

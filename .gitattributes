@@ -1,2 +1,3 @@
+.githooks/** text eol=lf
 loop/** text eol=lf
 tests/snapshots/** -text

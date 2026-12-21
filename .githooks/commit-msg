@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+msg="$1"
+filtered="${msg}.tmp.$$"
+trimmed="${msg}.trim.$$"
+trap 'rm -f "$filtered" "$trimmed"' EXIT
+trap 'exit 1' INT TERM HUP
+
+pattern='^[[:space:]]*((co-authored-by|claude-session):|([^[:alnum:][:punct:][:space:]]+[[:space:]]*)*generated[[:space:]]+with[[:space:]]+(.*[^a-z0-9])?(claude|codex|gemini|devin)([^a-z0-9]|$))'
+
+rc=0
+LC_ALL=C grep -iEv "$pattern" "$msg" > "$filtered" || rc=$?
+if [ "$rc" -gt 1 ]; then
+    exit "$rc"
+fi
+
+LC_ALL=C sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$filtered" > "$trimmed"
+cat "$trimmed" > "$msg"

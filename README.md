@@ -814,3 +814,5 @@ private, as [SECURITY.md](SECURITY.md) says.
 
 Billet is released under the [MIT License](LICENSE). Third-party notices
 and license texts are listed in [licenses/THIRD-PARTY.md](licenses/THIRD-PARTY.md).
+
+[AI Navigator](https://billet.entropylogix.com/#navigator): Claude

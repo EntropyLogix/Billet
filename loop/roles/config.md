@@ -107,13 +107,13 @@ issue in progress keeps the worktree its handoff records.
 - `projects` is optional: an object that maps a main checkout root to a
   profile name, for example `{"/path/to/repo": "other"}`. ROOT is found
   and compared as in `navigator`. The order is: `--profile NAME`, then the
-  entry of the project, then `default`. `work` and cruise take
-  `--profile NAME`; `session one` and `receive` use the default lookup
-  and have no `--profile` option. `receive` still runs only in the main
-  checkout and uses the entry of that checkout. The project entry applies
-  to every agent that starts the run, in `work`, `session one`,
-  `navigate cruise` and `receive`. An entry for a directory that does
-  not exist is not a problem.
+  entry of the project, then `default`. `work`, cruise and `session one`
+  take `--profile NAME` and `--role ROLE=NAME[,NAME...]`; `receive` uses
+  the default lookup and has no `--profile` option. `receive` still runs
+  only in the main checkout and uses the entry of that checkout. The
+  project entry applies to every agent that starts the run, in `work`,
+  `session one`, `navigate cruise` and `receive`. An entry for a directory
+  that does not exist is not a problem.
 - `work` takes the project entry, else the profile of the agent of its own
   session, else the `*` profile; with none, it refuses. `--profile NAME`
   chooses another for a new run and applies only to the IDs of its

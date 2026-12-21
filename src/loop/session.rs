@@ -1740,30 +1740,64 @@ fn session_start(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result
 }
 
 fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
-    let usage = b"usage: blt-loop session one ID ROLE [--extra [N]] [--gate]";
-    if rest.len() < 2 || rest.len() > 4 {
+    let usage = b"usage: blt-loop session one ID ROLE [--extra [N]] [--gate] [--profile NAME] [--role ROLE=NAME[,NAME...]]...";
+    if rest.len() < 2 {
         return Ok(deny(usage, &[]));
     }
     let role = &rest[1];
+    let is_audit = role.as_encoded_bytes() == b"audit";
     let mut extra = false;
     let mut gate = false;
     let mut number = None;
-    match rest.len() {
-        2 => {}
-        3 if role.as_encoded_bytes() == b"audit" && rest[2].as_encoded_bytes() == b"--gate" => {
-            gate = true;
-        }
-        3 if role.as_encoded_bytes() == b"audit" && rest[2].as_encoded_bytes() == b"--extra" => {
-            extra = true;
-        }
-        4 if role.as_encoded_bytes() == b"audit" && rest[2].as_encoded_bytes() == b"--extra" => {
-            extra = true;
-            if let Err(code) = extra_number(&rest[3], usage) {
-                return Ok(code);
+    let mut profile: Option<String> = None;
+    let mut role_options: Vec<RoleOption> = Vec::new();
+    let mut index = 2;
+    while index < rest.len() {
+        let arg = rest[index].as_encoded_bytes();
+        match arg {
+            b"--gate" if is_audit && !gate && !extra => {
+                gate = true;
+                index += 1;
             }
-            number = Some(&rest[3]);
+            b"--extra" if is_audit && !extra && !gate => {
+                extra = true;
+                index += 1;
+                if index < rest.len() {
+                    let next = rest[index].as_encoded_bytes();
+                    if !matches!(next, b"--profile" | b"--role") {
+                        if let Err(code) = extra_number(&rest[index], usage) {
+                            return Ok(code);
+                        }
+                        number = Some(&rest[index]);
+                        index += 1;
+                    }
+                }
+            }
+            b"--profile" => {
+                if index + 1 >= rest.len() {
+                    return Ok(deny(usage, &[]));
+                }
+                let value = &rest[index + 1];
+                if value.is_empty() {
+                    return Ok(deny(usage, &[]));
+                }
+                profile = Some(String::from_utf8_lossy(value.as_encoded_bytes()).into_owned());
+                index += 2;
+            }
+            b"--role" => {
+                if index + 1 >= rest.len() {
+                    return Ok(deny(usage, &[]));
+                }
+                let value =
+                    String::from_utf8_lossy(rest[index + 1].as_encoded_bytes()).into_owned();
+                match parse_role_option(&value, &role_options) {
+                    Ok(option) => role_options.push(option),
+                    Err(message) => return Ok(deny(message.as_bytes(), &[])),
+                }
+                index += 2;
+            }
+            _ => return Ok(deny(usage, &[])),
         }
-        _ => return Ok(deny(usage, &[])),
     }
     if !issue::valid_id(rest[0].as_os_str()) {
         return Ok(deny(
@@ -1775,7 +1809,8 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
         Ok(run) => run,
         Err(code) => return Ok(code),
     };
-    let file = config::read_loop_file(&run.issue.root, "");
+    let chosen = profile.clone().unwrap_or_default();
+    let file = config::read_loop_file(&run.issue.root, &chosen);
     if !file.problems.is_empty() {
         return Ok(loop_file_refusal(&file, &file.problems, &run.loop_name));
     }
@@ -1796,8 +1831,8 @@ fn session_one(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u
     let roles = match choose_roles(
         &run,
         &file,
-        None,
-        &[],
+        profile.as_deref(),
+        &role_options,
         b"Next: install what is missing, then ask for the role again",
         Form::One,
     ) {

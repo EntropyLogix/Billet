@@ -372,7 +372,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         path: &["session", "one"],
-        usage: "usage: blt-loop session one ID ROLE [--extra [N]] [--gate]",
+        usage: "usage: blt-loop session one ID ROLE [--extra [N]] [--gate] [--profile NAME] [--role ROLE=NAME[,NAME...]]...",
         handler: None,
     },
     Command {

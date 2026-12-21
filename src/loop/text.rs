@@ -70,9 +70,9 @@ Internal forms, for agents, not for people:
     blt-loop close ID --gates-passed CHECK
     blt-loop invoke
     blt-loop session start ID ROLE [--extra N]
-    blt-loop session one ID ROLE [--extra [N]]
+    blt-loop session one ID ROLE [--extra [N]] [--profile NAME] [--role ROLE=NAME[,NAME...]]...
     blt-loop session start ID audit --gate
-    blt-loop session one ID audit --gate
+    blt-loop session one ID audit --gate [--profile NAME] [--role ROLE=NAME[,NAME...]]...
                                   ROLE: design, arch, dev, audit, gate or close
                                   --gate: the gate auditor, same as ROLE gate
     blt-loop session wait ID [--timeout SECONDS]

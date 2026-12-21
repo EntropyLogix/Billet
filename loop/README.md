@@ -141,13 +141,13 @@ the two modes differ only in who answers a stop and in `changes needed`
   checkout root to a profile name: `{"ROOT": "NAME"}`. ROOT is found and
   compared in the same way as ROOT in the top-level `navigator` key. The
   order is: `--profile NAME`, then the entry of the project, then
-  `supervisor.default`. `work` and cruise take `--profile NAME`;
-  `session one` and `receive` use the default lookup and have no
-  `--profile` option. The project entry applies to every agent that
-  starts the run, in `work`, `session one`, `navigate cruise` and
-  `receive`. In a linked worktree the result is the same as in the
-  main checkout. `receive` still runs only in the main checkout and
-  uses the entry of that checkout.
+  `supervisor.default`. `work`, cruise and `session one` take
+  `--profile NAME` and `--role ROLE=NAME[,NAME...]`; `receive` uses the
+  default lookup and has no `--profile` option. The project entry applies
+  to every agent that starts the run, in `work`, `session one`,
+  `navigate cruise` and `receive`. In a linked worktree the result is the
+  same as in the main checkout. `receive` still runs only in the main
+  checkout and uses the entry of that checkout.
   `blt-loop config --show` marks the project's default profile as coming
   from the project entry, and the header of `work` and cruise says
   `(project entry)`. A value that is not an object, or a NAME that is
@@ -353,9 +353,10 @@ Agents use these internal forms; people do not need them:
   `session start ID audit` refuses one more without a supervisor note
   `contract audit: one more audit` (and refuses again once that extra audit
   runs, or after `contract audit: go to dev`).
-- `blt-loop session one ID ROLE [--extra [N]]`: make a run of one role
-  and start its session, with the agent, model and effort of the default
-  profile of its agent. It needs `"invoke"` set to `here` or `session`. It takes the
+- `blt-loop session one ID ROLE [--extra [N]] [--profile NAME] [--role ROLE=NAME[,NAME...]]...`:
+  make a run of one role and start its session, with the agent, model and
+  effort of `--profile NAME` (else the default profile), with `--role`
+  entries overriding roles as in `work`. It needs `"invoke"` set to `here` or `session`. It takes the
   roles and checks of `session start`; without N it takes the lowest
   extra auditor number whose `audit-N.md` is missing or whose last
   session failed. `--gate` (or `ROLE` `gate`) starts the gate auditor; it

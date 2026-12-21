@@ -42,6 +42,8 @@ output says, the same as when the person types the command.
    `dev`, `audit`, `gate` or `close`. For an extra auditor:
    `{{LOOP}} session one ID audit --extra [N]`; give N only when the person
    named it. For the gate auditor: `{{LOOP}} session one ID audit --gate`.
+   Add `--profile NAME` or `--role ROLE=NAME[,NAME...]` (repeat per role)
+   when the person asks for them.
 2. Run `{{LOOP}} session wait ID`. It waits up to about 9 minutes. If it
    prints `running`, run it again.
 3. `question for the person in FILE`: give the full question to the

@@ -19719,7 +19719,7 @@ fn loop_session_one_runs_one_role() {
     s.refused(
         &["session", "one", &id, "audit", "--extra", "1"],
         &[],
-        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate]\nExtra auditors are numbered from 2.\n",
+        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate] [--profile NAME] [--role ROLE=NAME[,NAME...]]...\nExtra auditors are numbered from 2.\n",
     );
 
     let out = s.ok(&["session", "one", &id, "dev"], &[("FAKE_ACT", "question")]);
@@ -19920,12 +19920,12 @@ fn loop_session_one_runs_one_role() {
     s.refused(
         &["session", "one", &gate_id, "dev", "--gate"],
         &[],
-        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate]\n",
+        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate] [--profile NAME] [--role ROLE=NAME[,NAME...]]...\n",
     );
     s.refused(
         &["session", "one", &gate_id, "audit", "--gate", "2"],
         &[],
-        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate]\n",
+        "usage: blt-loop session one ID ROLE [--extra [N]] [--gate] [--profile NAME] [--role ROLE=NAME[,NAME...]]...\n",
     );
     s.refused(
         &["session", "start", &gate_id, "audit", "--gate", "2"],
@@ -20020,6 +20020,226 @@ fn loop_session_one_runs_one_role() {
         ),
     );
     let _ = s.ok(&["session", "stop", &gate_id], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_one_profile_and_role_options() {
+    let s = Supervised::new("sone-opts", &["claude", "codex"]);
+    let file = s.loop_file().display().to_string();
+    let id = add(&s.main, "One role options");
+    let key = key_of(&s.main, &id);
+    let usage = "usage: blt-loop session one ID ROLE [--extra [N]] [--gate] [--profile NAME] [--role ROLE=NAME[,NAME...]]...\n";
+
+    let main_profile = profile_json(
+        r#"{"agent": "claude", "model": "sonnet", "effort": "medium"}"#,
+        "claude",
+    );
+    let alt_profile = profile_json(
+        r#"{"agent": "codex", "model": "gpt-alt", "effort": "high"}"#,
+        "codex",
+    )
+    .replace(
+        r#""dev":       {"agent": "claude", "model": "sonnet", "effort": "medium"}"#,
+        r#""dev":       {"agent": "codex", "model": "gpt-alt", "effort": "high"}"#,
+    )
+    .replace(
+        r#""closer":"#,
+        r#""gate": {"agent": "codex", "model": "gate-alt", "effort": "low"}, "closer":"#,
+    );
+    let loop_json = format!(
+        r#"{{"invoke": "session", "supervisor": {{
+            "default": {{"claude": "main"}},
+            "agents": {{
+                "fast": {{"agent": "claude", "model": "haiku", "effort": "low"}},
+                "deep": {{"agent": "codex", "model": "gpt-deep", "effort": "xhigh"}},
+                "gate-a": {{"agent": "claude", "model": "gate-a-model", "effort": "low"}}
+            }},
+            "profiles": {{"main": {main_profile}, "alt": {alt_profile}}}
+        }}}}"#
+    );
+    s.write_loop_file(&loop_json);
+
+    s.refused(&["session", "one", &id, "dev", "--profile"], &[], usage);
+    s.refused(&["session", "one", &id, "dev", "--profile", ""], &[], usage);
+    s.refused(&["session", "one", &id, "dev", "--role"], &[], usage);
+    s.refused(
+        &["session", "one", &id, "dev", "--profile", "missing"],
+        &[],
+        &format!(
+            "blt-loop: the loop file {file} is not valid:\n- --profile: no profile named \"missing\"; profiles: main, alt\nNext: the person runs blt-loop config, or corrects the file by hand\n"
+        ),
+    );
+    s.refused(
+        &["session", "one", &id, "dev", "--role", "dev"],
+        &[],
+        "blt-loop: --role: no \"=\" in \"dev\"\n",
+    );
+    s.refused(
+        &["session", "one", &id, "dev", "--role", "bogus=fast"],
+        &[],
+        "blt-loop: --role: unknown role \"bogus\"; use designer, architect, dev, gate, audit, lead or closer\n",
+    );
+    s.refused(
+        &[
+            "session", "one", &id, "dev", "--role", "dev=fast", "--role", "dev=deep",
+        ],
+        &[],
+        "blt-loop: --role: role dev is given two times\n",
+    );
+    s.refused(
+        &["session", "one", &id, "dev", "--role", "dev="],
+        &[],
+        "blt-loop: --role: empty agent name for dev\n",
+    );
+    s.refused(
+        &["session", "one", &id, "dev", "--role", "dev=none"],
+        &[],
+        "blt-loop: --role: none works only as gate=none\n",
+    );
+    s.refused(
+        &["session", "one", &id, "dev", "--role", "dev=unknown"],
+        &CLAUDE_SESSION,
+        "blt-loop: --role: no agent named \"unknown\"; names: fast, deep, gate-a\n",
+    );
+    assert_eq!(run_snapshot(&s, &key), (None, None, Vec::new()));
+
+    let out = s.ok(
+        &["session", "one", &id, "dev", "--profile", "alt"],
+        &[("CODEX_THREAD_ID", "t1")],
+    );
+    assert!(
+        out.starts_with("Step: 01-dev (codex, gpt-alt, high)"),
+        "{out}"
+    );
+    let (run, _, _) = run_snapshot(&s, &key);
+    let run = run.unwrap();
+    assert!(
+        run.lines().any(|line| line == "profile=alt")
+            && run.lines().any(|line| line == "why=--profile"),
+        "{run}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+
+    let out = s.ok(
+        &[
+            "session",
+            "one",
+            &id,
+            "dev",
+            "--role",
+            "dev=fast",
+            "--role",
+            "lead=deep",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.starts_with("Step: 01-dev (claude, haiku, low)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+
+    let out = s.ok(
+        &[
+            "session",
+            "one",
+            &id,
+            "dev",
+            "--profile",
+            "alt",
+            "--role",
+            "dev=fast",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.starts_with("Step: 01-dev (claude, haiku, low)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+
+    into_review(&s.main, &id);
+    let out = s.ok(
+        &[
+            "session",
+            "one",
+            &id,
+            "audit",
+            "--gate",
+            "--profile",
+            "alt",
+            "--role",
+            "gate=gate-a",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.starts_with("Step: 01-gate (claude, gate-a-model, low)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-gate: ended, exit code 0\n");
+
+    let out = s.ok(
+        &[
+            "session",
+            "one",
+            &id,
+            "audit",
+            "--extra",
+            "--profile",
+            "alt",
+            "--role",
+            "audit=deep",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.starts_with("Step: 01-audit-2 (codex, gpt-deep, xhigh)"),
+        "{out}"
+    );
+    assert_eq!(s.wait_for(&id, &[]), "01-audit-2: ended, exit code 0\n");
+
+    let extra_id = add(&s.main, "One role extra order");
+    into_review(&s.main, &extra_id);
+    let out = s.ok(
+        &[
+            "session",
+            "one",
+            &extra_id,
+            "audit",
+            "--profile",
+            "alt",
+            "--extra",
+            "2",
+        ],
+        &CLAUDE_SESSION,
+    );
+    assert!(
+        out.starts_with("Step: 01-audit-2 (codex, gpt-alt, high)"),
+        "{out}"
+    );
+    assert_eq!(
+        s.wait_for(&extra_id, &[]),
+        "01-audit-2: ended, exit code 0\n"
+    );
+
+    let no_sup_id = add(&s.main, "No supervisor");
+    s.write_loop_file(r#"{"invoke": "session"}"#);
+    s.refused(
+        &["session", "one", &no_sup_id, "dev", "--profile", "alt"],
+        &CLAUDE_SESSION,
+        &format!(
+            "blt-loop: --profile needs profiles in the loop file {file}; it has no \"supervisor\" key.\nNext: the person runs blt-loop config\n"
+        ),
+    );
+    s.refused(
+        &["session", "one", &no_sup_id, "dev", "--role", "dev=fast"],
+        &CLAUDE_SESSION,
+        &format!(
+            "blt-loop: --role: the loop file {file} has no named agents\nNext: the person runs blt-loop config\n"
+        ),
+    );
 }
 
 #[cfg(unix)]
@@ -29757,9 +29977,9 @@ fn loop_shows_people_only_the_usage_forms() {
             "close ID --gates-passed CHECK",
             "invoke",
             "session start ID ROLE [--extra N]",
-            "session one ID ROLE [--extra [N]]",
+            "session one ID ROLE [--extra [N]] [--profile NAME] [--role ROLE=NAME[,NAME...]]...",
             "session start ID audit --gate",
-            "session one ID audit --gate",
+            "session one ID audit --gate [--profile NAME] [--role ROLE=NAME[,NAME...]]...",
             "session wait ID [--timeout SECONDS]",
             "session answer ID QUESTION-FILE",
             "session stop ID",
@@ -29856,9 +30076,11 @@ fn loop_shows_people_only_the_usage_forms() {
         .flat_map(|form| std::iter::once(form.clone()).chain(expand(form)))
         .collect();
     for spelling in [
-        "session one ID ROLE",
-        "session one ID ROLE --extra",
-        "session one ID ROLE --extra N",
+        "session one ID ROLE ...",
+        "session one ID ROLE --extra ...",
+        "session one ID ROLE --extra N ...",
+        "session one ID ROLE --profile NAME ...",
+        "session one ID ROLE --role ROLE=NAME...",
         "work ID --profile NAME ... --rounds N",
         "work ID ... --rounds N",
         "work ID --role ROLE=NAME... --rounds N",
@@ -29985,7 +30207,13 @@ fn loop_shows_people_only_the_usage_forms() {
         loop_prose.contains("In Antigravity (`agy`), start a role with `/blt-loop dev ID`."),
         "loop/README.md must name Antigravity (`agy`) and its explicit invocation"
     );
-    let planned = ["audit ID --gate", "work ID", "navigate cruise"];
+    let planned = [
+        "audit ID --gate",
+        "work ID",
+        "navigate cruise",
+        "session one ID ROLE",
+        "session one ID audit --gate",
+    ];
     for doc in ["loop/README.md", "loop/SKILL.md", "README.md"] {
         let text = fs::read_to_string(root.join(doc)).unwrap();
         for code in text.split('`').skip(1).step_by(2) {

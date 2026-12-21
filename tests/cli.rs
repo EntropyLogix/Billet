@@ -14286,6 +14286,10 @@ fn cruise_wait_until_parts(
 ) -> (String, String) {
     let mut initial = env.to_vec();
     initial.push(("BLT_LOOP_WAIT", "1"));
+    let mut poll = vec![("BLT_LOOP_WAIT", "1")];
+    if let Some(pair) = env.iter().rfind(|(key, _)| *key == "BLT_LOOP_TEST_NOW") {
+        poll.push(*pair);
+    }
     let mut all = s.ok(first, &initial);
     let mut last = all.clone();
     let deadline = Instant::now() + LONG_LIMIT;
@@ -14293,7 +14297,7 @@ fn cruise_wait_until_parts(
         if done(&all) {
             break;
         }
-        last = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        last = s.ok(&["navigate", "cruise"], &poll);
         all.push_str(&last);
         if last.trim().is_empty() {
             break;
@@ -15304,9 +15308,10 @@ fn loop_cruise_peak_hours_close_wait_releases_the_close_lock() {
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
     let limit = format!("closer:claude:{first}");
+    let now = [("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z")];
     let env = [
         ("BLT_LOOP_WAIT", "1"),
-        ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
+        now[0],
         ("CRUISE_LIMIT_ISSUE", limit.as_str()),
     ];
     let first_wait =
@@ -15325,11 +15330,18 @@ fn loop_cruise_peak_hours_close_wait_releases_the_close_lock() {
         "{first_out}"
     );
     assert!(first_out.contains(&first_wait), "{first_out}");
-    let added = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
+    let added = s.ok(
+        &["navigate", "cruise", &second],
+        &[("BLT_LOOP_WAIT", "1"), now[0]],
+    );
     assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
-    let rest = cruise_wait_until(&s, &["navigate", "cruise"], &[], |out| {
-        out.contains(&second_closed)
-    });
+    let rest = if added.contains(&second_closed) {
+        String::new()
+    } else {
+        cruise_wait_until(&s, &["navigate", "cruise"], &now, |out| {
+            out.contains(&second_closed)
+        })
+    };
     let out = format!("{first_out}{added}{rest}");
     assert!(out.contains(&second_closed), "{out}");
     assert!(

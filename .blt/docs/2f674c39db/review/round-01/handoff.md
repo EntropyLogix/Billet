@@ -47,3 +47,6 @@ None.
 Worktree: /config/workspace/Billet-b241
 Branch: b241-shut-down-stdout-write-end-in-broken-pipe-stdout-exits-zero
 Fingerprint: HEAD 5216a990a1b513273e4d5464e35c8c93d8753174 diff 0e1c0d43bbd3 untracked e69de29bb2d1
+Change: b4104f2565c5a9841837afe5fdb707bd57499d35
+Change base: 5216a990a1b513273e4d5464e35c8c93d8753174
+Change tree: f830fa113755e8897bbe20f54914c95895907fd1

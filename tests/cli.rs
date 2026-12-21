@@ -54583,6 +54583,26 @@ fn loop_navigator_role_text_and_docs() {
         ),
         "{role}"
     );
+    let issues = role
+        .split("## Issues\n")
+        .nth(1)
+        .unwrap()
+        .split("\n## ")
+        .next()
+        .unwrap();
+    let bullet = issues
+        .split("\n- ")
+        .find_map(|part| {
+            let part = part.strip_prefix("- ").unwrap_or(part);
+            part.starts_with("`{{LOOP}} session one ").then_some(part)
+        })
+        .unwrap_or_else(|| panic!("missing session one bullet in loop/roles/navigator.md"));
+    let bullet = bullet.split("\n\n").next().unwrap();
+    assert!(bullet.lines().count() <= 2, "{bullet}");
+    assert_eq!(
+        bullet.split_whitespace().collect::<Vec<_>>().join(" "),
+        "`{{LOOP}} session one ID ROLE [--profile NAME] [--role ROLE=NAME[,NAME...]]...` runs one role of an issue and stops. Use it instead of cruise when you want a stop between roles, for example dev now and lead later."
+    );
     assert!(!role.to_lowercase().contains("language"), "{role}");
     for banned in [
         "auth", "billing", "backend", "frontend", "mobile", "web", "infra", "api",

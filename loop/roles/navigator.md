@@ -219,6 +219,8 @@ time, with a default for each:
   a reset in the future, it waits for the first reset. A role that started
   before the peak goes on. `--allow-peak` skips peak hours for one new
   run; it is refused on a running run.
+- `{{LOOP}} session one ID ROLE [--profile NAME] [--role ROLE=NAME[,NAME...]]...` runs one role of an issue and stops.
+  Use it instead of cruise when you want a stop between roles, for example dev now and lead later.
 - Add an issue when the person asks or agrees (`{{BLT}} add`); else use
   `--proposed`. The description is a contract: what is wrong, what must
   change, when it is done. Keep talk reasons in notes, not in the

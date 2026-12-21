@@ -43,8 +43,6 @@ try {
     }
 
     if (-not $Version) {
-        # HttpWebRequest is available in Windows PowerShell 5.1 and PowerShell 7.
-        # Disable automatic redirects so both versions expose the tag URL.
         $request = [Net.HttpWebRequest]::Create("$releases/latest")
         $request.AllowAutoRedirect = $false
         try {

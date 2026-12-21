@@ -23739,6 +23739,8 @@ fn loop_cruise_end_retry_and_second_reader() {
     let offset_path = cruise_dir(&s).join("events.offset");
     let offset_before = fs::read(&offset_path).unwrap_or_default();
     let (stream, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    // macOS has no SOCK_CLOEXEC, so a sibling fork can keep peer open.
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
     drop(peer);
     let output_fd: std::os::unix::io::OwnedFd = stream.into();
     let mut command = s.command(&["navigate", "cruise"], &[]);
@@ -23748,7 +23750,7 @@ fn loop_cruise_end_retry_and_second_reader() {
     let first = command.output().unwrap();
     assert!(
         !first.status.success(),
-        "the failed output write succeeded: {}",
+        "the failed output write succeeded: {:?}",
         String::from_utf8_lossy(&first.stderr)
     );
     assert!(cruise_dir(&s).join("end").is_file(), "the end was removed");

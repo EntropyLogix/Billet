@@ -227,7 +227,46 @@ pub enum StartBlock {
     AuditLimit,
 }
 
+#[cfg(unix)]
+fn lock_write_dir(dir: &Path) -> io::Result<Option<fs::File>> {
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let lock = fs::File::open(dir)?;
+    lock.lock()?;
+    Ok(Some(lock))
+}
+
+#[cfg(not(unix))]
+fn lock_write_dir(_dir: &Path) -> io::Result<Option<fs::File>> {
+    Ok(None)
+}
+
+pub(crate) fn lock_write_path(path: &Path) -> io::Result<Option<fs::File>> {
+    lock_write_dir(path.parent().unwrap_or_else(|| Path::new(".")))
+}
+
+fn lock_write_paths<'a>(
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> io::Result<Vec<Option<fs::File>>> {
+    let mut dirs: Vec<&Path> = paths.into_iter().filter_map(Path::parent).collect();
+    dirs.sort();
+    dirs.dedup();
+    let mut locks = Vec::with_capacity(dirs.len());
+    for dir in dirs {
+        locks.push(lock_write_dir(dir)?);
+    }
+    Ok(locks)
+}
+
 pub(crate) fn set_value(path: &Path, key: &str, value_str: &str) -> io::Result<()> {
+    let _lock = lock_write_path(path)?;
+    set_value_locked(path, key, value_str)
+}
+
+fn set_value_locked(path: &Path, key: &str, value_str: &str) -> io::Result<()> {
     let text = fs::read(path)?;
     let prefix = format!("{key}=");
     let mut out = Vec::new();
@@ -574,6 +613,16 @@ pub(crate) fn drop_aside(moved: &[Aside]) {
 }
 
 pub(crate) fn publish_writes(writes: &[PendingWrite], aside: &[PathBuf]) -> io::Result<Vec<Aside>> {
+    let _locks = lock_write_paths(
+        writes
+            .iter()
+            .flat_map(|item| [item.path.as_path(), item.temp.as_path()])
+            .chain(aside.iter().map(PathBuf::as_path)),
+    )?;
+    publish_writes_locked(writes, aside)
+}
+
+fn publish_writes_locked(writes: &[PendingWrite], aside: &[PathBuf]) -> io::Result<Vec<Aside>> {
     for (staged, item) in writes.iter().enumerate() {
         let result = match &item.content {
             WriteContent::Bytes(bytes) => fs::write(&item.temp, bytes),
@@ -822,20 +871,21 @@ impl SessionState {
     }
 
     pub fn set_run_value(&self, key: &str, value_str: &str) -> io::Result<()> {
+        let _lock = lock_write_dir(&self.dir)?;
         if let Some(bytes) = self.combined_bytes() {
             let table = role_table_part(&bytes);
             let mut settings = combined_settings(&bytes);
             put_setting(&mut settings, key, value_str);
             let combined = build_combined(table, &settings);
-            return self.write_state_bytes(&combined);
+            return self.write_state_bytes_locked(&combined);
         }
-        set_value(&self.run_file, key, value_str)
+        set_value_locked(&self.run_file, key, value_str)
     }
 
-    pub fn write_state_bytes(&self, bytes: &[u8]) -> io::Result<()> {
+    fn write_state_bytes_locked(&self, bytes: &[u8]) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
         let writes = state_write_plan(self, bytes);
-        publish_writes(&writes, &[]).map(|_| ())
+        publish_writes_locked(&writes, &[]).map(|_| ())
     }
 
     pub fn run_state(&self) -> String {

@@ -13021,7 +13021,11 @@ impl Supervised {
     }
 
     fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
-        let mut command = loop_command(&self.main, args, true);
+        self.command_at(&loop_binary(), args, env)
+    }
+
+    fn command_at(&self, program: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
+        let mut command = loop_command_at(program, &self.main, args, true);
         let path = command
             .get_envs()
             .find_map(|(key, value)| (key == "PATH").then_some(value))
@@ -69723,8 +69727,67 @@ fn loop_engine_contract_audit_limit_from_status_audit_step() {
 }
 
 #[cfg(unix)]
+fn engine_state_write_race() {
+    let s = cruise_setup(
+        "engine-state-write-race",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("State write race");
+    let state = state_dir_of(&s, &id);
+    fs::create_dir_all(&state).unwrap();
+    let padding = format!("{}\n", "x".repeat(1023)).repeat(4096);
+    let base = format!(
+        "{padding}# state\nstate=running\nkind=work\nprofile=one\nwhy=project entry\nfile=test\nlimit=3\nbase=0\naudits=3\nstarted=now\n"
+    );
+    fs::write(state.join("run"), &base).unwrap();
+    let ready = s.root.join("write-ready");
+    let gate = s.root.join("write-go");
+    fs::create_dir_all(&ready).unwrap();
+    let wrapper = s.root.join("bin/state-write-race");
+    write_script(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\n: > '{ready}'/$$\nwhile [ ! -e '{gate}' ]; do :; done\nexec '{exe}' \"$@\"\n",
+            ready = shell_path(&ready),
+            gate = shell_path(&gate),
+            exe = shell_path(&loop_binary()),
+        ),
+    );
+    let writers = 8;
+    let mut children = Vec::new();
+    for _ in 0..writers {
+        let mut command = s.command_at(&wrapper, &["session", "stop", &id], &[]);
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+        children.push(command.spawn().unwrap());
+    }
+    wait_until("state writers ready", || {
+        fs::read_dir(&ready)
+            .map(|entries| entries.count())
+            .unwrap_or(0)
+            == writers
+    });
+    fs::write(&gate, b"1\n").unwrap();
+    for child in children {
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let run = fs::read_to_string(state.join("run")).unwrap();
+    assert!(run.contains("state=stopped\n"), "run state not stopped");
+    assert_eq!(
+        fs::read_link(state.join("roles")).unwrap(),
+        PathBuf::from("run")
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_engine_accepted_closed_repeat_runs_have_one_start_per_role() {
+    engine_state_write_race();
     let mut handles = Vec::new();
     for _ in 0..16 {
         handles.push(std::thread::spawn(|| {
@@ -71440,16 +71503,12 @@ fn loop_cruise_role_lists_usage_limit_and_agent_identity() {
     s.write_loop_file(&value.to_string());
     let script = CRUISE_AGENT.replace(
         "for item in ${CRUISE_LIMIT_ISSUE:-}; do",
-        "sleep ${CRUISE_WAIT_BEFORE_LIMIT:-0}\nfor item in ${CRUISE_LIMIT_ISSUE:-}; do",
+        "while [ ! -e \"$FAKE_DIR/identity-limit-open\" ]; do sleep 0.02; done\nfor item in ${CRUISE_LIMIT_ISSUE:-}; do",
     );
     write_script(&s.root.join("bin/claude"), &script);
     let id = s.add("Identity marks");
     cruise_prepare(&s, &id);
-    let env = [
-        ("CRUISE_LIMIT", "dev:claude"),
-        ("CRUISE_WAIT_BEFORE_LIMIT", "3"),
-        ("BLT_LOOP_WAIT", "1"),
-    ];
+    let env = [("CRUISE_LIMIT", "dev:claude"), ("BLT_LOOP_WAIT", "1")];
     let out = s.ok(&["navigate", "cruise", &id, "--allow-peak"], &env);
     assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
     let mut all = out;
@@ -71474,6 +71533,7 @@ fn loop_cruise_role_lists_usage_limit_and_agent_identity() {
         )),
         "{changed}"
     );
+    fs::write(s.root.join("identity-limit-open"), b"1\n").unwrap();
     let sessions = state_dir_of(&s, &id).join("sessions");
     wait_until("no agent left stop after identity tries", || {
         fs::read_to_string(state_dir_of(&s, &id).join("stop"))

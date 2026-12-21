@@ -325,6 +325,10 @@ pub(crate) fn progress_prefix(state: &SessionState, prefix: &str) -> Vec<(String
 
 pub(crate) fn progress_clear_prefix(state: &SessionState, prefix: &str) -> io::Result<()> {
     let path = progress_path(state);
+    if !state.dir.is_dir() {
+        return Ok(());
+    }
+    let _lock = session_state::lock_write_path(&path)?;
     let Ok(bytes) = fs::read(&path) else {
         return Ok(());
     };
@@ -442,6 +446,7 @@ pub(crate) fn cleared_waits(state: &SessionState, all: bool, keys: &[String]) ->
 pub(crate) fn progress_set(state: &SessionState, key: &str, value: &str) -> io::Result<()> {
     fs::create_dir_all(&state.dir)?;
     let path = progress_path(state);
+    let _lock = session_state::lock_write_path(&path)?;
     let bytes = fs::read(&path).unwrap_or_default();
     let out = progress_set_in(&bytes, key, value);
     let tmp = state.dir.join("engine.loop-tmp");
@@ -1801,6 +1806,7 @@ fn write_ids(path: &Path, ids: &[String]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    let _lock = session_state::lock_write_path(path)?;
     let mut out = Vec::new();
     for id in ids {
         out.extend_from_slice(id.as_bytes());

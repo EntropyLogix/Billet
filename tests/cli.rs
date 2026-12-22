@@ -57250,8 +57250,99 @@ fn loop_navigator_role_text_and_docs() {
     assert!(bullet.lines().count() <= 2, "{bullet}");
     assert_eq!(
         bullet.split_whitespace().collect::<Vec<_>>().join(" "),
-        "`{{LOOP}} session one ID ROLE [--profile NAME] [--role ROLE=NAME[,NAME...]]...` runs one role of an issue and stops. Use it instead of cruise when you want a stop between roles, for example dev now and lead later."
+        "`{{LOOP}} session one ID ROLE [--profile NAME] [--role ROLE=NAME[,NAME...]]...` runs one role of an issue and stops (ROLE: `design`, `arch`, `dev`, `audit`, `gate`, `close`). Use it instead of cruise when you want a stop between roles, for example dev now and lead later."
     );
+    let hand_bullet = issues
+        .split("\n- ")
+        .find_map(|part| {
+            let part = part.strip_prefix("- ").unwrap_or(part);
+            part.starts_with("When the person starts roles by hand,")
+                .then_some(part)
+        })
+        .unwrap_or_else(|| panic!("missing hand-start bullet in loop/roles/navigator.md"));
+    let hand_bullet = hand_bullet.split("\n\n").next().unwrap();
+    assert_eq!(
+        hand_bullet.split_whitespace().collect::<Vec<_>>().join(" "),
+        "When the person starts roles by hand, read `{{LOOP}} flow` for the steps and the start form of each agent, and give the person the exact command."
+    );
+    assert!(!role.contains("| Step |"), "{role}");
+    assert!(!role.contains("/blt-loop dev ID"), "{role}");
+
+    let s = Supervised::new("navroles", &["claude"]);
+    s.write_loop_file(&solo_loop_file(r#""invoke": "session", "#));
+    let nav_out = s.ok(&["navigate"], &[]);
+    let flat_nav = nav_out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat_nav.contains(
+            "`blt-loop session one ID ROLE [--profile NAME] [--role ROLE=NAME[,NAME...]]...` runs one role of an issue and stops (ROLE: `design`, `arch`, `dev`, `audit`, `gate`, `close`). Use it instead of cruise when you want a stop between roles, for example dev now and lead later."
+        ),
+        "{nav_out}"
+    );
+    assert!(
+        flat_nav.contains(
+            "When the person starts roles by hand, read `blt-loop flow` for the steps and the start form of each agent, and give the person the exact command."
+        ),
+        "{nav_out}"
+    );
+    assert!(!nav_out.contains("| Step |"), "{nav_out}");
+    let nav_bullet = nav_out
+        .split("## Issues\n")
+        .nth(1)
+        .unwrap()
+        .split("\n## ")
+        .next()
+        .unwrap()
+        .split("\n- ")
+        .find_map(|part| {
+            let part = part.strip_prefix("- ").unwrap_or(part);
+            part.starts_with("`blt-loop session one ").then_some(part)
+        })
+        .unwrap();
+    let (_, nav_tail) = nav_bullet.split_once("(ROLE: ").unwrap();
+    let (nav_list, _) = nav_tail.split_once(')').unwrap();
+    let nav_roles: Vec<String> = nav_list
+        .split(", ")
+        .map(|item| {
+            item.strip_prefix('`')
+                .and_then(|s| s.strip_suffix('`'))
+                .unwrap_or_else(|| panic!("bad role item in navigate output: {item:?}"))
+                .to_string()
+        })
+        .collect();
+    let id = s
+        .blt_ok(&["add", "Role parity", "--proposed"])
+        .trim()
+        .to_string();
+    let err = s.refused(
+        &["session", "one", &id, "bogus"],
+        &[],
+        "unknown role \"bogus\"; use ",
+    );
+    let list_part = err
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split_once("; use ")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("unexpected unknown role error: {err}"));
+    let accepted_roles: Vec<String> = list_part
+        .split(", ")
+        .map(|part| part.strip_prefix("or ").unwrap_or(part).to_string())
+        .collect();
+    assert_eq!(nav_roles, accepted_roles);
+    for role_name in &nav_roles {
+        let out = s.run(&["session", "one", &id, role_name], &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "session one {id} {role_name}: {stderr}"
+        );
+        assert!(
+            !stderr.contains("unknown role"),
+            "session one {id} {role_name}: {stderr}"
+        );
+    }
     assert!(!role.to_lowercase().contains("language"), "{role}");
     for banned in [
         "auth", "billing", "backend", "frontend", "mobile", "web", "infra", "api",

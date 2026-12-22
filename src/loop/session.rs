@@ -906,6 +906,56 @@ fn extra_number(number: &OsStr, usage: &[u8]) -> Result<(), u8> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionRole {
+    Design,
+    Arch,
+    Dev,
+    Audit,
+    Gate,
+    Close,
+}
+
+impl SessionRole {
+    const ALL: [Self; 6] = [
+        Self::Design,
+        Self::Arch,
+        Self::Dev,
+        Self::Audit,
+        Self::Gate,
+        Self::Close,
+    ];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Design => "design",
+            Self::Arch => "arch",
+            Self::Dev => "dev",
+            Self::Audit => "audit",
+            Self::Gate => "gate",
+            Self::Close => "close",
+        }
+    }
+
+    fn parse(role: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|item| item.name() == role)
+    }
+
+    fn unknown_message(role: &str) -> String {
+        let names: Vec<&str> = Self::ALL.iter().map(|item| item.name()).collect();
+        match names.split_last() {
+            Some((last, head)) if !head.is_empty() => {
+                format!(
+                    "unknown role \"{role}\"; use {}, or {last}",
+                    head.join(", ")
+                )
+            }
+            Some((only, _)) => format!("unknown role \"{role}\"; use {only}"),
+            None => format!("unknown role \"{role}\""),
+        }
+    }
+}
+
 fn role_checks(
     run: &mut Run,
     form: &str,
@@ -916,17 +966,22 @@ fn role_checks(
     table: &[u8],
 ) -> Result<RoleCall, u8> {
     let id = run.issue.id.clone();
-    let gate = gate || role == "gate";
-    let role = if role == "gate" { "audit" } else { role };
+    let Some(parsed) = SessionRole::parse(role) else {
+        return Err(refuse_next(
+            run,
+            SessionRole::unknown_message(role).as_bytes(),
+        ));
+    };
+    let gate = gate || parsed == SessionRole::Gate;
     let mut number = number.map(|n| String::from_utf8_lossy(n.as_encoded_bytes()).into_owned());
-    let (key, round, call) = match role {
-        "design" | "arch" => {
-            let key = if role == "design" {
+    let (key, round, call) = match parsed {
+        SessionRole::Design | SessionRole::Arch => {
+            let key = if parsed == SessionRole::Design {
                 "designer".to_string()
             } else {
                 "architect".to_string()
             };
-            let gate_role = if role == "design" {
+            let gate_role = if parsed == SessionRole::Design {
                 contract_role::Role::Design
             } else {
                 contract_role::Role::Arch
@@ -939,10 +994,10 @@ fn role_checks(
             (
                 key,
                 format!("{:02}", run.issue.rounds),
-                format!("{role} {id}"),
+                format!("{} {id}", parsed.name()),
             )
         }
-        "dev" => {
+        SessionRole::Dev => {
             if !matches!(run.issue.status.as_str(), "open" | "claimed") {
                 return Err(refuse_next(
                     run,
@@ -993,7 +1048,7 @@ fn role_checks(
                 format!("dev {id}"),
             )
         }
-        "audit" => {
+        SessionRole::Audit | SessionRole::Gate => {
             let round = format!("{:02}", run.issue.rounds);
             if gate {
                 if run.issue.status != "review" {
@@ -1093,7 +1148,7 @@ fn role_checks(
                 }
             }
         }
-        "close" => {
+        SessionRole::Close => {
             let pending_finish = run.issue.status == "closed"
                 && status::close_finish_pending(&run.issue, &run.loop_name);
             if run.issue.status != "review" && !pending_finish {
@@ -1111,13 +1166,6 @@ fn role_checks(
                 format!("{:02}", run.issue.rounds),
                 format!("close {id}"),
             )
-        }
-        _ => {
-            return Err(refuse_next(
-                run,
-                format!("unknown role \"{role}\"; use design, arch, dev, audit, gate, or close")
-                    .as_bytes(),
-            ));
         }
     };
     let lookup = if key == "contract-audit" {
@@ -2925,5 +2973,87 @@ mod wait_tests {
             session_wait_limit_text(None),
             EXPECTED_DEFAULT_WAIT_SECONDS.to_string()
         );
+    }
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::SessionRole;
+
+    fn extract_session_one_roles(role_text: &str) -> Result<Vec<String>, String> {
+        let issues = role_text
+            .split("## Issues\n")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .ok_or("missing ## Issues section")?;
+        let bullet = issues
+            .split("\n- ")
+            .find_map(|part| {
+                let part = part.strip_prefix("- ").unwrap_or(part);
+                part.starts_with("`{{LOOP}} session one ").then_some(part)
+            })
+            .ok_or("missing session one bullet")?;
+        let bullet = bullet.split("\n\n").next().unwrap_or(bullet);
+        let (_, tail) = bullet
+            .split_once("(ROLE: ")
+            .ok_or("missing (ROLE: ...) in session one bullet")?;
+        let (raw_list, _) = tail
+            .split_once(')')
+            .ok_or("unclosed (ROLE: ...) in session one bullet")?;
+        let mut names = Vec::new();
+        for item in raw_list.split(", ") {
+            let name = item
+                .strip_prefix('`')
+                .and_then(|s| s.strip_suffix('`'))
+                .ok_or_else(|| format!("role name must be backticked: {item:?}"))?;
+            if name.is_empty() || name.contains('`') || name.chars().any(char::is_whitespace) {
+                return Err(format!("invalid role name: {name:?}"));
+            }
+            names.push(name.to_string());
+        }
+        Ok(names)
+    }
+
+    fn check_navigator_session_one_roles(role_text: &str) -> Result<(), String> {
+        let listed = extract_session_one_roles(role_text)?;
+        let expected: Vec<String> = SessionRole::ALL
+            .iter()
+            .map(|item| item.name().to_string())
+            .collect();
+        if listed != expected {
+            return Err(format!(
+                "navigator session one roles {listed:?} != {expected:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn navigator_lists_exact_session_one_roles() {
+        check_navigator_session_one_roles(crate::navigate::ROLE).unwrap();
+        assert_eq!(
+            SessionRole::unknown_message("bogus"),
+            "unknown role \"bogus\"; use design, arch, dev, audit, gate, or close"
+        );
+        for (old, new) in [
+            (", `gate`, `close`)", ", `close`)"),
+            ("`close`)", "`close`, `lead`)"),
+            ("`close`)", "`closer`)"),
+            (
+                " (ROLE: `design`, `arch`, `dev`, `audit`, `gate`, `close`)",
+                "",
+            ),
+        ] {
+            let mutant = crate::navigate::ROLE.replacen(old, new, 1);
+            assert_ne!(
+                mutant,
+                crate::navigate::ROLE,
+                "mutant did not change text: {old}"
+            );
+            assert!(
+                check_navigator_session_one_roles(&mutant).is_err(),
+                "mutant unexpectedly passed: {old} -> {new}"
+            );
+        }
     }
 }

@@ -24,7 +24,7 @@ const MARK: &[u8] = b"<!-- blt-loop navigator v1 -->";
 const USAGE: &[u8] = crate::help::NAVIGATE_USAGE.as_bytes();
 const GENERAL: &[u8] = b"general";
 type ChapterState = (Vec<u8>, Option<(Vec<u8>, Vec<u8>)>);
-const ROLE: &str = include_str!("../../loop/roles/navigator.md");
+pub(crate) const ROLE: &str = include_str!("../../loop/roles/navigator.md");
 
 type R<T> = Result<T, u8>;
 

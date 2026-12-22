@@ -80003,6 +80003,352 @@ fn loop_navigator_loop_setting_serializes_across_fresh_config_dir() {
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
+fn loop_navigator_shared_recovers_after_kill_with_empty_config_parent() {
+    let (_dir, so) = nav_fault_lib("shared-kill-empty-config");
+    let (n, _git) = Navigator::new("navshared-kill-empty-config");
+    let base = fs::canonicalize(n.main.parent().unwrap()).unwrap();
+    let config = base.join("fresh-config");
+    let shared = config.join("shared");
+    let loop_file = config.join("blt/loop.json");
+    let command = || {
+        let mut cmd = n.command(&n.main, &["shared", shared.to_str().unwrap()]);
+        cmd.env("XDG_CONFIG_HOME", &config);
+        cmd
+    };
+    assert!(!config.exists());
+
+    let mut child = NavChild::spawn(
+        command()
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", shared.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(shared.join("open.md").is_file());
+    assert!(!shared.join("index.md").exists());
+    child.kill();
+    assert_eq!(child.finish().0, None);
+    let journals = nav_journals(&[&base]);
+    assert_eq!(journals.len(), 2, "{journals:?}");
+    let names: Vec<_> = journals
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy())
+        .collect();
+    assert!(names[0].starts_with(".blt-nav-loop-") && names[0].ends_with(".tmp.new"));
+    assert!(names[1].starts_with(".blt-nav-notes-") && names[1].ends_with(".tmp.active"));
+    assert!(!loop_file.exists());
+
+    let (code, out, err) = NavChild::spawn(&mut command()).finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(shared.join("topics").is_dir());
+    assert!(shared.join("open.md").is_file());
+    assert!(shared.join("index.md").is_file());
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    let root = fs::canonicalize(&n.main).unwrap();
+    assert_eq!(
+        json["navigator"][root.to_str().unwrap()]["shared"].as_str(),
+        Some(shared.to_str().unwrap()),
+        "{json}"
+    );
+    let journals = nav_journals(&[&base, &config, &shared, loop_file.parent().unwrap()]);
+    assert!(journals.is_empty(), "{journals:?}");
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_place_recovers_after_kill_with_empty_config_parent() {
+    let (_dir, so) = nav_fault_lib("place-kill-empty-config");
+    let (n, _git) = Navigator::new("navplace-kill-empty-config");
+    let base = fs::canonicalize(n.main.parent().unwrap()).unwrap();
+    let config = base.join("fresh-config");
+    let shared = config.join("shared");
+    let loop_file = config.join("blt/loop.json");
+    assert!(!config.exists());
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["shared", shared.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &config)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", shared.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(shared.join("open.md").is_file());
+    assert!(!shared.join("index.md").exists());
+    child.kill();
+    assert_eq!(child.finish().0, None);
+    let journals = nav_journals(&[&base]);
+    assert_eq!(journals.len(), 2, "{journals:?}");
+    assert!(!loop_file.exists());
+
+    let (code, out, err) = NavChild::spawn(
+        n.command(&n.main, &["place", shared.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &config),
+    )
+    .finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(shared.join("topics").is_dir());
+    assert!(shared.join("open.md").is_file());
+    assert!(shared.join("index.md").is_file());
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    let root = fs::canonicalize(&n.main).unwrap();
+    assert_eq!(
+        json["navigator"][root.to_str().unwrap()]["dir"].as_str(),
+        Some(shared.to_str().unwrap()),
+        "{json}"
+    );
+    let journals = nav_journals(&[&base, &config, &shared, loop_file.parent().unwrap()]);
+    assert!(journals.is_empty(), "{journals:?}");
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_place_recovers_source_notes_with_empty_config_parent() {
+    let (_dir, so) = nav_fault_lib("place-kill-source-empty-config");
+    let (n, _git) = Navigator::new("navplace-kill-source-empty-config");
+    let root = fs::canonicalize(&n.main).unwrap();
+    let base = fs::canonicalize(n.main.parent().unwrap()).unwrap();
+    let config = root.join("cfg");
+    let notes = config.join("notes");
+    let other = base.join("other-notes");
+    let loop_file = config.join("blt/loop.json");
+    set_loop(&n.main, r#"{"navigator": "cfg/notes"}"#);
+    assert!(!config.exists());
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["make"])
+            .env("XDG_CONFIG_HOME", &config)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", notes.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(notes.join("open.md").is_file());
+    assert!(!notes.join("index.md").exists());
+    child.kill();
+    assert_eq!(child.finish().0, None);
+    let journals = nav_journals(&[&root]);
+    assert_eq!(journals.len(), 1, "{journals:?}");
+    let name = journals[0].file_name().unwrap().to_string_lossy();
+    assert!(name.starts_with(".blt-nav-notes-") && name.ends_with(".tmp.active"));
+    assert!(!loop_file.exists());
+
+    let (code, out, err) = NavChild::spawn(
+        n.command(&n.main, &["place", other.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &config),
+    )
+    .finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(other.join("topics").is_dir());
+    assert!(other.join("open.md").is_file());
+    assert!(other.join("index.md").is_file());
+    assert!(!notes.exists());
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    assert_eq!(
+        json["navigator"][root.to_str().unwrap()]["dir"].as_str(),
+        Some(other.to_str().unwrap()),
+        "{json}"
+    );
+    let journals = nav_journals(&[&root, &config, &other, loop_file.parent().unwrap()]);
+    assert!(journals.is_empty(), "{journals:?}");
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_place_retries_after_source_recovery_restores_config_parent() {
+    let (_dir, so) = nav_fault_lib("place-source-retry-restores-config");
+    let (n, _git) = Navigator::new("navplace-source-retry-restores-config");
+    let root = fs::canonicalize(&n.main).unwrap();
+    let base = fs::canonicalize(n.main.parent().unwrap()).unwrap();
+    let notes = root.join("notes");
+    let other_config = base.join("other-config");
+    let old = notes.join("chapters/old");
+    let new = notes.join("chapters/new");
+    let config = old.join("cfg");
+    let sub = old.join("sub");
+    let loop_file = config.join("blt/loop.json");
+    set_loop(&n.main, r#"{"navigator": "notes"}"#);
+
+    let (code, out, err) = NavChild::spawn(
+        n.command(&n.main, &["make"])
+            .env("XDG_CONFIG_HOME", &other_config),
+    )
+    .finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    let (code, out, err) = NavChild::spawn(
+        n.command(&n.main, &["chapter", "old", "Old"])
+            .env("XDG_CONFIG_HOME", &other_config),
+    )
+    .finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    let (code, out, err) = NavChild::spawn(
+        n.command(&n.main, &["use", "old"])
+            .env("XDG_CONFIG_HOME", &other_config),
+    )
+    .finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(old.is_dir());
+    assert!(!config.exists());
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["place", sub.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &config)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", sub.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(sub.join("open.md").is_file());
+    assert!(!sub.join("index.md").exists());
+    child.kill();
+    assert_eq!(child.finish().0, None);
+    assert_eq!(
+        nav_journals(&[&old]).len(),
+        2,
+        "{:?}",
+        nav_journals(&[&old])
+    );
+    assert!(!loop_file.exists());
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["rename", "chapter", "old", "new"])
+            .env("XDG_CONFIG_HOME", &other_config)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", notes.join("current.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(!old.exists());
+    assert!(new.is_dir());
+    assert_eq!(
+        nav_journals(&[&new]).len(),
+        2,
+        "{:?}",
+        nav_journals(&[&new])
+    );
+    child.kill();
+    assert_eq!(child.finish().0, None);
+    assert_eq!(
+        nav_journals(&[&notes]).len(),
+        1,
+        "{:?}",
+        nav_journals(&[&notes])
+    );
+
+    let (code, out, err) = NavChild::spawn(
+        n.command(&n.main, &["place", sub.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &config),
+    )
+    .finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(old.is_dir());
+    assert!(!new.exists());
+    assert!(sub.join("topics").is_dir());
+    assert!(sub.join("open.md").is_file());
+    assert!(sub.join("index.md").is_file());
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    assert_eq!(
+        json["navigator"][root.to_str().unwrap()]["dir"].as_str(),
+        Some(sub.to_str().unwrap()),
+        "{json}"
+    );
+    let journals = nav_journals(&[
+        &notes,
+        &notes.join("chapters"),
+        &old,
+        &config,
+        &sub,
+        loop_file.parent().unwrap(),
+    ]);
+    assert!(journals.is_empty(), "{journals:?}");
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_shared_recovers_when_recovery_deletes_cwd() {
+    let (_dir, so) = nav_fault_lib("shared-kill-cwd");
+    let (n, _git) = Navigator::new("navshared-kill-cwd");
+    let root = fs::canonicalize(&n.main).unwrap();
+    let config = root.join("cfg");
+    let shared = config.join("shared");
+    let loop_file = config.join("blt/loop.json");
+    let command = || {
+        let mut cmd = n.command(&n.main, &["shared", shared.to_str().unwrap()]);
+        cmd.env("XDG_CONFIG_HOME", &config);
+        cmd
+    };
+    assert!(!config.exists());
+
+    let mut child = NavChild::spawn(
+        command()
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", shared.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(shared.join("open.md").is_file());
+    assert!(!shared.join("index.md").exists());
+    child.kill();
+    assert_eq!(child.finish().0, None);
+    assert_eq!(nav_journals(&[&root]).len(), 2);
+    assert!(!loop_file.exists());
+
+    let (code, out, err) = NavChild::spawn(command().current_dir(&shared)).finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(shared.join("topics").is_dir());
+    assert!(shared.join("open.md").is_file());
+    assert!(shared.join("index.md").is_file());
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    assert_eq!(
+        json["navigator"][root.to_str().unwrap()]["shared"].as_str(),
+        Some(shared.to_str().unwrap()),
+        "{json}"
+    );
+    let journals = nav_journals(&[&root, &config, &shared, loop_file.parent().unwrap()]);
+    assert!(journals.is_empty(), "{journals:?}");
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_place_recovers_when_recovery_deletes_cwd() {
+    let (_dir, so) = nav_fault_lib("place-kill-cwd");
+    let (n, _git) = Navigator::new("navplace-kill-cwd");
+    let root = fs::canonicalize(&n.main).unwrap();
+    let config = root.join("cfg");
+    let shared = config.join("shared");
+    let loop_file = config.join("blt/loop.json");
+    assert!(!config.exists());
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["shared", shared.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &config)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", shared.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(shared.join("open.md").is_file());
+    assert!(!shared.join("index.md").exists());
+    child.kill();
+    assert_eq!(child.finish().0, None);
+    assert_eq!(nav_journals(&[&root]).len(), 2);
+    assert!(!loop_file.exists());
+
+    let (code, out, err) = NavChild::spawn(
+        n.command(&n.main, &["place", shared.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &config)
+            .current_dir(&shared),
+    )
+    .finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(shared.join("topics").is_dir());
+    assert!(shared.join("open.md").is_file());
+    assert!(shared.join("index.md").is_file());
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    assert_eq!(
+        json["navigator"][root.to_str().unwrap()]["dir"].as_str(),
+        Some(shared.to_str().unwrap()),
+        "{json}"
+    );
+    let journals = nav_journals(&[&root, &config, &shared, loop_file.parent().unwrap()]);
+    assert!(journals.is_empty(), "{journals:?}");
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
 fn loop_navigator_shared_recovers_after_kill_with_nonempty_parent_dir() {
     let (_dir, so) = nav_fault_lib("shared-kill-nonempty");
 

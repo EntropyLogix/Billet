@@ -717,6 +717,11 @@ fn target<'a>(rest: &'a [&'a [u8]]) -> R<Target<'a>> {
     }
 }
 
+enum Setup {
+    Done,
+    Retry,
+}
+
 struct Nav {
     root: Vec<u8>,
     root_path: PathBuf,
@@ -1659,11 +1664,17 @@ impl Nav {
         Ok(())
     }
 
-    fn shared(&mut self, args: &[&[u8]]) -> R<()> {
+    fn settings_stale(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_some_and(|settings| !settings.current_dir())
+    }
+
+    fn shared(&mut self, args: &[&[u8]]) -> R<Setup> {
         if args.len() == 1 && args[0] == b"--no" {
             self.write_loop_setting("shared", J::Bool(false))?;
             self.emit(b"Shared notes refused\n");
-            return Ok(());
+            return Ok(Setup::Done);
         }
         let [raw] = args else {
             return Err(deny(&[USAGE]));
@@ -1680,6 +1691,9 @@ impl Nav {
         scope
             .recover_notes(self.settings.as_ref())
             .map_err(recovery_failed)?;
+        if self.settings_stale() {
+            return Ok(Setup::Retry);
+        }
         self.scope = Some(scope);
         let mut batch = Batch::new();
         let line = self.setup(&mut batch)?;
@@ -1692,7 +1706,7 @@ impl Nav {
             pin,
         )?;
         self.emit(&cat(&[&line, b"\nShared notes: ", &self.shown, b"\n"]));
-        Ok(())
+        Ok(Setup::Done)
     }
 
     fn talk(&mut self, args: &[&[u8]]) -> R<()> {
@@ -1775,7 +1789,7 @@ impl Nav {
         Ok(())
     }
 
-    fn place(&mut self, arg: &[u8]) -> R<()> {
+    fn place(&mut self, arg: &[u8]) -> R<Setup> {
         if self.loop_file.present && !self.loop_file.problems.is_empty() {
             return Err(deny(&[
                 &cat(&[b"the loop file ", &self.loop_file.path, b" is not valid:"]),
@@ -1787,6 +1801,9 @@ impl Nav {
         source
             .recover_notes(self.settings.as_ref())
             .map_err(recovery_failed)?;
+        if self.settings_stale() {
+            return Ok(Setup::Retry);
+        }
         self.check_pause(&self.dir)?;
         self.text(arg, b"DIR")?;
         let arg = &slashes(arg);
@@ -1840,6 +1857,9 @@ impl Nav {
         notes
             .recover_notes(self.settings.as_ref())
             .map_err(recovery_failed)?;
+        if self.settings_stale() {
+            return Ok(Setup::Retry);
+        }
         self.check_pause(&self.dir)?;
         let mut batch = Batch::new();
         let line = self.setup(&mut batch)?;
@@ -1882,7 +1902,7 @@ impl Nav {
             b"\n",
         ]));
         self.git();
-        Ok(())
+        Ok(Setup::Done)
     }
 
     fn chapter(&mut self, name: &[u8], text: &[u8]) -> R<()> {
@@ -2532,13 +2552,16 @@ fn lock_failed(err: AtPath) -> u8 {
     ])])
 }
 
-fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
-    let raw_bytes: Vec<Vec<u8>> = args.iter().map(|a| a.as_encoded_bytes().to_vec()).collect();
-    let here = issue::working_dir_and_tools()?;
-    let (root_path, blt_dir) = issue::locate(&here)?;
-    let root = path_bytes(&root_path).into_owned();
+fn load_nav(
+    raw_bytes: &[Vec<u8>],
+    self_path: &Path,
+    root_path: &Path,
+    blt_dir: Option<&[u8]>,
+    placing: bool,
+) -> R<Nav> {
+    let root = path_bytes(root_path).into_owned();
     let loop_name = issue::loop_name(self_path);
-    let config = config::read_project(&root_path, blt_dir.as_deref());
+    let config = config::read_project(root_path, blt_dir);
     if !config.problems.is_empty() {
         return Err(deny(&[
             &cat(&[&config.shown, b" is not valid:"]),
@@ -2546,7 +2569,6 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
             &cat(&[b"Next: the person runs ", &loop_name, b" config"]),
         ]));
     }
-    let placing = raw_bytes.len() == 2 && raw_bytes.first().is_some_and(|word| word == b"place");
     let path = config::loop_file_path()
         .and_then(|path| real(&path_bytes(&root_path.join(os_from_bytes(&path)))));
     let settings = match path {
@@ -2570,13 +2592,13 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         },
         None => None,
     };
-    let loop_file = config::read_loop_file(&root_path, "");
+    let loop_file = config::read_loop_file(root_path, "");
     let mut nav = Nav {
         root,
-        root_path,
+        root_path: root_path.to_path_buf(),
         scope: None,
         settings,
-        blt_dir,
+        blt_dir: blt_dir.map(<[u8]>::to_vec),
         self_path: self_path.to_path_buf(),
         loop_name,
         config,
@@ -2623,7 +2645,7 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         None if settings_command || channel_command => canonical_allow_missing(&fsp(&dir))
             .map(|path| path_bytes(&path).into_owned())
             .unwrap_or(dir),
-        None => match route_request(&raw_bytes) {
+        None => match route_request(raw_bytes) {
             Route::Shared(_) | Route::CrossRefused(_) => canonical_allow_missing(&fsp(&dir))
                 .map(|path| path_bytes(&path).into_owned())
                 .unwrap_or(dir),
@@ -2635,6 +2657,42 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
             }
         },
     };
+    Ok(nav)
+}
+
+fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
+    let raw_bytes: Vec<Vec<u8>> = args.iter().map(|a| a.as_encoded_bytes().to_vec()).collect();
+    let here = issue::working_dir_and_tools()?;
+    let (root_path, blt_dir) = issue::locate(&here)?;
+    if let Some((first, rest)) = raw_bytes.split_first()
+        && first == b"shared"
+    {
+        let rest: Vec<&[u8]> = rest.iter().map(Vec::as_slice).collect();
+        loop {
+            let mut nav = load_nav(&raw_bytes, self_path, &root_path, blt_dir.as_deref(), false)?;
+            match nav.shared(&rest)? {
+                Setup::Done => return Ok(()),
+                Setup::Retry => continue,
+            }
+        }
+    }
+    if let [first, arg] = raw_bytes.as_slice()
+        && first == b"place"
+    {
+        loop {
+            let mut nav = load_nav(&raw_bytes, self_path, &root_path, blt_dir.as_deref(), true)?;
+            nav.shown = nav.show(&nav.dir);
+            match nav.place(arg)? {
+                Setup::Done => return Ok(()),
+                Setup::Retry => continue,
+            }
+        }
+    }
+    let mut nav = load_nav(&raw_bytes, self_path, &root_path, blt_dir.as_deref(), false)?;
+    let settings_command = raw_bytes.first().is_some_and(|word| word == b"talk");
+    let channel_command = raw_bytes
+        .first()
+        .is_some_and(|word| matches!(word.as_slice(), b"say" | b"inbox"));
     let route = route_request(&raw_bytes);
     let mut routed = raw_bytes.clone();
     let cross_topic = match &route {
@@ -2683,10 +2741,10 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"close", b"reopen",
     ];
     let is_cross = cross_topic.is_some() || cross_chapter.is_some();
-    if !placing && !settings_command {
+    if !settings_command {
         nav.settings = None;
     }
-    if !placing && !settings_command && !channel_command && !is_cross {
+    if !settings_command && !channel_command && !is_cross {
         let scope = Scope::notes(&nav.dir, None).map_err(lock_failed)?;
         scope.recover_notes(None).map_err(recovery_failed)?;
         nav.scope = Some(scope);
@@ -2717,8 +2775,6 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     match first {
         b"" => usage(),
         b"make" if rest.is_empty() => nav.make(),
-        b"place" if rest.len() == 1 => nav.place(rest[0]),
-        b"shared" => nav.shared(rest),
         b"talk" => nav.talk(rest),
         b"say" => nav.say(rest, rest.first().is_some_and(|arg| *arg == b"--allow")),
         b"inbox" => nav.inbox(rest),

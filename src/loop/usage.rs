@@ -1,3 +1,5 @@
+mod zones;
+
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::fs;
@@ -488,10 +490,10 @@ fn parse_posix_tz(spec: &str) -> Option<PosixTz> {
 }
 
 fn builtin_zone(name: &str) -> Option<Zone> {
-    match name {
-        "Europe/Warsaw" => parse_posix_tz("CET-1CEST,M3.5.0,M10.5.0/3").map(Zone::Posix),
-        _ => None,
-    }
+    let index = zones::ZONES
+        .binary_search_by(|entry| entry.0.cmp(name))
+        .ok()?;
+    parse_posix_tz(zones::ZONES[index].1).map(Zone::Posix)
 }
 
 fn zone_by_name(name: &str) -> Option<Zone> {
@@ -1558,8 +1560,8 @@ pub(crate) fn pi_role_failed(log: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        builtin_zone, pi_role_failed, pi_role_failed_bytes, usage_limit, usage_limit_bytes,
-        usage_limit_scan_bytes, usage_limit_scan_bytes_at,
+        builtin_zone, parse_posix_tz, pi_role_failed, pi_role_failed_bytes, usage_limit,
+        usage_limit_bytes, usage_limit_scan_bytes, usage_limit_scan_bytes_at, zones,
     };
     use std::env;
     use std::fs;
@@ -1841,7 +1843,7 @@ mod tests {
                 None,
             ),
             (
-                "You've hit your 5-hour limit · resets 10:10am (America/Toronto)\n",
+                "You've hit your 5-hour limit · resets 10:10am (America/Nowhere)\n",
                 now,
                 None,
             ),
@@ -1854,8 +1856,104 @@ mod tests {
         let warsaw = builtin_zone("Europe/Warsaw").expect("warsaw builtin");
         assert_eq!(warsaw.offset_at(1_792_889_999), 7200);
         assert_eq!(warsaw.offset_at(1_792_890_000), 3600);
-        assert!(builtin_zone("America/Toronto").is_none());
+        assert!(builtin_zone("America/Nowhere").is_none());
         assert!(builtin_zone("No/SuchZone").is_none());
+    }
+
+    #[test]
+    fn builtin_zones_parse_every_rule() {
+        assert_eq!(zones::ZONES.len(), 598);
+        assert!(zones::ZONES.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for (name, rule) in zones::ZONES {
+            assert!(parse_posix_tz(rule).is_some(), "{name}: {rule}");
+            assert!(builtin_zone(name).is_some(), "{name}");
+        }
+        let reference = 1_800_000_000;
+        for (name, same_as) in [
+            ("US/Pacific", "America/Los_Angeles"),
+            ("Asia/Calcutta", "Asia/Kolkata"),
+            ("UTC", "Etc/UTC"),
+        ] {
+            let zone = builtin_zone(name).expect(name);
+            let other = builtin_zone(same_as).expect(same_as);
+            assert_eq!(zone.offset_at(reference), other.offset_at(reference));
+        }
+        assert!(builtin_zone("No/SuchZone").is_none());
+    }
+
+    #[test]
+    fn parse_posix_tz_reads_all_footer_forms() {
+        let kathmandu = parse_posix_tz("<+0545>-5:45").expect("angle name and minutes");
+        assert_eq!(kathmandu.offset_at(1_800_000_000), 20_700);
+        let no_dst = parse_posix_tz("IST-5:30").expect("no summer time");
+        assert_eq!(no_dst.offset_at(1_800_000_000), 19_800);
+        let utc = parse_posix_tz("UTC0").expect("utc");
+        assert_eq!(utc.offset_at(1_800_000_000), 0);
+        let sydney = parse_posix_tz("AEST-10AEDT,M10.1.0,M4.1.0/3").expect("southern");
+        assert_eq!(sydney.offset_at(1_799_971_200), 39_600);
+        assert_eq!(sydney.offset_at(1_815_609_600), 36_000);
+        let nuuk = parse_posix_tz("<-02>2<-01>,M3.5.0/-1,M10.5.0/0").expect("negative time");
+        assert_eq!(nuuk.offset_at(1_774_745_999), -7_200);
+        assert_eq!(nuuk.offset_at(1_774_746_000), -3_600);
+        let jerusalem = parse_posix_tz("IST-2IDT,M3.4.4/26,M10.5.0").expect("over 24 hours");
+        assert_eq!(jerusalem.offset_at(1_774_569_599), 7_200);
+        assert_eq!(jerusalem.offset_at(1_774_569_600), 10_800);
+    }
+
+    #[test]
+    fn builtin_zones_read_written_summer_offsets() {
+        for (name, january, july) in [
+            ("Australia/Lord_Howe", 39_600, 37_800),
+            ("Antarctica/Troll", 0, 7_200),
+        ] {
+            let zone = builtin_zone(name).expect(name);
+            assert_eq!(zone.offset_at(1_800_000_000), january, "{name} January");
+            assert_eq!(zone.offset_at(1_815_600_000), july, "{name} July");
+        }
+    }
+
+    #[test]
+    fn usage_limit_reads_reset_clocks_in_multiple_zones_and_seasons() {
+        for (zone, recorded_at, expected) in [
+            ("America/New_York", 1_799_991_000, 1_800_025_800),
+            ("America/New_York", 1_815_625_800, 1_815_660_600),
+            ("America/Los_Angeles", 1_800_001_800, 1_800_036_600),
+            ("America/Los_Angeles", 1_815_636_600, 1_815_671_400),
+            ("Europe/London", 1_799_973_000, 1_800_007_800),
+            ("Europe/London", 1_815_607_800, 1_815_642_600),
+            ("Asia/Kolkata", 1_799_953_200, 1_799_988_000),
+            ("Asia/Kolkata", 1_815_591_600, 1_815_626_400),
+            ("Asia/Kathmandu", 1_799_952_300, 1_799_987_100),
+            ("Asia/Kathmandu", 1_815_590_700, 1_815_625_500),
+            ("Australia/Sydney", 1_799_933_400, 1_799_968_200),
+            ("Australia/Sydney", 1_815_575_400, 1_815_610_200),
+            ("America/Sao_Paulo", 1_799_983_800, 1_800_018_600),
+            ("America/Sao_Paulo", 1_815_622_200, 1_815_657_000),
+            ("UTC", 1_799_973_000, 1_800_007_800),
+            ("UTC", 1_815_611_400, 1_815_646_200),
+        ] {
+            let line = format!("You've hit your 5-hour limit · resets 10:10am ({zone})\n");
+            let got = usage_limit_scan_bytes(line.as_bytes(), false, recorded_at)
+                .expect(&line)
+                .reset_at;
+            assert_eq!(got, Some(expected), "{line}");
+        }
+    }
+
+    #[test]
+    fn usage_limit_reads_reset_clock_on_zone_change_days() {
+        for (zone, clock, recorded_at, expected) in [
+            ("America/New_York", "4:00am", 1_805_004_000, 1_805_011_200),
+            ("America/New_York", "4:00am", 1_825_563_600, 1_825_578_000),
+            ("Australia/Sydney", "10:10am", 1_806_764_400, 1_806_797_400),
+            ("Australia/Sydney", "10:10am", 1_822_489_200, 1_822_518_600),
+        ] {
+            let line = format!("You've hit your 5-hour limit · resets {clock} ({zone})\n");
+            let got = usage_limit_scan_bytes(line.as_bytes(), false, recorded_at)
+                .expect(&line)
+                .reset_at;
+            assert_eq!(got, Some(expected), "{line}");
+        }
     }
 
     #[test]

@@ -703,7 +703,7 @@ impl Stop {
         if kind.is_empty() {
             return None;
         }
-        Some(Stop {
+        let mut stop = Stop {
             kind,
             detail: str_field("detail"),
             round: str_field("round"),
@@ -720,7 +720,33 @@ impl Stop {
                 .and_then(Value::as_str)
                 .map(str::to_string),
             occurrence: str_field("occurrence"),
-        })
+        };
+        stop.add_changes_needed_accept();
+        Some(stop)
+    }
+
+    fn add_changes_needed_accept(&mut self) {
+        if self.kind != "changes needed" {
+            return;
+        }
+        let expected = self.commands.iter().find_map(|command| {
+            let (prefix, rest) = command.rsplit_once(" answer ")?;
+            let id = rest
+                .strip_suffix(" rework --reason TEXT")
+                .or_else(|| rest.strip_suffix(" stop --reason TEXT"))?;
+            Some(format!("{prefix} accept {id} --reason TEXT"))
+        });
+        let accept = match expected {
+            Some(accept) if self.commands.iter().any(|item| item == &accept) => accept,
+            Some(accept) => {
+                self.commands.insert(0, accept.clone());
+                accept
+            }
+            None => return,
+        };
+        if !self.next.split(", or ").any(|part| part == accept) {
+            self.next = self.commands.join(", or ");
+        }
     }
 }
 
@@ -728,6 +754,34 @@ pub(crate) fn read_stop(state: &SessionState) -> Option<Stop> {
     let bytes = fs::read(stop_path(state)).ok()?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
     Stop::from_value(&value)
+}
+
+fn changes_needed_round_accepted(issue: &Issue) -> bool {
+    issue.rounds > issue.reopen_rounds && {
+        let decision = issue.path(&format!(
+            "review/{}/decision.md",
+            status::round_name(issue.rounds)
+        ));
+        decision.is_file() && issue::verdict(&decision) == "accepted"
+    }
+}
+
+pub(crate) fn stale_changes_needed_stop(issue: &Issue, stop: &Stop) -> bool {
+    stop.kind == "changes needed"
+        && stop.round == format!("{:02}", issue.rounds)
+        && changes_needed_round_accepted(issue)
+}
+
+pub(crate) fn active_stop(issue: &Issue, state: &SessionState) -> Option<Stop> {
+    read_stop(state).filter(|stop| !stale_changes_needed_stop(issue, stop))
+}
+
+pub(crate) fn open_changes_needed_stop(issue: &Issue, state: &SessionState) -> bool {
+    active_stop(issue, state).is_some_and(|stop| {
+        stop.kind == "changes needed"
+            && stop.round == format!("{:02}", issue.rounds)
+            && stop.role.is_none()
+    })
 }
 
 static STOP_OCCURRENCE: AtomicU64 = AtomicU64::new(0);
@@ -1060,6 +1114,40 @@ pub(crate) fn clear_answer(state: &SessionState) {
     let _ = fs::remove_file(answer_path(state));
 }
 
+pub(crate) fn answer_for_changes_needed_stop(issue: &Issue, answer: &AnswerFile) -> bool {
+    matches!(answer.answer.as_str(), "rework" | "stop")
+        && answer.stop_kind == "changes needed"
+        && answer.stop_round == format!("{:02}", issue.rounds)
+        && answer.stop_role.is_none()
+}
+
+pub(crate) fn obsolete_changes_needed_answer(issue: &Issue, answer: &AnswerFile) -> bool {
+    answer_for_changes_needed_stop(issue, answer) && changes_needed_round_accepted(issue)
+}
+
+const CHANGES_NEEDED_REWORK_KEY: &str = "changes-needed-rework";
+
+fn changes_needed_rework_token(state: &SessionState, round: &str) -> String {
+    let run_id = state.run_value("run-id").unwrap_or_default();
+    format!("{run_id}|{round}")
+}
+
+pub(crate) fn record_changes_needed_rework(state: &SessionState, round: &str) -> io::Result<()> {
+    progress_set(
+        state,
+        CHANGES_NEEDED_REWORK_KEY,
+        &changes_needed_rework_token(state, round),
+    )
+}
+
+pub(crate) fn changes_needed_rework_taken(issue: &Issue, state: &SessionState) -> bool {
+    if state.run_kind() != "cruise" {
+        return false;
+    }
+    let expected = changes_needed_rework_token(state, &format!("{:02}", issue.rounds));
+    progress_get(state, CHANGES_NEEDED_REWORK_KEY).as_deref() == Some(expected.as_str())
+}
+
 pub(crate) fn render_stop_block(id: &str, stop: &Stop) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(format!("Stop: {id} round {}: {}", stop.round, stop.kind).as_bytes());
@@ -1106,20 +1194,21 @@ pub(crate) fn answer_stop(
     answers: &[&str],
 ) -> Stop {
     let loop_cmd = loop_command_owned(issue, loop_name);
-    let commands: Vec<String> = answers
-        .iter()
-        .map(|answer| match (kind, *answer) {
-            ("preparation", "prepare") => format!(
-                "{loop_cmd} answer {} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT",
-                issue.id
-            ),
-            ("auditors", "prepare") => format!(
-                "{loop_cmd} answer {} prepare auditors=lead|extra --reason TEXT",
-                issue.id
-            ),
-            _ => format!("{loop_cmd} answer {} {answer} --reason TEXT", issue.id),
-        })
-        .collect();
+    let mut commands: Vec<String> = Vec::new();
+    if kind == "changes needed" {
+        commands.push(format!("{loop_cmd} accept {} --reason TEXT", issue.id));
+    }
+    commands.extend(answers.iter().map(|answer| match (kind, *answer) {
+        ("preparation", "prepare") => format!(
+            "{loop_cmd} answer {} prepare designer=needed|no|done architect=needed|no|done contract-audit=needed|no|done auditors=lead|extra --reason TEXT",
+            issue.id
+        ),
+        ("auditors", "prepare") => format!(
+            "{loop_cmd} answer {} prepare auditors=lead|extra --reason TEXT",
+            issue.id
+        ),
+        _ => format!("{loop_cmd} answer {} {answer} --reason TEXT", issue.id),
+    }));
     let next = commands.join(", or ");
     Stop {
         kind: kind.to_string(),
@@ -1887,6 +1976,17 @@ pub(crate) fn write_queue(paths: &CruisePaths, ids: &[String]) -> io::Result<()>
     write_ids(&paths.queue, ids)
 }
 
+pub(crate) fn in_active_run(issue: &Issue, state: &SessionState) -> bool {
+    if state.run_state() != "running" || state.run_value("engine").as_deref() != Some("1") {
+        return false;
+    }
+    match state.run_kind().as_str() {
+        "work" => true,
+        "cruise" => in_live_cruise_run(issue, state),
+        _ => false,
+    }
+}
+
 pub(crate) fn in_live_cruise_run(issue: &Issue, state: &SessionState) -> bool {
     let Some(hash_dir) = state.dir.parent() else {
         return false;
@@ -2044,7 +2144,7 @@ pub(crate) fn wait_work(
         if text::lines(&new).any(|line| line.starts_with(b"Stop: ")) {
             break;
         }
-        if read_stop(&state).is_some() {
+        if active_stop(&run.issue, &state).is_some() {
             break;
         }
         if running_pid(&work_pid_path(&state)).is_none() && !end_path.is_file() {
@@ -2058,7 +2158,8 @@ pub(crate) fn wait_work(
     if end_path.is_file() {
         ended = true;
     }
-    let mut stop = settled_stop(&state)?;
+    let mut stop =
+        settled_stop(&state)?.filter(|stop| !stale_changes_needed_stop(&run.issue, stop));
     let events = if ended {
         consume_events_strict(&events_path, &offset_path)?
     } else {
@@ -2066,7 +2167,7 @@ pub(crate) fn wait_work(
     };
     let saw_stop = text::lines(&events.text).any(|line| line.starts_with(b"Stop: "));
     if stop.is_none() && saw_stop {
-        stop = read_stop(&state);
+        stop = active_stop(&run.issue, &state);
     }
     let mut out = Vec::new();
     out.extend_from_slice(&events.text);
@@ -2187,7 +2288,7 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
         };
         let mut all = seen.clone();
         all.extend_from_slice(&new);
-        let stopped = read_stop(&state).is_some() || own_stop(&all);
+        let stopped = active_stop(&run.issue, &state).is_some() || own_stop(&all);
         let other_runs = !stopped && own_final(&all) && !end_due(&all);
         if stopped || other_runs || timed_out {
             if !stopped && !timed_out {
@@ -2208,7 +2309,7 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
             saw_stop = own_stop(&seen);
             if !timed_out
                 && !saw_stop
-                && read_stop(&state).is_none()
+                && active_stop(&run.issue, &state).is_none()
                 && own_final(&seen)
                 && end_due(&seen)
             {
@@ -2245,7 +2346,8 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
         seen_stops.extend(batch.stops);
         end_hold = Some(end);
     }
-    let mut stop = settled_stop(&state)?;
+    let mut stop =
+        settled_stop(&state)?.filter(|stop| !stale_changes_needed_stop(&run.issue, stop));
     let mut end_seen = false;
     if stop.is_some() {
         if !ended {
@@ -2261,7 +2363,7 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
         }
         saw_stop = own_stop(&seen);
     } else if saw_stop {
-        stop = read_stop(&state);
+        stop = active_stop(&run.issue, &state);
     }
     if !ended && (end_seen || paths.end.is_file()) {
         let mut end = take_cruise_end(&paths, run_id.as_deref(), &offset_path)?;

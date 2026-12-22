@@ -14042,6 +14042,14 @@ EOF
     docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
     rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
     round=$(basename "$rounddir" | sed 's/^round-//')
+    if [ "$round" = 02 ] && [ -n "${CRUISE_DEV_R02_GATE:-}" ]; then
+      touch "$CRUISE_DEV_R02_GATE"
+      n=0
+      while [ ! -e "$FAKE_DIR/gate-open" ] && [ "$n" -lt 1800 ]; do
+        sleep 0.1
+        n=$((n + 1))
+      done
+    fi
     for item in ${CRUISE_LIMIT_ROUND:-}; do
       if [ "$item" = "dev:$name:$round" ]; then
         print_usage_limit
@@ -14408,7 +14416,7 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
     );
     assert!(
         first.contains(&format!(
-            "Stop: {id} round 01: changes needed: P1 1, P2 1\n  Decision: {decision}\n  Answer:   blt-loop answer {id} rework --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+            "Stop: {id} round 01: changes needed: P1 1, P2 1\n  Decision: {decision}\n  Answer:   blt-loop accept {id} --reason TEXT\n            blt-loop answer {id} rework --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
         )),
         "{first}"
     );
@@ -14475,6 +14483,144 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
     assert!(second.contains(&format!("Closed {id}: ")), "{second}");
     assert!(second.ends_with("Next: none\n"), "{second}");
     assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_accepts_a_changes_needed_stop() {
+    let s = cruise_setup(
+        "cruise-accept-changes",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise accept changes");
+    let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    let decision = format!(".blt/docs/{key}/review/round-01/decision.md");
+    assert!(
+        first.contains(&format!(
+            "Stop: {id} round 01: changes needed: P1 1, P2 1\n  Decision: {decision}\n  Answer:   blt-loop accept {id} --reason TEXT\n            blt-loop answer {id} rework --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{first}"
+    );
+    let out = s.ok(
+        &[
+            "accept",
+            &id,
+            "--reason",
+            "cruise.accept 12: accept the P2 test gap",
+            "--by",
+            "navigator",
+        ],
+        &[],
+    );
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with changes not done: cruise.accept 12: accept the P2 test gap\nNext: blt-loop close {id}\n"
+        )
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "review");
+    let decision_text = fs::read_to_string(s.main.join(&decision)).unwrap();
+    assert!(
+        decision_text.contains("## Verdict\n\naccepted\n"),
+        "{decision_text}"
+    );
+    assert!(
+        decision_text.contains(
+            "The navigator accepted this round with changes not done: cruise.accept 12: accept the P2 test gap"
+        ),
+        "{decision_text}"
+    );
+    assert!(
+        decision_text.contains("Changes not done:\n- D1 (P1) Fix the check\n- D2 (P2) Add a test"),
+        "{decision_text}"
+    );
+    let second = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        second.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{second}"
+    );
+    assert!(
+        second.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{second}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_ignores_a_stale_changes_needed_stop_after_accept() {
+    let s = cruise_setup(
+        "cruise-stale-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise stale stop");
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        first.contains(&format!("Stop: {id} round 01: changes needed")),
+        "{first}"
+    );
+    let state = state_dir_of(&s, &id);
+    let stop = fs::read(state.join("stop")).unwrap();
+    let out = s.ok(
+        &[
+            "accept",
+            &id,
+            "--reason",
+            "take the P2 test gaps",
+            "--by",
+            "navigator",
+        ],
+        &[],
+    );
+    assert!(
+        out.contains(&format!("Next: blt-loop close {id}\n")),
+        "{out}"
+    );
+    fs::write(state.join("stop"), &stop).unwrap();
+    let status = s.ok(&["status", &id], &[]);
+    assert!(!status.contains(&format!("Stop: {id}")), "{status}");
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {id} (the closer integrates and closes it)\n"
+        )),
+        "{status}"
+    );
+    let second = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        second.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{second}"
+    );
+    assert!(
+        second.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{second}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let notes = show_value(&s.main, &id)["notes"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        notes
+            .matches("accepted round 01 with changes not done")
+            .count(),
+        1,
+        "{notes}"
+    );
 }
 
 #[cfg(unix)]
@@ -60192,26 +60338,13 @@ fn loop_accept_refusals_leave_files_unchanged() {
     assert_eq!(accept_state(&c), snap);
 
     let decision = c.round().join("decision.md");
-    for (set, verdict, next) in [
-        (
-            "changes needed",
-            "changes needed",
-            format!("blt-loop audit {id} (the lead returns it with blt rework)"),
+    set_verdict(&decision, "");
+    check(
+        &["accept", id, "--reason", "x"],
+        &format!(
+            "blt-loop: the round-01 decision of {id} is \"in progress\", not \"accepted\".\nNext: blt-loop audit {id} (the lead continues the round)\n"
         ),
-        (
-            "",
-            "in progress",
-            format!("blt-loop audit {id} (the lead continues the round)"),
-        ),
-    ] {
-        set_verdict(&decision, set);
-        check(
-            &["accept", id, "--reason", "x"],
-            &format!(
-                "blt-loop: the round-01 decision of {id} is \"{verdict}\", not \"accepted\".\nNext: {next}\n"
-            ),
-        );
-    }
+    );
     set_verdict(&decision, "accepted");
     assert_eq!(accept_state(&c), snap);
 
@@ -60568,6 +60701,263 @@ fn loop_accept_round_without_tree_goes_to_lead() {
             c.id
         )
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_round_without_cruise() {
+    let c = Closer::new("accept-changes-direct", "main", false, true, false);
+    let other_key = Path::new(&c.other_file)
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let no_round = show_value(&c.root, &other_key)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&c.root, &["claim", &no_round, "--by", "dev"]);
+    let status = c.loop_ok(&["status", &no_round]);
+    let next = status
+        .lines()
+        .find(|line| line.starts_with("Next: "))
+        .unwrap();
+    let refused = c.blt_loop(&["accept", &no_round, "--reason", "x"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        format!("blt-loop: {no_round} is claimed: there is no review round to accept.\n{next}\n")
+    );
+    ok(&c.root, &["unclaim", &no_round]);
+    let decision = c.round().join("decision.md");
+    fs::write(
+        &decision,
+        format!(
+            "# Decision: {}, round 01\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P1) Fix the check\n\n- Change: fix it\n- Where: src/lib.rs\n- Done when: test passes\n\n### D2 (P2) Add a test\n\n- Change: add test\n- Where: tests/cli.rs\n- Done when: test passes\n\n## Rejected points\n",
+            c.id
+        ),
+    )
+    .unwrap();
+    ok(
+        &c.root,
+        &["rework", &c.id, "--reason", "round 01: see decision"],
+    );
+    assert_eq!(show_value(&c.root, &c.id)["status"], "claimed");
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "only the P2 test gap"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with changes not done: only the P2 test gap\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    let issue = show_value(&c.root, &c.id);
+    assert_eq!(issue["status"], "review");
+    let notes = issue["notes"].as_str().unwrap();
+    assert!(
+        notes.contains("person: accepted round 01 with changes not done: only the P2 test gap"),
+        "{notes}"
+    );
+    let text = fs::read_to_string(&decision).unwrap();
+    assert!(text.contains("## Verdict\n\naccepted\n"), "{text}");
+    assert!(
+        text.contains("The person accepted this round with changes not done: only the P2 test gap"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Changes not done:\n- D1 (P1) Fix the check\n- D2 (P2) Add a test"),
+        "{text}"
+    );
+    assert!(text.contains("### D1 (P1) Fix the check"), "{text}");
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {} (the closer integrates and closes it)\n",
+            c.id
+        )),
+        "{status}"
+    );
+    let role = c.close();
+    for (n, command) in c.steps(&role) {
+        c.run_step(n, &command);
+    }
+    c.assert_closed();
+}
+
+#[cfg(unix)]
+fn changes_needed_decision(c: &Closer, rework: bool) {
+    let decision = c.round().join("decision.md");
+    fs::write(
+        &decision,
+        format!(
+            "# Decision: {}, round 01\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P1) Fix the check\n\n- Change: fix it\n- Where: src/lib.rs\n- Done when: test passes\n\n### D2 (P2) Add a test\n\n- Change: add test\n- Where: tests/cli.rs\n- Done when: test passes\n\n## Rejected points\n",
+            c.id
+        ),
+    )
+    .unwrap();
+    if rework {
+        ok(
+            &c.root,
+            &["rework", &c.id, "--reason", "round 01: see decision"],
+        );
+    }
+}
+
+#[cfg(unix)]
+fn accept_state_dir(c: &Closer) -> PathBuf {
+    let root = fs::canonicalize(&c.root).unwrap();
+    let hash = fp_hash_stdin(&c.root, root.as_os_str().as_encoded_bytes());
+    c.d.join("xdg/blt-loop").join(&hash[..16]).join(&c.key)
+}
+
+#[cfg(unix)]
+fn write_accept_stop(c: &Closer, kind: &str, round: &str) -> PathBuf {
+    let dir = accept_state_dir(c);
+    fs::create_dir_all(&dir).unwrap();
+    let stop = json!({
+        "kind": kind,
+        "detail": "",
+        "round": round,
+        "lines": [],
+        "answers": ["rework", "stop"],
+        "commands": [],
+        "next": format!("answer {}", c.id),
+        "question": null,
+        "role": null,
+        "occurrence": "test"
+    });
+    let path = dir.join("stop");
+    fs::write(&path, serde_json::to_vec(&stop).unwrap()).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_round_still_in_review() {
+    let c = Closer::new("accept-changes-review", "main", false, true, false);
+    changes_needed_decision(&c, false);
+    let decision = c.round().join("decision.md");
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    let journal = c.root.join(".blt/.accept.tmp-transaction");
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "only the P2 test gap"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with changes not done: only the P2 test gap\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    let issue = show_value(&c.root, &c.id);
+    assert_eq!(issue["status"], "review");
+    let notes = issue["notes"].as_str().unwrap();
+    assert!(
+        notes.contains("person: accepted round 01 with changes not done: only the P2 test gap"),
+        "{notes}"
+    );
+    let text = fs::read_to_string(&decision).unwrap();
+    assert!(text.contains("## Verdict\n\naccepted\n"), "{text}");
+    assert!(
+        text.contains("The person accepted this round with changes not done: only the P2 test gap"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Changes not done:\n- D1 (P1) Fix the check\n- D2 (P2) Add a test"),
+        "{text}"
+    );
+    assert!(!journal.exists());
+    ok(
+        &c.root,
+        &["note", &c.id, "--by", "dev", "after the acceptance"],
+    );
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {} (the closer integrates and closes it)\n",
+            c.id
+        )),
+        "{status}"
+    );
+    let role = c.close();
+    for (n, command) in c.steps(&role) {
+        c.run_step(n, &command);
+    }
+    c.assert_closed();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_round_checks_handoff_code() {
+    let s = cruise_setup(
+        "accept-changes-stale-code",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Accept changes stale code");
+    let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        first.contains(&format!("Stop: {id} round 01: changes needed")),
+        "{first}"
+    );
+    let handoff = round_handoff(&s.main, &id, 1);
+    let handoff_text = fs::read_to_string(&handoff).unwrap();
+    let worktree = handoff_text
+        .lines()
+        .find_map(|line| line.strip_prefix("Worktree: "))
+        .unwrap()
+        .to_string();
+    let code = Path::new(&worktree).join("code.txt");
+    let original = fs::read(&code).unwrap();
+    let decision = s
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+    let decision_before = fs::read(&decision).unwrap();
+    let state = state_dir_of(&s, &id);
+    let stop_before = fs::read(state.join("stop")).unwrap();
+    let issue_before = show_value(&s.main, &id);
+    fs::write(&code, b"changed after handoff\n").unwrap();
+    let out = s.run(
+        &["accept", &id, "--reason", "take the reviewed round as is"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        err,
+        format!(
+            "blt-loop: the code of {id} is not the code of the round-01 handoff.\nNext: a person restores the worktree code, then runs this command again\n"
+        ),
+        "{err}"
+    );
+    assert_eq!(fs::read(&decision).unwrap(), decision_before);
+    assert_eq!(fs::read(state.join("stop")).unwrap(), stop_before);
+    let issue_after = show_value(&s.main, &id);
+    assert_eq!(issue_after["status"], "claimed");
+    assert_eq!(issue_after["notes"], issue_before["notes"]);
+    assert!(!s.main.join(".blt/.accept.tmp-transaction").exists());
+    fs::write(&code, &original).unwrap();
+    let out = s.ok(
+        &["accept", &id, "--reason", "take the reviewed round as is"],
+        &[],
+    );
+    assert!(
+        out.contains(&format!("Next: blt-loop close {id}\n")),
+        "{out}"
+    );
+    let second = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        second.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{second}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
 }
 
 #[cfg(unix)]
@@ -62004,6 +62394,1214 @@ fn loop_accept_recovers_a_stopped_or_failed_save() {
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(c.root.join(".blt/.accept.tmp-transaction").is_file());
     accept_saved(&c, "01");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_round_keeps_other_stop() {
+    let c = Closer::new("accept-changes-other-stop", "main", false, true, false);
+    changes_needed_decision(&c, true);
+    let stop_path = write_accept_stop(&c, "preparation", "01");
+    let stop_bytes = fs::read(&stop_path).unwrap();
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "only the P2 test gap"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with changes not done: only the P2 test gap\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    assert_eq!(fs::read(&stop_path).unwrap(), stop_bytes);
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(
+        status.contains(&format!("Stop: {} round 01: preparation\n", c.id)),
+        "{status}"
+    );
+    let refused = c.blt_loop(&["accept", &c.id, "--reason", "again"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert_eq!(fs::read(&stop_path).unwrap(), stop_bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_stop_removal_failure_retries() {
+    let c = Closer::new("accept-changes-stop-fail", "main", false, true, false);
+    changes_needed_decision(&c, true);
+    let stop_path = write_accept_stop(&c, "changes needed", "01");
+    let state = stop_path.parent().unwrap().to_path_buf();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "only the P2 test gap"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with changes not done: only the P2 test gap\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(stop_path.is_file());
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(!status.contains("Stop:"), "{status}");
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {} (the closer integrates and closes it)\n",
+            c.id
+        )),
+        "{status}"
+    );
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "only the P2 test gap"]);
+    assert!(
+        out.starts_with(&format!(
+            "the acceptance of {} is already saved.\nNext: ",
+            c.id
+        )),
+        "{out}"
+    );
+    assert!(!stop_path.exists());
+    let notes = show_value(&c.root, &c.id)["notes"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        notes
+            .matches("accepted round 01 with changes not done")
+            .count(),
+        1,
+        "{notes}"
+    );
+    let text = fs::read_to_string(c.round().join("decision.md")).unwrap();
+    assert_eq!(text.matches("only the P2 test gap").count(), 1, "{text}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_accept_changes_needed_recovery_replaces_once() {
+    let (_dir, so) = accept_fault_lib("changes-recover-once");
+    let c = Closer::new("accept-changes-recover-once", "main", false, true, false);
+    changes_needed_decision(&c, true);
+    let decision = c.round().join("decision.md");
+    let journal = c.root.join(".blt/.accept.tmp-transaction");
+    let args = ["accept", c.id.as_str(), "--reason", "only the P2 test gap"];
+    let o = accept_fault(
+        &c,
+        &so,
+        &[
+            ("BLT_TEST_ACCEPT_FAIL_AT", decision.to_str().unwrap()),
+            ("BLT_TEST_ACCEPT_EXIT", "86"),
+        ],
+        &args,
+    );
+    assert_eq!(o.status.code(), Some(86), "{o:?}");
+    assert!(journal.is_file());
+    let interrupted = fs::read_to_string(&decision).unwrap();
+    assert!(
+        interrupted.contains("## Verdict\n\naccepted\n"),
+        "{interrupted}"
+    );
+    assert!(
+        interrupted.contains("Changes not done:\n- D1 (P1) Fix the check\n- D2 (P2) Add a test"),
+        "{interrupted}"
+    );
+    let out = c.loop_ok(&args);
+    assert!(
+        out.starts_with(&format!(
+            "the acceptance of {} is already saved.\nNext: ",
+            c.id
+        )),
+        "{out}"
+    );
+    assert!(!journal.exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    let notes = show_value(&c.root, &c.id)["notes"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        notes
+            .matches("accepted round 01 with changes not done")
+            .count(),
+        1,
+        "{notes}"
+    );
+    let text = fs::read_to_string(&decision).unwrap();
+    assert_eq!(text.matches("only the P2 test gap").count(), 1, "{text}");
+    assert_eq!(text.matches("Changes not done:").count(), 1, "{text}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_accept_changes_needed_recovery_keeps_later_decision_edit() {
+    let (_dir, so) = accept_fault_lib("changes-recover-edit");
+    let c = Closer::new("accept-changes-recover-edit", "main", false, true, false);
+    changes_needed_decision(&c, true);
+    let decision = c.round().join("decision.md");
+    let journal = c.root.join(".blt/.accept.tmp-transaction");
+    let args = ["accept", c.id.as_str(), "--reason", "only the P2 test gap"];
+    let o = accept_fault(
+        &c,
+        &so,
+        &[
+            ("BLT_TEST_ACCEPT_FAIL_AT", decision.to_str().unwrap()),
+            ("BLT_TEST_ACCEPT_EXIT", "86"),
+        ],
+        &args,
+    );
+    assert_eq!(o.status.code(), Some(86), "{o:?}");
+    let saved = fs::read_to_string(&decision).unwrap();
+    let edited = format!("{saved}\nA later edit.\n");
+    fs::write(&decision, &edited).unwrap();
+    let issue_file = c.root.join(format!(".blt/open/{}.md", c.key));
+    let issue_before = fs::read(&issue_file).unwrap();
+    let o = c.blt_loop(&args);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.starts_with(&format!(
+            "accept: could not finish saving the acceptance of {}: ",
+            c.id
+        )),
+        "{err}"
+    );
+    assert!(err.contains("decision.md"), "{err}");
+    assert!(
+        err.ends_with("\nNext: fix the save error, then run this command again\n"),
+        "{err}"
+    );
+    assert_eq!(fs::read_to_string(&decision).unwrap(), edited);
+    assert!(journal.is_file());
+    assert_eq!(fs::read(&issue_file).unwrap(), issue_before);
+    fs::write(&decision, &saved).unwrap();
+    let out = c.loop_ok(&args);
+    assert!(
+        out.starts_with(&format!(
+            "the acceptance of {} is already saved.\nNext: ",
+            c.id
+        )),
+        "{out}"
+    );
+    assert!(!journal.exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    let text = fs::read_to_string(&decision).unwrap();
+    assert_eq!(text.matches("only the P2 test gap").count(), 1, "{text}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_accept_changes_needed_retry_after_failed_save() {
+    let (_dir, so) = accept_fault_lib("changes-retry");
+    let c = Closer::new("accept-changes-retry", "main", false, true, false);
+    changes_needed_decision(&c, true);
+    write_accept_stop(&c, "changes needed", "01");
+    let decision = c.round().join("decision.md");
+    let journal = c.root.join(".blt/.accept.tmp-transaction");
+    let args = ["accept", c.id.as_str(), "--reason", "only the P2 test gap"];
+    let o = accept_fault(
+        &c,
+        &so,
+        &[
+            ("BLT_TEST_ACCEPT_FAIL_AT", decision.to_str().unwrap()),
+            ("BLT_TEST_ACCEPT_EXIT", "86"),
+        ],
+        &args,
+    );
+    assert_eq!(o.status.code(), Some(86), "{o:?}");
+    assert!(journal.is_file());
+    let out = c.loop_ok(&args);
+    assert!(
+        out.starts_with(&format!(
+            "the acceptance of {} is already saved.\nNext: ",
+            c.id
+        )),
+        "{out}"
+    );
+    assert!(!journal.exists());
+    assert!(!accept_state_dir(&c).join("stop").exists());
+    assert_eq!(show_value(&c.root, &c.id)["status"], "review");
+    let notes = show_value(&c.root, &c.id)["notes"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        notes
+            .matches("accepted round 01 with changes not done")
+            .count(),
+        1,
+        "{notes}"
+    );
+    let text = fs::read_to_string(&decision).unwrap();
+    assert_eq!(text.matches("only the P2 test gap").count(), 1, "{text}");
+    assert_eq!(text.matches("Changes not done:").count(), 1, "{text}");
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(!status.contains("Stop:"), "{status}");
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {} (the closer integrates and closes it)\n",
+            c.id
+        )),
+        "{status}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_accept_changes_needed_retry_after_other_write() {
+    let (_dir, so) = accept_fault_lib("changes-other-write");
+    let c = Closer::new("accept-changes-other-write", "main", false, true, false);
+    changes_needed_decision(&c, true);
+    write_accept_stop(&c, "changes needed", "01");
+    let decision = c.round().join("decision.md");
+    let journal = c.root.join(".blt/.accept.tmp-transaction");
+    let args = ["accept", c.id.as_str(), "--reason", "only the P2 test gap"];
+    let o = accept_fault(
+        &c,
+        &so,
+        &[
+            ("BLT_TEST_ACCEPT_FAIL_AT", decision.to_str().unwrap()),
+            ("BLT_TEST_ACCEPT_EXIT", "86"),
+        ],
+        &args,
+    );
+    assert_eq!(o.status.code(), Some(86), "{o:?}");
+    assert!(journal.is_file());
+    ok(&c.root, &["add", "Later work"]);
+    assert!(!journal.exists());
+    let issue = show_value(&c.root, &c.id);
+    assert_eq!(issue["status"], "review");
+    let notes = issue["notes"].as_str().unwrap();
+    assert_eq!(
+        notes
+            .matches("accepted round 01 with changes not done")
+            .count(),
+        1,
+        "{notes}"
+    );
+    let stop_path = accept_state_dir(&c).join("stop");
+    assert!(stop_path.is_file());
+    let status = c.loop_ok(&["status", &c.id]);
+    assert!(!status.contains("Stop:"), "{status}");
+    assert!(
+        status.ends_with(&format!(
+            "\nNext: blt-loop close {} (the closer integrates and closes it)\n",
+            c.id
+        )),
+        "{status}"
+    );
+    let out = c.loop_ok(&args);
+    assert!(
+        out.starts_with(&format!(
+            "the acceptance of {} is already saved.\nNext: ",
+            c.id
+        )),
+        "{out}"
+    );
+    assert!(!stop_path.exists());
+    let notes = show_value(&c.root, &c.id)["notes"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        notes
+            .matches("accepted round 01 with changes not done")
+            .count(),
+        1,
+        "{notes}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_refuses_queued_answer() {
+    for answer in ["rework", "stop"] {
+        let name = format!("accept-queued-{answer}");
+        let s = cruise_setup(
+            &name,
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        let id = s.add("Queued answer");
+        let key = key_of(&s.main, &id);
+        cruise_prepare(&s, &id);
+        let first = s.ok(
+            &["navigate", "cruise", &id],
+            &[("CRUISE_VERDICT_R01", "changes needed")],
+        );
+        assert!(
+            first.contains(&format!("Stop: {id} round 01: changes needed")),
+            "{first}"
+        );
+        let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+            .unwrap()
+            .trim()
+            .to_string();
+        let killed = Command::new("kill")
+            .args(["-KILL", "--", &pid])
+            .status()
+            .unwrap();
+        assert!(killed.success() || gone(&pid), "{pid}");
+        wait_until("queued answer driver stopped", || gone(&pid));
+        let gate = s.root.join(format!("{name}-gate"));
+        fs::create_dir_all(&gate).unwrap();
+        let gate_text = gate.to_str().unwrap().to_string();
+        let mut command = s.command(
+            &["answer", &id, answer, "--reason", "earlier choice"],
+            &[("BLT_LOOP_TEST_ANSWER_DRIVER_GATE", &gate_text)],
+        );
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let answering = command.spawn().unwrap();
+        wait_until("answer saved before driver use", || {
+            gate.join("ready").is_file()
+        });
+        let state = state_dir_of(&s, &id);
+        let answer_path = state.join("answer");
+        let answer_before = fs::read(&answer_path).unwrap();
+        let decision = s
+            .main
+            .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+        let decision_before = fs::read(&decision).unwrap();
+        let issue_before = show_value(&s.main, &id);
+        for extra in [Vec::<&str>::new(), vec!["--by", "navigator"]] {
+            let mut args = vec!["accept", &id, "--reason", "take the round as is"];
+            args.extend(extra);
+            let refused = s.run(&args, &[]);
+            assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+            assert!(refused.stdout.is_empty(), "{refused:?}");
+            let err = String::from_utf8_lossy(&refused.stderr);
+            assert_eq!(
+                err,
+                format!(
+                    "blt-loop: the changes needed stop of {id} already has a queued answer: {answer}.\nNext: run blt-loop navigate cruise again\n"
+                ),
+                "{err}"
+            );
+            assert_eq!(fs::read(&answer_path).unwrap(), answer_before);
+            assert_eq!(fs::read(&decision).unwrap(), decision_before);
+            let issue_after = show_value(&s.main, &id);
+            assert_eq!(issue_after["status"], issue_before["status"]);
+            assert_eq!(issue_after["notes"], issue_before["notes"]);
+            assert!(!s.main.join(".blt/.accept.tmp-transaction").exists());
+            assert!(!state.join("stop").exists());
+        }
+        fs::write(gate.join("open"), b"1\n").unwrap();
+        let answered = answering.wait_with_output().unwrap();
+        assert!(
+            answered.status.success(),
+            "answer failed: {}",
+            String::from_utf8_lossy(&answered.stderr)
+        );
+        let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+        if answer == "rework" {
+            assert!(
+                rest.contains(&format!(
+                    "Step: dev {id}, agent claude, round 02, handoff written\n"
+                )),
+                "{rest}"
+            );
+            assert!(
+                rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+                "{rest}"
+            );
+            assert_eq!(show_value(&s.main, &id)["status"], "closed");
+        } else {
+            assert!(
+                rest.contains("Run ended: 1 issue: 0 closed, 1 stopped\n"),
+                "{rest}"
+            );
+            assert!(
+                rest.contains(&format!(
+                    "{id}  stopped: changes needed, round 01 (navigator: stop: earlier choice)\n"
+                )),
+                "{rest}"
+            );
+            assert_eq!(show_value(&s.main, &id)["status"], "claimed");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_leaves_other_answers_alone() {
+    for (label, kind, round, answer) in [
+        ("other-kind", "preparation", "01", "rework"),
+        ("other-round", "changes needed", "00", "stop"),
+    ] {
+        let c = Closer::new(
+            &format!("accept-changes-other-answer-{label}"),
+            "main",
+            false,
+            true,
+            false,
+        );
+        changes_needed_decision(&c, true);
+        let dir = accept_state_dir(&c);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("answer");
+        let value = json!({
+            "answer": answer,
+            "reason": "other stop",
+            "keys": {},
+            "stop_kind": kind,
+            "stop_round": round,
+            "stop_role": null
+        });
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let out = c.loop_ok(&["accept", &c.id, "--reason", "take the round as is"]);
+        assert!(
+            out.starts_with("accepted round 01 with changes not done: take the round as is\n"),
+            "{out}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_accept_wins_over_old_changes_needed_answer() {
+    for (caller, answer) in [(None, "rework"), (Some("navigator"), "stop")] {
+        let name = format!("accept-wins-{}-{answer}", caller.unwrap_or("person"));
+        let s = cruise_setup(
+            &name,
+            &["claude"],
+            r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        );
+        let id = s.add("Accept wins");
+        cruise_prepare(&s, &id);
+        let first = s.ok(
+            &["navigate", "cruise", &id],
+            &[("CRUISE_VERDICT_R01", "changes needed")],
+        );
+        assert!(
+            first.contains(&format!("Stop: {id} round 01: changes needed")),
+            "{first}"
+        );
+        let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+            .unwrap()
+            .trim()
+            .to_string();
+        let killed = Command::new("kill")
+            .args(["-KILL", "--", &pid])
+            .status()
+            .unwrap();
+        assert!(killed.success() || gone(&pid), "{pid}");
+        wait_until("accept wins driver stopped", || gone(&pid));
+        let mut args = vec!["accept", &id, "--reason", "take the round as is"];
+        if let Some(by) = caller {
+            args.extend(["--by", by]);
+        }
+        let accepted = s.ok(&args, &[]);
+        assert!(
+            accepted.contains(&format!("Next: blt-loop close {id}\n")),
+            "{accepted}"
+        );
+        let state = state_dir_of(&s, &id);
+        let late = s.run(&["answer", &id, answer, "--reason", "late choice"], &[]);
+        assert_eq!(late.status.code(), Some(2), "{late:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&late.stderr),
+            format!("blt-loop: {id} has no stop to answer.\nNext: blt-loop status {id}\n")
+        );
+        assert!(!state.join("answer").exists());
+        fs::write(
+            state.join("answer"),
+            serde_json::to_vec(&json!({
+                "answer": answer,
+                "reason": "old choice",
+                "keys": {},
+                "stop_kind": "changes needed",
+                "stop_round": "01",
+                "stop_role": null
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+        assert!(
+            rest.contains(&format!(
+                "Step: closer {id}, agent claude, round 01, closed\n"
+            )),
+            "{rest}"
+        );
+        assert!(
+            !rest.contains(&format!("Step: dev {id}, agent claude, round 02")),
+            "{rest}"
+        );
+        assert!(
+            rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+            "{rest}"
+        );
+        assert_eq!(show_value(&s.main, &id)["status"], "closed");
+        assert!(!state.join("answer").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_status_and_cruise_offer_accept_on_old_changes_needed_stop() {
+    let s = cruise_setup(
+        "old-changes-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Old changes stop");
+    let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        first.contains(&format!("Stop: {id} round 01: changes needed")),
+        "{first}"
+    );
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success() || gone(&pid), "{pid}");
+    wait_until("old stop driver stopped", || gone(&pid));
+    let state = state_dir_of(&s, &id);
+    let stop_path = state.join("stop");
+    let mut stop: Value = serde_json::from_slice(&fs::read(&stop_path).unwrap()).unwrap();
+    let commands: Vec<String> = stop["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|command| !command.contains(" accept "))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    stop["commands"] = json!(commands);
+    stop["next"] = json!(commands.join(", or "));
+    stop["occurrence"] = json!("old-stop");
+    let tmp = state.join("stop.test-tmp");
+    fs::write(&tmp, serde_json::to_vec(&stop).unwrap()).unwrap();
+    fs::rename(&tmp, &stop_path).unwrap();
+    let accept_cmd = format!("blt-loop accept {id} --reason TEXT");
+    let rework_cmd = format!("blt-loop answer {id} rework --reason TEXT");
+    let stop_cmd = format!("blt-loop answer {id} stop --reason TEXT");
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!(
+            "  Answer:   {accept_cmd}\n            {rework_cmd}\n            {stop_cmd}\n"
+        )),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!(
+            "Next: {accept_cmd}, or {rework_cmd}, or {stop_cmd}\n"
+        )),
+        "{status}"
+    );
+    let cruise = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        cruise.contains(&format!(
+            "Stop: {id} round 01: changes needed: P1 1, P2 1\n  Decision: .blt/docs/{key}/review/round-01/decision.md\n  Answer:   {accept_cmd}\n            {rework_cmd}\n            {stop_cmd}\n"
+        )),
+        "{cruise}"
+    );
+    assert_eq!(cruise.matches(&accept_cmd).count(), 1, "{cruise}");
+    let accepted = s.ok(&["accept", &id, "--reason", "take the old stop as is"], &[]);
+    assert_eq!(
+        accepted,
+        format!(
+            "accepted round 01 with changes not done: take the old stop as is\nNext: blt-loop close {id}\n"
+        )
+    );
+    let decision = s
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+    let text = fs::read_to_string(&decision).unwrap();
+    assert!(text.contains("## Verdict\n\naccepted\n"), "{text}");
+    assert!(
+        text.contains(
+            "The person accepted this round with changes not done: take the old stop as is"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("Changes not done:\n- D1 (P1) Fix the check\n- D2 (P2) Add a test"),
+        "{text}"
+    );
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_refuses_after_cruise_takes_rework() {
+    let s = cruise_setup(
+        "accept-after-rework-taken",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Accept after rework taken");
+    let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
+    let ready = s.root.join("dev-r02-ready");
+    let ready_text = ready.to_str().unwrap().to_string();
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_VERDICT_R01", "changes needed"),
+            ("CRUISE_DEV_R02_GATE", &ready_text),
+        ],
+    );
+    assert!(
+        first.contains(&format!("Stop: {id} round 01: changes needed")),
+        "{first}"
+    );
+    let answered = s.ok(
+        &["answer", &id, "rework", "--reason", "earlier choice"],
+        &[],
+    );
+    assert!(
+        answered.contains(&format!(
+            "Answer: {id} changes needed round 01: rework (note by navigator)\n"
+        )),
+        "{answered}"
+    );
+    let state = state_dir_of(&s, &id);
+    wait_until("dev round 02 started and paused", || {
+        ready.is_file()
+            && !state.join("answer").exists()
+            && fs::read_to_string(cruise_dir(&s).join("events"))
+                .unwrap_or_default()
+                .contains(&format!(
+                    "Step: dev {id}, agent claude, round 02, started\n"
+                ))
+    });
+    let decision = s
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+    let decision_before = fs::read(&decision).unwrap();
+    let issue_before = show_value(&s.main, &id);
+    let run_state = state.join("run");
+    let run_before = fs::read(&run_state).unwrap();
+    let engine_state = state.join("engine");
+    let engine_before = fs::read(&engine_state).unwrap();
+    for extra in [Vec::<&str>::new(), vec!["--by", "navigator"]] {
+        let mut args = vec!["accept", &id, "--reason", "later choice"];
+        args.extend(extra);
+        let refused = s.run(&args, &[]);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "{refused:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&refused.stderr),
+            format!(
+                "blt-loop: the changes needed stop of {id} already has the answer: rework.\nNext: run blt-loop navigate cruise again\n"
+            )
+        );
+        assert_eq!(fs::read(&decision).unwrap(), decision_before);
+        let issue_after = show_value(&s.main, &id);
+        assert_eq!(issue_after["status"], issue_before["status"]);
+        assert_eq!(issue_after["notes"], issue_before["notes"]);
+        assert_eq!(issue_after["history"], issue_before["history"]);
+        assert_eq!(issue_after["claim_id"], issue_before["claim_id"]);
+        assert_eq!(fs::read(&run_state).unwrap(), run_before);
+        assert_eq!(fs::read(&engine_state).unwrap(), engine_before);
+        assert!(!s.main.join(".blt/.accept.tmp-transaction").exists());
+        assert!(!state.join("stop").exists());
+        assert!(!state.join("answer").exists());
+    }
+    open_gate(&s);
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: lead {id}, agent claude, round 02, accepted\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{rest}"
+    );
+    let round1 = fs::read_to_string(&decision).unwrap();
+    assert!(
+        round1.contains("## Verdict\n\nchanges needed\n"),
+        "{round1}"
+    );
+    assert!(!round1.contains("later choice"), "{round1}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_round_02_after_rework_and_after_cruise_stop() {
+    let s = cruise_setup(
+        "accept-round-02-after-rework",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Accept round 02 after rework");
+    let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_VERDICT_R01", "changes needed"),
+            ("CRUISE_VERDICT_R02", "changes needed"),
+        ],
+    );
+    assert!(
+        first.contains(&format!("Stop: {id} round 01: changes needed")),
+        "{first}"
+    );
+    s.ok(&["answer", &id, "rework", "--reason", "do round 02"], &[]);
+    let second = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        second.contains(&format!("Stop: {id} round 02: changes needed")),
+        "{second}"
+    );
+    let accepted = s.ok(&["accept", &id, "--reason", "take round 02"], &[]);
+    assert_eq!(
+        accepted,
+        format!(
+            "accepted round 02 with changes not done: take round 02\nNext: blt-loop close {id}\n"
+        )
+    );
+    let round2 = fs::read_to_string(
+        s.main
+            .join(format!(".blt/docs/{key}/review/round-02/decision.md")),
+    )
+    .unwrap();
+    assert!(round2.contains("## Verdict\n\naccepted\n"), "{round2}");
+    let rest = cruise_finish(&s, &["navigate", "cruise"], &[]);
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
+        )),
+        "{rest}"
+    );
+
+    let s2 = cruise_setup(
+        "accept-after-cruise-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id2 = s2.add("Accept after cruise stop");
+    let key2 = key_of(&s2.main, &id2);
+    cruise_prepare(&s2, &id2);
+    let ready = s2.root.join("dev-r02-ready");
+    let ready_text = ready.to_str().unwrap().to_string();
+    let first2 = s2.ok(
+        &["navigate", "cruise", &id2],
+        &[
+            ("CRUISE_VERDICT_R01", "changes needed"),
+            ("CRUISE_DEV_R02_GATE", &ready_text),
+        ],
+    );
+    assert!(
+        first2.contains(&format!("Stop: {id2} round 01: changes needed")),
+        "{first2}"
+    );
+    s2.ok(&["answer", &id2, "rework", "--reason", "old rework"], &[]);
+    let state2 = state_dir_of(&s2, &id2);
+    wait_until("second cruise dev round 02 paused", || {
+        ready.is_file() && !state2.join("answer").exists()
+    });
+    assert!(
+        fs::read_to_string(state2.join("engine"))
+            .unwrap()
+            .contains("changes-needed-rework=")
+    );
+    let stopped = s2.ok(&["navigate", "cruise", "stop", &id2], &[]);
+    assert!(stopped.contains(&format!("Stopped: {id2}")), "{stopped}");
+    open_gate(&s2);
+    fs::write(
+        state2.join("answer"),
+        serde_json::to_vec(&json!({
+            "answer": "rework",
+            "reason": "stale old cruise answer",
+            "keys": {},
+            "stop_kind": "changes needed",
+            "stop_round": "01",
+            "stop_role": null
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out = s2.ok(
+        &["accept", &id2, "--reason", "take after cruise ended"],
+        &[],
+    );
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 01 with changes not done: take after cruise ended\nNext: blt-loop close {id2}\n"
+        )
+    );
+    let dec2 = fs::read_to_string(
+        s2.main
+            .join(format!(".blt/docs/{key2}/review/round-01/decision.md")),
+    )
+    .unwrap();
+    assert!(dec2.contains("## Verdict\n\naccepted\n"), "{dec2}");
+    assert_eq!(show_value(&s2.main, &id2)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_reopened_issue_refuses_old_round() {
+    let c = Closer::new("accept-reopened-old-round", "main", false, true, false);
+    changes_needed_decision(&c, false);
+    let round1 = c.round().join("decision.md");
+    let round1_before = fs::read(&round1).unwrap();
+    ok(&c.root, &["close", &c.id, "--reason", "not doing this now"]);
+    ok(&c.root, &["reopen", &c.id, "--reason", "new work"]);
+
+    let open_status = c.loop_ok(&["status", &c.id]);
+    let open_next = open_status
+        .lines()
+        .find(|line| line.starts_with("Next: "))
+        .unwrap();
+    let refused_open = c.blt_loop(&["accept", &c.id, "--reason", "take open"]);
+    assert_eq!(refused_open.status.code(), Some(2), "{refused_open:?}");
+    assert!(refused_open.stdout.is_empty(), "{refused_open:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&refused_open.stderr),
+        format!(
+            "blt-loop: {} is open: there is no review round to accept.\n{open_next}\n",
+            c.id
+        )
+    );
+
+    ok(&c.root, &["claim", &c.id, "--by", "dev"]);
+    let before = show_value(&c.root, &c.id);
+    let status = c.loop_ok(&["status", &c.id]);
+    let next = status
+        .lines()
+        .find(|line| line.starts_with("Next: "))
+        .unwrap();
+    let refused = c.blt_loop(&["accept", &c.id, "--reason", "take new work"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        format!(
+            "blt-loop: {} is claimed: there is no review round to accept.\n{next}\n",
+            c.id
+        )
+    );
+    assert_eq!(fs::read(&round1).unwrap(), round1_before);
+    let after = show_value(&c.root, &c.id);
+    assert_eq!(after["status"], before["status"]);
+    assert_eq!(after["assignee"], before["assignee"]);
+    assert_eq!(after["claim_id"], before["claim_id"]);
+    assert_eq!(after["history"], before["history"]);
+    assert_eq!(after["notes"], before["notes"]);
+    assert!(!c.root.join(".blt/.accept.tmp-transaction").exists());
+
+    let round2_dir = c.round().parent().unwrap().join("round-02");
+    fs::create_dir_all(&round2_dir).unwrap();
+    let handoff1 = fs::read_to_string(c.round().join("handoff.md")).unwrap();
+    let round2_handoff = round2_dir.join("handoff.md");
+    fs::write(&round2_handoff, handoff1).unwrap();
+    ok(&c.root, &["review", &c.id, "--summary", "round 02: done"]);
+    let round2 = round2_dir.join("decision.md");
+    fs::write(
+        &round2,
+        format!(
+            "# Decision: {}, round 02\n\n## Verdict\n\nchanges needed\n\n## Changes\n\n### D1 (P2) Gap\n\n- Change: gap\n- Where: src/lib.rs\n- Done when: test passes\n\n## Rejected points\n",
+            c.id
+        ),
+    )
+    .unwrap();
+    ok(
+        &c.root,
+        &["rework", &c.id, "--reason", "round 02: see decision"],
+    );
+    let out = c.loop_ok(&["accept", &c.id, "--reason", "take current round"]);
+    assert_eq!(
+        out,
+        format!(
+            "accepted round 02 with changes not done: take current round\nNext: blt-loop close {}\n",
+            c.id
+        )
+    );
+    assert_eq!(fs::read(&round1).unwrap(), round1_before);
+    let round2_text = fs::read_to_string(&round2).unwrap();
+    assert!(
+        round2_text.contains("## Verdict\n\naccepted\n"),
+        "{round2_text}"
+    );
+    assert!(
+        round2_text.contains("Changes not done:\n- D1 (P2) Gap"),
+        "{round2_text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_refuses_in_work_run() {
+    let s = cruise_setup(
+        "accept-in-work-run",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Accept in work run");
+    let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
+    let ready = s.root.join("dev-r02-ready");
+    let ready_text = ready.to_str().unwrap().to_string();
+    let header = s.ok(
+        &["work", &id],
+        &[
+            ("CRUISE_VERDICT_R01", "changes needed"),
+            ("CRUISE_DEV_R02_GATE", &ready_text),
+        ],
+    );
+    assert!(header.contains("Role:  supervisor\n"), "{header}");
+    let state = state_dir_of(&s, &id);
+    wait_until("work dev round 02 started and paused", || {
+        ready.is_file()
+            && fs::read_to_string(state.join("events"))
+                .unwrap_or_default()
+                .contains(&format!(
+                    "Step: dev {id}, agent claude, round 02, started\n"
+                ))
+    });
+    let run_state = state.join("run");
+    let run_before = fs::read(&run_state).unwrap();
+    let run_text = String::from_utf8_lossy(&run_before);
+    assert!(run_text.contains("kind=work\n"), "{run_text}");
+    assert!(run_text.contains("state=running\n"), "{run_text}");
+    assert!(run_text.contains("engine=1\n"), "{run_text}");
+    let decision = s
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+    let decision_before = fs::read(&decision).unwrap();
+    let issue_before = show_value(&s.main, &id);
+    let engine_state = state.join("engine");
+    let engine_before = fs::read(&engine_state).unwrap();
+    for extra in [Vec::<&str>::new(), vec!["--by", "navigator"]] {
+        let mut args = vec!["accept", &id, "--reason", "later choice"];
+        args.extend(extra);
+        let refused = s.run(&args, &[]);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "{refused:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&refused.stderr),
+            format!(
+                "blt-loop: {id} is in an active run with no open changes needed stop.\nNext: blt-loop session wait {id}\n"
+            )
+        );
+        assert_eq!(fs::read(&decision).unwrap(), decision_before);
+        let issue_after = show_value(&s.main, &id);
+        assert_eq!(issue_after["status"], issue_before["status"]);
+        assert_eq!(issue_after["notes"], issue_before["notes"]);
+        assert_eq!(issue_after["history"], issue_before["history"]);
+        assert_eq!(issue_after["claim_id"], issue_before["claim_id"]);
+        assert_eq!(fs::read(&run_state).unwrap(), run_before);
+        assert_eq!(fs::read(&engine_state).unwrap(), engine_before);
+        assert!(!s.main.join(".blt/.accept.tmp-transaction").exists());
+        assert!(!state.join("stop").exists());
+        assert!(!state.join("answer").exists());
+    }
+    open_gate(&s);
+    let mut waited = String::new();
+    for _ in 0..10 {
+        let out = s.ok(&["session", "wait", &id, "--timeout", "30"], &[]);
+        waited.push_str(&out);
+        if waited.contains("Run ended:") {
+            break;
+        }
+    }
+    assert!(
+        waited.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{waited}"
+    );
+    assert!(
+        waited.contains(&format!(
+            "Step: lead {id}, agent claude, round 02, accepted\n"
+        )),
+        "{waited}"
+    );
+    assert!(
+        waited.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
+        )),
+        "{waited}"
+    );
+    assert!(
+        waited.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{waited}"
+    );
+    let round1 = fs::read_to_string(&decision).unwrap();
+    assert!(
+        round1.contains("## Verdict\n\nchanges needed\n"),
+        "{round1}"
+    );
+    assert!(!round1.contains("later choice"), "{round1}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_accept_changes_needed_refuses_in_restarted_cruise() {
+    let s = cruise_setup(
+        "accept-in-restarted-cruise",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Accept in restarted cruise");
+    let key = key_of(&s.main, &id);
+    cruise_prepare(&s, &id);
+    let ready = s.root.join("dev-r02-ready");
+    let ready_text = ready.to_str().unwrap().to_string();
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_VERDICT_R01", "changes needed"),
+            ("CRUISE_DEV_R02_GATE", &ready_text),
+        ],
+    );
+    assert!(
+        first.contains(&format!("Stop: {id} round 01: changes needed")),
+        "{first}"
+    );
+    s.ok(
+        &["answer", &id, "rework", "--reason", "earlier choice"],
+        &[],
+    );
+    let state = state_dir_of(&s, &id);
+    wait_until("first cruise dev round 02 paused", || {
+        ready.is_file()
+            && !state.join("answer").exists()
+            && fs::read_to_string(state.join("engine"))
+                .unwrap_or_default()
+                .contains("changes-needed-rework=")
+    });
+    let run_state = state.join("run");
+    let first_run = fs::read_to_string(&run_state).unwrap();
+    let first_run_id = first_run
+        .lines()
+        .find_map(|line| line.strip_prefix("run-id="))
+        .unwrap()
+        .to_string();
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains(&format!("Stopped: {id}")), "{stopped}");
+    fs::remove_file(&ready).unwrap();
+    let mut command = s.command(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_DEV_R02_GATE", &ready_text)],
+    );
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let restarted = command.spawn().unwrap();
+    wait_until("restarted cruise dev round 02 started and paused", || {
+        ready.is_file()
+            && fs::read_to_string(cruise_dir(&s).join("events"))
+                .unwrap_or_default()
+                .contains(&format!(
+                    "Step: dev {id}, agent claude, round 02, started\n"
+                ))
+    });
+    let run_before = fs::read(&run_state).unwrap();
+    let run_text = String::from_utf8_lossy(&run_before);
+    let second_run_id = run_text
+        .lines()
+        .find_map(|line| line.strip_prefix("run-id="))
+        .unwrap();
+    assert_ne!(second_run_id, first_run_id);
+    assert!(run_text.contains("kind=cruise\n"), "{run_text}");
+    assert!(run_text.contains("state=running\n"), "{run_text}");
+    assert!(run_text.contains("engine=1\n"), "{run_text}");
+    let decision = s
+        .main
+        .join(format!(".blt/docs/{key}/review/round-01/decision.md"));
+    let decision_before = fs::read(&decision).unwrap();
+    let issue_before = show_value(&s.main, &id);
+    let engine_state = state.join("engine");
+    let engine_before = fs::read(&engine_state).unwrap();
+    for extra in [Vec::<&str>::new(), vec!["--by", "navigator"]] {
+        let mut args = vec!["accept", &id, "--reason", "later choice"];
+        args.extend(extra);
+        let refused = s.run(&args, &[]);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "{refused:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&refused.stderr),
+            format!(
+                "blt-loop: {id} is in an active run with no open changes needed stop.\nNext: run blt-loop navigate cruise again\n"
+            )
+        );
+        assert_eq!(fs::read(&decision).unwrap(), decision_before);
+        let issue_after = show_value(&s.main, &id);
+        assert_eq!(issue_after["status"], issue_before["status"]);
+        assert_eq!(issue_after["notes"], issue_before["notes"]);
+        assert_eq!(issue_after["history"], issue_before["history"]);
+        assert_eq!(issue_after["claim_id"], issue_before["claim_id"]);
+        assert_eq!(fs::read(&run_state).unwrap(), run_before);
+        assert_eq!(fs::read(&engine_state).unwrap(), engine_before);
+        assert!(!s.main.join(".blt/.accept.tmp-transaction").exists());
+        assert!(!state.join("stop").exists());
+        assert!(!state.join("answer").exists());
+    }
+    open_gate(&s);
+    let finished = restarted.wait_with_output().unwrap();
+    assert!(
+        finished.status.success(),
+        "restarted cruise failed: {}",
+        String::from_utf8_lossy(&finished.stderr)
+    );
+    let rest = String::from_utf8_lossy(&finished.stdout);
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: lead {id}, agent claude, round 02, accepted\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: closer {id}, agent claude, round 02, closed\n"
+        )),
+        "{rest}"
+    );
+    assert!(
+        rest.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{rest}"
+    );
+    let round1 = fs::read_to_string(&decision).unwrap();
+    assert!(
+        round1.contains("## Verdict\n\nchanges needed\n"),
+        "{round1}"
+    );
+    assert!(!round1.contains("later choice"), "{round1}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
 }
 
 #[cfg(unix)]
@@ -69010,7 +70608,7 @@ fn loop_engine_answer_rejects_keys_on_other_stops() {
     assert_eq!(
         String::from_utf8_lossy(&err.stderr),
         format!(
-            "blt-loop: changes needed takes no keys.\nNext: blt-loop answer {id} rework --reason TEXT, or blt-loop answer {id} stop --reason TEXT\n"
+            "blt-loop: changes needed takes no keys.\nNext: blt-loop accept {id} --reason TEXT, or blt-loop answer {id} rework --reason TEXT, or blt-loop answer {id} stop --reason TEXT\n"
         )
     );
     let ans = s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);

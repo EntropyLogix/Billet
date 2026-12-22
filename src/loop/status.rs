@@ -1265,9 +1265,10 @@ impl<'a> Status<'a> {
     }
 
     fn status_next(&mut self, out: &mut Vec<u8>) {
-        if let Some(stop) = crate::engine::read_stop(self.state()) {
+        let issue = self.issue;
+        if let Some(stop) = crate::engine::active_stop(issue, self.state()) {
             out.push(b'\n');
-            out.extend_from_slice(&crate::engine::render_stop_block(&self.issue.id, &stop));
+            out.extend_from_slice(&crate::engine::render_stop_block(&issue.id, &stop));
             out.extend_from_slice(&crate::engine::stop_next_line(&stop));
             return;
         }

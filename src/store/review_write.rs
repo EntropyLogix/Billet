@@ -33,6 +33,7 @@ struct Plan {
     round: u64,
     handoff: Option<Vec<u8>>,
     decision: Option<Vec<u8>>,
+    old_decision: Option<Vec<u8>>,
 }
 
 fn bytes_field(record: &Value, name: &str) -> Result<Option<Vec<u8>>, String> {
@@ -64,15 +65,21 @@ fn plan(billet: &Path, raw: &[u8]) -> Result<Plan, String> {
         .ok_or("acceptance journal: bad round")?;
     let handoff = bytes_field(&record, "handoff")?;
     let decision = bytes_field(&record, "decision")?;
+    let old_decision = bytes_field(&record, "old_decision")?;
     if handoff.is_none() && decision.is_none() {
         return Err("acceptance journal: no documents".to_string());
+    }
+    if old_decision.is_some() && decision.is_none() {
+        return Err("acceptance journal: missing decision".to_string());
     }
     let old_issue = issue::decode(&old).map_err(|e| format!("acceptance journal old: {e}"))?;
     let new_issue = issue::decode(&new).map_err(|e| format!("acceptance journal new: {e}"))?;
     if old_issue.id != new_issue.id || !issue::valid_key(&old_issue.id) {
         return Err("acceptance journal: issue key mismatch".to_string());
     }
-    if old_issue.status != Status::Review || new_issue.status != Status::Review {
+    let allowed = old_issue.status == Status::Review && new_issue.status == Status::Review
+        || old_issue.status == Status::Claimed && new_issue.status == Status::Review;
+    if !allowed {
         return Err("acceptance journal: status is not review".to_string());
     }
     metadata_of(&billet.join(Place::Open.dir()), true)?;
@@ -83,6 +90,7 @@ fn plan(billet: &Path, raw: &[u8]) -> Result<Plan, String> {
         round,
         handoff,
         decision,
+        old_decision,
     })
 }
 
@@ -93,6 +101,22 @@ fn write_doc(round_dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         Some(existing) if existing == bytes => sync_dir(round_dir),
         Some(_) => Err(format!(
             "acceptance journal: {} exists with different content; a person fixes it, then runs a write command",
+            shown(&doc)
+        )),
+    }
+}
+
+fn replace_doc(round_dir: &Path, name: &str, old: &[u8], bytes: &[u8]) -> Result<(), String> {
+    let doc = round_dir.join(name);
+    match read_opt(&doc)? {
+        Some(existing) if existing == bytes => sync_dir(round_dir),
+        Some(existing) if existing == old => atomic_write(&doc, bytes),
+        Some(_) => Err(format!(
+            "acceptance journal: {} has text that is not the original decision; a person fixes it, then runs a write command",
+            shown(&doc)
+        )),
+        None => Err(format!(
+            "acceptance journal: {} is missing; a person fixes it, then runs a write command",
             shown(&doc)
         )),
     }
@@ -153,7 +177,11 @@ pub(super) fn recover_for(billet: &Path, only_key: Option<&str>) -> Result<Optio
         write_doc(&round_dir, "handoff.md", handoff)?;
     }
     if let Some(decision) = &plan.decision {
-        write_doc(&round_dir, "decision.md", decision)?;
+        if let Some(old_decision) = &plan.old_decision {
+            replace_doc(&round_dir, "decision.md", old_decision, decision)?;
+        } else {
+            write_doc(&round_dir, "decision.md", decision)?;
+        }
     }
     if live_old {
         atomic_write(&issue_path, plan.new.as_bytes())?;
@@ -172,6 +200,7 @@ pub(super) fn write(
     round: u64,
     handoff: Option<&[u8]>,
     decision: Option<&[u8]>,
+    old_decision: Option<&[u8]>,
 ) -> Result<(), String> {
     ensure_consistent(loaded)?;
     review_dir(billet, &loaded.issue.id)?;
@@ -182,6 +211,7 @@ pub(super) fn write(
         "round": round,
         "handoff": handoff,
         "decision": decision,
+        "old_decision": old_decision,
     });
     let bytes =
         serde_json::to_vec(&record).map_err(|e| format!("encode acceptance journal: {e}"))?;

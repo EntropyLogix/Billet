@@ -1210,11 +1210,20 @@ pub fn write_acceptance(
     round: u64,
     handoff: Option<&[u8]>,
     decision: Option<&[u8]>,
+    old_decision: Option<&[u8]>,
 ) -> Result<(), String> {
     if pending_write(&lock.billet)? {
         return Err("another registry write is pending".to_string());
     }
-    review_write::write(&lock.billet, loaded, saved, round, handoff, decision)
+    review_write::write(
+        &lock.billet,
+        loaded,
+        saved,
+        round,
+        handoff,
+        decision,
+        old_decision,
+    )
 }
 
 pub fn move_issue(billet: &Path, loaded: &Loaded, new_issue: &Issue) -> Result<(), String> {

@@ -258,7 +258,7 @@ impl Driver {
         self.in_own_run(|| -> io::Result<()> {
             for item in &self.issues {
                 let state = SessionState::new(&item.issue);
-                let Some(stop) = engine::read_stop(&state) else {
+                let Some(stop) = engine::active_stop(&item.issue, &state) else {
                     continue;
                 };
                 let block = engine::render_stop_block(&item.id, &stop);
@@ -283,7 +283,7 @@ impl Driver {
         for idx in 0..count {
             let issue = self.issues[idx].issue.clone();
             let state = SessionState::new(&issue);
-            if self.issue_terminal(&state) || self.issue_at_stop(&state) {
+            if self.issue_terminal(&state) || self.issue_at_stop(&issue, &state) {
                 continue;
             }
             if self.issue_has_running(&state) {
@@ -315,7 +315,7 @@ impl Driver {
         for idx in 0..count {
             let issue = self.issues[idx].issue.clone();
             let state = SessionState::new(&issue);
-            if self.issue_terminal(&state) || self.issue_at_stop(&state) {
+            if self.issue_terminal(&state) || self.issue_at_stop(&issue, &state) {
                 continue;
             }
             if self.issue_has_running(&state) {
@@ -341,7 +341,7 @@ impl Driver {
             }
             let issue = self.issues[idx].issue.clone();
             let state = SessionState::new(&issue);
-            if self.issue_terminal(&state) || self.issue_at_stop(&state) {
+            if self.issue_terminal(&state) || self.issue_at_stop(&issue, &state) {
                 continue;
             }
             self.drive_issue(idx, &events)?;
@@ -409,8 +409,8 @@ impl Driver {
             || matches!(state.run_state().as_str(), "closed" | "stopped" | "ended")
     }
 
-    fn issue_at_stop(&self, state: &SessionState) -> bool {
-        engine::read_stop(state).is_some() && !engine::answer_path(state).is_file()
+    fn issue_at_stop(&self, issue: &Issue, state: &SessionState) -> bool {
+        engine::active_stop(issue, state).is_some() && !engine::answer_path(state).is_file()
     }
 
     fn issue_has_running(&self, state: &SessionState) -> bool {
@@ -451,7 +451,7 @@ impl Driver {
         if self.issue_terminal(state) {
             return Ok(false);
         }
-        if self.issue_at_stop(state) {
+        if self.issue_at_stop(issue, state) {
             return Ok(false);
         }
         if self.issue_waiting_close(state) {
@@ -474,8 +474,8 @@ impl Driver {
         let issue = self.issues[idx].issue.clone();
         let state = SessionState::new(&issue);
         if self.issue_terminal(&state)
-            || self.issue_at_stop(&state)
-            || engine::read_stop(&state).is_some()
+            || self.issue_at_stop(&issue, &state)
+            || engine::active_stop(&issue, &state).is_some()
             || engine::answer_path(&state).is_file()
         {
             return Ok(());
@@ -616,7 +616,7 @@ impl Driver {
                 self.process_answer(idx, events)?;
                 return Ok(());
             }
-            if engine::read_stop(&state).is_some() {
+            if engine::active_stop(&issue, &state).is_some() {
                 return Ok(());
             }
             self.process_completed(idx, events)?;
@@ -625,7 +625,7 @@ impl Driver {
             if self.issue_terminal(&state) {
                 return Ok(());
             }
-            if engine::read_stop(&state).is_some() {
+            if engine::active_stop(&issue, &state).is_some() {
                 return Ok(());
             }
             if engine::answer_path(&state).is_file() {
@@ -646,7 +646,7 @@ impl Driver {
             self.reload_issue(idx)?;
             let issue = self.issues[idx].issue.clone();
             let state = SessionState::new(&issue);
-            if self.issue_terminal(&state) || engine::read_stop(&state).is_some() {
+            if self.issue_terminal(&state) || engine::active_stop(&issue, &state).is_some() {
                 return Ok(());
             }
             if engine::answer_path(&state).is_file() {
@@ -669,6 +669,21 @@ impl Driver {
             && let Some(role) = &answer.stop_role
         {
             self.mark_failed_start_done(&state, role, &answer.stop_round)?;
+        }
+        if engine::obsolete_changes_needed_answer(&issue, &answer) {
+            engine::clear_answer(&state);
+            if engine::read_stop(&state)
+                .is_some_and(|stop| engine::stale_changes_needed_stop(&issue, &stop))
+            {
+                engine::clear_stop(&state);
+            }
+            return Ok(());
+        }
+        if self.mode == Mode::Cruise
+            && answer.answer == "rework"
+            && engine::answer_for_changes_needed_stop(&issue, &answer)
+        {
+            engine::record_changes_needed_rework(&state, &answer.stop_round)?;
         }
         engine::clear_answer(&state);
         engine::clear_stop(&state);
@@ -807,7 +822,7 @@ impl Driver {
         loop {
             let issue = self.issues[idx].issue.clone();
             let state = SessionState::new(&issue);
-            if self.issue_terminal(&state) || engine::read_stop(&state).is_some() {
+            if self.issue_terminal(&state) || engine::active_stop(&issue, &state).is_some() {
                 return Ok(());
             }
             let dirs = state.session_dirs();
@@ -1875,7 +1890,7 @@ impl Driver {
         let mut issue = self.issues[idx].issue.clone();
         let mut state = SessionState::new(&issue);
         if self.issue_terminal(&state)
-            || engine::read_stop(&state).is_some()
+            || engine::active_stop(&issue, &state).is_some()
             || engine::answer_path(&state).is_file()
         {
             return Ok(false);
@@ -1944,7 +1959,7 @@ impl Driver {
             let fresh = self.issues[idx].issue.clone();
             let fresh_state = SessionState::new(&fresh);
             if self.issue_terminal(&fresh_state)
-                || engine::read_stop(&fresh_state).is_some()
+                || engine::active_stop(&fresh, &fresh_state).is_some()
                 || engine::answer_path(&fresh_state).is_file()
                 || !same_issue_decision(&issue, &fresh, role_key)
             {

@@ -1,5 +1,5 @@
 use crate::engine::{self, AnswerFile};
-use crate::issue::{self, Issue};
+use crate::issue;
 use crate::session::Run;
 use crate::session_state::SessionState;
 use crate::status;
@@ -9,17 +9,6 @@ use std::path::Path;
 
 fn refuse(message: &str, next: Option<&str>) -> io::Result<u8> {
     crate::refuse(message.as_bytes(), next.map(str::as_bytes))
-}
-
-fn in_running_run(issue: &Issue, state: &SessionState) -> bool {
-    if state.run_state() != "running" || state.run_value("engine").as_deref() != Some("1") {
-        return false;
-    }
-    match state.run_kind().as_str() {
-        "work" => true,
-        "cruise" => engine::in_live_cruise_run(issue, state),
-        _ => false,
-    }
 }
 
 fn answer_list(stop: &engine::Stop) -> String {
@@ -132,13 +121,13 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     let loop_cmd = engine::loop_command_owned(&issue, &issue::loop_name(self_path));
     let status_next = format!("{loop_cmd} status {}", issue.id);
     let state = SessionState::new(&issue);
-    if !in_running_run(&issue, &state) {
+    if !engine::in_active_run(&issue, &state) {
         return refuse(
             &format!("{} is not in a running run.", issue.id),
             Some(&status_next),
         );
     }
-    let Some(stop) = engine::read_stop(&state) else {
+    let Some(stop) = engine::active_stop(&issue, &state) else {
         return refuse(
             &format!("{} has no stop to answer.", issue.id),
             Some(&status_next),

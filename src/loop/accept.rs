@@ -99,6 +99,15 @@ fn rework_next(issue: &Issue) -> Vec<u8> {
     next
 }
 
+fn print_already_saved(issue: &Issue, loop_name: &[u8]) -> io::Result<u8> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "the acceptance of {} is already saved.", issue.id)?;
+    out.write_all(b"Next: ")?;
+    out.write_all(&next_step(issue, loop_name))?;
+    out.write_all(b"\n")?;
+    Ok(0)
+}
+
 fn decision_doc(id: &[u8], round: &str, body: &str, caller: Caller) -> Vec<u8> {
     let template = DECISION
         .replace("changes needed | accepted", "accepted")
@@ -121,6 +130,143 @@ fn decision_doc(id: &[u8], round: &str, body: &str, caller: Caller) -> Vec<u8> {
             1,
         )
         .into_bytes()
+}
+
+fn replace_verdict_accepted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_verdict = false;
+    let mut replaced = false;
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let heading = body.trim_end();
+        if heading == "## Verdict" {
+            in_verdict = true;
+            out.push_str(line);
+            continue;
+        }
+        if in_verdict && heading.starts_with("## ") {
+            if !replaced {
+                out.push_str("\naccepted\n\n");
+                replaced = true;
+            }
+            in_verdict = false;
+        }
+        if in_verdict {
+            continue;
+        }
+        out.push_str(line);
+    }
+    if in_verdict && !replaced {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str("\naccepted\n");
+    }
+    out
+}
+
+fn section_is_empty(text: &str, heading: &str) -> bool {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let Some(index) = lines
+        .iter()
+        .position(|line| line.trim_end_matches(['\n', '\r']).trim_end() == heading)
+    else {
+        return false;
+    };
+    lines[index + 1..]
+        .iter()
+        .take_while(|line| !line.starts_with("## "))
+        .all(|line| line.trim().is_empty())
+}
+
+fn with_decision_body(text: &str, heading: &str, body: &str) -> String {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    if let Some(index) = lines
+        .iter()
+        .position(|line| line.trim_end_matches(['\n', '\r']).trim_end() == heading)
+    {
+        let mut end = index + 1;
+        while end < lines.len() && !lines[end].starts_with("## ") {
+            end += 1;
+        }
+        let mut out = String::new();
+        for line in &lines[..end] {
+            out.push_str(line);
+        }
+        while out.ends_with("\n\n") {
+            out.pop();
+        }
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+        out.push_str(body);
+        out.push('\n');
+        if end < lines.len() {
+            out.push('\n');
+        }
+        for line in &lines[end..] {
+            out.push_str(line);
+        }
+        return out;
+    }
+    let insert = format!("{heading}\n\n{body}\n");
+    if let Some(index) = lines
+        .iter()
+        .position(|line| line.trim_end_matches(['\n', '\r']).trim_end() == "## Sources")
+    {
+        let offset: usize = lines[..index].iter().map(|line| line.len()).sum();
+        let mut before = text[..offset].to_string();
+        if !before.is_empty() && !before.ends_with('\n') {
+            before.push('\n');
+        }
+        if !before.is_empty() && !before.ends_with("\n\n") {
+            before.push('\n');
+        }
+        let after = &text[offset..];
+        return format!("{before}{insert}\n{after}");
+    }
+    let mut out = text.to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        out.push('\n');
+    }
+    out.push_str(&insert);
+    out
+}
+
+fn accepted_changes_decision(
+    decision: &Path,
+    bytes: &[u8],
+    reason: &str,
+    caller: Caller,
+) -> Vec<u8> {
+    let changes: Vec<String> = issue::items(decision, "Changes")
+        .into_iter()
+        .map(|item| String::from_utf8_lossy(&item).into_owned())
+        .collect();
+    let mut body = format!(
+        "The {} accepted this round with changes not done: {reason}",
+        caller.label()
+    );
+    if changes.is_empty() {
+        body.push_str("\n\nChanges not done: None.");
+    } else {
+        body.push_str("\n\nChanges not done:");
+        for item in changes {
+            body.push_str("\n- ");
+            body.push_str(&item);
+        }
+    }
+    let mut text = String::from_utf8_lossy(bytes).into_owned();
+    if matches!(caller, Caller::Navigator) && section_is_empty(&text, "## Decided by the person") {
+        text = text.replacen("## Decided by the person", "## Decided by the navigator", 1);
+    }
+    let text = replace_verdict_accepted(&text);
+    let heading = format!("## Decided by the {}", caller.label());
+    with_decision_body(&text, &heading, &body).into_bytes()
 }
 
 struct CodePlace<'a> {
@@ -226,7 +372,10 @@ struct Plan {
     dir: Option<PathBuf>,
     handoff: Option<Vec<u8>>,
     decision: Option<Vec<u8>>,
+    old_decision: Option<Vec<u8>>,
     decision_bytes: Vec<u8>,
+    decision_missing: bool,
+    changes_needed: bool,
     code: Option<Code>,
 }
 
@@ -366,7 +515,10 @@ fn preflight(
             dir: None,
             handoff: None,
             decision: Some(decision_doc(id, digits, &body, caller)),
+            old_decision: None,
             decision_bytes: Vec::new(),
+            decision_missing: true,
+            changes_needed: false,
             code: None,
         });
     }
@@ -388,8 +540,9 @@ fn preflight(
         Ok(bytes) => bytes,
         Err(_) => return Err(unreadable()),
     };
-    match issue::verdict(decision).as_str() {
-        "accepted" | "accepted with notes" => {}
+    let changes_needed = match issue::verdict(decision).as_str() {
+        "accepted" | "accepted with notes" => false,
+        "changes needed" => true,
         "missing Verdict section" => {
             let rel = decision.strip_prefix(&issue.root).unwrap_or(decision);
             let message = format!(
@@ -406,7 +559,7 @@ fn preflight(
             );
             return Err(refused(message.as_bytes(), &next_step(issue, loop_name)));
         }
-    }
+    };
     let worktree = issue::last_value(&files.handoff_bytes, b"Worktree: ", b"")
         .filter(|value| !value.is_empty())
         .unwrap_or_default();
@@ -437,6 +590,32 @@ fn preflight(
         }
     };
     let recorded = issue::last_value(&files.handoff_bytes, b"Fingerprint: ", b"HEAD ");
+    if changes_needed {
+        if recorded.as_deref() != Some(current.as_slice()) {
+            let message = format!(
+                "the code of {} is not the code of the {round} handoff.",
+                issue.id
+            );
+            return Err(refused(
+                message.as_bytes(),
+                b"a person restores the worktree code, then runs this command again",
+            ));
+        }
+        let next = accepted_changes_decision(decision, &decision_bytes, reason, caller);
+        return Ok(Plan {
+            dir: None,
+            handoff: None,
+            decision: Some(next),
+            old_decision: Some(decision_bytes.clone()),
+            decision_bytes,
+            decision_missing: false,
+            changes_needed: true,
+            code: Some(Code {
+                dir: top,
+                fingerprint: current,
+            }),
+        });
+    }
     if recorded == Some(current.clone()) {
         let message = format!(
             "the code of {} did not change after the acceptance of {round}.",
@@ -525,7 +704,10 @@ fn preflight(
         dir: Some(next_dir),
         handoff: Some(new_handoff),
         decision,
+        old_decision: None,
         decision_bytes,
+        decision_missing: false,
+        changes_needed: false,
         code: Some(Code {
             dir: top,
             fingerprint: current,
@@ -624,15 +806,31 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         let Ok((issue, _)) = issue::load_for_acceptance(id, &here) else {
             return Ok(save_failed(&issue.id, "the issue could not be read"));
         };
-        let mut out = io::stdout().lock();
-        writeln!(out, "the acceptance of {} is already saved.", issue.id)?;
-        out.write_all(b"Next: ")?;
-        out.write_all(&next_step(&issue, &loop_name))?;
-        out.write_all(b"\n")?;
-        return Ok(0);
+        let state = SessionState::new(&issue);
+        if crate::engine::read_stop(&state)
+            .is_some_and(|stop| crate::engine::stale_changes_needed_stop(&issue, &stop))
+        {
+            crate::engine::clear_stop(&state);
+        }
+        return print_already_saved(&issue, &loop_name);
+    }
+    let state = SessionState::new(&issue);
+    if issue.status == "review"
+        && crate::engine::read_stop(&state)
+            .is_some_and(|stop| crate::engine::stale_changes_needed_stop(&issue, &stop))
+    {
+        crate::engine::clear_stop(&state);
+        return print_already_saved(&issue, &loop_name);
     }
     let loop_cmd = issue::loop_command(&issue, &loop_name);
-    if issue.status != "review" {
+    let changes_needed = issue.rounds > issue.reopen_rounds && {
+        let decision = issue.path(&format!(
+            "review/{}/decision.md",
+            status::round_name(issue.rounds)
+        ));
+        decision.is_file() && issue::verdict(&decision) == "changes needed"
+    };
+    if issue.status != "review" && !(issue.status == "claimed" && changes_needed) {
         let message = format!(
             "{} is {}: there is no review round to accept.",
             issue.id, issue.status
@@ -648,6 +846,51 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             format!("an audit session of {} is still running.", issue.id).as_bytes(),
             Some(b"wait for the audit to end, then run this command again"),
         );
+    }
+    let _issue_lock = if state.dir.is_dir() {
+        crate::engine::lock_issue(&state).ok()
+    } else {
+        None
+    };
+    if changes_needed && crate::engine::in_active_run(&issue, &state) {
+        let answer_next = || {
+            let loop_cmd = issue::loop_command(&issue, &loop_name);
+            if state.run_kind() == "cruise" {
+                let mut next = b"run ".to_vec();
+                next.extend_from_slice(&loop_cmd);
+                next.extend_from_slice(b" navigate cruise again");
+                next
+            } else {
+                let mut next = loop_cmd;
+                next.extend_from_slice(b" session wait ");
+                next.extend_from_slice(issue.id.as_bytes());
+                next
+            }
+        };
+        if let Some(answer) = crate::engine::read_answer(&state)
+            && crate::engine::answer_for_changes_needed_stop(&issue, &answer)
+        {
+            let message = format!(
+                "the changes needed stop of {} already has a queued answer: {}.",
+                issue.id, answer.answer
+            );
+            return crate::refuse(message.as_bytes(), Some(&answer_next()));
+        }
+        if crate::engine::changes_needed_rework_taken(&issue, &state) {
+            let message = format!(
+                "the changes needed stop of {} already has the answer: rework.",
+                issue.id
+            );
+            return crate::refuse(message.as_bytes(), Some(&answer_next()));
+        }
+        if state.run_kind() != "cruise" || !crate::engine::open_changes_needed_stop(&issue, &state)
+        {
+            let message = format!(
+                "{} is in an active run with no open changes needed stop.",
+                issue.id
+            );
+            return crate::refuse(message.as_bytes(), Some(&answer_next()));
+        }
     }
     let round = status::round_name(issue.rounds);
     let rel = format!("review/{round}");
@@ -702,14 +945,16 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         }
         Err(message) => return crate::refuse(message.as_bytes(), Some(b"run this command again")),
     };
-    let unchanged = loaded.issue.status == billet::issue::Status::Review
+    let unchanged = loaded.issue.status.as_str() == issue.status
         && loaded.issue.history == issue.history
         && !audit_running(&issue)
         && fs::read(&files.handoff).is_ok_and(|bytes| bytes == files.handoff_bytes);
     let docs_unchanged = if let Some(dir) = &plan.dir {
         missing(dir) && fs::read(&files.decision).is_ok_and(|bytes| bytes == plan.decision_bytes)
-    } else {
+    } else if plan.decision_missing {
         missing(&files.decision)
+    } else {
+        fs::read(&files.decision).is_ok_and(|bytes| bytes == plan.decision_bytes)
     };
     if !unchanged || !docs_unchanged {
         return crate::refuse(
@@ -736,7 +981,12 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     }
     let stamp = billet::clock::now_stamp();
     let next = format!("{:02}", issue.rounds + 1);
-    let note = if plan.dir.is_some() {
+    let note = if plan.changes_needed {
+        format!(
+            "accepted round {:02} with changes not done: {reason}",
+            issue.rounds
+        )
+    } else if plan.dir.is_some() {
         format!(
             "accepted change after round {:02}: {reason} (round {next})",
             issue.rounds
@@ -745,6 +995,9 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         format!("accepted round {:02} with no audit: {reason}", issue.rounds)
     };
     let mut saved = loaded.issue.clone();
+    if plan.changes_needed {
+        saved.status = billet::issue::Status::Review;
+    }
     if !saved.notes.is_empty() {
         saved.notes.push('\n');
     }
@@ -769,10 +1022,19 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         tx_round,
         plan.handoff.as_deref(),
         plan.decision.as_deref(),
+        plan.old_decision.as_deref(),
     ) {
         return Ok(save_failed(&issue.id, &error));
     }
     drop(lock);
+    if plan.changes_needed {
+        let state = SessionState::new(&issue);
+        if crate::engine::read_stop(&state)
+            .is_some_and(|stop| crate::engine::stale_changes_needed_stop(&issue, &stop))
+        {
+            crate::engine::clear_stop(&state);
+        }
+    }
     let mut out = io::stdout().lock();
     writeln!(out, "{note}")?;
     out.write_all(b"Next: ")?;

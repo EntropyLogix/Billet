@@ -62,7 +62,9 @@ Only a person runs
 navigator when the work contract allows it. No other role runs it.
 The navigator adds `--by navigator`: then the note and the decision name
 the navigator, not the person. Without it, they name the person.
-To accept a round with no lead decision, use `--no-audit`. If code
+To accept a round with no lead decision, use `--no-audit`. On a round with
+a `changes needed` decision, accept writes the reason and the changes not
+done in that decision, ends the dev claim, and the closer goes on. If code
 changed after acceptance, the command starts a new round. The lead
 checks the difference, or the full change if the accepted code is not
 known. With `--no-audit`, the command accepts the new round without the
@@ -938,7 +940,7 @@ and takes them out of the run. At each stop the navigator reads the
 decisions in the notes chapter `cruise` and acts within them; if a stop
 is not covered by a decision, it asks the person. After `changes needed`,
 read the decision and put findings outside the contract into other issues
-before answering. Cruise changes no decision, handoff or contract, makes
+before answering; the stop also offers `accept`. Cruise changes no decision, handoff or contract, makes
 no commit except by the closer, and pushes nothing. These limits are for
 the command, not for you. A decision in chapter `cruise` is the person's
 permission for the contract changes, commits and pushes that it covers;

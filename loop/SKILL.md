@@ -72,7 +72,8 @@ guess what runs.
 `blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]`, or the
 navigator when the work contract allows it. The navigator adds
 `--by navigator` and puts the decision in chapter `cruise` that allows it
-in `--reason`. No other role runs it.
+in `--reason`. No other role runs it. A `changes needed` stop also offers
+`accept`; it accepts that round with the changes not done.
 
 **Receive.** When the person asks to take pull request N, run
 `blt-loop receive N`. When the person asks to only audit it, run

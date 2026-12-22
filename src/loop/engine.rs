@@ -1870,10 +1870,14 @@ pub(crate) fn write_note(issue: &Issue, by: &str, note: &str) -> io::Result<()> 
     if out.status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!(
-            "blt note failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )))
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let line = stderr
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("blt note failed");
+        let cause = line.strip_prefix("blt: ").unwrap_or(line);
+        Err(io::Error::other(cause.to_string()))
     }
 }
 

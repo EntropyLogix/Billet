@@ -2,6 +2,8 @@ use crate::clock;
 use crate::issue;
 use crate::memory;
 
+pub const NOTE_MAX: usize = 500;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextKind {
     Id,
@@ -72,8 +74,8 @@ impl TextKind {
                 "note text must be a single line without control characters or Unicode line separators"
                     .into(),
             ),
-            TextKind::Note if value.chars().count() > 500 => Err(format!(
-                "note has {} characters; maximum is 500",
+            TextKind::Note if value.chars().count() > NOTE_MAX => Err(format!(
+                "note has {} characters; maximum is {NOTE_MAX}",
                 value.chars().count()
             )),
             TextKind::Multiline if required && value.trim().is_empty() => {

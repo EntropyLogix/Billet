@@ -18144,6 +18144,176 @@ fn loop_cruise_closer_without_finish_is_not_done() {
 }
 
 #[cfg(unix)]
+fn failed_closer_stop(name: &str) -> (Supervised, String) {
+    let s = cruise_setup(
+        name,
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Answer reason length");
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SKIP_FINISH", "closer:claude")],
+    );
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{out}"
+    );
+    (s, id)
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_answer_takes_a_reason_up_to_the_room_left_in_the_note() {
+    let (s, id) = failed_closer_stop("answer-reason-at-maximum");
+    let reason = "r".repeat(477);
+    let answer = s.ok(&["answer", &id, "stop", "--reason", &reason], &[]);
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains(&format!("failed round 01: stop: {reason}")),
+        "{shown}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_answer_says_how_long_a_reason_may_be_and_changes_nothing() {
+    let (s, id) = failed_closer_stop("answer-reason-over-maximum");
+    let reason = "r".repeat(478);
+    let before = s.blt_ok(&["show", &id]);
+    let status = s.ok(&["status", &id], &[]);
+    let error = s.refused(
+        &["answer", &id, "stop", "--reason", &reason],
+        &[],
+        "the reason has 478 characters; this answer takes at most 477.",
+    );
+    assert!(
+        error.contains(&format!("Next: blt-loop answer {id} stop --reason TEXT")),
+        "{error}"
+    );
+    assert_eq!(s.blt_ok(&["show", &id]), before);
+    assert_eq!(s.ok(&["status", &id], &[]), status);
+    let answer = s.ok(&["answer", &id, "stop", "--reason", &"r".repeat(477)], &[]);
+    assert!(answer.contains("note by navigator"), "{answer}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_answer_gives_the_cause_when_the_note_is_refused_for_another_reason() {
+    let (s, id) = failed_closer_stop("answer-reason-line-break");
+    let before = s.blt_ok(&["show", &id]);
+    let status = s.ok(&["status", &id], &[]);
+    let error = s.refused(
+        &["answer", &id, "stop", "--reason", "two\nlines"],
+        &[],
+        "single line",
+    );
+    assert_eq!(
+        error,
+        format!(
+            "blt-loop: could not write the note for {id}: note text must be a single line without control characters or Unicode line separators.\nNext: blt-loop status {id}\n"
+        )
+    );
+    assert_eq!(s.blt_ok(&["show", &id]), before);
+    assert_eq!(s.ok(&["status", &id], &[]), status);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_answer_room_follows_the_text_before_the_reason() {
+    let s = cruise_setup(
+        "answer-reason-room-prepare",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Answer room prepare");
+    let out = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 00: preparation\n")),
+        "{out}"
+    );
+    let over = "r".repeat(403);
+    let before = s.blt_ok(&["show", &id]);
+    let status = s.ok(&["status", &id], &[]);
+    let error = s.refused(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=no",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+            "--reason",
+            &over,
+        ],
+        &[],
+        "the reason has 403 characters; this answer takes at most 402.",
+    );
+    assert!(
+        error.contains(&format!(
+            "Next: blt-loop answer {id} prepare designer=no architect=no contract-audit=no auditors=lead --reason TEXT"
+        )),
+        "{error}"
+    );
+    assert_eq!(s.blt_ok(&["show", &id]), before);
+    assert_eq!(s.ok(&["status", &id], &[]), status);
+    let reason = "r".repeat(402);
+    let answer = s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=no",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+            "--reason",
+            &reason,
+        ],
+        &[],
+    );
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains(&format!(
+            "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: {reason}"
+        )),
+        "{shown}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_answer_counts_the_reason_in_characters() {
+    let (s, id) = failed_closer_stop("answer-reason-characters");
+    let over = "é".repeat(478);
+    let before = s.blt_ok(&["show", &id]);
+    let status = s.ok(&["status", &id], &[]);
+    let error = s.refused(
+        &["answer", &id, "stop", "--reason", &over],
+        &[],
+        "the reason has 478 characters; this answer takes at most 477.",
+    );
+    assert!(
+        error.contains(&format!("Next: blt-loop answer {id} stop --reason TEXT")),
+        "{error}"
+    );
+    assert_eq!(s.blt_ok(&["show", &id]), before);
+    assert_eq!(s.ok(&["status", &id], &[]), status);
+    let reason = "é".repeat(477);
+    let answer = s.ok(&["answer", &id, "stop", "--reason", &reason], &[]);
+    assert!(answer.contains("note by navigator"), "{answer}");
+    let shown = s.blt_ok(&["show", &id]);
+    assert!(
+        shown.contains(&format!("failed round 01: stop: {reason}")),
+        "{shown}"
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_cruise_runs_closer_again_for_finish_left_on_a_closed_issue() {
     let s = cruise_setup(

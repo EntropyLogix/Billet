@@ -277,10 +277,22 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             stop.kind, stop.round
         )
     };
-    if let Err(error) = engine::write_note(&issue, signer, &note) {
-        let _ = error;
+    let note_length = note.chars().count();
+    if note_length > billet::text::NOTE_MAX {
+        let reason_length = reason_text.chars().count();
+        let room = billet::text::NOTE_MAX.saturating_sub(note_length - reason_length);
         return refuse(
-            &format!("could not write the note for {}.", issue.id),
+            &format!(
+                "the reason has {reason_length} characters; this answer takes at most {room}."
+            ),
+            Some(&next_with_reason),
+        );
+    }
+    if let Err(error) = engine::write_note(&issue, signer, &note) {
+        let cause = error.to_string();
+        let cause = cause.trim_end_matches('.');
+        return refuse(
+            &format!("could not write the note for {}: {cause}.", issue.id),
             Some(&status_next),
         );
     }

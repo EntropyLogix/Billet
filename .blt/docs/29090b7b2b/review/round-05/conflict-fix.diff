@@ -1,0 +1,215 @@
+Approval: the person said yes in the session.
+Gates: passed for ab44ba175fc2750f1fe5af5a3f93195d92775173
+Accepted: 95e8048d5c80c0a50033e32cf401b3eaffe9fca5..50f09b66dc24ebeef1fbb198706ccdcf929d977c
+Merged: 50e3482e742ef6ce0e379d714a57f0779464fe89..ab44ba175fc2750f1fe5af5a3f93195d92775173
+
+diff --git accepted.diff merged.diff
+index 984d1eb..d84078a 100644
+--- accepted.diff
++++ merged.diff
+@@ -1,5 +1,5 @@
+ diff --git a/loop/README.md b/loop/README.md
+-index 9b807b70e7fab7c46aa3f5dc9c21c2bc0d9c6921..d43592b26bf520f562d8cc51d0d6cc6ab34901bd 100644
++index 8948837c745741ef180610554e3b336849b31e63..0a66e92bb37b25a4b36332c632ac975e30e0cd9e 100644
+ --- a/loop/README.md
+ +++ b/loop/README.md
+ @@ -65 +65,3 @@ the navigator, not the person. Without it, they name the person.
+@@ -7,7 +7,7 @@ index 9b807b70e7fab7c46aa3f5dc9c21c2bc0d9c6921..d43592b26bf520f562d8cc51d0d6cc6a
+ +To accept a round with no lead decision, use `--no-audit`. On a round with
+ +a `changes needed` decision, accept writes the reason and the changes not
+ +done in that decision, ends the dev claim, and the closer goes on. If code
+-@@ -927 +929 @@ read the decision and put findings outside the contract into other issues
++@@ -941 +943 @@ read the decision and put findings outside the contract into other issues
+ -before answering. Cruise changes no decision, handoff or contract, makes
+ +before answering; the stop also offers `accept`. Cruise changes no decision, handoff or contract, makes
+ diff --git a/loop/SKILL.md b/loop/SKILL.md
+@@ -357,13 +357,13 @@ index 7e46037589361a78a4b8e17360074ea211309dba..483682214abac072b98f6ffb92749328
+ -    let Some(stop) = engine::read_stop(&state) else {
+ +    let Some(stop) = engine::active_stop(&issue, &state) else {
+ diff --git a/src/loop/engine.rs b/src/loop/engine.rs
+-index 82ec36c136b575374620043ea9a658d91eb13afc..ef0cf65e558351af21e781fef176ea7fb02f5824 100644
++index 01974e2bfed2fead7c1f768b78c258d0c81ff479..80646077d891cdbaa765f57b2d06c0ca9ef28dc2 100644
+ --- a/src/loop/engine.rs
+ +++ b/src/loop/engine.rs
+-@@ -704 +704 @@ impl Stop {
++@@ -706 +706 @@ impl Stop {
+ -        Some(Stop {
+ +        let mut stop = Stop {
+-@@ -721 +721,27 @@ impl Stop {
++@@ -723 +723,27 @@ impl Stop {
+ -        })
+ +        };
+ +        stop.add_changes_needed_accept();
+@@ -392,7 +392,7 @@ index 82ec36c136b575374620043ea9a658d91eb13afc..ef0cf65e558351af21e781fef176ea7f
+ +        if !self.next.split(", or ").any(|part| part == accept) {
+ +            self.next = self.commands.join(", or ");
+ +        }
+-@@ -730,0 +757,28 @@ pub(crate) fn read_stop(state: &SessionState) -> Option<Stop> {
++@@ -732,0 +759,28 @@ pub(crate) fn read_stop(state: &SessionState) -> Option<Stop> {
+ +fn changes_needed_round_accepted(issue: &Issue) -> bool {
+ +    issue.rounds > issue.reopen_rounds && {
+ +        let decision = issue.path(&format!(
+@@ -421,7 +421,7 @@ index 82ec36c136b575374620043ea9a658d91eb13afc..ef0cf65e558351af21e781fef176ea7f
+ +    })
+ +}
+ +
+-@@ -1060,0 +1115,34 @@ pub(crate) fn clear_answer(state: &SessionState) {
++@@ -1062,0 +1117,34 @@ pub(crate) fn clear_answer(state: &SessionState) {
+ +pub(crate) fn answer_for_changes_needed_stop(issue: &Issue, answer: &AnswerFile) -> bool {
+ +    matches!(answer.answer.as_str(), "rework" | "stop")
+ +        && answer.stop_kind == "changes needed"
+@@ -456,7 +456,7 @@ index 82ec36c136b575374620043ea9a658d91eb13afc..ef0cf65e558351af21e781fef176ea7f
+ +    progress_get(state, CHANGES_NEEDED_REWORK_KEY).as_deref() == Some(expected.as_str())
+ +}
+ +
+-@@ -1107,14 +1195,15 @@ pub(crate) fn answer_stop(
++@@ -1109,14 +1197,15 @@ pub(crate) fn answer_stop(
+ -    let commands: Vec<String> = answers
+ -        .iter()
+ -        .map(|answer| match (kind, *answer) {
+@@ -486,7 +486,7 @@ index 82ec36c136b575374620043ea9a658d91eb13afc..ef0cf65e558351af21e781fef176ea7f
+ +        ),
+ +        _ => format!("{loop_cmd} answer {} {answer} --reason TEXT", issue.id),
+ +    }));
+-@@ -1884,0 +1974,11 @@ pub(crate) fn write_queue(paths: &CruisePaths, ids: &[String]) -> io::Result<()>
++@@ -1889,0 +1979,11 @@ pub(crate) fn write_queue(paths: &CruisePaths, ids: &[String]) -> io::Result<()>
+ +pub(crate) fn in_active_run(issue: &Issue, state: &SessionState) -> bool {
+ +    if state.run_state() != "running" || state.run_value("engine").as_deref() != Some("1") {
+ +        return false;
+@@ -498,31 +498,31 @@ index 82ec36c136b575374620043ea9a658d91eb13afc..ef0cf65e558351af21e781fef176ea7f
+ +    }
+ +}
+ +
+-@@ -2042 +2142 @@ pub(crate) fn wait_work(
++@@ -2047 +2147 @@ pub(crate) fn wait_work(
+ -        if read_stop(&state).is_some() {
+ +        if active_stop(&run.issue, &state).is_some() {
+-@@ -2056 +2156,2 @@ pub(crate) fn wait_work(
++@@ -2061 +2161,2 @@ pub(crate) fn wait_work(
+ -    let mut stop = settled_stop(&state)?;
+ +    let mut stop =
+ +        settled_stop(&state)?.filter(|stop| !stale_changes_needed_stop(&run.issue, stop));
+-@@ -2064 +2165 @@ pub(crate) fn wait_work(
++@@ -2069 +2170 @@ pub(crate) fn wait_work(
+ -        stop = read_stop(&state);
+ +        stop = active_stop(&run.issue, &state);
+-@@ -2177 +2278 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode)
++@@ -2190 +2291 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode)
+ -        let stopped = read_stop(&state).is_some() || own_stop(&all);
+ +        let stopped = active_stop(&run.issue, &state).is_some() || own_stop(&all);
+-@@ -2198 +2299 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode)
++@@ -2211 +2312 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode)
+ -                && read_stop(&state).is_none()
+ +                && active_stop(&run.issue, &state).is_none()
+-@@ -2235 +2336,2 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode)
++@@ -2248 +2349,2 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode)
+ -    let mut stop = settled_stop(&state)?;
+ +    let mut stop =
+ +        settled_stop(&state)?.filter(|stop| !stale_changes_needed_stop(&run.issue, stop));
+-@@ -2251 +2353 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode)
++@@ -2264 +2366 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode)
+ -        stop = read_stop(&state);
+ +        stop = active_stop(&run.issue, &state);
+ diff --git a/src/loop/engine/driver.rs b/src/loop/engine/driver.rs
+-index cac007dcf92e5c584202048d49aaf8fcc0d42a31..5cd8023bce16d326a9fe83accc42052c26530889 100644
++index b1a9560bc35b822d05709e283d2296af9df7fff0..797e3bc66b33fcc6e11144ee1bf3920f4156e84e 100644
+ --- a/src/loop/engine/driver.rs
+ +++ b/src/loop/engine/driver.rs
+ @@ -261 +261 @@ impl Driver {
+@@ -559,7 +559,7 @@ index cac007dcf92e5c584202048d49aaf8fcc0d42a31..5cd8023bce16d326a9fe83accc42052c
+ @@ -649 +649 @@ impl Driver {
+ -            if self.issue_terminal(&state) || engine::read_stop(&state).is_some() {
+ +            if self.issue_terminal(&state) || engine::active_stop(&issue, &state).is_some() {
+-@@ -666,0 +667,15 @@ impl Driver {
++@@ -672,0 +673,15 @@ impl Driver {
+ +        if engine::obsolete_changes_needed_answer(&issue, &answer) {
+ +            engine::clear_answer(&state);
+ +            if engine::read_stop(&state)
+@@ -575,13 +575,13 @@ index cac007dcf92e5c584202048d49aaf8fcc0d42a31..5cd8023bce16d326a9fe83accc42052c
+ +        {
+ +            engine::record_changes_needed_rework(&state, &answer.stop_round)?;
+ +        }
+-@@ -785 +800 @@ impl Driver {
++@@ -810 +825 @@ impl Driver {
+ -            if self.issue_terminal(&state) || engine::read_stop(&state).is_some() {
+ +            if self.issue_terminal(&state) || engine::active_stop(&issue, &state).is_some() {
+-@@ -1829 +1844 @@ impl Driver {
++@@ -1878 +1893 @@ impl Driver {
+ -            || engine::read_stop(&state).is_some()
+ +            || engine::active_stop(&issue, &state).is_some()
+-@@ -1898 +1913 @@ impl Driver {
++@@ -1947 +1962 @@ impl Driver {
+ -                || engine::read_stop(&fresh_state).is_some()
+ +                || engine::active_stop(&fresh, &fresh_state).is_some()
+ diff --git a/src/loop/status.rs b/src/loop/status.rs
+@@ -660,10 +660,10 @@ index 787345310bf4821ba954e42084d5a59397dc89d9..e62e4b2b59c42555cf461c630bb69479
+ @@ -184,0 +214 @@ pub(super) fn write(
+ +        "old_decision": old_decision,
+ diff --git a/tests/cli.rs b/tests/cli.rs
+-index 3f715a481e74cd8951acfc72970ebb774e8b6ba2..ff8545c6fe5af780b22703887648c6587932f65a 100644
++index 43500f19e92f85272e2650ac4bf8b1c77645999e..b726d8de24e3ba0db95218481481de39d7c66ece 100644
+ --- a/tests/cli.rs
+ +++ b/tests/cli.rs
+-@@ -14033,0 +14034,8 @@ EOF
++@@ -14044,0 +14045,8 @@ EOF
+ +    if [ "$round" = 02 ] && [ -n "${CRUISE_DEV_R02_GATE:-}" ]; then
+ +      touch "$CRUISE_DEV_R02_GATE"
+ +      n=0
+@@ -672,10 +672,10 @@ index 3f715a481e74cd8951acfc72970ebb774e8b6ba2..ff8545c6fe5af780b22703887648c658
+ +        n=$((n + 1))
+ +      done
+ +    fi
+-@@ -14400 +14408 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
++@@ -14411 +14419 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
+ -            "Stop: {id} round 01: changes needed: P1 1, P2 1\n  Decision: {decision}\n  Answer:   blt-loop answer {id} rework --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+ +            "Stop: {id} round 01: changes needed: P1 1, P2 1\n  Decision: {decision}\n  Answer:   blt-loop accept {id} --reason TEXT\n            blt-loop answer {id} rework --reason TEXT\n            blt-loop answer {id} stop --reason TEXT\n"
+-@@ -14468,0 +14477,138 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
++@@ -14479,0 +14488,138 @@ fn loop_cruise_stops_after_changes_needed_and_goes_on() {
+ +#[cfg(unix)]
+ +#[test]
+ +fn loop_cruise_accepts_a_changes_needed_stop() {
+@@ -814,7 +814,7 @@ index 3f715a481e74cd8951acfc72970ebb774e8b6ba2..ff8545c6fe5af780b22703887648c658
+ +    );
+ +}
+ +
+-@@ -58319,10 +58465,5 @@ fn loop_accept_refusals_leave_files_unchanged() {
++@@ -60195,10 +60341,5 @@ fn loop_accept_refusals_leave_files_unchanged() {
+ -    for (set, verdict, next) in [
+ -        (
+ -            "changes needed",
+@@ -830,7 +830,7 @@ index 3f715a481e74cd8951acfc72970ebb774e8b6ba2..ff8545c6fe5af780b22703887648c658
+ +        &["accept", id, "--reason", "x"],
+ +        &format!(
+ +            "blt-loop: the round-01 decision of {id} is \"in progress\", not \"accepted\".\nNext: blt-loop audit {id} (the lead continues the round)\n"
+-@@ -58330,9 +58471 @@ fn loop_accept_refusals_leave_files_unchanged() {
++@@ -60206,9 +60347 @@ fn loop_accept_refusals_leave_files_unchanged() {
+ -    ] {
+ -        set_verdict(&decision, set);
+ -        check(
+@@ -841,7 +841,7 @@ index 3f715a481e74cd8951acfc72970ebb774e8b6ba2..ff8545c6fe5af780b22703887648c658
+ -        );
+ -    }
+ +    );
+-@@ -58696,0 +58830,257 @@ fn loop_accept_round_without_tree_goes_to_lead() {
++@@ -60572,0 +60706,257 @@ fn loop_accept_round_without_tree_goes_to_lead() {
+ +#[cfg(unix)]
+ +#[test]
+ +fn loop_accept_changes_needed_round_without_cruise() {
+@@ -1099,7 +1099,7 @@ index 3f715a481e74cd8951acfc72970ebb774e8b6ba2..ff8545c6fe5af780b22703887648c658
+ +    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+ +}
+ +
+-@@ -60132,0 +60523,1208 @@ fn loop_accept_recovers_a_stopped_or_failed_save() {
++@@ -62008,0 +62399,1208 @@ fn loop_accept_recovers_a_stopped_or_failed_save() {
+ +#[cfg(unix)]
+ +#[test]
+ +fn loop_accept_changes_needed_round_keeps_other_stop() {
+@@ -2308,7 +2308,7 @@ index 3f715a481e74cd8951acfc72970ebb774e8b6ba2..ff8545c6fe5af780b22703887648c658
+ +    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+ +}
+ +
+-@@ -67137 +68735 @@ fn loop_engine_answer_rejects_keys_on_other_stops() {
++@@ -69013 +70611 @@ fn loop_engine_answer_rejects_keys_on_other_stops() {
+ -            "blt-loop: changes needed takes no keys.\nNext: blt-loop answer {id} rework --reason TEXT, or blt-loop answer {id} stop --reason TEXT\n"
+ +            "blt-loop: changes needed takes no keys.\nNext: blt-loop accept {id} --reason TEXT, or blt-loop answer {id} rework --reason TEXT, or blt-loop answer {id} stop --reason TEXT\n"
+ diff --git a/tests/snapshots/loop/flow/forms/expected.json b/tests/snapshots/loop/flow/forms/expected.json

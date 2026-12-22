@@ -729,6 +729,34 @@ impl LoopFile {
         }
     }
 
+    pub(crate) fn other_shared_notes(&self, root: &[u8]) -> Vec<String> {
+        let Some(entries) = self
+            .value
+            .as_ref()
+            .and_then(|value| value.get("navigator"))
+            .and_then(J::fields)
+        else {
+            return Vec::new();
+        };
+        let own = String::from_utf8_lossy(root);
+        let mut dirs = BTreeSet::new();
+        for (key, item) in entries {
+            if key == "model" || key == own.as_ref() {
+                continue;
+            }
+            let Some(path) = item.get("shared").and_then(J::str) else {
+                continue;
+            };
+            if path.is_empty() {
+                continue;
+            }
+            dirs.insert(normalize_shared_dir(key.as_bytes(), path.as_bytes()));
+        }
+        dirs.into_iter()
+            .map(|dir| String::from_utf8_lossy(&dir).into_owned())
+            .collect()
+    }
+
     pub(crate) fn navigator_talk(&self, root: &[u8]) -> Option<&str> {
         self.navigator_entry(root)
             .and_then(|entry| entry.get("talk"))
@@ -1333,6 +1361,116 @@ fn notes_inside_repo(root: &Path, project: &ProjectConfig, file: &LoopFile) -> b
         return false;
     };
     notes_path.starts_with(&top)
+}
+
+fn normalize_shared_dir(project_root: &[u8], raw: &[u8]) -> Vec<u8> {
+    let raw = slashes(raw);
+    let mut path = if raw == b"~" || raw.starts_with(b"~/") || is_absolute_path(&raw) {
+        raw
+    } else {
+        let root = slashes(project_root);
+        let joined = join_shared(&root, &raw);
+        collapse_path(&joined)
+    };
+    while path.len() > 1
+        && path.ends_with(b"/")
+        && !(cfg!(windows) && path.len() == 3 && path[0].is_ascii_alphabetic() && path[1] == b':')
+    {
+        path.pop();
+    }
+    show_path(&path)
+}
+
+fn slashes(raw: &[u8]) -> Vec<u8> {
+    if cfg!(windows) {
+        raw.iter()
+            .map(|b| if *b == b'\\' { b'/' } else { *b })
+            .collect()
+    } else {
+        raw.to_vec()
+    }
+}
+
+fn is_drive_root(path: &[u8]) -> bool {
+    cfg!(windows)
+        && path.len() >= 3
+        && path[0].is_ascii_alphabetic()
+        && path[1] == b':'
+        && path[2] == b'/'
+}
+
+fn is_absolute_path(path: &[u8]) -> bool {
+    path.starts_with(b"/") || is_drive_root(path)
+}
+
+fn join_shared(root: &[u8], rel: &[u8]) -> Vec<u8> {
+    if root.is_empty() {
+        return rel.to_vec();
+    }
+    let mut out = root.to_vec();
+    if !out.ends_with(b"/") {
+        out.push(b'/');
+    }
+    out.extend_from_slice(rel);
+    out
+}
+
+fn collapse_path(path: &[u8]) -> Vec<u8> {
+    let (prefix, rest): (&[u8], &[u8]) = if cfg!(windows) && path.starts_with(b"//") {
+        let after = &path[2..];
+        let mut splits = after.splitn(3, |b| *b == b'/');
+        let server = splits.next().unwrap_or(b"");
+        let share = splits.next().unwrap_or(b"");
+        let tail = splits.next().unwrap_or(b"");
+        if !server.is_empty() && !share.is_empty() {
+            (&path[..2 + server.len() + 1 + share.len()], tail)
+        } else {
+            (b"//", after)
+        }
+    } else if is_drive_root(path) {
+        (&path[..3], &path[3..])
+    } else if let Some(rest) = path.strip_prefix(b"/") {
+        (b"/", rest)
+    } else if let Some(rest) = path.strip_prefix(b"~/") {
+        (b"~/", rest)
+    } else {
+        (b"", path)
+    };
+    let mut parts: Vec<&[u8]> = Vec::new();
+    for part in rest.split(|b| *b == b'/') {
+        if part.is_empty() || part == b"." {
+            continue;
+        }
+        if part == b".." {
+            if let Some(last) = parts.last()
+                && *last != b".."
+            {
+                parts.pop();
+            } else if prefix.is_empty() {
+                parts.push(part);
+            }
+            continue;
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return if prefix.is_empty() {
+            b".".to_vec()
+        } else {
+            prefix.to_vec()
+        };
+    }
+    let mut out = prefix.to_vec();
+    if !out.is_empty() && !out.ends_with(b"/") {
+        out.push(b'/');
+    }
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push(b'/');
+        }
+        out.extend_from_slice(part);
+    }
+    out
 }
 
 fn show_path(path: &[u8]) -> Vec<u8> {
@@ -2039,5 +2177,43 @@ mod tests {
         assert_eq!(pi_skill_file(&root, &home, &custom), agents);
         fs::remove_file(&agents_path).unwrap();
         assert_eq!(pi_skill_file(&root, &home, &custom), own_custom);
+    }
+
+    #[test]
+    fn normalize_shared_dir_resolves_relative_paths_from_project_root() {
+        let cases = [
+            ("/other/elsewhere/app", "../team", "/other/elsewhere/team"),
+            ("/other/elsewhere/app/", "../team", "/other/elsewhere/team"),
+            ("/other/elsewhere/app", "x/y", "/other/elsewhere/app/x/y"),
+            ("/other/elsewhere/app", "x/y/", "/other/elsewhere/app/x/y"),
+            (
+                "/other/elsewhere/app",
+                "x//y/./z/../w",
+                "/other/elsewhere/app/x/y/w",
+            ),
+            ("/other/elsewhere/app", ".", "/other/elsewhere/app"),
+            ("/other/elsewhere/app", "./", "/other/elsewhere/app"),
+            ("/app", "..", "/"),
+            ("/app", "../../team", "/team"),
+            ("/", "team", "/team"),
+            ("/", "..", "/"),
+            ("rel/app", "../team", "rel/team"),
+            ("app", "../../team", "../team"),
+            ("app", "..", "."),
+            ("", "../team", "../team"),
+            ("/other/elsewhere/app", "~", "~"),
+            ("/other/elsewhere/app", "~/", "~"),
+            ("/other/elsewhere/app", "~/team/", "~/team"),
+            ("/other/elsewhere/app", "/other/abs/", "/other/abs"),
+            ("~/elsewhere/app", "../team", "~/elsewhere/team"),
+            ("~/app", "..", "~"),
+        ];
+        for (root, raw, expected) in cases {
+            assert_eq!(
+                String::from_utf8(normalize_shared_dir(root.as_bytes(), raw.as_bytes())).unwrap(),
+                expected,
+                "root={root} raw={raw}"
+            );
+        }
     }
 }

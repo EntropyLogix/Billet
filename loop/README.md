@@ -809,7 +809,12 @@ proposes another session, and goes on only if the person says so.
 
 When shared notes are configured (`blt-loop navigate shared DIR`, or
 `blt-loop navigate shared --no` to refuse), start and load also show their
-index, open threads and unread messages. Shared notes may live in any
+index, open threads and unread messages. When project notes exist and shared
+notes are not set (and the loop file is valid), start and load print
+`Shared notes: not set` after `Notes:` with `blt-loop navigate shared DIR` and
+`blt-loop navigate shared --no`. When other projects in the loop file use a
+shared directory, that line names each one once (one fills `DIR`). Shared
+notes may live in any
 directory that does not overlap the project notes or the loop file (also
 inside a Git repository or project checkout). The `shared:` prefix routes
 notes addresses to the shared notebook (`use shared:CHAPTER`,

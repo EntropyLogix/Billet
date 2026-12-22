@@ -2021,6 +2021,47 @@ impl Nav {
         Ok(())
     }
 
+    fn shared_not_set_line(&self) -> Vec<u8> {
+        let l = &self.loop_name;
+        let others = self.loop_file.other_shared_notes(&self.root);
+        match others.as_slice() {
+            [] => cat(&[
+                b"Shared notes: not set; ask the person (",
+                l,
+                b" navigate shared DIR or ",
+                l,
+                b" navigate shared --no)\n",
+            ]),
+            [one] => cat(&[
+                b"Shared notes: not set; ask the person (",
+                l,
+                b" navigate shared ",
+                &crate::quote(one.as_bytes(), false),
+                b" or ",
+                l,
+                b" navigate shared --no)\n",
+            ]),
+            many => {
+                let mut list = Vec::new();
+                for (i, dir) in many.iter().enumerate() {
+                    if i > 0 {
+                        list.extend_from_slice(b", ");
+                    }
+                    list.extend_from_slice(&crate::quote(dir.as_bytes(), false));
+                }
+                cat(&[
+                    b"Shared notes: not set; ask the person (",
+                    l,
+                    b" navigate shared DIR or ",
+                    l,
+                    b" navigate shared --no; other projects: ",
+                    &list,
+                    b")\n",
+                ])
+            }
+        }
+    }
+
     fn print_shared_start(&mut self) -> R<()> {
         if matches!(
             self.loop_file.shared_notes(&self.root),
@@ -2248,6 +2289,15 @@ impl Nav {
             State::Ready => {
                 out.extend_from_slice(&cat(&[b"Notes: ", &self.shown, b" (", &self.from, b")\n"]))
             }
+        }
+        if self.state == State::Ready
+            && self.loop_file.problems.is_empty()
+            && matches!(
+                self.loop_file.shared_notes(&self.root),
+                SharedNotes::Missing
+            )
+        {
+            out.extend_from_slice(&self.shared_not_set_line());
         }
         if self.state == State::Ready
             && let Some(since) = self.meta.as_ref().and_then(|meta| meta.pause.as_ref())

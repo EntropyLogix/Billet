@@ -79392,6 +79392,201 @@ fn snapshot_tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u
 
 #[cfg(unix)]
 #[test]
+fn loop_navigator_shared_not_set_header_line() {
+    let (n, _git) = Navigator::new("navshared-hint");
+    let header_of = |out: &str| out.split("\n--- ").next().unwrap().to_string();
+    let expected_none = "Shared notes: not set; ask the person (blt-loop navigate shared DIR or blt-loop navigate shared --no)\n";
+    let missing_head = header_of(&n.ok(&[]));
+    assert!(!missing_head.contains("Shared notes:"), "{missing_head}");
+
+    fs::create_dir_all(n.main.join(".navigator")).unwrap();
+    let empty_head = header_of(&n.ok(&[]));
+    assert!(!empty_head.contains("Shared notes:"), "{empty_head}");
+
+    n.ok(&["make"]);
+    save_fake_navigator_state(&n, "keep going");
+
+    let start_none = n.ok(&[]);
+    let load_none = n.ok(&["load"]);
+    let notes_line = format!("Notes: {} (default)\n", n.main.join(".navigator").display());
+    for (label, out) in [("start", &start_none), ("load", &load_none)] {
+        let head = header_of(out);
+        assert!(
+            head.contains(&format!("{notes_line}{expected_none}")),
+            "{label}: {head}"
+        );
+    }
+    assert!(
+        start_none.contains(
+            "When the\nheader says `Shared notes: not set`, offer shared notes in your first reply"
+        ),
+        "{start_none}"
+    );
+    assert!(!start_none.contains("config --show"), "{start_none}");
+    assert!(
+        !start_none.contains("no shared section is shown"),
+        "{start_none}"
+    );
+
+    let write_loop = |text: &str| {
+        fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+        fs::write(n.loop_file(), text).unwrap();
+    };
+    write_loop("not json\n");
+    let invalid_head = header_of(&n.ok(&[]));
+    assert!(!invalid_head.contains("Shared notes:"), "{invalid_head}");
+
+    let one_abs = n.home.join("shared-one");
+    let one_loop = serde_json::json!({
+        "navigator": {
+            "model": "MODEL",
+            "/other/a": {"shared": format!("{}/", one_abs.display())},
+            "/other/b": {"shared": "~/shared-one"},
+            "/other/c": {"shared": false}
+        }
+    });
+    write_loop(&serde_json::to_string_pretty(&one_loop).unwrap());
+    let expected_one = "Shared notes: not set; ask the person (blt-loop navigate shared ~/shared-one or blt-loop navigate shared --no)\n";
+    for (label, out) in [("start-one", n.ok(&[])), ("load-one", n.ok(&["load"]))] {
+        let head = header_of(&out);
+        assert!(
+            head.contains(&format!("{notes_line}{expected_one}")),
+            "{label}: {head}"
+        );
+        assert_eq!(head.matches("~/shared-one").count(), 1, "{label}: {head}");
+    }
+
+    let spaced_loop = serde_json::json!({
+        "navigator": {
+            "/other/space": {"shared": n.home.join("my shared").display().to_string()}
+        }
+    });
+    write_loop(&serde_json::to_string_pretty(&spaced_loop).unwrap());
+    let expected_spaced = "Shared notes: not set; ask the person (blt-loop navigate shared '~/my shared' or blt-loop navigate shared --no)\n";
+    assert!(header_of(&n.ok(&[])).contains(&format!("{notes_line}{expected_spaced}")));
+
+    let two_loop = serde_json::json!({
+        "navigator": {
+            "/other/z": {"shared": n.home.join("shared-b").display().to_string()},
+            "/other/a": {"shared": format!("{}/", n.home.join("shared-a").display())},
+            "/other/dup": {"shared": "~/shared-a"},
+            "/other/refused": {"shared": false}
+        }
+    });
+    write_loop(&serde_json::to_string_pretty(&two_loop).unwrap());
+    let expected_two = "Shared notes: not set; ask the person (blt-loop navigate shared DIR or blt-loop navigate shared --no; other projects: ~/shared-a, ~/shared-b)\n";
+    for (label, out) in [("start-two", n.ok(&[])), ("load-two", n.ok(&["load"]))] {
+        let head = header_of(&out);
+        assert!(
+            head.contains(&format!("{notes_line}{expected_two}")),
+            "{label}: {head}"
+        );
+        assert_eq!(head.matches("~/shared-a").count(), 1, "{label}: {head}");
+        assert_eq!(head.matches("~/shared-b").count(), 1, "{label}: {head}");
+    }
+
+    let rel_home_loop = serde_json::json!({
+        "navigator": {
+            n.home.join("elsewhere/app").display().to_string(): {"shared": "../team"}
+        }
+    });
+    write_loop(&serde_json::to_string_pretty(&rel_home_loop).unwrap());
+    let expected_rel_home = "Shared notes: not set; ask the person (blt-loop navigate shared ~/elsewhere/team or blt-loop navigate shared --no)\n";
+    for (label, out) in [
+        ("start-rel-home", n.ok(&[])),
+        ("load-rel-home", n.ok(&["load"])),
+    ] {
+        let head = header_of(&out);
+        assert!(
+            head.contains(&format!("{notes_line}{expected_rel_home}")),
+            "{label}: {head}"
+        );
+        assert!(!head.contains("../team"), "{label}: {head}");
+    }
+
+    let rel_dedup_loop = serde_json::json!({
+        "navigator": {
+            "/other/elsewhere/app": {"shared": "../team"},
+            "/other/abs": {"shared": "/other/elsewhere/team"}
+        }
+    });
+    write_loop(&serde_json::to_string_pretty(&rel_dedup_loop).unwrap());
+    let expected_rel_dedup = "Shared notes: not set; ask the person (blt-loop navigate shared /other/elsewhere/team or blt-loop navigate shared --no)\n";
+    for (label, out) in [
+        ("start-rel-dedup", n.ok(&[])),
+        ("load-rel-dedup", n.ok(&["load"])),
+    ] {
+        let head = header_of(&out);
+        assert!(
+            head.contains(&format!("{notes_line}{expected_rel_dedup}")),
+            "{label}: {head}"
+        );
+        assert_eq!(
+            head.matches("/other/elsewhere/team").count(),
+            1,
+            "{label}: {head}"
+        );
+        assert!(!head.contains("../team"), "{label}: {head}");
+    }
+
+    let rel_group_loop = serde_json::json!({
+        "navigator": {
+            n.home.join("elsewhere/sub").display().to_string(): {"shared": "x/y"},
+            "/other/xy": {"shared": n.home.join("elsewhere/sub/x/y").display().to_string()},
+            n.home.join("elsewhere/dot").display().to_string(): {"shared": "."},
+            "/other/dot": {"shared": "~/elsewhere/dot/"}
+        }
+    });
+    write_loop(&serde_json::to_string_pretty(&rel_group_loop).unwrap());
+    let expected_rel_group = "Shared notes: not set; ask the person (blt-loop navigate shared DIR or blt-loop navigate shared --no; other projects: ~/elsewhere/dot, ~/elsewhere/sub/x/y)\n";
+    for (label, out) in [
+        ("start-rel-group", n.ok(&[])),
+        ("load-rel-group", n.ok(&["load"])),
+    ] {
+        let head = header_of(&out);
+        assert!(
+            head.contains(&format!("{notes_line}{expected_rel_group}")),
+            "{label}: {head}"
+        );
+        assert_eq!(
+            head.matches("~/elsewhere/dot").count(),
+            1,
+            "{label}: {head}"
+        );
+        assert_eq!(
+            head.matches("~/elsewhere/sub/x/y").count(),
+            1,
+            "{label}: {head}"
+        );
+    }
+
+    let root_key = fs::canonicalize(&n.main).unwrap().display().to_string();
+    let refused_loop = serde_json::json!({
+        "navigator": {
+            root_key.clone(): {"shared": false},
+            "/other/a": {"shared": "~/shared-a"}
+        }
+    });
+    write_loop(&serde_json::to_string_pretty(&refused_loop).unwrap());
+    for (label, out) in [
+        ("start-refused", n.ok(&[])),
+        ("load-refused", n.ok(&["load"])),
+    ] {
+        let head = header_of(&out);
+        assert!(!head.contains("Shared notes:"), "{label}: {head}");
+    }
+
+    let set_dir = n.home.join("shared-set");
+    fs::create_dir_all(&set_dir).unwrap();
+    n.ok(&["shared", set_dir.to_str().unwrap()]);
+    for (label, out) in [("start-set", n.ok(&[])), ("load-set", n.ok(&["load"]))] {
+        let head = header_of(&out);
+        assert!(!head.contains("Shared notes:"), "{label}: {head}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
     let (n, other, shared_dir, base) = shared_project_pair("navshared-cfg");
     n.ok(&["make"]);
@@ -79422,13 +79617,16 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         "{shown_unset}"
     );
 
+    let expected_not_set = "Shared notes: not set; ask the person (blt-loop navigate shared DIR or blt-loop navigate shared --no)\n";
     let start_unset = n.ok(&[]);
+    assert!(start_unset.contains(expected_not_set), "{start_unset}");
     assert!(
         !start_unset.contains("--- shared notes ---"),
         "{start_unset}"
     );
     save_fake_navigator_state(&n, "keep going");
     let load_unset = n.ok(&["load"]);
+    assert!(load_unset.contains(expected_not_set), "{load_unset}");
     assert!(!load_unset.contains("--- shared notes ---"), "{load_unset}");
     for args in [
         &["topic", "shared:api"][..],
@@ -79452,9 +79650,25 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         "{shown_refused}"
     );
     let start_refused = n.ok(&[]);
-    assert_eq!(start_refused, start_unset);
+    assert!(
+        !start_refused
+            .split("\n--- ")
+            .next()
+            .unwrap()
+            .contains("Shared notes:"),
+        "{start_refused}"
+    );
+    assert_eq!(start_refused, start_unset.replace(expected_not_set, ""));
     let load_refused = n.ok(&["load"]);
-    assert_eq!(load_refused, load_unset);
+    assert!(
+        !load_refused
+            .split("\n--- ")
+            .next()
+            .unwrap()
+            .contains("Shared notes:"),
+        "{load_refused}"
+    );
+    assert_eq!(load_refused, load_unset.replace(expected_not_set, ""));
     for args in [
         &["topic", "shared:api"][..],
         &["say", "hello"],
@@ -79520,6 +79734,15 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
 
     let attached = n.ok(&["shared", shared_dir.to_str().unwrap()]);
     assert!(attached.contains("Shared notes:"), "{attached}");
+    let start_shared = n.ok(&[]);
+    assert!(
+        !start_shared
+            .split("\n--- ")
+            .next()
+            .unwrap()
+            .contains("Shared notes:"),
+        "{start_shared}"
+    );
     assert!(shared_dir.join("index.md").is_file());
     assert!(shared_dir.join("open.md").is_file());
     let shown_set = config_with_home(&["config", "--show"]);
@@ -79572,6 +79795,14 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
     let (code_os, _, err_os) = n.run_in(&other, &["say", "for load view"]);
     assert_eq!(code_os, Some(0), "{err_os}");
     let load_shared = n.ok(&["load"]);
+    assert!(
+        !load_shared
+            .split("\n--- ")
+            .next()
+            .unwrap()
+            .contains("Shared notes:"),
+        "{load_shared}"
+    );
     assert!(
         load_shared.contains("--- shared notes ---"),
         "{load_shared}"

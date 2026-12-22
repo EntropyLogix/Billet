@@ -1062,13 +1062,14 @@ fn json_error_is_usage_limit(map: &Map<String, Value>) -> bool {
 
 fn pi_error_message_kind(text: &str) -> LineKind {
     let trimmed = text.trim_start();
-    if let Some((code, _)) = parse_http_status(trimmed) {
+    if let Some((code, rest)) = parse_http_status(trimmed) {
         if code == 529 {
             return LineKind::ErrorOther;
         }
         if code == 429 {
             return LineKind::UsageLimit;
         }
+        return classify_error_tail(rest.trim_start_matches([' ', '\t', ':', '-']));
     }
     let tail = strip_prefix_ci(trimmed, "error:")
         .map(str::trim_start)
@@ -2208,6 +2209,30 @@ mod tests {
             b"Rate limited. Please try again later.\n",
             false,
         ));
+    }
+
+    #[test]
+    fn usage_limit_reads_pi_errors_with_a_status_before_the_json() {
+        let event = |message: &str| {
+            format!(
+                "{}\n",
+                serde_json::json!({"type":"turn_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":message}})
+            )
+        };
+        let balance = event(
+            r#"402: {"message":"Insufficient Balance (request_id: 817fe859-f80e-49be-b1ee-ae6fe4380e06)","type":"insufficient_balance_error","param":null,"code":"insufficient_balance_error"}"#,
+        );
+        assert!(usage_limit_bytes(balance.as_bytes(), false));
+        assert!(!pi_role_failed_bytes(balance.as_bytes(), false));
+        for other in [
+            r#"402: {"message":"Payment method was declined","type":"payment_error"}"#,
+            r#"500: {"message":"Insufficient balance check failed","type":"server_error"}"#,
+            r#"529: {"message":"Overloaded","type":"overloaded_error"}"#,
+        ] {
+            let event = event(other);
+            assert!(!usage_limit_bytes(event.as_bytes(), false), "{other}");
+            assert!(pi_role_failed_bytes(event.as_bytes(), false), "{other}");
+        }
     }
 
     #[test]

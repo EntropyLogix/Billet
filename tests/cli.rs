@@ -20444,6 +20444,871 @@ fn loop_session_does_not_start_a_gone_role_again() {
 }
 
 #[cfg(unix)]
+fn write_session_info(state: &Path, name: &str, role: &str) -> PathBuf {
+    let dir = state.join("sessions").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("info"),
+        format!(
+            "round=01\nrole={role}\nagent=claude\nmodel=m1\neffort=low\nsid=\nquestion=\nauditor=\nstarted=2026-01-01T00:00:00Z\npart=2026-01-01T00:00:00Z\nrun=2026-01-01T00:00:00Z\n"
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+#[cfg(unix)]
+fn write_failed_start_session(state: &Path, role: &str) {
+    write_session_info(state, "01", role);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_wait_reports_failed_start_without_pid_and_log() {
+    let s = Supervised::new("sfailedwait", &["claude"]);
+    let id = add(&s.main, "Failed start wait");
+    let state = state_dir_of(&s, &id);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(
+        state.join("run"),
+        "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-01T00:00:00Z\n",
+    )
+    .unwrap();
+    write_failed_start_session(&state, "dev");
+    let out = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(
+        out.contains("01-dev: failed, the session did not start (no pid and no log)\n"),
+        "{out}"
+    );
+    assert!(out.lines().any(|line| line.starts_with("Next: ")), "{out}");
+    assert!(!out.contains("01-dev: running\n"), "{out}");
+    assert_eq!(
+        fs::read_to_string(state.join("sessions/01/exit")).unwrap(),
+        "1\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_report_lock_does_not_look_like_a_live_session() {
+    let s = Supervised::new("sreportlock", &["claude"]);
+    let id = add(&s.main, "Report lock");
+    s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question")],
+    );
+    let question = out
+        .lines()
+        .find_map(|line| line.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("01-dev: question for the person in {question}\n")
+    );
+    let dir = state_dir_of(&s, &id).join("sessions/01");
+    let before_info = fs::read_to_string(dir.join("info")).unwrap();
+    let before_exit = fs::read_to_string(dir.join("exit")).unwrap();
+    let before_reported = fs::read_to_string(dir.join("reported")).unwrap();
+    let report_lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("report.lock"))
+        .unwrap();
+    report_lock.lock().unwrap();
+
+    let out = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(!out.contains("01-dev: running\n"), "{out}");
+    assert!(!out.contains("No session of "), "{out}");
+    assert!(out.contains("01-dev: report is busy\n"), "{out}");
+    assert!(
+        out.contains(&format!("Next: blt-loop session wait {id}\n")),
+        "{out}"
+    );
+    assert_eq!(fs::read_to_string(dir.join("info")).unwrap(), before_info);
+    assert_eq!(fs::read_to_string(dir.join("exit")).unwrap(), before_exit);
+    assert_eq!(
+        fs::read_to_string(dir.join("reported")).unwrap(),
+        before_reported
+    );
+
+    let mut answer = s
+        .command(&["session", "answer", &id, &question], &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    answer
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Use the first one.")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(answer.try_wait().unwrap().is_none());
+    drop(report_lock);
+    let output = answer.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("Resumed: 01-dev "));
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_wait_report_busy_gives_next_for_live_worker_and_launcher() {
+    let s = Supervised::new("sbusywait", &["claude"]);
+    let id = add(&s.main, "Busy wait");
+    s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
+    let gate = s.root.join("worker-start-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_string_lossy().into_owned();
+    let child = s
+        .command(
+            &["session", "start", &id, "dev"],
+            &[
+                ("BLT_LOOP_TEST_WORKER_START_GATE", &gate_text),
+                ("FAKE_ACT", "gate"),
+            ],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_path(&gate.join("ready"), "worker start gate");
+    let dir = state_dir_of(&s, &id).join("sessions/01");
+    assert!(dir.join("info").is_file());
+    assert!(!dir.join("pid").exists());
+    let report_lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("report.lock"))
+        .unwrap();
+    report_lock.lock().unwrap();
+    let launcher_wait = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(!launcher_wait.contains("No session of "), "{launcher_wait}");
+    assert!(!launcher_wait.contains("running"), "{launcher_wait}");
+    assert!(
+        launcher_wait.contains("01-dev: report is busy\n"),
+        "{launcher_wait}"
+    );
+    assert!(
+        launcher_wait.contains(&format!("Next: blt-loop session wait {id}\n")),
+        "{launcher_wait}"
+    );
+    assert!(!dir.join("exit").exists());
+    assert!(!dir.join("reported").exists());
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    wait_for_path(&s.root.join("ready"), "fake agent gate");
+    let before_info = fs::read_to_string(dir.join("info")).unwrap();
+    let worker_wait = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(!worker_wait.contains("No session of "), "{worker_wait}");
+    assert!(!worker_wait.contains("running"), "{worker_wait}");
+    assert!(
+        worker_wait.contains("01-dev: report is busy\n"),
+        "{worker_wait}"
+    );
+    assert!(
+        worker_wait.contains(&format!("Next: blt-loop session wait {id}\n")),
+        "{worker_wait}"
+    );
+    assert_eq!(fs::read_to_string(dir.join("info")).unwrap(), before_info);
+    assert!(!dir.join("exit").exists());
+    assert!(!dir.join("reported").exists());
+    let mut retry_wait = s
+        .command(&["session", "wait", &id, "--timeout", "1"], &[])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(retry_wait.try_wait().unwrap().is_none());
+    drop(report_lock);
+    let retry_out = retry_wait.wait_with_output().unwrap();
+    assert!(
+        retry_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry_out.stderr)
+    );
+    let retry_text = String::from_utf8_lossy(&retry_out.stdout);
+    assert!(retry_text.contains("01-dev: running\n"), "{retry_text}");
+    assert!(!retry_text.contains("report is busy"), "{retry_text}");
+    fs::write(s.root.join("go"), b"1\n").unwrap();
+    assert_eq!(s.wait_for(&id, &[]), "01-dev: ended, exit code 0\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_wait_overlapping_answer_and_resume() {
+    let s = Supervised::new("swaitanswer", &["claude"]);
+    let id = add(&s.main, "Wait answer overlap");
+    s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
+    let out = s.ok(
+        &["session", "start", &id, "dev"],
+        &[("FAKE_ACT", "question")],
+    );
+    let question = out
+        .lines()
+        .find_map(|line| line.strip_prefix("Question file: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        s.wait_for(&id, &[]),
+        format!("01-dev: question for the person in {question}\n")
+    );
+    let dir = state_dir_of(&s, &id).join("sessions/01");
+    let gate = s.root.join("resume-start-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_string_lossy().into_owned();
+    let mut answer = s
+        .command(
+            &["session", "answer", &id, &question],
+            &[("BLT_LOOP_TEST_WORKER_START_GATE", &gate_text)],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    answer
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Use the first option.")
+        .unwrap();
+    wait_for_path(&gate.join("ready"), "resume start gate");
+    let before_info = fs::read_to_string(dir.join("info")).unwrap();
+    let wait_now = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(!wait_now.contains("No session of "), "{wait_now}");
+    assert!(!wait_now.contains("running"), "{wait_now}");
+    assert!(wait_now.contains("01-dev: report is busy\n"), "{wait_now}");
+    assert!(
+        wait_now.contains(&format!("Next: blt-loop session wait {id}\n")),
+        "{wait_now}"
+    );
+    assert_eq!(fs::read_to_string(dir.join("info")).unwrap(), before_info);
+    assert!(!dir.join("exit").exists());
+    assert!(!dir.join("reported").exists());
+    let wait_retry = s
+        .command(&["session", "wait", &id, "--timeout", "10"], &[])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let answer_out = answer.wait_with_output().unwrap();
+    assert!(
+        answer_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&answer_out.stderr)
+    );
+    let wait_out = wait_retry.wait_with_output().unwrap();
+    assert!(
+        wait_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&wait_out.stderr)
+    );
+    let wait_text = String::from_utf8_lossy(&wait_out.stdout);
+    let ended = if wait_text.contains("01-dev: ended, exit code 0\n") {
+        wait_text.into_owned()
+    } else {
+        assert!(wait_text.contains("01-dev: running\n"), "{wait_text}");
+        s.wait_for(&id, &[])
+    };
+    assert_eq!(ended, "01-dev: ended, exit code 0\n");
+    let again = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(!again.contains("exit code 0"), "{again}");
+    let mut calls: Vec<PathBuf> = fs::read_dir(s.root.join("calls"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    calls.sort();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let resumed_call = fs::read(&calls[1]).unwrap();
+    let resumed_text = String::from_utf8_lossy(&resumed_call);
+    assert!(
+        resumed_text.contains("# Supervised session"),
+        "{resumed_text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_stop_does_not_stop_completed_part_during_wait() {
+    let s = Supervised::new("sstopwait", &["claude"]);
+    let id = add(&s.main, "Stop wait overlap");
+    s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
+    let start = s.ok(&["session", "start", &id, "dev"], &[]);
+    assert!(start.contains("Started: 01-dev "), "{start}");
+    let dir = state_dir_of(&s, &id).join("sessions/01");
+    wait_for_path(&dir.join("exit"), "completed exit");
+    assert_eq!(fs::read_to_string(dir.join("exit")).unwrap(), "0\n");
+    let before_info = fs::read_to_string(dir.join("info")).unwrap();
+    let key = key_of(&s.main, &id);
+    let records_path = s.main.join(format!(".blt/docs/{key}/sessions.jsonl"));
+    let before_records = fs::read_to_string(&records_path).unwrap();
+    let gate = s.root.join("report-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_string_lossy().into_owned();
+    let wait_child = s
+        .command(
+            &["session", "wait", &id, "--timeout", "10"],
+            &[("BLT_LOOP_TEST_REPORT_GATE", &gate_text)],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_path(&gate.join("ready"), "report gate");
+    let probe = fs::OpenOptions::new()
+        .read(true)
+        .open(dir.join("supervised"))
+        .unwrap();
+    let shared_ok = probe.try_lock_shared().is_ok();
+    drop(probe);
+    let stop_child = s
+        .command(&["session", "stop", &id], &[])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let wait_out = wait_child.wait_with_output().unwrap();
+    assert!(
+        wait_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&wait_out.stderr)
+    );
+    let stop_out = stop_child.wait_with_output().unwrap();
+    assert!(
+        stop_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stop_out.stderr)
+    );
+    assert!(shared_ok, "session wait held an exclusive live lock");
+    let stop_text = String::from_utf8_lossy(&stop_out.stdout);
+    assert!(!stop_text.contains("Stopped:"), "{stop_text}");
+    assert!(
+        stop_text.contains(&format!("No session of {id} was running.\n")),
+        "{stop_text}"
+    );
+    assert_eq!(fs::read_to_string(dir.join("exit")).unwrap(), "0\n");
+    assert_eq!(fs::read_to_string(dir.join("info")).unwrap(), before_info);
+    assert_eq!(fs::read_to_string(&records_path).unwrap(), before_records);
+    let wait_text = String::from_utf8_lossy(&wait_out.stdout);
+    assert_eq!(wait_text, "01-dev: ended, exit code 0\n");
+    let again = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(!again.contains("exit code 0"), "{again}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_engine_session_wait_reports_failed_start_without_pid_and_log() {
+    let s = Supervised::new("sfailedengine", &["claude"]);
+    let id = add(&s.main, "Failed start engine");
+    let state = state_dir_of(&s, &id);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(
+        state.join("run"),
+        "state=running\nkind=work\nengine=1\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-01T00:00:00Z\n",
+    )
+    .unwrap();
+    fs::write(state.join("roles"), "dev\tclaude\tm1\tlow\n").unwrap();
+    write_failed_start_session(&state, "dev");
+    let out = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Next: blt-loop answer {id} again --reason TEXT, or blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("running"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_reports_failed_start_without_pid_and_log() {
+    let s = cruise_setup(
+        "sfailedcruise",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Failed start cruise");
+    cruise_prepare(&s, &id);
+    let started = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains(&format!("Added:   {id}\n")), "{started}");
+    let state = state_dir_of(&s, &id);
+    write_failed_start_session(&state, "dev");
+    let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "10")]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!("{id}  dev, round 01, running")),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_wait_does_not_fail_a_live_start_before_pid() {
+    let s = Supervised::new("slivestart", &["claude"]);
+    let id = add(&s.main, "Live start before pid");
+    s.legacy_ok(&["work", &id], &CLAUDE_SESSION);
+    let gate = s.root.join("worker-start-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let gate_text = gate.to_string_lossy().into_owned();
+    let child = s
+        .command(
+            &["session", "start", &id, "dev"],
+            &[("BLT_LOOP_TEST_WORKER_START_GATE", &gate_text)],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for_path(&gate.join("ready"), "worker start gate");
+    let state = state_dir_of(&s, &id);
+    let dir = state.join("sessions/01");
+    assert!(dir.join("info").is_file());
+    assert!(!dir.join("pid").exists());
+    let out = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(out.contains("01-dev: running\n"), "{out}");
+    assert!(!out.contains("failed"), "{out}");
+    assert!(!dir.join("exit").exists());
+    assert!(!dir.join("reported").exists());
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out = s.wait_for(&id, &[]);
+    assert!(out.starts_with("01-dev: ended, exit code 0\n"), "{out}");
+    assert!(!out.contains("failed"), "{out}");
+    let again = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(!again.contains("exit code 0"), "{again}");
+    assert_eq!(fs::read_to_string(dir.join("exit")).unwrap(), "0\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_session_wait_ignores_log_and_unreadable_pid_without_live_process() {
+    let s = Supervised::new("sdeadsessions", &["claude"]);
+    let id = add(&s.main, "Dead session states");
+    let state = state_dir_of(&s, &id);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(
+        state.join("run"),
+        "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-01T00:00:00Z\n",
+    )
+    .unwrap();
+    let empty = write_session_info(&state, "01", "dev");
+    fs::write(empty.join("log"), b"").unwrap();
+    let text = write_session_info(&state, "02", "designer");
+    fs::write(text.join("log"), b"log has text\n").unwrap();
+    let dir = write_session_info(&state, "03", "architect");
+    fs::create_dir(dir.join("pid")).unwrap();
+    let out = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(!out.contains("running"), "{out}");
+    for name in ["01-dev", "01-designer", "01-architect"] {
+        assert!(
+            out.contains(&format!(
+                "{name}: ended, the process is gone without an exit code\n"
+            )),
+            "{out}"
+        );
+    }
+    for session in [&empty, &text, &dir] {
+        assert_eq!(fs::read_to_string(session.join("exit")).unwrap(), "gone\n");
+    }
+    let live_id = add(&s.main, "Live session");
+    let live_state = state_dir_of(&s, &live_id);
+    fs::create_dir_all(&live_state).unwrap();
+    fs::write(
+        live_state.join("run"),
+        "state=running\nkind=work\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-01T00:00:00Z\n",
+    )
+    .unwrap();
+    let live = write_session_info(&live_state, "01", "dev");
+    fs::write(live.join("pid"), format!("{}\n", std::process::id())).unwrap();
+    let out = s.ok(&["session", "wait", &live_id, "--timeout", "0"], &[]);
+    assert!(out.contains("01-dev: running\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_handles_dead_sessions_without_reporting_running() {
+    let s = cruise_setup(
+        "sdeadcruise",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let live = s.add("Dead cruise live");
+    let empty = s.add("Dead cruise empty log");
+    let text = s.add("Dead cruise text log");
+    let dir = s.add("Dead cruise pid dir");
+    let info = s.add("Dead cruise info only");
+    for id in [&live, &empty, &text, &dir, &info] {
+        cruise_prepare(&s, id);
+    }
+    let started = s.ok(
+        &["navigate", "cruise", &live, &empty, &text, &dir, &info],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains("Added:"), "{started}");
+    let live_state = state_dir_of(&s, &live);
+    let live_dir = write_session_info(&live_state, "01", "dev");
+    fs::write(live_dir.join("pid"), format!("{}\n", std::process::id())).unwrap();
+    let empty_dir = write_session_info(&state_dir_of(&s, &empty), "01", "dev");
+    fs::write(empty_dir.join("log"), b"").unwrap();
+    let text_dir = write_session_info(&state_dir_of(&s, &text), "01", "dev");
+    fs::write(text_dir.join("log"), b"log has text\n").unwrap();
+    let dir_state = state_dir_of(&s, &dir);
+    let pid_dir = write_session_info(&dir_state, "01", "dev");
+    fs::create_dir(pid_dir.join("pid")).unwrap();
+    write_session_info(&state_dir_of(&s, &info), "01", "dev");
+    let table = s.ok(
+        &["navigate", "cruise"],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(
+        table.contains(&format!("  {live}  dev, round 01, running (claude)\n")),
+        "{table}"
+    );
+    let dead = [&empty, &text, &dir, &info];
+    for id in dead {
+        assert!(
+            !table.contains(&format!("  {id}  dev, round 01, running")),
+            "{table}"
+        );
+    }
+    let deadline = Instant::now() + LONG_LIMIT;
+    let mut all = String::new();
+    loop {
+        let out = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+        for id in dead {
+            assert!(
+                !out.contains(&format!("  {id}  dev, round 01, running")),
+                "{out}"
+            );
+        }
+        all.push_str(&out);
+        if dead
+            .iter()
+            .all(|id| state_dir_of(&s, id).join("stop").is_file())
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "dead sessions were not handled: {all}"
+        );
+    }
+    for id in dead {
+        assert!(
+            all.contains(&format!("Stop: {id} round 01: failed\n")),
+            "{all}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_engine_recovers_a_failed_start_after_a_stop_write_error() {
+    let s = cruise_setup(
+        "sfailedstartrecover",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Failed start recovery");
+    cruise_prepare(&s, &id);
+    let state = state_dir_of(&s, &id);
+    let script = s.root.join("loop-copy");
+    copy_executable(&loop_binary(), &script);
+    let marker = s.root.join("launch-paused");
+    let marker_text = marker.to_string_lossy().into_owned();
+    let o = s
+        .command_at(
+            &script,
+            &["work", &id],
+            &[("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE", &marker_text)],
+        )
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    wait_for_path(&marker, "launch pause");
+    fs::create_dir_all(state.join("stop")).unwrap();
+    set_mode(&script, 0o644);
+    wait_for_path(&state.join("stop.loop-tmp"), "failed stop write");
+    let driver = fs::read_to_string(state.join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    wait_until("failed launch driver exit", || gone(&driver));
+    fs::remove_dir_all(state.join("stop")).unwrap();
+    let _ = fs::remove_file(state.join("stop.loop-tmp"));
+    set_mode(&script, 0o755);
+    let args = ["session", "wait", &id, "--timeout", "10"];
+    let out = loop_checked_ok(s.command_at(&script, &args, &[]).output().unwrap(), &args);
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{out}"
+    );
+    assert!(out.contains("  Log: none\n"), "{out}");
+    assert!(
+        out.lines().any(|line| {
+            line.starts_with("Next: ")
+                && line.contains(&format!("answer {id} again --reason TEXT"))
+                && line.contains(&format!("answer {id} stop --reason TEXT"))
+        }),
+        "{out}"
+    );
+    assert!(!out.contains("running"), "{out}");
+    let sessions = state.join("sessions");
+    assert_eq!(fs::read_dir(&sessions).unwrap().count(), 1);
+    assert!(state.join("sessions/01/engine_done").is_file());
+    assert_eq!(
+        fs::read_to_string(state.join("sessions/01/exit")).unwrap(),
+        "1\n"
+    );
+    assert!(
+        !s.root.join("cruise-calls").exists(),
+        "{:?}",
+        fs::read_to_string(s.root.join("cruise-calls"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_engine_wait_does_not_report_running_for_an_orphan() {
+    let s = cruise_setup(
+        "sorphanwait",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Orphan engine wait");
+    let state = state_dir_of(&s, &id);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(
+        state.join("run"),
+        "state=running\nkind=work\nengine=1\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-01T00:00:00Z\n",
+    )
+    .unwrap();
+    fs::write(state.join("roles"), "dev\tclaude\tm1\tlow\n").unwrap();
+    write_failed_start_session(&state, "dev");
+    let lock_path = state.join("issue.lock");
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    lock.lock().unwrap();
+    let out = s.ok(&["session", "wait", &id, "--timeout", "0"], &[]);
+    assert!(!out.contains("running"), "{out}");
+    assert!(
+        out.contains(&format!("Next: blt-loop session wait {id}\n")),
+        "{out}"
+    );
+    drop(lock);
+    let out = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Next: blt-loop answer {id} again --reason TEXT, or blt-loop answer {id} stop --reason TEXT\n"
+        )),
+        "{out}"
+    );
+    let live_id = s.add("Live engine wait");
+    let live_state = state_dir_of(&s, &live_id);
+    fs::create_dir_all(&live_state).unwrap();
+    fs::write(
+        live_state.join("run"),
+        "state=running\nkind=work\nengine=1\nprofile=\nwhy=\nfile=\nlimit=3\nbase=0\naudits=3\nstarted=2026-01-01T00:00:00Z\n",
+    )
+    .unwrap();
+    fs::write(live_state.join("roles"), "dev\tclaude\tm1\tlow\n").unwrap();
+    let live_dir = write_session_info(&live_state, "01", "dev");
+    fs::write(live_dir.join("pid"), format!("{}\n", std::process::id())).unwrap();
+    fs::write(
+        live_state.join("driver.pid"),
+        format!("{}\n", std::process::id()),
+    )
+    .unwrap();
+    let out = s.ok(&["session", "wait", &live_id, "--timeout", "0"], &[]);
+    assert!(out.contains("running\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_engine_saves_a_real_failed_launch_after_info() {
+    let s = cruise_setup(
+        "sfailedstartreal",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Failed start real");
+    cruise_prepare(&s, &id);
+    let state = state_dir_of(&s, &id);
+    let script = s.root.join("loop-copy");
+    copy_executable(&loop_binary(), &script);
+    let marker = s.root.join("launch-paused");
+    let marker_text = marker.to_string_lossy().into_owned();
+    let o = s
+        .command_at(
+            &script,
+            &["work", &id],
+            &[("BLT_LOOP_TEST_LAUNCH_PAUSE_FILE", &marker_text)],
+        )
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    wait_for_path(&marker, "launch pause");
+    set_mode(&script, 0o644);
+    wait_for_path(&state.join("stop"), "failed launch stop");
+    let dir = state.join("sessions/01");
+    assert!(dir.join("info").is_file());
+    assert!(!dir.join("pid").exists());
+    assert!(!dir.join("log").exists());
+    assert_eq!(fs::read_to_string(dir.join("exit")).unwrap(), "1\n");
+    let info = fs::read_to_string(dir.join("info")).unwrap();
+    assert!(
+        info.lines().any(|line| line
+            .strip_prefix("ended=")
+            .is_some_and(|seen| !seen.is_empty())),
+        "{info}"
+    );
+    let key = key_of(&s.main, &id);
+    let records =
+        fs::read_to_string(s.main.join(format!(".blt/docs/{key}/sessions.jsonl"))).unwrap();
+    let line = records
+        .lines()
+        .find(|line| line.contains("\"role\":\"dev\""))
+        .unwrap();
+    let record: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(record["exit"], "1");
+    assert!(
+        record["ended"]
+            .as_str()
+            .is_some_and(|ended| !ended.is_empty()),
+        "{record}"
+    );
+    assert!(
+        !s.root.join("cruise-calls").exists(),
+        "{:?}",
+        fs::read_to_string(s.root.join("cruise-calls"))
+    );
+    set_mode(&script, 0o755);
+    let args = ["session", "wait", &id, "--timeout", "10"];
+    let out = loop_checked_ok(s.command_at(&script, &args, &[]).output().unwrap(), &args);
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{out}"
+    );
+    assert!(out.contains("  Log: none\n"), "{out}");
+    assert!(
+        out.lines().any(|line| {
+            line.starts_with("Next: ")
+                && line.contains(&format!("answer {id} again --reason TEXT"))
+                && line.contains(&format!("answer {id} stop --reason TEXT"))
+        }),
+        "{out}"
+    );
+    assert!(!out.contains("running"), "{out}");
+    assert_eq!(fs::read_dir(state.join("sessions")).unwrap().count(), 1);
+    assert!(
+        !s.root.join("cruise-calls").exists(),
+        "{:?}",
+        fs::read_to_string(s.root.join("cruise-calls"))
+    );
+    let args = ["answer", &id, "again", "--reason", "retry"];
+    let retried = loop_checked_ok(s.command_at(&script, &args, &[]).output().unwrap(), &args);
+    assert!(
+        retried.contains(&format!("Answer: {id} failed round 01: again")),
+        "{retried}"
+    );
+    wait_until("second attempt after again", || {
+        fs::read_dir(state.join("sessions"))
+            .map(|list| list.count() == 2)
+            .unwrap_or(false)
+    });
+    assert!(state.join("sessions/01/engine_done").is_file());
+    assert!(state.join("sessions/02/info").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_table_shows_no_running_row_from_old_progress() {
+    let s = cruise_setup(
+        "soldprogress",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Old progress cruise");
+    cruise_prepare(&s, &id);
+    let started = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(started.contains(&format!("Added:   {id}\n")), "{started}");
+    let state = state_dir_of(&s, &id);
+    fs::write(
+        state.join("engine"),
+        "started=1\nlast-role=dev\nlast-round=01\nlast-agent=claude\n",
+    )
+    .unwrap();
+    assert!(!state.join("stop").exists());
+    let table = s.ok(
+        &["navigate", "cruise"],
+        &[("BLT_LOOP_INTERNAL", "1"), ("BLT_LOOP_WAIT", "0")],
+    );
+    assert!(!state.join("stop").exists());
+    assert!(
+        table.contains(&format!("  {id}  waits for the next step\n")),
+        "{table}"
+    );
+    assert!(
+        !table.contains(&format!("  {id}  dev, round 01, running")),
+        "{table}"
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_sessions_that_end_together_both_stay_recorded() {
     let s = Supervised::new("sparallel", &["claude"]);
@@ -21385,6 +22250,7 @@ fn loop_session_starts_the_contract_auditor() {
     for role in ["designer", "architect"] {
         fs::create_dir_all(&state).unwrap();
         fs::write(state.join("info"), format!("round=00\nrole={role}\n")).unwrap();
+        fs::write(state.join("pid"), format!("{}\n", std::process::id())).unwrap();
         exists(
             ("audit", "contract-audit"),
             &format!("a {role} session that still runs does not count"),
@@ -58209,6 +59075,7 @@ fn loop_accept_session(c: &Closer, name: &str, role: &str) -> PathBuf {
     let session = key_dir.join(format!("sessions/{name}"));
     fs::create_dir_all(&session).unwrap();
     fs::write(session.join("info"), format!("round=01\nrole={role}\n")).unwrap();
+    fs::write(session.join("pid"), format!("{}\n", std::process::id())).unwrap();
     session
 }
 

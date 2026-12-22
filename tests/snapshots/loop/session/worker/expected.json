@@ -129,7 +129,16 @@
   {
     "files": {
       "work/.blt/docs/k2/sessions.jsonl": {
-        "file": "{\"role\":\"audit-2\",\"round\":\"01\",\"auditor\":\"2\",\"agent\":\"claude\",\"model\":\"m1\",\"effort\":\"e1\",\"session\":\"\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"gone\",\"question\":\"\"}\n"
+        "file": "{\"role\":\"dev\",\"round\":\"01\",\"auditor\":\"\",\"agent\":\"claude\",\"model\":\"m1\",\"effort\":\"e1\",\"session\":\"\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"1\",\"question\":\"\"}\n{\"role\":\"audit-2\",\"round\":\"01\",\"auditor\":\"2\",\"agent\":\"claude\",\"model\":\"m1\",\"effort\":\"e1\",\"session\":\"\",\"started\":\"2026-01-02T03:04:05Z\",\"part_started\":\"2026-01-02T03:04:05Z\",\"run\":\"2026-01-02T03:00:00Z\",\"ended\":\"<iso>\",\"exit\":\"gone\",\"question\":\"\"}\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/01/exit": {
+        "file": "1\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/01/info": {
+        "file": "round=01\nrole=dev\nagent=claude\nmodel=m1\neffort=e1\nsid=\nquestion=\nauditor=\nstarted=2026-01-02T03:04:05Z\npart=2026-01-02T03:04:05Z\nrun=2026-01-02T03:00:00Z\nended=<iso>\n"
+      },
+      "xdg/state/blt-loop/1111111111111111/k2/sessions/01/reported": {
+        "file": "ended\n"
       },
       "xdg/state/blt-loop/1111111111111111/k2/sessions/02/reported": {
         "file": "ended\n"
@@ -155,7 +164,7 @@
     },
     "status": 0,
     "stderr": "",
-    "stdout": "01-dev: running\n01-lead: ended, stopped by blt-loop session stop\n01-audit-2: ended, the process is gone without an exit code\n  log: <case>/xdg/state/blt-loop/1111111111111111/k2/sessions/03/log, its end:\n01-audit-3: ended, exit code 7\n  log: <case>/xdg/state/blt-loop/1111111111111111/k2/sessions/04/log, its end:\n    log line 03\n    log line 04\n    log line 05\n    log line 06\n    log line 07\n    log line 08\n    log line 09\n    log line 10\n    log line 11\n    log line 12\n01-designer: question for the person in .blt/docs/k2/questions/05-des.md\n01-architect: ended, exit code 0\n"
+    "stdout": "01-dev: failed, the session did not start (no pid and no log)\n01-lead: ended, stopped by blt-loop session stop\n01-audit-2: ended, the process is gone without an exit code\n  log: <case>/xdg/state/blt-loop/1111111111111111/k2/sessions/03/log, its end:\n01-audit-3: ended, exit code 7\n  log: <case>/xdg/state/blt-loop/1111111111111111/k2/sessions/04/log, its end:\n    log line 03\n    log line 04\n    log line 05\n    log line 06\n    log line 07\n    log line 08\n    log line 09\n    log line 10\n    log line 11\n    log line 12\n01-designer: question for the person in .blt/docs/k2/questions/05-des.md\n01-architect: ended, exit code 0\nNext: blt-loop dev B2, optionally after blt-loop design B2, blt-loop arch B2 and blt-loop audit B2\n"
   },
   {
     "files": {
@@ -185,7 +194,7 @@
   {
     "files": {},
     "status": 2,
-    "stderr": "blt-loop: the session 01-dev still runs; wait for it with blt-loop session wait B5\n",
+    "stderr": "blt-loop: .blt/docs/k5/questions/01-a.md has no question without an answer.\n",
     "stdout": ""
   },
   {

@@ -1395,9 +1395,67 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let question = format!("{}/questions/{sequence}-{}.md", run.issue.docs, role.key);
+    if let Err(error) = write_supervised_file(run, &dir, &question) {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(error);
+    }
+    let session_lock = match session_state::lock_session_live(&dir) {
+        Ok(lock) => lock,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(error);
+        }
+    };
+    let result = launch_session_at(run, role, &dir, &worktree, &question);
+    let failed = !matches!(result, Ok(Ok(_)));
+    let info = dir.join("info");
+    let info_present = info.is_file();
+    if failed && info_present {
+        if let Some(tmp) = value(&info, "tmp").filter(|tmp| !tmp.is_empty()) {
+            let _ = fs::remove_dir_all(os_from_bytes(tmp.as_bytes()));
+        }
+        let _ = session_state::write_exit_atomic(&dir, b"1\n");
+        let _ = set_value(&info, "ended", &billet::clock::now_iso());
+        let _ = record_session(&run.issue.root, &run.issue.docs, &dir, Some("1"));
+    }
+    drop(session_lock);
+    if failed && !info_present {
+        let _ = fs::remove_dir_all(&dir);
+    }
+    result
+}
+
+fn write_supervised_file(run: &Run, dir: &Path, question: &str) -> io::Result<()> {
+    let mut supervised = fs::File::create(dir.join("supervised"))?;
+    text::write_rendered(
+        &mut supervised,
+        SUPERVISED_TEMPLATE,
+        &[
+            (b"DOCUMENT".as_slice(), question.as_bytes()),
+            (b"ID".as_slice(), run.issue.id.as_bytes()),
+            (b"BLT".as_slice(), &issue::blt_command(&run.issue)),
+            (
+                b"LOOP".as_slice(),
+                &text::render_loop_name(
+                    run.self_path,
+                    &run.loop_name,
+                    run.issue.blt_dir.as_deref(),
+                ),
+            ),
+        ],
+    )
+}
+
+fn launch_session_at(
+    run: &Run,
+    role: &RoleCall,
+    dir: &Path,
+    worktree: &Path,
+    question: &str,
+) -> io::Result<Result<LaunchedSession, u8>> {
     fs::create_dir_all(run.issue.path("questions"))?;
     let tmp = match process::make_tmp() {
-        Ok(dir) => dir,
+        Ok(tmp) => tmp,
         Err(_) => {
             let code = crate::refuse(b"cannot make a temporary directory", None)?;
             return Ok(Err(code));
@@ -1423,7 +1481,7 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
     info_field(&mut info, "sid", sid.as_bytes());
     info_field(&mut info, "question", question.as_bytes());
     info_field(&mut info, "tmp", &path_bytes(&tmp));
-    info_field(&mut info, "worktree", &path_bytes(&worktree));
+    info_field(&mut info, "worktree", &path_bytes(worktree));
     info_field(&mut info, "started", began.as_bytes());
     info_field(&mut info, "part", began.as_bytes());
     if let Some(meta) = &role.meta {
@@ -1470,37 +1528,23 @@ fn launch_session(run: &Run, role: &RoleCall) -> io::Result<Result<LaunchedSessi
         ),
     }
     fs::write(dir.join("info"), info)?;
-    let mut supervised = fs::File::create(dir.join("supervised"))?;
-    text::write_rendered(
-        &mut supervised,
-        SUPERVISED_TEMPLATE,
-        &[
-            (b"DOCUMENT".as_slice(), question.as_bytes()),
-            (b"ID".as_slice(), run.issue.id.as_bytes()),
-            (b"BLT".as_slice(), &issue::blt_command(&run.issue)),
-            (
-                b"LOOP".as_slice(),
-                &text::render_loop_name(
-                    run.self_path,
-                    &run.loop_name,
-                    run.issue.blt_dir.as_deref(),
-                ),
-            ),
-        ],
-    )?;
     let pid_file = dir.join("pid");
     let pid = process::detach(
         &[
             OsString::from("session"),
             OsString::from("_run"),
-            dir.clone().into_os_string(),
+            dir.to_path_buf().into_os_string(),
             OsString::from("start"),
         ],
         &run.issue.root,
         &pid_file,
         run.issue.blt_dir.as_deref(),
     )?;
-    Ok(Ok(LaunchedSession { dir, question, pid }))
+    Ok(Ok(LaunchedSession {
+        dir: dir.to_path_buf(),
+        question: question.to_string(),
+        pid,
+    }))
 }
 
 fn session_launch(run: &Run, role: &RoleCall) -> io::Result<u8> {
@@ -1921,18 +1965,112 @@ fn last_lines(data: &[u8], count: usize) -> Vec<Vec<u8>> {
     all.into_iter().rev().take(count).rev().collect()
 }
 
-fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8, Option<String>) {
-    let name = run.state().session_name(dir);
-    if run.state().session_running(dir) {
-        return (format!("{name}: running\n").into_bytes(), 1, None);
+enum ReportState {
+    News,
+    Running,
+    Busy,
+    Error,
+    None,
+}
+
+struct ReportResult {
+    out: Vec<u8>,
+    state: ReportState,
+    question: Option<String>,
+    failed_start: bool,
+}
+
+impl ReportResult {
+    fn empty(state: ReportState) -> Self {
+        Self {
+            out: Vec::new(),
+            state,
+            question: None,
+            failed_start: false,
+        }
     }
+}
+
+fn session_report(run: &mut Run, dir: &Path) -> ReportResult {
+    let _report_lock = match session_state::try_lock_session_report(dir) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            let name = run.state().session_name(dir);
+            return ReportResult {
+                out: format!("{name}: report is busy\n").into_bytes(),
+                state: ReportState::Busy,
+                question: None,
+                failed_start: false,
+            };
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return ReportResult::empty(ReportState::None);
+        }
+        Err(error) => {
+            let name = run.state().session_name(dir);
+            return ReportResult {
+                out: format!("{name}: cannot lock report ({error})\n").into_bytes(),
+                state: ReportState::Error,
+                question: None,
+                failed_start: false,
+            };
+        }
+    };
+    let live = match session_state::try_lock_session_live_shared(dir) {
+        Ok(live) => live,
+        Err(error) => {
+            let name = run.state().session_name(dir);
+            return ReportResult {
+                out: format!("{name}: cannot check live lock ({error})\n").into_bytes(),
+                state: ReportState::Error,
+                question: None,
+                failed_start: false,
+            };
+        }
+    };
+    let name = run.state().session_name(dir);
+    crate::engine::pause_at_gate("BLT_LOOP_TEST_REPORT_GATE");
+    let running = matches!(live, session_state::LiveLock::Held)
+        || session_state::session_process_running(dir);
+    if running {
+        return ReportResult {
+            out: format!("{name}: running\n").into_bytes(),
+            state: ReportState::Running,
+            question: None,
+            failed_start: false,
+        };
+    }
+    let failed_start = session_state::session_failed_start(dir);
+    let report_failed_start = || {
+        if !failed_start {
+            return ReportResult::empty(ReportState::None);
+        }
+        let reported = fs::read(dir.join("reported")).unwrap_or_default();
+        if String::from_utf8_lossy(&reported).trim_end_matches('\n') == "ended" {
+            return ReportResult::empty(ReportState::None);
+        }
+        let _ = fs::write(dir.join("reported"), b"ended\n");
+        ReportResult {
+            out: format!("{name}: failed, the session did not start (no pid and no log)\n")
+                .into_bytes(),
+            state: ReportState::News,
+            question: None,
+            failed_start: true,
+        }
+    };
     let exit_file = dir.join("exit");
-    if !exit_file.is_file()
-        && (fs::write(&exit_file, b"gone\n").is_err()
+    if !exit_file.is_file() {
+        let exit = if failed_start {
+            b"1\n".as_slice()
+        } else {
+            b"gone\n".as_slice()
+        };
+        if session_state::write_exit_atomic(dir, exit).is_err()
             || set_value(&dir.join("info"), "ended", &billet::clock::now_iso()).is_err()
-            || record_session(&run.issue.root, &run.issue.docs, dir, None).is_err())
-    {
-        return (Vec::new(), 2, None);
+            || record_session(&run.issue.root, &run.issue.docs, dir, None).is_err()
+        {
+            return report_failed_start();
+        }
     }
     if !dir.join("reported").exists() && exit_file.is_file() {
         let info = dir.join("info");
@@ -1950,55 +2088,62 @@ fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8, Option<String>) {
         let mark = format!("question {}", session_state::cksum(&data));
         let reported = fs::read(dir.join("reported")).unwrap_or_default();
         if String::from_utf8_lossy(&reported).trim_end_matches('\n') == mark {
-            return (Vec::new(), 2, None);
+            return ReportResult::empty(ReportState::None);
         }
         if fs::write(dir.join("reported"), format!("{mark}\n")).is_err() {
-            return (Vec::new(), 2, None);
+            return ReportResult::empty(ReportState::None);
         }
-        return (
-            format!("{name}: question for the person in {question}\n").into_bytes(),
-            0,
-            Some(question),
-        );
+        return ReportResult {
+            out: format!("{name}: question for the person in {question}\n").into_bytes(),
+            state: ReportState::News,
+            question: Some(question),
+            failed_start: false,
+        };
     }
     let reported = fs::read(dir.join("reported")).unwrap_or_default();
     if String::from_utf8_lossy(&reported).trim_end_matches('\n') == "ended" {
-        return (Vec::new(), 2, None);
+        return ReportResult::empty(ReportState::None);
     }
     if fs::write(dir.join("reported"), b"ended\n").is_err() {
-        return (Vec::new(), 2, None);
+        return ReportResult::empty(ReportState::None);
     }
     let mut out = Vec::new();
-    match code.as_str() {
-        "stopped" => {
-            out.extend_from_slice(name.as_bytes());
-            out.extend_from_slice(b": ended, stopped by ");
-            out.extend_from_slice(&run.loop_name);
-            out.extend_from_slice(b" session stop\n");
+    if failed_start {
+        out.extend_from_slice(
+            format!("{name}: failed, the session did not start (no pid and no log)\n").as_bytes(),
+        );
+    } else {
+        match code.as_str() {
+            "stopped" => {
+                out.extend_from_slice(name.as_bytes());
+                out.extend_from_slice(b": ended, stopped by ");
+                out.extend_from_slice(&run.loop_name);
+                out.extend_from_slice(b" session stop\n");
+            }
+            "gone" => out.extend_from_slice(
+                format!("{name}: ended, the process is gone without an exit code\n").as_bytes(),
+            ),
+            _ => out.extend_from_slice(format!("{name}: ended, exit code {code}\n").as_bytes()),
         }
-        "gone" => out.extend_from_slice(
-            format!("{name}: ended, the process is gone without an exit code\n").as_bytes(),
-        ),
-        _ => out.extend_from_slice(format!("{name}: ended, exit code {code}\n").as_bytes()),
-    }
-    if let Ok(result) = fs::read(dir.join("result")) {
-        let mut result = result.as_slice();
-        while result.last() == Some(&b'\n') {
-            result = &result[..result.len() - 1];
+        if let Ok(result) = fs::read(dir.join("result")) {
+            let mut result = result.as_slice();
+            while result.last() == Some(&b'\n') {
+                result = &result[..result.len() - 1];
+            }
+            out.extend_from_slice(b"  ");
+            out.extend_from_slice(result);
+            out.push(b'\n');
         }
-        out.extend_from_slice(b"  ");
-        out.extend_from_slice(result);
-        out.push(b'\n');
-    }
-    if code != "0" && code != "stopped" {
-        out.extend_from_slice(b"  log: ");
-        out.extend_from_slice(&path_bytes(&dir.join("log")));
-        out.extend_from_slice(b", its end:\n");
-        if let Ok(log) = fs::read(dir.join("log")) {
-            for line in last_lines(&log, 10) {
-                out.extend_from_slice(b"    ");
-                out.extend_from_slice(&line);
-                out.push(b'\n');
+        if code != "0" && code != "stopped" {
+            out.extend_from_slice(b"  log: ");
+            out.extend_from_slice(&path_bytes(&dir.join("log")));
+            out.extend_from_slice(b", its end:\n");
+            if let Ok(log) = fs::read(dir.join("log")) {
+                for line in last_lines(&log, 10) {
+                    out.extend_from_slice(b"    ");
+                    out.extend_from_slice(&line);
+                    out.push(b'\n');
+                }
             }
         }
     }
@@ -2007,16 +2152,31 @@ fn session_report(run: &mut Run, dir: &Path) -> (Vec<u8>, u8, Option<String>) {
             run.issue = fresh;
         }
         if run.issue.status == "closed" && run.state().set_run_value("state", "ended").is_err() {
-            return (out, 2, None);
+            return ReportResult {
+                out,
+                state: ReportState::Error,
+                question: None,
+                failed_start,
+            };
         }
     }
     if run.state().run_kind() == "one"
         && run.state().run_state() == "running"
         && run.state().set_run_value("state", "ended").is_err()
     {
-        return (out, 2, None);
+        return ReportResult {
+            out,
+            state: ReportState::Error,
+            question: None,
+            failed_start,
+        };
     }
-    (out, 0, None)
+    ReportResult {
+        out,
+        state: ReportState::News,
+        question: None,
+        failed_start,
+    }
 }
 
 fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
@@ -2049,29 +2209,54 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
     if engine || crate::engine::work_end_path(run.state()).is_file() {
         return crate::engine::wait_work(&mut run, limit, signal_mode);
     }
+    let limit_duration = std::time::Duration::from_secs(limit);
     let started = Instant::now();
     loop {
         let mut news = false;
         let mut running = false;
+        let mut busy = false;
+        let mut error = false;
+        let mut failed_start = false;
         let mut questions = Vec::new();
         let mut lines = Vec::new();
+        let mut other_lines = Vec::new();
         for dir in run.state().session_dirs() {
-            let (out, state, question) = session_report(&mut run, &dir);
-            match state {
-                0 => news = true,
-                1 => running = true,
-                _ => {}
+            let report = session_report(&mut run, &dir);
+            match report.state {
+                ReportState::News => {
+                    news = true;
+                    if !report.out.is_empty() {
+                        lines.extend_from_slice(&report.out);
+                    }
+                }
+                ReportState::Running => {
+                    running = true;
+                    if !report.out.is_empty() {
+                        lines.extend_from_slice(&report.out);
+                    }
+                }
+                ReportState::Busy => {
+                    busy = true;
+                    if !report.out.is_empty() {
+                        other_lines.extend_from_slice(&report.out);
+                    }
+                }
+                ReportState::Error => {
+                    error = true;
+                    if !report.out.is_empty() {
+                        other_lines.extend_from_slice(&report.out);
+                    }
+                }
+                ReportState::None => {}
             }
-            if let Some(question) = question {
+            failed_start = failed_start || report.failed_start;
+            if let Some(question) = report.question {
                 questions.push(question);
             }
-            if !out.is_empty() {
-                lines.extend_from_slice(&out);
-            }
         }
-        if news || !running || started.elapsed() >= std::time::Duration::from_secs(limit) {
+        if news || error || (!running && !busy) || started.elapsed() >= limit_duration {
             let mut out = io::stdout().lock();
-            if lines.is_empty() {
+            if lines.is_empty() && other_lines.is_empty() {
                 writeln!(
                     out,
                     "No session of {} is running or waiting to be reported.",
@@ -2079,8 +2264,21 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
                 )?;
             } else {
                 out.write_all(&lines)?;
+                out.write_all(&other_lines)?;
             }
-            if running && !news {
+            if failed_start {
+                let next = status::next_step(&run.issue, &run.loop_name);
+                out.write_all(b"Next: ")?;
+                out.write_all(&next)?;
+                out.write_all(b"\n")?;
+            } else if busy || error {
+                let mut next = b"Next: ".to_vec();
+                next.extend_from_slice(&run.loop_name);
+                next.extend_from_slice(b" session wait ");
+                next.extend_from_slice(run.issue.id.as_bytes());
+                out.write_all(&next)?;
+                out.write_all(b"\n")?;
+            } else if running && !news {
                 let mut next = b"Next: ".to_vec();
                 next.extend_from_slice(&run.loop_name);
                 next.extend_from_slice(b" session wait ");
@@ -2096,7 +2294,15 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
             }
             return Ok(0);
         }
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        let remaining = limit_duration.saturating_sub(started.elapsed());
+        let sleep_for = if busy {
+            remaining.min(std::time::Duration::from_millis(50))
+        } else {
+            remaining.min(std::time::Duration::from_secs(2))
+        };
+        if !sleep_for.is_zero() {
+            std::thread::sleep(sleep_for);
+        }
     }
 }
 
@@ -2139,6 +2345,22 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
             .as_bytes(),
             None,
         );
+    };
+    let report_lock = match session_state::try_lock_session_report_until(
+        &found,
+        session_state::REPORT_LOCK_TIMEOUT,
+    )? {
+        Some(lock) => lock,
+        None => {
+            let message = format!(
+                "the report of {} is busy.",
+                run.state().session_name(&found)
+            );
+            let mut next = run.loop_name.clone();
+            next.extend_from_slice(b" session wait ");
+            next.extend_from_slice(run.issue.id.as_bytes());
+            return crate::refuse(message.as_bytes(), Some(&next));
+        }
     };
     let info = found.join("info");
     if run.state().session_running(&found) {
@@ -2207,6 +2429,26 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
         }
         Some(guard)
     };
+    let session_lock = session_state::lock_session_live(&found)?;
+    if session_state::session_process_running(&found) {
+        let mut message = b"the session ".to_vec();
+        message.extend_from_slice(run.state().session_name(&found).as_bytes());
+        message.extend_from_slice(b" still runs; wait for it with ");
+        message.extend_from_slice(&run.loop_name);
+        message.extend_from_slice(b" session wait ");
+        message.extend_from_slice(run.issue.id.as_bytes());
+        return crate::refuse(&message, None);
+    }
+    if !run.state().question_pending(&run.issue.root, &found) {
+        return crate::refuse(
+            format!(
+                "{} has no question without an answer.",
+                String::from_utf8_lossy(&wanted)
+            )
+            .as_bytes(),
+            None,
+        );
+    }
     let question_path = run.issue.root.join(os_from_bytes(&wanted));
     let mut file = fs::OpenOptions::new().append(true).open(&question_path)?;
     file.write_all(b"\n## Answer\n\n")?;
@@ -2224,20 +2466,33 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
     for name in ["exit", "reported", "result"] {
         let _ = fs::remove_file(found.join(name));
     }
-    set_value(&info, "ended", "")?;
-    set_value(&info, "part", &billet::clock::now_iso())?;
-    let pid_file = found.join("pid");
-    let pid = process::detach(
-        &[
-            OsString::from("session"),
-            OsString::from("_run"),
-            found.clone().into_os_string(),
-            OsString::from("resume"),
-        ],
-        &run.issue.root,
-        &pid_file,
-        run.issue.blt_dir.as_deref(),
-    )?;
+    let start = (|| -> io::Result<u32> {
+        set_value(&info, "ended", "")?;
+        set_value(&info, "part", &billet::clock::now_iso())?;
+        let pid_file = found.join("pid");
+        process::detach(
+            &[
+                OsString::from("session"),
+                OsString::from("_run"),
+                found.clone().into_os_string(),
+                OsString::from("resume"),
+            ],
+            &run.issue.root,
+            &pid_file,
+            run.issue.blt_dir.as_deref(),
+        )
+    })();
+    let pid = match start {
+        Ok(pid) => pid,
+        Err(error) => {
+            let _ = session_state::write_exit_atomic(&found, b"1\n");
+            let _ = set_value(&info, "ended", &billet::clock::now_iso());
+            let _ = record_session(&run.issue.root, &run.issue.docs, &found, Some("1"));
+            return Err(error);
+        }
+    };
+    drop(session_lock);
+    drop(report_lock);
     if run.state().run_value("engine").as_deref() == Some("1")
         && let Some(stop) = crate::engine::read_stop(run.state())
         && stop.is_question()
@@ -2264,36 +2519,60 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
     Ok(0)
 }
 
+fn stop_session_dir(issue: &Issue, dir: &Path) -> io::Result<Option<(String, String)>> {
+    if !session_state::session_process_running(dir) {
+        return Ok(None);
+    }
+    let pid_text = match fs::read(dir.join("pid")) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes)
+            .trim_end_matches('\n')
+            .to_string(),
+        Err(_) => return Ok(None),
+    };
+    let Ok(pid) = pid_text.parse::<u32>() else {
+        return Ok(None);
+    };
+    if pid <= 1 {
+        return Ok(None);
+    }
+    process::stop_group(pid);
+    if dir.join("exit").is_file() {
+        return Ok(None);
+    }
+    session_state::write_exit_atomic(dir, b"stopped\n")?;
+    set_value(&dir.join("info"), "ended", &billet::clock::now_iso())?;
+    record_session(&issue.root, &issue.docs, dir, None)?;
+    let info = dir.join("info");
+    let role = value(&info, "role").unwrap_or_default();
+    let round = value(&info, "round").unwrap_or_default();
+    crate::stats::sync_issue_role(issue, &role, &round);
+    let tmp = value(&info, "tmp").unwrap_or_default();
+    if !tmp.is_empty() {
+        let _ = fs::remove_dir_all(os_from_bytes(tmp.as_bytes()));
+    }
+    Ok(Some((role, round)))
+}
+
 pub(crate) fn stop_sessions_of(issue: &Issue) -> io::Result<Vec<(String, String)>> {
     let state = SessionState::new(issue);
     let mut stopped = Vec::new();
     for dir in state.session_dirs() {
-        if !state.session_running(&dir) {
-            continue;
-        }
-        let pid_text = match fs::read(dir.join("pid")) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes)
-                .trim_end_matches('\n')
-                .to_string(),
+        let _report_lock = match session_state::try_lock_session_report_until(
+            &dir,
+            session_state::REPORT_LOCK_TIMEOUT,
+        ) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let _live_lock = match session_state::try_lock_session_live_shared(&dir) {
+            Ok(live) => live,
             Err(_) => continue,
         };
-        if let Ok(pid) = pid_text.parse::<u32>()
-            && pid > 1
-        {
-            process::stop_group(pid);
+        if let Some(entry) = stop_session_dir(issue, &dir)? {
+            stopped.push(entry);
         }
-        fs::write(dir.join("exit"), b"stopped\n")?;
-        set_value(&dir.join("info"), "ended", &billet::clock::now_iso())?;
-        record_session(&issue.root, &issue.docs, &dir, None)?;
-        let info = dir.join("info");
-        let role = value(&info, "role").unwrap_or_default();
-        let round = value(&info, "round").unwrap_or_default();
-        crate::stats::sync_issue_role(issue, &role, &round);
-        let tmp = value(&info, "tmp").unwrap_or_default();
-        if !tmp.is_empty() {
-            let _ = fs::remove_dir_all(os_from_bytes(tmp.as_bytes()));
-        }
-        stopped.push((role, round));
     }
     Ok(stopped)
 }
@@ -2328,15 +2607,43 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
     let engine_run =
         run.state().run_value("engine").as_deref() == Some("1") && run.state().run_kind() != "one";
     let mut stopped = String::new();
-    let running: Vec<PathBuf> = run
-        .state()
-        .session_dirs()
-        .into_iter()
-        .filter(|dir| run.state().session_running(dir))
-        .collect();
+    let mut locked = Vec::new();
+    for dir in run.state().session_dirs() {
+        match session_state::try_lock_session_report_until(&dir, session_state::REPORT_LOCK_TIMEOUT)
+        {
+            Ok(Some(lock)) => locked.push((dir, lock)),
+            Ok(None) => {
+                let message = format!("the report of {} is busy.", run.state().session_name(&dir));
+                let mut next = run.loop_name.clone();
+                next.extend_from_slice(b" session wait ");
+                next.extend_from_slice(run.issue.id.as_bytes());
+                return crate::refuse(message.as_bytes(), Some(&next));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    let mut running = Vec::new();
+    let mut idle_locks = Vec::new();
+    for (dir, report_lock) in locked {
+        let live = match session_state::try_lock_session_live_shared(&dir) {
+            Ok(live) => live,
+            Err(_) => {
+                idle_locks.push(report_lock);
+                continue;
+            }
+        };
+        if matches!(live, session_state::LiveLock::Held)
+            || session_state::session_process_running(&dir)
+        {
+            running.push((dir, report_lock, live));
+        } else {
+            idle_locks.push(report_lock);
+        }
+    }
     if engine_run && run.state().run_state() == "running" {
         let mut round = String::new();
-        for dir in &running {
+        for (dir, _, _) in &running {
             let value_round = value(&dir.join("info"), "round").unwrap_or_default();
             if !value_round.is_empty() {
                 round = value_round;
@@ -2375,32 +2682,14 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
         }
         let _ = crate::close_lock::release_run(&run.issue.root, &run.issue.id);
     }
-    for dir in &running {
-        let pid_text = match fs::read(dir.join("pid")) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes)
-                .trim_end_matches('\n')
-                .to_string(),
-            Err(_) => continue,
-        };
-        if let Ok(pid) = pid_text.parse::<u32>()
-            && pid > 1
-        {
-            process::stop_group(pid);
+    for (dir, _report_lock, _live_lock) in &running {
+        if stop_session_dir(&run.issue, dir)?.is_some() {
+            stopped.push(' ');
+            stopped.push_str(&run.state().session_name(dir));
         }
-        fs::write(dir.join("exit"), b"stopped\n")?;
-        set_value(&dir.join("info"), "ended", &billet::clock::now_iso())?;
-        record_session(&run.issue.root, &run.issue.docs, dir, None)?;
-        let info = dir.join("info");
-        let role = value(&info, "role").unwrap_or_default();
-        let round = value(&info, "round").unwrap_or_default();
-        crate::stats::sync_issue_role(&run.issue, &role, &round);
-        let tmp = value(&dir.join("info"), "tmp").unwrap_or_default();
-        if !tmp.is_empty() {
-            let _ = fs::remove_dir_all(os_from_bytes(tmp.as_bytes()));
-        }
-        stopped.push(' ');
-        stopped.push_str(&run.state().session_name(dir));
     }
+    drop(running);
+    drop(idle_locks);
     if !engine_run && !run.state().settings().is_empty() && run.state().run_state() == "running" {
         run.state().set_run_value("state", "stopped")?;
     }

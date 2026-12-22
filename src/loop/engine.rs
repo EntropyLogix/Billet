@@ -2113,7 +2113,15 @@ pub(crate) fn wait_work(
             format!("Next: {loop_cmd} session wait {}\n", run.issue.id).as_bytes(),
         );
     } else {
-        out.extend_from_slice(b"running\n");
+        let live = state
+            .session_dirs()
+            .iter()
+            .any(|dir| state.session_running(dir));
+        if live {
+            out.extend_from_slice(b"running\n");
+        } else {
+            out.extend_from_slice(b"waits for the driver to handle the session state\n");
+        }
         out.extend_from_slice(
             format!("Next: {loop_cmd} session wait {}\n", run.issue.id).as_bytes(),
         );
@@ -2289,7 +2297,15 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
     } else if matches!(state.run_state().as_str(), "closed" | "stopped" | "ended") {
         out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
     } else {
-        out.extend_from_slice(b"running\n");
+        let live = state
+            .session_dirs()
+            .iter()
+            .any(|dir| state.session_running(dir));
+        if live {
+            out.extend_from_slice(b"running\n");
+        } else {
+            out.extend_from_slice(b"waits for the driver to handle the session state\n");
+        }
         out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
     }
     let mut stdout = io::stdout().lock();

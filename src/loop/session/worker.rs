@@ -6,7 +6,7 @@ use crate::{os_from_bytes, path_bytes, text};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 fn field(info: &Path, key: &str) -> Vec<u8> {
@@ -49,11 +49,20 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
     } else {
         None
     };
+    if let Some(gate) = env::var_os("BLT_LOOP_TEST_WORKER_START_GATE").map(PathBuf::from) {
+        let _ = fs::write(gate.join("ready"), b"1\n");
+        let open = gate.join("open");
+        let started = std::time::Instant::now();
+        while !open.is_file() && started.elapsed() < std::time::Duration::from_secs(60) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
     fs::write(
         dir.join("pid.loop-tmp"),
         format!("{}\n", std::process::id()),
     )?;
     fs::rename(dir.join("pid.loop-tmp"), dir.join("pid"))?;
+    let mut session_lock = crate::session_state::join_session_live(&dir)?;
     let info = dir.join("info");
     let root = PathBuf::from(os_from_bytes(&field(&info, "root")));
     let docs = field(&info, "docs");
@@ -84,7 +93,12 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
     } else {
         field(&info, "call")
     };
-    let mut system = fs::read(dir.join("supervised")).unwrap_or_default();
+    let mut system = Vec::new();
+    if let Some(lock) = session_lock.as_mut() {
+        lock.read_to_end(&mut system)?;
+    } else {
+        system = fs::read(dir.join("supervised"))?;
+    }
     while system.last() == Some(&b'\n') {
         system.pop();
     }
@@ -188,5 +202,6 @@ pub(crate) fn session_run(args: &[OsString]) -> io::Result<u8> {
     let tmp_exit = dir.join("exit.loop-tmp");
     fs::write(&tmp_exit, format!("{code}\n"))?;
     fs::rename(&tmp_exit, dir.join("exit"))?;
+    drop(session_lock);
     Ok(0)
 }

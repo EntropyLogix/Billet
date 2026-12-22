@@ -274,23 +274,10 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) ->
             format!("  {id}  waits for a free place"),
         ));
     }
-    let role = engine::progress_get(&state, "last-role").unwrap_or_default();
-    let round = engine::progress_get(&state, "last-round").unwrap_or_default();
-    let agent = engine::progress_get(&state, "last-agent").unwrap_or_default();
-    if role.is_empty() {
-        Some(with_choice(
-            &state,
-            format!("  {id}  waits for a free place"),
-        ))
-    } else {
-        Some(with_choice(
-            &state,
-            format!(
-                "  {id}  {}, round {round}, running ({agent})",
-                role_label(&role)
-            ),
-        ))
-    }
+    Some(with_choice(
+        &state,
+        format!("  {id}  waits for the next step"),
+    ))
 }
 
 fn issue_table(root: &Path, blt_dir: Option<&[u8]>, ids: &[String], loop_name: &[u8]) -> Vec<u8> {

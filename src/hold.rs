@@ -21,6 +21,9 @@ pub fn pid_running(pid: &[u8]) -> bool {
     let Ok(pid) = text.parse::<c_int>() else {
         return false;
     };
+    if pid <= 0 {
+        return false;
+    }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
         && let Some(pos) = stat.rfind(')')
@@ -76,6 +79,9 @@ pub fn pid_running(pid: &[u8]) -> bool {
     let Ok(pid) = text.parse::<u32>() else {
         return false;
     };
+    if pid == 0 {
+        return false;
+    }
     unsafe extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
         fn WaitForSingleObject(handle: *mut core::ffi::c_void, ms: u32) -> u32;

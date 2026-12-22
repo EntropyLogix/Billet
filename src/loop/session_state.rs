@@ -203,11 +203,25 @@ fn root_hash_uncached(root: &Path) -> Option<String> {
 }
 
 pub(crate) fn session_running(dir: &Path) -> bool {
+    if session_held(dir) {
+        return true;
+    }
+    session_process_running(dir)
+}
+
+pub(crate) fn session_process_running(dir: &Path) -> bool {
     if dir.join("exit").is_file() {
         return false;
     }
-    let Ok(pid) = fs::read(dir.join("pid")) else {
-        return true;
+    let pid_path = dir.join("pid");
+    let Ok(meta) = fs::metadata(&pid_path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(pid) = fs::read(pid_path) else {
+        return false;
     };
     let pid: Vec<u8> = pid
         .into_iter()
@@ -218,6 +232,118 @@ pub(crate) fn session_running(dir: &Path) -> bool {
         .rev()
         .collect();
     pid_running(&pid)
+}
+
+pub(crate) const REPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub(crate) enum LiveLock {
+    Free { _lock: fs::File },
+    Missing,
+    Held,
+}
+
+pub(crate) fn session_held(dir: &Path) -> bool {
+    let Ok(file) = fs::OpenOptions::new()
+        .read(true)
+        .open(dir.join("supervised"))
+    else {
+        return false;
+    };
+    matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
+}
+
+pub(crate) fn lock_session_live(dir: &Path) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("supervised"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+pub(crate) fn try_lock_session_live_shared(dir: &Path) -> io::Result<LiveLock> {
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .open(dir.join("supervised"))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(LiveLock::Missing),
+        Err(error) => return Err(error),
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(LiveLock::Free { _lock: file }),
+        Err(fs::TryLockError::WouldBlock) => Ok(LiveLock::Held),
+        Err(fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+pub(crate) fn try_lock_session_report(dir: &Path) -> io::Result<Option<fs::File>> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("report.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+pub(crate) fn try_lock_session_report_until(
+    dir: &Path,
+    timeout: std::time::Duration,
+) -> io::Result<Option<fs::File>> {
+    let started = std::time::Instant::now();
+    loop {
+        match try_lock_session_report(dir)? {
+            Some(lock) => return Ok(Some(lock)),
+            None => {
+                let elapsed = started.elapsed();
+                if elapsed >= timeout {
+                    return Ok(None);
+                }
+                let remaining = timeout - elapsed;
+                std::thread::sleep(remaining.min(std::time::Duration::from_millis(50)));
+            }
+        }
+    }
+}
+
+pub(crate) fn write_exit_atomic(dir: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = dir.join("exit.loop-tmp");
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, dir.join("exit"))
+}
+
+pub(crate) fn join_session_live(dir: &Path) -> io::Result<Option<fs::File>> {
+    match fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("supervised"))
+    {
+        Ok(file) => {
+            file.lock()?;
+            Ok(Some(file))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn session_failed_start(dir: &Path) -> bool {
+    if dir.join("pid").exists() || dir.join("log").exists() {
+        return false;
+    }
+    let exit = dir.join("exit");
+    if !exit.exists() || !exit.is_file() {
+        return true;
+    }
+    match fs::read(exit) {
+        Ok(bytes) => bytes.is_empty() || bytes == b"1\n" || bytes == b"1",
+        Err(_) => true,
+    }
 }
 
 pub enum StartBlock {
@@ -790,6 +916,9 @@ impl SessionState {
     pub fn session_failed(&self, dir: &Path) -> bool {
         if self.session_running(dir) {
             return false;
+        }
+        if session_failed_start(dir) {
+            return true;
         }
         let Ok(exit) = fs::read(dir.join("exit")) else {
             return false;

@@ -664,6 +664,12 @@ impl Driver {
         let Some(answer) = engine::read_answer(&state) else {
             return Ok(());
         };
+        if answer.answer == "again"
+            && answer.stop_kind == "failed"
+            && let Some(role) = &answer.stop_role
+        {
+            self.mark_failed_start_done(&state, role, &answer.stop_round)?;
+        }
         engine::clear_answer(&state);
         engine::clear_stop(&state);
         engine::progress_clear_prefix(&state, "waiting-agent-")?;
@@ -752,6 +758,25 @@ impl Driver {
         Ok(())
     }
 
+    fn mark_failed_start_done(
+        &self,
+        state: &SessionState,
+        role: &str,
+        round: &str,
+    ) -> io::Result<()> {
+        for dir in state.session_dirs() {
+            let info = dir.join("info");
+            if !dir.join("engine_done").is_file()
+                && session_state::session_failed_start(&dir)
+                && issue::value(&info, "role").as_deref() == Some(role)
+                && issue::value(&info, "round").as_deref() == Some(round)
+            {
+                self.mark_done(&dir)?;
+            }
+        }
+        Ok(())
+    }
+
     fn rework_issue(&mut self, idx: usize, events: &Path, round: &str) -> io::Result<()> {
         let issue = self.issues[idx].issue.clone();
         let state = SessionState::new(&issue);
@@ -792,6 +817,30 @@ impl Driver {
             else {
                 return Ok(());
             };
+            let info = dir.join("info");
+            let role = issue::value(&info, "role").unwrap_or_default();
+            let round = issue::value(&info, "round").unwrap_or_default();
+            if session_state::session_failed_start(&dir) {
+                self.reload_issue(idx)?;
+                let issue = self.issues[idx].issue.clone();
+                let state = SessionState::new(&issue);
+                let mut stop = engine::answer_stop(
+                    &issue,
+                    &self.loop_name,
+                    "failed",
+                    "",
+                    &round,
+                    vec!["Log: none".to_string()],
+                    &["again", "stop"],
+                );
+                stop.role = Some(role.clone());
+                self.stop_issue(&issue, &state, events, &stop)?;
+                self.mark_done(&dir)?;
+                if role == "closer" {
+                    let _ = close_lock::release_run(&issue.root, &issue.id);
+                }
+                return Ok(());
+            }
             if fs::read(dir.join("exit"))
                 .map(|bytes| String::from_utf8_lossy(&bytes).trim() == "stopped")
                 .unwrap_or(false)
@@ -799,9 +848,6 @@ impl Driver {
                 self.mark_done(&dir)?;
                 continue;
             }
-            let info = dir.join("info");
-            let role = issue::value(&info, "role").unwrap_or_default();
-            let round = issue::value(&info, "round").unwrap_or_default();
             let agent = issue::value(&info, "agent").unwrap_or_default();
             let notes_before = issue::value(&info, "notes_before")
                 .and_then(|value| value.parse::<usize>().ok())
@@ -994,6 +1040,9 @@ impl Driver {
                     "Log: {}",
                     String::from_utf8_lossy(&path_bytes(&log))
                 ));
+            }
+            if lines.is_empty() {
+                lines.push("Log: none".to_string());
             }
             let mut stop = engine::answer_stop(
                 &issue,
@@ -1937,9 +1986,9 @@ impl Driver {
             };
             run.issue = fresh.clone();
             self.pause_before_launch();
-            let started = match session::launch_engine_role(&run, &prepared)? {
-                Ok(started) => started,
-                Err(_) => {
+            let started = match session::launch_engine_role(&run, &prepared) {
+                Ok(Ok(started)) => started,
+                Ok(Err(_)) | Err(_) => {
                     drop(guard);
                     let mut stop = engine::answer_stop(
                         &fresh,
@@ -1952,6 +2001,13 @@ impl Driver {
                     );
                     stop.role = Some(role_key.to_string());
                     self.stop_issue(&fresh, &fresh_state, events, &stop)?;
+                    for dir in fresh_state.session_dirs() {
+                        if session_state::session_failed_start(&dir)
+                            && !dir.join("engine_done").is_file()
+                        {
+                            self.mark_done(&dir)?;
+                        }
+                    }
                     return Ok(false);
                 }
             };

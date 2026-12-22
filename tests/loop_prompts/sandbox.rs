@@ -411,7 +411,9 @@ fn walk(root: &Path, dir: &Path, out: &mut Snap, skip_git_internal: bool) -> Res
         let meta =
             fs::symlink_metadata(&path).map_err(|e| format!("snapshot {}: {e}", path.display()))?;
         let kind = meta.file_type();
-        let (keep, descend) = if skip_git_internal {
+        let (keep, descend) = if path.file_name().is_some_and(|name| name == "report.lock") {
+            (false, false)
+        } else if skip_git_internal {
             git_snapshot_entry(&key, kind.is_dir())
         } else {
             (true, kind.is_dir())

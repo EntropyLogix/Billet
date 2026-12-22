@@ -79888,16 +79888,13 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         "{loop_value}"
     );
     let foreign_err = n.refused(&["shared", foreign_dir.to_str().unwrap()]);
-    assert!(
-        foreign_err.contains("was not made by blt-loop."),
-        "{foreign_err}"
+    assert_eq!(
+        foreign_err,
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: move that file out or use an empty directory, then run blt-loop navigate shared DIR\n",
+            foreign_dir.join("notes.txt").display()
+        )
     );
-    assert!(
-        foreign_err.contains("Next: blt-loop navigate shared DIR\n"),
-        "{foreign_err}"
-    );
-    assert!(!foreign_err.contains("place DIR"), "{foreign_err}");
-    assert!(!foreign_err.contains("navigate make"), "{foreign_err}");
 
     let file_path = shared_dir.parent().unwrap().join("shared-is-file");
     fs::write(&file_path, "not a dir").unwrap();
@@ -80018,6 +80015,114 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         !empty_topic_err.contains("navigate make"),
         "{empty_topic_err}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_shared_accepts_only_files_folder_and_keeps_it() {
+    let (n, _git) = Navigator::new("navshared-files-folder");
+    n.ok(&["make"]);
+    let base = n.main.parent().unwrap();
+    let shared_dir = base.join("shared-with-files");
+    let files_dir = shared_dir.join("files");
+    fs::create_dir_all(files_dir.join("nested")).unwrap();
+    fs::write(files_dir.join("letter.md"), "Dear navigators\n").unwrap();
+    fs::write(files_dir.join("nested/data.bin"), [0_u8, 1, 2, 255]).unwrap();
+    let files_before = snapshot_tree(&files_dir);
+    let attached = n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    assert!(attached.contains("Shared notes:"), "{attached}");
+    assert_eq!(snapshot_tree(&files_dir), files_before);
+    assert!(shared_dir.join("index.md").is_file());
+    assert!(shared_dir.join("open.md").is_file());
+    assert!(shared_dir.join("topics").is_dir());
+    let loop_value: Value = serde_json::from_slice(&fs::read(n.loop_file()).unwrap()).unwrap();
+    let root_key = fs::canonicalize(&n.main).unwrap();
+    let shared_key = fs::canonicalize(&shared_dir).unwrap();
+    assert_eq!(
+        loop_value["navigator"][root_key.to_str().unwrap()]["shared"].as_str(),
+        Some(shared_key.to_str().unwrap())
+    );
+    n.ok(&["topic", "shared:after-files", "After files"]);
+    assert!(shared_dir.join("topics/after-files.md").is_file());
+    assert_eq!(snapshot_tree(&files_dir), files_before);
+    let started = n.ok(&[]);
+    assert!(started.contains("--- shared notes ---"), "{started}");
+
+    let mixed_dir = base.join("shared-with-files-and-other");
+    let mixed_files = mixed_dir.join("files");
+    fs::create_dir_all(&mixed_files).unwrap();
+    fs::write(mixed_files.join("letter.md"), "Dear navigators\n").unwrap();
+    fs::write(mixed_dir.join("notes.txt"), "foreign\n").unwrap();
+    let mixed_before = snapshot_tree(&mixed_files);
+    let mixed_err = n.refused(&["shared", mixed_dir.to_str().unwrap()]);
+    assert_eq!(
+        mixed_err,
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: move that file out or use an empty directory, then run blt-loop navigate shared DIR\n",
+            mixed_dir.join("notes.txt").display()
+        )
+    );
+    assert_eq!(snapshot_tree(&mixed_files), mixed_before);
+    assert!(!mixed_dir.join("index.md").exists());
+    assert!(!mixed_dir.join("open.md").exists());
+    assert!(!mixed_dir.join("topics").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_shared_refuses_files_file_and_link_and_place_refuses_files_folder() {
+    let (n, _git) = Navigator::new("navshared-files-guards");
+    n.ok(&["make"]);
+    let base = n.main.parent().unwrap();
+    let shared_err = |dir: &Path| {
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: move that file out or use an empty directory, then run blt-loop navigate shared DIR\n",
+            dir.join("files").display()
+        )
+    };
+
+    let file_dir = base.join("shared-files-is-file");
+    fs::create_dir_all(&file_dir).unwrap();
+    fs::write(file_dir.join("files"), "keep this\n").unwrap();
+    let file_err = n.refused(&["shared", file_dir.to_str().unwrap()]);
+    assert_eq!(file_err, shared_err(&file_dir));
+    assert_eq!(fs::read(file_dir.join("files")).unwrap(), b"keep this\n");
+    assert!(!file_dir.join("index.md").exists());
+    assert!(!file_dir.join("open.md").exists());
+    assert!(!file_dir.join("topics").exists());
+
+    let link_dir = base.join("shared-files-is-link");
+    let target = base.join("shared-files-link-target");
+    fs::create_dir_all(&link_dir).unwrap();
+    fs::create_dir_all(target.join("inner")).unwrap();
+    fs::write(target.join("letter.md"), "Dear navigators\n").unwrap();
+    std::os::unix::fs::symlink(&target, link_dir.join("files")).unwrap();
+    let target_before = snapshot_tree(&target);
+    let link_err = n.refused(&["shared", link_dir.to_str().unwrap()]);
+    assert_eq!(link_err, shared_err(&link_dir));
+    assert_eq!(fs::read_link(link_dir.join("files")).unwrap(), target);
+    assert_eq!(snapshot_tree(&target), target_before);
+    assert!(!link_dir.join("index.md").exists());
+    assert!(!link_dir.join("open.md").exists());
+    assert!(!link_dir.join("topics").exists());
+
+    let place_dir = base.join("place-with-files");
+    let place_files = place_dir.join("files");
+    fs::create_dir_all(&place_files).unwrap();
+    fs::write(place_files.join("letter.md"), "Dear navigators\n").unwrap();
+    let place_before = snapshot_tree(&place_files);
+    let place_err = n.refused(&["place", place_dir.to_str().unwrap()]);
+    assert_eq!(
+        place_err,
+        format!(
+            "blt-loop: the file {} was not made by blt-loop.\nNext: blt-loop navigate place DIR\n",
+            place_files.display()
+        )
+    );
+    assert_eq!(snapshot_tree(&place_files), place_before);
+    assert!(!place_dir.join("index.md").exists());
+    assert!(!place_dir.join("open.md").exists());
+    assert!(!place_dir.join("topics").exists());
 }
 
 #[cfg(unix)]

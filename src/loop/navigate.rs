@@ -812,6 +812,25 @@ impl Nav {
         not_made(path, self)
     }
 
+    fn shared_files_dir(&self, name: &[u8]) -> bool {
+        self.shared && name == b"files" && plain_dir(&join(&self.dir, name))
+    }
+
+    fn shared_new_foreign(&self, path: &[u8]) -> u8 {
+        self.deny_msg(&[
+            &cat(&[
+                b"the file ",
+                &self.show(path),
+                b" was not made by blt-loop.",
+            ]),
+            &cat(&[
+                b"Next: move that file out or use an empty directory, then run ",
+                &self.loop_name,
+                b" navigate shared DIR",
+            ]),
+        ])
+    }
+
     fn text(&self, value: &[u8], label: &[u8]) -> R<()> {
         if value.is_empty() {
             return Err(deny(&[&cat(&[label, b" is empty."]), USAGE]));
@@ -925,15 +944,23 @@ impl Nav {
             b"current.md",
             b"chapters",
         ];
+        let fixed_found = fixed.iter().any(|name| exists(&join(&self.dir, name)));
         let first = fixed
             .iter()
             .map(|name| name.to_vec())
-            .chain(glob_all(&self.dir))
+            .chain(
+                glob_all(&self.dir)
+                    .into_iter()
+                    .filter(|name| !self.shared_files_dir(name)),
+            )
             .map(|name| join(&self.dir, &name))
             .find(|path| exists(path));
         let Some(entry) = first else {
             return Ok(());
         };
+        if self.shared && !fixed_found {
+            return Err(self.shared_new_foreign(&entry));
+        }
         self.state = State::Ready;
         let d = self.dir.clone();
         let (i, o, t) = (

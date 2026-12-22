@@ -113,6 +113,25 @@ static int reject_create(const char *path, int flags) {
     return reject_target(path);
 }
 
+static int pause_open(const char *path, int flags) {
+    static int paused;
+    const char *at = getenv("BLT_TEST_NAV_OPEN_PAUSE_AT");
+    if (paused || at == NULL || (flags & O_ACCMODE) != O_RDONLY || strcmp(path, at) != 0)
+        return 0;
+    paused = 1;
+    (void)pause_here();
+    return 1;
+}
+
+static int finish_open(int fd, int paused) {
+    if (paused && fd < 0 && errno == ENOENT) {
+        int saved = errno;
+        (void)pause_here();
+        errno = saved;
+    }
+    return fd;
+}
+
 int open(const char *path, int flags, ...) {
     static int (*real)(const char *, int, ...);
     mode_t mode = 0;
@@ -128,7 +147,10 @@ int open(const char *path, int flags, ...) {
         return -1;
     if (flags & O_CREAT)
         return real(path, flags, mode);
-    return real(path, flags);
+    {
+        int paused = pause_open(path, flags);
+        return finish_open(real(path, flags), paused);
+    }
 }
 
 int open64(const char *path, int flags, ...) {
@@ -146,7 +168,10 @@ int open64(const char *path, int flags, ...) {
         return -1;
     if (flags & O_CREAT)
         return real(path, flags, mode);
-    return real(path, flags);
+    {
+        int paused = pause_open(path, flags);
+        return finish_open(real(path, flags), paused);
+    }
 }
 
 int openat(int dirfd, const char *path, int flags, ...) {
@@ -273,13 +298,21 @@ int linkat(int olddirfd, const char *from, int newdirfd, const char *to, int fla
 int rmdir(const char *path) {
     static int (*real)(const char *);
     const char *at = getenv("BLT_TEST_NAV_PRUNE_FAIL_AT");
+    const char *pause_at = getenv("BLT_TEST_NAV_RMDIR_PAUSE_AT");
+    const char *before_at = getenv("BLT_TEST_NAV_BEFORE_RMDIR_PAUSE_AT");
+    int rc;
     if (at != NULL && strcmp(path, at) == 0) {
         errno = EIO;
         return -1;
     }
+    if (before_at != NULL && strcmp(path, before_at) == 0)
+        (void)pause_here();
     if (real == NULL)
         real = dlsym(RTLD_NEXT, "rmdir");
-    return real(path);
+    rc = real(path);
+    if (rc == 0 && pause_at != NULL && strcmp(path, pause_at) == 0)
+        (void)pause_here();
+    return rc;
 }
 
 static void pause_after_unlink(const char *path, int rc) {
@@ -322,6 +355,33 @@ static int fd_path(int fd, char *path, size_t size) {
         return 0;
     path[len] = '\0';
     return 1;
+}
+
+static void pause_sync(int fd) {
+    static int paused;
+    char path[PATH_MAX];
+    const char *at = getenv("BLT_TEST_NAV_FSYNC_PAUSE_AT");
+    if (!paused && at != NULL && fd_path(fd, path, sizeof(path))
+        && strncmp(path, at, strlen(at)) == 0) {
+        paused = 1;
+        (void)pause_here();
+    }
+}
+
+int fsync(int fd) {
+    static int (*real)(int);
+    if (real == NULL)
+        real = dlsym(RTLD_NEXT, "fsync");
+    pause_sync(fd);
+    return real(fd);
+}
+
+int fdatasync(int fd) {
+    static int (*real)(int);
+    if (real == NULL)
+        real = dlsym(RTLD_NEXT, "fdatasync");
+    pause_sync(fd);
+    return real(fd);
 }
 
 static int env_count(const char *name) {

@@ -1,4 +1,4 @@
-use super::{R, cat, deny_lines, dirname, exists, fsp, is_dir, name_ok, temp_name};
+use super::{R, Setup, cat, deny_lines, dirname, exists, fsp, is_dir, name_ok, temp_name};
 use crate::path_bytes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 static PAIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 pub(super) enum Failed {
     At(Vec<u8>),
     Make(Vec<Vec<u8>>),
@@ -68,12 +69,22 @@ struct Pair {
 pub(super) struct AtPath {
     pub(super) path: PathBuf,
     pub(super) error: io::Error,
+    pub(super) stale: bool,
 }
 
 fn at_path(path: &Path) -> impl FnOnce(io::Error) -> AtPath + '_ {
     |error| AtPath {
         path: path.to_owned(),
         error,
+        stale: false,
+    }
+}
+
+fn stale_path(path: &Path) -> AtPath {
+    AtPath {
+        path: path.to_owned(),
+        error: io::Error::other("the locked directory was replaced"),
+        stale: true,
     }
 }
 
@@ -244,9 +255,17 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 #[cfg(unix)]
-struct DirLock(#[allow(dead_code)] fs::File);
+struct DirLock {
+    #[allow(dead_code)]
+    file: fs::File,
+    identity: (u64, u64),
+}
 #[cfg(windows)]
-struct DirLock(#[allow(dead_code)] sys::Mutex);
+struct DirLock {
+    #[allow(dead_code)]
+    mutex: sys::Mutex,
+    identity: sys::FileId,
+}
 
 impl DirLock {
     fn acquire(dir: &Path, block: bool) -> io::Result<DirLock> {
@@ -261,11 +280,36 @@ impl DirLock {
                     fs::TryLockError::Error(e) => e,
                 })?;
             }
-            Ok(DirLock(file))
+            use std::os::unix::fs::MetadataExt;
+            let metadata = file.metadata()?;
+            if !metadata.is_dir() {
+                return Err(io::Error::from(io::ErrorKind::NotADirectory));
+            }
+            Ok(DirLock {
+                identity: (metadata.dev(), metadata.ino()),
+                file,
+            })
         }
         #[cfg(windows)]
         {
-            sys::Mutex::acquire(dir, block).map(DirLock)
+            let mutex = sys::Mutex::acquire(dir, block)?;
+            let identity = sys::directory_id(dir)?;
+            Ok(DirLock { mutex, identity })
+        }
+    }
+
+    fn current_dir(&self, dir: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let Ok(metadata) = fs::metadata(dir) else {
+                return false;
+            };
+            metadata.is_dir() && (metadata.dev(), metadata.ino()) == self.identity
+        }
+        #[cfg(windows)]
+        {
+            sys::directory_id(dir).is_ok_and(|identity| identity == self.identity)
         }
     }
 }
@@ -397,6 +441,12 @@ impl Scope {
         settings: &Scope,
         source: Option<&Scope>,
     ) -> Result<Scope, AtPath> {
+        #[cfg(test)]
+        scope_test_hook(ScopeEvent::BeforePlace, &settings.dir);
+        settings.check_current()?;
+        if let Some(source) = source {
+            source.check_current()?;
+        }
         let resource = fsp(path);
         let dir = Self::select(Kind::Notes, &resource, path).ok_or_else(|| {
             at_path(&resource)(io::Error::new(
@@ -410,12 +460,7 @@ impl Scope {
             source.filter(|scope| same_dir(&scope.dir, &dir))
         };
         match held {
-            Some(held) => Ok(Scope {
-                kind: Kind::Notes,
-                resource,
-                dir,
-                lock: held.lock.clone(),
-            }),
+            Some(held) => Self::alias(Kind::Notes, resource, dir, held),
             None => Self::open(Kind::Notes, path, None, false),
         }
     }
@@ -426,7 +471,25 @@ impl Scope {
 
     pub(super) fn current_dir(&self) -> bool {
         let res = self.res_bytes();
-        Self::select(self.kind, &self.resource, &res).is_some_and(|dir| same_dir(&dir, &self.dir))
+        Self::select(self.kind, &self.resource, &res)
+            .is_some_and(|dir| same_dir(&dir, &self.dir) && self.lock.current_dir(&dir))
+    }
+
+    fn check_current(&self) -> Result<(), AtPath> {
+        if self.current_dir() {
+            Ok(())
+        } else {
+            Err(stale_path(&self.dir))
+        }
+    }
+
+    fn alias(kind: Kind, resource: PathBuf, dir: PathBuf, held: &Scope) -> Result<Scope, AtPath> {
+        Ok(Scope {
+            kind,
+            resource,
+            dir,
+            lock: held.lock.clone(),
+        })
     }
 
     pub(super) fn pin(&self) -> Result<LoopPin, AtPath> {
@@ -469,6 +532,9 @@ impl Scope {
     fn open(kind: Kind, path: &[u8], held: Option<&Scope>, block: bool) -> Result<Scope, AtPath> {
         let resource = fsp(path);
         loop {
+            if let Some(held) = held {
+                held.check_current()?;
+            }
             let dir = Self::select(kind, &resource, path).ok_or_else(|| {
                 at_path(&resource)(io::Error::new(
                     io::ErrorKind::NotFound,
@@ -478,15 +544,26 @@ impl Scope {
             if let Some(held) = held
                 && same_dir(&held.dir, &dir)
             {
-                return Ok(Scope {
-                    kind,
-                    resource,
-                    dir,
-                    lock: held.lock.clone(),
-                });
+                return Self::alias(kind, resource, dir, held);
             }
-            let lock = DirLock::acquire(&dir, block).map_err(at_path(&dir))?;
-            if Self::select(kind, &resource, path).is_some_and(|again| same_dir(&again, &dir)) {
+            #[cfg(test)]
+            scope_test_hook(ScopeEvent::BeforeAcquire, &dir);
+            let acquired = DirLock::acquire(&dir, block);
+            #[cfg(test)]
+            scope_test_hook(ScopeEvent::AfterAcquire, &dir);
+            let lock = match acquired {
+                Ok(lock) => lock,
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        || error.kind() == io::ErrorKind::NotADirectory =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(at_path(&dir)(error)),
+            };
+            if Self::select(kind, &resource, path)
+                .is_some_and(|again| same_dir(&again, &dir) && lock.current_dir(&again))
+            {
                 return Ok(Scope {
                     kind,
                     resource,
@@ -716,7 +793,10 @@ impl Scope {
         }
     }
 
-    pub(super) fn recover_loop(&self) -> Result<(), Recovery> {
+    pub(super) fn recover_loop(&self) -> Result<Setup, Recovery> {
+        if !self.current_dir() {
+            return Ok(Setup::Retry);
+        }
         let res = self.res_bytes();
         for state in states(Kind::LoopFile) {
             let Some(path) = Self::probe(&self.dir, Kind::LoopFile, &res, state)? else {
@@ -726,20 +806,27 @@ impl Scope {
                 "new" => Self::drop_new(&path)?,
                 _ => {
                     let notes = read_reference(&path, &res).map_err(journal(&path))?;
-                    let notes = Self::referenced(Kind::Notes, &notes, self).map_err(|failure| {
-                        Recovery {
-                            journal: path.clone(),
-                            failure,
+                    let notes = match Self::referenced(Kind::Notes, &notes, self) {
+                        Ok(notes) => notes,
+                        Err(failure) if failure.stale => return Ok(Setup::Retry),
+                        Err(failure) => {
+                            return Err(Recovery {
+                                journal: path.clone(),
+                                failure,
+                            });
                         }
-                    })?;
-                    self.recover_referenced(&path, &notes)?;
+                    };
+                    return self.recover_referenced(&path, &notes);
                 }
             }
         }
-        Ok(())
+        Ok(Setup::Done)
     }
 
-    fn recover_referenced(&self, reference: &Path, notes: &Scope) -> Result<(), Recovery> {
+    fn recover_referenced(&self, reference: &Path, notes: &Scope) -> Result<Setup, Recovery> {
+        if !self.current_dir() {
+            return Ok(Setup::Retry);
+        }
         let res = notes.res_bytes();
         let loop_res = self.res_bytes();
         for dir in notes.slot_dirs() {
@@ -770,7 +857,8 @@ impl Scope {
                 }
             }
         }
-        fs::remove_file(reference).map_err(journal(reference))
+        fs::remove_file(reference).map_err(journal(reference))?;
+        Ok(Setup::Done)
     }
 
     fn manifest(&self, path: &Path) -> io::Result<Plan> {
@@ -1185,17 +1273,28 @@ impl Scope {
         active: bool,
         held: Option<&Scope>,
     ) -> Result<(), Recovery> {
+        if let Some(held) = held
+            && plan.loop_file.as_deref().is_some_and(|res| {
+                held.kind == Kind::LoopFile && held.res_bytes() == res && !held.current_dir()
+            })
+        {
+            return Ok(());
+        }
         let owned;
         let settings = match &plan.loop_file {
             Some(res) => Some(match held {
                 Some(held) if held.kind == Kind::LoopFile && held.res_bytes() == *res => held,
                 _ => {
-                    owned = Self::referenced(Kind::LoopFile, res, self).map_err(|failure| {
-                        Recovery {
-                            journal: path.to_owned(),
-                            failure,
+                    owned = match Self::referenced(Kind::LoopFile, res, self) {
+                        Ok(scope) => scope,
+                        Err(failure) if failure.stale => return Ok(()),
+                        Err(failure) => {
+                            return Err(Recovery {
+                                journal: path.to_owned(),
+                                failure,
+                            });
                         }
-                    })?;
+                    };
                     &owned
                 }
             }),
@@ -1254,6 +1353,7 @@ mod sys {
     use std::fs::File;
     use std::io;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
 
@@ -1262,6 +1362,10 @@ mod sys {
     const WAIT_TIMEOUT: u32 = 0x102;
     const INFINITE: u32 = 0xffff_ffff;
     const FILE_ID_INFO_CLASS: i32 = 18;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
+    const FILE_SHARE_DELETE: u32 = 4;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 
     type Handle = *mut core::ffi::c_void;
 
@@ -1304,6 +1408,18 @@ mod sys {
         } else {
             Ok(id)
         }
+    }
+
+    pub(super) fn directory_id(path: &Path) -> io::Result<FileId> {
+        let file = File::options()
+            .access_mode(0)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        if !file.metadata()?.is_dir() {
+            return Err(io::Error::from(io::ErrorKind::NotADirectory));
+        }
+        file_id(&file)
     }
 
     pub(super) struct Mutex(Handle);
@@ -2086,5 +2202,284 @@ fn remove_dir_if(path: &Path) -> io::Result<()> {
             Ok(())
         }
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScopeEvent {
+    BeforePlace,
+    BeforeAcquire,
+    AfterAcquire,
+}
+
+#[cfg(test)]
+type ScopeTestHook = Box<dyn FnMut(ScopeEvent, &Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static SCOPE_TEST_HOOK: std::cell::RefCell<Option<ScopeTestHook>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+#[cfg(test)]
+pub(super) fn set_scope_test_hook(hook: impl FnMut(ScopeEvent, &Path) + 'static) {
+    SCOPE_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+#[cfg(test)]
+fn scope_test_hook(event: ScopeEvent, dir: &Path) {
+    SCOPE_TEST_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().as_mut() {
+            hook(event, dir);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::issue::TestDir;
+
+    fn empty_plan(notes: &std::path::Path, loop_file: Option<&std::path::Path>) -> Plan {
+        Plan {
+            notes: path_bytes(notes).into_owned(),
+            writes: Vec::new(),
+            moves: Vec::new(),
+            dirs: Vec::new(),
+            removals: Vec::new(),
+            prune: Vec::new(),
+            loop_file: loop_file.map(|path| path_bytes(path).into_owned()),
+            new_writes: BTreeSet::new(),
+            new_ids: BTreeMap::new(),
+            made: BTreeSet::new(),
+            new_files: super::NewFiles::None,
+            pair: None,
+        }
+    }
+
+    fn must_scope(result: Result<Scope, super::AtPath>) -> Scope {
+        match result {
+            Ok(scope) => scope,
+            Err(_) => panic!("scope could not be opened"),
+        }
+    }
+
+    #[test]
+    fn scope_rejects_a_directory_recreated_at_the_same_path() {
+        let test_dir = TestDir::new("navigator-scope-replaced");
+        let dir = test_dir.0.join("locked");
+        fs::create_dir(&dir).unwrap();
+        let path = path_bytes(&dir).into_owned();
+        let scope = match Scope::notes(&path, None) {
+            Ok(scope) => scope,
+            Err(_) => panic!("scope could not lock the test directory"),
+        };
+        assert!(scope.current_dir());
+
+        fs::remove_dir(&dir).unwrap();
+        assert!(!scope.current_dir());
+        fs::create_dir(&dir).unwrap();
+        assert!(!scope.current_dir());
+
+        match Scope::notes(&path, Some(&scope)) {
+            Err(error) => assert!(error.stale),
+            Ok(_) => panic!("reused a stale scope"),
+        }
+        drop(scope);
+        assert!(Scope::notes(&path, None).ok().unwrap().current_dir());
+    }
+
+    #[test]
+    fn scope_open_retries_when_the_selected_directory_changes_after_acquisition() {
+        let test_dir = TestDir::new("navigator-selected-replaced-during-open");
+        let target_dir = test_dir.0.join("notes");
+        fs::create_dir(&target_dir).unwrap();
+        let dir = target_dir.clone();
+        let mut replaced = false;
+        set_scope_test_hook(move |event, path| {
+            if event == ScopeEvent::AfterAcquire && path == dir && !replaced {
+                fs::remove_dir(path).unwrap();
+                fs::create_dir(path).unwrap();
+                replaced = true;
+            }
+        });
+
+        let scope = must_scope(Scope::notes(&path_bytes(&target_dir), None));
+        assert!(scope.current_dir());
+    }
+
+    #[test]
+    fn place_notes_rejects_stale_settings_before_aliasing() {
+        let test_dir = TestDir::new("navigator-place-stale-settings");
+        let settings_dir = test_dir.0.join("settings");
+        let source_dir = test_dir.0.join("source");
+        fs::create_dir(&settings_dir).unwrap();
+        fs::create_dir(&source_dir).unwrap();
+        let settings = must_scope(Scope::loop_file(&path_bytes(
+            &settings_dir.join("loop.json"),
+        )));
+        let source = must_scope(Scope::notes(&path_bytes(&source_dir), None));
+        fs::remove_dir(&settings_dir).unwrap();
+        fs::create_dir(&settings_dir).unwrap();
+
+        let result = Scope::place_notes(&path_bytes(&settings_dir), &settings, Some(&source));
+        assert!(matches!(result, Err(error) if error.stale));
+    }
+
+    #[test]
+    fn place_notes_rejects_stale_source_before_aliasing() {
+        let test_dir = TestDir::new("navigator-place-stale-source");
+        let settings_dir = test_dir.0.join("settings");
+        let source_dir = test_dir.0.join("source");
+        fs::create_dir(&settings_dir).unwrap();
+        fs::create_dir(&source_dir).unwrap();
+        let settings = must_scope(Scope::loop_file(&path_bytes(
+            &settings_dir.join("loop.json"),
+        )));
+        let source = must_scope(Scope::notes(&path_bytes(&source_dir), None));
+        fs::remove_dir(&source_dir).unwrap();
+        fs::create_dir(&source_dir).unwrap();
+
+        let result = Scope::place_notes(&path_bytes(&source_dir), &settings, Some(&source));
+        assert!(matches!(result, Err(error) if error.stale));
+    }
+
+    fn replace_with_file_during_open(target: PathBuf, settings: Option<PathBuf>) {
+        let mut replaced = false;
+        let mut restored = false;
+        set_scope_test_hook(move |event, dir| {
+            if dir != target || restored {
+                return;
+            }
+            if event == ScopeEvent::BeforeAcquire && !replaced {
+                if let Some(settings) = &settings {
+                    fs::rename(settings, settings.with_extension("old")).unwrap();
+                    fs::create_dir(settings).unwrap();
+                }
+                fs::remove_dir(dir).unwrap();
+                fs::write(dir, b"selected file").unwrap();
+                replaced = true;
+            }
+            if event == ScopeEvent::AfterAcquire && replaced {
+                fs::remove_file(dir).unwrap();
+                fs::create_dir(dir).unwrap();
+                restored = true;
+            }
+        });
+    }
+
+    #[test]
+    fn scope_open_retries_after_the_selected_directory_becomes_a_file() {
+        let test_dir = TestDir::new("navigator-open-file-retry");
+        let dir = test_dir.0.join("notes");
+        fs::create_dir(&dir).unwrap();
+        replace_with_file_during_open(dir.clone(), None);
+
+        let scope = must_scope(Scope::notes(&path_bytes(&dir), None));
+        assert!(scope.current_dir());
+    }
+
+    #[test]
+    fn dir_lock_rejects_a_file_as_a_directory() {
+        let test_dir = TestDir::new("navigator-lock-file");
+        let file = test_dir.0.join("notes");
+        fs::write(&file, b"file").unwrap();
+
+        let result = DirLock::acquire(&file, true);
+        assert!(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::NotADirectory));
+    }
+
+    #[test]
+    fn recover_loop_retries_when_its_directory_is_replaced() {
+        let test_dir = TestDir::new("navigator-recover-loop-stale");
+        let dir = test_dir.0.join("locked");
+        fs::create_dir(&dir).unwrap();
+        let path = path_bytes(&dir.join("loop.json")).into_owned();
+        let scope = must_scope(Scope::loop_file(&path));
+
+        fs::remove_dir(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
+
+        assert!(matches!(scope.recover_loop(), Ok(Setup::Retry)));
+    }
+
+    #[test]
+    fn recover_loop_retries_when_referenced_scope_becomes_stale() {
+        let test_dir = TestDir::new("navigator-recover-loop-referenced-stale");
+        let settings_dir = test_dir.0.join("settings");
+        let notes_dir = test_dir.0.join("notes");
+        fs::create_dir(&settings_dir).unwrap();
+        fs::create_dir(&notes_dir).unwrap();
+        let scope = must_scope(Scope::loop_file(&path_bytes(
+            &settings_dir.join("loop.json"),
+        )));
+        scope.publish_ref(&path_bytes(&notes_dir)).ok().unwrap();
+
+        replace_with_file_during_open(notes_dir, Some(settings_dir));
+        assert!(matches!(scope.recover_loop(), Ok(Setup::Retry)));
+    }
+
+    #[test]
+    fn recover_referenced_retries_when_its_directory_is_replaced() {
+        let test_dir = TestDir::new("navigator-recover-referenced-stale");
+        let dir = test_dir.0.join("locked");
+        fs::create_dir(&dir).unwrap();
+        let loop_path = dir.join("loop.json");
+        let scope = must_scope(Scope::loop_file(&path_bytes(&loop_path)));
+        let notes = must_scope(Scope::notes(&path_bytes(&dir), Some(&scope)));
+
+        fs::remove_dir(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
+
+        let reference = dir.join("reference");
+        assert!(matches!(
+            scope.recover_referenced(&reference, &notes),
+            Ok(Setup::Retry)
+        ));
+    }
+
+    #[test]
+    fn replay_leaves_a_journal_when_the_held_settings_scope_is_replaced() {
+        let test_dir = TestDir::new("navigator-replay-held-stale");
+        let dir = test_dir.0.join("locked");
+        fs::create_dir(&dir).unwrap();
+        let loop_path = dir.join("loop.json");
+        let settings = must_scope(Scope::loop_file(&path_bytes(&loop_path)));
+        let notes = must_scope(Scope::notes(&path_bytes(&dir), Some(&settings)));
+        let plan = empty_plan(&dir, Some(&loop_path));
+
+        fs::remove_dir(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
+
+        let journal = dir.join("journal");
+        fs::write(&journal, b"journal").unwrap();
+        assert!(
+            notes
+                .replay(&journal, &plan, false, Some(&settings))
+                .is_ok()
+        );
+        assert!(journal.is_file());
+    }
+
+    #[test]
+    fn replay_leaves_a_journal_when_referenced_settings_scope_is_stale() {
+        let test_dir = TestDir::new("navigator-replay-referenced-stale");
+        let notes_dir = test_dir.0.join("notes");
+        let settings_dir = test_dir.0.join("settings");
+        fs::create_dir(&notes_dir).unwrap();
+        fs::create_dir(&settings_dir).unwrap();
+        let notes = must_scope(Scope::notes(&path_bytes(&notes_dir), None));
+        let loop_path = settings_dir.join("loop.json");
+        let plan = empty_plan(&notes_dir, Some(&loop_path));
+
+        fs::remove_dir(&notes_dir).unwrap();
+        fs::create_dir(&notes_dir).unwrap();
+
+        let journal = notes_dir.join("journal");
+        fs::write(&journal, b"journal").unwrap();
+        assert!(notes.replay(&journal, &plan, false, None).is_ok());
+        assert!(journal.is_file());
     }
 }

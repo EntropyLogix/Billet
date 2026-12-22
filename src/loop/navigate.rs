@@ -1636,13 +1636,13 @@ impl Nav {
         })
     }
 
-    fn write_loop_setting(&mut self, key: &str, value: J) -> R<()> {
+    fn write_loop_setting(&mut self, key: &str, value: J) -> R<Setup> {
         self.check_loop_file_writable()?;
         let pin = self.pin_loop_file()?;
         self.write_loop_setting_pinned(key, value, pin)
     }
 
-    fn write_loop_setting_pinned(&mut self, key: &str, value: J, pin: LoopPin) -> R<()> {
+    fn write_loop_setting_pinned(&mut self, key: &str, value: J, pin: LoopPin) -> R<Setup> {
         self.check_loop_file_writable()?;
         let Some(actual) = self.loop_file.fs_path(&self.root_path) else {
             return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
@@ -1678,9 +1678,18 @@ impl Nav {
             file.write_all(&bytes)?;
             file.sync_data()?;
             drop(file);
-            fs::rename(&temp, &loop_path)
+            Ok(())
         })();
         if write_result.is_err() {
+            let _ = fs::remove_file(&temp);
+            return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
+        }
+        if self.settings_stale() {
+            let _ = fs::remove_file(&temp);
+            drop(pin);
+            return Ok(Setup::Retry);
+        }
+        if fs::rename(&temp, &loop_path).is_err() {
             let _ = fs::remove_file(&temp);
             return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
         }
@@ -1688,7 +1697,7 @@ impl Nav {
         drop(pin);
         self.loop_file.value = Some(root_value);
         self.loop_file.present = true;
-        Ok(())
+        Ok(Setup::Done)
     }
 
     fn settings_stale(&self) -> bool {
@@ -1699,7 +1708,12 @@ impl Nav {
 
     fn shared(&mut self, args: &[&[u8]]) -> R<Setup> {
         if args.len() == 1 && args[0] == b"--no" {
-            self.write_loop_setting("shared", J::Bool(false))?;
+            if matches!(
+                self.write_loop_setting("shared", J::Bool(false))?,
+                Setup::Retry
+            ) {
+                return Ok(Setup::Retry);
+            }
             self.emit(b"Shared notes refused\n");
             return Ok(Setup::Done);
         }
@@ -1713,12 +1727,15 @@ impl Nav {
         self.shown = self.show(&path);
         self.from = b"shared".to_vec();
         self.shared = true;
-        let scope =
-            Scope::notes_blocking(&self.dir, self.settings.as_ref()).map_err(lock_failed)?;
+        let scope = match Scope::notes_blocking(&self.dir, self.settings.as_ref()) {
+            Ok(scope) => scope,
+            Err(error) if error.stale => return Ok(Setup::Retry),
+            Err(error) => return Err(lock_failed(error)),
+        };
         scope
             .recover_notes(self.settings.as_ref())
             .map_err(recovery_failed)?;
-        if self.settings_stale() {
+        if self.settings_stale() || !scope.current_dir() {
             return Ok(Setup::Retry);
         }
         self.scope = Some(scope);
@@ -1727,24 +1744,32 @@ impl Nav {
         let pin = self.pin_loop_file()?;
         self.commit(&batch)?;
         self.scope.take();
-        self.write_loop_setting_pinned(
+        match self.write_loop_setting_pinned(
             "shared",
             J::Str(String::from_utf8_lossy(&path).into_owned()),
             pin,
-        )?;
+        )? {
+            Setup::Done => {}
+            Setup::Retry => return Ok(Setup::Retry),
+        }
         self.emit(&cat(&[&line, b"\nShared notes: ", &self.shown, b"\n"]));
         Ok(Setup::Done)
     }
 
-    fn talk(&mut self, args: &[&[u8]]) -> R<()> {
+    fn talk(&mut self, args: &[&[u8]]) -> R<Setup> {
         let value = match args {
             [b"ask"] => "ask",
             [b"free"] => "free",
             _ => return Err(deny(&[USAGE])),
         };
-        self.write_loop_setting("talk", J::Str(value.to_string()))?;
+        if matches!(
+            self.write_loop_setting("talk", J::Str(value.to_string()))?,
+            Setup::Retry
+        ) {
+            return Ok(Setup::Retry);
+        }
         self.emit(&cat(&[b"Talk: ", value.as_bytes(), b"\n"]));
-        Ok(())
+        Ok(Setup::Done)
     }
 
     fn channel_failed(&self, error: channel::ChannelError) -> u8 {
@@ -1824,11 +1849,15 @@ impl Nav {
                 &cat(&[b"Next: the person runs ", &self.loop_name, b" config"]),
             ]));
         }
-        let source = Scope::notes(&self.dir, self.settings.as_ref()).map_err(lock_failed)?;
+        let source = match Scope::notes(&self.dir, self.settings.as_ref()) {
+            Ok(scope) => scope,
+            Err(error) if error.stale => return Ok(Setup::Retry),
+            Err(error) => return Err(lock_failed(error)),
+        };
         source
             .recover_notes(self.settings.as_ref())
             .map_err(recovery_failed)?;
-        if self.settings_stale() {
+        if self.settings_stale() || !source.current_dir() {
             return Ok(Setup::Retry);
         }
         self.check_pause(&self.dir)?;
@@ -1879,12 +1908,16 @@ impl Nav {
         if self.settings.is_none() {
             return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
         }
-        let notes = Scope::place_notes(&self.dir, self.settings.as_ref().unwrap(), Some(&source))
-            .map_err(lock_failed)?;
+        let notes =
+            match Scope::place_notes(&self.dir, self.settings.as_ref().unwrap(), Some(&source)) {
+                Ok(scope) => scope,
+                Err(error) if error.stale => return Ok(Setup::Retry),
+                Err(error) => return Err(lock_failed(error)),
+            };
         notes
             .recover_notes(self.settings.as_ref())
             .map_err(recovery_failed)?;
-        if self.settings_stale() {
+        if self.settings_stale() || !notes.current_dir() {
             return Ok(Setup::Retry);
         }
         self.check_pause(&self.dir)?;
@@ -2688,28 +2721,30 @@ fn load_nav(
     }
     let path = config::loop_file_path()
         .and_then(|path| real(&path_bytes(&root_path.join(os_from_bytes(&path)))));
-    let settings = match path {
+    let (settings, loop_file) = match path {
         Some(path) => loop {
             match Scope::loop_file(&path) {
                 Ok(scope) => {
-                    scope.recover_loop().map_err(recovery_failed)?;
+                    if matches!(scope.recover_loop().map_err(recovery_failed)?, Setup::Retry) {
+                        continue;
+                    }
+                    let loop_file = config::read_loop_file(root_path, "");
                     if scope.current_dir() {
-                        break Some(scope);
+                        break (Some(scope), loop_file);
                     }
                 }
                 Err(err) => match Scope::pending_reference(&path) {
                     Ok(None)
                         if !placing && err.error.kind() == std::io::ErrorKind::PermissionDenied =>
                     {
-                        break None;
+                        break (None, config::read_loop_file(root_path, ""));
                     }
                     _ => return Err(lock_failed(err)),
                 },
             }
         },
-        None => None,
+        None => (None, config::read_loop_file(root_path, "")),
     };
-    let loop_file = config::read_loop_file(root_path, "");
     let mut nav = Nav {
         root,
         root_path: root_path.to_path_buf(),
@@ -2782,12 +2817,17 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     let here = issue::working_dir_and_tools()?;
     let (root_path, blt_dir) = issue::locate(&here)?;
     if let Some((first, rest)) = raw_bytes.split_first()
-        && first == b"shared"
+        && matches!(first.as_slice(), b"shared" | b"talk")
     {
         let rest: Vec<&[u8]> = rest.iter().map(Vec::as_slice).collect();
         loop {
             let mut nav = load_nav(&raw_bytes, self_path, &root_path, blt_dir.as_deref(), false)?;
-            match nav.shared(&rest)? {
+            let setup = if first == b"shared" {
+                nav.shared(&rest)?
+            } else {
+                nav.talk(&rest)?
+            };
+            match setup {
                 Setup::Done => return Ok(()),
                 Setup::Retry => continue,
             }
@@ -2806,7 +2846,6 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         }
     }
     let mut nav = load_nav(&raw_bytes, self_path, &root_path, blt_dir.as_deref(), false)?;
-    let settings_command = raw_bytes.first().is_some_and(|word| word == b"talk");
     let channel_command = raw_bytes
         .first()
         .is_some_and(|word| matches!(word.as_slice(), b"say" | b"inbox"));
@@ -2858,10 +2897,8 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"close", b"reopen",
     ];
     let is_cross = cross_topic.is_some() || cross_chapter.is_some();
-    if !settings_command {
-        nav.settings = None;
-    }
-    if !settings_command && !channel_command && !is_cross {
+    nav.settings = None;
+    if !channel_command && !is_cross {
         let scope = Scope::notes(&nav.dir, None).map_err(lock_failed)?;
         scope.recover_notes(None).map_err(recovery_failed)?;
         nav.scope = Some(scope);
@@ -2892,7 +2929,6 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     match first {
         b"" => usage(),
         b"make" if rest.is_empty() => nav.make(),
-        b"talk" => nav.talk(rest),
         b"say" => nav.say(rest, rest.first().is_some_and(|arg| *arg == b"--allow")),
         b"inbox" => nav.inbox(rest),
         b"commit" if rest.is_empty() => nav.commit_command(),
@@ -3025,6 +3061,105 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn must_scope(result: Result<Scope, AtPath>) -> Scope {
+        match result {
+            Ok(scope) => scope,
+            Err(_) => panic!("scope could not be opened"),
+        }
+    }
+
+    fn test_nav(root: &Path, loop_path: &Path, settings: Scope, dir: &Path) -> Nav {
+        Nav {
+            root: path_bytes(root).into_owned(),
+            root_path: root.to_owned(),
+            scope: None,
+            settings: Some(settings),
+            blt_dir: None,
+            self_path: root.join("blt-loop"),
+            loop_name: b"blt-loop".to_vec(),
+            config: ProjectConfig {
+                shown: Vec::new(),
+                mode: None,
+                problems: Vec::new(),
+                values: Vec::new(),
+            },
+            loop_file: LoopFile {
+                path: path_bytes(loop_path).into_owned(),
+                present: false,
+                problems: Vec::new(),
+                value: None,
+                raw: None,
+            },
+            dir: path_bytes(dir).into_owned(),
+            shown: path_bytes(dir).into_owned(),
+            from: Vec::new(),
+            state: State::Missing,
+            has_chapters: false,
+            chapters: Vec::new(),
+            meta: None,
+            shared: false,
+            quiet: false,
+        }
+    }
+
+    #[test]
+    fn shared_retries_when_settings_are_stale_before_notes_lock() {
+        let test_dir = issue::TestDir::new("navigator-shared-stale-settings");
+        let root = test_dir.0.join("project");
+        let settings_dir = test_dir.0.join("settings");
+        let shared_dir = test_dir.0.join("shared");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&settings_dir).unwrap();
+        fs::create_dir(&shared_dir).unwrap();
+        let loop_path = settings_dir.join("loop.json");
+        let settings = must_scope(Scope::loop_file(&path_bytes(&loop_path)));
+        fs::remove_dir(&settings_dir).unwrap();
+        fs::create_dir(&settings_dir).unwrap();
+
+        let mut nav = test_nav(&root, &loop_path, settings, &root);
+        let shared = path_bytes(&shared_dir).into_owned();
+        assert!(matches!(nav.shared(&[&shared]), Ok(Setup::Retry)));
+    }
+
+    #[test]
+    fn place_retries_when_settings_are_stale_before_source_lock() {
+        let test_dir = issue::TestDir::new("navigator-place-stale-source-lock");
+        let root = test_dir.0.join("project");
+        let settings_dir = test_dir.0.join("settings");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&settings_dir).unwrap();
+        let loop_path = settings_dir.join("loop.json");
+        let settings = must_scope(Scope::loop_file(&path_bytes(&loop_path)));
+        fs::remove_dir(&settings_dir).unwrap();
+        fs::create_dir(&settings_dir).unwrap();
+
+        let mut nav = test_nav(&root, &loop_path, settings, &root);
+        assert!(matches!(nav.place(b"destination"), Ok(Setup::Retry)));
+    }
+
+    #[test]
+    fn place_retries_when_settings_are_stale_before_destination_lock() {
+        let test_dir = issue::TestDir::new("navigator-place-stale-settings");
+        let root = test_dir.0.join("project");
+        let settings_dir = test_dir.0.join("settings");
+        let destination = test_dir.0.join("destination");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&settings_dir).unwrap();
+        fs::create_dir(&destination).unwrap();
+        let loop_path = settings_dir.join("loop.json");
+        let settings = must_scope(Scope::loop_file(&path_bytes(&loop_path)));
+        batch::set_scope_test_hook(move |event, dir| {
+            if event == batch::ScopeEvent::BeforePlace && dir == settings_dir {
+                fs::remove_dir(dir).unwrap();
+                fs::create_dir(dir).unwrap();
+            }
+        });
+
+        let mut nav = test_nav(&root, &loop_path, settings, &root);
+        let destination = path_bytes(&destination).into_owned();
+        assert!(matches!(nav.place(&destination), Ok(Setup::Retry)));
+    }
 
     #[test]
     fn dirname_and_basename_follow_posix() {

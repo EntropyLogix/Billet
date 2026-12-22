@@ -81144,6 +81144,246 @@ fn loop_navigator_loop_setting_serializes_across_fresh_config_dir() {
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn interrupt_shared_setup(mut command: Command, so: &Path, shared: &Path) {
+    let mut first = NavChild::spawn(
+        command
+            .env("LD_PRELOAD", test_paths::path_entry(so))
+            .env("BLT_TEST_NAV_PAUSE_AT", shared.join("index.md")),
+    );
+    first.wait_line(b"nav-paused\n");
+    first.kill();
+    assert_eq!(first.finish().0, None);
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_shared_reloads_settings_after_replaced_config_dir() {
+    let (_dir, so) = nav_fault_lib("shared-replaced-config");
+    let (n, other, _unused, base) = shared_project_pair("navshared-replaced-config");
+    let base = fs::canonicalize(&base).unwrap();
+    let fresh_cfg = base.join("fresh-config");
+    let blt_cfg = fresh_cfg.join("blt");
+    let shared_dir = blt_cfg.join("notes");
+    let loop_file = blt_cfg.join("loop.json");
+    let shared_text = shared_dir.to_str().unwrap().to_string();
+    let command = |project: &Path| {
+        let mut command = n.command(project, &["shared", &shared_text]);
+        command.env("XDG_CONFIG_HOME", &fresh_cfg);
+        command
+    };
+    assert!(!fresh_cfg.exists());
+
+    interrupt_shared_setup(command(&n.main), &so, &shared_dir);
+
+    let mut retry = NavChild::spawn(
+        command(&n.main)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_RMDIR_PAUSE_AT", &blt_cfg),
+    );
+    retry.wait_line(b"nav-paused\n");
+    assert!(!blt_cfg.exists());
+
+    let mut talk = n.command(&other, &["talk", "free"]);
+    talk.env("XDG_CONFIG_HOME", &fresh_cfg);
+    let (code, out, err) = NavChild::spawn(&mut talk).finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(blt_cfg.is_dir());
+
+    retry.resume();
+    let (code, out, err) = retry.finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    let main_key = fs::canonicalize(&n.main).unwrap();
+    let other_key = fs::canonicalize(&other).unwrap();
+    let shared_canon = fs::canonicalize(&shared_dir).unwrap();
+    assert_eq!(
+        json["navigator"][other_key.to_str().unwrap()]["talk"].as_str(),
+        Some("free"),
+        "{json}"
+    );
+    assert_eq!(
+        json["navigator"][main_key.to_str().unwrap()]["shared"].as_str(),
+        Some(shared_canon.to_str().unwrap()),
+        "{json}"
+    );
+    assert!(
+        nav_journals(&[&base, &fresh_cfg, loop_file.parent().unwrap(), &shared_dir]).is_empty()
+    );
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_talk_reloads_settings_after_replaced_config_dir_before_rename() {
+    let (_dir, so) = nav_fault_lib("talk-replaced-config");
+    let (n, other, _unused, base) = shared_project_pair("navtalk-replaced-config");
+    let base = fs::canonicalize(&base).unwrap();
+    let fresh_cfg = base.join("fresh-config");
+    let blt_cfg = fresh_cfg.join("blt");
+    let loop_file = blt_cfg.join("loop.json");
+    fs::create_dir_all(&blt_cfg).unwrap();
+    fs::write(&loop_file, b"{}\n").unwrap();
+
+    let command = |project: &Path, args: &[&str]| {
+        let mut command = n.command(project, args);
+        command
+            .env("XDG_CONFIG_HOME", &fresh_cfg)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_FSYNC_PAUSE_AT", &blt_cfg);
+        command
+    };
+    let mut first = NavChild::spawn(&mut command(&n.main, &["talk", "free"]));
+    first.wait_line(b"nav-paused\n");
+
+    fs::remove_dir_all(&blt_cfg).unwrap();
+    let mut second_command = n.command(&other, &["talk", "ask"]);
+    second_command.env("XDG_CONFIG_HOME", &fresh_cfg);
+    let mut second = NavChild::spawn(&mut second_command);
+    let (code, out, err) = second.finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(loop_file.is_file());
+
+    first.resume();
+    let (code, out, err) = first.finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    let main_key = fs::canonicalize(&n.main).unwrap();
+    let other_key = fs::canonicalize(&other).unwrap();
+    assert_eq!(
+        json["navigator"][main_key.to_str().unwrap()]["talk"].as_str(),
+        Some("free"),
+        "{json}"
+    );
+    assert_eq!(
+        json["navigator"][other_key.to_str().unwrap()]["talk"].as_str(),
+        Some("ask"),
+        "{json}"
+    );
+    assert!(nav_journals(&[&base, &fresh_cfg, loop_file.parent().unwrap()]).is_empty());
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_say_rereads_settings_when_config_dir_is_replaced_during_read() {
+    let (_dir, so) = nav_fault_lib("say-replaced-config");
+    let (n, _other, _unused, base) = shared_project_pair("navsay-replaced-config");
+    let base = fs::canonicalize(&base).unwrap();
+    let fresh_cfg = base.join("fresh-config");
+    let blt_cfg = fresh_cfg.join("blt");
+    let shared_dir = base.join("shared-notes");
+    let loop_file = blt_cfg.join("loop.json");
+    let shared_text = shared_dir.to_str().unwrap().to_string();
+
+    let mut setup = n.command(&n.main, &["shared", &shared_text]);
+    setup.env("XDG_CONFIG_HOME", &fresh_cfg);
+    let (code, out, err) = NavChild::spawn(&mut setup).finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+
+    let original = fs::read(&loop_file).unwrap();
+    let mut updated: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let main_key = fs::canonicalize(&n.main).unwrap();
+    updated["navigator"][main_key.to_str().unwrap()]["talk"] = serde_json::json!("free");
+    let updated_bytes = serde_json::to_vec(&updated).unwrap();
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["say", "hello"])
+            .env("XDG_CONFIG_HOME", &fresh_cfg)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_READ_PAUSE_AT", &loop_file),
+    );
+    child.wait_line(b"nav-read-paused\n");
+
+    let old_cfg = fresh_cfg.join("blt-old");
+    fs::rename(&blt_cfg, &old_cfg).unwrap();
+    fs::create_dir(&blt_cfg).unwrap();
+    fs::write(&loop_file, &updated_bytes).unwrap();
+
+    child.resume();
+    let (code, out, err) = child.finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(out.contains("Message 1 sent\n"), "stdout={out}");
+    assert!(nav_journals(&[&base, &fresh_cfg, &blt_cfg, &shared_dir]).is_empty());
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_shared_retries_when_selected_config_dir_disappears() {
+    let (_dir, so) = nav_fault_lib("shared-dir-disappears");
+    let (n, other, _unused, base) = shared_project_pair("navshared-dir-disappears");
+    let base = fs::canonicalize(&base).unwrap();
+    let fresh_cfg = base.join("fresh-config");
+    let blt_cfg = fresh_cfg.join("blt");
+    let shared_dir = blt_cfg.join("notes");
+    let loop_file = blt_cfg.join("loop.json");
+    let shared_text = shared_dir.to_str().unwrap().to_string();
+    let command = |project: &Path| {
+        let mut command = n.command(project, &["shared", &shared_text]);
+        command.env("XDG_CONFIG_HOME", &fresh_cfg);
+        command
+    };
+    assert!(!fresh_cfg.exists());
+
+    interrupt_shared_setup(command(&n.main), &so, &shared_dir);
+
+    let mut recovery = NavChild::spawn(
+        command(&n.main)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_BEFORE_RMDIR_PAUSE_AT", &blt_cfg)
+            .env("BLT_TEST_NAV_RMDIR_PAUSE_AT", &blt_cfg),
+    );
+    recovery.wait_line(b"nav-paused\n");
+    assert!(blt_cfg.is_dir());
+
+    let mut waiting = Vec::new();
+    for project in [&*n.main, other.as_path()].into_iter().cycle().take(6) {
+        let mut child = NavChild::spawn(
+            command(project)
+                .env("LD_PRELOAD", test_paths::path_entry(&so))
+                .env("BLT_TEST_NAV_OPEN_PAUSE_AT", &blt_cfg),
+        );
+        child.wait_line(b"nav-paused\n");
+        waiting.push(child);
+    }
+
+    recovery.resume();
+    recovery.wait_line(b"nav-paused\n");
+    assert!(!blt_cfg.exists());
+
+    for child in &mut waiting {
+        child.resume();
+        child.wait_line(b"nav-paused\n");
+    }
+
+    recovery.resume();
+    for child in &mut waiting {
+        child.resume();
+    }
+    let (code, out, err) = recovery.finish();
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    for child in &mut waiting {
+        let (code, out, err) = child.finish();
+        assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+        assert!(!err.contains("No such file or directory"), "{err}");
+    }
+
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    let shared_canon = fs::canonicalize(&shared_dir).unwrap();
+    for project in [&*n.main, other.as_path()] {
+        let key = fs::canonicalize(project).unwrap();
+        assert_eq!(
+            json["navigator"][key.to_str().unwrap()]["shared"].as_str(),
+            Some(shared_canon.to_str().unwrap()),
+            "{json}"
+        );
+    }
+    assert!(shared_dir.join("index.md").is_file());
+    assert!(
+        nav_journals(&[&base, &fresh_cfg, loop_file.parent().unwrap(), &shared_dir]).is_empty()
+    );
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn loop_navigator_shared_recovers_after_kill_with_empty_config_parent() {
     let (_dir, so) = nav_fault_lib("shared-kill-empty-config");

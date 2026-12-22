@@ -417,7 +417,7 @@ impl Driver {
         state
             .session_dirs()
             .iter()
-            .any(|dir| state.session_running(dir))
+            .any(|dir| !engine::session_is_foreign(state, dir) && state.session_running(dir))
     }
 
     fn issue_waiting_close(&self, state: &SessionState) -> bool {
@@ -429,6 +429,10 @@ impl Driver {
         engine::waiting_agent(state).is_some() && !self.issue_has_running(state)
     }
 
+    fn issue_waiting_external(&self, state: &SessionState) -> bool {
+        engine::waiting_external(state).is_some() && !self.issue_has_running(state)
+    }
+
     fn issue_waiting_peak(&self, issue: &Issue, state: &SessionState) -> bool {
         engine::peak_wait_pending(issue, state, &self.loop_name)
     }
@@ -436,7 +440,8 @@ impl Driver {
     fn issue_role_busy(&self, state: &SessionState, role_key: &str, round: &str) -> bool {
         state.session_dirs().iter().any(|dir| {
             let info = dir.join("info");
-            issue::value(&info, "role").as_deref() == Some(role_key)
+            !engine::session_is_foreign(state, dir)
+                && issue::value(&info, "role").as_deref() == Some(role_key)
                 && issue::value(&info, "round").as_deref() == Some(round)
                 && !dir.join("engine_done").is_file()
         })
@@ -458,6 +463,7 @@ impl Driver {
             return Ok(false);
         }
         if self.issue_waiting_agent(state)
+            || self.issue_waiting_external(state)
             || (self.issue_waiting_peak(issue, state) && !self.issue_has_running(state))
         {
             return Ok(false);
@@ -465,9 +471,73 @@ impl Driver {
         if engine::answer_path(state).is_file() {
             return Ok(false);
         }
-        let started = !state.session_dirs().is_empty()
+        let started = state
+            .session_dirs()
+            .iter()
+            .any(|dir| !engine::session_is_foreign(state, dir))
             || engine::progress_get(state, "started").as_deref() == Some("1");
         Ok(started)
+    }
+
+    fn refresh_external_waits(&self, idx: usize, events: &Path) -> io::Result<()> {
+        let issue = &self.issues[idx].issue;
+        let state = SessionState::new(issue);
+        for (key, _) in engine::progress_prefix(&state, "waiting-external-") {
+            let Some(wait) = engine::parse_external_wait_key(&key) else {
+                continue;
+            };
+            if engine::external_role_in_progress(issue, &state, &wait.role, &wait.round, true)
+                .is_none()
+            {
+                engine::progress_set(&state, &key, "")?;
+                let line = format!(
+                    "Step: {} {}, round {}, wait ended\n",
+                    engine::role_label(&wait.role),
+                    issue.id,
+                    wait.round
+                );
+                self.append_events(events, line.as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_external_role(
+        &self,
+        issue: &Issue,
+        state: &SessionState,
+        role_key: &str,
+        round: &str,
+        events: &Path,
+    ) -> io::Result<bool> {
+        if engine::progress_get(state, &format!("allow-external-{role_key}-{round}")).as_deref()
+            == Some("1")
+        {
+            return Ok(true);
+        }
+        let waiting_key = format!("waiting-external-{role_key}-{round}");
+        let waiting = engine::progress_get(state, &waiting_key).is_some_and(|v| !v.is_empty());
+        let Some(found) = engine::external_role_in_progress(issue, state, role_key, round, true)
+        else {
+            return Ok(!waiting);
+        };
+        if waiting {
+            return Ok(false);
+        }
+        for dir in state.session_dirs() {
+            if state.session_running(&dir) && !engine::session_belongs_to_run(state, &dir) {
+                let info = dir.join("info");
+                if issue::value(&info, "role").as_deref() == Some(role_key)
+                    && issue::value(&info, "round").as_deref() == Some(round)
+                    && let Some(name) = dir.file_name().and_then(OsStr::to_str)
+                {
+                    engine::record_external_session(state, name)?;
+                }
+            }
+        }
+        let stop = external_progress_stop(issue, &self.loop_name, &found);
+        self.stop_issue(issue, state, events, &stop)?;
+        Ok(false)
     }
 
     fn start_due_extras(&mut self, idx: usize, events: &Path) -> io::Result<()> {
@@ -498,6 +568,7 @@ impl Driver {
         }
         let mut lock = engine::IssueLock::new(&state)?;
         self.ensure_run()?;
+        self.refresh_external_waits(idx, events)?;
         if let Some(stop) = self.fingerprint_stop(&issue) {
             self.stop_issue(&issue, &state, events, &stop)?;
             return Ok(());
@@ -636,10 +707,11 @@ impl Driver {
             if self.issue_has_running(&state) {
                 return Ok(());
             }
-            let unprocessed = state
-                .session_dirs()
-                .into_iter()
-                .any(|dir| !state.session_running(&dir) && !dir.join("engine_done").is_file());
+            let unprocessed = state.session_dirs().into_iter().any(|dir| {
+                !engine::session_is_foreign(&state, &dir)
+                    && !state.session_running(&dir)
+                    && !dir.join("engine_done").is_file()
+            });
             if unprocessed {
                 continue;
             }
@@ -653,6 +725,7 @@ impl Driver {
                 self.process_answer(idx, events)?;
                 return Ok(());
             }
+            self.refresh_external_waits(idx, events)?;
             return self.decide_and_act(idx, events, &mut lock);
         }
     }
@@ -692,7 +765,51 @@ impl Driver {
             engine::progress_set(&state, "answered", "1")?;
         }
         match answer.answer.as_str() {
+            "wait" => {
+                if answer.stop_kind == "in progress"
+                    && let Some(role) = &answer.stop_role
+                {
+                    let round = if answer.stop_round.is_empty() {
+                        engine::role_round(&issue, role)
+                    } else {
+                        answer.stop_round.clone()
+                    };
+                    if let Some(found) =
+                        engine::external_role_in_progress(&issue, &state, role, &round, true)
+                    {
+                        engine::progress_set(
+                            &state,
+                            &format!("waiting-external-{role}-{round}"),
+                            &found.summary,
+                        )?;
+                        let line = format!(
+                            "Step: {} {}, round {round}, waits for {}\n",
+                            engine::role_label(role),
+                            issue.id,
+                            found.summary
+                        );
+                        self.append_events(events, line.as_bytes())?;
+                    }
+                    if role == "closer" {
+                        engine::progress_set(&state, "waiting-close", "")?;
+                    }
+                }
+                self.reload_issue(idx)?;
+            }
             "again" => {
+                if answer.stop_kind == "in progress"
+                    && let Some(role) = &answer.stop_role
+                {
+                    let round = if answer.stop_round.is_empty() {
+                        engine::role_round(&issue, role)
+                    } else {
+                        answer.stop_round.clone()
+                    };
+                    engine::progress_set(&state, &format!("waiting-external-{role}-{round}"), "")?;
+                    engine::progress_set(&state, &format!("allow-external-{role}-{round}"), "1")?;
+                    self.reload_issue(idx)?;
+                    return Ok(());
+                }
                 if answer.stop_kind == "failed" && answer.stop_role.as_deref() == Some("rework") {
                     let round = if answer.stop_round.is_empty() {
                         format!("{:02}", issue.rounds)
@@ -826,10 +943,11 @@ impl Driver {
                 return Ok(());
             }
             let dirs = state.session_dirs();
-            let Some(dir) = dirs
-                .into_iter()
-                .find(|dir| !state.session_running(dir) && !dir.join("engine_done").is_file())
-            else {
+            let Some(dir) = dirs.into_iter().find(|dir| {
+                !engine::session_is_foreign(&state, dir)
+                    && !state.session_running(dir)
+                    && !dir.join("engine_done").is_file()
+            }) else {
                 return Ok(());
             };
             let info = dir.join("info");
@@ -904,6 +1022,9 @@ impl Driver {
             }
             if let Some(result) = role_done(&issue, &role, &round, notes_before, &self.loop_name) {
                 self.mark_done(&dir)?;
+                engine::progress_set(&state, &format!("in-run-{role}-{round}"), "0")?;
+                engine::progress_set(&state, &format!("allow-external-{role}-{round}"), "")?;
+                engine::progress_set(&state, &format!("waiting-external-{role}-{round}"), "")?;
                 let line = step_text(
                     engine::role_label(&role),
                     &issue.id,
@@ -1904,6 +2025,9 @@ impl Driver {
             return Ok(false);
         }
         let round = engine::role_round(&issue, role_key);
+        if !self.check_external_role(&issue, &state, role_key, &round, events)? {
+            return Ok(false);
+        }
         let table = state.table_bytes();
         let lookup = if role_key == "contract-audit" {
             "lead"
@@ -1912,6 +2036,7 @@ impl Driver {
         };
         let settings = engine::table_settings(&table, lookup);
         let waiting_key = format!("waiting-agent-{role_key}-{round}");
+        let in_run_key = format!("in-run-{role_key}-{round}");
         loop {
             if settings.is_empty() {
                 return Ok(false);
@@ -1969,6 +2094,9 @@ impl Driver {
             if engine::table_settings(&fresh_table, lookup) != settings {
                 return Ok(false);
             }
+            if !self.check_external_role(&fresh, &fresh_state, role_key, &round, events)? {
+                return Ok(false);
+            }
             let prepared = match prepared {
                 Ok(prepared) => prepared,
                 Err(_) => {
@@ -2000,11 +2128,30 @@ impl Driver {
                 Some(guard)
             };
             run.issue = fresh.clone();
+            let verdict_files_before: Vec<PathBuf> =
+                engine::role_verdict_paths(&fresh, role_key, &round)
+                    .into_iter()
+                    .filter(|path| path.exists())
+                    .collect();
+            let sessions_before = fresh_state.session_dirs();
             self.pause_before_launch();
             let started = match session::launch_engine_role(&run, &prepared) {
                 Ok(Ok(started)) => started,
                 Ok(Err(_)) | Err(_) => {
                     drop(guard);
+                    let created_file = engine::role_verdict_paths(&fresh, role_key, &round)
+                        .into_iter()
+                        .any(|path| path.exists() && !verdict_files_before.contains(&path));
+                    let created_session = fresh_state.session_dirs().into_iter().any(|dir| {
+                        !sessions_before.contains(&dir)
+                            && engine::session_belongs_to_run(&fresh_state, &dir)
+                            && issue::value(&dir.join("info"), "role").as_deref() == Some(role_key)
+                            && issue::value(&dir.join("info"), "round").as_deref()
+                                == Some(round.as_str())
+                    });
+                    if created_file || created_session {
+                        engine::progress_set(&fresh_state, &in_run_key, "1")?;
+                    }
                     let mut stop = engine::answer_stop(
                         &fresh,
                         &self.loop_name,
@@ -2017,7 +2164,8 @@ impl Driver {
                     stop.role = Some(role_key.to_string());
                     self.stop_issue(&fresh, &fresh_state, events, &stop)?;
                     for dir in fresh_state.session_dirs() {
-                        if session_state::session_failed_start(&dir)
+                        if !engine::session_is_foreign(&fresh_state, &dir)
+                            && session_state::session_failed_start(&dir)
                             && !dir.join("engine_done").is_file()
                         {
                             engine::pause_at_gate("BLT_LOOP_TEST_FAILED_LAUNCH_DONE_GATE");
@@ -2027,6 +2175,7 @@ impl Driver {
                     return Ok(false);
                 }
             };
+            engine::progress_set(&fresh_state, &in_run_key, "1")?;
             engine::progress_set(&fresh_state, &waiting_key, "")?;
             engine::peak_wait_clear_role(&fresh_state, role_key)?;
             self.issues[idx].issue = fresh.clone();
@@ -2125,6 +2274,29 @@ fn same_issue_decision(before: &Issue, after: &Issue, role_key: &str) -> bool {
         && (before.status == "open"
             || (before.status == "claimed"
                 && matches!(before.assignee.as_str(), "dev" | "contract-auditor")))
+}
+
+fn external_progress_stop(
+    issue: &Issue,
+    loop_name: &[u8],
+    found: &engine::ExternalProgress,
+) -> Stop {
+    let lines = found
+        .sources
+        .iter()
+        .map(|source| format!("Source: {source}"))
+        .collect();
+    let mut stop = engine::answer_stop(
+        issue,
+        loop_name,
+        "in progress",
+        engine::role_label(&found.role),
+        &found.round,
+        lines,
+        &["wait", "again"],
+    );
+    stop.role = Some(found.role.clone());
+    stop
 }
 
 fn step_text(role: &str, id: &str, agent: &str, round: &str, result: &str) -> String {

@@ -363,6 +363,294 @@ pub(crate) fn waiting_agent(state: &SessionState) -> Option<String> {
         .map(|(_, agent)| agent)
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ExternalWait {
+    pub(crate) role: String,
+    pub(crate) round: String,
+}
+
+pub(crate) fn parse_external_wait_key(key: &str) -> Option<ExternalWait> {
+    let rest = key.strip_prefix("waiting-external-")?;
+    let (role, round) = rest.rsplit_once('-')?;
+    if role.is_empty() || round.is_empty() {
+        return None;
+    }
+    Some(ExternalWait {
+        role: role.to_string(),
+        round: round.to_string(),
+    })
+}
+
+pub(crate) fn waiting_external(state: &SessionState) -> Option<ExternalWait> {
+    progress_prefix(state, "waiting-external-")
+        .into_iter()
+        .find_map(|(key, _)| parse_external_wait_key(&key))
+}
+
+pub(crate) fn session_belongs_to_run(state: &SessionState, dir: &Path) -> bool {
+    let info = dir.join("info");
+    let info_run_id = issue::value(&info, "run_id").filter(|id| !id.is_empty());
+    if let Some(run_id) = state.run_value("run-id").filter(|id| !id.is_empty()) {
+        return info_run_id.as_deref() == Some(run_id.as_str());
+    }
+    if info_run_id.is_some() {
+        return false;
+    }
+    let current_run = state.run_value("started").unwrap_or_default();
+    let info_run = issue::value(&info, "run").unwrap_or_default();
+    !current_run.is_empty() && info_run == current_run
+}
+
+pub(crate) fn session_is_foreign(state: &SessionState, dir: &Path) -> bool {
+    let info = dir.join("info");
+    if issue::value(&info, "run").unwrap_or_default().is_empty() {
+        return true;
+    }
+    if let Some(info_run_id) = issue::value(&info, "run_id").filter(|id| !id.is_empty())
+        && state.run_value("run-id").as_deref() != Some(info_run_id.as_str())
+    {
+        return true;
+    }
+    if let Some(name) = dir.file_name().and_then(OsStr::to_str)
+        && progress_get(state, "external-sessions")
+            .unwrap_or_default()
+            .split(',')
+            .any(|item| item == name)
+    {
+        return true;
+    }
+    false
+}
+
+pub(crate) fn record_external_session(state: &SessionState, name: &str) -> io::Result<()> {
+    if name.is_empty() {
+        return Ok(());
+    }
+    let mut items: Vec<String> = progress_get(state, "external-sessions")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect();
+    if !items.iter().any(|item| item == name) {
+        items.push(name.to_string());
+        progress_set(state, "external-sessions", &items.join(","))?;
+    }
+    Ok(())
+}
+
+fn live_session_source(dir: &Path) -> String {
+    let info = dir.join("info");
+    let seq = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let agent = issue::value(&info, "agent").unwrap_or_default();
+    let model = issue::value(&info, "model").unwrap_or_default();
+    let effort = issue::value(&info, "effort").unwrap_or_default();
+    let run_started = issue::value(&info, "run").unwrap_or_default();
+    let origin = if run_started.is_empty() {
+        "by hand".to_string()
+    } else {
+        format!("run {run_started}")
+    };
+    if agent.is_empty() {
+        format!("live session {seq} [{origin}]")
+    } else {
+        let model = if model.is_empty() {
+            "default model"
+        } else {
+            &model
+        };
+        let effort = if effort.is_empty() {
+            "default effort"
+        } else {
+            &effort
+        };
+        format!("live session {seq} [{origin}, {agent}, {model}, {effort}]")
+    }
+}
+
+fn role_verdict_files(issue: &Issue, role_key: &str, round: &str) -> Vec<(String, String)> {
+    match role_key {
+        "contract-audit" => vec![(
+            "contract audit".to_string(),
+            format!("{}/contract-audit.md", issue.docs),
+        )],
+        "lead" => vec![
+            (
+                "report lead".to_string(),
+                format!("{}/review/round-{round}/audit-lead.md", issue.docs),
+            ),
+            (
+                "decision".to_string(),
+                format!("{}/review/round-{round}/decision.md", issue.docs),
+            ),
+        ],
+        "gate" => vec![(
+            "report gate".to_string(),
+            format!("{}/review/round-{round}/audit-gate.md", issue.docs),
+        )],
+        key if key.starts_with("audit-") => {
+            let n = key.strip_prefix("audit-").unwrap_or_default();
+            vec![(
+                format!("report {n}"),
+                format!("{}/review/round-{round}/audit-{n}.md", issue.docs),
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn role_verdict_paths(issue: &Issue, role_key: &str, round: &str) -> Vec<PathBuf> {
+    role_verdict_files(issue, role_key, round)
+        .into_iter()
+        .map(|(_, rel)| issue.root.join(rel))
+        .collect()
+}
+
+fn this_run_owns_role(state: &SessionState, role_key: &str, round: &str) -> bool {
+    match progress_get(state, &format!("in-run-{role_key}-{round}")).as_deref() {
+        Some("1") => true,
+        Some("0") => false,
+        _ => state.session_dirs().iter().any(|dir| {
+            let info = dir.join("info");
+            issue::value(&info, "role").as_deref() == Some(role_key)
+                && issue::value(&info, "round").as_deref() == Some(round)
+                && session_belongs_to_run(state, dir)
+        }),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ExternalProgress {
+    pub(crate) role: String,
+    pub(crate) round: String,
+    pub(crate) sources: Vec<String>,
+    pub(crate) summary: String,
+}
+
+pub(crate) fn external_role_in_progress(
+    issue: &Issue,
+    state: &SessionState,
+    role_key: &str,
+    round: &str,
+    own_run: bool,
+) -> Option<ExternalProgress> {
+    let mut sources = Vec::new();
+    for dir in state.session_dirs() {
+        if !state.session_running(&dir) {
+            continue;
+        }
+        let info = dir.join("info");
+        if issue::value(&info, "role").as_deref() != Some(role_key)
+            || issue::value(&info, "round").as_deref() != Some(round)
+        {
+            continue;
+        }
+        if own_run && session_belongs_to_run(state, &dir) {
+            continue;
+        }
+        sources.push(live_session_source(&dir));
+    }
+    if !(own_run && this_run_owns_role(state, role_key, round)) {
+        let made_round = if role_key == "contract-audit" {
+            ""
+        } else {
+            round
+        };
+        for (label, rel) in role_verdict_files(issue, role_key, round) {
+            let path = issue.root.join(&rel);
+            if path.is_file() && issue::verdict(&path) == "in progress" {
+                let maker = issue::made_by(issue, role_key, made_round);
+                sources.push(format!("{label}: {rel}{maker}"));
+            }
+        }
+    }
+    if sources.is_empty() {
+        return None;
+    }
+    let summary = sources.join("; ").replace(['\r', '\n'], " ");
+    Some(ExternalProgress {
+        role: role_key.to_string(),
+        round: round.to_string(),
+        sources,
+        summary,
+    })
+}
+
+pub(crate) fn external_next_role_in_progress(
+    issue: &Issue,
+    state: &SessionState,
+    table: &[u8],
+    loop_name: &[u8],
+) -> Option<ExternalProgress> {
+    let kind = status::next_step_kind(issue, loop_name);
+    let mut checks: Vec<(String, String)> = Vec::new();
+    match kind {
+        status::NextStep::Design => checks.push(("designer".to_string(), "00".to_string())),
+        status::NextStep::Arch => checks.push(("architect".to_string(), "00".to_string())),
+        status::NextStep::ContractAudit => {
+            checks.push(("contract-audit".to_string(), "00".to_string()))
+        }
+        status::NextStep::Dev => {
+            if let Some(prepared) = status::preparation_note(&issue.notes) {
+                if status::preparation_choice(&prepared, "designer") == "needed"
+                    && issue::role_note("designer", &issue.notes).is_none()
+                {
+                    checks.push(("designer".to_string(), "00".to_string()));
+                } else if status::preparation_choice(&prepared, "architect") == "needed"
+                    && issue::role_note("architect", &issue.notes).is_none()
+                {
+                    checks.push(("architect".to_string(), "00".to_string()));
+                } else if driver::contract_audit_is_next(issue, state) {
+                    checks.push(("contract-audit".to_string(), "00".to_string()));
+                }
+            }
+            if checks.is_empty() {
+                checks.push(("dev".to_string(), role_round(issue, "dev")));
+            }
+        }
+        status::NextStep::Lead => {
+            let round = role_round(issue, "lead");
+            let decision_path = issue.path(&format!("review/round-{round}/decision.md"));
+            if decision_path.is_file() && issue::verdict(&decision_path) == "changes needed" {
+                return None;
+            }
+            if !table_settings(table, "gate").is_empty()
+                && !matches!(
+                    status::gate_verdict_of(issue, issue.rounds).as_deref(),
+                    Some("no findings") | Some("changes needed")
+                )
+            {
+                checks.push(("gate".to_string(), round.clone()));
+            }
+            if status::preparation_note(&issue.notes)
+                .as_deref()
+                .and_then(status::prepared_auditors)
+                == Some("extra")
+            {
+                for key in extra_role_keys(table) {
+                    if !extra_report_valid(issue, &key) {
+                        checks.push((key, round.clone()));
+                    }
+                }
+            }
+            checks.push(("lead".to_string(), round));
+        }
+        status::NextStep::Close | status::NextStep::Finish => {
+            checks.push(("closer".to_string(), role_round(issue, "closer")));
+        }
+        status::NextStep::Closed | status::NextStep::Other => return None,
+    }
+    for (role, round) in checks {
+        if let Some(found) = external_role_in_progress(issue, state, &role, &round, false) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 pub(crate) fn progress_file(state: &SessionState) -> PathBuf {
     progress_path(state)
 }
@@ -2222,9 +2510,18 @@ pub(crate) fn wait_work(
         let live = state
             .session_dirs()
             .iter()
-            .any(|dir| state.session_running(dir));
+            .any(|dir| !session_is_foreign(&state, dir) && state.session_running(dir));
         if live {
             out.extend_from_slice(b"running\n");
+        } else if let Some(waiting) = waiting_external(&state) {
+            out.extend_from_slice(
+                format!(
+                    "waits for {}, round {}\n",
+                    role_label(&waiting.role),
+                    waiting.round
+                )
+                .as_bytes(),
+            );
         } else {
             out.extend_from_slice(b"waits for the driver to handle the session state\n");
         }
@@ -2407,9 +2704,18 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
         let live = state
             .session_dirs()
             .iter()
-            .any(|dir| state.session_running(dir));
+            .any(|dir| !session_is_foreign(&state, dir) && state.session_running(dir));
         if live {
             out.extend_from_slice(b"running\n");
+        } else if let Some(waiting) = waiting_external(&state) {
+            out.extend_from_slice(
+                format!(
+                    "waits for {}, round {}\n",
+                    role_label(&waiting.role),
+                    waiting.round
+                )
+                .as_bytes(),
+            );
         } else {
             out.extend_from_slice(b"waits for the driver to handle the session state\n");
         }

@@ -13927,6 +13927,31 @@ done
 for pair in ${CRUISE_FAIL_ONCE:-}; do
   if [ "$pair" = "$role:$name" ] && [ ! -e "$FAKE_DIR/fail-once-$role-$name" ]; then
     touch "$FAKE_DIR/fail-once-$role-$name"
+    if [ -n "${CRUISE_FAIL_IN_PROGRESS:-}" ]; then
+      docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
+      case $role in
+        lead)
+          rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
+          round=$(basename "$rounddir" | sed 's/^round-//')
+          printf '# Audit: %s, round %s (lead)\n\n## Verdict\n\n## Findings\n' "$id" "$round" >"$rounddir/audit-lead.md"
+          printf '# Decision: %s, round %s\n\n## Verdict\n\n## Changes\n' "$id" "$round" >"$rounddir/decision.md"
+          ;;
+        gate)
+          rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
+          round=$(basename "$rounddir" | sed 's/^round-//')
+          printf '# Audit: %s, round %s (gate)\n\n## Verdict\n\n## Findings\n' "$id" "$round" >"$rounddir/audit-gate.md"
+          ;;
+        audit-extra)
+          rounddir=$(ls -d "${docs%/}"/review/round-* | tail -n 1)
+          round=$(basename "$rounddir" | sed 's/^round-//')
+          printf '# Audit: %s, round %s (auditor %s)\n\n## Verdict\n\n## Findings\n' "$id" "$round" "$extra" >"$rounddir/audit-$extra.md"
+          ;;
+        contract-audit)
+          mkdir -p "$docs"
+          printf '# Contract audit: %s\n\n## Verdict\n\n## Findings\n' "$id" >"$docs/contract-audit.md"
+          ;;
+      esac
+    fi
     echo "network error" >&2
     exit 1
   fi
@@ -82224,4 +82249,460 @@ fn loop_navigator_pair_journal_recovery_rolls_back_and_commits_forward() {
     assert!(!s_active_sec2.exists());
     assert_eq!(fs::read(&p_target).unwrap(), p_done_bytes);
     assert_eq!(fs::read(&s_target).unwrap(), s_done_bytes);
+}
+
+#[cfg(unix)]
+fn review_with_fingerprint(s: &Supervised, id: &str) {
+    s.ok(&["dev", id], &[]);
+    let handoff = round_handoff(&s.main, id, 1);
+    let fingerprint = s.ok(&["fingerprint"], &[]).trim().to_string();
+    let text: String = fs::read_to_string(&handoff)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.starts_with("Fingerprint:") {
+                format!("Fingerprint: {fingerprint}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&handoff, text).unwrap();
+    s.blt_ok(&["review", id, "--summary", "round 01: done"]);
+}
+
+#[cfg(unix)]
+fn finish_hand_lead_accepted(main: &Path, id: &str) {
+    let key = key_of(main, id);
+    let dir = main.join(format!(".blt/docs/{key}/review/round-01"));
+    fs::write(
+        dir.join("audit-lead.md"),
+        format!("# Audit: {id}, round 01 (lead)\n\n## Verdict\n\naccepted\n\n## Findings\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("decision.md"),
+        format!("# Decision: {id}, round 01\n\n## Verdict\n\naccepted\n\n## Changes\n"),
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stops_when_hand_lead_is_in_progress_and_wait_continues() {
+    let s = cruise_setup(
+        "cruise-hand-lead-wait",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Hand lead wait");
+    let key = key_of(&s.main, &id);
+    review_with_fingerprint(&s, &id);
+    cruise_prepare(&s, &id);
+    s.ok(&["audit", &id], &[]);
+    let out = s.ok(&["navigate", "cruise", &id], &[]);
+    let report_rel = format!(".blt/docs/{key}/review/round-01/audit-lead.md");
+    let decision_rel = format!(".blt/docs/{key}/review/round-01/decision.md");
+    assert!(
+        out.contains(&format!(
+            "Added:   {id} (lead, round 01, in progress: report lead: {report_rel} [by hand]; decision: {decision_rel} [by hand])\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: in progress: lead\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  Source: report lead: {report_rel} [by hand]\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  Source: decision: {decision_rel} [by hand]\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  Answer:   blt-loop answer {id} wait --reason TEXT\n            blt-loop answer {id} again --reason TEXT\n"
+        )),
+        "{out}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {id}\n")).count(),
+        0,
+        "{calls}"
+    );
+    s.ok(
+        &["answer", &id, "wait", "--reason", "let hand lead end"],
+        &[],
+    );
+    let waiting = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        waiting.contains(&format!("  {id}  waits for lead, round 01")),
+        "{waiting}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {id}\n")).count(),
+        0,
+        "{calls}"
+    );
+    finish_hand_lead_accepted(&s.main, &id);
+    let done = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        done.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{done}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {id}\n")).count(),
+        0,
+        "{calls}"
+    );
+    assert_eq!(
+        calls.matches(&format!("closer claude {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_again_starts_lead_over_hand_lead() {
+    let s = cruise_setup(
+        "cruise-hand-lead-again",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Hand lead again");
+    review_with_fingerprint(&s, &id);
+    cruise_prepare(&s, &id);
+    s.ok(&["audit", &id], &[]);
+    let out = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: in progress: lead\n")),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .matches(&format!("lead claude {id}\n"))
+            .count(),
+        0
+    );
+    s.ok(
+        &["answer", &id, "again", "--reason", "hand lead stopped"],
+        &[],
+    );
+    let done = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        done.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{done}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_normal_lead_and_retry_are_not_refused() {
+    let s = cruise_setup(
+        "cruise-normal-lead",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Normal cruise lead");
+    review_with_fingerprint(&s, &id);
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_FAIL_ONCE", "lead:claude")],
+    );
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    assert!(!out.contains("in progress: lead"), "{out}");
+    assert!(
+        out.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{out}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {id}\n")).count(),
+        2,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_retries_lead_over_own_in_progress_report() {
+    let s = cruise_setup(
+        "cruise-retry-own-lead-report",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Retry own lead report");
+    review_with_fingerprint(&s, &id);
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_FAIL_ONCE", "lead:claude"),
+            ("CRUISE_FAIL_IN_PROGRESS", "1"),
+        ],
+    );
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    assert!(!out.contains("in progress: lead"), "{out}");
+    assert!(
+        out.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{out}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {id}\n")).count(),
+        2,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_retries_other_roles_over_own_in_progress_reports() {
+    let s = cruise_setup_extras(
+        "cruise-retry-own-role-reports",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+        r#"[{"agent":"claude","model":"m-e2","effort":"low"}]"#,
+    );
+    set_profile_value(&s, |value| {
+        value["supervisor"]["profiles"]["one"]["gate"] =
+            json!({"agent": "claude", "model": "m-gate", "effort": "low"});
+    });
+    let id = s.add("Retry own role reports");
+    s.blt_ok(&[
+        "note",
+        &id,
+        "--by",
+        "navigator",
+        "preparation: designer not needed, architect not needed, contract audit needed, auditors extra: check all roles",
+    ]);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            (
+                "CRUISE_FAIL_ONCE",
+                "contract-audit:claude gate:claude audit-extra:claude",
+            ),
+            ("CRUISE_FAIL_IN_PROGRESS", "1"),
+        ],
+    );
+    assert!(out.contains(&format!("Added:   {id}\n")), "{out}");
+    assert!(!out.contains("in progress:"), "{out}");
+    assert!(
+        out.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{out}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    for role in ["contract-audit", "gate", "audit-extra"] {
+        assert_eq!(
+            calls.matches(&format!("{role} claude {id}\n")).count(),
+            2,
+            "{calls}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_adds_issue_to_running_run_with_hand_lead_in_progress() {
+    let s = cruise_setup(
+        "cruise-add-hand-lead",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let first = s.add("First issue");
+    let second = s.add("Second issue");
+    let second_key = key_of(&s.main, &second);
+    cruise_prepare(&s, &first);
+    review_with_fingerprint(&s, &second);
+    cruise_prepare(&s, &second);
+    s.ok(&["audit", &second], &[]);
+    let start = s.ok(
+        &["navigate", "cruise", &first],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(start.contains(&format!("Added:   {first}\n")), "{start}");
+    let added = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
+    let report_rel = format!(".blt/docs/{second_key}/review/round-01/audit-lead.md");
+    let decision_rel = format!(".blt/docs/{second_key}/review/round-01/decision.md");
+    assert!(
+        added.contains(&format!(
+            "Added:   {second} (lead, round 01, in progress: report lead: {report_rel} [by hand]; decision: {decision_rel} [by hand])\n"
+        )),
+        "{added}"
+    );
+    wait_for_events(&s, |text| {
+        text.contains(&format!("Stop: {second} round 01: in progress: lead\n"))
+    });
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {second}\n")).count(),
+        0,
+        "{calls}"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_stops_when_hand_lead_is_in_progress_and_wait_continues() {
+    let s = cruise_setup(
+        "work-hand-lead-wait",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Work hand lead");
+    let key = key_of(&s.main, &id);
+    review_with_fingerprint(&s, &id);
+    cruise_prepare(&s, &id);
+    s.ok(&["audit", &id], &[]);
+    s.ok(&["work", &id], &[]);
+    let out = s.ok(&["session", "wait", &id, "--timeout", "10"], &[]);
+    let report_rel = format!(".blt/docs/{key}/review/round-01/audit-lead.md");
+    assert!(
+        out.contains(&format!("Stop: {id} round 01: in progress: lead\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  Source: report lead: {report_rel} [by hand]\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "  Answer:   blt-loop answer {id} wait --reason TEXT\n            blt-loop answer {id} again --reason TEXT\n"
+        )),
+        "{out}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {id}\n")).count(),
+        0,
+        "{calls}"
+    );
+    s.ok(
+        &["answer", &id, "wait", "--reason", "let hand lead end"],
+        &[],
+    );
+    let waiting = s.ok(&["session", "wait", &id, "--timeout", "1"], &[]);
+    assert!(waiting.contains("waits for lead"), "{waiting}");
+    finish_hand_lead_accepted(&s.main, &id);
+    let done = s.ok(&["session", "wait", &id, "--timeout", "15"], &[]);
+    assert!(
+        done.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{done}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert_eq!(
+        calls.matches(&format!("lead claude {id}\n")).count(),
+        0,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_stops_on_live_foreign_session_for_role() {
+    let s = cruise_setup(
+        "cruise-foreign-live-session",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Foreign live lead");
+    review_with_fingerprint(&s, &id);
+    let prep = s.ok(&["navigate", "cruise", &id], &[]);
+    assert!(
+        prep.contains(&format!("Stop: {id} round 01: auditors\n")),
+        "{prep}"
+    );
+    let mut sleeper = Command::new("sleep").arg("30").spawn().unwrap();
+    let foreign = state_dir_of(&s, &id).join("sessions/99");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(
+        foreign.join("info"),
+        "round=01\nrole=lead\nagent=claude\nmodel=\neffort=\nrun=\n",
+    )
+    .unwrap();
+    fs::write(foreign.join("pid"), format!("{}\n", sleeper.id())).unwrap();
+    s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "auditors=lead",
+            "--reason",
+            "lead only",
+        ],
+        &[],
+    );
+    let stopped = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        stopped.contains(&format!("Stop: {id} round 01: in progress: lead\n")),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains(
+            "  Source: live session 99 [by hand, claude, default model, default effort]\n"
+        ),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains(&format!(
+            "  Answer:   blt-loop answer {id} wait --reason TEXT\n            blt-loop answer {id} again --reason TEXT\n"
+        )),
+        "{stopped}"
+    );
+    assert_eq!(
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .matches(&format!("lead claude {id}\n"))
+            .count(),
+        0
+    );
+    s.ok(
+        &["answer", &id, "wait", "--reason", "let live session end"],
+        &[],
+    );
+    let waiting = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        waiting.contains(&format!("  {id}  waits for lead, round 01")),
+        "{waiting}"
+    );
+    assert_eq!(
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .matches(&format!("lead claude {id}\n"))
+            .count(),
+        0
+    );
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    fs::write(foreign.join("exit"), "0\n").unwrap();
+    let done = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        done.contains("Run ended: 1 issue: 1 closed, 0 stopped\n"),
+        "{done}"
+    );
+    assert_eq!(
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .matches(&format!("lead claude {id}\n"))
+            .count(),
+        1
+    );
 }

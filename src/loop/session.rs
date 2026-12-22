@@ -1500,6 +1500,11 @@ fn launch_session_at(
             .unwrap_or_default()
             .as_bytes(),
     );
+    if role.meta.is_some()
+        && let Some(run_id) = run.state().run_value("run-id").filter(|id| !id.is_empty())
+    {
+        info_field(&mut info, "run_id", run_id.as_bytes());
+    }
     match role.setting.agent.as_str() {
         "claude" | "agy" => info_field(
             &mut info,

@@ -229,7 +229,7 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) ->
         ));
     }
     for dir in state.session_dirs() {
-        if state.session_running(&dir) {
+        if !engine::session_is_foreign(&state, &dir) && state.session_running(&dir) {
             let info = dir.join("info");
             let role = issue::value(&info, "role").unwrap_or_default();
             let round = issue::value(&info, "round").unwrap_or_default();
@@ -263,6 +263,16 @@ fn table_row(root: &Path, blt_dir: Option<&[u8]>, id: &str, loop_name: &[u8]) ->
         return Some(with_choice(
             &state,
             format!("  {id}  waits for agent {agent}"),
+        ));
+    }
+    if let Some(waiting) = engine::waiting_external(&state) {
+        return Some(with_choice(
+            &state,
+            format!(
+                "  {id}  waits for {}, round {}",
+                role_label(&waiting.role),
+                waiting.round
+            ),
         ));
     }
     if engine::peak_wait_pending(&issue, &state, loop_name)
@@ -755,6 +765,29 @@ struct PlannedAdd {
     issue: Issue,
     state: SessionState,
     combined: Vec<u8>,
+    external: Option<engine::ExternalProgress>,
+}
+
+fn write_added_lines(out: &mut Vec<u8>, entries: &[(String, Option<&engine::ExternalProgress>)]) {
+    let mut plain = Vec::new();
+    for (id, external) in entries {
+        if let Some(found) = external {
+            out.extend_from_slice(
+                format!(
+                    "Added:   {id} ({}, round {}, in progress: {})\n",
+                    role_label(&found.role),
+                    found.round,
+                    found.summary
+                )
+                .as_bytes(),
+            );
+        } else {
+            plain.push(id.clone());
+        }
+    }
+    if !plain.is_empty() {
+        out.extend_from_slice(format!("Added:   {}\n", plain.join(", ")).as_bytes());
+    }
 }
 
 struct PlannedChange {
@@ -1077,12 +1110,15 @@ fn running_run(
                 }
                 let combined = session_state::build_combined(&table_bytes, &add_settings);
                 let state = SessionState::new(&issue);
+                let external =
+                    engine::external_next_role_in_progress(&issue, &state, &table_bytes, loop_name);
                 let id = issue.id.clone();
                 outcomes.push(Outcome::Add(id));
                 planned_adds.push(PlannedAdd {
                     issue,
                     state,
                     combined,
+                    external,
                 });
             }
             Classified::Change(fresh) => {
@@ -1216,7 +1252,7 @@ fn running_run(
             }
         }
     };
-    let mut ids_added: Vec<String> = Vec::new();
+    let mut added_entries: Vec<(String, Option<engine::ExternalProgress>)> = Vec::new();
     let Some(moved) = engine::in_run(paths, run_id.as_deref(), None, || {
         engine::with_queue_lock(paths, || -> io::Result<Vec<session_state::Aside>> {
             if !paths.settings.is_file() || paths.end.is_file() {
@@ -1241,7 +1277,7 @@ fn running_run(
                     if !roster.contains(id) {
                         roster.push(id.clone());
                     }
-                    ids_added.push(id.clone());
+                    added_entries.push((id.clone(), planned.external.clone()));
                     active.push(planned);
                 }
             }
@@ -1298,8 +1334,12 @@ fn running_run(
                 }
             }
         }
-        if !ids_added.is_empty() {
-            prefix.extend_from_slice(format!("Added:   {}\n", ids_added.join(", ")).as_bytes());
+        if !added_entries.is_empty() {
+            let entries: Vec<(String, Option<&engine::ExternalProgress>)> = added_entries
+                .iter()
+                .map(|(id, ext)| (id.clone(), ext.as_ref()))
+                .collect();
+            write_added_lines(&mut prefix, &entries);
         }
     } else {
         for outcome in &outcomes {
@@ -1312,8 +1352,12 @@ fn running_run(
                 prefix.extend_from_slice(format!("Closed, not added: {id}\n").as_bytes());
             }
         }
-        if !ids_added.is_empty() {
-            prefix.extend_from_slice(format!("Added:   {}\n", ids_added.join(", ")).as_bytes());
+        if !added_entries.is_empty() {
+            let entries: Vec<(String, Option<&engine::ExternalProgress>)> = added_entries
+                .iter()
+                .map(|(id, ext)| (id.clone(), ext.as_ref()))
+                .collect();
+            write_added_lines(&mut prefix, &entries);
         }
     }
     if !engine::ensure_cruise_driver(root, blt_dir, run_id.as_deref())? {
@@ -1666,6 +1710,15 @@ fn attempt(
     let started = billet::clock::now_iso();
     let run_id = engine::new_run_id();
     let ids: Vec<String> = to_add.iter().map(|issue| issue.id.clone()).collect();
+    let added_external: Vec<(String, Option<engine::ExternalProgress>)> = to_add
+        .iter()
+        .map(|issue| {
+            let state = SessionState::new(issue);
+            let ext =
+                engine::external_next_role_in_progress(issue, &state, &roles.table, loop_name);
+            (issue.id.clone(), ext)
+        })
+        .collect();
     let default_profile = default_resolved
         .as_ref()
         .map(|(name, _)| name.clone())
@@ -1874,7 +1927,11 @@ fn attempt(
     header.extend_from_slice(
         b"Stops:   the navigator answers within its work contract; else it asks the person\n",
     );
-    header.extend_from_slice(format!("Added:   {}\n", ids.join(", ")).as_bytes());
+    let added_refs: Vec<(String, Option<&engine::ExternalProgress>)> = added_external
+        .iter()
+        .map(|(id, ext)| (id.clone(), ext.as_ref()))
+        .collect();
+    write_added_lines(&mut header, &added_refs);
     let mut prefix = out_header;
     prefix.extend_from_slice(&header);
     if !engine::ensure_cruise_driver(root, blt_dir, Some(&run_id))? {

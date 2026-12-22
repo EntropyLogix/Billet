@@ -179,8 +179,8 @@ time, with a default for each:
   notes: false findings and missed faults, with issue links.
 - Run issues with `{{LOOP}} navigate cruise [ID...] [--profile NAME]
   [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N]
-  [--allow-peak]`. One engine in a background process runs all issues of
-  the run. `--profile` and `--role` apply only to the IDs of the same
+  [--allow-peak] [--wait [--wake MINUTES|off]]`. One engine in a
+  background process runs all issues of the run. `--profile` and `--role` apply only to the IDs of the same
   command, when a run starts and when IDs are added to a running run. The
   loop file may hold named agents in `supervisor.agents`; `--role` takes
   those names for a role (`designer`, `architect`, `dev`, `gate`, `audit`,
@@ -207,6 +207,15 @@ time, with a default for each:
   answer each stop above, then run the same command again; or `none` at
   the end of the run. `{{LOOP}} navigate cruise stop [ID...]` stops the
   running sessions of those issues and takes them out of the run.
+- When your agent can run a command in the background, start
+  `{{LOOP}} navigate cruise --wait` there and do not poll. It returns only
+  for a reason: a stop, a closed issue, the end of the run, a usage limit,
+  a wait for a reset or for the end of peak hours, or a message. Its first
+  line says which. Other steps are printed at the next return. Set
+  `--wake MINUTES` below the cache time of your model (default 50, `off`
+  never wakes). On a wake line, start the same wait again. A wake names
+  each stop that waits for your answer. If every issue waits for an
+  answer, the wait returns at once with `Reason: stop`: answer first.
 - Every stop prints a `Stop:` block with the exact answer command. A
   role question or a closer conflict uses `{{LOOP}} session answer ID
   FILE`, with the answer on standard input. Every other stop uses

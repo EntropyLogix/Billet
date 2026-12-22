@@ -4,13 +4,14 @@ use crate::session::{self, Form, Run};
 use crate::session_state::{self, SessionState};
 use crate::signal::{self, SignalMode};
 use crate::{close, close_lock, engine, status, text};
+use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const USAGE: &[u8] = b"usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]";
+const USAGE: &[u8] = b"usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...]";
 
 fn deny(message: &[u8], lines: &[Vec<u8>]) -> u8 {
     close::refuse_lines(message, lines)
@@ -23,6 +24,46 @@ struct Options {
     parallel: Option<String>,
     rounds: Option<String>,
     allow_peak: bool,
+    wait: bool,
+    wake: Option<Wake>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    Minutes(u64),
+    Off,
+}
+
+const DEFAULT_WAKE_MINUTES: u64 = 50;
+
+struct WaitMode {
+    after: Option<Duration>,
+    again: String,
+}
+
+fn wake_duration(minutes: u64) -> Duration {
+    match env::var("BLT_LOOP_TEST_WAKE_SECONDS")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+    {
+        Some(seconds) => Duration::from_secs(seconds),
+        None => Duration::from_secs(minutes.saturating_mul(60)),
+    }
+}
+
+fn wait_mode(options: &Options, loop_name: &[u8]) -> Option<WaitMode> {
+    if !options.wait {
+        return None;
+    }
+    let loop_cmd = String::from_utf8_lossy(loop_name).into_owned();
+    let (after, flag) = match options.wake.unwrap_or(Wake::Minutes(DEFAULT_WAKE_MINUTES)) {
+        Wake::Off => (None, "off".to_string()),
+        Wake::Minutes(minutes) => (Some(wake_duration(minutes)), minutes.to_string()),
+    };
+    Some(WaitMode {
+        after,
+        again: format!("{loop_cmd} navigate cruise --wait --wake {flag}"),
+    })
 }
 
 fn parse_options(args: &[OsString]) -> Result<Options, u8> {
@@ -33,6 +74,8 @@ fn parse_options(args: &[OsString]) -> Result<Options, u8> {
         parallel: None,
         rounds: None,
         allow_peak: false,
+        wait: false,
+        wake: None,
     };
     let mut index = 0;
     while index < args.len() {
@@ -44,6 +87,40 @@ fn parse_options(args: &[OsString]) -> Result<Options, u8> {
                 }
                 options.allow_peak = true;
                 index += 1;
+            }
+            b"--wait" => {
+                if options.wait {
+                    return Err(deny(USAGE, &[]));
+                }
+                options.wait = true;
+                index += 1;
+            }
+            b"--wake" => {
+                if options.wake.is_some() || index + 1 >= args.len() {
+                    return Err(deny(USAGE, &[]));
+                }
+                let value = args[index + 1].as_encoded_bytes();
+                options.wake = Some(if value == b"off" {
+                    Wake::Off
+                } else {
+                    let parsed = std::str::from_utf8(value)
+                        .ok()
+                        .filter(|text| {
+                            !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit())
+                        })
+                        .and_then(|text| text.parse::<u64>().ok())
+                        .filter(|minutes| *minutes <= u64::MAX / 60);
+                    match parsed {
+                        Some(minutes) => Wake::Minutes(minutes),
+                        _ => {
+                            return Err(deny(
+                                USAGE,
+                                &[b"MINUTES is a whole number from 1, or off.".to_vec()],
+                            ));
+                        }
+                    }
+                });
+                index += 2;
             }
             b"--role" => {
                 if index + 1 >= args.len() {
@@ -304,6 +381,449 @@ fn issue_table(root: &Path, blt_dir: Option<&[u8]>, ids: &[String], loop_name: &
 struct Attached<'a> {
     paths: &'a engine::CruisePaths,
     run_id: Option<&'a str>,
+    mode: Option<WaitMode>,
+}
+
+fn has_usage_limit_line(events: &[u8]) -> bool {
+    text::lines(events).any(|line| line.starts_with(b"Step: ") && line.ends_with(b", usage limit"))
+}
+
+fn has_reset_wait_line(events: &[u8]) -> bool {
+    text::lines(events)
+        .any(|line| line.starts_with(b"Step: ") && engine::bytes_contain(line, b", waits until "))
+}
+
+fn return_reasons(
+    events: &[u8],
+    has_msg: bool,
+    ended: bool,
+    extra_stop: bool,
+) -> Vec<&'static str> {
+    let mut reasons = Vec::new();
+    if extra_stop || has_stop_line(events) {
+        reasons.push("stop");
+    }
+    if !engine::closed_ids(events).is_empty() {
+        reasons.push("closed");
+    }
+    if ended {
+        reasons.push("end");
+    }
+    if has_usage_limit_line(events) {
+        reasons.push("usage limit");
+    }
+    if has_reset_wait_line(events) {
+        reasons.push("wait for a reset or peak hours");
+    }
+    if has_msg {
+        reasons.push("message");
+    }
+    reasons
+}
+
+type StopRow = (String, SessionState, engine::Stop);
+
+fn run_stops(root: &Path, blt_dir: Option<&[u8]>, ids: &[String]) -> io::Result<Vec<StopRow>> {
+    let mut stops = Vec::new();
+    for id in ids {
+        if let Ok(issue) = load_issue(root, blt_dir, id) {
+            let state = SessionState::new(&issue);
+            if let Some(stop) = engine::settled_stop(&state)? {
+                stops.push((id.clone(), state, stop));
+            }
+        }
+    }
+    Ok(stops)
+}
+
+type KnownStates = std::collections::HashMap<String, SessionState>;
+
+fn cached_state<'a>(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    known: &'a mut KnownStates,
+    id: &str,
+) -> Option<&'a SessionState> {
+    if !known.contains_key(id) {
+        let issue = load_issue(root, blt_dir, id).ok()?;
+        known.insert(id.to_string(), SessionState::new(&issue));
+    }
+    known.get(id)
+}
+
+fn stopped_state(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    paths: &engine::CruisePaths,
+    run_id: Option<&str>,
+    known: &mut KnownStates,
+) -> io::Result<Option<(Vec<String>, bool)>> {
+    let Some(ids) = engine::queue_in_run(paths, run_id, None)? else {
+        return Ok(None);
+    };
+    let mut stopped = Vec::new();
+    let mut can_move = false;
+    for id in ids {
+        let Some(state) = cached_state(root, blt_dir, known, &id) else {
+            continue;
+        };
+        if engine::settled_stop(state)?.is_some() {
+            stopped.push(id);
+        } else if !matches!(state.run_state().as_str(), "closed" | "stopped" | "ended") {
+            can_move = true;
+        }
+    }
+    Ok(Some((stopped, can_move)))
+}
+
+fn wait_gone(prefix: &[u8]) -> io::Result<u8> {
+    let mut out = b"Reason: end\n".to_vec();
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(b"Next: none\n");
+    engine::write_cruise_end_output(&out)?;
+    Ok(0)
+}
+
+fn wake_return(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    attached: &Attached,
+    prefix: &[u8],
+    mode: &WaitMode,
+) -> io::Result<u8> {
+    let Some((stopped, _)) = stopped_state(
+        root,
+        blt_dir,
+        attached.paths,
+        attached.run_id,
+        &mut KnownStates::new(),
+    )?
+    else {
+        return wait_gone(prefix);
+    };
+    let (line, next) = if stopped.is_empty() {
+        (
+            "Reason: wake. Nothing needs an answer.".to_string(),
+            format!("Next: run {} again", mode.again),
+        )
+    } else {
+        (
+            format!(
+                "Reason: wake. Waiting for an answer: {}.",
+                stopped.join(", ")
+            ),
+            format!("Next: answer each stop, then run {} again", mode.again),
+        )
+    };
+    let out = if prefix.is_empty() {
+        format!("{line} {next}\n").into_bytes()
+    } else {
+        let mut out = format!("{line}\n").into_bytes();
+        out.extend_from_slice(prefix);
+        out.extend_from_slice(format!("{next}\n").as_bytes());
+        out
+    };
+    engine::write_cruise_end_output(&out)?;
+    Ok(0)
+}
+
+fn stop_blocks(
+    paths: &engine::CruisePaths,
+    run_id: Option<&str>,
+    held: Option<&engine::CruiseEnd>,
+    stops: &[StopRow],
+    events: &[u8],
+) -> io::Result<Option<(Vec<u8>, Vec<engine::StopRef>)>> {
+    let mut blocks = Vec::new();
+    let mut refs = Vec::new();
+    for (id, state, stop) in stops {
+        let block = engine::render_stop_block(id, stop);
+        let in_events = engine::bytes_contain(events, &block);
+        let Some(announced) = engine::in_run(paths, run_id, held, || {
+            Ok(engine::stop_block_announced(
+                state,
+                stop,
+                &paths.events,
+                &block,
+            ))
+        })?
+        else {
+            return Ok(None);
+        };
+        if !announced && !in_events {
+            blocks.extend_from_slice(&block);
+            refs.push(engine::StopRef {
+                occurrence: stop.occurrence.clone(),
+                id: id.clone(),
+            });
+        }
+    }
+    Ok(Some((blocks, refs)))
+}
+
+fn wait_tail(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    ids: &[String],
+    loop_name: &[u8],
+    again: &str,
+    has_stops: bool,
+) -> Vec<u8> {
+    let mut tail = issue_table(root, blt_dir, ids, loop_name);
+    if has_stops {
+        tail.extend_from_slice(
+            format!("Next: answer each stop above, then run {again} again\n").as_bytes(),
+        );
+    } else {
+        tail.extend_from_slice(format!("Next: run {again} again\n").as_bytes());
+    }
+    tail
+}
+
+fn signal_after(
+    signal_mode: SignalMode,
+    stop_signaled: &mut bool,
+    new_stop: Option<String>,
+    ended: bool,
+) {
+    if let Some(id) = new_stop
+        && !*stop_signaled
+    {
+        *stop_signaled = true;
+        signal::stop(signal_mode, &id);
+    }
+    if ended {
+        signal::ended(signal_mode, "blt-loop");
+    }
+}
+
+fn wait_end_return(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    attached: &Attached,
+    loop_name: &[u8],
+    prefix: &[u8],
+    signal_mode: SignalMode,
+    stop_signaled: &mut bool,
+) -> io::Result<u8> {
+    let paths = attached.paths;
+    let run_id = attached.run_id;
+    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
+    let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
+    if !end.taken {
+        return wait_gone(prefix);
+    }
+    let batch = end.take_batch();
+    let events = batch.text;
+    let mut printed_stops = batch.stops;
+    let Some(ids) = engine::queue_in_run(paths, run_id, Some(&end))? else {
+        return wait_gone(prefix);
+    };
+    let stops = run_stops(root, blt_dir, &ids)?;
+    let Some((blocks, refs)) = stop_blocks(paths, run_id, Some(&end), &stops, &events)? else {
+        return wait_gone(prefix);
+    };
+    printed_stops.extend(refs);
+    let extra_stop = !blocks.is_empty();
+    let mut end_slot = Some(end);
+    let printed = emit_shared(
+        root,
+        &shared_dir,
+        &mut |took| {
+            let reasons = return_reasons(&events, took, true, extra_stop);
+            let mut out = format!("Reason: {}\n", reasons.join(", ")).into_bytes();
+            out.extend_from_slice(prefix);
+            out.extend_from_slice(&events);
+            out.extend_from_slice(&blocks);
+            Some(out)
+        },
+        b"Next: none\n",
+        &mut |final_out| {
+            engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &printed_stops)
+                .map(engine::Printed::Done)
+        },
+    )?;
+    match printed {
+        engine::Printed::Done(new_stop) => {
+            signal_after(signal_mode, stop_signaled, new_stop, true);
+            Ok(0)
+        }
+        _ => wait_gone(prefix),
+    }
+}
+
+struct WaitEnv<'a> {
+    root: &'a Path,
+    blt_dir: Option<&'a [u8]>,
+    attached: &'a Attached<'a>,
+    loop_name: &'a [u8],
+    prefix: &'a [u8],
+}
+
+fn wait_return(
+    env: &WaitEnv,
+    again: &str,
+    blocked: &[String],
+    peeked: &engine::Peeked,
+) -> io::Result<Option<Option<String>>> {
+    let WaitEnv {
+        root,
+        blt_dir,
+        attached,
+        loop_name,
+        prefix,
+    } = *env;
+    let paths = attached.paths;
+    let run_id = attached.run_id;
+    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
+    let Some(ids) = engine::queue_in_run(paths, run_id, None)? else {
+        return Ok(None);
+    };
+    let stops = run_stops(root, blt_dir, &ids)?;
+    let events = &peeked.batch.text;
+    let Some((blocks, refs)) = stop_blocks(paths, run_id, None, &stops, events)? else {
+        return Ok(None);
+    };
+    let mut printed_stops = peeked.batch.stops.clone();
+    printed_stops.extend(refs);
+    let mut body = events.clone();
+    body.extend_from_slice(&blocks);
+    if !blocked.is_empty() {
+        body.extend_from_slice(
+            format!("Waiting for an answer: {}\n", blocked.join(", ")).as_bytes(),
+        );
+    }
+    let extra_stop = !blocks.is_empty() || !blocked.is_empty();
+    let tail = wait_tail(root, blt_dir, &ids, loop_name, again, !stops.is_empty());
+    let printed = emit_shared(
+        root,
+        &shared_dir,
+        &mut |took| {
+            let reasons = return_reasons(events, took, false, extra_stop);
+            if reasons.is_empty() {
+                return None;
+            }
+            let mut out = format!("Reason: {}\n", reasons.join(", ")).into_bytes();
+            out.extend_from_slice(prefix);
+            out.extend_from_slice(&body);
+            Some(out)
+        },
+        &tail,
+        &mut |final_out| {
+            engine::print_peeked_in_run(
+                paths,
+                run_id,
+                &paths.offset,
+                peeked,
+                &printed_stops,
+                final_out,
+            )
+        },
+    )?;
+    Ok(match printed {
+        engine::Printed::Gone => None,
+        engine::Printed::Moved => Some(None),
+        engine::Printed::Done(new_stop) => Some(Some(new_stop.unwrap_or_default())),
+    })
+}
+
+fn wait_for_reason(
+    root: &Path,
+    blt_dir: Option<&[u8]>,
+    attached: Attached,
+    loop_name: &[u8],
+    prefix: &[u8],
+    signal_mode: SignalMode,
+    stop_signaled: &mut bool,
+) -> io::Result<u8> {
+    let Some(mode) = attached.mode.as_ref() else {
+        return Ok(0);
+    };
+    let paths = attached.paths;
+    let run_id = attached.run_id;
+    let started = Instant::now();
+    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
+    let mut round: u64 = 0;
+    let mut known = KnownStates::new();
+    loop {
+        round += 1;
+        if paths.end.is_file() {
+            return wait_end_return(
+                root,
+                blt_dir,
+                &attached,
+                loop_name,
+                prefix,
+                signal_mode,
+                stop_signaled,
+            );
+        }
+        match engine::driver_alive_in_run(paths, run_id)? {
+            None => return wait_gone(prefix),
+            Some(true) => {}
+            Some(false) => {
+                if !engine::ensure_cruise_driver(root, blt_dir, run_id)? {
+                    return wait_gone(prefix);
+                }
+            }
+        }
+        let has_msg = matches!(
+            &shared_dir,
+            crate::navigate::SharedDir::Ready(dir)
+                if crate::navigate::channel::has_unread(dir, root)
+        );
+        let Some(peeked) = engine::peek_batch_in_run(paths, run_id, &paths.offset)? else {
+            return wait_gone(prefix);
+        };
+        let events = &peeked.batch.text;
+        let mut due = has_stop_line(events)
+            || has_usage_limit_line(events)
+            || has_reset_wait_line(events)
+            || has_msg;
+        if !due && !engine::closed_ids(events).is_empty() {
+            if engine::run_end_due(root, blt_dir, paths, run_id, events, None) {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            engine::pause_before_take(&paths.events);
+            due = true;
+        }
+        let mut blocked = Vec::new();
+        if !due && (round == 1 || round.is_multiple_of(10)) {
+            let Some((stopped, can_move)) =
+                stopped_state(root, blt_dir, paths, run_id, &mut known)?
+            else {
+                return wait_gone(prefix);
+            };
+            if !stopped.is_empty() && !can_move {
+                blocked = stopped;
+                due = true;
+            }
+        }
+        if !due {
+            if mode.after.is_some_and(|after| started.elapsed() >= after) {
+                return wake_return(root, blt_dir, &attached, prefix, mode);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        let env = WaitEnv {
+            root,
+            blt_dir,
+            attached: &attached,
+            loop_name,
+            prefix,
+        };
+        match wait_return(&env, &mode.again, &blocked, &peeked)? {
+            None => return wait_gone(prefix),
+            Some(None) => std::thread::sleep(Duration::from_millis(50)),
+            Some(Some(new_stop)) => {
+                let new_stop = (!new_stop.is_empty()).then_some(new_stop);
+                signal_after(signal_mode, stop_signaled, new_stop, false);
+                return Ok(0);
+            }
+        }
+    }
 }
 
 fn wait_cruise(
@@ -315,7 +835,22 @@ fn wait_cruise(
     signal_mode: SignalMode,
     stop_signaled: &mut bool,
 ) -> io::Result<u8> {
-    let Attached { paths, run_id } = attached;
+    if attached.mode.is_some() {
+        return wait_for_reason(
+            root,
+            blt_dir,
+            attached,
+            loop_name,
+            prefix,
+            signal_mode,
+            stop_signaled,
+        );
+    }
+    let Attached {
+        paths,
+        run_id,
+        mode: _,
+    } = attached;
     let timeout = Duration::from_secs(engine::wait_seconds());
     let started = Instant::now();
     let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
@@ -483,21 +1018,25 @@ fn wait_cruise(
     Ok(0)
 }
 
-fn emit_cruise_with_shared(
+fn emit_shared(
     root: &Path,
     shared_dir: &crate::navigate::SharedDir,
-    prefix: &[u8],
+    head: &mut dyn FnMut(bool) -> Option<Vec<u8>>,
     tail: &[u8],
-    mut finish_out: impl FnMut(&[u8]) -> io::Result<Option<String>>,
-) -> io::Result<Option<String>> {
+    finish_out: &mut dyn FnMut(&[u8]) -> io::Result<engine::Printed>,
+) -> io::Result<engine::Printed> {
     match shared_dir {
         crate::navigate::SharedDir::Unset => {
-            let mut final_out = prefix.to_vec();
+            let Some(mut final_out) = head(false) else {
+                return Ok(engine::Printed::Moved);
+            };
             final_out.extend_from_slice(tail);
             finish_out(&final_out)
         }
         crate::navigate::SharedDir::Unavailable(message, next) => {
-            let mut final_out = prefix.to_vec();
+            let Some(mut final_out) = head(false) else {
+                return Ok(engine::Printed::Moved);
+            };
             final_out.extend_from_slice(b"--- shared messages ---\n\n");
             final_out.extend_from_slice(message);
             final_out.push(b'\n');
@@ -510,7 +1049,9 @@ fn emit_cruise_with_shared(
             let mut write_attempted = false;
             match crate::navigate::channel::with_unread(notes, root, |messages| {
                 write_attempted = true;
-                let mut final_out = prefix.to_vec();
+                let Some(mut final_out) = head(!messages.is_empty()) else {
+                    return Ok(engine::Printed::Moved);
+                };
                 if !messages.is_empty() {
                     final_out.extend_from_slice(b"--- shared messages ---\n\n");
                     final_out.extend_from_slice(
@@ -524,10 +1065,12 @@ fn emit_cruise_with_shared(
                 final_out.extend_from_slice(tail);
                 finish_out(&final_out)
             }) {
-                Ok((_, new_stop)) => Ok(new_stop),
+                Ok((_, printed)) => Ok(printed),
                 Err(error) if write_attempted => Err(io::Error::other(error.message())),
                 Err(error) => {
-                    let mut final_out = prefix.to_vec();
+                    let Some(mut final_out) = head(true) else {
+                        return Ok(engine::Printed::Moved);
+                    };
                     final_out.extend_from_slice(b"--- shared messages ---\n\n");
                     final_out.extend_from_slice(error.message().as_bytes());
                     final_out.push(b'\n');
@@ -543,6 +1086,26 @@ fn emit_cruise_with_shared(
     }
 }
 
+fn emit_cruise_with_shared(
+    root: &Path,
+    shared_dir: &crate::navigate::SharedDir,
+    prefix: &[u8],
+    tail: &[u8],
+    mut finish_out: impl FnMut(&[u8]) -> io::Result<Option<String>>,
+) -> io::Result<Option<String>> {
+    let printed = emit_shared(
+        root,
+        shared_dir,
+        &mut |_| Some(prefix.to_vec()),
+        tail,
+        &mut |final_out| finish_out(final_out).map(engine::Printed::Done),
+    )?;
+    Ok(match printed {
+        engine::Printed::Done(new_stop) => new_stop,
+        _ => None,
+    })
+}
+
 fn has_stop_line(events: &[u8]) -> bool {
     text::lines(events).any(|line| line.starts_with(b"Stop: "))
 }
@@ -556,9 +1119,10 @@ fn ended_run_read(
     stop_signaled: &mut bool,
 ) -> io::Result<()> {
     let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
+    let head: &[u8] = b"";
     let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
     if !end.taken {
-        emit_cruise_with_shared(root, &shared_dir, &[], b"Next: none\n", |final_out| {
+        emit_cruise_with_shared(root, &shared_dir, head, b"Next: none\n", |final_out| {
             let mut stdout = io::stdout().lock();
             stdout.write_all(final_out)?;
             stdout.flush()?;
@@ -569,13 +1133,12 @@ fn ended_run_read(
     let batch = end.take_batch();
     let stops = batch.stops;
     let mut end_slot = Some(end);
-    let new_stop = emit_cruise_with_shared(
-        root,
-        &shared_dir,
-        &batch.text,
-        b"Next: none\n",
-        |final_out| engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &stops),
-    )?;
+    let mut shown = head.to_vec();
+    shown.extend_from_slice(&batch.text);
+    let new_stop =
+        emit_cruise_with_shared(root, &shared_dir, &shown, b"Next: none\n", |final_out| {
+            engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &stops)
+        })?;
     if let Some(id) = new_stop
         && !*stop_signaled
     {
@@ -584,6 +1147,40 @@ fn ended_run_read(
     }
     signal::ended(signal_mode, "blt-loop");
     Ok(())
+}
+
+fn read_ended_run(
+    options: &Options,
+    context: &CommandContext,
+    run_id: Option<&str>,
+    signal_mode: SignalMode,
+    stop_signaled: &mut bool,
+) -> io::Result<()> {
+    if !options.wait {
+        return ended_run_read(
+            context.root,
+            context.loop_name,
+            context.paths,
+            run_id,
+            signal_mode,
+            stop_signaled,
+        );
+    }
+    let attached = Attached {
+        paths: context.paths,
+        run_id,
+        mode: None,
+    };
+    wait_end_return(
+        context.root,
+        context.blt_dir,
+        &attached,
+        context.loop_name,
+        b"",
+        signal_mode,
+        stop_signaled,
+    )
+    .map(|_| ())
 }
 
 fn supervisor_profile_names(sup: Option<&crate::json::J>) -> Vec<String> {
@@ -1372,7 +1969,11 @@ fn running_run(
         }
     }
     if !engine::ensure_cruise_driver(root, blt_dir, run_id.as_deref())? {
-        return engine::print_run_gone(&prefix, &[]);
+        return if options.wait {
+            wait_gone(&prefix)
+        } else {
+            engine::print_run_gone(&prefix, &[])
+        };
     }
     wait_cruise(
         root,
@@ -1380,6 +1981,7 @@ fn running_run(
         Attached {
             paths,
             run_id: run_id.as_deref(),
+            mode: wait_mode(options, loop_name),
         },
         loop_name,
         &prefix,
@@ -1410,6 +2012,12 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
         Ok(options) => options,
         Err(code) => return Ok(code),
     };
+    if options.wake.is_some() && !options.wait {
+        return Ok(deny(
+            b"--wake works only with --wait.",
+            &[b"Next: blt-loop navigate cruise --wait --wake MINUTES|off".to_vec()],
+        ));
+    }
     let optioned = options.profile.is_some() || !options.roles.is_empty();
     if optioned && options.ids.is_empty() {
         return Ok(deny(b"--profile and --role need an ID.", &[]));
@@ -1530,10 +2138,9 @@ fn attempt(
     let ended_pending = paths.end.is_file();
     if ended_pending && options.ids.is_empty() {
         engine::pause_at_gate("BLT_LOOP_TEST_END_CHECK_GATE");
-        ended_run_read(
-            root,
-            loop_name,
-            paths,
+        read_ended_run(
+            options,
+            context,
             seen_run_id.as_deref(),
             signal_mode,
             stop_signaled,
@@ -1566,7 +2173,11 @@ fn attempt(
             );
         }
         if !engine::ensure_cruise_driver(root, blt_dir, run_id.as_deref())? {
-            return engine::print_run_gone(&[], &[]);
+            return if options.wait {
+                wait_gone(&[])
+            } else {
+                engine::print_run_gone(&[], &[])
+            };
         }
         return wait_cruise(
             root,
@@ -1574,6 +2185,7 @@ fn attempt(
             Attached {
                 paths,
                 run_id: run_id.as_deref(),
+                mode: wait_mode(options, loop_name),
             },
             loop_name,
             &[],
@@ -1649,16 +2261,18 @@ fn attempt(
     }
     if to_add.is_empty() {
         if ended_pending {
-            ended_run_read(
-                root,
-                loop_name,
-                paths,
+            read_ended_run(
+                options,
+                context,
                 seen_run_id.as_deref(),
                 signal_mode,
                 stop_signaled,
             )?;
         }
         let mut stdout = io::stdout().lock();
+        if options.wait && !ended_pending {
+            stdout.write_all(b"Reason: closed\n")?;
+        }
         stdout.write_all(&out_header)?;
         stdout.write_all(b"Next: none\n")?;
         stdout.flush()?;
@@ -1815,7 +2429,16 @@ fn attempt(
         engine::pause_at_gate("BLT_LOOP_TEST_START_OUTPUT_GATE");
         let batch = old_end.take_batch();
         old_stops = batch.stops;
-        let mut out = batch.text;
+        let mut out = if options.wait {
+            format!(
+                "Reason: {}\n",
+                return_reasons(&batch.text, false, true, false).join(", ")
+            )
+            .into_bytes()
+        } else {
+            Vec::new()
+        };
+        out.extend_from_slice(&batch.text);
         out.extend_from_slice(b"Next: none\n");
         engine::write_cruise_end_output(&out)?;
     }
@@ -1946,7 +2569,11 @@ fn attempt(
     let mut prefix = out_header;
     prefix.extend_from_slice(&header);
     if !engine::ensure_cruise_driver(root, blt_dir, Some(&run_id))? {
-        return engine::print_run_gone(&prefix, &[]);
+        return if options.wait {
+            wait_gone(&prefix)
+        } else {
+            engine::print_run_gone(&prefix, &[])
+        };
     }
     wait_cruise(
         root,
@@ -1954,6 +2581,7 @@ fn attempt(
         Attached {
             paths,
             run_id: Some(&run_id),
+            mode: wait_mode(options, loop_name),
         },
         loop_name,
         &prefix,
@@ -2173,4 +2801,35 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     stdout.write_all(&out)?;
     stdout.flush()?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wake_minutes_are_read_as_minutes_without_the_test_override() {
+        assert_eq!(wake_duration(2), Duration::from_secs(120));
+        assert_eq!(wake_duration(50), Duration::from_secs(3000));
+    }
+
+    #[test]
+    fn wake_defaults_to_fifty_minutes_and_off_never_wakes() {
+        let mut options = Options {
+            ids: Vec::new(),
+            profile: None,
+            roles: Vec::new(),
+            parallel: None,
+            rounds: None,
+            allow_peak: false,
+            wait: true,
+            wake: None,
+        };
+        let mode = wait_mode(&options, b"blt-loop").unwrap();
+        assert_eq!(mode.after, Some(Duration::from_secs(3000)));
+        options.wake = Some(Wake::Off);
+        assert_eq!(wait_mode(&options, b"blt-loop").unwrap().after, None);
+        options.wait = false;
+        assert!(wait_mode(&options, b"blt-loop").is_none());
+    }
 }

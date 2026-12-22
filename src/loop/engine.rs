@@ -45,6 +45,7 @@ pub(crate) struct CruisePaths {
     pub(crate) lock: PathBuf,
     pub(crate) queue_guard: PathBuf,
     pub(crate) events_guard: PathBuf,
+    pub(crate) read_guard: PathBuf,
     pub(crate) stop_shown_guard: PathBuf,
     pub(crate) run_id: PathBuf,
 }
@@ -80,6 +81,7 @@ impl CruisePaths {
             lock: sibling("driver.lock"),
             queue_guard: sibling("queue.guard"),
             events_guard: sibling("events.guard"),
+            read_guard: sibling("read.guard"),
             stop_shown_guard: sibling("stop-shown.guard"),
             run_id: dir.join("run-id"),
             dir,
@@ -163,6 +165,7 @@ pub(crate) fn consume_in_run(
     offset_path: &Path,
 ) -> io::Result<Option<ConsumedInRun>> {
     pause_before_end_lock();
+    let _read = open_file_guard(&paths.read_guard)?;
     in_run(paths, run_id, None, || {
         let ended = paths.end.is_file();
         let batch = consume_events_at(
@@ -173,6 +176,83 @@ pub(crate) fn consume_in_run(
             !ended,
         )?;
         Ok(ConsumedInRun { batch, ended })
+    })
+}
+
+pub(crate) struct Peeked {
+    pub(crate) batch: NewEvents,
+    start: (u64, Option<u64>),
+    len: u64,
+    hash: u64,
+}
+
+pub(crate) fn peek_batch_in_run(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+    offset_path: &Path,
+) -> io::Result<Option<Peeked>> {
+    in_run(paths, run_id, None, || {
+        let _guard = open_file_guard(&paths.events_guard)?;
+        let start = read_offset(offset_path);
+        let bytes = read_events_file(&paths.events, true)?;
+        let raw = new_slice(&bytes, start.0, start.1);
+        Ok(Peeked {
+            batch: NewEvents {
+                text: strip_stop_marks(raw),
+                stops: stop_marks(raw),
+            },
+            start,
+            len: bytes.len() as u64,
+            hash: bytes_hash(&bytes),
+        })
+    })
+}
+
+pub(crate) enum Printed {
+    Gone,
+    Moved,
+    Done(Option<String>),
+}
+
+pub(crate) fn print_peeked_in_run(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+    offset_path: &Path,
+    peeked: &Peeked,
+    shown: &[StopRef],
+    output: &[u8],
+) -> io::Result<Printed> {
+    let _read = open_file_guard(&paths.read_guard)?;
+    let still = in_run(paths, run_id, None, || {
+        let _events_guard = open_file_guard(&paths.events_guard)?;
+        Ok(
+            if paths.end.is_file() || read_offset(offset_path) != peeked.start {
+                Some(Printed::Moved)
+            } else {
+                None
+            },
+        )
+    })?;
+    match still {
+        None => return Ok(Printed::Gone),
+        Some(Some(moved)) => return Ok(moved),
+        Some(None) => {}
+    }
+    write_cruise_end_output(output)?;
+    let done = in_run(paths, run_id, None, || {
+        let _events_guard = open_file_guard(&paths.events_guard)?;
+        write_offset(offset_path, peeked.len, peeked.hash)?;
+        Ok(record_shown(&paths.events, shown))
+    })?;
+    Ok(Printed::Done(done.flatten()))
+}
+
+pub(crate) fn driver_alive_in_run(
+    paths: &CruisePaths,
+    run_id: Option<&str>,
+) -> io::Result<Option<bool>> {
+    in_run(paths, run_id, None, || {
+        Ok(paths.end.is_file() || running_pid(&paths.pid).is_some())
     })
 }
 
@@ -1707,6 +1787,7 @@ fn consume_events_strict(path: &Path, offset_path: &Path) -> io::Result<NewEvent
 }
 
 pub(crate) struct CruiseEnd {
+    read_guard: Option<File>,
     end_guard: Option<File>,
     event_guard: Option<File>,
     paths: CruisePaths,
@@ -1755,10 +1836,12 @@ fn cruise_end_locked(
     paths: &CruisePaths,
     offset_path: &Path,
     end_guard: File,
+    read_guard: Option<File>,
 ) -> io::Result<CruiseEnd> {
     let run_id = read_run_id(paths);
     if !paths.end.is_file() {
         return Ok(CruiseEnd {
+            read_guard,
             end_guard: Some(end_guard),
             event_guard: None,
             paths: paths.clone(),
@@ -1781,6 +1864,7 @@ fn cruise_end_locked(
     let offset = bytes.len() as u64;
     let hash = bytes_hash(&bytes);
     Ok(CruiseEnd {
+        read_guard,
         end_guard: Some(end_guard),
         event_guard: Some(event_guard),
         paths: paths.clone(),
@@ -1803,7 +1887,7 @@ pub(crate) fn cruise_end_with_lock(
     offset_path: &Path,
     end_guard: File,
 ) -> io::Result<CruiseEnd> {
-    cruise_end_locked(paths, offset_path, end_guard)
+    cruise_end_locked(paths, offset_path, end_guard, None)
 }
 
 pub(crate) fn take_cruise_end(
@@ -1812,8 +1896,10 @@ pub(crate) fn take_cruise_end(
     offset_path: &Path,
 ) -> io::Result<CruiseEnd> {
     pause_before_end_lock();
+    let read_guard = open_file_guard(&paths.read_guard)?;
     let Some(end_guard) = lock_run(paths, run_id)?.filter(|_| paths.end.is_file()) else {
         return Ok(CruiseEnd {
+            read_guard: None,
             end_guard: None,
             event_guard: None,
             paths: paths.clone(),
@@ -1825,7 +1911,7 @@ pub(crate) fn take_cruise_end(
             hash: 0,
         });
     };
-    cruise_end_locked(paths, offset_path, end_guard)
+    cruise_end_locked(paths, offset_path, end_guard, Some(read_guard))
 }
 
 pub(crate) fn write_cruise_end_output(output: &[u8]) -> io::Result<()> {
@@ -1848,6 +1934,7 @@ pub(crate) fn finish_cruise_end(
     let _ = fs::remove_dir_all(&end.paths.dir);
     drop(end.event_guard);
     drop(end.end_guard);
+    drop(end.read_guard);
     Ok(new_stop)
 }
 

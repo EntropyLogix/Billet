@@ -755,8 +755,9 @@ the gate.
 [Worktrees](loop/README.md#worktrees) section how blt-loop works with linked git
 worktrees.
 
-The `BLT_LOOP_WAIT` environment variable changes the default wait limit for
-cruise runs. The `BLT_LOOP_CLOSE_WAIT` environment variable changes the default
+The `BLT_LOOP_WAIT` environment variable changes the default wait limit of
+`blt-loop navigate cruise` without `--wait`; with `--wait` only `--wake`
+sets the time. The `BLT_LOOP_CLOSE_WAIT` environment variable changes the default
 wait limit while closing an issue. Both default to 540 seconds, which stays
 below the 10 minute limit of an agent's foreground shell command.
 

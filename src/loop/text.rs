@@ -79,14 +79,16 @@ Internal forms, for agents, not for people:
     blt-loop session answer ID QUESTION-FILE
     blt-loop session stop ID
     blt-loop session probe AGENT MODEL EFFORT
-    blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak]
+    blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]]
                                   navigator: run the loop in one background
                                   engine; waits, prints events, stops and
                                   Next; --profile and --role apply to the IDs
                                   of this command; --parallel N runs up to N
                                   issues at the same time; --rounds N sets the
                                   limits; --allow-peak allows peak hours for
-                                  one run
+                                  one run; --wait waits in the background
+                                  until a reason to return, --wake sets the
+                                  minutes (default 50) or off
     blt-loop navigate cruise stop [ID...]
                                   navigator: stop the running sessions of
                                   those issues and take them out of the run

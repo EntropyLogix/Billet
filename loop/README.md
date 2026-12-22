@@ -846,7 +846,7 @@ allows it. blt-loop never commits shared files (the person, or the navigator
 on the person's word, commits them), and a project pause blocks only
 project edits.
 
-`blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak]`
+`blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]]`
 runs issues in the background engine, in the cruise mode of
 `work`. The command starts a run or adds issues to the running one, waits
 up to about 9 minutes, prints every event since the last call, the
@@ -866,10 +866,35 @@ added ID without `--profile` is refused, and the message lists the
 profiles. The run header names the default profile, or prints
 `Profile: no default; an added issue needs --profile`. The usage is
 `usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role
-ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] |
+ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] |
 blt-loop navigate cruise stop [ID...]`. `navigate cruise stop` refuses
 every option. `--profile` and `--role` need an ID; without one the command
 refuses with `--profile and --role need an ID.`
+
+`--wait` waits with no 9 minute limit, so an agent can run it in a
+background process and not poll. It returns only for a reason: a stop, a
+closed issue, the end of the run, a role that changes agent because of a
+usage limit, a role that starts to wait for a reset or for the end of peak
+hours, or a message in the channel. Other steps (a role started, a handoff
+written) do not end the wait; the next return prints them once, in order.
+The first line of each `--wait` return is `Reason: ...` and names the
+reasons, also when the run ended before the wait, when the ID is closed,
+and when another wait took the end. Lines about a start, an add or a
+change come after it; `Next:` is the last line. A wait takes an event only
+when it prints it, so two waits at the same time print each step once, and
+a failed write loses no step and no stop. A message is a reason only for
+the wait that takes it. A wait starts a dead driver again.
+A stop that was printed and is not answered does not end the wait while
+another issue of the run can still move. When no issue can move, the wait
+returns at once with `Reason: stop` and names the stopped issues.
+`--wake MINUTES|off` works only with `--wait` and is refused
+without it. After MINUTES since the wait started it returns with
+`Reason: wake. Nothing needs an answer. Next: run ... again`, in one line
+when there is nothing else to print; start the same wait again. When a stop
+waits for an answer, the wake names those issues and does not say that
+nothing needs an answer. The default is 50; `off` never returns for time
+alone. Set it below the cache time of your model. `BLT_LOOP_WAIT` has no
+effect with `--wait`; without `--wait`, it sets the wait limit.
 
 With `--profile` or `--role` and an ID that is in the run, the command
 changes the choice of that issue. `--role` changes only the roles it names;

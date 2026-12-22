@@ -32815,7 +32815,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "session answer ID QUESTION-FILE",
             "session stop ID",
             "session probe AGENT MODEL EFFORT",
-            "navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak]",
+            "navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]]",
             "navigate cruise stop [ID...]",
             "navigate make",
             "navigate place DIR",
@@ -55560,7 +55560,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] | load --list | shared DIR | shared --no | talk ask|free | say TEXT | say --allow TEXT | inbox [--wait]"
+            "blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] | load --list | shared DIR | shared --no | talk ask|free | say TEXT | say --allow TEXT | inbox [--wait]"
         ),
         "{err}"
     );
@@ -69934,7 +69934,7 @@ fn loop_engine_cruise_add_options_and_ended_read() {
     let usage = s.run(&["navigate", "cruise"], &[]);
     assert_eq!(
         String::from_utf8_lossy(&usage.stderr),
-        "blt-loop: usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]\n"
+        "blt-loop: usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...]\n"
     );
 }
 
@@ -76867,7 +76867,7 @@ fn loop_cruise_refusals_change_nothing_and_keep_ended_events() {
     let roles_before = fs::read(&roles).unwrap();
     let queue = cruise_dir(&s).join("queue");
     let queue_before = fs::read(&queue).unwrap();
-    let usage = "usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...]";
+    let usage = "usage: blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...]";
     for args in [
         vec!["navigate", "cruise", "--profile", "two"],
         vec!["navigate", "cruise", "--role", "dev=b"],
@@ -84202,4 +84202,831 @@ fn loop_cruise_stops_on_live_foreign_session_for_role() {
             .count(),
         1
     );
+}
+
+#[cfg(unix)]
+const WAKE_TEST_ENV: (&str, &str) = ("BLT_LOOP_TEST_WAKE_SECONDS", "2");
+
+#[cfg(unix)]
+fn wait_setup(name: &str, dev: &str) -> (Supervised, String) {
+    let s = cruise_setup(name, &["claude", "codex"], dev);
+    let id = s.add("Wait test");
+    cruise_prepare(&s, &id);
+    (s, id)
+}
+
+#[cfg(unix)]
+const ONE_DEV: &str = r#"{"agent":"claude","model":"m1","effort":"low"}"#;
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_for_a_stop_and_prints_other_steps_in_order() {
+    let (s, id) = wait_setup("cruise-wait-stop", ONE_DEV);
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--wait"],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(out.starts_with("Reason: stop\n"), "{out}");
+    let started = out
+        .find(&format!(
+            "Step: dev {id}, agent claude, round 01, started\n"
+        ))
+        .expect(&out);
+    let handoff = out
+        .find(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        ))
+        .expect(&out);
+    let stop = out.find(&format!("Stop: {id} round 01")).expect(&out);
+    assert!(started < handoff && handoff < stop, "{out}");
+    assert!(
+        out.contains("cruise --wait --wake 50 again\n"),
+        "default wake in Next: {out}"
+    );
+    let again = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(!again.contains("round 01, started"), "{again}");
+    assert!(!again.contains("round 01, handoff written"), "{again}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_when_the_issue_closes_and_the_run_ends() {
+    let (s, id) = wait_setup("cruise-wait-close-end", ONE_DEV);
+    let out = s.ok(&["navigate", "cruise", &id, "--wait"], &[]);
+    let first = out.lines().next().unwrap();
+    assert!(first.starts_with("Reason: "), "{out}");
+    assert!(first.contains("closed"), "{out}");
+    assert!(first.contains("end"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert!(out.ends_with("Next: none\n"), "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_for_a_usage_limit() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let (s, id) = wait_setup("cruise-wait-limit", dev);
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--wait", "--wake", "off"],
+        &[("CRUISE_LIMIT", "dev:claude")],
+    );
+    assert!(out.starts_with("Reason: usage limit\n"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(out.contains("cruise --wait --wake off again\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_when_a_role_waits_for_the_end_of_peak_hours() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low","peak_hours":[{"days":"mon-fri","hours":["01:00-04:00"]}]}]"#;
+    let s = cruise_setup("cruise-wait-peak", &["claude"], dev);
+    let id = s.add("Wait peak");
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--wait"],
+        &[("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z")],
+    );
+    assert!(
+        out.starts_with("Reason: wait for a reset or peak hours\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, waits until 2026-12-21 04:00 UTC\n"
+        )),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_for_a_message_in_the_channel() {
+    let (s, id) = wait_setup("cruise-wait-message", ONE_DEV);
+    let base = s.main.parent().unwrap().to_path_buf();
+    let other = base.join("other-wait-proj");
+    init_blt_repo(&other);
+    let shared_dir = base.join("wait-shared-notes");
+    let run_nav = |dir: &Path, args: &[&str]| {
+        let mut full = vec!["navigate"];
+        full.extend_from_slice(args);
+        let mut cmd = loop_command(dir, &full, true);
+        cmd.env("HOME", s.root.join("home"))
+            .env(
+                "XDG_CONFIG_HOME",
+                s.loop_file().parent().unwrap().parent().unwrap(),
+            )
+            .env("XDG_STATE_HOME", s.root.join("state"));
+        let o = cmd.output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{args:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    run_nav(&s.main, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["talk", "free"]);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    run_nav(&other, &["say", "wait ping"]);
+    let out = s.ok(&["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    assert!(out.starts_with("Reason: message\n"), "{out}");
+    assert!(out.contains("wait ping"), "{out}");
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wake_returns_one_line_and_other_steps_come_once_at_the_next_return() {
+    let (s, id) = wait_setup("cruise-wait-wake", ONE_DEV);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(first.contains("round 01, started\n"), "{first}");
+    let woke = s.ok(
+        &["navigate", "cruise", "--wait", "--wake", "7"],
+        &[WAKE_TEST_ENV],
+    );
+    assert_eq!(
+        woke,
+        "Reason: wake. Nothing needs an answer. Next: run blt-loop navigate cruise --wait --wake 7 again\n"
+    );
+    let rest = s.ok(
+        &["navigate", "cruise", "--wait", "--wake", "off"],
+        &[("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(!rest.contains("Reason: wake"), "{rest}");
+    assert!(rest.ends_with("Next: none\n"), "{rest}");
+    let handoff = format!("Step: dev {id}, agent claude, round 01, handoff written\n");
+    let closed = format!("Step: closer {id}, agent claude, round 01, closed\n");
+    assert_eq!(rest.matches(&handoff).count(), 1, "{rest}");
+    assert!(
+        rest.find(&handoff).unwrap() < rest.find(&closed).unwrap(),
+        "{rest}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wake_defaults_to_fifty_minutes() {
+    let (s, id) = wait_setup("cruise-wait-wake-default", ONE_DEV);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let woke = s.ok(&["navigate", "cruise", "--wait"], &[WAKE_TEST_ENV]);
+    assert_eq!(
+        woke,
+        "Reason: wake. Nothing needs an answer. Next: run blt-loop navigate cruise --wait --wake 50 again\n"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wake_off_and_the_wait_variable_do_not_end_a_wait() {
+    let (s, id) = wait_setup("cruise-wait-wake-off", ONE_DEV);
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--wait", "--wake", "off"],
+        &[
+            ("CRUISE_SLEEP", "dev:3"),
+            ("BLT_LOOP_WAIT", "1"),
+            ("BLT_LOOP_TEST_WAKE_SECONDS", "1"),
+        ],
+    );
+    assert!(!out.contains("Reason: wake"), "{out}");
+    assert!(out.ends_with("Next: none\n"), "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_without_wait_keeps_the_wait_variable() {
+    let (s, id) = wait_setup("cruise-wait-plain", ONE_DEV);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(!out.contains("Reason:"), "{out}");
+    assert!(
+        out.ends_with("Next: run blt-loop navigate cruise again\n"),
+        "{out}"
+    );
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_refuses_a_bad_wake_and_wake_without_wait() {
+    let (s, id) = wait_setup("cruise-wait-refuse", ONE_DEV);
+    for value in ["0", "05", "abc", "1.5", "-1", "", "OFF"] {
+        s.refused(
+            &["navigate", "cruise", &id, "--wait", "--wake", value],
+            &[],
+            "MINUTES is a whole number from 1, or off.",
+        );
+    }
+    s.refused(
+        &["navigate", "cruise", &id, "--wait", "--wake"],
+        &[],
+        "usage: blt-loop navigate cruise",
+    );
+    s.refused(
+        &["navigate", "cruise", &id, "--wake", "5"],
+        &[],
+        "--wake works only with --wait.",
+    );
+    s.refused(
+        &["navigate", "cruise", &id, "--wake", "off"],
+        &[],
+        "--wake works only with --wait.",
+    );
+    s.refused(
+        &["navigate", "cruise", &id, "--wait", "--wait"],
+        &[],
+        "usage: blt-loop navigate cruise",
+    );
+    s.refused(
+        &[
+            "navigate", "cruise", &id, "--wait", "--wake", "1", "--wake", "2",
+        ],
+        &[],
+        "usage: blt-loop navigate cruise",
+    );
+    assert!(!cruise_dir(&s).join("settings").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_two_waits_at_the_same_time_lose_no_event() {
+    let (s, id) = wait_setup("cruise-wait-two", ONE_DEV);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let spawn = || {
+        s.command(&["navigate", "cruise", "--wait", "--wake", "off"], &[])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let one = spawn();
+    let two = spawn();
+    let mut all = first;
+    for child in [one, two] {
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        all.push_str(&String::from_utf8_lossy(&o.stdout));
+    }
+    for step in [
+        format!("Step: dev {id}, agent claude, round 01, started\n"),
+        format!("Step: dev {id}, agent claude, round 01, handoff written\n"),
+        format!("Step: lead {id}, agent claude, round 01, started\n"),
+        format!("Step: lead {id}, agent claude, round 01, accepted\n"),
+        format!("Step: closer {id}, agent claude, round 01, started\n"),
+        format!("Step: closer {id}, agent claude, round 01, closed\n"),
+    ] {
+        assert_eq!(all.matches(&step).count(), 1, "{step:?}: {all}");
+    }
+    assert_eq!(all.matches("Run ended:").count(), 1, "{all}");
+}
+
+#[cfg(unix)]
+fn spawn_wait(s: &Supervised, args: &[&str], env: &[(&str, &str)]) -> std::process::Child {
+    s.command(args, env)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn finish_wait(mut child: std::process::Child, limit: Duration) -> String {
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let o = child.wait_with_output().unwrap();
+            panic!(
+                "wait did not return: {}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8(o.stdout).unwrap()
+}
+
+#[cfg(unix)]
+fn still_waiting(child: &mut std::process::Child, span: Duration) -> bool {
+    let deadline = Instant::now() + span;
+    while Instant::now() < deadline {
+        if child.try_wait().unwrap().is_some() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+#[cfg(unix)]
+fn append_cruise_event(s: &Supervised, line: &str) {
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(cruise_dir(s).join("events"))
+        .unwrap();
+    file.write_all(line.as_bytes()).unwrap();
+}
+
+#[cfg(unix)]
+fn held_run(name: &str) -> (Supervised, String) {
+    let (s, id) = wait_setup(name, ONE_DEV);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    (s, id)
+}
+
+#[cfg(unix)]
+fn limit_line(id: &str, agent: &str) -> String {
+    format!("Step: dev {id}, agent {agent}, round 01, usage limit\n")
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_union_of_two_waiters_across_a_reason_and_a_wake_prints_every_step_once() {
+    let (s, id) = held_run("cruise-wait-union");
+    let env = [WAKE_TEST_ENV, ("BLT_LOOP_TEST_WAKE_SECONDS", "5")];
+    let args = ["navigate", "cruise", "--wait", "--wake", "1"];
+    let mut one = spawn_wait(&s, &args, &env[1..]);
+    let mut two = spawn_wait(&s, &args, &env[1..]);
+    std::thread::sleep(Duration::from_millis(800));
+    let first_limit = limit_line(&id, "claude");
+    append_cruise_event(&s, &first_limit);
+    let quick = Duration::from_secs(3);
+    let (returned, mut waiting) = loop {
+        if one.try_wait().unwrap().is_some() {
+            break (one, two);
+        }
+        if two.try_wait().unwrap().is_some() {
+            break (two, one);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(still_waiting(&mut waiting, Duration::from_millis(300)));
+    let step = format!("Step: dev {id}, agent claude, round 01, handoff written\n");
+    append_cruise_event(&s, &step);
+    let first = finish_wait(returned, quick);
+    assert!(first.starts_with("Reason: usage limit\n"), "{first}");
+    let woke = finish_wait(waiting, Duration::from_secs(10));
+    assert!(woke.starts_with("Reason: wake. "), "{woke}");
+    assert_eq!(woke.lines().count(), 1, "{woke}");
+    let second_limit = limit_line(&id, "codex");
+    append_cruise_event(&s, &second_limit);
+    let last = s.ok(&["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    let all = format!("{first}{woke}{last}");
+    for line in [&first_limit, &step, &second_limit] {
+        assert_eq!(all.matches(line.as_str()).count(), 1, "{line:?}: {all}");
+    }
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_second_waiter_keeps_waiting_for_a_later_reason_and_both_name_a_reason() {
+    let (s, id) = held_run("cruise-wait-later-reason");
+    let args = ["navigate", "cruise", "--wait", "--wake", "off"];
+    let one = spawn_wait(&s, &args, &[]);
+    let two = spawn_wait(&s, &args, &[]);
+    std::thread::sleep(Duration::from_millis(800));
+    append_cruise_event(&s, &limit_line(&id, "claude"));
+    std::thread::sleep(Duration::from_millis(1500));
+    append_cruise_event(&s, &limit_line(&id, "codex"));
+    let outs = [
+        finish_wait(one, Duration::from_secs(20)),
+        finish_wait(two, Duration::from_secs(20)),
+    ];
+    for out in &outs {
+        assert!(out.starts_with("Reason: usage limit\n"), "{out}");
+    }
+    let claude = limit_line(&id, "claude");
+    let codex = limit_line(&id, "codex");
+    let all = outs.concat();
+    assert_eq!(all.matches(claude.as_str()).count(), 1, "{all}");
+    assert_eq!(all.matches(codex.as_str()).count(), 1, "{all}");
+    assert_ne!(
+        outs[0].contains(&claude),
+        outs[1].contains(&claude),
+        "{all}"
+    );
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_with_a_closed_stdout_loses_no_stop() {
+    let (s, id) = wait_setup("cruise-wait-closed-stdout", ONE_DEV);
+    let mut child = spawn_wait(
+        &s,
+        &["navigate", "cruise", &id, "--wait"],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    drop(child.stdout.take());
+    let status = child.wait().unwrap();
+    assert!(!status.success(), "the write to a closed stdout must fail");
+    let again = s.ok(&["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    assert!(again.starts_with("Reason: stop\n"), "{again}");
+    assert!(again.contains(&format!("Stop: {id} round 01")), "{again}");
+    let third = finish_wait(
+        spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]),
+        Duration::from_secs(20),
+    );
+    assert!(third.starts_with("Reason: stop\n"), "{third}");
+    assert!(third.contains(&id), "{third}");
+}
+
+#[cfg(unix)]
+fn last_line(out: &str) -> &str {
+    out.lines().last().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_after_an_ended_run_starts_with_the_reason_and_ends_with_next() {
+    let (s, id) = wait_setup("cruise-wait-ended-before", ONE_DEV);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    wait_until("run end", || cruise_dir(&s).join("end").is_file());
+    let out = s.ok(&["navigate", "cruise", "--wait"], &[]);
+    assert!(out.starts_with("Reason: closed, end\n"), "{out}");
+    assert_eq!(last_line(&out), "Next: none", "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_second_waiter_at_the_end_of_a_run_names_the_reason() {
+    let (s, id) = wait_setup("cruise-wait-second-at-end", ONE_DEV);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    wait_until("run end", || cruise_dir(&s).join("end").is_file());
+    let gate = s.root.join("end-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let env = [("BLT_LOOP_TEST_END_GATE", gate.to_str().unwrap())];
+    let args = ["navigate", "cruise", "--wait", "--wake", "off"];
+    let one = spawn_wait(&s, &args, &env);
+    let two = spawn_wait(&s, &args, &env);
+    wait_until("gate ready", || gate.join("ready").is_file());
+    std::thread::sleep(Duration::from_millis(500));
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let outs = [
+        finish_wait(one, Duration::from_secs(20)),
+        finish_wait(two, Duration::from_secs(20)),
+    ];
+    for out in &outs {
+        assert!(out.starts_with("Reason: "), "{out}");
+        assert_eq!(last_line(out), "Next: none", "{out}");
+    }
+    assert!(
+        outs.iter().any(|out| out == "Reason: end\nNext: none\n"),
+        "{outs:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_for_a_closed_id_starts_with_the_reason_and_ends_with_next() {
+    let (s, id) = wait_setup("cruise-wait-closed-id", ONE_DEV);
+    s.ok(&["navigate", "cruise", &id, "--wait"], &[]);
+    let out = s.ok(&["navigate", "cruise", &id, "--wait"], &[]);
+    assert_eq!(
+        out,
+        format!("Reason: closed\nClosed, not added: {id}\nNext: none\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_that_replaces_an_unread_end_starts_with_the_reason() {
+    let (s, id) = wait_setup("cruise-wait-old-end", ONE_DEV);
+    let next = s.add("Wait replacement");
+    cruise_prepare(&s, &next);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:2"), ("BLT_LOOP_WAIT", "1")],
+    );
+    wait_until("run end", || cruise_dir(&s).join("end").is_file());
+    let out = s.ok(&["navigate", "cruise", &next, "--wait"], &[]);
+    assert!(out.starts_with("Reason: closed, end\n"), "{out}");
+    assert!(out.contains("Run:"), "{out}");
+    assert!(last_line(&out).starts_with("Next: "), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wake_with_start_lines_starts_with_the_reason_and_ends_with_next() {
+    let (s, id) = wait_setup("cruise-wait-wake-prefix", ONE_DEV);
+    let out = s.ok(
+        &["navigate", "cruise", &id, "--wait", "--wake", "7"],
+        &[("CRUISE_GATE", "dev"), WAKE_TEST_ENV],
+    );
+    assert!(
+        out.starts_with("Reason: wake. Nothing needs an answer.\n"),
+        "{out}"
+    );
+    assert!(out.contains("Run:"), "{out}");
+    assert_eq!(
+        last_line(&out),
+        "Next: run blt-loop navigate cruise --wait --wake 7 again",
+        "{out}"
+    );
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_at_once_for_a_stop_that_was_printed_and_not_answered() {
+    let (s, id) = wait_setup("cruise-wait-printed-stop", ONE_DEV);
+    let first = s.ok(
+        &["navigate", "cruise", &id, "--wait"],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(first.starts_with("Reason: stop\n"), "{first}");
+    let out = finish_wait(
+        spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]),
+        Duration::from_secs(20),
+    );
+    assert!(out.starts_with("Reason: stop\n"), "{out}");
+    assert!(out.contains(&id), "{out}");
+    assert!(
+        last_line(&out).starts_with("Next: answer each stop"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_goes_on_while_another_issue_moves_and_the_wake_names_the_stopped_one() {
+    let s = cruise_setup("cruise-wait-stopped-and-moving", &["claude"], ONE_DEV);
+    let stopped = s.add("Wait stopped");
+    let moving = s.add("Wait moving");
+    cruise_prepare(&s, &stopped);
+    cruise_prepare(&s, &moving);
+    let gate = format!("dev:{moving}");
+    let env = [
+        ("CRUISE_CHANGES_ID", stopped.as_str()),
+        ("CRUISE_GATE", gate.as_str()),
+    ];
+    let first = s.ok(
+        &[
+            "navigate", "cruise", &stopped, &moving, "--wait", "--wake", "off",
+        ],
+        &env,
+    );
+    assert!(first.starts_with("Reason: stop\n"), "{first}");
+    assert!(
+        first.contains(&format!("Stop: {stopped} round 01")),
+        "{first}"
+    );
+    let mut waiting = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    assert!(still_waiting(&mut waiting, Duration::from_secs(2)));
+    let woke = s.ok(
+        &["navigate", "cruise", "--wait", "--wake", "1"],
+        &[WAKE_TEST_ENV],
+    );
+    assert!(woke.starts_with("Reason: wake. "), "{woke}");
+    assert!(woke.contains(&stopped), "{woke}");
+    assert!(!woke.contains("Nothing needs an answer"), "{woke}");
+    assert!(!woke.contains(&moving), "{woke}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    let _ = finish_wait(waiting, Duration::from_secs(20));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_two_waiters_and_one_message_return_it_once() {
+    let (s, id) = wait_setup("cruise-wait-one-message", ONE_DEV);
+    let base = s.main.parent().unwrap().to_path_buf();
+    let other = base.join("other-one-message-proj");
+    init_blt_repo(&other);
+    let shared_dir = base.join("one-message-shared");
+    let run_nav = |dir: &Path, args: &[&str]| {
+        let mut full = vec!["navigate"];
+        full.extend_from_slice(args);
+        let mut cmd = loop_command(dir, &full, true);
+        cmd.env("HOME", s.root.join("home"))
+            .env(
+                "XDG_CONFIG_HOME",
+                s.loop_file().parent().unwrap().parent().unwrap(),
+            )
+            .env("XDG_STATE_HOME", s.root.join("state"));
+        let o = cmd.output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{args:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    run_nav(&s.main, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["talk", "free"]);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let args = ["navigate", "cruise", "--wait", "--wake", "off"];
+    let mut one = spawn_wait(&s, &args, &[]);
+    let mut two = spawn_wait(&s, &args, &[]);
+    std::thread::sleep(Duration::from_millis(800));
+    run_nav(&other, &["say", "one ping"]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while one.try_wait().unwrap().is_none() && two.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "no waiter returned");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (done, mut rest) = if one.try_wait().unwrap().is_some() {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert!(still_waiting(&mut rest, Duration::from_secs(1)));
+    let out = finish_wait(done, Duration::from_secs(5));
+    assert!(out.starts_with("Reason: message\n"), "{out}");
+    assert!(out.contains("one ping"), "{out}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    let tail = finish_wait(rest, Duration::from_secs(20));
+    assert!(!tail.contains("one ping"), "{tail}");
+    assert!(tail.starts_with("Reason: end"), "{tail}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_starts_a_dead_driver_again_and_the_run_goes_on_without_a_wake() {
+    let (s, id) = wait_setup("cruise-wait-dead-driver", ONE_DEV);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_SLEEP", "dev:3"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let waiter = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    std::thread::sleep(Duration::from_millis(500));
+    let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    wait_until("driver gone", || gone(&pid.to_string()));
+    let out = finish_wait(waiter, Duration::from_secs(60));
+    assert!(out.starts_with("Reason: "), "{out}");
+    assert!(!out.contains("Reason: wake"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert_eq!(last_line(&out), "Next: none", "{out}");
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_closed_when_one_issue_closes_and_the_other_runs() {
+    let s = cruise_setup("cruise-wait-one-closes", &["claude"], ONE_DEV);
+    let first = s.add("Wait first");
+    let second = s.add("Wait second");
+    cruise_prepare(&s, &first);
+    cruise_prepare(&s, &second);
+    let gate = format!("dev:{second}");
+    let out = s.ok(
+        &[
+            "navigate", "cruise", &first, &second, "--wait", "--wake", "off",
+        ],
+        &[("CRUISE_GATE", gate.as_str())],
+    );
+    assert!(out.starts_with("Reason: closed\n"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "Step: closer {first}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("Run ended:"), "{out}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_returns_end_without_closed_after_the_run_is_stopped() {
+    let (s, _id) = held_run("cruise-wait-stopped-run");
+    let waiter = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    std::thread::sleep(Duration::from_millis(800));
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    let out = finish_wait(waiter, Duration::from_secs(20));
+    assert!(out.starts_with("Reason: end\n"), "{out}");
+    assert!(!out.starts_with("Reason: end, closed"), "{out}");
+    assert!(!out.contains(", closed\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_with_a_pipe_nobody_reads_does_not_stop_the_issue() {
+    let (s, id) = held_run("cruise-wait-unread-pipe");
+    let mut waiter = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    std::thread::sleep(Duration::from_millis(800));
+    let mut filler = String::new();
+    for index in 0..1500 {
+        filler.push_str(&format!("Step: filler {index:05} {}\n", "x".repeat(80)));
+    }
+    append_cruise_event(&s, &filler);
+    append_cruise_event(&s, &limit_line(&id, "claude"));
+    assert!(still_waiting(&mut waiter, Duration::from_secs(2)));
+    open_gate(&s);
+    wait_until("the issue goes on while the pipe is unread", || {
+        cruise_dir(&s).join("end").is_file()
+    });
+    let output = waiter.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let first = String::from_utf8(output.stdout).unwrap();
+    assert!(first.starts_with("Reason: usage limit\n"), "{first}");
+    let last = s.ok(&["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    let all = format!("{first}{last}");
+    for index in [0, 750, 1499] {
+        let line = format!("Step: filler {index:05} ");
+        assert_eq!(all.matches(&line).count(), 1, "{line}");
+    }
+    assert_eq!(
+        all.matches(limit_line(&id, "claude").as_str()).count(),
+        1,
+        "{all}"
+    );
+    assert!(all.contains(&format!("Step: closer {id}")), "{last}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_wait_without_a_stop_calls_blt_only_a_few_times() {
+    let (s, _id) = wait_setup("cruise-wait-few-blt-calls", ONE_DEV);
+    let exe = shell_path(Path::new(env!("CARGO_BIN_EXE_blt")));
+    install_test_bin(
+        &s,
+        "blt",
+        &format!(
+            "#!/bin/sh\nif [ -n \"${{BLT_TEST_BLT_TRACE:-}}\" ]; then printf '%s\\n' \"$*\" >> \"$BLT_TEST_BLT_TRACE\"; fi\nexec '{exe}' \"$@\"\n"
+        ),
+    );
+    let (id, trace) = (s.add("Few calls"), s.root.join("blt-trace"));
+    cruise_prepare(&s, &id);
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let out = finish_wait(
+        spawn_wait(
+            &s,
+            &["navigate", "cruise", "--wait", "--wake", "1"],
+            &[
+                ("BLT_TEST_BLT_TRACE", trace.to_str().unwrap()),
+                ("BLT_LOOP_TEST_WAKE_SECONDS", "10"),
+            ],
+        ),
+        Duration::from_secs(30),
+    );
+    assert!(out.starts_with("Reason: wake. "), "{out}");
+    let calls = fs::read_to_string(&trace).unwrap_or_default();
+    assert!(calls.lines().count() <= 4, "{calls}");
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
 }

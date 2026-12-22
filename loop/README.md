@@ -807,6 +807,12 @@ the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so.
 
+Only one machine may write project or shared navigator notes at a time. To
+hand notes to another machine, stop the navigator, commit and push the notes,
+then pull on the other machine before starting its navigator. The note locks
+and `blt-loop navigate inbox --wait` coordinate one machine only, so they do
+not protect parallel writers on separate machines.
+
 When shared notes are configured (`blt-loop navigate shared DIR`, or
 `blt-loop navigate shared --no` to refuse), start and load also show their
 index, open threads and unread messages. When project notes exist and shared

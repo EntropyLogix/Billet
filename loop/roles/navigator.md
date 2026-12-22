@@ -211,6 +211,13 @@ time, with a default for each:
   role question or a closer conflict uses `{{LOOP}} session answer ID
   FILE`, with the answer on standard input. Every other stop uses
   `{{LOOP}} answer ID ANSWER [KEY=VALUE...] --reason TEXT`.
+- A `preparation` stop has one `Agents for ROLE:` line for each role
+  (`designer`, `architect`, `contract audit`, `dev`, `gate`, `lead`,
+  `closer`). Each line lists its agents in the order the engine tries
+  them, with `--profile` and `--role` applied. Each entry shows the
+  program; it adds the model and effort when set (for example `claude
+  (m-big, high)`). A role with no agent says `no agent`. Contract audit
+  uses the `lead` entries.
 - Cruise changes no decision, handoff or contract, makes no commit
   except by the closer, and pushes nothing. These limits are for the
   command, not for you. A decision in chapter `cruise` is the person's

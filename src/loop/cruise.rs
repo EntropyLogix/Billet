@@ -794,6 +794,7 @@ struct PlannedChange {
     state: SessionState,
     combined: Vec<u8>,
     engine_bytes: Option<Vec<u8>>,
+    stop_bytes: Option<Vec<u8>>,
     changed_line: String,
 }
 
@@ -1205,6 +1206,7 @@ fn running_run(
                     return Ok(agent_denial(&file.path, &problems, loop_name));
                 }
                 let changed = changed_line(&state, &fresh, &id)?;
+                let stop_bytes = engine::refreshed_preparation_stop_bytes(&state, &table_bytes)?;
                 let mut settings = state.settings();
                 if let Some(name) = options.profile.as_deref() {
                     session_state::put_setting(&mut settings, "profile", name);
@@ -1230,6 +1232,7 @@ fn running_run(
                         state,
                         combined,
                         engine_bytes,
+                        stop_bytes,
                         changed_line: changed,
                     },
                 );
@@ -1244,6 +1247,14 @@ fn running_run(
             ));
             if let Some(bytes) = &change.engine_bytes {
                 let path = engine::progress_file(&change.state);
+                writes.push(session_state::PendingWrite {
+                    temp: loop_tmp(&path),
+                    path,
+                    content: session_state::WriteContent::Bytes(bytes.clone()),
+                });
+            }
+            if let Some(bytes) = &change.stop_bytes {
+                let path = engine::stop_path(&change.state);
                 writes.push(session_state::PendingWrite {
                     temp: loop_tmp(&path),
                     path,

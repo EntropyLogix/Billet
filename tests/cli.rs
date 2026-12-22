@@ -68081,6 +68081,312 @@ fn loop_engine_preparation_stops_and_answers() {
 
 #[cfg(unix)]
 #[test]
+fn loop_engine_preparation_stop_shows_role_agents() {
+    let s = cruise_setup(
+        "engine-prep-agents-profile",
+        &["claude", "codex", "agy"],
+        r#"[{"agent":"claude","model":"m-dev1","effort":"low"},{"agent":"codex","model":"m-dev2","effort":"low"}]"#,
+    );
+    set_profile_value(&s, |value| {
+        let profile = &mut value["supervisor"]["profiles"]["one"];
+        profile["designer"] = json!([
+            {"agent": "claude", "model": "m-des1", "effort": "high"},
+            {"agent": "claude", "model": "m-des2", "effort": "low"}
+        ]);
+        profile["architect"] = json!({"agent": "agy", "model": "m-arc", "effort": ""});
+        profile["audit"]["lead"] = json!([
+            {"agent": "agy", "model": "m-lead1", "effort": "high"},
+            {"agent": "codex", "model": "m-lead2", "effort": "low"}
+        ]);
+        profile["closer"] = json!({"agent": "codex", "model": "m-clo", "effort": "low"});
+    });
+    let id = s.add("Prep agents profile");
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 00: preparation\n  Designer: not reviewed\n  Architect: not reviewed\n  Contract audit: none\n  Agents for designer: claude (m-des1, high), claude (m-des2, low)\n  Agents for architect: agy (m-arc)\n  Agents for contract audit: agy (m-lead1, high), codex (m-lead2, low)\n  Agents for dev: claude (m-dev1, low), codex (m-dev2, low)\n  Agents for gate: no agent\n  Agents for lead: agy (m-lead1, high), codex (m-lead2, low)\n  Agents for closer: codex (m-clo, low)\n"
+        )),
+        "{out}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+
+    let s = cruise_setup(
+        "engine-prep-agents-options",
+        &["claude", "codex", "agy"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    let mut profile = named_profile("a", json!("a"), "a", "a");
+    profile["gate"] = json!("a");
+    let file = cruise_named_file(
+        &[
+            ("a", "claude", "m-a"),
+            ("b", "codex", "m-b"),
+            ("c", "agy", "m-c"),
+        ],
+        json!({"one": profile}),
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Prep agents options");
+    let out = s.ok(
+        &[
+            "navigate",
+            "cruise",
+            &id,
+            "--profile",
+            "one",
+            "--role",
+            "designer=b,a",
+            "--role",
+            "dev=b,a",
+            "--role",
+            "gate=c",
+            "--role",
+            "lead=c,b",
+        ],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 00: preparation\n  Designer: not reviewed\n  Architect: not reviewed\n  Contract audit: none\n  Agents for designer: codex (m-b, low), claude (m-a, low)\n  Agents for architect: claude (m-a, low)\n  Agents for contract audit: agy (m-c, low), codex (m-b, low)\n  Agents for dev: codex (m-b, low), claude (m-a, low)\n  Agents for gate: agy (m-c, low)\n  Agents for lead: agy (m-c, low), codex (m-b, low)\n  Agents for closer: claude (m-a, low)\n"
+        )),
+        "{out}"
+    );
+    let stopped = s.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+
+    let off = s.add("Prep agents gate off");
+    let out = s.ok(
+        &["navigate", "cruise", &off, "--role", "gate=none"],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(out.contains("  Agents for gate: no agent\n"), "{out}");
+    let stopped = s.ok(&["navigate", "cruise", "stop", &off], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = s.ok(&["navigate", "cruise"], &[]);
+
+    let plain = cruise_setup(
+        "engine-prep-agents-plain",
+        &["claude"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    plain.write_loop_file("{}");
+    let id = plain.add("Prep agents plain");
+    let out = plain.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT), ("CLAUDECODE", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Stop: {id} round 00: preparation\n  Designer: not reviewed\n  Architect: not reviewed\n  Contract audit: none\n  Agents for designer: claude\n  Agents for architect: claude\n  Agents for contract audit: claude\n  Agents for dev: claude\n  Agents for gate: no agent\n  Agents for lead: claude\n  Agents for closer: claude\n"
+        )),
+        "{out}"
+    );
+    let stopped = plain.ok(&["navigate", "cruise", "stop", &id], &[]);
+    assert!(stopped.contains("Next: none\n"), "{stopped}");
+    let _ = plain.ok(&["navigate", "cruise"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_preparation_stop_updates_agents_on_change() {
+    let s = cruise_setup(
+        "engine-prep-agents-change-role",
+        &["claude", "codex", "agy"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("c", json!("c"), "c", "c")
+    });
+    let file = cruise_named_file(
+        &[
+            ("a", "claude", "m-a"),
+            ("b", "codex", "m-b"),
+            ("c", "agy", "m-c"),
+        ],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Prep agents role change");
+    let first = s.ok(
+        &["navigate", "cruise", &id, "--role", "dev=b"],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        first.contains("  Agents for dev: codex (m-b, low)\n"),
+        "{first}"
+    );
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "dev=c"],
+        &[("BLT_LOOP_WAIT", "5")],
+    );
+    assert!(
+        changed.contains("  Agents for dev: agy (m-c, low)\n"),
+        "{changed}"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains("  Agents for dev: agy (m-c, low)\n"),
+        "{status}"
+    );
+    let _ = s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=no",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+            "--reason",
+            "ready",
+        ],
+        &[],
+    );
+    wait_until("dev agy started after role change", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev agy {id}\n"))
+    });
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert!(!calls.contains(&format!("dev codex {id}\n")), "{calls}");
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+
+    let s = cruise_setup(
+        "engine-prep-agents-change-profile",
+        &["claude", "codex", "agy"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("c", json!("c"), "c", "c")
+    });
+    let file = cruise_named_file(
+        &[
+            ("a", "claude", "m-a"),
+            ("b", "codex", "m-b"),
+            ("c", "agy", "m-c"),
+        ],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Prep agents profile change");
+    let first = s.ok(
+        &["navigate", "cruise", &id, "--profile", "one"],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        first.contains("  Agents for dev: claude (m-a, low)\n"),
+        "{first}"
+    );
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--profile", "two"],
+        &[("BLT_LOOP_WAIT", "5")],
+    );
+    assert!(
+        changed.contains("  Agents for dev: agy (m-c, low)\n"),
+        "{changed}"
+    );
+    assert!(
+        changed.contains("  Agents for closer: agy (m-c, low)\n"),
+        "{changed}"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains("  Agents for dev: agy (m-c, low)\n"),
+        "{status}"
+    );
+    assert!(
+        status.contains("  Agents for closer: agy (m-c, low)\n"),
+        "{status}"
+    );
+    let _ = s.ok(
+        &[
+            "answer",
+            &id,
+            "prepare",
+            "designer=no",
+            "architect=no",
+            "contract-audit=no",
+            "auditors=lead",
+            "--reason",
+            "ready",
+        ],
+        &[],
+    );
+    wait_until("dev agy started after profile change", || {
+        fs::read_to_string(s.root.join("cruise-calls"))
+            .unwrap_or_default()
+            .contains(&format!("dev agy {id}\n"))
+    });
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
+    assert!(!calls.contains(&format!("dev claude {id}\n")), "{calls}");
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_engine_role_change_keeps_agents_off_other_stops() {
+    let s = cruise_setup(
+        "engine-role-change-other-stop",
+        &["claude", "codex", "agy"],
+        r#"{"agent":"claude","model":"m-dev","effort":"low"}"#,
+    );
+    let profiles = json!({
+        "one": named_profile("a", json!("a"), "a", "a"),
+        "two": named_profile("c", json!("c"), "c", "c")
+    });
+    let file = cruise_named_file(
+        &[
+            ("a", "claude", "m-a"),
+            ("b", "codex", "m-b"),
+            ("c", "agy", "m-c"),
+        ],
+        profiles,
+        json!("one"),
+    );
+    s.write_loop_file(&file);
+    let id = s.add("Role change other stop");
+    s.blt_ok(&["claim", &id, "--by", "dev"]);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("BLT_LOOP_WAIT", LONG_WAIT)],
+    );
+    assert!(
+        first.contains(&format!(
+            "Stop: {id} round 00: auditors\n  Preparation: none\n"
+        )),
+        "{first}"
+    );
+    let changed = s.ok(
+        &["navigate", "cruise", &id, "--role", "dev=c"],
+        &[("BLT_LOOP_WAIT", "5")],
+    );
+    assert!(
+        changed.contains(&format!("  {id}  stop: auditors; dev=c\n")),
+        "{changed}"
+    );
+    assert!(!changed.contains("Agents for "), "{changed}");
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!("Stop: {id} round 00: auditors\n")),
+        "{status}"
+    );
+    assert!(!status.contains("Agents for "), "{status}");
+    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_engine_auditors_after_preparation_and_first_part() {
     let s = cruise_setup(
         "engine-auditors",

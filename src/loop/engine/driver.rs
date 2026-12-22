@@ -1397,6 +1397,7 @@ impl Driver {
                     if let Some(prepared) = &prep {
                         lines.push(format!("Preparation: {prepared}"));
                     }
+                    lines.extend(engine::preparation_role_lines(&state.table_bytes()));
                     let stop = engine::answer_stop(
                         &issue,
                         &self.loop_name,

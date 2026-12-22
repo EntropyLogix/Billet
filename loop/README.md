@@ -207,6 +207,14 @@ status ID`:
   then the lead) for large or risky work, else `lead`. Every rework round
   runs the same auditors.
 
+The `preparation` stop has one `Agents for ROLE:` line for each role
+(`designer`, `architect`, `contract audit`, `dev`, `gate`, `lead`,
+`closer`). Each line lists its agents in the order the engine tries
+them, with `--profile` and `--role` applied. Each entry shows the
+program; it adds the model and effort when set (for example `claude
+(m-big, high)`). A role with no agent says `no agent`. Contract audit
+uses the `lead` entries.
+
 Answer `done` for finished work: a designer or architect with `reviewed`
 is done, unless `Contract audit:` says `changes needed`, has no later note of
 that role, and `Next:` names that role. A contract audit with `no

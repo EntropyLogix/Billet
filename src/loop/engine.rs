@@ -1913,6 +1913,70 @@ pub(crate) fn table_settings(table: &[u8], key: &str) -> Vec<Setting> {
     out
 }
 
+fn format_agent(setting: &Setting) -> String {
+    match (setting.model.is_empty(), setting.effort.is_empty()) {
+        (true, true) => setting.agent.clone(),
+        (false, true) => format!("{} ({})", setting.agent, setting.model),
+        (true, false) => format!("{} ({})", setting.agent, setting.effort),
+        (false, false) => format!("{} ({}, {})", setting.agent, setting.model, setting.effort),
+    }
+}
+
+pub(crate) fn preparation_role_lines(table: &[u8]) -> Vec<String> {
+    [
+        ("designer", "designer"),
+        ("architect", "architect"),
+        ("contract audit", "lead"),
+        ("dev", "dev"),
+        ("gate", "gate"),
+        ("lead", "lead"),
+        ("closer", "closer"),
+    ]
+    .into_iter()
+    .map(|(role, key)| {
+        let agents: Vec<String> = table_settings(table, key)
+            .into_iter()
+            .map(|setting| format_agent(&setting))
+            .collect();
+        if agents.is_empty() {
+            format!("Agents for {role}: no agent")
+        } else {
+            format!("Agents for {role}: {}", agents.join(", "))
+        }
+    })
+    .collect()
+}
+
+pub(crate) fn refreshed_preparation_stop_bytes(
+    state: &SessionState,
+    table: &[u8],
+) -> io::Result<Option<Vec<u8>>> {
+    if answer_path(state).is_file() {
+        return Ok(None);
+    }
+    let Some(mut stop) = read_stop(state) else {
+        return Ok(None);
+    };
+    if stop.kind != "preparation" {
+        return Ok(None);
+    }
+    let mut lines: Vec<String> = stop
+        .lines
+        .iter()
+        .filter(|line| !line.starts_with("Agents for "))
+        .cloned()
+        .collect();
+    lines.extend(preparation_role_lines(table));
+    if lines == stop.lines {
+        return Ok(None);
+    }
+    stop.lines = lines;
+    stop.occurrence = new_stop_occurrence();
+    serde_json::to_vec(&stop.to_value())
+        .map(Some)
+        .map_err(io::Error::other)
+}
+
 pub(crate) fn extra_role_keys(table: &[u8]) -> Vec<String> {
     let mut keys: Vec<(u64, String)> = Vec::new();
     for line in text::lines(session_state::role_table_part(table)) {
@@ -2741,7 +2805,7 @@ fn write_ended_run_file(state: &SessionState) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{new_run_id, wait_seconds_from};
+    use super::{new_run_id, preparation_role_lines, wait_seconds_from};
 
     const EXPECTED_DEFAULT_WAIT_SECONDS: u64 = 9 * 60;
 
@@ -2767,5 +2831,28 @@ mod tests {
     #[test]
     fn wait_seconds_uses_the_named_default_without_an_environment_value() {
         assert_eq!(wait_seconds_from(None), EXPECTED_DEFAULT_WAIT_SECONDS);
+    }
+
+    #[test]
+    fn preparation_role_lines_show_model_and_effort_when_set() {
+        let table = b"\
+designer\tclaude\tm-big\thigh\n\
+designer\tclaude\tm-small\tlow\n\
+architect\tagy\tm-arc\t\n\
+dev\tcodex\t\thigh\n\
+lead\tclaude\tm-lead\tmedium\n\
+closer\tclaude\t\t\n";
+        assert_eq!(
+            preparation_role_lines(table),
+            vec![
+                "Agents for designer: claude (m-big, high), claude (m-small, low)",
+                "Agents for architect: agy (m-arc)",
+                "Agents for contract audit: claude (m-lead, medium)",
+                "Agents for dev: codex (high)",
+                "Agents for gate: no agent",
+                "Agents for lead: claude (m-lead, medium)",
+                "Agents for closer: claude",
+            ]
+        );
     }
 }

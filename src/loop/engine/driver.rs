@@ -969,6 +969,17 @@ impl Driver {
             let log = dir.join("log");
             {
                 if let Some(limit) = crate::usage::usage_limit(&log) {
+                    let used_setting = Setting {
+                        agent: agent.clone(),
+                        model: issue::value(&info, "model").unwrap_or_default(),
+                        effort: issue::value(&info, "effort").unwrap_or_default(),
+                        peak: None,
+                    };
+                    let mark = limit
+                        .reset_at
+                        .map(|reset| reset.to_string())
+                        .unwrap_or_else(|| "1".to_string());
+                    engine::progress_set(&state, &used_key(&role, &round, &used_setting), &mark)?;
                     let line = step_text(
                         engine::role_label(&role),
                         &issue.id,
@@ -981,17 +992,6 @@ impl Driver {
                     if role == "closer" {
                         let _ = close_lock::release_run(&issue.root, &issue.id);
                     }
-                    let used_setting = Setting {
-                        agent: agent.clone(),
-                        model: issue::value(&info, "model").unwrap_or_default(),
-                        effort: issue::value(&info, "effort").unwrap_or_default(),
-                        peak: None,
-                    };
-                    let mark = limit
-                        .reset_at
-                        .map(|reset| reset.to_string())
-                        .unwrap_or_else(|| "1".to_string());
-                    engine::progress_set(&state, &used_key(&role, &round, &used_setting), &mark)?;
                     continue;
                 }
             }

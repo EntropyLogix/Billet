@@ -13819,13 +13819,20 @@ pi_agent_end() {
   fi
 }
 print_usage_limit() {
-  if [ "$name" = pi ]; then
+  if [ -n "${CRUISE_LIMIT_FILE:-}" ]; then
+    cat "$CRUISE_LIMIT_FILE" >&2
+  elif [ "$name" = pi ]; then
     printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You'"'"'ve hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}'
     printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"You'"'"'ve hit your 5-hour limit\",\"type\":\"rate_limit_error\"}"}}'
     pi_agent_end
     printf '%s\n' '{"type":"agent_settled","aborted":false}'
   elif [ "$name" = devin ]; then
     echo "Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch to a different model. Your limit will reset in 11 minutes (at 14:16 UTC)." >&2
+  elif [ "$name" = agy ]; then
+    printf '%s\n' '{"event":"step_update","step_update":{"state":"DONE","step_type":"error_message"}}'
+    echo "error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h23m12s." >&2
+    printf '%s\n' 'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h23m12s.","status":"RESOURCE_EXHAUSTED","error_code":429,"code_kind":"http","retryable":true,"error_id":"2491316e-2f56-49b8-bccc-9c2e3a60cb76-48"}'
+    printf '%s\n' '{"event":"result","result":{"conversation_id":"cd94d185-4f51-463e-b9b3-4e9732975622","status":"ERROR","response":"","error":"Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h23m12s.","duration_seconds":270.5,"num_turns":1,"usage":{"input_tokens":10,"output_tokens":5},"finished_reason":"error"}}'
   else
     echo "usage limit reached" >&2
   fi
@@ -13882,7 +13889,7 @@ done
 for pair in ${CRUISE_LIMIT:-}; do
   if [ "$pair" = "$role:$name" ]; then
     print_usage_limit
-    exit 0
+    exit "${CRUISE_LIMIT_EXIT:-0}"
   fi
 done
 for pair in ${CRUISE_QUOTED_LIMIT:-}; do
@@ -13893,8 +13900,12 @@ for pair in ${CRUISE_QUOTED_LIMIT:-}; do
 done
 for pair in ${CRUISE_FAIL_ALWAYS:-}; do
   if [ "$pair" = "$role:$name" ]; then
-    echo "the selected model is not available" >&2
-    exit 1
+    if [ -n "${CRUISE_FAIL_FILE:-}" ]; then
+      cat "$CRUISE_FAIL_FILE" >&2
+    else
+      echo "the selected model is not available" >&2
+    fi
+    exit "${CRUISE_FAIL_EXIT:-1}"
   fi
 done
 for pair in ${CRUISE_SLEEP:-}; do
@@ -14908,6 +14919,733 @@ fn loop_cruise_uses_the_next_agent_after_a_devin_usage_limit() {
 
 #[cfg(unix)]
 #[test]
+fn loop_cruise_uses_the_next_agent_after_an_agy_usage_limit() {
+    let dev = r#"[{"agent":"agy","model":"gemini-helium-high","effort":"high"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("cruise-agy-limit-next", &["agy", "codex", "claude"], dev);
+    let id = s.add("Antigravity limit next");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_LIMIT", "dev:agy"),
+            ("CRUISE_LIMIT_EXIT", "3"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
+        ],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent agy, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains("retry after exit code"),
+        "agy must not be retried: {out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent codex, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: closer {id}, agent claude, round 01, closed\n"
+        )),
+        "{out}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev agy {id}\n")).count(),
+        1,
+        "{calls}"
+    );
+    let progress = fs::read_to_string(state_dir_of(&s, &id).join("engine")).unwrap();
+    assert!(
+        progress
+            .lines()
+            .any(|line| { line.starts_with("used2-dev-01-") && line.ends_with("=1797784092") }),
+        "{progress}"
+    );
+}
+
+#[cfg(unix)]
+struct CruiseLimitCase<'a> {
+    name: &'a str,
+    agent: &'a str,
+    next: &'a str,
+    log_text: &'a str,
+    exit_code: &'a str,
+    now: &'a str,
+    tz: &'a str,
+    expected_mark: &'a str,
+}
+
+#[cfg(unix)]
+fn assert_cruise_limit_case(case: CruiseLimitCase<'_>) {
+    let CruiseLimitCase {
+        name,
+        agent,
+        next,
+        log_text,
+        exit_code,
+        now,
+        tz,
+        expected_mark,
+    } = case;
+    let dev = format!(
+        r#"[{{"agent":"{agent}","model":"m1","effort":"low"}},{{"agent":"{next}","model":"m2","effort":"low"}}]"#
+    );
+    let s = cruise_setup(name, &[agent, next, "claude"], &dev);
+    let fixture = s.root.join("limit.log");
+    fs::write(&fixture, log_text).unwrap();
+    let fixture_str = fixture.to_string_lossy().to_string();
+    let limit_pair = format!("dev:{agent}");
+    let id = s.add(name);
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_LIMIT", &limit_pair),
+            ("CRUISE_LIMIT_FILE", &fixture_str),
+            ("CRUISE_LIMIT_EXIT", exit_code),
+            ("BLT_LOOP_TEST_NOW", now),
+            ("TZ", tz),
+        ],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent {agent}, round 01, usage limit\n"
+        )),
+        "{name}: {out}"
+    );
+    assert!(
+        !out.contains("retry after exit code"),
+        "{name}: retried unexpectedly: {out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent {next}, round 01, handoff written\n"
+        )),
+        "{name}: {out}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed", "{name}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev {agent} {id}\n")).count(),
+        1,
+        "{name}: {calls}"
+    );
+    let progress = fs::read_to_string(state_dir_of(&s, &id).join("engine")).unwrap();
+    assert!(
+        progress.lines().any(|line| {
+            line.starts_with("used2-dev-01-") && line.ends_with(&format!("={expected_mark}"))
+        }),
+        "{name}: expected {expected_mark} in {progress}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_handles_claude_usage_limit_catalog() {
+    let now = "2026-12-20T08:00:00Z";
+    for (name, log, exit, expected) in [
+        (
+            "cat-claude-c1-1010",
+            "You've hit your 5-hour limit · resets 10:10am (Europe/Warsaw) · out of usage credits\n",
+            "1",
+            "1797757800",
+        ),
+        (
+            "cat-claude-c1-1040",
+            "You've hit your 5-hour limit · resets 10:40am (Europe/Warsaw)\n",
+            "1",
+            "1797759600",
+        ),
+        (
+            "cat-claude-c1-1110",
+            "You've hit your 5-hour limit · resets 11:10am (Europe/Warsaw) · out of usage credits\n",
+            "1",
+            "1797761400",
+        ),
+        (
+            "cat-claude-c1-11pm",
+            "You've hit your 5-hour limit · resets 11pm (Europe/Warsaw) · out of usage credits\n",
+            "1",
+            "1797804000",
+        ),
+        (
+            "cat-claude-c1-12pm",
+            "You've hit your 5-hour limit · resets 12pm (Europe/Warsaw)\n",
+            "1",
+            "1797764400",
+        ),
+        (
+            "cat-claude-c1-140am",
+            "You've hit your 5-hour limit · resets 1:40am (Europe/Warsaw)\n",
+            "1",
+            "1797813600",
+        ),
+        (
+            "cat-claude-c1-240pm",
+            "You've hit your 5-hour limit · resets 2:40pm (Europe/Warsaw) · out of usage credits\n",
+            "1",
+            "1797774000",
+        ),
+        (
+            "cat-claude-c1-6pm",
+            "You've hit your 5-hour limit · resets 6pm (Europe/Warsaw) · out of usage credits\n",
+            "1",
+            "1797786000",
+        ),
+        (
+            "cat-claude-c1-740pm",
+            "You've hit your 5-hour limit · resets 7:40pm (Europe/Warsaw) · out of usage credits\n",
+            "1",
+            "1797792000",
+        ),
+        (
+            "cat-claude-c1-840pm",
+            "You've hit your 5-hour limit · resets 8:40pm (Europe/Warsaw)\n",
+            "1",
+            "1797795600",
+        ),
+        (
+            "cat-claude-429-existing",
+            "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Too many requests\"}}\n",
+            "1",
+            "1",
+        ),
+    ] {
+        assert_cruise_limit_case(CruiseLimitCase {
+            name,
+            agent: "claude",
+            next: "codex",
+            log_text: log,
+            exit_code: exit,
+            now,
+            tz: "UTC",
+            expected_mark: expected,
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_does_not_block_claude_when_reset_matches_session_end() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup("cruise-claude-reset-at-end", &["claude", "codex"], dev);
+    let fixture = s.root.join("claude-reset-at-end.log");
+    fs::write(
+        &fixture,
+        "You've hit your 5-hour limit · resets 10:10am (Europe/Warsaw) · out of usage credits\n",
+    )
+    .unwrap();
+    let fixture_str = fixture.to_string_lossy().to_string();
+    let id = s.add("Claude reset at end");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_LIMIT_ONCE", "dev:claude"),
+            ("CRUISE_LIMIT_FILE", &fixture_str),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T09:10:00Z"),
+            ("TZ", "UTC"),
+        ],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("waits until"), "{out}");
+    let info = fs::read_to_string(state_dir_of(&s, &id).join("sessions/01/info")).unwrap();
+    assert!(info.contains("ended=2026-12-20T09:10:00Z\n"), "{info}");
+    let progress = fs::read_to_string(state_dir_of(&s, &id).join("engine")).unwrap();
+    assert!(
+        progress
+            .lines()
+            .any(|line| line.starts_with("used2-dev-01-") && line.ends_with("=1797757800")),
+        "{progress}"
+    );
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(
+        calls.matches(&format!("dev claude {id}\n")).count(),
+        2,
+        "{calls}"
+    );
+    assert_eq!(
+        calls.matches(&format!("dev codex {id}\n")).count(),
+        0,
+        "{calls}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_handles_codex_usage_limit_catalog() {
+    let now = "2026-12-20T08:00:00Z";
+    for (name, log, expected) in [
+        (
+            "cat-codex-x1-owner",
+            "{\"type\":\"error\",\"message\":\"Your workspace is out of credits. Add credits to continue.\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"Your workspace is out of credits. Add credits to continue.\"}}\n",
+            "1",
+        ),
+        (
+            "cat-codex-x2-member",
+            "{\"type\":\"error\",\"message\":\"Your workspace is out of credits. Ask your workspace owner to refill in order to continue.\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"Your workspace is out of credits. Ask your workspace owner to refill in order to continue.\"}}\n",
+            "1",
+        ),
+    ] {
+        assert_cruise_limit_case(CruiseLimitCase {
+            name,
+            agent: "codex",
+            next: "claude",
+            log_text: log,
+            exit_code: "1",
+            now,
+            tz: "Europe/Warsaw",
+            expected_mark: expected,
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_handles_agy_usage_limit_catalog() {
+    let now = "2026-12-20T14:05:00Z";
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-agy-a1-individual",
+        agent: "agy",
+        next: "codex",
+        log_text: concat!(
+            "{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"error_message\"}}\n",
+            "error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m59s.\n",
+            "AGY_ERROR: {\"short_error\":\"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m59s.\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429}\n",
+            "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"\",\"error\":\"Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m59s.\"}}\n",
+        ),
+        exit_code: "3",
+        now,
+        tz: "UTC",
+        expected_mark: "1797784079",
+    });
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-agy-a2-third-party-truncated",
+        agent: "agy",
+        next: "codex",
+        log_text: concat!(
+            "{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"error_message\"}}\n",
+            "error: 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h51m48s. (response may be truncated)\n",
+            "AGY_ERROR: {\"short_error\":\"RESOURCE_EXHAUSTED (code 429): 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h51m48s.\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429}\n",
+            "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"I'll wait for the mutant run to finish.\",\"error\":\"5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h51m48s. (response may be truncated)\"}}\n",
+        ),
+        exit_code: "3",
+        now,
+        tz: "UTC",
+        expected_mark: "1797793008",
+    });
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-agy-a2-third-party",
+        agent: "agy",
+        next: "codex",
+        log_text: concat!(
+            "{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"error_message\"}}\n",
+            "error: 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h51m45s.\n",
+            "AGY_ERROR: {\"short_error\":\"RESOURCE_EXHAUSTED (code 429): 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h51m45s.\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429}\n",
+            "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"\",\"error\":\"5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h51m45s.\"}}\n",
+        ),
+        exit_code: "3",
+        now,
+        tz: "UTC",
+        expected_mark: "1797793005",
+    });
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-agy-a3-third-party-quota-truncated",
+        agent: "agy",
+        next: "codex",
+        log_text: concat!(
+            "{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"error_message\"}}\n",
+            "error: Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 160h47m1s. (response may be truncated)\n",
+            "AGY_ERROR: {\"short_error\":\"RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 160h47m1s.\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429}\n",
+            "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"Now write the lead audit.\\n\",\"error\":\"Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 160h47m1s. (response may be truncated)\"}}\n",
+        ),
+        exit_code: "3",
+        now: "2026-12-22T04:54:36Z",
+        tz: "UTC",
+        expected_mark: "1798494097",
+    });
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-agy-a3-third-party-quota",
+        agent: "agy",
+        next: "codex",
+        log_text: concat!(
+            "{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"error_message\"}}\n",
+            "error: Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 158h39m14s.\n",
+            "AGY_ERROR: {\"short_error\":\"RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 158h39m14s.\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429}\n",
+            "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"\",\"error\":\"Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 158h39m14s.\"}}\n",
+        ),
+        exit_code: "3",
+        now: "2026-12-22T07:02:24Z",
+        tz: "UTC",
+        expected_mark: "1798494098",
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_handles_opencode_usage_limit_catalog() {
+    let now = "2026-12-20T08:00:00Z";
+    for (name, log, expected) in [
+        (
+            "cat-opencode-o1-retry-after",
+            r#"{"type":"error","error":{"type":"provider.rate-limit","message":"This request would exceed your organization's rate limit of 40,000 input tokens per minute.","status":429,"retryAfterMs":36000}}"#,
+            "1797753636",
+        ),
+        (
+            "cat-opencode-o1-no-wait",
+            r#"{"type":"error","error":{"type":"provider.rate-limit","message":"This request would exceed your organization's rate limit of 40,000 input tokens per minute."}}"#,
+            "1",
+        ),
+    ] {
+        assert_cruise_limit_case(CruiseLimitCase {
+            name,
+            agent: "opencode",
+            next: "claude",
+            log_text: log,
+            exit_code: "1",
+            now,
+            tz: "UTC",
+            expected_mark: expected,
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_retries_opencode_after_zero_wait() {
+    let dev = r#"{"agent":"opencode","model":"m1","effort":"low"}"#;
+    let s = cruise_setup("cruise-opencode-zero-wait", &["opencode", "claude"], dev);
+    let fixture = s.root.join("zero-wait.log");
+    fs::write(
+        &fixture,
+        r#"{"type":"error","error":{"type":"provider.rate-limit","message":"Rate limit exceeded","status":429,"retryAfterMs":0}}"#,
+    )
+    .unwrap();
+    let fixture_str = fixture.to_string_lossy().to_string();
+    let id = s.add("OpenCode zero wait");
+    cruise_prepare(&s, &id);
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_LIMIT_ONCE", "dev:opencode"),
+            ("CRUISE_LIMIT_FILE", &fixture_str),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T08:00:00Z"),
+        ],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent opencode, round 01, usage limit\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent opencode, round 01, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("waits until"), "{out}");
+    let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+    assert_eq!(calls.matches(&format!("dev opencode {id}\n")).count(), 2);
+    let progress = fs::read_to_string(state_dir_of(&s, &id).join("engine")).unwrap();
+    assert!(
+        progress
+            .lines()
+            .any(|line| line.starts_with("used2-dev-01-") && line.ends_with("=1797753600")),
+        "{progress}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_handles_devin_usage_limit_catalog() {
+    for (name, now, log, expected) in [
+        (
+            "cat-devin-d1-minutes",
+            "2026-12-20T21:48:46Z",
+            "Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch to a different model. Your limit will reset in 11 minutes (at 22:01 UTC).\n",
+            "1797804060",
+        ),
+        (
+            "cat-devin-d1-minutes-trace",
+            "2026-12-20T21:23:35Z",
+            "Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch to a different model. Your limit will reset in 36 minutes (at 22:01 UTC). (trace ID: 6b284756000000005623b2590503bfc6)\n",
+            "1797804060",
+        ),
+        (
+            "cat-devin-d1-seconds",
+            "2026-12-20T14:19:26Z",
+            "Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch to a different model. Your limit will reset in 33 seconds (at 14:21 UTC).\n",
+            "1797776460",
+        ),
+        (
+            "cat-devin-d1-duration-only",
+            "2026-12-20T14:05:00Z",
+            "Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch to a different model. Your limit will reset in 11 minutes.\n",
+            "1797776160",
+        ),
+        (
+            "cat-devin-d1-clock",
+            "2026-12-20T14:05:00Z",
+            "Error: Agent error: Reached free model rate limit. Your limit will reset at 14:16 UTC.\n",
+            "1797776160",
+        ),
+        (
+            "cat-devin-d2-weekly",
+            "2026-12-20T14:05:00Z",
+            "Error: Agent error: Your weekly usage quota has been exhausted. Visit https://app.devin.ai/settings/usage to purchase on-demand usage or turn on auto-reload.\n",
+            "1",
+        ),
+    ] {
+        assert_cruise_limit_case(CruiseLimitCase {
+            name,
+            agent: "devin",
+            next: "codex",
+            log_text: log,
+            exit_code: "1",
+            now,
+            tz: "UTC",
+            expected_mark: expected,
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_handles_pi_usage_limit_catalog() {
+    let now = "2026-12-20T08:00:00Z";
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-pi-p1-message-end",
+        agent: "pi",
+        next: "claude",
+        log_text: concat!(
+            "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"429: {\\\"message\\\":\\\"You've hit your 5-hour limit\\\",\\\"type\\\":\\\"rate_limit_error\\\"}\"}}\n",
+            "{\"type\":\"turn_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"429: {\\\"message\\\":\\\"You've hit your 5-hour limit\\\",\\\"type\\\":\\\"rate_limit_error\\\"}\"}}\n",
+            "{\"type\":\"agent_end\",\"messages\":[]}\n",
+            "{\"type\":\"agent_settled\",\"aborted\":false}\n",
+        ),
+        exit_code: "1",
+        now,
+        tz: "UTC",
+        expected_mark: "1",
+    });
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-pi-p2-auto-retry",
+        agent: "pi",
+        next: "claude",
+        log_text: "{\"type\":\"auto_retry_end\",\"success\":false,\"attempt\":3,\"finalError\":\"429: rate_limit_error\"}\n",
+        exit_code: "1",
+        now,
+        tz: "UTC",
+        expected_mark: "1",
+    });
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-pi-p3-double-encoded-retry",
+        agent: "pi",
+        next: "claude",
+        log_text: r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"Error: {\"error\":{\"message\":\"{\\\"error\\\":{\\\"code\\\":429,\\\"message\\\":\\\"You exceeded your current quota, please check your plan and billing details.\\\",\\\"status\\\":\\\"RESOURCE_EXHAUSTED\\\",\\\"details\\\":[{\\\"@type\\\":\\\"type.googleapis.com/google.rpc.RetryInfo\\\",\\\"retryDelay\\\":\\\"36s\\\"}]}}\",\"code\":429,\"status\":\"Too Many Requests\"}}"}}"#,
+        exit_code: "1",
+        now: "2026-12-20T14:05:00Z",
+        tz: "UTC",
+        expected_mark: "1797775536",
+    });
+    assert_cruise_limit_case(CruiseLimitCase {
+        name: "cat-pi-p3-direct-retry",
+        agent: "pi",
+        next: "claude",
+        log_text: r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429: {\"error\":{\"code\":429,\"message\":\"You exceeded your current quota, please check your plan and billing details.\",\"status\":\"Too Many Requests\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"36s\"}]}}"}}"#,
+        exit_code: "1",
+        now: "2026-12-20T14:05:00Z",
+        tz: "UTC",
+        expected_mark: "1797775536",
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_keeps_non_limit_errors_as_failed() {
+    for (name, agent, next, log_text, exit_code) in [
+        (
+            "fail-claude-529",
+            "claude",
+            "codex",
+            "API Error: 529 Overloaded\n",
+            "1",
+        ),
+        (
+            "fail-claude-529-repeated",
+            "claude",
+            "codex",
+            "API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary. Try again in a moment. If it persists, check https://status.claude.com.\n",
+            "1",
+        ),
+        (
+            "fail-pi-529",
+            "pi",
+            "claude",
+            "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"529: {\\\"error\\\":{\\\"message\\\":\\\"overloaded\\\",\\\"type\\\":\\\"overloaded_error\\\"}}\"}}\n{\"type\":\"turn_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"529: {\\\"error\\\":{\\\"message\\\":\\\"overloaded\\\",\\\"type\\\":\\\"overloaded_error\\\"}}\"}}\n",
+            "1",
+        ),
+        (
+            "fail-opencode-go-access",
+            "opencode",
+            "claude",
+            "{\"type\":\"error\",\"error\":{\"type\":\"provider.go-access\",\"message\":\"Your subscription does not include Go access.\"}}\n",
+            "1",
+        ),
+        (
+            "fail-devin-cyber-refusal",
+            "devin",
+            "codex",
+            "Error: Agent error: Provider refusal: This request was flagged by OpenAI's cyber policy.\n",
+            "1",
+        ),
+        (
+            "fail-quota-check",
+            "codex",
+            "claude",
+            "Error: Could not check if quota exceeded: permission denied.\n",
+            "1",
+        ),
+        (
+            "fail-quota-check-prefix",
+            "codex",
+            "claude",
+            "Error: Quota exceeded check failed: permission denied.\n",
+            "1",
+        ),
+        (
+            "fail-quota-check-prefix-turn-failed",
+            "codex",
+            "claude",
+            "{\"type\":\"turn.failed\",\"error\":{\"message\":\"Quota exceeded check failed: permission denied.\"}}\n",
+            "1",
+        ),
+        (
+            "fail-quota-flag-false-turn-failed",
+            "codex",
+            "claude",
+            "{\"type\":\"turn.failed\",\"error\":{\"message\":\"Quota exceeded: false; startup failed: permission denied.\"}}\n",
+            "1",
+        ),
+        (
+            "fail-devin-rate-limit-check-prefix",
+            "devin",
+            "codex",
+            "Error: Agent error: Reached free model rate limit check failed: permission denied.\n",
+            "1",
+        ),
+        (
+            "fail-quota-denial",
+            "codex",
+            "claude",
+            "{\"type\":\"turn.failed\",\"error\":{\"message\":\"Your request failed because the API key is invalid, not because quota exceeded.\"}}\n",
+            "1",
+        ),
+        (
+            "fail-spend-perm",
+            "codex",
+            "claude",
+            "Error: could not read the spend limit: permission denied.\n",
+            "1",
+        ),
+        (
+            "fail-agy-error-result",
+            "agy",
+            "codex",
+            "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"Individual quota reached. Resets in 2h23m12s.\",\"error\":\"Permission denied\"}}\n",
+            "3",
+        ),
+        (
+            "fail-agy-earlier-quota",
+            "agy",
+            "codex",
+            "error: Individual quota reached. Resets in 2h23m12s.\n{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"Permission denied\"}}\n",
+            "3",
+        ),
+        (
+            "fail-spend-cap-check",
+            "codex",
+            "claude",
+            "Error: Could not check if project spend cap exceeded: permission denied.\n",
+            "1",
+        ),
+        (
+            "fail-spend-limit-denial",
+            "codex",
+            "claude",
+            "Error: Your request failed because the API key is invalid, not because you reached the spend limit.\n",
+            "1",
+        ),
+        (
+            "fail-agy-success-result",
+            "agy",
+            "codex",
+            "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"Individual quota reached. Resets in 2h23m12s.\",\"error\":\"\"}}\n",
+            "1",
+        ),
+    ] {
+        let dev = format!(
+            r#"[{{"agent":"{agent}","model":"m1","effort":"low"}},{{"agent":"{next}","model":"m2","effort":"low"}}]"#
+        );
+        let s = cruise_setup(name, &[agent, next, "claude"], &dev);
+        let fixture = s.root.join("fail.log");
+        fs::write(&fixture, log_text).unwrap();
+        let fixture_str = fixture.to_string_lossy().to_string();
+        let fail_pair = format!("dev:{agent}");
+        let id = s.add(name);
+        cruise_prepare(&s, &id);
+        let out = s.ok(
+            &["navigate", "cruise", &id],
+            &[
+                ("CRUISE_FAIL_ALWAYS", &fail_pair),
+                ("CRUISE_FAIL_FILE", &fixture_str),
+                ("CRUISE_FAIL_EXIT", exit_code),
+                ("BLT_LOOP_WAIT", LONG_WAIT),
+            ],
+        );
+        assert!(!out.contains("usage limit"), "{name}: {out}");
+        assert!(
+            out.contains(&format!("Stop: {id} round 01: failed\n")),
+            "{name}: {out}"
+        );
+        let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+        assert_eq!(
+            calls.matches(&format!("dev {agent} {id}\n")).count(),
+            2,
+            "{name}: {calls}"
+        );
+        assert_eq!(
+            calls.matches(&format!("dev {next} {id}\n")).count(),
+            0,
+            "{name}: {calls}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_cruise_waits_for_a_devin_usage_limit_reset() {
     let dev = r#"{"agent":"devin","model":"m-free","effort":""}"#;
     let s = cruise_setup("cruise-devin-limit-wait", &["devin", "claude"], dev);
@@ -14979,6 +15717,269 @@ fn loop_cruise_waits_for_a_devin_usage_limit_reset() {
         2,
         "{calls}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_replays_unread_devin_limit_with_original_deadline() {
+    let dev = r#"{"agent":"devin","model":"m-free","effort":""}"#;
+    let s_before = cruise_setup("cruise-devin-replay-before", &["devin", "claude"], dev);
+    let id_before = s_before.add("Devin replay before");
+    cruise_prepare(&s_before, &id_before);
+    let _ = s_before.ok(
+        &["navigate", "cruise", &id_before],
+        &[
+            ("CRUISE_LIMIT_ONCE", "dev:devin"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    let wait_line =
+        format!("Step: dev {id_before}, agent devin, round 01, waits until 2026-12-20 14:16 UTC\n");
+    let _ = wait_for_events(&s_before, |text| text.contains(&wait_line));
+    let pid = fs::read_to_string(cruise_dir(&s_before).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid, 9);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid.to_string()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(&pid.to_string()), "driver {pid} survived");
+    let state_before = state_dir_of(&s_before, &id_before);
+    let _ = fs::remove_file(state_before.join("sessions/01/engine_done"));
+    let engine_before = fs::read_to_string(state_before.join("engine"))
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("used2-dev-01-") && !line.starts_with("waiting-peak="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(state_before.join("engine"), format!("{engine_before}\n")).unwrap();
+    let _ = fs::remove_file(cruise_dir(&s_before).join("events"));
+    let _ = s_before.ok(
+        &["navigate", "cruise"],
+        &[
+            ("CRUISE_LIMIT_ONCE", "dev:devin"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T14:10:00Z"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    let replayed = wait_for_events(&s_before, |text| text.contains(&wait_line));
+    assert!(!replayed.contains("14:21 UTC"), "{replayed}");
+    assert!(!replayed.contains("no agent left"), "{replayed}");
+    let progress_before = fs::read_to_string(state_before.join("engine")).unwrap();
+    assert!(
+        progress_before
+            .lines()
+            .any(|line| line.starts_with("used2-dev-01-") && line.ends_with("=1797776160")),
+        "{progress_before}"
+    );
+    let pid2 = fs::read_to_string(cruise_dir(&s_before).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    kill_pid(pid2, 9);
+    let deadline2 = Instant::now() + Duration::from_secs(5);
+    while !gone(&pid2.to_string()) && Instant::now() < deadline2 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    for (name, resume_now) in [
+        ("cruise-devin-replay-at", "2026-12-20T14:16:00Z"),
+        ("cruise-devin-replay-after", "2026-12-20T14:17:00Z"),
+    ] {
+        let s = cruise_setup(name, &["devin", "claude"], dev);
+        let id = s.add(name);
+        cruise_prepare(&s, &id);
+        let _ = s.ok(
+            &["navigate", "cruise", &id],
+            &[
+                ("CRUISE_LIMIT_ONCE", "dev:devin"),
+                ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
+                ("BLT_LOOP_WAIT", "1"),
+            ],
+        );
+        let wait_line =
+            format!("Step: dev {id}, agent devin, round 01, waits until 2026-12-20 14:16 UTC\n");
+        let _ = wait_for_events(&s, |text| text.contains(&wait_line));
+        let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+            .unwrap()
+            .trim()
+            .parse::<u32>()
+            .unwrap();
+        kill_pid(pid, 9);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !gone(&pid.to_string()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(gone(&pid.to_string()), "driver {pid} survived");
+        let state = state_dir_of(&s, &id);
+        let _ = fs::remove_file(state.join("sessions/01/engine_done"));
+        let stripped = fs::read_to_string(state.join("engine"))
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with("used2-dev-01-") && !line.starts_with("waiting-peak="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(state.join("engine"), format!("{stripped}\n")).unwrap();
+        let rest = cruise_finish(
+            &s,
+            &["navigate", "cruise"],
+            &[
+                ("CRUISE_LIMIT_ONCE", "dev:devin"),
+                ("BLT_LOOP_TEST_NOW", resume_now),
+            ],
+        );
+        assert!(!rest.contains("no agent left"), "{name}: {rest}");
+        assert!(!rest.contains("waits until"), "{name}: {rest}");
+        assert!(
+            rest.contains(&format!("Step: dev {id}, agent devin, round 01, started\n")),
+            "{name}: {rest}"
+        );
+        assert_eq!(show_value(&s.main, &id)["status"], "closed", "{name}");
+        let progress = fs::read_to_string(state.join("engine")).unwrap();
+        assert!(
+            progress
+                .lines()
+                .any(|line| line.starts_with("used2-dev-01-") && line.ends_with("=1797776160")),
+            "{name}: {progress}"
+        );
+        let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap();
+        assert_eq!(
+            calls.matches(&format!("dev devin {id}\n")).count(),
+            2,
+            "{name}: {calls}"
+        );
+    }
+
+    let s_none = cruise_setup("cruise-devin-no-reset-block", &["devin", "claude"], dev);
+    let fixture = s_none.root.join("weekly.log");
+    fs::write(
+        &fixture,
+        "Error: Agent error: Your weekly usage quota has been exhausted. Visit https://app.devin.ai/settings/usage to purchase on-demand usage or turn on auto-reload.\n",
+    )
+    .unwrap();
+    let fixture_str = fixture.to_string_lossy().to_string();
+    let id_none = s_none.add("Devin no reset");
+    cruise_prepare(&s_none, &id_none);
+    let out_none = s_none.ok(
+        &["navigate", "cruise", &id_none],
+        &[
+            ("CRUISE_LIMIT", "dev:devin"),
+            ("CRUISE_LIMIT_FILE", &fixture_str),
+            ("CRUISE_LIMIT_EXIT", "1"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
+            ("BLT_LOOP_WAIT", LONG_WAIT),
+        ],
+    );
+    assert!(out_none.contains("no agent left"), "{out_none}");
+    let progress_none = fs::read_to_string(state_dir_of(&s_none, &id_none).join("engine")).unwrap();
+    assert!(
+        progress_none
+            .lines()
+            .any(|line| line.starts_with("used2-dev-01-") && line.ends_with("=1")),
+        "{progress_none}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_keeps_unread_agy_limit_when_progress_write_fails() {
+    let dev = r#"[{"agent":"agy","model":"gemini-helium-high","effort":"high"},{"agent":"codex","model":"m2","effort":"low"}]"#;
+    let s = cruise_setup(
+        "cruise-agy-mark-write-fail",
+        &["agy", "codex", "claude"],
+        dev,
+    );
+    let script = CRUISE_AGENT.replace(
+        "for item in ${CRUISE_LIMIT_ISSUE:-}; do",
+        "while [ ! -e \"$FAKE_DIR/agy-limit-open\" ]; do sleep 0.02; done\nfor item in ${CRUISE_LIMIT_ISSUE:-}; do",
+    );
+    write_script(&s.root.join("bin/agy"), &script);
+    let id = s.add("AGY mark write fail");
+    cruise_prepare(&s, &id);
+    let _ = s.ok(
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_LIMIT", "dev:agy"),
+            ("CRUISE_LIMIT_EXIT", "3"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
+            ("BLT_LOOP_WAIT", "1"),
+        ],
+    );
+    let state = state_dir_of(&s, &id);
+    let wait_deadline = Instant::now() + LONG_LIMIT;
+    while !state.join("sessions/01/pid").is_file() {
+        assert!(Instant::now() < wait_deadline, "agy session did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tmp_blocker = state.join("engine.loop-tmp");
+    fs::create_dir(&tmp_blocker).unwrap();
+    fs::write(s.root.join("agy-limit-open"), b"1\n").unwrap();
+    let driver_pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let exit_deadline = Instant::now() + LONG_LIMIT;
+    while !gone(&driver_pid) {
+        assert!(
+            Instant::now() < exit_deadline,
+            "driver {driver_pid} survived write failure"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        state.join("sessions/01/exit").is_file(),
+        "agy session did not exit"
+    );
+    assert!(
+        !state.join("sessions/01/engine_done").is_file(),
+        "session was marked done before its limit mark was saved"
+    );
+    let engine_before = fs::read_to_string(state.join("engine")).unwrap_or_default();
+    assert!(
+        !engine_before
+            .lines()
+            .any(|line| line.starts_with("used2-dev-01-")),
+        "{engine_before}"
+    );
+    let events_before = fs::read_to_string(cruise_dir(&s).join("events")).unwrap_or_default();
+    assert!(!events_before.contains("usage limit"), "{events_before}");
+    fs::remove_dir(&tmp_blocker).unwrap();
+    let rest = cruise_finish(
+        &s,
+        &["navigate", "cruise"],
+        &[
+            ("CRUISE_LIMIT", "dev:agy"),
+            ("CRUISE_LIMIT_EXIT", "3"),
+            ("BLT_LOOP_TEST_NOW", "2026-12-20T14:10:00Z"),
+        ],
+    );
+    assert_eq!(
+        rest.matches(&format!(
+            "Step: dev {id}, agent agy, round 01, usage limit\n"
+        ))
+        .count(),
+        1,
+        "{rest}"
+    );
+    assert!(
+        rest.contains(&format!(
+            "Step: dev {id}, agent codex, round 01, handoff written\n"
+        )),
+        "{rest}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "closed");
+    let progress = fs::read_to_string(state.join("engine")).unwrap();
+    let marks: Vec<&str> = progress
+        .lines()
+        .filter(|line| line.starts_with("used2-dev-01-"))
+        .collect();
+    assert_eq!(marks.len(), 1, "{progress}");
+    assert!(marks[0].ends_with("=1797784092"), "{progress}");
 }
 
 #[cfg(unix)]

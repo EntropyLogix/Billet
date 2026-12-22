@@ -92,6 +92,12 @@ Internal forms, for agents, not for people:
                                   those issues and take them out of the run
     blt-loop navigate make
     blt-loop navigate place DIR
+    blt-loop navigate shared DIR
+    blt-loop navigate shared --no
+    blt-loop navigate talk ask|free
+    blt-loop navigate say TEXT
+    blt-loop navigate say --allow TEXT
+    blt-loop navigate inbox [--wait]
     blt-loop navigate commit
     blt-loop navigate chapter NAME TEXT
     blt-loop navigate use CHAPTER
@@ -102,6 +108,7 @@ Internal forms, for agents, not for people:
     blt-loop navigate show [CHAPTER.]TOPIC [--history]
     blt-loop navigate show chapter CHAPTER [--history]
     blt-loop navigate find TEXT [--full]
+    blt-loop navigate find -- TEXT [--full]
     blt-loop navigate brainstorm [--history]
     blt-loop navigate brainstorm [CHAPTER.]TOPIC [--save]
     blt-loop navigate show brainstorm [CHAPTER.]TOPIC [DATE]
@@ -120,6 +127,7 @@ Internal forms, for agents, not for people:
     blt-loop navigate remove topic [CHAPTER.]TOPIC
     blt-loop navigate remove decision [CHAPTER.]TOPIC N
     blt-loop navigate remove thread [CHAPTER.]THREAD
+    blt-loop navigate move chapter FROM TO
     blt-loop navigate move FROM.TOPIC TO
     blt-loop navigate move decision [FROM.]TOPIC N [TO.]TOPIC
     blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC

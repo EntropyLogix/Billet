@@ -12,11 +12,13 @@ const FREE_LINE: &[u8] = b"<!-- blt-loop free line -->";
 
 pub(super) type CheckedFiles = BTreeMap<Vec<u8>, fs::File>;
 
+#[derive(Clone)]
 pub(super) struct Closed {
     pub date: Vec<u8>,
     pub summary: Vec<u8>,
 }
 
+#[derive(Clone)]
 pub(super) struct Decision {
     pub number: u64,
     pub date: Vec<u8>,
@@ -25,6 +27,7 @@ pub(super) struct Decision {
     pub replaced_by: Option<u64>,
 }
 
+#[derive(Clone)]
 pub(super) struct Thread {
     pub number: u64,
     pub date: Vec<u8>,
@@ -36,11 +39,13 @@ pub(super) struct Thread {
     pub orphan: bool,
 }
 
+#[derive(Clone)]
 pub(super) enum Row {
     Decision(Decision),
     Line(Vec<u8>),
 }
 
+#[derive(Clone)]
 pub(super) struct Topic {
     pub summary: Option<Vec<u8>>,
     pub closed: Option<Closed>,
@@ -73,6 +78,7 @@ impl Topic {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Chapter {
     pub dir: Vec<u8>,
     pub name: Vec<u8>,

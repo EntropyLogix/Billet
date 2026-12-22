@@ -805,6 +805,20 @@ the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so.
 
+When shared notes are configured (`blt-loop navigate shared DIR`, or
+`blt-loop navigate shared --no` to refuse), start and load also show their
+index, open threads and unread messages. The `shared:` prefix routes notes
+addresses to the shared notebook (`use shared:CHAPTER`, `find shared:TEXT`,
+`move chapter FROM TO`, `move FROM.TOPIC TO`). Use `find -- TEXT` to search
+project notes for text that starts with `shared:`. A navigator reads the
+shared inbox (`blt-loop navigate inbox [--wait]`) as information only. Set
+talk permission with `blt-loop navigate talk ask|free`. With talk set to
+ask, the navigator asks before `blt-loop navigate say TEXT` and uses
+`blt-loop navigate say --allow TEXT` for one allowed message. It starts
+`blt-loop navigate inbox --wait` in the background only after the person
+allows it. Shared notes are never committed, and a project pause blocks only
+project edits.
+
 `blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak]`
 runs issues in the background engine, in the cruise mode of
 `work`. The command starts a run or adds issues to the running one, waits
@@ -950,6 +964,8 @@ questions, one at a time, with a default for each:
 7. Removing files: where it may do it alone.
 8. When to tell the person: after each close, at set times, or only on a problem.
 9. Accept (`blt-loop accept ID --reason TEXT [--no-audit] [--by navigator]`): never, only when the changes of the last lead decision are P2 or lower, or always. Default: never.
+
+10. Talk with navigators of other projects: ask each time, or freely. Default: ask. Store the answer with `blt-loop navigate talk ask|free`; the decision in `cruise` records the reason.
 
 The answers are decisions in the notes chapter `cruise`, one decision for
 each point. The person can change a point later; the navigator records

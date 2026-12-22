@@ -161,6 +161,29 @@ impl Brainstorm {
         self.number.unwrap_or(1)
     }
 
+    pub(super) fn bytes_with_chapter(&self, new_chapter: &[u8]) -> Vec<u8> {
+        let mut lines = records(&self.raw)
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect::<Vec<_>>();
+        if lines.len() > 3 && lines[3].starts_with(b"Chapter: ") {
+            lines[3] = cat(&[b"Chapter: ", new_chapter]);
+        }
+        let mut out = lines.join(&b"\n"[..]);
+        if self.raw.ends_with(b"\n") {
+            out.push(b'\n');
+        }
+        out
+    }
+
+    pub(super) fn renamed_file(&self, new_chapter: &[u8]) -> Vec<u8> {
+        let suffix = match self.number {
+            Some(n) => cat(&[b"-", n.to_string().as_bytes(), b".md"]),
+            None => b".md".to_vec(),
+        };
+        cat(&[&self.date, b"-", new_chapter, b".", &self.topic, &suffix])
+    }
+
     fn bytes_with_state(&self, closed: Option<&Closed>) -> Vec<u8> {
         cat(&[&self.prefix, &state_line(closed), b"\n", &self.suffix])
     }
@@ -182,8 +205,13 @@ pub(super) fn path_rel(entry: &Brainstorm) -> Vec<u8> {
     cat(&[b"brainstorm/", &entry.file])
 }
 
-pub(super) fn row_line(entry: &Brainstorm, with_summary: bool) -> Vec<u8> {
-    let mut out = cat(&[b"- brainstorm ", &entry.label, b" (", &entry.id, b"; "]);
+pub(super) fn row_line(entry: &Brainstorm, with_summary: bool, shared: bool) -> Vec<u8> {
+    let label = if shared {
+        super::shared_address(&entry.label)
+    } else {
+        entry.label.clone()
+    };
+    let mut out = cat(&[b"- brainstorm ", &label, b" (", &entry.id, b"; "]);
     match &entry.closed {
         Some(closed) => {
             out.extend_from_slice(&cat(&[b"closed ", &closed.date, b"): ", &path_rel(entry)]));
@@ -342,8 +370,8 @@ impl Nav {
         ])
     }
 
-    pub(super) fn brainstorm_files(&self) -> R<Vec<Brainstorm>> {
-        let dir = self.brainstorm_dir();
+    pub(super) fn brainstorm_files_at(&self, notes_dir: &[u8]) -> R<Vec<Brainstorm>> {
+        let dir = join(notes_dir, b"brainstorm");
         let mut out = Vec::new();
         match fs::symlink_metadata(fsp(&dir)) {
             Err(err)
@@ -385,6 +413,10 @@ impl Nav {
         Ok(out)
     }
 
+    pub(super) fn brainstorm_files(&self) -> R<Vec<Brainstorm>> {
+        self.brainstorm_files_at(&self.dir)
+    }
+
     pub(super) fn brainstorm_open_count(&self) -> usize {
         let dir = self.brainstorm_dir();
         if !plain_dir(&dir) {
@@ -419,6 +451,14 @@ impl Nav {
         count
     }
 
+    fn brainstorm_display(&self, label: &[u8]) -> Vec<u8> {
+        if self.shared {
+            super::shared_address(label)
+        } else {
+            label.to_vec()
+        }
+    }
+
     fn brainstorm_label(&self, raw: &[u8]) -> R<(Vec<u8>, Vec<u8>)> {
         self.text(raw, b"NAME")?;
         if let Some((chapter, topic)) = split_dot(raw) {
@@ -433,8 +473,12 @@ impl Nav {
         if !name_ok(raw) {
             return Err(self.bad_name(b"topic", raw));
         }
-        let current = join(&self.dir, b"current.md");
-        let chapter = self.read_current(&current)?;
+        let chapter = if self.shared {
+            self.shared_current()
+        } else {
+            let current = join(&self.dir, b"current.md");
+            self.read_current(&current)?
+        };
         Ok((chapter, raw.to_vec()))
     }
 
@@ -444,7 +488,7 @@ impl Nav {
         let chap = self.load_chapter(chapter, &meta)?;
         if chap.closed.is_some() {
             return Err(deny(&[
-                &cat(&[b"chapter ", chapter, b" is closed."]),
+                &cat(&[b"chapter ", &self.chapter_label(chapter), b" is closed."]),
                 &self.next(&cat(&[b"reopen chapter ", chapter])),
             ]));
         }
@@ -455,7 +499,7 @@ impl Nav {
         deny(&[
             &cat(&[
                 b"there is no brainstorm ",
-                label,
+                &self.brainstorm_display(label),
                 b" in ",
                 &self.shown,
                 b".",
@@ -473,9 +517,13 @@ impl Nav {
     }
 
     fn two_open(&self, label: &[u8], open: &[Brainstorm]) -> u8 {
-        let mut lines = vec![cat(&[b"more than one brainstorm ", label, b" is open:"])];
+        let mut lines = vec![cat(&[
+            b"more than one brainstorm ",
+            &self.brainstorm_display(label),
+            b" is open:",
+        ])];
         for entry in open {
-            lines.push(row_line(entry, false));
+            lines.push(row_line(entry, false, self.shared));
         }
         lines.push(
             b"Next: ask the person which one stays open; in the others, change the State line to \"State: closed DATE: SUMMARY\""
@@ -485,44 +533,32 @@ impl Nav {
     }
 
     fn no_file_with_date(&self, label: &[u8], date: &[u8], rows: &[Brainstorm]) -> u8 {
+        let shown = self.brainstorm_display(label);
         let mut lines = vec![cat(&[
             b"there is no brainstorm ",
-            label,
+            &shown,
             b" with DATE ",
             date,
             b".",
         ])];
         for entry in rows {
-            lines.push(row_line(entry, true));
+            lines.push(row_line(entry, true, self.shared));
         }
-        lines.push(cat(&[
-            b"Next: ",
-            &self.loop_name,
-            b" navigate show brainstorm ",
-            label,
-            b" DATE",
-        ]));
+        lines.push(self.next(&cat(&[b"show brainstorm ", &shown, b" DATE"])));
         deny_lines(&lines)
     }
 
     fn more_than_one(&self, label: &[u8], cmd: &[u8], rows: &[Brainstorm]) -> u8 {
+        let shown = self.brainstorm_display(label);
         let mut lines = vec![cat(&[
             b"more than one brainstorm ",
-            label,
+            &shown,
             b" fits; give DATE.",
         ])];
         for entry in rows {
-            lines.push(row_line(entry, true));
+            lines.push(row_line(entry, true, self.shared));
         }
-        lines.push(cat(&[
-            b"Next: ",
-            &self.loop_name,
-            b" navigate ",
-            cmd,
-            b" brainstorm ",
-            label,
-            b" DATE",
-        ]));
+        lines.push(self.next(&cat(&[cmd, b" brainstorm ", &shown, b" DATE"])));
         deny_lines(&lines)
     }
 
@@ -530,6 +566,7 @@ impl Nav {
         self.need_dir()?;
         let (chapter, topic) = self.brainstorm_label(raw)?;
         let label = cat(&[&chapter, b".", &topic]);
+        let shown = self.brainstorm_display(&label);
         let entries = self.brainstorm_files()?;
         let labeled: Vec<Brainstorm> = entries
             .into_iter()
@@ -557,14 +594,16 @@ impl Nav {
             b"Role:  brainstorm\nRoot:  ",
             &self.root,
             b"\nTopic: ",
-            &label,
+            &shown,
             b"\nNotes: ",
             &self.shown,
             b" (",
             &self.from,
             b")\n",
         ]);
-        if let Some(since) = self.meta.as_ref().and_then(|meta| meta.pause.as_ref()) {
+        if !self.shared
+            && let Some(since) = self.meta.as_ref().and_then(|meta| meta.pause.as_ref())
+        {
             out.extend_from_slice(&cat(&[
                 b"Paused: since ",
                 since.as_bytes(),
@@ -587,7 +626,7 @@ impl Nav {
             out.extend_from_slice(b"- none\n");
         } else {
             for entry in &closed {
-                out.extend_from_slice(&row_line(entry, true));
+                out.extend_from_slice(&row_line(entry, true, self.shared));
                 out.push(b'\n');
             }
         }
@@ -625,7 +664,7 @@ impl Nav {
             out.extend_from_slice(b"- none\n");
         } else {
             for entry in &open {
-                out.extend_from_slice(&row_line(entry, false));
+                out.extend_from_slice(&row_line(entry, false, self.shared));
                 out.push(b'\n');
             }
         }
@@ -635,7 +674,7 @@ impl Nav {
                 out.extend_from_slice(b"- none\n");
             } else {
                 for entry in &closed {
-                    out.extend_from_slice(&row_line(entry, true));
+                    out.extend_from_slice(&row_line(entry, true, self.shared));
                     out.push(b'\n');
                 }
             }
@@ -655,10 +694,13 @@ impl Nav {
     }
 
     pub(super) fn brainstorm_save(&mut self, raw: &[u8]) -> R<()> {
-        self.check_pause(&self.dir)?;
+        if !self.shared {
+            self.check_pause(&self.dir)?;
+        }
         self.need_dir()?;
         let (chapter, topic) = self.brainstorm_label(raw)?;
         let label = cat(&[&chapter, b".", &topic]);
+        let shown = self.brainstorm_display(&label);
         let entries = self.brainstorm_files()?;
         let labeled: Vec<Brainstorm> = entries
             .into_iter()
@@ -680,7 +722,7 @@ impl Nav {
         if std::io::stdin().read_to_end(&mut input).is_err() {
             return Err(deny(&[b"cannot read the text on standard input."]));
         }
-        let text = save_text(&input, &label, &self.loop_name)?;
+        let text = save_text(&input, &shown, &self.loop_name)?;
         let bdir = self.brainstorm_dir();
         let (chapter, topic, date, file, is_new) = match &replaced {
             Some(entry) => (
@@ -722,9 +764,9 @@ impl Nav {
         self.commit(&batch)?;
         let rel = cat(&[b"brainstorm/", &file]);
         if is_new {
-            self.emit(&cat(&[b"Brainstorm ", &label, b" added: ", &rel, b"\n"]));
+            self.emit(&cat(&[b"Brainstorm ", &shown, b" added: ", &rel, b"\n"]));
         } else {
-            self.emit(&cat(&[b"Brainstorm ", &label, b" updated: ", &rel, b"\n"]));
+            self.emit(&cat(&[b"Brainstorm ", &shown, b" updated: ", &rel, b"\n"]));
         }
         self.git();
         Ok(())
@@ -783,11 +825,12 @@ impl Nav {
         let Some(entry) = open.first() else {
             return Err(deny(&[&cat(&[
                 b"brainstorm ",
-                &label,
+                &self.brainstorm_display(&label),
                 b" is already closed.",
             ])]));
         };
-        let summary = self.close_summary(&cat(&[b"brainstorm ", &label]), summary)?;
+        let shown = self.brainstorm_display(&label);
+        let summary = self.close_summary(&cat(&[b"brainstorm ", &shown]), summary)?;
         let closed = Closed {
             date: today(),
             summary,
@@ -799,7 +842,7 @@ impl Nav {
         self.commit(&batch)?;
         self.emit(&cat(&[
             b"Closed brainstorm ",
-            &label,
+            &shown,
             b" ",
             &entry.id,
             b"\n",
@@ -832,16 +875,17 @@ impl Nav {
         if open.len() > 1 {
             return Err(self.two_open(&label, &open));
         }
+        let shown = self.brainstorm_display(&label);
         if let Some(entry) = open.first() {
             return Err(deny(&[
                 &cat(&[
                     b"brainstorm ",
-                    &label,
+                    &shown,
                     b" is already open: ",
                     &path_rel(entry),
                     b".",
                 ]),
-                &self.next(&cat(&[b"close brainstorm ", &label, b" SUMMARY"])),
+                &self.next(&cat(&[b"close brainstorm ", &shown, b" SUMMARY"])),
             ]));
         }
         let chosen = if let Some(date) = &date {
@@ -861,7 +905,7 @@ impl Nav {
         self.commit(&batch)?;
         self.emit(&cat(&[
             b"Reopened brainstorm ",
-            &label,
+            &shown,
             b" ",
             &chosen.id,
             b"\n",
@@ -902,7 +946,7 @@ impl Nav {
         self.commit(&batch)?;
         self.emit(&cat(&[
             b"Removed brainstorm ",
-            &label,
+            &self.brainstorm_display(&label),
             b" ",
             &chosen.id,
             b".\n",

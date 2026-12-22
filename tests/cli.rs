@@ -12804,7 +12804,7 @@ fn loop_config_role() {
     let out = loop_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
@@ -19620,11 +19620,11 @@ fn loop_file_with_invoke_and_without_supervisor() {
     let id = add(&s.main, "Invoke file");
     s.write_loop_file(r#"{"invoke": "here"}"#);
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile: none: "
     )));
     s.write_loop_file("{}");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile: none: "
     )));
     s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")).replacen(
         "{",
@@ -19632,7 +19632,7 @@ fn loop_file_with_invoke_and_without_supervisor() {
         1,
     ));
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile mixed (default), rounds: 3\n"
+        "\nLoop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile mixed (default), rounds: 3\n"
     )));
     s.write_loop_file(r#"{"invoke": "always"}"#);
     let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
@@ -25897,7 +25897,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
             file.display()
         )),
         "{out}"
@@ -25915,7 +25915,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile mixed (default), rounds: 3\n",
+            "\nLoop file: {}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile mixed (default), rounds: 3\n",
             file.display()
         )),
         "{out}"
@@ -30720,7 +30720,7 @@ fn loop_config_show_prints_the_settings() {
         (
             None,
             format!(
-                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\n{none}Problems: none\n"
+                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\n{none}Problems: none\n"
             ),
         ),
         (
@@ -30729,7 +30729,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -30742,7 +30742,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -30763,7 +30763,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "codex")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
                 solo.strip_suffix("  closer     claude, haiku, low\n")
                     .unwrap(),
                 skill.display()
@@ -30772,7 +30772,7 @@ fn loop_config_show_prints_the_settings() {
         (
             Some(r#"{"invoke": "session"}"#.to_string()),
             format!(
-                "{mode}Loop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nStats: on\n{none}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\n{none}Problems: none\n"
             ),
         ),
     ];
@@ -30872,6 +30872,12 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate cruise stop [ID...]",
             "navigate make",
             "navigate place DIR",
+            "navigate shared DIR",
+            "navigate shared --no",
+            "navigate talk ask|free",
+            "navigate say TEXT",
+            "navigate say --allow TEXT",
+            "navigate inbox [--wait]",
             "navigate commit",
             "navigate chapter NAME TEXT",
             "navigate use CHAPTER",
@@ -30882,6 +30888,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate show [CHAPTER.]TOPIC [--history]",
             "navigate show chapter CHAPTER [--history]",
             "navigate find TEXT [--full]",
+            "navigate find -- TEXT [--full]",
             "navigate brainstorm [--history]",
             "navigate brainstorm [CHAPTER.]TOPIC [--save]",
             "navigate show brainstorm [CHAPTER.]TOPIC [DATE]",
@@ -30900,6 +30907,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate remove topic [CHAPTER.]TOPIC",
             "navigate remove decision [CHAPTER.]TOPIC N",
             "navigate remove thread [CHAPTER.]THREAD",
+            "navigate move chapter FROM TO",
             "navigate move FROM.TOPIC TO",
             "navigate move decision [FROM.]TOPIC N [TO.]TOPIC",
             "navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC",
@@ -53596,7 +53604,7 @@ fn loop_navigator_has_no_notes_language_setting() {
     );
     assert!(
         err.contains(
-            "blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume"
+            "blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] | load --list | shared DIR | shared --no | talk ask|free | say TEXT | say --allow TEXT | inbox [--wait]"
         ),
         "{err}"
     );
@@ -75932,4 +75940,2319 @@ fn loop_receive_uses_project_entry_profile_and_default_for_other_project() {
         "{out_empty_default} {err_empty_default}"
     );
     assert!(f.agent_calls().is_empty(), "{:?}", f.agent_calls());
+}
+
+#[cfg(unix)]
+fn init_blt_repo(dir: &Path) {
+    fs::create_dir_all(dir).unwrap();
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(init.success());
+    let blt = Command::new(loop_blt_dir().join("blt"))
+        .arg("init")
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(blt.success());
+    let add = Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(add.success());
+    let commit = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "init",
+        ])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(commit.success());
+}
+
+#[cfg(unix)]
+fn save_fake_navigator_state(n: &Navigator, instruction: &str) {
+    let claude = n.home.join("fake-claude");
+    let proj_dir = claude.join("projects/p");
+    fs::create_dir_all(&proj_dir).unwrap();
+    let transcript = proj_dir.join("s1.jsonl");
+    let main = n.main.display().to_string();
+    let lines = vec![
+        json!({
+            "type": "user",
+            "sessionId": "s1",
+            "timestamp": "2026-12-20T10:00:00.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user", "content": "hello"}
+        }),
+        json!({
+            "type": "assistant",
+            "sessionId": "s1",
+            "timestamp": "2026-12-20T10:00:05.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m1", "role": "assistant", "content": [
+                {"type": "text", "text": "world"}
+            ]}
+        }),
+    ];
+    nav_write_jsonl(&transcript, &lines);
+    let env = [
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_SESSION_ID", "s1"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ];
+    let (code, out, err) = nav_run_env(n, &["save", instruction], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved navigator state"), "{out}");
+}
+
+#[cfg(unix)]
+fn shared_project_pair(name: &str) -> (Navigator, PathBuf, PathBuf, PathBuf) {
+    let (n, _git) = Navigator::new(name);
+    let base = n.main.parent().unwrap().to_path_buf();
+    let other_root = base.join("other-proj");
+    init_blt_repo(&other_root);
+    let shared_dir = base.join("shared-notes");
+    (n, other_root, shared_dir, base)
+}
+
+#[cfg(unix)]
+fn shared_key_hash(root: &Path, notes: &Path) -> String {
+    let mut key = fs::canonicalize(root)
+        .unwrap_or_else(|_| root.to_path_buf())
+        .as_os_str()
+        .as_encoded_bytes()
+        .to_vec();
+    key.push(0);
+    key.extend_from_slice(
+        fs::canonicalize(notes)
+            .unwrap_or_else(|_| notes.to_path_buf())
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
+    let mut a = 0xcbf2_9ce4_8422_2325u64;
+    let mut b = 0x8422_2325_cbf2_9ce4u64;
+    for (index, byte) in key.iter().enumerate() {
+        a ^= u64::from(*byte);
+        a = a.wrapping_mul(0x0000_0100_0000_01b3);
+        b ^= u64::from(*byte).wrapping_add(index as u64);
+        b = b.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{a:016x}{b:016x}")
+}
+
+#[cfg(unix)]
+fn snapshot_tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        for entry in fs::read_dir(&cur).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let rel = path.strip_prefix(dir).unwrap().to_path_buf();
+            if path.is_dir() {
+                out.insert(rel, None);
+                stack.push(path);
+            } else {
+                out.insert(rel, Some(fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
+    let (n, other, shared_dir, base) = shared_project_pair("navshared-cfg");
+    n.ok(&["make"]);
+    let config_out = loop_ok(&n.main, &["config", "--show"]);
+    let config_with_home = |args: &[&str]| {
+        let mut cmd = loop_command(&n.main, args, true);
+        cmd.env("HOME", &n.home)
+            .env("XDG_CONFIG_HOME", n.home.join(".config"))
+            .env("XDG_STATE_HOME", n.home.join(".state"))
+            .env("TMPDIR", &n.temp);
+        let o = cmd.output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let _ = config_out;
+    let shown_unset = config_with_home(&["config", "--show"]);
+    assert!(
+        shown_unset.contains("Shared notes: off (not set)\n"),
+        "{shown_unset}"
+    );
+    assert!(
+        shown_unset.contains("Talk: ask (not set)\n"),
+        "{shown_unset}"
+    );
+
+    let start_unset = n.ok(&[]);
+    assert!(
+        !start_unset.contains("--- shared notes ---"),
+        "{start_unset}"
+    );
+    save_fake_navigator_state(&n, "keep going");
+    let load_unset = n.ok(&["load"]);
+    assert!(!load_unset.contains("--- shared notes ---"), "{load_unset}");
+    for args in [
+        &["topic", "shared:api"][..],
+        &["say", "hello"],
+        &["inbox"],
+        &["inbox", "--wait"],
+        &["find", "shared:api"],
+        &["move", "decision", "shared:api", "1", "api"],
+    ] {
+        let err = n.refused(args);
+        assert_eq!(
+            err, "blt-loop: shared notes are not configured.\nNext: blt-loop navigate shared DIR\n",
+            "{args:?}: {err}"
+        );
+    }
+
+    n.ok(&["shared", "--no"]);
+    let shown_refused = config_with_home(&["config", "--show"]);
+    assert!(
+        shown_refused.contains("Shared notes: off (refused)\n"),
+        "{shown_refused}"
+    );
+    let start_refused = n.ok(&[]);
+    assert_eq!(start_refused, start_unset);
+    let load_refused = n.ok(&["load"]);
+    assert_eq!(load_refused, load_unset);
+    for args in [
+        &["topic", "shared:api"][..],
+        &["say", "hello"],
+        &["inbox"],
+        &["inbox", "--wait"],
+        &["move", "thread", "shared:general.T1", "general.api"],
+    ] {
+        let err = n.refused(args);
+        assert_eq!(
+            err, "blt-loop: shared notes were refused.\nNext: blt-loop navigate shared DIR\n",
+            "{args:?}: {err}"
+        );
+    }
+
+    let project_notes = n.main.join(".navigator");
+    let link_inside = base.join("link-to-notes");
+    std::os::unix::fs::symlink(&project_notes, &link_inside).unwrap();
+    let dangling_inside = base.join("dangling-to-notes");
+    std::os::unix::fs::symlink(project_notes.join("nested-missing"), &dangling_inside).unwrap();
+    let linked_wt = base.join("linked-wt");
+    assert!(
+        Command::new("git")
+            .args([
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "wt-branch",
+                linked_wt.to_str().unwrap(),
+            ])
+            .current_dir(&n.main)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let inside_other_missing = other.join("a/b/c/shared");
+    for bad in [
+        n.main.to_path_buf(),
+        n.main.join("inside-shared"),
+        project_notes.clone(),
+        project_notes.join("child"),
+        base.clone(),
+        n.loop_file(),
+        n.loop_file().parent().unwrap().to_path_buf(),
+        link_inside,
+        dangling_inside,
+        other.clone(),
+        inside_other_missing,
+        linked_wt.join("deep/missing"),
+        n.main.join(".git/sub"),
+    ] {
+        let err = n.refused(&["shared", bad.to_str().unwrap()]);
+        assert!(
+            err.contains("overlap") || err.contains("Git worktree"),
+            "{bad:?}: {err}"
+        );
+    }
+
+    let placed_notes = base.join("outside-project-notes");
+    fs::create_dir_all(&placed_notes).unwrap();
+    n.ok(&["place", placed_notes.to_str().unwrap()]);
+    let placed_inside = placed_notes.join("child");
+    let placed_link = base.join("link-to-placed-notes");
+    std::os::unix::fs::symlink(&placed_notes, &placed_link).unwrap();
+    for bad in [&placed_notes, &placed_inside, &placed_link] {
+        let err = n.refused(&["shared", bad.to_str().unwrap()]);
+        assert_eq!(
+            err,
+            "blt-loop: shared notes overlap the project, loop file or project notes.\nNext: blt-loop navigate shared DIR\n",
+            "{bad:?}: {err}"
+        );
+    }
+
+    let attached = n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    assert!(attached.contains("Shared notes:"), "{attached}");
+    assert!(shared_dir.join("index.md").is_file());
+    assert!(shared_dir.join("open.md").is_file());
+    let shown_set = config_with_home(&["config", "--show"]);
+    assert!(
+        shown_set.contains(&format!("Shared notes: {}\n", shared_dir.display())),
+        "{shown_set}"
+    );
+    assert!(shown_set.contains("Talk: ask (not set)\n"), "{shown_set}");
+
+    let err_place_eq = n.refused(&["place", shared_dir.to_str().unwrap()]);
+    assert!(
+        err_place_eq.contains("overlap shared notes"),
+        "{err_place_eq}"
+    );
+    let err_place_in = n.refused(&["place", shared_dir.join("sub").to_str().unwrap()]);
+    assert!(
+        err_place_in.contains("overlap shared notes"),
+        "{err_place_in}"
+    );
+    let sym_to_shared = base.join("sym-to-shared");
+    std::os::unix::fs::symlink(&shared_dir, &sym_to_shared).unwrap();
+    let err_place_sym = n.refused(&["place", sym_to_shared.to_str().unwrap()]);
+    assert!(
+        err_place_sym.contains("overlap shared notes"),
+        "{err_place_sym}"
+    );
+
+    let ref_say_unset = n.refused(&["say", "needs permission"]);
+    assert!(
+        ref_say_unset.contains("talk is set to ask."),
+        "{ref_say_unset}"
+    );
+    n.ok(&["talk", "free"]);
+    assert!(config_with_home(&["config", "--show"]).contains("Talk: free\n"));
+    n.ok(&["talk", "ask"]);
+    assert!(config_with_home(&["config", "--show"]).contains("Talk: ask\n"));
+    let ref_say = n.refused(&["say", "needs permission"]);
+    assert!(ref_say.contains("talk is set to ask."), "{ref_say}");
+    assert!(
+        ref_say.contains("Next: blt-loop navigate say --allow"),
+        "{ref_say}"
+    );
+    let allowed = n.ok(&["say", "--allow", "one allowed message"]);
+    assert!(allowed.contains("Message 1 sent\n"), "{allowed}");
+    assert!(config_with_home(&["config", "--show"]).contains("Talk: ask\n"));
+    let (code_o, _, err_o) = n.run_in(&other, &["shared", shared_dir.to_str().unwrap()]);
+    assert_eq!(code_o, Some(0), "{err_o}");
+    let (code_ot, _, err_ot) = n.run_in(&other, &["talk", "free"]);
+    assert_eq!(code_ot, Some(0), "{err_ot}");
+    let (code_os, _, err_os) = n.run_in(&other, &["say", "for load view"]);
+    assert_eq!(code_os, Some(0), "{err_os}");
+    let load_shared = n.ok(&["load"]);
+    assert!(
+        load_shared.contains("--- shared notes ---"),
+        "{load_shared}"
+    );
+    assert!(
+        load_shared.contains("Unread foreign messages: 1"),
+        "{load_shared}"
+    );
+    assert!(load_shared.contains("for load view"), "{load_shared}");
+    assert!(n.ok(&["inbox"]).is_empty(), "load must advance cursor");
+
+    fs::remove_dir_all(&shared_dir).unwrap();
+    let err_missing = n.refused(&["topic", "shared:api"]);
+    assert_eq!(
+        err_missing,
+        "blt-loop: shared notes are not readable.\nNext: blt-loop navigate shared DIR\n"
+    );
+    let err_missing_say = n.refused(&["say", "--allow", "nope"]);
+    assert_eq!(
+        err_missing_say,
+        "blt-loop: shared notes are not readable.\nNext: blt-loop navigate shared DIR\n"
+    );
+    let start_missing = n.ok(&[]);
+    assert!(
+        start_missing.contains("Role:  navigator\n"),
+        "{start_missing}"
+    );
+    assert!(
+        start_missing.contains(
+            "--- shared notes ---\n\nshared notes are not readable.\nNext: blt-loop navigate shared DIR\n"
+        ),
+        "{start_missing}"
+    );
+    let load_missing = n.ok(&["load"]);
+    assert!(
+        load_missing.contains(
+            "--- shared notes ---\n\nshared notes are not readable.\nNext: blt-loop navigate shared DIR\n"
+        ),
+        "{load_missing}"
+    );
+    n.ok(&["topic", "local-topic", "still works"]);
+
+    let foreign_dir = shared_dir.parent().unwrap().join("shared-with-foreign");
+    fs::create_dir_all(&foreign_dir).unwrap();
+    fs::write(foreign_dir.join("notes.txt"), "foreign").unwrap();
+    let refusal_project = base.join("shared-refusal-project");
+    init_blt_repo(&refusal_project);
+    let (refusal_code, refusal_out, refusal_err) =
+        n.run_in(&refusal_project, &["shared", foreign_dir.to_str().unwrap()]);
+    assert_eq!(refusal_code, Some(2), "{refusal_err}");
+    assert!(refusal_out.is_empty(), "{refusal_out}");
+    assert!(
+        refusal_err.contains("was not made by blt-loop."),
+        "{refusal_err}"
+    );
+    let loop_value: Value = serde_json::from_slice(&fs::read(n.loop_file()).unwrap()).unwrap();
+    assert!(
+        loop_value["navigator"][refusal_project.display().to_string()]
+            .get("shared")
+            .is_none(),
+        "{loop_value}"
+    );
+    let foreign_err = n.refused(&["shared", foreign_dir.to_str().unwrap()]);
+    assert!(
+        foreign_err.contains("was not made by blt-loop."),
+        "{foreign_err}"
+    );
+    assert!(
+        foreign_err.contains("Next: blt-loop navigate shared DIR\n"),
+        "{foreign_err}"
+    );
+    assert!(!foreign_err.contains("place DIR"), "{foreign_err}");
+    assert!(!foreign_err.contains("navigate make"), "{foreign_err}");
+
+    let file_path = shared_dir.parent().unwrap().join("shared-is-file");
+    fs::write(&file_path, "not a dir").unwrap();
+    let file_err = n.refused(&["shared", file_path.to_str().unwrap()]);
+    assert!(
+        file_err.contains("Next: blt-loop navigate shared DIR\n"),
+        "{file_err}"
+    );
+    assert!(!file_err.contains("place DIR"), "{file_err}");
+    assert!(!file_err.contains("navigate make"), "{file_err}");
+
+    let bad_dir = shared_dir.parent().unwrap().join("shared-corrupt-empty");
+    n.ok(&["shared", bad_dir.to_str().unwrap()]);
+    fs::write(bad_dir.join("index.md"), "corrupt").unwrap();
+    let (code_s, start_corrupt, err_s) = n.run_in(&n.main, &[]);
+    assert_eq!(code_s, Some(0), "{err_s}");
+    assert_eq!(err_s, "", "navigate must not leak stderr: {err_s}");
+    let shared_corrupt = start_corrupt
+        .split("--- shared notes ---")
+        .nth(1)
+        .expect("shared notes section");
+    assert!(
+        shared_corrupt
+            .contains("shared notes could not be read.\nNext: blt-loop navigate shared DIR\n"),
+        "{shared_corrupt}"
+    );
+    assert!(!shared_corrupt.contains("place DIR"), "{shared_corrupt}");
+    assert!(
+        !shared_corrupt.contains("navigate make"),
+        "{shared_corrupt}"
+    );
+    let (code_l, load_corrupt, err_l) = n.run_in(&n.main, &["load"]);
+    assert_eq!(code_l, Some(0), "{err_l}");
+    assert_eq!(err_l, "", "navigate load must not leak stderr: {err_l}");
+    let load_shared_corrupt = load_corrupt
+        .split("--- shared notes ---")
+        .nth(1)
+        .expect("shared notes section");
+    assert!(
+        load_shared_corrupt
+            .contains("shared notes could not be read.\nNext: blt-loop navigate shared DIR\n"),
+        "{load_shared_corrupt}"
+    );
+    assert!(
+        !load_shared_corrupt.contains("place DIR"),
+        "{load_shared_corrupt}"
+    );
+    assert!(
+        !load_shared_corrupt.contains("navigate make"),
+        "{load_shared_corrupt}"
+    );
+    let corrupt_topic_err = n.refused(&["topic", "shared:x"]);
+    assert!(
+        corrupt_topic_err.contains("Next: blt-loop navigate shared DIR\n"),
+        "{corrupt_topic_err}"
+    );
+    assert!(
+        !corrupt_topic_err.contains("place DIR"),
+        "{corrupt_topic_err}"
+    );
+    assert!(
+        !corrupt_topic_err.contains("navigate make"),
+        "{corrupt_topic_err}"
+    );
+
+    for entry in fs::read_dir(&bad_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            fs::remove_dir_all(path).unwrap();
+        } else {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let (code_es, start_empty, err_es) = n.run_in(&n.main, &[]);
+    assert_eq!(code_es, Some(0), "{err_es}");
+    assert_eq!(err_es, "", "navigate must not leak stderr: {err_es}");
+    let shared_empty = start_empty
+        .split("--- shared notes ---")
+        .nth(1)
+        .expect("shared notes section");
+    assert!(
+        shared_empty.contains("shared notes are not set up.\nNext: blt-loop navigate shared DIR\n"),
+        "{shared_empty}"
+    );
+    assert!(!shared_empty.contains("place DIR"), "{shared_empty}");
+    assert!(!shared_empty.contains("navigate make"), "{shared_empty}");
+    let (code_el, load_empty, err_el) = n.run_in(&n.main, &["load"]);
+    assert_eq!(code_el, Some(0), "{err_el}");
+    assert_eq!(err_el, "", "navigate load must not leak stderr: {err_el}");
+    let load_shared_empty = load_empty
+        .split("--- shared notes ---")
+        .nth(1)
+        .expect("shared notes section");
+    assert!(
+        load_shared_empty
+            .contains("shared notes are not set up.\nNext: blt-loop navigate shared DIR\n"),
+        "{load_shared_empty}"
+    );
+    assert!(
+        !load_shared_empty.contains("place DIR"),
+        "{load_shared_empty}"
+    );
+    assert!(
+        !load_shared_empty.contains("navigate make"),
+        "{load_shared_empty}"
+    );
+    let empty_topic_err = n.refused(&["topic", "shared:x"]);
+    assert!(
+        empty_topic_err.contains("shared notes directory"),
+        "{empty_topic_err}"
+    );
+    assert!(
+        empty_topic_err.contains("Next: blt-loop navigate shared DIR\n"),
+        "{empty_topic_err}"
+    );
+    assert!(!empty_topic_err.contains("place DIR"), "{empty_topic_err}");
+    assert!(
+        !empty_topic_err.contains("navigate make"),
+        "{empty_topic_err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_shared_refuses_when_git_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (n, other, shared_dir, base) = shared_project_pair("navshared-git-fail");
+    n.ok(&["make"]);
+    let target = other.join("inside-shared");
+    let other_before = snapshot_tree(&other);
+    let loop_before = fs::read(n.loop_file()).ok();
+    let base_path = std::env::var_os("PATH").unwrap_or_default();
+
+    let cases = [
+        (
+            "fake-git-128",
+            "#!/bin/sh\necho \"fatal: detected dubious ownership in repository\" >&2\nexit 128\n",
+        ),
+        ("fake-git-1", "#!/bin/sh\nexit 1\n"),
+        (
+            "fake-git-second",
+            "#!/bin/sh\ncase \"$*\" in\n  *--show-toplevel*) echo \"fatal: not a git repository (or any of the parent directories): .git\" >&2; exit 128;;\n  *--is-inside-git-dir*) exit 1;;\nesac\nexit 1\n",
+        ),
+        ("fake-git-start-fail", "#!/no/such/blt-test-interpreter\n"),
+    ];
+    for (name, body) in cases {
+        let bin_dir = base.join(name);
+        fs::create_dir_all(&bin_dir).unwrap();
+        let git_bin = bin_dir.join("git");
+        fs::write(&git_bin, body).unwrap();
+        let mut perms = fs::metadata(&git_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&git_bin, perms).unwrap();
+        let path_env =
+            std::env::join_paths(std::iter::once(bin_dir).chain(std::env::split_paths(&base_path)))
+                .unwrap();
+        let mut cmd = n.command(&n.main, &["shared", target.to_str().unwrap()]);
+        cmd.env("PATH", path_env);
+        let out = cmd.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{name}: {stderr}");
+        assert!(
+            stderr.contains("shared notes cannot be inside a Git worktree.\n"),
+            "{name}: {stderr}"
+        );
+        assert!(
+            stderr.contains("Next: blt-loop navigate shared DIR\n"),
+            "{name}: {stderr}"
+        );
+        assert!(!target.exists(), "{name}: target must not be created");
+        assert_eq!(snapshot_tree(&other), other_before, "{name}: other changed");
+        assert_eq!(
+            fs::read(n.loop_file()).ok(),
+            loop_before,
+            "{name}: loop file changed"
+        );
+    }
+
+    let attached = n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    assert!(attached.contains("Shared notes:"), "{attached}");
+    assert!(shared_dir.join("index.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_shared_first_setup_and_concurrent_fresh_config() {
+    let run_timed = |mut command: Command, label: &str| -> (Option<i32>, String, String) {
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{label}: timed out after 10s");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), status.code(), "{label}");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let assert_no_note_journals = |dir: &Path| {
+        let leftovers: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().starts_with(".blt-nav-notes-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{dir:?}: {leftovers:?}");
+    };
+
+    let (n, _other, _shared_dir, _base) = shared_project_pair("navshared-first-home");
+    n.ok(&["make"]);
+    assert!(!n.home.join(".config").exists());
+    let mut cmd = loop_command(&n.main, &["navigate", "shared", "~/new-shared"], true);
+    cmd.env("HOME", &n.home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env("TMPDIR", &n.temp);
+    let (code, out, err) = run_timed(cmd, "fresh home navigate shared ~/new-shared");
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    let shared_home = n.home.join("new-shared");
+    assert!(shared_home.join("topics").is_dir());
+    assert!(shared_home.join("index.md").is_file());
+    assert!(shared_home.join("open.md").is_file());
+    let loop_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(n.loop_file()).unwrap()).unwrap();
+    let root_key = fs::canonicalize(&n.main).unwrap();
+    let shared_canon = fs::canonicalize(&shared_home).unwrap();
+    assert_eq!(
+        loop_json["navigator"][root_key.to_str().unwrap()]["shared"].as_str(),
+        Some(shared_canon.to_str().unwrap())
+    );
+    assert_no_note_journals(&n.home);
+
+    let (n2, other2, _unused_shared, base2) = shared_project_pair("navshared-first-race");
+    let fresh_cfg = base2.join("fresh-config");
+    let shared_race = fresh_cfg.join("new/shared");
+    assert!(!fresh_cfg.exists());
+    assert!(!shared_race.exists());
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let mut handles = Vec::new();
+    for (label, project) in [("first", n2.main.to_path_buf()), ("second", other2.clone())] {
+        let barrier = std::sync::Arc::clone(&barrier);
+        let home = n2.home.clone();
+        let temp = n2.temp.clone();
+        let cfg = fresh_cfg.clone();
+        let target = shared_race.clone();
+        handles.push(std::thread::spawn(move || {
+            let mut command = loop_command(
+                &project,
+                &["navigate", "shared", target.to_str().unwrap()],
+                true,
+            );
+            command
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", &cfg)
+                .env("XDG_STATE_HOME", home.join(".state"))
+                .env("TMPDIR", &temp);
+            barrier.wait();
+            let (code, out, err) = run_timed(command, label);
+            assert_eq!(code, Some(0), "{label}: stdout={out} stderr={err}");
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    assert!(shared_race.join("topics").is_dir());
+    assert!(shared_race.join("index.md").is_file());
+    assert!(shared_race.join("open.md").is_file());
+    let race_loop_file = fresh_cfg.join("blt/loop.json");
+    let race_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&race_loop_file).unwrap()).unwrap();
+    let shared_race_canon = fs::canonicalize(&shared_race).unwrap();
+    for project in [n2.main.to_path_buf(), other2] {
+        let key = fs::canonicalize(&project).unwrap();
+        assert_eq!(
+            race_json["navigator"][key.to_str().unwrap()]["shared"].as_str(),
+            Some(shared_race_canon.to_str().unwrap()),
+            "{race_json}"
+        );
+    }
+    assert_no_note_journals(&base2);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_shared_routing_chapters_find_pause_and_next_prefixes() {
+    let (n, other, shared_dir, _base) = shared_project_pair("navshared-route");
+    n.ok(&["make"]);
+    n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    let (code, _, err) = n.run_in(&other, &["shared", shared_dir.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{err}");
+
+    n.ok(&["topic", "proj-only", "local"]);
+    n.ok(&["decide", "proj-only", "mention shared:literal here"]);
+    n.ok(&["decide", "proj-only", "pair foo shared:bar here"]);
+
+    n.ok(&["chapter", "shared:ops", "Shared ops"]);
+    n.ok(&["use", "shared:ops"]);
+    assert!(
+        !shared_dir.join("current.md").exists(),
+        "use shared:CHAPTER must not write shared/current.md"
+    );
+    n.ok(&["topic", "shared:rules", "Shared rules"]);
+    let decided = n.ok(&["decide", "shared:rules", "Shared rule one"]);
+    assert!(decided.contains("shared:ops.rules"), "{decided}");
+    let opened = n.ok(&["open", "shared:rules", "Shared thread one"]);
+    assert!(opened.contains("shared:ops.T1"), "{opened}");
+    assert!(opened.contains("shared:ops.rules"), "{opened}");
+
+    let start_a = n.ok(&[]);
+    assert!(start_a.contains("Chapter: shared:ops"), "{start_a}");
+    assert!(start_a.contains("shared:ops.rules"), "{start_a}");
+    assert!(start_a.contains("shared:ops.T1"), "{start_a}");
+
+    let (_, start_b, err_b) = n.run_in(&other, &[]);
+    assert_eq!(err_b, "");
+    assert!(start_b.contains("--- shared notes ---"), "{start_b}");
+    assert!(start_b.contains("shared:general"), "{start_b}");
+
+    let find_shared = n.ok(&["find", "shared:Shared rule one"]);
+    assert!(
+        find_shared.contains("decision shared:ops.rules 1"),
+        "{find_shared}"
+    );
+    let find_later = n.ok(&["find", "foo", "shared:bar"]);
+    assert!(
+        find_later.contains("pair foo shared:bar here"),
+        "{find_later}"
+    );
+    assert!(!find_later.contains("Shared rule one"), "{find_later}");
+    let find_escaped = n.ok(&["find", "--", "shared:literal"]);
+    assert!(
+        find_escaped.contains("mention shared:literal here"),
+        "{find_escaped}"
+    );
+    assert!(!find_escaped.contains("Shared rule one"), "{find_escaped}");
+
+    n.ok(&["chapter", "shared:dest", "Shared dest"]);
+    let moved = n.ok(&["move", "shared:ops.rules", "shared:dest"]);
+    assert!(
+        moved.contains("Moved topic shared:ops.rules to shared:dest.rules"),
+        "{moved}"
+    );
+    assert!(
+        moved.contains("Moved thread shared:ops.T1 to shared:dest.T1"),
+        "{moved}"
+    );
+
+    let close_old_err = n.refused(&["close", "thread", "shared:ops.T1", "resolved"]);
+    assert!(
+        close_old_err.contains("shared:ops.T1 was moved to shared:dest.T1."),
+        "{close_old_err}"
+    );
+    assert!(
+        close_old_err.contains("Next: blt-loop navigate close thread shared:dest.T1 resolved\n"),
+        "{close_old_err}"
+    );
+    let closed_dest = n.ok(&["close", "thread", "shared:dest.T1", "resolved"]);
+    assert!(
+        closed_dest.contains("Closed thread shared:dest.T1\n"),
+        "{closed_dest}"
+    );
+
+    n.ok(&["pause"]);
+    let proj_blocked = n.refused(&["topic", "blocked-topic"]);
+    assert!(proj_blocked.contains("are paused since"), "{proj_blocked}");
+    n.ok(&["use", "shared:dest"]);
+    n.ok(&[
+        "topic",
+        "shared:still-open",
+        "shared works while project paused",
+    ]);
+    n.ok(&["say", "--allow", "channel works while project paused"]);
+    let cross_blocked = n.refused(&["move", "general.proj-only", "shared:dest"]);
+    assert!(
+        cross_blocked.contains("are paused since"),
+        "{cross_blocked}"
+    );
+    let cross_ch_blocked = n.refused(&["move", "chapter", "shared:dest", "moved-here"]);
+    assert!(
+        cross_ch_blocked.contains("are paused since"),
+        "{cross_ch_blocked}"
+    );
+    n.ok(&["resume"]);
+
+    let cross_dec = n.refused(&[
+        "move",
+        "decision",
+        "shared:dest.rules",
+        "1",
+        "general.proj-only",
+    ]);
+    assert!(
+        cross_dec.contains("cannot move decision across notebooks"),
+        "{cross_dec}"
+    );
+    let cross_th = n.refused(&["move", "thread", "shared:dest.T1", "general.proj-only"]);
+    assert!(
+        cross_th.contains("cannot move thread across notebooks"),
+        "{cross_th}"
+    );
+    let cross_ren = n.refused(&["rename", "chapter", "shared:dest", "local-dest"]);
+    assert!(
+        cross_ren.contains("cannot rename chapter across notebooks"),
+        "{cross_ren}"
+    );
+
+    n.ok(&["decide", "proj-only", "spaced shared:two words project"]);
+    n.ok(&["close", "decision", "proj-only", "1"]);
+    n.ok(&["close", "decision", "proj-only", "3"]);
+    let find_proj_short = n.ok(&["find", "--", "shared:literal"]);
+    assert!(
+        find_proj_short.contains("Next: blt-loop navigate find -- shared:literal --full\n"),
+        "{find_proj_short}"
+    );
+    let find_proj_full = n.ok(&["find", "--", "shared:literal", "--full"]);
+    assert!(
+        find_proj_full.contains("mention shared:literal here"),
+        "{find_proj_full}"
+    );
+    assert!(
+        !find_proj_full.contains("shared:ops.other"),
+        "{find_proj_full}"
+    );
+    let find_proj_space_short = n.ok(&["find", "--", "shared:two words"]);
+    assert!(
+        find_proj_space_short
+            .contains("Next: blt-loop navigate find -- 'shared:two words' --full\n"),
+        "{find_proj_space_short}"
+    );
+    let find_proj_space_full = n.ok(&["find", "--", "shared:two words", "--full"]);
+    assert!(
+        find_proj_space_full.contains("spaced shared:two words project"),
+        "{find_proj_space_full}"
+    );
+
+    n.ok(&[
+        "decide",
+        "shared:dest.rules",
+        "Shared shared:ops.other note",
+    ]);
+    n.ok(&["close", "decision", "shared:dest.rules", "2"]);
+    n.ok(&[
+        "decide",
+        "shared:dest.rules",
+        "Shared shared:two words note",
+    ]);
+    n.ok(&["close", "decision", "shared:dest.rules", "3"]);
+    let find_shared_short = n.ok(&["find", "shared:shared:ops.other"]);
+    assert!(
+        find_shared_short.contains("Next: blt-loop navigate find shared:shared:ops.other --full\n"),
+        "{find_shared_short}"
+    );
+    let find_shared_full = n.ok(&["find", "shared:shared:ops.other", "--full"]);
+    assert!(
+        find_shared_full.contains("Shared shared:ops.other note"),
+        "{find_shared_full}"
+    );
+    assert!(
+        !find_shared_full.contains("mention shared:literal here"),
+        "{find_shared_full}"
+    );
+    let find_shared_space_short = n.ok(&["find", "shared:shared:two words"]);
+    assert!(
+        find_shared_space_short
+            .contains("Next: blt-loop navigate find 'shared:shared:two words' --full\n"),
+        "{find_shared_space_short}"
+    );
+    let find_shared_space_full = n.ok(&["find", "shared:shared:two words", "--full"]);
+    assert!(
+        find_shared_space_full.contains("Shared shared:two words note"),
+        "{find_shared_space_full}"
+    );
+
+    n.ok(&["topic", "shared:dash", "Dash text"]);
+    n.ok(&["decide", "shared:dash", "dash -- foo shared text"]);
+    n.ok(&["decide", "shared:dash", "plain foo"]);
+    let find_shared_dash = n.ok(&["find", "shared:--", "foo"]);
+    assert!(
+        find_shared_dash.contains("dash -- foo shared text"),
+        "{find_shared_dash}"
+    );
+    assert!(
+        !find_shared_dash.contains("plain foo"),
+        "{find_shared_dash}"
+    );
+    n.ok(&["close", "decision", "shared:dash", "4"]);
+    let find_shared_dash_short = n.ok(&["find", "shared:--"]);
+    assert!(
+        find_shared_dash_short.contains("Next: blt-loop navigate find shared:-- --full\n"),
+        "{find_shared_dash_short}"
+    );
+    let find_shared_dash_full = n.ok(&["find", "shared:--", "--full"]);
+    assert!(
+        find_shared_dash_full.contains("dash -- foo shared text"),
+        "{find_shared_dash_full}"
+    );
+
+    n.ok(&["topic", "project-dash", "Project dash"]);
+    n.ok(&["decide", "project-dash", "project has -- marker"]);
+    n.ok(&["close", "decision", "project-dash", "4"]);
+    let find_project_dash = n.ok(&["find", "--", "marker"]);
+    assert!(
+        find_project_dash.contains("Next: blt-loop navigate find '-- marker' --full\n"),
+        "{find_project_dash}"
+    );
+    let find_project_dash_full = n.ok(&["find", "--", "marker", "--full"]);
+    assert!(
+        find_project_dash_full.contains("project has -- marker"),
+        "{find_project_dash_full}"
+    );
+    let find_project_dash_only = n.ok(&["find", "--"]);
+    assert!(
+        find_project_dash_only.contains("Next: blt-loop navigate find -- --full\n"),
+        "{find_project_dash_only}"
+    );
+    let find_project_dash_only_full = n.ok(&["find", "--", "--full"]);
+    assert!(
+        find_project_dash_only_full.contains("project has -- marker"),
+        "{find_project_dash_only_full}"
+    );
+
+    n.ok_day(
+        &["brainstorm", "general.proj-idea", "--save"],
+        "2026-12-20T12:00:00Z",
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok_day(
+        &["brainstorm", "general.proj-closed", "--save"],
+        "2026-12-21T12:00:00Z",
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok(&["close", "brainstorm", "general.proj-closed", "done proj"]);
+    n.ok(&["chapter", "shared:ch", "Shared ch"]);
+    n.ok_day(
+        &["brainstorm", "shared:ch.idea", "--save"],
+        "2026-12-20T12:00:00Z",
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok_day(
+        &["brainstorm", "shared:ch.closed-idea", "--save"],
+        "2026-12-21T12:00:00Z",
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    n.ok(&[
+        "close",
+        "brainstorm",
+        "shared:ch.closed-idea",
+        "done shared",
+    ]);
+    let missing_bs = n.refused(&["show", "brainstorm", "shared:ch.missing"]);
+    let next_line = missing_bs
+        .lines()
+        .find(|line| line.starts_with("Next: blt-loop navigate "))
+        .expect("missing brainstorm must print Next:");
+    assert_eq!(
+        next_line, "Next: blt-loop navigate brainstorm shared:--history",
+        "{missing_bs}"
+    );
+    let next_args = next_line
+        .strip_prefix("Next: blt-loop navigate ")
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let shared_bs_hist = n.ok(&next_args);
+    assert!(
+        shared_bs_hist.contains("- brainstorm shared:ch.idea ("),
+        "{shared_bs_hist}"
+    );
+    assert!(
+        shared_bs_hist.contains("- brainstorm shared:ch.closed-idea ("),
+        "{shared_bs_hist}"
+    );
+    assert!(!shared_bs_hist.contains("proj-idea"), "{shared_bs_hist}");
+    assert!(!shared_bs_hist.contains("proj-closed"), "{shared_bs_hist}");
+    let proj_bs_hist = n.ok(&["brainstorm", "--history"]);
+    assert!(
+        proj_bs_hist.contains("- brainstorm general.proj-idea ("),
+        "{proj_bs_hist}"
+    );
+    assert!(
+        proj_bs_hist.contains("- brainstorm general.proj-closed ("),
+        "{proj_bs_hist}"
+    );
+    assert!(!proj_bs_hist.contains("shared:ch"), "{proj_bs_hist}");
+    assert!(!proj_bs_hist.contains("ch.idea"), "{proj_bs_hist}");
+    assert!(!proj_bs_hist.contains("closed-idea"), "{proj_bs_hist}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_cross_notebook_moves_renumber_check_links_owners_and_recover() {
+    let (n, _other, shared_dir, _base) = shared_project_pair("navshared-move");
+    n.ok(&["make"]);
+    n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    n.ok(&["topic", "seed", "Seed"]);
+    n.ok(&["decide", "seed", "Project decision 1"]);
+    n.ok(&["decide", "seed", "Project decision 2"]);
+    n.ok(&["open", "seed", "Project thread 1"]);
+
+    n.ok(&["chapter", "shared:alpha", "Alpha shared"]);
+    n.ok(&["topic", "shared:alpha.plan", "Plan topic"]);
+    n.ok(&["decide", "shared:alpha.plan", "Old choice"]);
+    n.ok(&[
+        "decide",
+        "shared:alpha.plan",
+        "New choice",
+        "--replaces",
+        "1",
+    ]);
+    n.ok(&["open", "shared:alpha.plan", "Closed plan thread"]);
+    n.ok(&["close", "thread", "shared:alpha.T1", "done"]);
+
+    let moved_topic = n.ok(&["move", "shared:alpha.plan", "general"]);
+    assert!(
+        moved_topic.contains("Moved topic shared:alpha.plan to general.plan"),
+        "{moved_topic}"
+    );
+    assert!(
+        moved_topic.contains("Moved thread shared:alpha.T1 to general.T2"),
+        "{moved_topic}"
+    );
+    assert!(!shared_dir.join("chapters/alpha/topics/plan.md").exists());
+    let proj_plan = fs::read_to_string(n.main.join(".navigator/topics/plan.md")).unwrap();
+    assert!(proj_plan.contains("- 3 ("), "{proj_plan}");
+    assert!(proj_plan.contains("replaced by decision 4"), "{proj_plan}");
+    assert!(proj_plan.contains("- 4 ("), "{proj_plan}");
+    let proj_meta: Value =
+        serde_json::from_slice(&fs::read(n.main.join(".navigator/.state.json")).unwrap()).unwrap();
+    assert_eq!(proj_meta["chain"]["4"], json!(3), "{proj_meta}");
+    assert_eq!(
+        proj_meta["thread_ids"]["general.T2"],
+        json!("general.T2"),
+        "{proj_meta}"
+    );
+    let shared_meta: Value =
+        serde_json::from_slice(&fs::read(shared_dir.join(".state.json")).unwrap()).unwrap();
+    assert!(
+        shared_meta["thread_ids"].get("alpha.T1").is_none(),
+        "{shared_meta}"
+    );
+
+    n.ok(&["topic", "shared:alpha.chain-a", "A"]);
+    n.ok(&["decide", "shared:alpha.chain-a", "Chain root"]);
+    n.ok(&["topic", "shared:alpha.other", "Other"]);
+    n.ok(&["decide", "shared:alpha.other", "Other root"]);
+    n.ok(&[
+        "decide",
+        "shared:alpha.other",
+        "Other next",
+        "--replaces",
+        "4",
+    ]);
+    n.ok(&[
+        "move",
+        "decision",
+        "shared:alpha.other",
+        "5",
+        "shared:alpha.chain-a",
+    ]);
+    let chain_err = n.refused(&["move", "shared:alpha.chain-a", "general"]);
+    assert!(
+        chain_err.contains("cannot move with cross-notebook decision chain"),
+        "{chain_err}"
+    );
+    assert!(
+        shared_dir
+            .join("chapters/alpha/topics/chain-a.md")
+            .is_file()
+    );
+    assert!(!n.main.join(".navigator/topics/chain-a.md").exists());
+
+    n.ok(&["topic", "shared:alpha.open-t", "Open topic"]);
+    n.ok(&["open", "shared:alpha.open-t", "Still open"]);
+    let open_err = n.refused(&["move", "shared:alpha.open-t", "general"]);
+    assert!(
+        open_err.contains("cannot move with cross-notebook thread link"),
+        "{open_err}"
+    );
+    assert!(shared_dir.join("chapters/alpha/topics/open-t.md").is_file());
+
+    n.ok(&["chapter", "shared:outside", "Outside"]);
+    n.ok(&["chapter", "shared:beta", "Beta"]);
+    n.ok(&["topic", "shared:beta.t", "T"]);
+    n.ok(&["open", "shared:beta.t", "Moves into outside"]);
+    n.ok(&["move", "shared:beta.t", "shared:outside"]);
+    let outbound_err = n.refused(&["move", "chapter", "shared:beta", "proj-beta"]);
+    assert!(
+        outbound_err.contains("cannot move with cross-notebook thread link"),
+        "{outbound_err}"
+    );
+    assert!(shared_dir.join("chapters/beta/about.md").is_file());
+    assert!(!n.main.join(".navigator/chapters/proj-beta").exists());
+
+    let outside_err = n.refused(&["move", "chapter", "shared:outside", "proj-outside"]);
+    assert!(
+        outside_err.contains("cannot move with cross-notebook thread link"),
+        "{outside_err}"
+    );
+    assert!(shared_dir.join("chapters/outside/about.md").is_file());
+    assert!(!n.main.join(".navigator/chapters/proj-outside").exists());
+
+    n.ok(&["chapter", "shared:clean", "Clean"]);
+    n.ok(&["topic", "shared:clean.doc", "Doc"]);
+    n.ok(&["decide", "shared:clean.doc", "Doc decision"]);
+    n.ok(&["open", "shared:clean.doc", "Doc thread"]);
+    n.ok(&["topic", "shared:clean.other", "Other"]);
+    n.ok_day(
+        &["brainstorm", "shared:clean.idea", "--save"],
+        "2026-12-20T12:00:00Z",
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    let moved_same = n.ok(&["move", "chapter", "shared:clean", "shared:clean-renamed"]);
+    assert!(
+        moved_same.contains("Moved chapter shared:clean to shared:clean-renamed"),
+        "{moved_same}"
+    );
+    assert!(
+        shared_dir
+            .join("brainstorm/2026-12-20-clean-renamed.idea.md")
+            .is_file()
+    );
+    let moved_ch_text =
+        fs::read_to_string(shared_dir.join("brainstorm/2026-12-20-clean-renamed.idea.md")).unwrap();
+    assert!(
+        moved_ch_text.contains("Chapter: clean-renamed\n"),
+        "{moved_ch_text}"
+    );
+    let moved_cross_ch = n.ok(&["move", "chapter", "shared:clean-renamed", "local-clean"]);
+    assert!(
+        moved_cross_ch.contains("Moved chapter shared:clean-renamed to local-clean"),
+        "{moved_cross_ch}"
+    );
+    assert!(
+        n.main
+            .join(".navigator/chapters/local-clean/topics/doc.md")
+            .is_file()
+    );
+    assert!(
+        n.main
+            .join(".navigator/brainstorm/2026-12-20-local-clean.idea.md")
+            .is_file()
+    );
+    assert!(!shared_dir.join("chapters/clean-renamed").exists());
+    assert!(
+        !shared_dir
+            .join("brainstorm/2026-12-20-clean-renamed.idea.md")
+            .exists()
+    );
+    let moved_doc =
+        fs::read_to_string(n.main.join(".navigator/chapters/local-clean/topics/doc.md")).unwrap();
+    assert!(moved_doc.contains("- 5 ("), "{moved_doc}");
+
+    n.ok(&["chapter", "shared:keep", "Keep numbers"]);
+    n.ok(&["topic", "shared:keep.k1", "K1"]);
+    let keep_old = n.ok(&["decide", "shared:keep.k1", "Keep old"]);
+    assert!(keep_old.contains("(decision 7)"), "{keep_old}");
+    n.ok(&["decide", "shared:keep.k1", "Keep new", "--replaces", "7"]);
+    n.ok(&["open", "shared:keep.k1", "Internal redirect thread"]);
+    n.ok(&["topic", "shared:keep.k2", "K2"]);
+    n.ok(&["move", "thread", "shared:keep.T1", "shared:keep.k2"]);
+    n.ok(&["decide", "general.seed", "Offset project decision"]);
+    n.ok(&["decide", "general.seed", "Offset project decision two"]);
+    n.ok(&["move", "chapter", "shared:keep", "shared:kept"]);
+    let kept_text = fs::read_to_string(shared_dir.join("chapters/kept/topics/k1.md")).unwrap();
+    assert!(kept_text.contains("- 7 ("), "{kept_text}");
+    assert!(kept_text.contains("replaced by decision 8"), "{kept_text}");
+    assert!(kept_text.contains("- 8 ("), "{kept_text}");
+    let shared_meta_after: Value =
+        serde_json::from_slice(&fs::read(shared_dir.join(".state.json")).unwrap()).unwrap();
+    assert_eq!(
+        shared_meta_after["chain"]["8"],
+        json!(7),
+        "{shared_meta_after}"
+    );
+
+    let moved_internal = n.ok(&["move", "chapter", "shared:kept", "local-kept"]);
+    assert!(
+        moved_internal.contains("Moved chapter shared:kept to local-kept"),
+        "{moved_internal}"
+    );
+    let proj_kept =
+        fs::read_to_string(n.main.join(".navigator/chapters/local-kept/topics/k1.md")).unwrap();
+    assert!(proj_kept.contains("- 8 ("), "{proj_kept}");
+    assert!(proj_kept.contains("replaced by decision 9"), "{proj_kept}");
+    assert!(proj_kept.contains("- 9 ("), "{proj_kept}");
+    let proj_meta_kept: Value =
+        serde_json::from_slice(&fs::read(n.main.join(".navigator/.state.json")).unwrap()).unwrap();
+    assert_eq!(proj_meta_kept["chain"]["9"], json!(8), "{proj_meta_kept}");
+    let shared_meta_done: Value =
+        serde_json::from_slice(&fs::read(shared_dir.join(".state.json")).unwrap()).unwrap();
+    assert!(
+        shared_meta_done["thread_ids"].get("kept.T1").is_none(),
+        "{shared_meta_done}"
+    );
+    assert_eq!(
+        proj_meta_kept["thread_ids"]["local-kept.T1"],
+        json!("local-kept.T1"),
+        "{proj_meta_kept}"
+    );
+
+    n.ok(&["chapter", "shared:rm1", "Removed predecessor topic"]);
+    n.ok(&["topic", "shared:rm1.t1", "T1"]);
+    n.ok(&["decide", "shared:rm1.t1", "Pred one"]);
+    n.ok(&["decide", "shared:rm1.t1", "Succ one", "--replaces", "9"]);
+    n.ok(&["remove", "decision", "shared:rm1.t1", "9"]);
+    n.ok(&["move", "shared:rm1.t1", "general"]);
+    let moved_rm1 = fs::read_to_string(n.main.join(".navigator/topics/t1.md")).unwrap();
+    assert!(moved_rm1.contains("Succ one"), "{moved_rm1}");
+
+    n.ok(&["topic", "shared:rm1.t2", "T2"]);
+    n.ok(&["decide", "shared:rm1.t2", "Pred two"]);
+    n.ok(&["decide", "shared:rm1.t2", "Succ two", "--replaces", "11"]);
+    n.ok(&["remove", "decision", "shared:rm1.t2", "12"]);
+    n.ok(&["move", "shared:rm1.t2", "general"]);
+    let moved_rm2 = fs::read_to_string(n.main.join(".navigator/topics/t2.md")).unwrap();
+    assert!(moved_rm2.contains("Pred two"), "{moved_rm2}");
+    assert!(
+        !moved_rm2.contains("replaced by decision"),
+        "stale replaced_by must be dropped: {moved_rm2}"
+    );
+
+    n.ok(&["chapter", "shared:rm2", "Removed predecessor chapter"]);
+    n.ok(&["topic", "shared:rm2.c1", "C1"]);
+    n.ok(&["decide", "shared:rm2.c1", "Root c"]);
+    n.ok(&["decide", "shared:rm2.c1", "Mid c", "--replaces", "13"]);
+    n.ok(&["decide", "shared:rm2.c1", "Leaf c", "--replaces", "14"]);
+    n.ok(&["remove", "decision", "shared:rm2.c1", "13"]);
+    n.ok(&["move", "chapter", "shared:rm2", "local-rm2"]);
+    let shared_after_rm2: Value =
+        serde_json::from_slice(&fs::read(shared_dir.join(".state.json")).unwrap()).unwrap();
+    assert!(
+        shared_after_rm2["chain"].get("14").is_none()
+            && shared_after_rm2["chain"].get("15").is_none(),
+        "{shared_after_rm2}"
+    );
+    let proj_after_rm2: Value =
+        serde_json::from_slice(&fs::read(n.main.join(".navigator/.state.json")).unwrap()).unwrap();
+    assert_eq!(
+        proj_after_rm2["chain"]["13"],
+        json!(12),
+        "moved decisions sharing removed root must stay chained: {proj_after_rm2}"
+    );
+    let reopen_rm2 = n.refused(&["reopen", "decision", "local-rm2.c1", "12"]);
+    assert!(
+        reopen_rm2.contains("is open in the same chain."),
+        "{reopen_rm2}"
+    );
+
+    n.ok(&["chapter", "shared:rm3", "Removed successor chapter"]);
+    n.ok(&["topic", "shared:rm3.c1", "C1"]);
+    n.ok(&["decide", "shared:rm3.c1", "Old c"]);
+    n.ok(&["decide", "shared:rm3.c1", "New c", "--replaces", "16"]);
+    n.ok(&["remove", "decision", "shared:rm3.c1", "17"]);
+    n.ok(&["move", "chapter", "shared:rm3", "local-rm3"]);
+    let proj_rm3 =
+        fs::read_to_string(n.main.join(".navigator/chapters/local-rm3/topics/c1.md")).unwrap();
+    assert!(proj_rm3.contains("Old c"), "{proj_rm3}");
+    assert!(
+        !proj_rm3.contains("replaced by decision"),
+        "stale replaced_by must be dropped: {proj_rm3}"
+    );
+
+    n.ok(&["chapter", "shared:rm4", "Shared removed root refusal"]);
+    n.ok(&["topic", "shared:rm4.a", "A"]);
+    n.ok(&["decide", "shared:rm4.a", "Ghost root"]);
+    n.ok(&["decide", "shared:rm4.a", "Moved child", "--replaces", "18"]);
+    n.ok(&["topic", "shared:rm4.b", "B"]);
+    n.ok(&["decide", "shared:rm4.b", "Unmoved child"]);
+    n.ok(&["remove", "decision", "shared:rm4.a", "18"]);
+    let state_path = shared_dir.join(".state.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    state["chain"]["20"] = json!(18);
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let rm4_err = n.refused(&["move", "shared:rm4.a", "general"]);
+    assert!(
+        rm4_err.contains("cannot move with cross-notebook decision chain"),
+        "{rm4_err}"
+    );
+
+    let proj_notes = n.main.join(".navigator");
+    let assert_refused_unchanged = |args: &[&str], expected: &str| {
+        let proj_before = snapshot_tree(&proj_notes);
+        let shared_before = snapshot_tree(&shared_dir);
+        let (code, _, err) = n.run_in(&n.main, args);
+        assert_eq!(code, Some(2), "{args:?}: {err}");
+        assert!(err.contains(expected), "{args:?}: {err}");
+        assert_eq!(
+            snapshot_tree(&proj_notes),
+            proj_before,
+            "{args:?}: project changed"
+        );
+        assert_eq!(
+            snapshot_tree(&shared_dir),
+            shared_before,
+            "{args:?}: shared changed"
+        );
+    };
+
+    n.ok(&["chapter", "shared:cfsrc", "Conflict source"]);
+    n.ok(&["topic", "shared:cfsrc.dup", "Shared dup"]);
+    n.ok(&["topic", "general.dup", "Local dup"]);
+    n.ok(&["topic", "general.pdup", "Local pdup"]);
+    n.ok(&["topic", "shared:cfsrc.pdup", "Shared pdup"]);
+    assert_refused_unchanged(
+        &["move", "shared:cfsrc.dup", "general"],
+        "topic general.dup already exists.",
+    );
+    assert_refused_unchanged(
+        &["move", "general.pdup", "shared:cfsrc"],
+        "topic shared:cfsrc.pdup already exists.",
+    );
+
+    n.ok(&["chapter", "shared:cfch", "Shared conflict chapter"]);
+    n.ok(&["chapter", "local-cfch", "Local conflict chapter"]);
+    assert_refused_unchanged(
+        &["move", "chapter", "shared:cfch", "local-cfch"],
+        "chapter local-cfch already exists.",
+    );
+    assert_refused_unchanged(
+        &["move", "chapter", "local-cfch", "shared:cfch"],
+        "chapter shared:cfch already exists.",
+    );
+
+    n.ok(&["chapter", "shared:bsrc", "Shared brainstorm source"]);
+    n.ok(&["topic", "shared:bsrc.t", "Topic"]);
+    n.ok_day(
+        &["brainstorm", "shared:bsrc.bidea", "--save"],
+        "2026-12-20T12:00:00Z",
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    let src_bs =
+        fs::read_to_string(shared_dir.join("brainstorm/2026-12-20-bsrc.bidea.md")).unwrap();
+    fs::create_dir_all(proj_notes.join("brainstorm")).unwrap();
+    fs::write(
+        proj_notes.join("brainstorm/2026-12-20-bdst.bidea.md"),
+        src_bs.replace("Chapter: bsrc\n", "Chapter: bdst\n"),
+    )
+    .unwrap();
+    assert_refused_unchanged(
+        &["move", "chapter", "shared:bsrc", "bdst"],
+        "brainstorm bdst.bidea already exists.",
+    );
+
+    n.ok(&["chapter", "local-bsrc", "Local brainstorm source"]);
+    n.ok(&["topic", "local-bsrc.t", "Topic"]);
+    n.ok_day(
+        &["brainstorm", "local-bsrc.bidea", "--save"],
+        "2026-12-20T12:00:00Z",
+        Some(BRAINSTORM_BODY.as_bytes()),
+    );
+    let local_bs =
+        fs::read_to_string(proj_notes.join("brainstorm/2026-12-20-local-bsrc.bidea.md")).unwrap();
+    fs::create_dir_all(shared_dir.join("brainstorm")).unwrap();
+    fs::write(
+        shared_dir.join("brainstorm/2026-12-20-sbdst.bidea.md"),
+        local_bs.replace("Chapter: local-bsrc\n", "Chapter: sbdst\n"),
+    )
+    .unwrap();
+    assert_refused_unchanged(
+        &["move", "chapter", "local-bsrc", "shared:sbdst"],
+        "brainstorm shared:sbdst.bidea already exists.",
+    );
+
+    assert_refused_unchanged(
+        &["move", "chapter", "general", "shared:from-local-gen"],
+        "chapter general cannot be moved.",
+    );
+    assert_refused_unchanged(
+        &["move", "chapter", "shared:general", "from-shared-gen"],
+        "chapter shared:general cannot be moved.",
+    );
+
+    n.ok(&["chapter", "shared:gap", "Gap thread numbering"]);
+    n.ok(&["topic", "shared:gap.t", "Gap topic"]);
+    n.ok(&["open", "shared:gap.t", "First"]);
+    n.ok(&["open", "shared:gap.t", "Second"]);
+    n.ok(&["remove", "thread", "shared:gap.T1"]);
+    let moved_gap = n.ok(&["move", "chapter", "shared:gap", "local-gap"]);
+    assert!(
+        moved_gap.contains("Moved chapter shared:gap to local-gap"),
+        "{moved_gap}"
+    );
+    let gap_open = fs::read_to_string(proj_notes.join("chapters/local-gap/open.md")).unwrap();
+    assert!(gap_open.contains("T1 "), "{gap_open}");
+    assert!(gap_open.contains("Second"), "{gap_open}");
+    assert!(!gap_open.contains("T2 "), "{gap_open}");
+    let proj_gap_meta: Value =
+        serde_json::from_slice(&fs::read(proj_notes.join(".state.json")).unwrap()).unwrap();
+    assert_eq!(
+        proj_gap_meta["thread_ids"]["local-gap.T1"],
+        json!("local-gap.T1"),
+        "{proj_gap_meta}"
+    );
+    assert!(
+        proj_gap_meta["thread_ids"].get("local-gap.T2").is_none(),
+        "{proj_gap_meta}"
+    );
+    let shared_gap_meta: Value =
+        serde_json::from_slice(&fs::read(shared_dir.join(".state.json")).unwrap()).unwrap();
+    assert!(
+        shared_gap_meta["thread_ids"].get("gap.T2").is_none(),
+        "{shared_gap_meta}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
+    let (n, _git) = Navigator::new("navchan-main");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let proj_a = base.join("same-name/a/app");
+    let proj_b = base.join("same-name/b/app");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    for dir in [&proj_a, &proj_b] {
+        init_blt_repo(dir);
+    }
+    let shared_dir = base.join("shared-chan");
+    let run_in = |dir: &Path, args: &[&str]| {
+        let (code, out, err) = n.run_in(dir, args);
+        assert_eq!(code, Some(0), "{dir:?} {args:?}: {err}");
+        out
+    };
+    run_in(&proj_a, &["shared", shared_dir.to_str().unwrap()]);
+    run_in(&proj_b, &["shared", shared_dir.to_str().unwrap()]);
+    run_in(&proj_a, &["talk", "free"]);
+    run_in(&proj_b, &["talk", "free"]);
+    fs::write(
+        n.loop_file(),
+        fs::read_to_string(n.loop_file()).unwrap().replacen(
+            "{\n",
+            "{\n  \"navigator_commit\": \"on\",\n",
+            1,
+        ),
+    )
+    .unwrap();
+
+    let shared_topic_output = run_in(&proj_a, &["topic", "shared:net", "Network"]);
+    let shared_decision_output = run_in(&proj_a, &["decide", "shared:net", "No commits"]);
+    for output in [shared_topic_output, shared_decision_output] {
+        assert!(!output.contains("Not committed:"), "{output}");
+        assert!(!output.contains("Committed:"), "{output}");
+    }
+    let fake_git_dir = base.join("shared-edit-fake-git");
+    fs::create_dir_all(&fake_git_dir).unwrap();
+    let fake_git = fake_git_dir.join("git");
+    fs::write(
+        &fake_git,
+        "#!/bin/sh\ncase \"$*\" in\n  *rev-parse*) printf 'true\\n' ;;\n  *status*) printf '?? index.md\\n' ;;\n  *add*) exit 1 ;;\n  *) exit 0 ;;\nesac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_git, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut fake_command = n.command(&proj_a, &["topic", "shared:commit-path", "Commit path"]);
+    let mut path_entries = vec![fake_git_dir];
+    path_entries.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    fake_command.env("PATH", test_paths::join(path_entries));
+    let (fake_code, fake_output, fake_error) = n.output(fake_command);
+    assert_eq!(fake_code, Some(0), "{fake_error}");
+    assert!(fake_error.is_empty(), "{fake_error}");
+    assert!(!fake_output.contains("Not committed:"), "{fake_output}");
+    assert!(!fake_output.contains("Committed:"), "{fake_output}");
+    assert!(!shared_dir.join(".git").exists());
+    for repo in [&proj_a, &proj_b] {
+        let status = Command::new("git")
+            .args(["status", "--short"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        assert!(
+            status.stdout.is_empty(),
+            "{repo:?}: {}",
+            String::from_utf8_lossy(&status.stdout)
+        );
+    }
+
+    let cursor_file = n
+        .home
+        .join(".state/blt-loop/navigator/channels")
+        .join(shared_key_hash(&proj_a, &shared_dir));
+    run_in(&proj_a, &["say", "from A one"]);
+    assert_eq!(
+        fs::read_to_string(&cursor_file).ok().as_deref(),
+        Some("1\n"),
+        "say must write cursor to new sequence"
+    );
+    fs::remove_file(&cursor_file).unwrap();
+    let inbox_a = run_in(&proj_a, &["inbox"]);
+    assert!(inbox_a.is_empty(), "own message must not appear: {inbox_a}");
+    assert_eq!(
+        fs::read_to_string(&cursor_file).ok().as_deref(),
+        Some("1\n"),
+        "inbox must advance cursor past own record"
+    );
+    run_in(&proj_b, &["say", "from B one"]);
+    let inbox_b = run_in(&proj_b, &["inbox"]);
+    assert!(inbox_b.contains("app ("), "{inbox_b}");
+    assert!(inbox_b.contains("from A one"), "{inbox_b}");
+    assert!(!inbox_b.contains("from B one"), "{inbox_b}");
+    assert!(
+        run_in(&proj_b, &["inbox"]).is_empty(),
+        "cursor must advance after inbox"
+    );
+
+    let mut handles = Vec::new();
+    for i in 0..12 {
+        let dir = if i % 2 == 0 {
+            proj_a.clone()
+        } else {
+            proj_b.clone()
+        };
+        let cmd_home = n.home.clone();
+        let cmd_temp = n.temp.clone();
+        handles.push(std::thread::spawn(move || {
+            let mut cmd = loop_command(&dir, &["navigate", "say", &format!("burst-{i}")], true);
+            cmd.env("HOME", &cmd_home)
+                .env("XDG_CONFIG_HOME", cmd_home.join(".config"))
+                .env("XDG_STATE_HOME", cmd_home.join(".state"))
+                .env("TMPDIR", &cmd_temp);
+            let out = cmd.output().unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let lines = fs::read_to_string(shared_dir.join("channel.jsonl")).unwrap();
+    let records = lines
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let seqs = records
+        .iter()
+        .map(|value| value["seq"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(seqs, (1..=14).collect::<Vec<_>>(), "{lines}");
+    let senders = records
+        .iter()
+        .map(|value| value["sender"].as_str().unwrap().to_string())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        senders.len(),
+        2,
+        "equal basenames must have distinct sender IDs: {lines}"
+    );
+
+    let mut edit_handles = Vec::new();
+    for i in 0..8 {
+        let dir = if i % 2 == 0 {
+            proj_a.clone()
+        } else {
+            proj_b.clone()
+        };
+        let cmd_home = n.home.clone();
+        let cmd_temp = n.temp.clone();
+        edit_handles.push(std::thread::spawn(move || {
+            let mut cmd = loop_command(
+                &dir,
+                &[
+                    "navigate",
+                    "topic",
+                    &format!("shared:par-{i}"),
+                    &format!("Parallel {i}"),
+                ],
+                true,
+            );
+            cmd.env("HOME", &cmd_home)
+                .env("XDG_CONFIG_HOME", cmd_home.join(".config"))
+                .env("XDG_STATE_HOME", cmd_home.join(".state"))
+                .env("TMPDIR", &cmd_temp);
+            let out = cmd.output().unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }));
+    }
+    for handle in edit_handles {
+        handle.join().unwrap();
+    }
+    for i in 0..8 {
+        assert!(
+            shared_dir.join(format!("topics/par-{i}.md")).is_file(),
+            "lost topic par-{i}"
+        );
+    }
+    let has_message = |output: &str, text: &str| {
+        output
+            .lines()
+            .any(|line| line.ends_with(&format!(": {text}")))
+    };
+    let drained_a = run_in(&proj_a, &["inbox"]);
+    for own in [
+        "burst-0", "burst-2", "burst-4", "burst-6", "burst-8", "burst-10",
+    ] {
+        assert!(
+            !has_message(&drained_a, own),
+            "own message leaked ({own}): {drained_a}"
+        );
+    }
+    for foreign in [
+        "from B one",
+        "burst-1",
+        "burst-3",
+        "burst-5",
+        "burst-7",
+        "burst-9",
+        "burst-11",
+    ] {
+        assert!(
+            has_message(&drained_a, foreign),
+            "foreign message missing ({foreign}): {drained_a}"
+        );
+    }
+    assert!(run_in(&proj_a, &["inbox"]).is_empty());
+    let drained_b = run_in(&proj_b, &["inbox"]);
+    for own in [
+        "burst-1", "burst-3", "burst-5", "burst-7", "burst-9", "burst-11",
+    ] {
+        assert!(
+            !has_message(&drained_b, own),
+            "own message leaked ({own}): {drained_b}"
+        );
+    }
+    for foreign in [
+        "burst-0", "burst-2", "burst-4", "burst-6", "burst-8", "burst-10",
+    ] {
+        assert!(
+            has_message(&drained_b, foreign),
+            "foreign message missing ({foreign}): {drained_b}"
+        );
+    }
+    assert!(run_in(&proj_b, &["inbox"]).is_empty());
+
+    let cursor_lock_file = cursor_file.with_extension("lock");
+    let mut waiter = n
+        .command(&proj_a, &["inbox", "--wait"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let notes_lock_probe = fs::File::open(&shared_dir).unwrap();
+    assert!(
+        notes_lock_probe.try_lock().is_ok(),
+        "inbox --wait must not hold notes lock while polling"
+    );
+    drop(notes_lock_probe);
+    if cursor_lock_file.exists() {
+        let cursor_lock_probe = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&cursor_lock_file)
+            .unwrap();
+        assert!(
+            cursor_lock_probe.try_lock().is_ok(),
+            "inbox --wait must not hold cursor lock while polling"
+        );
+        drop(cursor_lock_probe);
+    }
+    let _ = waiter.try_wait();
+    run_in(&proj_b, &["say", "wake-now"]);
+    let wait_out = waiter.wait_with_output().unwrap();
+    assert_eq!(wait_out.status.code(), Some(0));
+    let wait_text = String::from_utf8(wait_out.stdout).unwrap();
+    assert!(wait_text.contains("wake-now"), "{wait_text}");
+
+    let mut waiter_race = n
+        .command(&proj_a, &["inbox", "--wait"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let notes_holder = fs::File::open(&shared_dir).unwrap();
+    notes_holder.lock().unwrap();
+    let chan_path = shared_dir.join("channel.jsonl");
+    let mut existing = fs::read_to_string(&chan_path).unwrap();
+    let next_seq = existing.lines().count() as u64 + 1;
+    let stolen = serde_json::json!({
+        "seq": next_seq,
+        "sender": fs::canonicalize(&proj_b).unwrap().display().to_string(),
+        "project": "app",
+        "time": "2026-12-21T16:00:00Z",
+        "text": "stolen-by-reader",
+    });
+    existing.push_str(&serde_json::to_string(&stolen).unwrap());
+    existing.push('\n');
+    fs::write(&chan_path, existing).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    fs::write(&cursor_file, format!("{next_seq}\n")).unwrap();
+    drop(notes_holder);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(
+        waiter_race.try_wait().unwrap().is_none(),
+        "inbox --wait must resume polling when another reader wins the cursor race"
+    );
+    let notes_lock_retry = fs::File::open(&shared_dir).unwrap();
+    assert!(notes_lock_retry.try_lock().is_ok());
+    drop(notes_lock_retry);
+    let cursor_lock_retry = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&cursor_lock_file)
+        .unwrap();
+    assert!(cursor_lock_retry.try_lock().is_ok());
+    drop(cursor_lock_retry);
+    run_in(&proj_b, &["say", "next-after-race"]);
+    let race_out = waiter_race.wait_with_output().unwrap();
+    assert_eq!(race_out.status.code(), Some(0));
+    let race_text = String::from_utf8(race_out.stdout).unwrap();
+    assert!(!race_text.contains("stolen-by-reader"), "{race_text}");
+    assert!(race_text.contains("next-after-race"), "{race_text}");
+
+    let mut live_race_won = false;
+    for _ in 0..5 {
+        let mut live_waiter = n
+            .command(&proj_a, &["inbox", "--wait"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let notes_holder = fs::File::open(&shared_dir).unwrap();
+        notes_holder.lock().unwrap();
+        let cur_holder = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&cursor_lock_file)
+            .unwrap();
+        cur_holder.lock().unwrap();
+        let mut existing = fs::read_to_string(&chan_path).unwrap();
+        let next_seq = existing.lines().count() as u64 + 1;
+        let rec = serde_json::json!({
+            "seq": next_seq,
+            "sender": fs::canonicalize(&proj_b).unwrap().display().to_string(),
+            "project": "app",
+            "time": "2026-12-21T16:01:00Z",
+            "text": "live-reader-msg",
+        });
+        existing.push_str(&serde_json::to_string(&rec).unwrap());
+        existing.push('\n');
+        fs::write(&chan_path, existing).unwrap();
+        drop(notes_holder);
+        let reader = n
+            .command(&proj_a, &["inbox"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            let probe = fs::File::open(&shared_dir).unwrap();
+            if probe.try_lock().is_err() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(cur_holder);
+        let reader_out = reader.wait_with_output().unwrap();
+        assert_eq!(reader_out.status.code(), Some(0));
+        let reader_text = String::from_utf8(reader_out.stdout).unwrap();
+        if reader_text.contains("live-reader-msg") {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(
+                live_waiter.try_wait().unwrap().is_none(),
+                "inbox --wait must keep waiting when a concurrent inbox process wins"
+            );
+            run_in(&proj_b, &["say", "after-live-reader"]);
+            let live_wait_out = live_waiter.wait_with_output().unwrap();
+            assert_eq!(live_wait_out.status.code(), Some(0));
+            let live_wait_text = String::from_utf8(live_wait_out.stdout).unwrap();
+            assert!(
+                !live_wait_text.contains("live-reader-msg"),
+                "{live_wait_text}"
+            );
+            assert!(
+                live_wait_text.contains("after-live-reader"),
+                "{live_wait_text}"
+            );
+            live_race_won = true;
+            break;
+        }
+        let _ = live_waiter.wait_with_output().unwrap();
+    }
+    assert!(
+        live_race_won,
+        "expected concurrent inbox process to win at least one race"
+    );
+
+    run_in(&proj_b, &["say", "before-broken-pipe"]);
+    let cursor_before = fs::read_to_string(&cursor_file).unwrap();
+    let mut broken = n
+        .command(&proj_a, &["inbox"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(broken.stdout.take());
+    let _ = broken.wait().unwrap();
+    let cursor_after = fs::read_to_string(&cursor_file).unwrap();
+    assert_eq!(
+        cursor_after, cursor_before,
+        "failed output must not advance cursor"
+    );
+    let still_unread = run_in(&proj_a, &["inbox"]);
+    assert!(
+        still_unread.contains("before-broken-pipe"),
+        "{still_unread}"
+    );
+
+    let channel_file = shared_dir.join("channel.jsonl");
+    let good_channel = fs::read_to_string(&channel_file).unwrap();
+    fs::write(&channel_file, format!("{good_channel}not json\n")).unwrap();
+    let (code_bad, _, err_bad) = n.run_in(&proj_a, &["inbox"]);
+    assert_eq!(code_bad, Some(2));
+    assert!(err_bad.contains("malformed record"), "{err_bad}");
+    assert!(err_bad.contains("Next: inspect or repair"), "{err_bad}");
+    fs::write(
+        &channel_file,
+        format!("{good_channel}{{\"seq\":1,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"dup\"}}\n"),
+    )
+    .unwrap();
+    let (code_seq, _, err_seq) = n.run_in(&proj_a, &["inbox"]);
+    assert_eq!(code_seq, Some(2));
+    assert!(err_seq.contains("malformed record"), "{err_seq}");
+    fs::write(&channel_file, good_channel.trim_end_matches('\n')).unwrap();
+    let (code_nl, _, err_nl) = n.run_in(&proj_a, &["inbox"]);
+    assert_eq!(code_nl, Some(2));
+    assert!(err_nl.contains("malformed record"), "{err_nl}");
+    fs::write(&channel_file, &good_channel).unwrap();
+    assert!(run_in(&proj_a, &["inbox"]).is_empty());
+
+    run_in(&proj_b, &["say", "already-unread-wait"]);
+    let ready_wait = n
+        .command(&proj_a, &["inbox", "--wait"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(
+        ready_wait.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ready_wait.stderr)
+    );
+    let ready_wait_out = String::from_utf8(ready_wait.stdout).unwrap();
+    assert!(
+        ready_wait_out.contains("already-unread-wait"),
+        "{ready_wait_out}"
+    );
+    assert!(
+        run_in(&proj_a, &["inbox"]).is_empty(),
+        "inbox --wait must advance cursor"
+    );
+
+    let chan_before_bad = fs::read_to_string(&channel_file).unwrap();
+    for bad in ["", "line1\nline2", "ctrl\x07text"] {
+        for args in [vec!["say", bad], vec!["say", "--allow", bad]] {
+            let (code, _, err) = n.run_in(&proj_a, &args);
+            assert_eq!(code, Some(2), "{args:?}: {err}");
+            if !bad.is_empty() {
+                assert!(err.contains("one non-empty line"), "{args:?}: {err}");
+            }
+            assert_eq!(
+                fs::read_to_string(&channel_file).unwrap(),
+                chan_before_bad,
+                "{args:?}: must not append channel record"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_cruise_reads_shared_channel_and_wakes() {
+    let dev = r#"[{"agent":"claude","model":"m1","effort":"low"}]"#;
+    let s = cruise_setup("cruise-shared-chan", &["claude"], dev);
+    let base = s.main.parent().unwrap().to_path_buf();
+    let other = base.join("other-cruise-proj");
+    init_blt_repo(&other);
+    let shared_dir = base.join("cruise-shared-notes");
+    let run_nav = |dir: &Path, args: &[&str]| {
+        let mut full = vec!["navigate"];
+        full.extend_from_slice(args);
+        let mut cmd = loop_command(dir, &full, true);
+        cmd.env("HOME", s.root.join("home"))
+            .env(
+                "XDG_CONFIG_HOME",
+                s.loop_file().parent().unwrap().parent().unwrap(),
+            )
+            .env("XDG_STATE_HOME", s.root.join("state"));
+        let o = cmd.output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    run_nav(&s.main, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["talk", "free"]);
+    run_nav(&other, &["say", "cruise ping"]);
+
+    let id = s.add("Cruise shared");
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(first.contains("--- shared messages ---"), "{first}");
+    assert!(first.contains("Unread foreign messages: 1"), "{first}");
+    assert!(first.contains("cruise ping"), "{first}");
+    let inbox_after = run_nav(&s.main, &["inbox"]);
+    assert!(
+        inbox_after.is_empty(),
+        "cruise must advance cursor: {inbox_after}"
+    );
+    let mut stop_out = first;
+    for _ in 0..10 {
+        if stop_out.contains(&format!("Stop: {id} ")) {
+            break;
+        }
+        stop_out = s.ok(&["navigate", "cruise"], &[]);
+    }
+    assert!(stop_out.contains(&format!("Stop: {id} ")), "{stop_out}");
+
+    s.ok(&["answer", &id, "stop", "--reason", "done"], &[]);
+    let end_deadline = Instant::now() + LONG_LIMIT;
+    while !cruise_dir(&s).join("end").is_file() {
+        assert!(Instant::now() < end_deadline, "cruise run did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run_nav(&other, &["say", "after-end-msg"]);
+    let ended_out = s.ok(&["navigate", "cruise"], &[]);
+    let msg_pos = ended_out
+        .find("--- shared messages ---")
+        .expect("ended cruise must print shared messages");
+    let next_pos = ended_out
+        .find("Next: none")
+        .expect("ended cruise must print Next: none");
+    assert!(msg_pos < next_pos, "{ended_out}");
+    assert!(
+        ended_out.contains("Unread foreign messages: 1"),
+        "{ended_out}"
+    );
+    assert!(ended_out.contains("after-end-msg"), "{ended_out}");
+    assert!(
+        run_nav(&s.main, &["inbox"]).is_empty(),
+        "ended cruise must advance cursor"
+    );
+
+    let id_wake = s.add("Cruise active wake");
+    cruise_prepare(&s, &id_wake);
+    let mut wake_cmd = s.command(
+        &["navigate", "cruise", &id_wake],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "30")],
+    );
+    wake_cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let wake_child = wake_cmd.spawn().unwrap();
+    let deadline = Instant::now() + LONG_LIMIT;
+    while !cruise_dir(&s).join("settings").is_file() {
+        assert!(Instant::now() < deadline, "cruise run did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    let sent_at = Instant::now();
+    run_nav(&other, &["say", "live-cruise-wake"]);
+    let wake_out = wake_child.wait_with_output().unwrap();
+    assert!(
+        sent_at.elapsed() < Duration::from_secs(10),
+        "cruise wait did not wake promptly on foreign message: {:?}",
+        sent_at.elapsed()
+    );
+    assert_eq!(
+        wake_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&wake_out.stderr)
+    );
+    let wake_text = String::from_utf8(wake_out.stdout).unwrap();
+    assert!(wake_text.contains("--- shared messages ---"), "{wake_text}");
+    assert!(
+        wake_text.contains("Unread foreign messages: 1"),
+        "{wake_text}"
+    );
+    assert!(wake_text.contains("live-cruise-wake"), "{wake_text}");
+    assert!(!wake_text.contains("Run ended:"), "{wake_text}");
+    assert!(run_nav(&s.main, &["inbox"]).is_empty());
+
+    open_gate(&s);
+    let end_deadline = Instant::now() + LONG_LIMIT;
+    while !cruise_dir(&s).join("end").is_file() {
+        assert!(Instant::now() < end_deadline, "cruise run did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let chan_path = shared_dir.join("channel.jsonl");
+    let saved_chan = fs::read_to_string(&chan_path).unwrap();
+    fs::write(&chan_path, format!("{saved_chan}not json\n")).unwrap();
+    let ended_bad = s.ok(&["navigate", "cruise"], &[]);
+    let bad_pos = ended_bad
+        .find("--- shared messages ---")
+        .expect("ended cruise must print shared error");
+    let bad_next = ended_bad.find("Next: none").unwrap();
+    assert!(bad_pos < bad_next, "{ended_bad}");
+    assert!(ended_bad.contains("malformed record"), "{ended_bad}");
+    fs::write(&chan_path, saved_chan).unwrap();
+
+    let id_gone = s.add("Cruise ended unavailable");
+    cruise_prepare(&s, &id_gone);
+    let mut gone_stop = s.ok(
+        &["navigate", "cruise", &id_gone],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    for _ in 0..10 {
+        if gone_stop.contains(&format!("Stop: {id_gone} ")) {
+            break;
+        }
+        gone_stop = s.ok(&["navigate", "cruise"], &[]);
+    }
+    assert!(
+        gone_stop.contains(&format!("Stop: {id_gone} ")),
+        "{gone_stop}"
+    );
+    s.ok(&["answer", &id_gone, "stop", "--reason", "done"], &[]);
+    let end_deadline = Instant::now() + LONG_LIMIT;
+    while !cruise_dir(&s).join("end").is_file() {
+        assert!(Instant::now() < end_deadline, "cruise run did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    fs::remove_dir_all(&shared_dir).unwrap();
+    let ended_gone = s.ok(&["navigate", "cruise"], &[]);
+    let gone_pos = ended_gone
+        .find("--- shared messages ---")
+        .expect("ended cruise must print unavailable shared error");
+    let gone_next = ended_gone.find("Next: none").unwrap();
+    assert!(gone_pos < gone_next, "{ended_gone}");
+    assert!(
+        ended_gone.contains("shared notes are not readable."),
+        "{ended_gone}"
+    );
+    assert!(
+        ended_gone.contains("Next: blt-loop navigate shared DIR"),
+        "{ended_gone}"
+    );
+
+    for (name, refuse) in [("cruise-no-shared", false), ("cruise-shared-refused", true)] {
+        let sc = cruise_setup(name, &["claude"], dev);
+        if refuse {
+            let mut cmd = loop_command(&sc.main, &["navigate", "shared", "--no"], true);
+            cmd.env("HOME", sc.root.join("home"))
+                .env(
+                    "XDG_CONFIG_HOME",
+                    sc.loop_file().parent().unwrap().parent().unwrap(),
+                )
+                .env("XDG_STATE_HOME", sc.root.join("state"));
+            let o = cmd.output().unwrap();
+            assert_eq!(
+                o.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+        }
+        let cid = sc.add("Cruise compat");
+        cruise_prepare(&sc, &cid);
+        let started = sc.ok(
+            &["navigate", "cruise", &cid],
+            &[("CRUISE_VERDICT_R01", "changes needed")],
+        );
+        assert!(
+            !started.contains("--- shared messages ---"),
+            "{name}: {started}"
+        );
+        assert!(
+            started.contains(
+                "Next: answer each stop above, then run blt-loop navigate cruise again\n"
+            ),
+            "{name}: {started}"
+        );
+        let mut stopped = started;
+        for _ in 0..10 {
+            if stopped.contains(&format!("Stop: {cid} ")) {
+                break;
+            }
+            stopped = sc.ok(&["navigate", "cruise"], &[]);
+            assert!(
+                !stopped.contains("--- shared messages ---"),
+                "{name}: {stopped}"
+            );
+            assert!(
+                stopped.contains(
+                    "Next: answer each stop above, then run blt-loop navigate cruise again\n"
+                ),
+                "{name}: {stopped}"
+            );
+        }
+        assert!(
+            stopped.contains(&format!("Stop: {cid} ")),
+            "{name}: {stopped}"
+        );
+        sc.ok(&["answer", &cid, "stop", "--reason", "done"], &[]);
+        let end_deadline = Instant::now() + LONG_LIMIT;
+        while !cruise_dir(&sc).join("end").is_file() {
+            assert!(
+                Instant::now() < end_deadline,
+                "{name}: cruise run did not end"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ended = sc.ok(&["navigate", "cruise"], &[]);
+        assert!(
+            !ended.contains("--- shared messages ---"),
+            "{name}: {ended}"
+        );
+        assert!(ended.contains("Next: none\n"), "{name}: {ended}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_pair_journal_recovery_rolls_back_and_commits_forward() {
+    let (n, _other, shared_dir, _base) = shared_project_pair("navshared-recover");
+    n.ok(&["make"]);
+    n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    let proj_dir = fs::canonicalize(n.main.join(".navigator")).unwrap();
+    let shared_real = fs::canonicalize(&shared_dir).unwrap();
+    let (primary, secondary) = if proj_dir <= shared_real {
+        (proj_dir.clone(), shared_real.clone())
+    } else {
+        (shared_real.clone(), proj_dir.clone())
+    };
+    assert_eq!(primary, proj_dir);
+    assert_eq!(secondary, shared_real);
+    let slot_hash = |bytes: &[u8]| {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for b in bytes {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        format!("{h:016x}")
+    };
+    let write_slot = |dir: &Path, state: &str, bytes: &[u8]| {
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = dir.join(format!(
+            ".blt-nav-notes-{}.tmp.{state}",
+            slot_hash(dir.as_os_str().as_encoded_bytes())
+        ));
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        f.write_all(bytes).unwrap();
+        path
+    };
+    let manifest = |dir: &Path,
+                    target: &Path,
+                    staged: &Path,
+                    backup: &Path,
+                    peer: &Path,
+                    primary_flag: bool| {
+        serde_json::to_vec(&(
+            dir.as_os_str().as_encoded_bytes(),
+            vec![(
+                target.as_os_str().as_encoded_bytes(),
+                staged.as_os_str().as_encoded_bytes(),
+                Some(backup.as_os_str().as_encoded_bytes()),
+            )],
+            Vec::<(Vec<u8>, Vec<u8>)>::new(),
+            Vec::<Vec<u8>>::new(),
+            Option::<Vec<u8>>::None,
+            Vec::<(Vec<u8>, Vec<u8>)>::new(),
+            Vec::<Vec<u8>>::new(),
+            (
+                Vec::<Vec<u8>>::new(),
+                "staged",
+                Vec::<(Vec<u8>, (u64, Vec<u8>))>::new(),
+            ),
+            ("pair-1", peer.as_os_str().as_encoded_bytes(), primary_flag),
+        ))
+        .unwrap()
+    };
+
+    let p_target = primary.join("index.md");
+    let p_orig = fs::read(&p_target).unwrap();
+    let p_staged = primary.join("index.md.tmp.aaaaaa");
+    let p_backup = primary.join("index.md.tmp.aaaaaa.old");
+    fs::write(&p_backup, &p_orig).unwrap();
+    fs::write(&p_target, b"corrupt-primary").unwrap();
+
+    let s_target = secondary.join("index.md");
+    let s_orig = fs::read(&s_target).unwrap();
+    let s_staged = secondary.join("index.md.tmp.bbbbbb");
+    let s_backup = secondary.join("index.md.tmp.bbbbbb.old");
+    fs::write(&s_backup, &s_orig).unwrap();
+    fs::write(&s_target, b"corrupt-secondary").unwrap();
+
+    let p_active = write_slot(
+        &primary,
+        "active",
+        &manifest(&primary, &p_target, &p_staged, &p_backup, &secondary, true),
+    );
+    let s_active = write_slot(
+        &secondary,
+        "active",
+        &manifest(&secondary, &s_target, &s_staged, &s_backup, &primary, false),
+    );
+    n.ok(&["find", "anything"]);
+    assert!(!p_active.exists());
+    assert!(!s_active.exists());
+    assert_eq!(fs::read(&p_target).unwrap(), p_orig);
+    assert_eq!(fs::read(&s_target).unwrap(), s_orig);
+
+    let p_done_bytes = if p_orig
+        .windows(b"Open threads: 0".len())
+        .any(|w| w == b"Open threads: 0")
+    {
+        String::from_utf8(p_orig.clone())
+            .unwrap()
+            .replace("- none\n", "- new-p: decisions 0, open threads 0\n")
+            .into_bytes()
+    } else {
+        p_orig.clone()
+    };
+    let s_done_bytes = String::from_utf8(s_orig.clone())
+        .unwrap()
+        .replace("- none\n", "- new-s: decisions 0, open threads 0\n")
+        .into_bytes();
+    assert_ne!(p_done_bytes, p_orig);
+    assert_ne!(s_done_bytes, s_orig);
+    fs::write(&p_backup, &p_orig).unwrap();
+    fs::write(&p_target, &p_done_bytes).unwrap();
+    fs::write(&s_backup, &s_orig).unwrap();
+    fs::write(&s_target, &s_done_bytes).unwrap();
+    let p_done = write_slot(
+        &primary,
+        "done",
+        &manifest(&primary, &p_target, &p_staged, &p_backup, &secondary, true),
+    );
+    let s_active2 = write_slot(
+        &secondary,
+        "active",
+        &manifest(&secondary, &s_target, &s_staged, &s_backup, &primary, false),
+    );
+    let (_, _, err_done) = n.run_in(&n.main, &["find", "anything"]);
+    let _ = err_done;
+    assert!(!p_done.exists());
+    assert!(!s_active2.exists());
+    assert_eq!(fs::read(&p_target).unwrap(), p_done_bytes);
+    assert_eq!(fs::read(&s_target).unwrap(), s_done_bytes);
+
+    fs::write(&p_backup, &p_orig).unwrap();
+    fs::write(&p_target, b"corrupt-primary").unwrap();
+    fs::write(&s_backup, &s_orig).unwrap();
+    fs::write(&s_target, b"corrupt-secondary").unwrap();
+    let p_active_sec = write_slot(
+        &primary,
+        "active",
+        &manifest(&primary, &p_target, &p_staged, &p_backup, &secondary, true),
+    );
+    let s_active_sec = write_slot(
+        &secondary,
+        "active",
+        &manifest(&secondary, &s_target, &s_staged, &s_backup, &primary, false),
+    );
+    n.ok(&["find", "shared:anything"]);
+    assert!(!p_active_sec.exists());
+    assert!(!s_active_sec.exists());
+    assert_eq!(fs::read(&p_target).unwrap(), p_orig);
+    assert_eq!(fs::read(&s_target).unwrap(), s_orig);
+
+    fs::write(&p_backup, &p_orig).unwrap();
+    fs::write(&p_target, &p_done_bytes).unwrap();
+    fs::write(&s_backup, &s_orig).unwrap();
+    fs::write(&s_target, &s_done_bytes).unwrap();
+    let p_done_sec = write_slot(
+        &primary,
+        "done",
+        &manifest(&primary, &p_target, &p_staged, &p_backup, &secondary, true),
+    );
+    let s_active_sec2 = write_slot(
+        &secondary,
+        "active",
+        &manifest(&secondary, &s_target, &s_staged, &s_backup, &primary, false),
+    );
+    let _ = n.run_in(&n.main, &["find", "shared:anything"]);
+    assert!(!p_done_sec.exists());
+    assert!(!s_active_sec2.exists());
+    assert_eq!(fs::read(&p_target).unwrap(), p_done_bytes);
+    assert_eq!(fs::read(&s_target).unwrap(), s_done_bytes);
 }

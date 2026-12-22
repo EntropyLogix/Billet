@@ -5,6 +5,10 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+static PAIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(super) enum Failed {
     At(Vec<u8>),
     Make(Vec<Vec<u8>>),
@@ -41,6 +45,25 @@ type NewManifest<T> = (
     Vec<PathBytes>,
     T,
 );
+type PairRecord = (String, PathBytes, bool);
+type PairManifest = (
+    PathBytes,
+    Vec<WritePlan>,
+    Vec<(PathBytes, PathBytes)>,
+    Vec<PathBytes>,
+    Option<PathBytes>,
+    Vec<(PathBytes, PathBytes)>,
+    Vec<PathBytes>,
+    (BTreeSet<PathBytes>, String, Vec<(PathBytes, FileIdentity)>),
+    PairRecord,
+);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Pair {
+    id: String,
+    peer: PathBytes,
+    primary: bool,
+}
 
 pub(super) struct AtPath {
     pub(super) path: PathBuf,
@@ -92,10 +115,33 @@ struct Plan {
     new_ids: BTreeMap<PathBytes, FileIdentity>,
     made: BTreeSet<PathBytes>,
     new_files: NewFiles,
+    pair: Option<Pair>,
 }
 
 fn manifest_bytes(plan: &Plan) -> Vec<u8> {
-    if !plan.new_writes.is_empty() {
+    if let Some(pair) = &plan.pair {
+        let phase = match plan.new_files {
+            NewFiles::Sealed => "sealed",
+            _ => "staged",
+        };
+        let ids = plan
+            .new_ids
+            .iter()
+            .map(|(target, id)| (target.clone(), id.clone()))
+            .collect::<Vec<_>>();
+        serde_json::to_vec(&(
+            &plan.notes,
+            &plan.writes,
+            &plan.moves,
+            &plan.dirs,
+            &plan.loop_file,
+            &plan.removals,
+            &plan.prune,
+            (&plan.new_writes, phase, ids),
+            (&pair.id, &pair.peer, pair.primary),
+        ))
+        .expect("manifest is serializable")
+    } else if !plan.new_writes.is_empty() {
         let phase = match plan.new_files {
             NewFiles::Sealed => "sealed",
             _ => "staged",
@@ -330,6 +376,10 @@ impl Scope {
         Self::open(Kind::Notes, path, held, held.is_none())
     }
 
+    pub(super) fn notes_blocking(path: &[u8], held: Option<&Scope>) -> Result<Scope, AtPath> {
+        Self::open(Kind::Notes, path, held, true)
+    }
+
     pub(super) fn place_notes(
         path: &[u8],
         settings: &Scope,
@@ -536,12 +586,102 @@ impl Scope {
                     "new" => Self::drop_new(&path)?,
                     _ => {
                         let plan = self.manifest(&path).map_err(journal(&path))?;
-                        self.replay(&path, &plan, *state == "active", held)?;
+                        if let Some(pair) = plan.pair.clone() {
+                            self.recover_pair(&path, &plan, *state == "active", &pair)?;
+                        } else {
+                            self.replay(&path, &plan, *state == "active", held)?;
+                        }
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    fn find_pair_journal(&self, pair_id: &str) -> Result<Option<(PathBuf, Plan, bool)>, Recovery> {
+        let res = self.res_bytes();
+        for dir in self.slot_dirs() {
+            for state in ["active", "done"] {
+                let Some(path) = Self::probe(&dir, Kind::Notes, &res, state)? else {
+                    continue;
+                };
+                let plan = self.manifest(&path).map_err(journal(&path))?;
+                if plan.pair.as_ref().is_some_and(|pair| pair.id == pair_id) {
+                    return Ok(Some((path, plan, state == "active")));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn recover_pair(
+        &self,
+        path: &Path,
+        plan: &Plan,
+        active: bool,
+        pair: &Pair,
+    ) -> Result<(), Recovery> {
+        self.check(plan, None).map_err(|error| Recovery {
+            journal: path.to_owned(),
+            failure: at_path(path)(error),
+        })?;
+        if !pair.primary && !active {
+            return recover_one(path, plan, false);
+        }
+        let peer_scope = if pair.primary {
+            Self::notes(&pair.peer, None)
+        } else {
+            let mut tries = 0usize;
+            loop {
+                match Self::open(Kind::Notes, &pair.peer, None, false) {
+                    Ok(scope) => break Ok(scope),
+                    Err(err) if err.error.kind() == io::ErrorKind::WouldBlock && tries < 100 => {
+                        tries += 1;
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(err) => break Err(err),
+                }
+            }
+        }
+        .map_err(|failure| Recovery {
+            journal: path.to_owned(),
+            failure,
+        })?;
+        let peer_entry = peer_scope.find_pair_journal(&pair.id)?;
+        if let Some((peer_path, peer_plan, _)) = &peer_entry {
+            peer_scope
+                .check(peer_plan, None)
+                .map_err(|error| Recovery {
+                    journal: peer_path.to_owned(),
+                    failure: at_path(peer_path)(error),
+                })?;
+        }
+        if pair.primary {
+            if let Some((peer_path, peer_plan, peer_active)) = peer_entry {
+                let rollback_peer = active && peer_active;
+                if !active || rollback_peer {
+                    recover_one(&peer_path, &peer_plan, rollback_peer)?;
+                }
+            }
+            recover_one(path, plan, active)
+        } else {
+            let committed = peer_entry
+                .as_ref()
+                .is_some_and(|(_, _, peer_active)| !peer_active);
+            if committed {
+                recover_one(path, plan, false)?;
+                if let Some((peer_path, peer_plan, _)) = peer_entry {
+                    recover_one(&peer_path, &peer_plan, false)?;
+                }
+                Ok(())
+            } else {
+                recover_one(path, plan, true)?;
+                if let Some((peer_path, peer_plan, true)) = peer_entry {
+                    recover_one(&peer_path, &peer_plan, true)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     pub(super) fn recover_loop(&self) -> Result<(), Recovery> {
@@ -604,75 +744,108 @@ impl Scope {
     fn manifest(&self, path: &Path) -> io::Result<Plan> {
         let bytes = slot_bytes(path)?;
         let invalid = |e: serde_json::Error| io::Error::new(io::ErrorKind::InvalidData, e);
-        let staged = serde_json::from_slice::<
-            NewManifest<(BTreeSet<PathBytes>, String, Vec<(PathBytes, FileIdentity)>)>,
-        >(&bytes)
-        .ok()
-        .and_then(|(n, w, m, d, l, r, p, (a, phase, ids))| {
-            let new_ids = ids.into_iter().collect();
-            match phase.as_str() {
-                "staged" => Some((
-                    n,
-                    w,
-                    m,
-                    d,
-                    l,
-                    r,
-                    p,
-                    a,
-                    new_ids,
-                    BTreeSet::new(),
-                    NewFiles::Staged,
-                )),
-                "sealed" => Some((
-                    n,
-                    w,
-                    m,
-                    d,
-                    l,
-                    r,
-                    p,
-                    a,
-                    new_ids,
-                    BTreeSet::new(),
-                    NewFiles::Sealed,
-                )),
-                _ => None,
-            }
-        })
-        .or_else(|| {
-            serde_json::from_slice::<NewManifest<(BTreeSet<PathBytes>, String)>>(&bytes)
+        let paired = serde_json::from_slice::<PairManifest>(&bytes)
+            .ok()
+            .and_then(
+                |(n, w, m, d, l, r, p, (a, phase, ids), (id, peer, primary))| {
+                    let new_ids = ids.into_iter().collect();
+                    let new_files = match phase.as_str() {
+                        "staged" => NewFiles::Staged,
+                        "sealed" => NewFiles::Sealed,
+                        _ => return None,
+                    };
+                    Some((
+                        n,
+                        w,
+                        m,
+                        d,
+                        l,
+                        r,
+                        p,
+                        a,
+                        new_ids,
+                        BTreeSet::new(),
+                        new_files,
+                        Some(Pair { id, peer, primary }),
+                    ))
+                },
+            );
+        let staged = paired
+            .or_else(|| {
+                serde_json::from_slice::<
+                    NewManifest<(BTreeSet<PathBytes>, String, Vec<(PathBytes, FileIdentity)>)>,
+                >(&bytes)
                 .ok()
-                .and_then(|(n, w, m, d, l, r, p, (a, phase))| match phase.as_str() {
-                    "staged" => Some((
-                        n,
-                        w,
-                        m,
-                        d,
-                        l,
-                        r,
-                        p,
-                        a,
-                        BTreeMap::new(),
-                        BTreeSet::new(),
-                        NewFiles::Staged,
-                    )),
-                    "sealed" => Some((
-                        n,
-                        w,
-                        m,
-                        d,
-                        l,
-                        r,
-                        p,
-                        a,
-                        BTreeMap::new(),
-                        BTreeSet::new(),
-                        NewFiles::Sealed,
-                    )),
-                    _ => None,
+                .and_then(|(n, w, m, d, l, r, p, (a, phase, ids))| {
+                    let new_ids = ids.into_iter().collect();
+                    match phase.as_str() {
+                        "staged" => Some((
+                            n,
+                            w,
+                            m,
+                            d,
+                            l,
+                            r,
+                            p,
+                            a,
+                            new_ids,
+                            BTreeSet::new(),
+                            NewFiles::Staged,
+                            None,
+                        )),
+                        "sealed" => Some((
+                            n,
+                            w,
+                            m,
+                            d,
+                            l,
+                            r,
+                            p,
+                            a,
+                            new_ids,
+                            BTreeSet::new(),
+                            NewFiles::Sealed,
+                            None,
+                        )),
+                        _ => None,
+                    }
                 })
-        });
+            })
+            .or_else(|| {
+                serde_json::from_slice::<NewManifest<(BTreeSet<PathBytes>, String)>>(&bytes)
+                    .ok()
+                    .and_then(|(n, w, m, d, l, r, p, (a, phase))| match phase.as_str() {
+                        "staged" => Some((
+                            n,
+                            w,
+                            m,
+                            d,
+                            l,
+                            r,
+                            p,
+                            a,
+                            BTreeMap::new(),
+                            BTreeSet::new(),
+                            NewFiles::Staged,
+                            None,
+                        )),
+                        "sealed" => Some((
+                            n,
+                            w,
+                            m,
+                            d,
+                            l,
+                            r,
+                            p,
+                            a,
+                            BTreeMap::new(),
+                            BTreeSet::new(),
+                            NewFiles::Sealed,
+                            None,
+                        )),
+                        _ => None,
+                    })
+            });
         let (
             notes,
             writes,
@@ -685,6 +858,7 @@ impl Scope {
             new_ids,
             made,
             new_files,
+            pair,
         ) =
             match staged {
                 Some(parsed) => parsed,
@@ -704,6 +878,7 @@ impl Scope {
                         BTreeMap::new(),
                         b,
                         NewFiles::Created,
+                        None,
                     )
                 })
                 .or_else(|_: serde_json::Error| {
@@ -721,6 +896,7 @@ impl Scope {
                         BTreeMap::new(),
                         BTreeSet::new(),
                         NewFiles::Marked,
+                        None,
                     ))
                 })
                 .or_else(|_: serde_json::Error| {
@@ -738,6 +914,7 @@ impl Scope {
                         BTreeMap::new(),
                         BTreeSet::new(),
                         NewFiles::Linked,
+                        None,
                     ))
                 })
                 .or_else(|_: serde_json::Error| {
@@ -754,6 +931,7 @@ impl Scope {
                         BTreeMap::new(),
                         BTreeSet::new(),
                         NewFiles::None,
+                        None,
                     ))
                 })
                 .or_else(|_: serde_json::Error| {
@@ -770,6 +948,7 @@ impl Scope {
                         BTreeMap::new(),
                         BTreeSet::new(),
                         NewFiles::None,
+                        None,
                     ))
                 })
                 .map_err(invalid)?,
@@ -786,7 +965,16 @@ impl Scope {
             new_ids,
             made,
             new_files,
+            pair,
         };
+        if let Some(pair) = &plan.pair
+            && (pair.id.is_empty() || !clean(&pair.peer))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "names an invalid peer notes resource",
+            ));
+        }
         if plan.notes != self.res_bytes() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1464,7 +1652,75 @@ impl Batch {
             } else {
                 NewFiles::Staged
             },
+            pair: None,
         })
+    }
+
+    pub(super) fn commit_pair(
+        first: &Batch,
+        first_scope: &Scope,
+        second: &Batch,
+        second_scope: &Scope,
+    ) -> Result<(), Failed> {
+        let first_res = first_scope.res_bytes();
+        let second_res = second_scope.res_bytes();
+        let count = PAIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let pair_id = format!(
+            "{}-{count}-{:016x}",
+            std::process::id(),
+            slot_hash(&first_res) ^ slot_hash(&second_res)
+        );
+        let mut first_plan = first.plan(first_res.clone(), None)?;
+        first_plan.pair = Some(Pair {
+            id: pair_id.clone(),
+            peer: second_res,
+            primary: true,
+        });
+        let mut second_plan = second.plan(second_res_of(second_scope), None)?;
+        second_plan.pair = Some(Pair {
+            id: pair_id,
+            peer: first_res,
+            primary: false,
+        });
+        let first_txn = first.prepare(first_scope, &first_plan)?;
+        let second_txn = match second.prepare(second_scope, &second_plan) {
+            Ok(txn) => txn,
+            Err(err) => {
+                let _ = remove_file_if(&first_txn.new);
+                return Err(err);
+            }
+        };
+        if let Err(error) = fs::rename(&first_txn.new, &first_txn.active) {
+            let _ = remove_file_if(&first_txn.new);
+            let _ = remove_file_if(&second_txn.new);
+            return Err(journal_at(&first_txn.new)(error));
+        }
+        if let Err(error) = fs::rename(&second_txn.new, &second_txn.active) {
+            let _ = remove_file_if(&second_txn.new);
+            let _ = remove_file_if(&first_txn.active);
+            return Err(journal_at(&second_txn.new)(error));
+        }
+        if let Err(err) = first.apply(&mut first_plan, &first_txn) {
+            recover_one(&first_txn.active, &first_plan, true).map_err(Failed::Undo)?;
+            let _ = remove_file_if(&second_txn.active);
+            return Err(err);
+        }
+        if let Err(err) = second.apply(&mut second_plan, &second_txn) {
+            recover_one(&second_txn.active, &second_plan, true).map_err(Failed::Undo)?;
+            recover_one(&first_txn.active, &first_plan, true).map_err(Failed::Undo)?;
+            return Err(err);
+        }
+        if let Err(error) = fs::rename(&first_txn.active, &first_txn.done) {
+            recover_one(&second_txn.active, &second_plan, true).map_err(Failed::Undo)?;
+            recover_one(&first_txn.active, &first_plan, true).map_err(Failed::Undo)?;
+            return Err(journal_at(&first_txn.done)(error));
+        }
+        if fs::rename(&second_txn.active, &second_txn.done).is_ok()
+            && recover_one(&second_txn.done, &second_plan, false).is_ok()
+        {
+            let _ = recover_one(&first_txn.done, &first_plan, false);
+        }
+        Ok(())
     }
 
     fn apply(&self, plan: &mut Plan, txn: &Txn) -> Result<(), Failed> {
@@ -1782,6 +2038,10 @@ fn remove_file_if(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
+}
+
+fn second_res_of(scope: &Scope) -> PathBytes {
+    scope.res_bytes()
 }
 
 fn remove_dir_if(path: &Path) -> io::Result<()> {

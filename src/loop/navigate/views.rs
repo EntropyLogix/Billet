@@ -233,13 +233,84 @@ impl Nav {
         out
     }
 
+    fn full_topic_label(&self, ch: &[u8], topic: &[u8]) -> Vec<u8> {
+        let label = cat(&[ch, b".", topic]);
+        if self.shared {
+            super::shared_address(&label)
+        } else {
+            label
+        }
+    }
+
+    fn full_thread_label(&self, ch: &[u8], n: u64) -> Vec<u8> {
+        let label = cat(&[ch, b".T", n.to_string().as_bytes()]);
+        if self.shared {
+            super::shared_address(&label)
+        } else {
+            label
+        }
+    }
+
+    pub(super) fn index_view(&self, ch: &[u8], chap: &Chapter) -> Vec<u8> {
+        if !self.shared {
+            return model::index_bytes(chap);
+        }
+        let mut out = cat(&[
+            model::MARK2,
+            b"\n# Notes index\n\nMade by blt-loop navigator. Do not edit.\n\nTopics:\n",
+        ]);
+        if chap.topics.is_empty() {
+            out.extend_from_slice(b"- none\n");
+        }
+        for (name, topic) in &chap.topics {
+            let label = self.label(ch, name);
+            if let Some(c) = &topic.closed {
+                out.extend_from_slice(&cat(&[
+                    b"- ",
+                    &label,
+                    b": closed ",
+                    &c.date,
+                    b": ",
+                    &c.summary,
+                    b"\n",
+                ]));
+                continue;
+            }
+            let threads = chap
+                .threads
+                .values()
+                .filter(|t| t.topic == *name && chap.thread_in_force(t))
+                .count();
+            out.extend_from_slice(&cat(&[
+                b"- ",
+                &label,
+                format!(
+                    ": decisions {}, open threads {threads}",
+                    topic.open_decisions()
+                )
+                .as_bytes(),
+            ]));
+            if let Some(summary) = &topic.summary {
+                out.extend_from_slice(&cat(&[b"; ", summary]));
+            }
+            out.push(b'\n');
+        }
+        let total = chap
+            .threads
+            .values()
+            .filter(|t| chap.thread_in_force(t))
+            .count();
+        out.extend_from_slice(format!("\nOpen threads: {total} (open.md)\n").as_bytes());
+        out
+    }
+
     fn state_words(&self, e: &Entry) -> Vec<u8> {
         if e.closed.is_some() {
             return b"closed".to_vec();
         }
         match e.hidden {
-            Hidden::Chapter => cat(&[b"closed by chapter ", &e.ch]),
-            Hidden::Topic => cat(&[b"closed by topic ", &e.ch, b".", &e.topic]),
+            Hidden::Chapter => cat(&[b"closed by chapter ", &self.chapter_label(&e.ch)]),
+            Hidden::Topic => cat(&[b"closed by topic ", &self.full_topic_label(&e.ch, &e.topic)]),
             Hidden::None => b"open".to_vec(),
         }
     }
@@ -253,8 +324,8 @@ impl Nav {
             };
         }
         match e.hidden {
-            Hidden::Chapter => cat(&[b"closed by chapter ", &e.ch]),
-            Hidden::Topic => cat(&[b"closed by topic ", &e.ch, b".", &e.topic]),
+            Hidden::Chapter => cat(&[b"closed by chapter ", &self.chapter_label(&e.ch)]),
+            Hidden::Topic => cat(&[b"closed by topic ", &self.full_topic_label(&e.ch, &e.topic)]),
             Hidden::None => b"open".to_vec(),
         }
     }
@@ -271,7 +342,7 @@ impl Nav {
                 };
                 cat(&[
                     b"- chapter ",
-                    &e.ch,
+                    &self.chapter_label(&e.ch),
                     b" (",
                     &state,
                     b")",
@@ -290,9 +361,7 @@ impl Nav {
                 };
                 cat(&[
                     b"- topic ",
-                    &e.ch,
-                    b".",
-                    &e.topic,
+                    &self.full_topic_label(&e.ch, &e.topic),
                     b" (",
                     &state,
                     b")",
@@ -306,9 +375,7 @@ impl Nav {
             }
             Kind::Decision => cat(&[
                 b"- decision ",
-                &e.ch,
-                b".",
-                &e.topic,
+                &self.full_topic_label(&e.ch, &e.topic),
                 b" ",
                 e.number.to_string().as_bytes(),
                 b" (",
@@ -320,13 +387,9 @@ impl Nav {
             Kind::Thread => {
                 let mut out = cat(&[
                     b"- thread ",
-                    &e.ch,
-                    b".T",
-                    e.number.to_string().as_bytes(),
+                    &self.full_thread_label(&e.ch, e.number),
                     b" in ",
-                    &e.ch,
-                    b".",
-                    &e.topic,
+                    &self.full_topic_label(&e.ch, &e.topic),
                     b" (",
                     &state,
                     b"): ",
@@ -354,7 +417,7 @@ impl Nav {
                 let snippet = find_snippet(&summary, needle);
                 cat(&[
                     b"- chapter ",
-                    &e.ch,
+                    &self.chapter_label(&e.ch),
                     b" (",
                     &state,
                     b")",
@@ -374,9 +437,7 @@ impl Nav {
                 let snippet = find_snippet(&summary, needle);
                 cat(&[
                     b"- topic ",
-                    &e.ch,
-                    b".",
-                    &e.topic,
+                    &self.full_topic_label(&e.ch, &e.topic),
                     b" (",
                     &state,
                     b")",
@@ -390,9 +451,7 @@ impl Nav {
             }
             Kind::Decision => cat(&[
                 b"- decision ",
-                &e.ch,
-                b".",
-                &e.topic,
+                &self.full_topic_label(&e.ch, &e.topic),
                 b" ",
                 e.number.to_string().as_bytes(),
                 b" (",
@@ -408,13 +467,9 @@ impl Nav {
                 }
                 cat(&[
                     b"- thread ",
-                    &e.ch,
-                    b".T",
-                    e.number.to_string().as_bytes(),
+                    &self.full_thread_label(&e.ch, e.number),
                     b" in ",
-                    &e.ch,
-                    b".",
-                    &e.topic,
+                    &self.full_topic_label(&e.ch, &e.topic),
                     b" (",
                     &state,
                     b"): ",
@@ -462,7 +517,7 @@ impl Nav {
             Kind::Chapter => match &e.closed {
                 Some(c) => cat(&[
                     b"- chapter ",
-                    &e.ch,
+                    &self.chapter_label(&e.ch),
                     b" (closed ",
                     &c.date,
                     b"): ",
@@ -472,7 +527,12 @@ impl Nav {
                 None => Vec::new(),
             },
             Kind::Topic => {
-                let mut out = cat(&[b"- topic ", &e.topic, b" (", &close, b")"]);
+                let topic_name = if self.shared {
+                    super::shared_address(&e.topic)
+                } else {
+                    e.topic.clone()
+                };
+                let mut out = cat(&[b"- topic ", &topic_name, b" (", &close, b")"]);
                 match &e.closed {
                     Some(c) => out.extend_from_slice(&cat(&[b": ", &c.summary])),
                     None => {
@@ -487,9 +547,7 @@ impl Nav {
             Kind::Decision => {
                 let mut out = cat(&[
                     b"- decision ",
-                    &e.ch,
-                    b".",
-                    &e.topic,
+                    &self.full_topic_label(&e.ch, &e.topic),
                     b" ",
                     e.number.to_string().as_bytes(),
                     b" (",
@@ -509,13 +567,9 @@ impl Nav {
             Kind::Thread => {
                 let mut out = cat(&[
                     b"- thread ",
-                    &e.ch,
-                    b".T",
-                    e.number.to_string().as_bytes(),
+                    &self.full_thread_label(&e.ch, e.number),
                     b" in ",
-                    &e.ch,
-                    b".",
-                    &e.topic,
+                    &self.full_topic_label(&e.ch, &e.topic),
                     b" (",
                     &e.date,
                     b"; ",
@@ -525,12 +579,7 @@ impl Nav {
                     out.extend_from_slice(&cat(&[b"; result: ", result]));
                 }
                 if let Some((ch, n)) = &e.moved_to {
-                    out.extend_from_slice(&cat(&[
-                        b"; moved to ",
-                        ch,
-                        b".T",
-                        n.to_string().as_bytes(),
-                    ]));
+                    out.extend_from_slice(&cat(&[b"; moved to ", &self.full_thread_label(ch, *n)]));
                 }
                 out.extend_from_slice(&cat(&[b"): ", &e.text, b"\n"]));
                 out
@@ -574,13 +623,18 @@ impl Nav {
             {
                 continue;
             }
+            let topic_shown = if self.shared {
+                super::shared_address(&t.topic)
+            } else {
+                t.topic.clone()
+            };
             out.extend_from_slice(&cat(&[
                 b"- [ ] ",
                 &self.thread_label(ch, t.number),
                 b" ",
                 &t.date,
                 b" ",
-                &t.topic,
+                &topic_shown,
                 b": ",
                 &t.text,
                 b"\n",
@@ -593,25 +647,32 @@ impl Nav {
     }
 
     pub(super) fn chapter_view(&self, name: &[u8], chap: &Chapter) -> Vec<u8> {
+        let display = if self.shared {
+            super::shared_address(name)
+        } else {
+            name.to_vec()
+        };
         let mut out;
         if self.has_chapters {
             out = cat(&[
                 b"Chapter: ",
-                name,
+                &display,
                 b" (",
                 &chap.about,
                 b")\n\n--- index (",
-                name,
+                &display,
                 b") ---\n\n",
-                &model::index_bytes(chap),
+                &self.index_view(name, chap),
                 b"\n--- open threads (",
-                name,
+                &display,
                 b") ---\n\n",
             ]);
         } else {
             out = cat(&[
-                b"Chapter: general\n\n--- index ---\n\n",
-                &model::index_bytes(chap),
+                b"Chapter: ",
+                &display,
+                b"\n\n--- index ---\n\n",
+                &self.index_view(name, chap),
                 b"\n--- open threads ---\n\n",
             ]);
         }
@@ -623,7 +684,12 @@ impl Nav {
         let topic = &chap.topics[name];
         let mut out = Vec::new();
         if self.has_chapters {
-            out.extend_from_slice(&cat(&[b"Chapter: ", ch, b"\n\n"]));
+            let display = if self.shared {
+                super::shared_address(ch)
+            } else {
+                ch.to_vec()
+            };
+            out.extend_from_slice(&cat(&[b"Chapter: ", &display, b"\n\n"]));
         }
         out.extend_from_slice(&cat(&[model::MARK2, b"\n# ", name, b"\n\n"]));
         if let Some(summary) = &topic.summary {
@@ -688,9 +754,14 @@ impl Nav {
             return Ok(());
         }
         if let Some(c) = &chap.closed {
+            let display = if self.shared {
+                super::shared_address(&ch)
+            } else {
+                ch.clone()
+            };
             self.emit(&cat(&[
                 b"- ",
-                &ch,
+                &display,
                 b": closed ",
                 &c.date,
                 b": ",
@@ -702,9 +773,14 @@ impl Nav {
         }
         let t = &chap.topics[&topic];
         if let Some(c) = &t.closed {
+            let display = if self.shared {
+                super::shared_address(&topic)
+            } else {
+                topic.clone()
+            };
             self.emit(&cat(&[
                 b"- ",
-                &topic,
+                &display,
                 b": closed ",
                 &c.date,
                 b": ",
@@ -730,18 +806,28 @@ impl Nav {
         };
         let chap = self.load_chapter_at(&cdir, name, &meta)?;
         if history {
+            let display = if self.shared {
+                super::shared_address(name)
+            } else {
+                name.to_vec()
+            };
             self.emit(&cat(&[
                 b"History of ",
-                name,
+                &display,
                 b":\n",
                 &self.history(&chap, None),
             ]));
             return Ok(());
         }
         if let Some(c) = &chap.closed {
+            let display = if self.shared {
+                super::shared_address(name)
+            } else {
+                name.to_vec()
+            };
             self.emit(&cat(&[
                 b"- ",
-                name,
+                &display,
                 b": closed ",
                 &c.date,
                 b": ",
@@ -763,14 +849,18 @@ impl Nav {
                 let state = self.state_words(&e);
                 match &e.kind {
                     Kind::Chapter if e.ch == name => {
-                        chapters.push(cat(&[b"- chapter ", &e.ch, b" (", &state, b")"]));
+                        chapters.push(cat(&[
+                            b"- chapter ",
+                            &self.chapter_label(&e.ch),
+                            b" (",
+                            &state,
+                            b")",
+                        ]));
                     }
                     Kind::Topic if e.topic == name => {
                         topics.push(cat(&[
                             b"- topic ",
-                            &e.ch,
-                            b".",
-                            &e.topic,
+                            &self.full_topic_label(&e.ch, &e.topic),
                             b" (",
                             &state,
                             b")",
@@ -811,7 +901,7 @@ impl Nav {
         }
         for entry in self.brainstorm_files()? {
             if entry.matches(text) {
-                out.extend_from_slice(&super::brainstorm::row_line(&entry, false));
+                out.extend_from_slice(&super::brainstorm::row_line(&entry, false, self.shared));
                 out.push(b'\n');
             }
         }
@@ -819,11 +909,13 @@ impl Nav {
             self.emit(b"No notes match.\n");
         } else {
             if shortened {
-                out.extend_from_slice(&self.next(&cat(&[
-                    b"find ",
-                    &quote(text, true),
-                    b" --full\n",
-                ])));
+                let mut cmd = b"find ".to_vec();
+                if !self.shared && text.starts_with(b"shared:") {
+                    cmd.extend_from_slice(b"-- ");
+                }
+                cmd.extend_from_slice(&quote(text, true));
+                cmd.extend_from_slice(b" --full\n");
+                out.extend_from_slice(&self.next(&cmd));
             }
             self.emit(&out);
         }

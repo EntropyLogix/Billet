@@ -308,6 +308,7 @@ fn wait_cruise(
     let Attached { paths, run_id } = attached;
     let timeout = Duration::from_secs(engine::wait_seconds());
     let started = Instant::now();
+    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
     let mut seen = Vec::new();
     let mut seen_stops = Vec::new();
     let mut ended = loop {
@@ -315,21 +316,27 @@ fn wait_cruise(
             break true;
         }
         let timed_out = started.elapsed() >= timeout;
+        let has_msg = matches!(
+            &shared_dir,
+            crate::navigate::SharedDir::Ready(dir)
+                if crate::navigate::channel::has_unread(dir, root)
+        );
         let Some(new) = engine::peek_in_run(paths, run_id, &paths.offset)? else {
             return engine::print_run_gone(prefix, &seen);
         };
         let mut all = seen.clone();
         all.extend_from_slice(&new);
         let is_stop = has_stop_line(&all);
-        if is_stop || !engine::closed_ids(&all).is_empty() || timed_out {
+        if is_stop || !engine::closed_ids(&all).is_empty() || timed_out || has_msg {
             if !is_stop
                 && !timed_out
+                && !has_msg
                 && engine::run_end_due(root, blt_dir, paths, run_id, &all, None)
             {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
-            if !is_stop && !timed_out {
+            if !is_stop && !timed_out && !has_msg {
                 engine::pause_before_take(&paths.events);
             }
             let Some(consumed) = engine::consume_in_run(paths, run_id, &paths.offset)? else {
@@ -345,6 +352,7 @@ fn wait_cruise(
                 break true;
             }
             if !timed_out
+                && !has_msg
                 && !has_stop_line(&seen)
                 && engine::run_end_due(root, blt_dir, paths, run_id, &seen, None)
             {
@@ -428,40 +436,101 @@ fn wait_cruise(
         }
     }
     let loop_cmd = String::from_utf8_lossy(loop_name).into_owned();
+    let mut tail = Vec::new();
     if ended {
-        out.extend_from_slice(b"Next: none\n");
+        tail.extend_from_slice(b"Next: none\n");
     } else if !stops.is_empty() {
-        out.extend_from_slice(&issue_table(root, blt_dir, &ids, loop_name));
-        out.extend_from_slice(
+        tail.extend_from_slice(&issue_table(root, blt_dir, &ids, loop_name));
+        tail.extend_from_slice(
             format!("Next: answer each stop above, then run {loop_cmd} navigate cruise again\n")
                 .as_bytes(),
         );
     } else {
-        out.extend_from_slice(&issue_table(root, blt_dir, &ids, loop_name));
-        out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
+        tail.extend_from_slice(&issue_table(root, blt_dir, &ids, loop_name));
+        tail.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
     }
-    if ended {
-        let new_stop = engine::finish_cruise_end(end_hold.unwrap(), &out, &printed_stops)?;
-        if let Some(id) = new_stop
-            && !*stop_signaled
-        {
-            *stop_signaled = true;
-            signal::stop(signal_mode, &id);
+    let mut end_slot = end_hold;
+    let new_stop = emit_cruise_with_shared(root, &shared_dir, &out, &tail, |final_out| {
+        if ended {
+            engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &printed_stops)
+        } else {
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(final_out)?;
+            stdout.flush()?;
+            drop(stdout);
+            Ok(engine::record_in_run(paths, run_id, &printed_stops))
         }
-        signal::ended(signal_mode, "blt-loop");
-        return Ok(0);
-    }
-    let mut stdout = io::stdout().lock();
-    stdout.write_all(&out)?;
-    stdout.flush()?;
-    drop(stdout);
-    if let Some(id) = engine::record_in_run(paths, run_id, &printed_stops)
+    })?;
+    if let Some(id) = new_stop
         && !*stop_signaled
     {
         *stop_signaled = true;
         signal::stop(signal_mode, &id);
     }
+    if ended {
+        signal::ended(signal_mode, "blt-loop");
+    }
     Ok(0)
+}
+
+fn emit_cruise_with_shared(
+    root: &Path,
+    shared_dir: &crate::navigate::SharedDir,
+    prefix: &[u8],
+    tail: &[u8],
+    mut finish_out: impl FnMut(&[u8]) -> io::Result<Option<String>>,
+) -> io::Result<Option<String>> {
+    match shared_dir {
+        crate::navigate::SharedDir::Unset => {
+            let mut final_out = prefix.to_vec();
+            final_out.extend_from_slice(tail);
+            finish_out(&final_out)
+        }
+        crate::navigate::SharedDir::Unavailable(message, next) => {
+            let mut final_out = prefix.to_vec();
+            final_out.extend_from_slice(b"--- shared messages ---\n\n");
+            final_out.extend_from_slice(message);
+            final_out.push(b'\n');
+            final_out.extend_from_slice(next);
+            final_out.push(b'\n');
+            final_out.extend_from_slice(tail);
+            finish_out(&final_out)
+        }
+        crate::navigate::SharedDir::Ready(notes) => {
+            let mut write_attempted = false;
+            match crate::navigate::channel::with_unread(notes, root, |messages| {
+                write_attempted = true;
+                let mut final_out = prefix.to_vec();
+                if !messages.is_empty() {
+                    final_out.extend_from_slice(b"--- shared messages ---\n\n");
+                    final_out.extend_from_slice(
+                        format!("Unread foreign messages: {}\n", messages.len()).as_bytes(),
+                    );
+                    for message in messages {
+                        final_out
+                            .extend_from_slice(&crate::navigate::channel::format_message(message));
+                    }
+                }
+                final_out.extend_from_slice(tail);
+                finish_out(&final_out)
+            }) {
+                Ok((_, new_stop)) => Ok(new_stop),
+                Err(error) if write_attempted => Err(io::Error::other(error.message())),
+                Err(error) => {
+                    let mut final_out = prefix.to_vec();
+                    final_out.extend_from_slice(b"--- shared messages ---\n\n");
+                    final_out.extend_from_slice(error.message().as_bytes());
+                    final_out.push(b'\n');
+                    if let Some(next) = error.next() {
+                        final_out.extend_from_slice(next.as_bytes());
+                        final_out.push(b'\n');
+                    }
+                    final_out.extend_from_slice(tail);
+                    finish_out(&final_out)
+                }
+            }
+        }
+    }
 }
 
 fn has_stop_line(events: &[u8]) -> bool {
@@ -469,23 +538,34 @@ fn has_stop_line(events: &[u8]) -> bool {
 }
 
 fn ended_run_read(
+    root: &Path,
+    loop_name: &[u8],
     paths: &engine::CruisePaths,
     run_id: Option<&str>,
     signal_mode: SignalMode,
     stop_signaled: &mut bool,
 ) -> io::Result<()> {
+    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
     let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
     if !end.taken {
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(b"Next: none\n")?;
-        stdout.flush()?;
+        emit_cruise_with_shared(root, &shared_dir, &[], b"Next: none\n", |final_out| {
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(final_out)?;
+            stdout.flush()?;
+            Ok(None)
+        })?;
         return Ok(());
     }
     let batch = end.take_batch();
     let stops = batch.stops;
-    let mut out = batch.text;
-    out.extend_from_slice(b"Next: none\n");
-    let new_stop = engine::finish_cruise_end(end, &out, &stops)?;
+    let mut end_slot = Some(end);
+    let new_stop = emit_cruise_with_shared(
+        root,
+        &shared_dir,
+        &batch.text,
+        b"Next: none\n",
+        |final_out| engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &stops),
+    )?;
     if let Some(id) = new_stop
         && !*stop_signaled
     {
@@ -1395,7 +1475,14 @@ fn attempt(
     let ended_pending = paths.end.is_file();
     if ended_pending && options.ids.is_empty() {
         engine::pause_at_gate("BLT_LOOP_TEST_END_CHECK_GATE");
-        ended_run_read(paths, seen_run_id.as_deref(), signal_mode, stop_signaled)?;
+        ended_run_read(
+            root,
+            loop_name,
+            paths,
+            seen_run_id.as_deref(),
+            signal_mode,
+            stop_signaled,
+        )?;
         return Ok(0);
     }
     let run_exists = paths.settings.is_file() && !paths.end.is_file();
@@ -1507,7 +1594,14 @@ fn attempt(
     }
     if to_add.is_empty() {
         if ended_pending {
-            ended_run_read(paths, seen_run_id.as_deref(), signal_mode, stop_signaled)?;
+            ended_run_read(
+                root,
+                loop_name,
+                paths,
+                seen_run_id.as_deref(),
+                signal_mode,
+                stop_signaled,
+            )?;
         }
         let mut stdout = io::stdout().lock();
         stdout.write_all(&out_header)?;

@@ -32,7 +32,7 @@ pub struct Command {
     pub handler: Option<Handler>,
 }
 
-pub const NAVIGATE_USAGE: &str = "usage: blt-loop navigate, or blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] | load --list";
+pub const NAVIGATE_USAGE: &str = "usage: blt-loop navigate, or blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] | load --list | shared DIR | shared --no | talk ask|free | say TEXT | say --allow TEXT | inbox [--wait]";
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -166,6 +166,26 @@ pub const COMMANDS: &[Command] = &[
         handler: None,
     },
     Command {
+        path: &["navigate", "shared"],
+        usage: "usage: blt-loop navigate shared DIR | blt-loop navigate shared --no",
+        handler: None,
+    },
+    Command {
+        path: &["navigate", "talk"],
+        usage: "usage: blt-loop navigate talk ask|free",
+        handler: None,
+    },
+    Command {
+        path: &["navigate", "say"],
+        usage: "usage: blt-loop navigate say TEXT | blt-loop navigate say --allow TEXT",
+        handler: None,
+    },
+    Command {
+        path: &["navigate", "inbox"],
+        usage: "usage: blt-loop navigate inbox [--wait]",
+        handler: None,
+    },
+    Command {
         path: &["navigate", "commit"],
         usage: "usage: blt-loop navigate commit",
         handler: None,
@@ -212,7 +232,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         path: &["navigate", "find"],
-        usage: "usage: blt-loop navigate find TEXT [--full]",
+        usage: "usage: blt-loop navigate find TEXT [--full] | blt-loop navigate find -- TEXT [--full]",
         handler: None,
     },
     Command {
@@ -316,8 +336,13 @@ pub const COMMANDS: &[Command] = &[
         handler: None,
     },
     Command {
+        path: &["navigate", "move", "chapter"],
+        usage: "usage: blt-loop navigate move chapter FROM TO",
+        handler: None,
+    },
+    Command {
         path: &["navigate", "move"],
-        usage: "usage: blt-loop navigate move FROM.TOPIC TO | blt-loop navigate move decision [FROM.]TOPIC N [TO.]TOPIC | blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC",
+        usage: "usage: blt-loop navigate move chapter FROM TO | blt-loop navigate move FROM.TOPIC TO | blt-loop navigate move decision [FROM.]TOPIC N [TO.]TOPIC | blt-loop navigate move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC",
         handler: None,
     },
     Command {
@@ -490,7 +515,9 @@ pub fn usage_for(args: &[&[u8]]) -> Option<&'static str> {
                 }
             }
             Some(value) if value == b"move" => {
-                if third.is_some_and(|name| name == b"decision" || name == b"thread") {
+                if third.is_some_and(|name| {
+                    name == b"chapter" || name == b"decision" || name == b"thread"
+                }) {
                     3
                 } else {
                     2

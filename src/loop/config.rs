@@ -163,6 +163,13 @@ pub struct LoopFile {
     pub raw: Option<J>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SharedNotes {
+    Missing,
+    Refused,
+    Path(String),
+}
+
 impl LoopFile {
     pub fn fs_path(&self, root: &Path) -> Option<PathBuf> {
         (!self.path.is_empty()).then(|| root.join(os_from_bytes(&self.path)))
@@ -597,7 +604,7 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
                         continue;
                     };
                     for (inner, _) in keys {
-                        if inner != "dir" {
+                        if !matches!(inner.as_str(), "dir" | "shared" | "talk") {
                             out.push(format!("navigator.{label}: unknown key {}", tojson(inner)));
                         }
                     }
@@ -607,6 +614,22 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
                             .is_none_or(|text| text.is_empty() || json::cntrl(text))
                     {
                         out.push(format!("navigator.{label}.dir: not a text"));
+                    }
+                    if let Some(shared) = item.get("shared")
+                        && !(matches!(shared, J::Bool(false))
+                            || shared
+                                .str()
+                                .is_some_and(|text| !text.is_empty() && !json::cntrl(text)))
+                    {
+                        out.push(format!("navigator.{label}.shared: not a path or false"));
+                    }
+                    if let Some(talk) = item.get("talk")
+                        && !(talk.is("ask") || talk.is("free"))
+                    {
+                        out.push(format!(
+                            "navigator.{label}.talk: unknown value {}; use \"ask\" or \"free\"",
+                            talk.tojson()
+                        ));
                     }
                 }
             }
@@ -687,6 +710,29 @@ impl LoopFile {
 
     pub(crate) fn navigator_model(&self) -> Option<&str> {
         self.value.as_ref()?.get("navigator")?.get("model")?.str()
+    }
+
+    pub(crate) fn navigator_entry(&self, root: &[u8]) -> Option<&J> {
+        let key = String::from_utf8_lossy(root);
+        self.value.as_ref()?.get("navigator")?.get(&key)
+    }
+
+    pub(crate) fn shared_notes(&self, root: &[u8]) -> SharedNotes {
+        let Some(entry) = self.navigator_entry(root) else {
+            return SharedNotes::Missing;
+        };
+        match entry.get("shared") {
+            None => SharedNotes::Missing,
+            Some(J::Bool(false)) => SharedNotes::Refused,
+            Some(J::Str(path)) if !path.is_empty() => SharedNotes::Path(path.clone()),
+            _ => SharedNotes::Missing,
+        }
+    }
+
+    pub(crate) fn navigator_talk(&self, root: &[u8]) -> Option<&str> {
+        self.navigator_entry(root)
+            .and_then(|entry| entry.get("talk"))
+            .and_then(J::str)
     }
 
     pub(crate) fn navigator_commit_on(&self) -> bool {
@@ -1289,6 +1335,28 @@ fn notes_inside_repo(root: &Path, project: &ProjectConfig, file: &LoopFile) -> b
     notes_path.starts_with(&top)
 }
 
+fn show_path(path: &[u8]) -> Vec<u8> {
+    let Some(home) = env::var_os("HOME").filter(|h| !h.is_empty()) else {
+        return path.to_vec();
+    };
+    let home_bytes = path_bytes(Path::new(&home)).into_owned();
+    let home_bytes = home_bytes
+        .strip_suffix(b"/")
+        .unwrap_or(&home_bytes)
+        .to_vec();
+    if path == home_bytes.as_slice() {
+        return b"~".to_vec();
+    }
+    let mut prefix = home_bytes;
+    prefix.push(b'/');
+    if let Some(rest) = path.strip_prefix(prefix.as_slice()) {
+        let mut out = b"~/".to_vec();
+        out.extend_from_slice(rest);
+        return out;
+    }
+    path.to_vec()
+}
+
 fn settings_block(
     out: &mut impl Write,
     file: &LoopFile,
@@ -1358,6 +1426,19 @@ fn settings_block(
         out,
         &[b"Commit notes: ", file.navigator_commit_value().as_bytes()],
     )?;
+    let root_bytes = path_bytes(root);
+    match file.shared_notes(&root_bytes) {
+        SharedNotes::Missing => parts_line(out, &[b"Shared notes: off (not set)"])?,
+        SharedNotes::Refused => parts_line(out, &[b"Shared notes: off (refused)"])?,
+        SharedNotes::Path(path) => {
+            let shown = show_path(path.as_bytes());
+            parts_line(out, &[b"Shared notes: ", &shown])?;
+        }
+    }
+    match file.navigator_talk(&root_bytes) {
+        None => parts_line(out, &[b"Talk: ask (not set)"])?,
+        Some(value) => parts_line(out, &[b"Talk: ", value.as_bytes()])?,
+    }
     parts_line(out, &[b"Stats: ", file.stats_value().as_bytes()])?;
     if warning {
         parts_line(out, &[b"Warning: the notes are inside the project repository; commits go on its current branch."])?;

@@ -1,12 +1,13 @@
 mod batch;
 mod brainstorm;
+pub(crate) mod channel;
 mod commit;
 mod edits;
 mod model;
 mod save;
 mod views;
 
-use crate::config::{self, LoopFile, ProjectConfig};
+use crate::config::{self, LoopFile, ProjectConfig, SharedNotes};
 use crate::issue;
 use crate::json::J;
 use crate::{os_from_bytes, path_bytes, quote};
@@ -118,6 +119,267 @@ fn split_dot(text: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&text[..at], &text[at + 1..]))
 }
 
+fn shared_address(value: &[u8]) -> Vec<u8> {
+    if value.starts_with(b"shared:") {
+        value.to_vec()
+    } else {
+        cat(&[b"shared:", value])
+    }
+}
+
+fn prefix_find_arg(arg: &[u8]) -> Vec<u8> {
+    if arg.len() >= 2 && (arg[0] == b'\'' || arg[0] == b'"') {
+        let q = arg[0];
+        return cat(&[&[q], b"shared:", &arg[1..]]);
+    }
+    cat(&[b"shared:", arg])
+}
+
+fn shared_command(rest: &[u8]) -> Vec<u8> {
+    let trimmed_nl = rest.strip_suffix(b"\n").unwrap_or(rest);
+    let has_nl = trimmed_nl.len() < rest.len();
+    let mut words = trimmed_nl
+        .split(|b| *b == b' ')
+        .map(ToOwned::to_owned)
+        .collect::<Vec<_>>();
+    let mut indices: &[usize] = &[];
+    match words.first().map(Vec::as_slice) {
+        Some(b"chapter" | b"use" | b"topic" | b"decide" | b"open" | b"done" | b"brainstorm") => {
+            indices = &[1];
+        }
+        Some(b"find") => {
+            if let Some(word) = words.get_mut(1)
+                && !word.is_empty()
+            {
+                *word = prefix_find_arg(word);
+            }
+        }
+        Some(b"show" | b"close" | b"reopen" | b"remove") => {
+            if words.get(1).is_some_and(|word| {
+                matches!(
+                    word.as_slice(),
+                    b"chapter" | b"topic" | b"decision" | b"thread" | b"brainstorm"
+                )
+            }) {
+                indices = &[2];
+            } else {
+                indices = &[1];
+            }
+        }
+        Some(b"rename") => match words.get(1).map(Vec::as_slice) {
+            Some(b"chapter") => indices = &[2, 3],
+            Some(b"topic") => indices = &[2],
+            _ => {}
+        },
+        Some(b"move") => match words.get(1).map(Vec::as_slice) {
+            Some(b"chapter" | b"thread") => indices = &[2, 3],
+            Some(b"decision") => indices = &[2, 4],
+            _ => indices = &[1, 2],
+        },
+        _ => {}
+    }
+    for &index in indices {
+        if index < words.len() && !words[index].is_empty() && !words[index].starts_with(b"shared:")
+        {
+            words[index] = shared_address(&words[index]);
+        }
+    }
+    let mut out = words.join(&b" "[..]);
+    if has_nl {
+        out.push(b'\n');
+    }
+    out
+}
+
+enum Route {
+    Project,
+    Shared(Vec<Vec<u8>>),
+    CrossTopic {
+        from: Vec<u8>,
+        to: Vec<u8>,
+        from_shared: bool,
+        to_shared: bool,
+    },
+    CrossChapter {
+        from: Vec<u8>,
+        to: Vec<u8>,
+        from_shared: bool,
+        to_shared: bool,
+    },
+    CrossRefused(&'static [u8]),
+}
+
+fn split_shared_arg(word: &[u8]) -> (bool, Vec<u8>) {
+    match word.strip_prefix(b"shared:") {
+        Some(rest) => (true, rest.to_vec()),
+        None => (false, word.to_vec()),
+    }
+}
+
+fn route_request(raw_bytes: &[Vec<u8>]) -> Route {
+    let Some(first) = raw_bytes.first().map(Vec::as_slice) else {
+        return Route::Project;
+    };
+    let rest = &raw_bytes[1..];
+    match first {
+        b"make" | b"place" | b"commit" | b"pause" | b"resume" | b"save" | b"load" | b"shared"
+        | b"talk" | b"say" | b"inbox" | b"cruise" => Route::Project,
+        b"find" => {
+            let Some(word) = rest.first() else {
+                return Route::Project;
+            };
+            if word == b"--" {
+                return Route::Project;
+            }
+            if let Some(stripped) = word.strip_prefix(b"shared:") {
+                let mut routed = raw_bytes.to_vec();
+                routed[1] = stripped.to_vec();
+                return Route::Shared(routed);
+            }
+            Route::Project
+        }
+        b"chapter" | b"use" | b"topic" | b"decide" | b"open" | b"done" => {
+            if let Some(word) = rest.first()
+                && let Some(stripped) = word.strip_prefix(b"shared:")
+            {
+                let mut routed = raw_bytes.to_vec();
+                routed[1] = stripped.to_vec();
+                return Route::Shared(routed);
+            }
+            Route::Project
+        }
+        b"brainstorm" => {
+            if let Some(word) = rest.first()
+                && word != b"--history"
+                && word != b"--save"
+                && let Some(stripped) = word.strip_prefix(b"shared:")
+            {
+                let mut routed = raw_bytes.to_vec();
+                routed[1] = stripped.to_vec();
+                return Route::Shared(routed);
+            }
+            Route::Project
+        }
+        b"show" | b"close" | b"reopen" | b"remove" => {
+            let sub = rest.first().map(Vec::as_slice);
+            let idx = if matches!(
+                sub,
+                Some(b"chapter" | b"topic" | b"decision" | b"thread" | b"brainstorm")
+            ) {
+                2
+            } else {
+                1
+            };
+            if let Some(word) = raw_bytes.get(idx)
+                && let Some(stripped) = word.strip_prefix(b"shared:")
+            {
+                let mut routed = raw_bytes.to_vec();
+                routed[idx] = stripped.to_vec();
+                return Route::Shared(routed);
+            }
+            Route::Project
+        }
+        b"rename" => match rest.first().map(Vec::as_slice) {
+            Some(b"chapter") if rest.len() == 3 => {
+                let (old_s, old) = split_shared_arg(&rest[1]);
+                let (new_s, new) = split_shared_arg(&rest[2]);
+                if old_s != new_s {
+                    Route::CrossRefused(b"cannot rename chapter across notebooks")
+                } else if old_s {
+                    let mut routed = raw_bytes.to_vec();
+                    routed[2] = old;
+                    routed[3] = new;
+                    Route::Shared(routed)
+                } else {
+                    Route::Project
+                }
+            }
+            Some(b"topic") if rest.len() == 3 => {
+                if let Some(stripped) = rest[1].strip_prefix(b"shared:") {
+                    let mut routed = raw_bytes.to_vec();
+                    routed[2] = stripped.to_vec();
+                    Route::Shared(routed)
+                } else {
+                    Route::Project
+                }
+            }
+            _ => Route::Project,
+        },
+        b"move" => match rest.first().map(Vec::as_slice) {
+            Some(b"chapter") if rest.len() == 3 => {
+                let (from_shared, from) = split_shared_arg(&rest[1]);
+                let (to_shared, to) = split_shared_arg(&rest[2]);
+                if from_shared != to_shared {
+                    Route::CrossChapter {
+                        from,
+                        to,
+                        from_shared,
+                        to_shared,
+                    }
+                } else if from_shared {
+                    let mut routed = raw_bytes.to_vec();
+                    routed[2] = from;
+                    routed[3] = to;
+                    Route::Shared(routed)
+                } else {
+                    Route::Project
+                }
+            }
+            Some(b"decision") if rest.len() == 4 => {
+                let (from_shared, from) = split_shared_arg(&rest[1]);
+                let (to_shared, to) = split_shared_arg(&rest[3]);
+                if from_shared != to_shared {
+                    Route::CrossRefused(b"cannot move decision across notebooks")
+                } else if from_shared {
+                    let mut routed = raw_bytes.to_vec();
+                    routed[2] = from;
+                    routed[4] = to;
+                    Route::Shared(routed)
+                } else {
+                    Route::Project
+                }
+            }
+            Some(b"thread") if rest.len() == 3 => {
+                let (from_shared, from) = split_shared_arg(&rest[1]);
+                let (to_shared, to) = split_shared_arg(&rest[2]);
+                if from_shared != to_shared {
+                    Route::CrossRefused(b"cannot move thread across notebooks")
+                } else if from_shared {
+                    let mut routed = raw_bytes.to_vec();
+                    routed[2] = from;
+                    routed[3] = to;
+                    Route::Shared(routed)
+                } else {
+                    Route::Project
+                }
+            }
+            Some(first_arg)
+                if rest.len() == 2 && first_arg != b"decision" && first_arg != b"thread" =>
+            {
+                let (from_shared, from) = split_shared_arg(&rest[0]);
+                let (to_shared, to) = split_shared_arg(&rest[1]);
+                if from_shared != to_shared {
+                    Route::CrossTopic {
+                        from,
+                        to,
+                        from_shared,
+                        to_shared,
+                    }
+                } else if from_shared {
+                    let mut routed = raw_bytes.to_vec();
+                    routed[1] = from;
+                    routed[2] = to;
+                    Route::Shared(routed)
+                } else {
+                    Route::Project
+                }
+            }
+            _ => Route::Project,
+        },
+        _ => Route::Project,
+    }
+}
+
 fn dirname(path: &[u8]) -> Vec<u8> {
     let trimmed = {
         let mut end = path.len();
@@ -223,6 +485,43 @@ fn home() -> Option<Vec<u8>> {
     })
 }
 
+pub(crate) enum SharedDir {
+    Unset,
+    Ready(Vec<u8>),
+    Unavailable(Vec<u8>, Vec<u8>),
+}
+
+pub(crate) fn shared_dir_for_root(root: &Path, loop_name: &[u8]) -> SharedDir {
+    let loop_file = config::read_loop_file(root, "");
+    let root_bytes = path_bytes(root).into_owned();
+    let SharedNotes::Path(path) = loop_file.shared_notes(&root_bytes) else {
+        return SharedDir::Unset;
+    };
+    let entry = slashes(path.as_bytes());
+    let raw = if entry == b"~" {
+        home().unwrap_or_default()
+    } else if let Some(rest) = entry.strip_prefix(b"~/") {
+        home().map_or_else(Vec::new, |home| join(&home, rest))
+    } else if absolute_entry(&entry) {
+        entry
+    } else {
+        join(&root_bytes, &entry)
+    };
+    let Some(real) = canonical_allow_missing(&fsp(&raw)) else {
+        return SharedDir::Unavailable(
+            b"shared notes are not readable.".to_vec(),
+            cat(&[b"Next: ", loop_name, b" navigate shared DIR"]),
+        );
+    };
+    if !real.is_dir() || fs::read_dir(&real).is_err() {
+        return SharedDir::Unavailable(
+            b"shared notes are not readable.".to_vec(),
+            cat(&[b"Next: ", loop_name, b" navigate shared DIR"]),
+        );
+    }
+    SharedDir::Ready(path_bytes(&real).into_owned())
+}
+
 pub(super) fn notes_dir(root: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
     let entry = &slashes(entry);
     let raw = if entry == b"~" {
@@ -235,6 +534,102 @@ pub(super) fn notes_dir(root: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
         join(root, entry)
     };
     real(&raw)
+}
+
+fn canonical_allow_missing(path: &Path) -> Option<PathBuf> {
+    canonical_resolve(path, 0)
+}
+
+fn canonical_resolve(path: &Path, depth: usize) -> Option<PathBuf> {
+    if depth > 40 {
+        return None;
+    }
+    if let Ok(real) = fs::canonicalize(path) {
+        return Some(real);
+    }
+    let mut acc = PathBuf::new();
+    let mut components = path.components().peekable();
+    while let Some(comp) = components.next() {
+        match comp {
+            std::path::Component::RootDir => acc.push(comp.as_os_str()),
+            std::path::Component::Prefix(prefix) => acc.push(prefix.as_os_str()),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                acc.pop();
+            }
+            std::path::Component::Normal(part) => {
+                acc.push(part);
+                if let Ok(meta) = fs::symlink_metadata(&acc)
+                    && meta.file_type().is_symlink()
+                {
+                    let target = fs::read_link(&acc).ok()?;
+                    let mut next = if target.is_absolute() {
+                        target
+                    } else {
+                        acc.parent()?.join(target)
+                    };
+                    for rest in components {
+                        next.push(rest.as_os_str());
+                    }
+                    return canonical_resolve(&next, depth + 1);
+                }
+                if let Ok(real) = fs::canonicalize(&acc) {
+                    acc = real;
+                }
+            }
+        }
+    }
+    (!acc.as_os_str().is_empty()).then_some(acc)
+}
+
+fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
+    let mut cur = path;
+    loop {
+        if cur.is_dir() {
+            return Some(cur.to_path_buf());
+        }
+        cur = cur.parent()?;
+    }
+}
+
+fn git_not_repo(out: &std::process::Output) -> bool {
+    out.status.code() == Some(128) && out.stderr.starts_with(b"fatal: not a git repository")
+}
+
+fn git_worktree(path: &Path) -> bool {
+    let Ok(mut command) = issue::command("git", path) else {
+        return true;
+    };
+    let Ok(out) = command
+        .env("LC_ALL", "C")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--show-toplevel"])
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return true;
+    };
+    if out.status.success() || !git_not_repo(&out) {
+        return true;
+    }
+    let Ok(mut command) = issue::command("git", path) else {
+        return true;
+    };
+    let Ok(out) = command
+        .env("LC_ALL", "C")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--is-inside-git-dir"])
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return true;
+    };
+    if out.status.success() {
+        return issue::strip_git_terminator(&out.stdout) == b"true";
+    }
+    !git_not_repo(&out)
 }
 
 fn glob_md(dir: &[u8]) -> io::Result<Vec<Vec<u8>>> {
@@ -299,7 +694,7 @@ fn today() -> Vec<u8> {
     billet::clock::today().into_bytes()
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Missing,
     Empty,
@@ -370,12 +765,14 @@ struct Nav {
     has_chapters: bool,
     chapters: Vec<Vec<u8>>,
     meta: Option<Meta>,
+    shared: bool,
+    quiet: bool,
 }
 
 fn not_made(path: &[u8], nav: &Nav) -> u8 {
-    deny(&[
+    nav.deny_msg(&[
         &cat(&[b"the file ", &nav.show(path), b" was not made by blt-loop."]),
-        &cat(&[b"Next: ", &nav.loop_name, b" navigate place DIR"]),
+        &nav.repair_next(),
     ])
 }
 
@@ -417,7 +814,24 @@ impl Nav {
     }
 
     fn next(&self, rest: &[u8]) -> Vec<u8> {
-        cat(&[b"Next: ", &self.loop_name, b" navigate ", rest])
+        let rest = if self.shared {
+            shared_command(rest)
+        } else {
+            rest.to_vec()
+        };
+        cat(&[b"Next: ", &self.loop_name, b" navigate ", &rest])
+    }
+
+    fn repair_next(&self) -> Vec<u8> {
+        if self.shared {
+            cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"])
+        } else {
+            self.next(b"place DIR")
+        }
+    }
+
+    fn deny_msg(&self, lines: &[&[u8]]) -> u8 {
+        if self.quiet { 2 } else { deny(lines) }
     }
 
     fn foreign(&self, path: &[u8]) -> u8 {
@@ -503,7 +917,13 @@ impl Nav {
             return Ok(());
         }
         Err(deny(&[
-            &cat(&[b"there is no chapter ", name, b" in ", &self.shown, b"."]),
+            &cat(&[
+                b"there is no chapter ",
+                &self.chapter_label(name),
+                b" in ",
+                &self.shown,
+                b".",
+            ]),
             &self.next(&cat(&[b"chapter ", name, b" TEXT"])),
         ]))
     }
@@ -515,9 +935,9 @@ impl Nav {
         self.meta = None;
         if !is_dir(&self.dir) {
             if exists(&self.dir) {
-                return Err(deny(&[
+                return Err(self.deny_msg(&[
                     &cat(&[b"cannot make ", &self.shown, b"."]),
-                    &self.next(b"place DIR"),
+                    &self.repair_next(),
                 ]));
             }
             return Ok(());
@@ -616,7 +1036,23 @@ impl Nav {
     fn need_dir(&mut self) -> R<()> {
         self.layout(false)?;
         match self.state {
-            State::Missing => Err(deny(&[
+            State::Missing if self.shared => Err(self.deny_msg(&[
+                &cat(&[
+                    b"the shared notes directory ",
+                    &self.shown,
+                    b" does not exist.",
+                ]),
+                &self.repair_next(),
+            ])),
+            State::Empty if self.shared => Err(self.deny_msg(&[
+                &cat(&[
+                    b"the shared notes directory ",
+                    &self.shown,
+                    b" is not set up.",
+                ]),
+                &self.repair_next(),
+            ])),
+            State::Missing => Err(self.deny_msg(&[
                 &cat(&[b"the notes directory ", &self.shown, b" does not exist."]),
                 &cat(&[
                     b"Next: ",
@@ -626,7 +1062,7 @@ impl Nav {
                     b" navigate place DIR",
                 ]),
             ])),
-            State::Empty => Err(deny(&[
+            State::Empty => Err(self.deny_msg(&[
                 &cat(&[b"the notes directory ", &self.shown, b" is not set up."]),
                 &self.next(b"make"),
             ])),
@@ -718,13 +1154,18 @@ impl Nav {
         if chap.topics.contains_key(topic) {
             return Ok(());
         }
+        let shown_topic = if self.shared {
+            self.label(ch, topic)
+        } else {
+            topic.to_vec()
+        };
         if self.has_chapters || qualified {
             Err(deny(&[
                 &cat(&[
                     b"there is no topic ",
-                    topic,
+                    &shown_topic,
                     b" in chapter ",
-                    ch,
+                    &self.chapter_label(ch),
                     b" of ",
                     &self.shown,
                     b".",
@@ -733,10 +1174,33 @@ impl Nav {
             ]))
         } else {
             Err(deny(&[
-                &cat(&[b"there is no topic ", topic, b" in ", &self.shown, b"."]),
+                &cat(&[
+                    b"there is no topic ",
+                    &shown_topic,
+                    b" in ",
+                    &self.shown,
+                    b".",
+                ]),
                 &self.next(&cat(&[b"topic ", topic])),
             ]))
         }
+    }
+
+    fn shared_current(&self) -> Vec<u8> {
+        let Some(name) = channel::read_current(&self.root_path, &self.dir) else {
+            return GENERAL.to_vec();
+        };
+        if !name_ok(&name) || !self.chapter_exists(&name) {
+            return GENERAL.to_vec();
+        }
+        let meta = self.meta.clone().unwrap_or_default();
+        if self
+            .load_chapter(&name, &meta)
+            .is_ok_and(|chap| chap.closed.is_none())
+        {
+            return name;
+        }
+        GENERAL.to_vec()
     }
 
     fn parse_topic(&self, cmd: &[u8], raw: &[u8], tail: &[u8]) -> R<(Vec<u8>, Vec<u8>)> {
@@ -753,6 +1217,9 @@ impl Nav {
         }
         if !name_ok(raw) {
             return Err(self.bad_name(b"topic", raw));
+        }
+        if self.shared {
+            return Ok((self.shared_current(), raw.to_vec()));
         }
         if self.has_chapters {
             return Err(deny(&[
@@ -800,6 +1267,14 @@ impl Nav {
                 if !is_thread(&thread) {
                     return Err(self.not_thread(raw));
                 }
+                if self.shared {
+                    let n = std::str::from_utf8(&thread[1..])
+                        .ok()
+                        .and_then(|text| text.parse::<u64>().ok())
+                        .filter(|n| *n < i64::MAX as u64)
+                        .ok_or_else(|| self.not_thread(raw))?;
+                    return Ok((self.shared_current(), n));
+                }
                 if self.has_chapters {
                     return Err(deny(&[
                         &cat(&[
@@ -822,25 +1297,44 @@ impl Nav {
 
     fn thread_label(&self, ch: &[u8], n: u64) -> Vec<u8> {
         let id = cat(&[b"T", n.to_string().as_bytes()]);
-        if self.has_chapters {
+        let label = if self.has_chapters {
             cat(&[ch, b".", &id])
         } else {
             id
+        };
+        if self.shared {
+            shared_address(&label)
+        } else {
+            label
         }
     }
 
     fn label(&self, ch: &[u8], topic: &[u8]) -> Vec<u8> {
-        if self.has_chapters {
+        let label = if self.has_chapters {
             cat(&[ch, b".", topic])
         } else {
             topic.to_vec()
+        };
+        if self.shared {
+            shared_address(&label)
+        } else {
+            label
+        }
+    }
+
+    fn chapter_label(&self, ch: &[u8]) -> Vec<u8> {
+        if self.shared {
+            shared_address(ch)
+        } else {
+            ch.to_vec()
         }
     }
 
     fn open_scope(&self, chap: &Chapter, ch: &[u8], topic: Option<&[u8]>) -> R<()> {
         if chap.closed.is_some() {
+            let label = self.chapter_label(ch);
             return Err(deny(&[
-                &cat(&[b"chapter ", ch, b" is closed."]),
+                &cat(&[b"chapter ", &label, b" is closed."]),
                 &self.next(&cat(&[b"reopen chapter ", ch])),
             ]));
         }
@@ -885,6 +1379,9 @@ impl Nav {
     }
 
     fn git(&self) {
+        if self.shared {
+            return;
+        }
         if self.commits_on() {
             match commit::run(self) {
                 commit::Outcome::Skipped(reason) | commit::Outcome::Failed(reason) => {
@@ -971,7 +1468,7 @@ impl Nav {
     }
 
     fn notes_read_failed(&self, path: &[u8]) -> u8 {
-        deny(&[&cat(&[
+        self.deny_msg(&[&cat(&[
             b"cannot read ",
             &self.show(path),
             b"; the notes did not change.",
@@ -1013,7 +1510,7 @@ impl Nav {
             &join(&self.dir, b"topics"),
             vec![
                 cat(&[b"cannot make ", &self.shown, b"."]),
-                self.next(b"place DIR"),
+                self.repair_next(),
             ],
         )?;
         let chap = Chapter {
@@ -1036,6 +1533,261 @@ impl Nav {
         self.commit(&batch)?;
         self.emit(&cat(&[&line, b"\n"]));
         self.git();
+        Ok(())
+    }
+
+    fn shared_error_lines(&self) -> Option<(Vec<u8>, Vec<u8>)> {
+        match self.loop_file.shared_notes(&self.root) {
+            SharedNotes::Missing => Some((
+                b"shared notes are not configured.".to_vec(),
+                cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
+            )),
+            SharedNotes::Refused => Some((
+                b"shared notes were refused.".to_vec(),
+                cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
+            )),
+            SharedNotes::Path(path) => {
+                let raw = self.path_of(path.as_bytes());
+                let Some(real) = canonical_allow_missing(&fsp(&raw)) else {
+                    return Some((
+                        b"shared notes are not readable.".to_vec(),
+                        cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
+                    ));
+                };
+                if !real.is_dir() || fs::read_dir(&real).is_err() {
+                    return Some((
+                        b"shared notes are not readable.".to_vec(),
+                        cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
+                    ));
+                }
+                None
+            }
+        }
+    }
+
+    fn shared_setting(&self) -> Result<Vec<u8>, u8> {
+        if let Some((message, next)) = self.shared_error_lines() {
+            return Err(deny(&[&message, &next]));
+        }
+        let SharedNotes::Path(path) = self.loop_file.shared_notes(&self.root) else {
+            unreachable!();
+        };
+        let raw = self.path_of(path.as_bytes());
+        let real = canonical_allow_missing(&fsp(&raw)).expect("checked readable");
+        Ok(path_bytes(&real).into_owned())
+    }
+
+    fn validate_shared_path(&self, raw: &[u8]) -> Result<Vec<u8>, u8> {
+        self.text(raw, b"DIR")?;
+        let path = self.path_of(raw);
+        let Some(real) = canonical_allow_missing(&fsp(&path)) else {
+            return Err(deny(&[
+                b"cannot read the shared notes path.",
+                &cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
+            ]));
+        };
+        let root =
+            crate::paths::canonical(&self.root_path).unwrap_or_else(|_| self.root_path.clone());
+        let notes = canonical_allow_missing(&fsp(&self.dir)).unwrap_or_else(|| fsp(&self.dir));
+        let loop_path = self
+            .loop_file
+            .fs_path(&self.root_path)
+            .and_then(|path| canonical_allow_missing(&path));
+        let overlaps =
+            |other: &Path| real == other || real.starts_with(other) || other.starts_with(&real);
+        if overlaps(&root) || overlaps(&notes) || loop_path.as_deref().is_some_and(overlaps) {
+            return Err(deny(&[
+                b"shared notes overlap the project, loop file or project notes.",
+                &cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
+            ]));
+        }
+        let Some(ancestor) = nearest_existing_dir(&real) else {
+            return Err(deny(&[
+                b"cannot read the shared notes path.",
+                &cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
+            ]));
+        };
+        if git_worktree(&ancestor) {
+            return Err(deny(&[
+                b"shared notes cannot be inside a Git worktree.",
+                &cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
+            ]));
+        }
+        Ok(path_bytes(&real).into_owned())
+    }
+
+    fn check_loop_file_writable(&self) -> R<()> {
+        if self.loop_file.present && !self.loop_file.problems.is_empty() {
+            return Err(deny(&[
+                &cat(&[b"the loop file ", &self.loop_file.path, b" is not valid:"]),
+                &self.loop_file.problems,
+                &cat(&[b"Next: the person runs ", &self.loop_name, b" config"]),
+            ]));
+        }
+        if self.settings.is_none() {
+            return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
+        }
+        Ok(())
+    }
+
+    fn write_loop_setting(&mut self, key: &str, value: J) -> R<()> {
+        self.check_loop_file_writable()?;
+        let Some(actual) = self.loop_file.fs_path(&self.root_path) else {
+            return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
+        };
+        let Some(loop_path) = canonical_allow_missing(&actual) else {
+            return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
+        };
+        let mut root_value = match &self.loop_file.value {
+            Some(value) if self.loop_file.present => value.clone(),
+            _ => J::Obj(Vec::new()),
+        };
+        root_value
+            .entry("navigator")
+            .entry(&String::from_utf8_lossy(&self.root))
+            .set(key, value);
+        let mut bytes = root_value.pretty().into_bytes();
+        bytes.push(b'\n');
+        let parent = loop_path
+            .parent()
+            .ok_or_else(|| self.write_failed(Failed::At(self.loop_file.path.clone())))?;
+        fs::create_dir_all(parent)
+            .map_err(|_| self.write_failed(Failed::At(path_bytes(parent).into_owned())))?;
+        let temp = parent.join(format!(".loop.json.tmp.{}", std::process::id()));
+        let write_result = (|| -> io::Result<()> {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&temp)?;
+            file.write_all(&bytes)?;
+            file.sync_data()?;
+            drop(file);
+            fs::rename(&temp, &loop_path)
+        })();
+        if write_result.is_err() {
+            let _ = fs::remove_file(&temp);
+            return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
+        }
+        self.loop_file.value = Some(root_value);
+        self.loop_file.present = true;
+        Ok(())
+    }
+
+    fn shared(&mut self, args: &[&[u8]]) -> R<()> {
+        if args.len() == 1 && args[0] == b"--no" {
+            self.write_loop_setting("shared", J::Bool(false))?;
+            self.emit(b"Shared notes refused\n");
+            return Ok(());
+        }
+        let [raw] = args else {
+            return Err(deny(&[USAGE]));
+        };
+        self.check_loop_file_writable()?;
+        let path = self.validate_shared_path(raw)?;
+        self.scope.take();
+        self.dir = path.clone();
+        self.shown = self.show(&path);
+        self.from = b"shared".to_vec();
+        self.shared = true;
+        let scope =
+            Scope::notes_blocking(&self.dir, self.settings.as_ref()).map_err(lock_failed)?;
+        scope
+            .recover_notes(self.settings.as_ref())
+            .map_err(recovery_failed)?;
+        self.scope = Some(scope);
+        let mut batch = Batch::new();
+        let line = self.setup(&mut batch)?;
+        self.commit(&batch)?;
+        self.scope.take();
+        self.write_loop_setting(
+            "shared",
+            J::Str(String::from_utf8_lossy(&path).into_owned()),
+        )?;
+        self.emit(&cat(&[&line, b"\nShared notes: ", &self.shown, b"\n"]));
+        Ok(())
+    }
+
+    fn talk(&mut self, args: &[&[u8]]) -> R<()> {
+        let value = match args {
+            [b"ask"] => "ask",
+            [b"free"] => "free",
+            _ => return Err(deny(&[USAGE])),
+        };
+        self.write_loop_setting("talk", J::Str(value.to_string()))?;
+        self.emit(&cat(&[b"Talk: ", value.as_bytes(), b"\n"]));
+        Ok(())
+    }
+
+    fn channel_failed(&self, error: channel::ChannelError) -> u8 {
+        let msg = error.message();
+        match error.next() {
+            Some(next) => deny(&[msg.as_bytes(), next.as_bytes()]),
+            None => deny(&[msg.as_bytes()]),
+        }
+    }
+
+    fn channel_notes(&self) -> Result<Vec<u8>, u8> {
+        self.shared_setting()
+    }
+
+    fn say(&mut self, args: &[&[u8]], allow: bool) -> R<()> {
+        let text = if allow && args.first().is_some_and(|arg| *arg == b"--allow") {
+            args.get(1..).unwrap_or_default().join(&b" "[..])
+        } else {
+            args.join(&b" "[..])
+        };
+        if text.is_empty() || (allow && !args.first().is_some_and(|arg| *arg == b"--allow")) {
+            return Err(deny(&[USAGE]));
+        }
+        let notes = self.channel_notes()?;
+        if !allow && self.loop_file.navigator_talk(&self.root).unwrap_or("ask") != "free" {
+            return Err(deny(&[
+                b"talk is set to ask.",
+                &self.next(&cat(&[b"say --allow ", &crate::quote(&text, false)])),
+            ]));
+        }
+        let message = channel::say(&notes, &self.root_path, &text)
+            .map_err(|error| self.channel_failed(error))?;
+        self.emit(&cat(&[
+            b"Message ",
+            message.seq.to_string().as_bytes(),
+            b" sent\n",
+        ]));
+        Ok(())
+    }
+
+    fn write_messages(messages: &[channel::Message]) -> io::Result<()> {
+        let mut out = Vec::new();
+        for message in messages {
+            out.extend_from_slice(&channel::format_message(message));
+        }
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(&out)?;
+        stdout.flush()
+    }
+
+    fn inbox(&mut self, args: &[&[u8]]) -> R<()> {
+        if !args.is_empty() && args != [b"--wait"] {
+            return Err(deny(&[USAGE]));
+        }
+        let notes = self.channel_notes()?;
+        if args == [b"--wait"] {
+            channel::wait_unread(&notes, &self.root_path, Self::write_messages)
+                .map_err(|error| self.channel_failed(error))?;
+            return Ok(());
+        }
+        channel::with_unread(&notes, &self.root_path, |messages| {
+            if messages.is_empty() {
+                Ok(())
+            } else {
+                Self::write_messages(messages)
+            }
+        })
+        .map_err(|error| self.channel_failed(error))?;
         Ok(())
     }
 
@@ -1080,6 +1832,21 @@ impl Nav {
                 b"the notes cannot be in the loop file.",
                 &self.next(b"place DIR"),
             ]));
+        }
+        if let SharedNotes::Path(shared) = self.loop_file.shared_notes(&self.root)
+            && let Some(shared_path) =
+                canonical_allow_missing(&fsp(&self.path_of(shared.as_bytes())))
+        {
+            let candidate = fsp(&self.dir);
+            if shared_path == candidate
+                || shared_path.starts_with(&candidate)
+                || candidate.starts_with(&shared_path)
+            {
+                return Err(deny(&[
+                    b"the notes cannot overlap shared notes.",
+                    &self.next(b"place DIR"),
+                ]));
+            }
         }
         if self.settings.is_none() {
             return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
@@ -1135,19 +1902,20 @@ impl Nav {
         self.need_dir()?;
         self.chapter_name(name)?;
         self.text(text, b"TEXT")?;
+        let label = self.chapter_label(name);
         if self.chapter_exists(name) {
             let cdir = self.chapter_dir(name);
             let chap = self.load_chapter(name, &self.meta.clone().unwrap_or_default())?;
             if chap.closed.is_some() {
                 return Err(deny(&[
-                    &cat(&[b"chapter ", name, b" is closed."]),
+                    &cat(&[b"chapter ", &label, b" is closed."]),
                     &self.next(&cat(&[b"reopen chapter ", name])),
                 ]));
             }
             let mut batch = Batch::new();
             batch.write(join(&cdir, b"about.md"), model::about_bytes(text, None));
             self.commit(&batch)?;
-            self.emit(&cat(&[b"Chapter ", name, b" updated: ", text, b"\n"]));
+            self.emit(&cat(&[b"Chapter ", &label, b" updated: ", text, b"\n"]));
         } else {
             let _ = self.load_chapter(GENERAL, &self.meta.clone().unwrap_or_default())?;
             let cdir = cat(&[&self.dir, b"/chapters/", name]);
@@ -1199,7 +1967,7 @@ impl Nav {
                 self.stage_meta(&mut batch, &meta);
             }
             self.commit(&batch)?;
-            self.emit(&cat(&[b"Chapter ", name, b" added: ", text, b"\n"]));
+            self.emit(&cat(&[b"Chapter ", &label, b" added: ", text, b"\n"]));
         }
         self.git();
         Ok(())
@@ -1220,9 +1988,15 @@ impl Nav {
         let chap = self.load_chapter(name, &self.meta.clone().unwrap_or_default())?;
         if chap.closed.is_some() {
             return Err(deny(&[
-                &cat(&[b"chapter ", name, b" is closed."]),
+                &cat(&[b"chapter ", &self.chapter_label(name), b" is closed."]),
                 &self.next(&cat(&[b"reopen chapter ", name])),
             ]));
+        }
+        if self.shared {
+            channel::write_current(&self.root_path, &self.dir, name)
+                .map_err(|error| deny(&[error.to_string().as_bytes()]))?;
+            self.emit(&self.chapter_view(name, &chap));
+            return Ok(());
         }
         let mut batch = Batch::new();
         batch.write(join(&self.dir, b"current.md"), model::current_bytes(name));
@@ -1237,6 +2011,152 @@ impl Nav {
         if let Some(id) = save::current_session_id() {
             save::mark_start(&self.root_path, &id);
         }
+        Ok(())
+    }
+
+    fn print_shared_start(&mut self) -> R<()> {
+        if matches!(
+            self.loop_file.shared_notes(&self.root),
+            SharedNotes::Missing | SharedNotes::Refused
+        ) {
+            return Ok(());
+        }
+        if let Some((message, next)) = self.shared_error_lines() {
+            let out = cat(&[b"\n--- shared notes ---\n\n", &message, b"\n", &next, b"\n"]);
+            self.emit(&out);
+            return Ok(());
+        }
+        let SharedNotes::Path(configured) = self.loop_file.shared_notes(&self.root) else {
+            return Ok(());
+        };
+        let path = path_bytes(
+            &canonical_allow_missing(&fsp(&self.path_of(configured.as_bytes())))
+                .expect("checked readable"),
+        )
+        .into_owned();
+        let saved = (
+            self.dir.clone(),
+            self.shown.clone(),
+            self.from.clone(),
+            self.state,
+            self.has_chapters,
+            self.chapters.clone(),
+            self.meta.clone(),
+            self.shared,
+            self.quiet,
+        );
+        self.dir = path.clone();
+        self.shown = self.show(&path);
+        self.from = b"shared".to_vec();
+        self.shared = true;
+        self.quiet = true;
+        let mut out = cat(&[b"\n--- shared notes ---\n\nNotes: ", &self.shown, b"\n"]);
+        let loaded = (|| -> Result<(), String> {
+            let scope = Scope::notes(&path, None).map_err(|err| {
+                format!(
+                    "cannot lock navigator notes at {}: {}.",
+                    err.path.display(),
+                    err.error
+                )
+            })?;
+            scope.recover_notes(None).map_err(|err| {
+                format!(
+                    "cannot recover {} (journal {}): {}.",
+                    err.failure.path.display(),
+                    err.journal.display(),
+                    err.failure.error
+                )
+            })?;
+            self.layout(false)
+                .map_err(|_| "shared notes could not be read.".to_string())?;
+            if self.state == State::Empty {
+                return Err("shared notes are not set up.".to_string());
+            }
+            if self.state != State::Ready {
+                return Err("shared notes are not readable.".to_string());
+            }
+            let meta = self.meta.clone().unwrap_or_default();
+            let current = self.shared_current();
+            let chap = self
+                .load_chapter(&current, &meta)
+                .map_err(|_| "shared notes could not be read.".to_string())?;
+            if self.has_chapters {
+                let display = self.chapter_label(&current);
+                out.extend_from_slice(&cat(&[
+                    b"Chapter: ",
+                    &display,
+                    b" (",
+                    &chap.about,
+                    b")\n\n--- shared index (",
+                    &display,
+                    b") ---\n\n",
+                ]));
+            } else {
+                out.extend_from_slice(b"\n--- shared index ---\n\n");
+            }
+            out.extend_from_slice(&self.index_view(&current, &chap));
+            if self.has_chapters {
+                let display = self.chapter_label(&current);
+                out.extend_from_slice(&cat(&[
+                    b"\n--- shared open threads (",
+                    &display,
+                    b") ---\n\n",
+                ]));
+            } else {
+                out.extend_from_slice(b"\n--- shared open threads ---\n\n");
+            }
+            out.extend_from_slice(&self.threads_view(&current, &chap, None));
+            Ok(())
+        })();
+        match loaded {
+            Ok(()) => {
+                let channel_result = channel::with_unread(&path, &self.root_path, |messages| {
+                    out.extend_from_slice(b"\n--- shared messages ---\n\n");
+                    out.extend_from_slice(&cat(&[
+                        b"Unread foreign messages: ",
+                        messages.len().to_string().as_bytes(),
+                        b"\n",
+                    ]));
+                    for message in messages {
+                        out.extend_from_slice(&channel::format_message(message));
+                    }
+                    let mut stdout = io::stdout().lock();
+                    stdout.write_all(&out)?;
+                    stdout.flush()
+                });
+                if let Err(error) = channel_result {
+                    out.extend_from_slice(&cat(&[
+                        b"\n--- shared messages ---\n\n",
+                        error.message().as_bytes(),
+                        b"\n",
+                    ]));
+                    if let Some(next) = error.next() {
+                        out.extend_from_slice(&cat(&[next.as_bytes(), b"\n"]));
+                    }
+                    self.emit(&out);
+                }
+            }
+            Err(message) => {
+                out.extend_from_slice(&cat(&[
+                    message.as_bytes(),
+                    b"\nNext: ",
+                    &self.loop_name,
+                    b" navigate shared DIR\n",
+                ]));
+                self.emit(&out);
+            }
+        }
+        (
+            self.dir,
+            self.shown,
+            self.from,
+            self.state,
+            self.has_chapters,
+            self.chapters,
+            self.meta,
+            self.shared,
+            self.quiet,
+        ) = saved;
         Ok(())
     }
 
@@ -1439,6 +2359,7 @@ impl Nav {
         self.emit(b"\n--- instructions ---\n\n");
         self.emit(&self.render(ROLE.as_bytes()));
         self.emit(b"\n");
+        self.print_shared_start()?;
         if is_dir(&self.dir) {
             self.status_line();
         }
@@ -1625,7 +2546,7 @@ fn lock_failed(err: AtPath) -> u8 {
 }
 
 fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
-    let bytes: Vec<&[u8]> = args.iter().map(|a| a.as_encoded_bytes()).collect();
+    let raw_bytes: Vec<Vec<u8>> = args.iter().map(|a| a.as_encoded_bytes().to_vec()).collect();
     let here = issue::working_dir_and_tools()?;
     let (root_path, blt_dir) = issue::locate(&here)?;
     let root = path_bytes(&root_path).into_owned();
@@ -1638,7 +2559,7 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
             &cat(&[b"Next: the person runs ", &loop_name, b" config"]),
         ]));
     }
-    let placing = matches!(bytes.as_slice(), [b"place", _]);
+    let placing = raw_bytes.len() == 2 && raw_bytes.first().is_some_and(|word| word == b"place");
     let path = config::loop_file_path()
         .and_then(|path| real(&path_bytes(&root_path.join(os_from_bytes(&path)))));
     let settings = match path {
@@ -1676,6 +2597,8 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         has_chapters: false,
         chapters: Vec::new(),
         meta: None,
+        shared: false,
+        quiet: false,
     };
     let entry = nav
         .loop_file
@@ -1698,27 +2621,96 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         nav.from = b"default".to_vec();
         join(&nav.root, b".navigator")
     };
-    nav.dir = real(&dir).ok_or_else(|| {
-        deny(&[
-            b"cannot read the notes path.",
-            &cat(&[b"Next: ", &nav.loop_name, b" navigate place DIR"]),
-        ])
-    })?;
+    let settings_command = raw_bytes
+        .first()
+        .is_some_and(|word| matches!(word.as_slice(), b"shared" | b"talk"));
+    let channel_command = raw_bytes
+        .first()
+        .is_some_and(|word| matches!(word.as_slice(), b"say" | b"inbox"));
+    nav.dir = match real(&dir) {
+        Some(path) => path,
+        None if settings_command || channel_command => canonical_allow_missing(&fsp(&dir))
+            .map(|path| path_bytes(&path).into_owned())
+            .unwrap_or(dir),
+        None => match route_request(&raw_bytes) {
+            Route::Shared(_) | Route::CrossRefused(_) => canonical_allow_missing(&fsp(&dir))
+                .map(|path| path_bytes(&path).into_owned())
+                .unwrap_or(dir),
+            _ => {
+                return Err(deny(&[
+                    b"cannot read the notes path.",
+                    &cat(&[b"Next: ", &nav.loop_name, b" navigate place DIR"]),
+                ]));
+            }
+        },
+    };
+    let route = route_request(&raw_bytes);
+    let mut routed = raw_bytes.clone();
+    let cross_topic = match &route {
+        Route::CrossTopic {
+            from,
+            to,
+            from_shared,
+            to_shared,
+        } => {
+            nav.shared_setting()?;
+            Some((from.clone(), to.clone(), *from_shared, *to_shared))
+        }
+        _ => None,
+    };
+    let cross_chapter = match &route {
+        Route::CrossChapter {
+            from,
+            to,
+            from_shared,
+            to_shared,
+        } => {
+            nav.shared_setting()?;
+            Some((from.clone(), to.clone(), *from_shared, *to_shared))
+        }
+        _ => None,
+    };
+    match route {
+        Route::CrossRefused(message) => {
+            nav.shared_setting()?;
+            return Err(deny(&[message]));
+        }
+        Route::Shared(next_args) => {
+            let path = nav.shared_setting()?;
+            nav.scope = None;
+            nav.dir = path;
+            nav.from = b"shared".to_vec();
+            nav.shared = true;
+            routed = next_args;
+        }
+        _ => {}
+    }
+    let bytes: Vec<&[u8]> = routed.iter().map(Vec::as_slice).collect();
     nav.shown = nav.show(&nav.dir);
     const BLOCKED: &[&[u8]] = &[
         b"make", b"chapter", b"use", b"topic", b"decide", b"open", b"done", b"move", b"rename",
         b"close", b"reopen",
     ];
-    if !placing {
+    let is_cross = cross_topic.is_some() || cross_chapter.is_some();
+    if !placing && !settings_command {
         nav.settings = None;
+    }
+    if !placing && !settings_command && !channel_command && !is_cross {
         let scope = Scope::notes(&nav.dir, None).map_err(lock_failed)?;
         scope.recover_notes(None).map_err(recovery_failed)?;
         nav.scope = Some(scope);
-        if let Some((&first, _)) = bytes.split_first()
+        if !nav.shared
+            && let Some((&first, _)) = bytes.split_first()
             && BLOCKED.contains(&first)
         {
             nav.check_pause(&nav.dir)?;
         }
+    }
+    if let Some((from, to, from_shared, to_shared)) = cross_topic {
+        return nav.move_cross_topic(&from, &to, from_shared, to_shared);
+    }
+    if let Some((from, to, from_shared, to_shared)) = cross_chapter {
+        return nav.move_cross_chapter(&from, &to, from_shared, to_shared);
     }
     let usage = || Err(deny(&[USAGE]));
     let Some((&first, rest)) = bytes.split_first() else {
@@ -1735,6 +2727,10 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"" => usage(),
         b"make" if rest.is_empty() => nav.make(),
         b"place" if rest.len() == 1 => nav.place(rest[0]),
+        b"shared" => nav.shared(rest),
+        b"talk" => nav.talk(rest),
+        b"say" => nav.say(rest, rest.first().is_some_and(|arg| *arg == b"--allow")),
+        b"inbox" => nav.inbox(rest),
         b"commit" if rest.is_empty() => nav.commit_command(),
         b"chapter" if rest.len() >= 2 => nav.chapter(rest[0], &joined(&rest[1..])),
         b"use" if rest.len() == 1 => nav.use_chapter(rest[0]),
@@ -1790,6 +2786,14 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         b"show" if matches!(rest, [_, b"--history"]) => nav.show_topic(rest[0], true),
         b"show" if rest.len() == 1 => nav.show_topic(rest[0], false),
         b"find" => {
+            let rest = if !nav.shared
+                && rest.first().is_some_and(|word| *word == b"--")
+                && joined(&rest[1..]).starts_with(b"shared:")
+            {
+                &rest[1..]
+            } else {
+                rest
+            };
             let (text, full) = match rest.split_last() {
                 Some((last, text)) if *last == b"--full" => (joined(text), true),
                 _ => (joined(rest), false),
@@ -1824,6 +2828,7 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
             [b"topic", raw, new] if rest.len() == 3 => nav.rename_topic(raw, new),
             _ => usage(),
         },
+        b"move" if matches!(rest, [b"chapter", _, _]) => nav.move_chapter(rest[1], rest[2]),
         b"move" if matches!(rest, [b"decision", _, _, _]) => {
             nav.move_decision(rest[1], positive(rest[2])?, rest[3])
         }

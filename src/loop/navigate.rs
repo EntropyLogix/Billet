@@ -45,6 +45,25 @@ fn cat(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
 
+fn remove_old_loop_temps(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(suffix) = name.as_encoded_bytes().strip_prefix(b".loop.json.tmp.") else {
+            continue;
+        };
+        if suffix.is_empty() || !suffix.iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let path = entry.path();
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file()) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 fn deny_lines(lines: &[Vec<u8>]) -> u8 {
     deny(&lines.iter().map(Vec::as_slice).collect::<Vec<_>>())
 }
@@ -1633,6 +1652,7 @@ impl Nav {
             let _ = fs::remove_file(&temp);
             return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
         }
+        remove_old_loop_temps(parent);
         drop(pin);
         self.loop_file.value = Some(root_value);
         self.loop_file.present = true;
@@ -1846,6 +1866,9 @@ impl Nav {
                 }
                 _ => self.write_failed(failed),
             })?;
+        if let Some(parent) = fsp(&loop_path).parent() {
+            remove_old_loop_temps(parent);
+        }
         self.scope = Some(notes);
         self.emit(&cat(&[
             b"Loop file: ",

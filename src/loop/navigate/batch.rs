@@ -2079,7 +2079,12 @@ fn second_res_of(scope: &Scope) -> PathBytes {
 fn remove_dir_if(path: &Path) -> io::Result<()> {
     match fs::remove_dir(path) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound
+                || e.kind() == io::ErrorKind::DirectoryNotEmpty =>
+        {
+            Ok(())
+        }
         Err(e) => Err(e),
     }
 }

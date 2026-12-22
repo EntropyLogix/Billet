@@ -79597,6 +79597,200 @@ fn loop_navigator_loop_setting_serializes_across_fresh_config_dir() {
     assert!(nav_journals(&[&base6, loop_file6.parent().unwrap()]).is_empty());
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_shared_recovers_after_kill_with_nonempty_parent_dir() {
+    let (_dir, so) = nav_fault_lib("shared-kill-nonempty");
+
+    let (n, other, _unused, base) = shared_project_pair("navshared-kill-config");
+    let base = fs::canonicalize(&base).unwrap();
+    let fresh_cfg = base.join("fresh-config");
+    let shared_dir = fresh_cfg.join("shared");
+    let loop_file = fresh_cfg.join("blt/loop.json");
+    assert!(!fresh_cfg.exists());
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["shared", shared_dir.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &fresh_cfg)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", shared_dir.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(shared_dir.join("open.md").is_file());
+    assert!(!shared_dir.join("index.md").exists());
+    child.kill();
+    let (code, _, _) = child.finish();
+    assert_eq!(code, None);
+    let journals = nav_journals(&[&base]);
+    assert_eq!(journals.len(), 1, "{journals:?}");
+    assert!(journals[0].to_string_lossy().ends_with(".tmp.active"));
+
+    let mut talk_cmd = n.command(&other, &["talk", "free"]);
+    talk_cmd.env("XDG_CONFIG_HOME", &fresh_cfg);
+    let (code, out, err) = n.output(talk_cmd);
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(loop_file.is_file());
+    assert_eq!(nav_journals(&[&base]), journals);
+
+    let mut retry_cmd = n.command(&n.main, &["shared", shared_dir.to_str().unwrap()]);
+    retry_cmd.env("XDG_CONFIG_HOME", &fresh_cfg);
+    let (code, out, err) = n.output(retry_cmd);
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert!(shared_dir.join("topics").is_dir());
+    assert!(shared_dir.join("open.md").is_file());
+    assert!(shared_dir.join("index.md").is_file());
+    let cfg_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    let main_key = fs::canonicalize(&n.main).unwrap();
+    let other_key = fs::canonicalize(&other).unwrap();
+    let shared_canon = fs::canonicalize(&shared_dir).unwrap();
+    assert_eq!(
+        cfg_json["navigator"][other_key.to_str().unwrap()]["talk"].as_str(),
+        Some("free"),
+        "{cfg_json}"
+    );
+    assert_eq!(
+        cfg_json["navigator"][main_key.to_str().unwrap()]["shared"].as_str(),
+        Some(shared_canon.to_str().unwrap()),
+        "{cfg_json}"
+    );
+    assert!(
+        nav_journals(&[&base, &fresh_cfg, &shared_dir]).is_empty(),
+        "{:?}",
+        nav_journals(&[&base, &fresh_cfg, &shared_dir])
+    );
+
+    let (n2, _other2, _unused2, base2) = shared_project_pair("navshared-kill-outside");
+    let base2 = fs::canonicalize(&base2).unwrap();
+    let outside = base2.join("repo");
+    let shared_outside = outside.join("shared");
+    assert!(!outside.exists());
+
+    let mut child = NavChild::spawn(
+        n2.command(&n2.main, &["shared", shared_outside.to_str().unwrap()])
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", shared_outside.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    assert!(shared_outside.join("open.md").is_file());
+    assert!(!shared_outside.join("index.md").exists());
+    child.kill();
+    let (code, _, _) = child.finish();
+    assert_eq!(code, None);
+    let journals2 = nav_journals(&[&base2]);
+    assert_eq!(journals2.len(), 1, "{journals2:?}");
+    assert!(journals2[0].to_string_lossy().ends_with(".tmp.active"));
+
+    let readme = outside.join("README");
+    fs::write(&readme, b"keep me\n").unwrap();
+
+    let (code, out, err) = n2.run_in(&n2.main, &["shared", shared_outside.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert_eq!(fs::read(&readme).unwrap(), b"keep me\n");
+    assert!(shared_outside.join("topics").is_dir());
+    assert!(shared_outside.join("open.md").is_file());
+    assert!(shared_outside.join("index.md").is_file());
+    let out_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(n2.loop_file()).unwrap()).unwrap();
+    let main2_key = fs::canonicalize(&n2.main).unwrap();
+    let shared_outside_canon = fs::canonicalize(&shared_outside).unwrap();
+    assert_eq!(
+        out_json["navigator"][main2_key.to_str().unwrap()]["shared"].as_str(),
+        Some(shared_outside_canon.to_str().unwrap()),
+        "{out_json}"
+    );
+    assert!(
+        nav_journals(&[&base2, &outside, &shared_outside]).is_empty(),
+        "{:?}",
+        nav_journals(&[&base2, &outside, &shared_outside])
+    );
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn loop_navigator_talk_removes_stale_loop_temp_after_kill() {
+    let (_dir, so) = nav_fault_lib("talk-stale-tmp");
+    let (n, _git) = Navigator::new("navtalk-stale-tmp");
+    n.ok(&["make"]);
+    let raw_loop = n.loop_file();
+    let loop_dir = raw_loop.parent().unwrap();
+    fs::create_dir_all(loop_dir).unwrap();
+    let loop_dir = fs::canonicalize(loop_dir).unwrap();
+    let loop_file = loop_dir.join("loop.json");
+    fs::write(&loop_file, b"{\"invoke\": \"off\"}\n").unwrap();
+
+    let pid_temps = || -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = fs::read_dir(&loop_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_string_lossy();
+                let Some(suffix) = name.strip_prefix(".loop.json.tmp.") else {
+                    return false;
+                };
+                !suffix.is_empty()
+                    && suffix.bytes().all(|b| b.is_ascii_digit())
+                    && fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+            })
+            .collect();
+        out.sort();
+        out
+    };
+
+    let mut child = NavChild::spawn(
+        n.command(&n.main, &["talk", "free"])
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", &loop_file),
+    );
+    child.wait_line(b"nav-paused\n");
+    let temps = pid_temps();
+    assert_eq!(temps.len(), 1, "{temps:?}");
+    assert_eq!(fs::read(&loop_file).unwrap(), b"{\"invoke\": \"off\"}\n");
+    child.kill();
+    let (code, _, _) = child.finish();
+    assert_eq!(code, None);
+    assert!(temps[0].is_file());
+
+    let keep = loop_dir.join(".loop.json.tmp.keep");
+    fs::write(&keep, b"keep\n").unwrap();
+    let target = loop_dir.join("target");
+    fs::write(&target, b"target\n").unwrap();
+    let link = loop_dir.join(".loop.json.tmp.999999");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let (code, out, err) = n.run_in(&n.main, &["talk", "free"]);
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    let root_key = fs::canonicalize(&n.main).unwrap();
+    assert_eq!(value["invoke"].as_str(), Some("off"), "{value}");
+    assert_eq!(
+        value["navigator"][root_key.to_str().unwrap()]["talk"].as_str(),
+        Some("free"),
+        "{value}"
+    );
+    assert!(pid_temps().is_empty(), "{:?}", pid_temps());
+    assert_eq!(fs::read(&keep).unwrap(), b"keep\n");
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"target\n");
+
+    let place_stale = loop_dir.join(".loop.json.tmp.424242");
+    fs::write(&place_stale, b"stale\n").unwrap();
+    n.ok(&["place", "notes"]);
+    assert!(!place_stale.exists());
+    let placed: serde_json::Value = serde_json::from_slice(&fs::read(&loop_file).unwrap()).unwrap();
+    let notes_canon = fs::canonicalize(n.main.join("notes")).unwrap();
+    assert_eq!(
+        placed["navigator"][root_key.to_str().unwrap()]["dir"].as_str(),
+        Some(notes_canon.to_str().unwrap()),
+        "{placed}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn loop_navigator_shared_routing_chapters_find_pause_and_next_prefixes() {

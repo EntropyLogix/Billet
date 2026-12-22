@@ -1,0 +1,42 @@
+Approval: the person said yes in the session.
+Gates: passed for 50537e3dabc544cd3b158d4db4047c039feb8820
+Accepted: 57f3496fd720a24dc2b3c0ef7d59d9ae9c0c0df1..f88e4ddc8b18ffeeab2e660f4f89ef9696d460fc
+Merged: 5740ace442a176068acef8c04872ab1939a4809d..50537e3dabc544cd3b158d4db4047c039feb8820
+
+diff --git accepted.diff merged.diff
+index 590c4bc..1eb8eea 100644
+--- accepted.diff
++++ merged.diff
+@@ -40,7 +40,7 @@ index e354957ec097e451ee22daeed0141ac8581bb33e..3d8eba2264351897041a3ffb04fccb10
+ +            1_797_750_000
+ +        );
+ diff --git a/tests/cli.rs b/tests/cli.rs
+-index b726d8de24e3ba0db95218481481de39d7c66ece..9fd7207c40b779ce302cd94e258e35fe46c3194e 100644
++index 99f7a712db82cac2550ca33085b43fb90a910a49..bbaed43593b2bc565d9c6331a45586b932c9cf64 100644
+ --- a/tests/cli.rs
+ +++ b/tests/cli.rs
+ @@ -22413,3 +22413 @@ fn loop_work_engine_saves_a_real_failed_launch_after_info() {
+@@ -68,22 +68,7 @@ index b726d8de24e3ba0db95218481481de39d7c66ece..9fd7207c40b779ce302cd94e258e35fe
+ +        run.status.success()
+ +            && run.stderr.is_empty()
+ +            && String::from_utf8_lossy(&run.stdout).contains("| Step |"),
+-@@ -79071 +79077,0 @@ fn loop_navigator_shared_refuses_when_git_fails() {
+--    let base_path = std::env::var_os("PATH").unwrap_or_default();
+-@@ -79093,3 +79098,0 @@ fn loop_navigator_shared_refuses_when_git_fails() {
+--        let path_env =
+--            std::env::join_paths(std::iter::once(bin_dir).chain(std::env::split_paths(&base_path)))
+--                .unwrap();
+-@@ -79097 +79100,7 @@ fn loop_navigator_shared_refuses_when_git_fails() {
+--        cmd.env("PATH", path_env);
+-+        let base_path = cmd
+-+            .get_envs()
+-+            .find_map(|(key, value)| (key == "PATH").then_some(value))
+-+            .flatten()
+-+            .unwrap()
+-+            .to_os_string();
+-+        cmd.env("PATH", test_paths::prepend_to(&base_path, &[&bin_dir]));
+-@@ -80006,5 +80015,7 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
++@@ -80364,5 +80371,7 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
+ -    let mut path_entries = vec![fake_git_dir];
+ -    path_entries.extend(std::env::split_paths(
+ -        &std::env::var_os("PATH").unwrap_or_default(),

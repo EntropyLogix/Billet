@@ -93,6 +93,31 @@ fn run(dir: &Path, args: &[&str]) -> Output {
     spawn(dir, args).wait_with_output().unwrap()
 }
 
+fn send_input(child: &mut std::process::Child, input: &[u8]) {
+    match child.stdin.take().unwrap().write_all(input) {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+        result => result.unwrap(),
+    }
+}
+
+#[test]
+fn send_input_accepts_a_child_that_exits_before_it_reads() {
+    let mut child = blt_command()
+        .arg("--version")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    while child.try_wait().unwrap().is_none() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    send_input(&mut child, b"text nobody reads");
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(!output.stdout.is_empty());
+}
+
 fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Output {
     let mut ch = blt_command()
         .args(args)
@@ -103,11 +128,7 @@ fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    ch.stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    send_input(&mut ch, input.as_bytes());
     ch.wait_with_output().unwrap()
 }
 
@@ -4055,7 +4076,7 @@ fn mcp_run_output(dir: &Path, input: &[u8]) -> (String, String) {
     }
     let stdout = drain(child.stdout.take().unwrap());
     let stderr = drain(child.stderr.take().unwrap());
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    send_input(&mut child, input);
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut collect = |pipe: &mpsc::Receiver<Vec<u8>>| {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -12220,7 +12241,7 @@ impl Closer {
             .stderr(Stdio::piped())
             .spawn()
             .and_then(|mut child| {
-                child.stdin.take().unwrap().write_all(text.as_bytes())?;
+                send_input(&mut child, text.as_bytes());
                 child.wait_with_output()
             })
             .unwrap();
@@ -13070,7 +13091,7 @@ impl Supervised {
             .stderr(Stdio::piped())
             .spawn()
             .and_then(|mut child| {
-                child.stdin.take().unwrap().write_all(text.as_bytes())?;
+                send_input(&mut child, text.as_bytes());
                 child.wait_with_output()
             })
             .unwrap();
@@ -22042,12 +22063,7 @@ fn loop_session_answer_refuses_missing_or_damaged_supervised() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    missing
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"Use option one.")
-        .unwrap();
+    send_input(&mut missing, b"Use option one.");
     let missing = missing.wait_with_output().unwrap();
     let missing_err = String::from_utf8_lossy(&missing.stderr);
     assert_eq!(missing.status.code(), Some(2), "{missing_err}");
@@ -22074,12 +22090,7 @@ fn loop_session_answer_refuses_missing_or_damaged_supervised() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    damaged
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"Use option one.")
-        .unwrap();
+    send_input(&mut damaged, b"Use option one.");
     let damaged = damaged.wait_with_output().unwrap();
     let damaged_err = String::from_utf8_lossy(&damaged.stderr);
     assert_eq!(damaged.status.code(), Some(2), "{damaged_err}");
@@ -37268,7 +37279,7 @@ fn release_script_ask_needs_a_terminal() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"y\n").unwrap();
+    send_input(&mut child, b"y\n");
     let o = child.wait_with_output().unwrap();
     let stderr = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{stderr}");
@@ -54628,7 +54639,7 @@ impl Navigator {
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            child.stdin.take().unwrap().write_all(input).unwrap();
+            send_input(&mut child, input);
             let out = child.wait_with_output().unwrap();
             (
                 out.status.code(),

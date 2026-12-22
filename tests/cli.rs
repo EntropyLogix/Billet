@@ -63761,6 +63761,14 @@ fn loop_status_and_cruise_offer_accept_on_old_changes_needed_stop() {
 }
 
 #[cfg(unix)]
+fn engine_start_saved(state: &Path, round: &str) -> bool {
+    let engine = fs::read_to_string(state.join("engine")).unwrap_or_default();
+    [&format!("last-round={round}"), "answered=0", "started=1"]
+        .iter()
+        .all(|want| engine.lines().any(|line| line == *want))
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_accept_changes_needed_refuses_after_cruise_takes_rework() {
     let s = cruise_setup(
@@ -63803,6 +63811,7 @@ fn loop_accept_changes_needed_refuses_after_cruise_takes_rework() {
                 .contains(&format!(
                     "Step: dev {id}, agent claude, round 02, started\n"
                 ))
+            && engine_start_saved(&state, "02")
     });
     let decision = s
         .main
@@ -64105,6 +64114,7 @@ fn loop_accept_changes_needed_refuses_in_work_run() {
                 .contains(&format!(
                     "Step: dev {id}, agent claude, round 02, started\n"
                 ))
+            && engine_start_saved(&state, "02")
     });
     let run_state = state.join("run");
     let run_before = fs::read(&run_state).unwrap();
@@ -64242,6 +64252,7 @@ fn loop_accept_changes_needed_refuses_in_restarted_cruise() {
                 .contains(&format!(
                     "Step: dev {id}, agent claude, round 02, started\n"
                 ))
+            && engine_start_saved(&state, "02")
     });
     let run_before = fs::read(&run_state).unwrap();
     let run_text = String::from_utf8_lossy(&run_before);

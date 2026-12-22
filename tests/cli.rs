@@ -79602,6 +79602,20 @@ fn loop_navigator_loop_setting_serializes_across_fresh_config_dir() {
 fn loop_navigator_shared_recovers_after_kill_with_nonempty_parent_dir() {
     let (_dir, so) = nav_fault_lib("shared-kill-nonempty");
 
+    let assert_pin_and_notes = |journals: &[PathBuf]| {
+        assert_eq!(journals.len(), 2, "{journals:?}");
+        let pin = journals[0].file_name().unwrap().to_string_lossy();
+        let notes = journals[1].file_name().unwrap().to_string_lossy();
+        assert!(
+            pin.starts_with(".blt-nav-loop-") && pin.ends_with(".tmp.new"),
+            "{journals:?}"
+        );
+        assert!(
+            notes.starts_with(".blt-nav-notes-") && notes.ends_with(".tmp.active"),
+            "{journals:?}"
+        );
+    };
+
     let (n, other, _unused, base) = shared_project_pair("navshared-kill-config");
     let base = fs::canonicalize(&base).unwrap();
     let fresh_cfg = base.join("fresh-config");
@@ -79622,15 +79636,14 @@ fn loop_navigator_shared_recovers_after_kill_with_nonempty_parent_dir() {
     let (code, _, _) = child.finish();
     assert_eq!(code, None);
     let journals = nav_journals(&[&base]);
-    assert_eq!(journals.len(), 1, "{journals:?}");
-    assert!(journals[0].to_string_lossy().ends_with(".tmp.active"));
+    assert_pin_and_notes(&journals);
 
     let mut talk_cmd = n.command(&other, &["talk", "free"]);
     talk_cmd.env("XDG_CONFIG_HOME", &fresh_cfg);
     let (code, out, err) = n.output(talk_cmd);
     assert_eq!(code, Some(0), "stdout={out} stderr={err}");
     assert!(loop_file.is_file());
-    assert_eq!(nav_journals(&[&base]), journals);
+    assert_eq!(nav_journals(&[&base]), &journals[1..]);
 
     let mut retry_cmd = n.command(&n.main, &["shared", shared_dir.to_str().unwrap()]);
     retry_cmd.env("XDG_CONFIG_HOME", &fresh_cfg);
@@ -79703,6 +79716,52 @@ fn loop_navigator_shared_recovers_after_kill_with_nonempty_parent_dir() {
         nav_journals(&[&base2, &outside, &shared_outside]).is_empty(),
         "{:?}",
         nav_journals(&[&base2, &outside, &shared_outside])
+    );
+
+    let (n3, _other3, _unused3, base3) = shared_project_pair("navshared-kill-config-direct");
+    let base3 = fs::canonicalize(&base3).unwrap();
+    let fresh_cfg3 = base3.join("fresh-config");
+    let shared_dir3 = fresh_cfg3.join("shared");
+    let loop_file3 = fresh_cfg3.join("blt/loop.json");
+    assert!(!fresh_cfg3.exists());
+
+    let mut child = NavChild::spawn(
+        n3.command(&n3.main, &["shared", shared_dir3.to_str().unwrap()])
+            .env("XDG_CONFIG_HOME", &fresh_cfg3)
+            .env("LD_PRELOAD", test_paths::path_entry(&so))
+            .env("BLT_TEST_NAV_PAUSE_AT", shared_dir3.join("index.md")),
+    );
+    child.wait_line(b"nav-paused\n");
+    child.kill();
+    let (code, _, _) = child.finish();
+    assert_eq!(code, None);
+    let journals3 = nav_journals(&[&base3]);
+    assert_pin_and_notes(&journals3);
+
+    let cfg_readme = fresh_cfg3.join("README");
+    fs::write(&cfg_readme, b"keep me\n").unwrap();
+
+    let mut retry_cmd3 = n3.command(&n3.main, &["shared", shared_dir3.to_str().unwrap()]);
+    retry_cmd3.env("XDG_CONFIG_HOME", &fresh_cfg3);
+    let (code, out, err) = n3.output(retry_cmd3);
+    assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    assert_eq!(fs::read(&cfg_readme).unwrap(), b"keep me\n");
+    assert!(shared_dir3.join("topics").is_dir());
+    assert!(shared_dir3.join("open.md").is_file());
+    assert!(shared_dir3.join("index.md").is_file());
+    let cfg_json3: serde_json::Value =
+        serde_json::from_slice(&fs::read(&loop_file3).unwrap()).unwrap();
+    let main3_key = fs::canonicalize(&n3.main).unwrap();
+    let shared_canon3 = fs::canonicalize(&shared_dir3).unwrap();
+    assert_eq!(
+        cfg_json3["navigator"][main3_key.to_str().unwrap()]["shared"].as_str(),
+        Some(shared_canon3.to_str().unwrap()),
+        "{cfg_json3}"
+    );
+    assert!(
+        nav_journals(&[&base3, &fresh_cfg3, &shared_dir3]).is_empty(),
+        "{:?}",
+        nav_journals(&[&base3, &fresh_cfg3, &shared_dir3])
     );
 }
 

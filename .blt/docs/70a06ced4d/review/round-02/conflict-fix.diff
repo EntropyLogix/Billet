@@ -1,0 +1,123 @@
+Approval: the person said yes in the session.
+Gates: passed for c35543237587b833963c266ee62eca17796421f4
+Accepted: 80a28fa35867602a3d688df8bf74bf607e9c5c64..e900964ad22442a658b62508c241bca7d66eeb3f
+Merged: f2e230af5255834c119248637fe3d30c8cb64d2b..c35543237587b833963c266ee62eca17796421f4
+
+diff --git accepted.diff merged.diff
+index c94dc19..1452d17 100644
+--- accepted.diff
++++ merged.diff
+@@ -6,7 +6,7 @@ index 8281c20250b82392370e095402b9419058fa2b66..9fd1971bfae56d4d8f29c49f6535296b
+ +After the closer stops, `{{BLT}} rework {{ID}} --reason TEXT` sends the issue back to the developer, and the work or cruise run goes on with the next review round.
+ +
+ diff --git a/src/loop/engine/driver.rs b/src/loop/engine/driver.rs
+-index 797e3bc66b33fcc6e11144ee1bf3920f4156e84e..b5ebb3f6c5947d0de73a9b25638a8a78b5109d80 100644
++index ccb8bf255d533af8e8fe65afb6491fbca20596fd..b2da2cdfa889953101bbbf762121348cfe691817 100644
+ --- a/src/loop/engine/driver.rs
+ +++ b/src/loop/engine/driver.rs
+ @@ -185,0 +186 @@ impl Driver {
+@@ -15,7 +15,7 @@ index 797e3bc66b33fcc6e11144ee1bf3920f4156e84e..b5ebb3f6c5947d0de73a9b25638a8a78
+ +        for idx in 0..self.issues.len() {
+ +            self.clear_reworked_closer_stop(idx)?;
+ +        }
+-@@ -472,0 +477,37 @@ impl Driver {
++@@ -542,0 +547,37 @@ impl Driver {
+ +    fn clear_reworked_closer_stop(&mut self, idx: usize) -> io::Result<()> {
+ +        let current = self.issues[idx].issue.clone();
+ +        let current_state = SessionState::new(&current);
+@@ -53,16 +53,16 @@ index 797e3bc66b33fcc6e11144ee1bf3920f4156e84e..b5ebb3f6c5947d0de73a9b25638a8a78
+ +        }
+ +    }
+ +
+-@@ -841,0 +883,6 @@ impl Driver {
++@@ -959,0 +1001,6 @@ impl Driver {
+ +                if role == "closer" && rework_requested_after_closer_started(&issue, &state, &round)
+ +                {
+ +                    self.mark_done(&dir)?;
+ +                    let _ = close_lock::release_run(&issue.root, &issue.id);
+ +                    continue;
+ +                }
+-@@ -851,0 +899 @@ impl Driver {
++@@ -969,0 +1017 @@ impl Driver {
+ +                self.add_closer_rework_guidance(&issue, &mut stop);
+-@@ -879,0 +928,13 @@ impl Driver {
++@@ -997,0 +1046,13 @@ impl Driver {
+ +            if role == "closer" && rework_requested_after_closer_started(&issue, &state, &round) {
+ +                let line = step_text(
+ +                    engine::role_label(&role),
+@@ -76,19 +76,19 @@ index 797e3bc66b33fcc6e11144ee1bf3920f4156e84e..b5ebb3f6c5947d0de73a9b25638a8a78
+ +                let _ = close_lock::release_run(&issue.root, &issue.id);
+ +                continue;
+ +            }
+-@@ -1071,0 +1133 @@ impl Driver {
++@@ -1192,0 +1254 @@ impl Driver {
+ +            self.add_closer_rework_guidance(&issue, &mut stop);
+-@@ -1940,0 +2003 @@ impl Driver {
++@@ -2065,0 +2128 @@ impl Driver {
+ +            let history_before = issue.history.lines().count();
+-@@ -1974,0 +2038,5 @@ impl Driver {
++@@ -2102,0 +2166,5 @@ impl Driver {
+ +                    if role_key == "closer" && rework_requested_after_line(&fresh, history_before) {
+ +                        self.mark_failed_start_done(&fresh_state, role_key, &round)?;
+ +                        let _ = close_lock::release_run(&fresh.root, &fresh.id);
+ +                        return Ok(false);
+ +                    }
+-@@ -1984,0 +2053 @@ impl Driver {
++@@ -2112,0 +2181 @@ impl Driver {
+ +                    self.add_closer_rework_guidance(&fresh, &mut stop);
+-@@ -2002,0 +2072,7 @@ impl Driver {
++@@ -2136,0 +2206,7 @@ impl Driver {
+ +            if role_key == "closer" {
+ +                engine::progress_set(
+ +                    &fresh_state,
+@@ -96,7 +96,7 @@ index 797e3bc66b33fcc6e11144ee1bf3920f4156e84e..b5ebb3f6c5947d0de73a9b25638a8a78
+ +                    &fresh.history.lines().count().to_string(),
+ +                )?;
+ +            }
+-@@ -2007,0 +2084,14 @@ impl Driver {
++@@ -2154,0 +2231,14 @@ impl Driver {
+ +                    let (fresh, fresh_state) = if role_key == "closer" {
+ +                        self.reload_issue(idx)?;
+ +                        let reloaded = self.issues[idx].issue.clone();
+@@ -111,9 +111,9 @@ index 797e3bc66b33fcc6e11144ee1bf3920f4156e84e..b5ebb3f6c5947d0de73a9b25638a8a78
+ +                    } else {
+ +                        (fresh, fresh_state)
+ +                    };
+-@@ -2017,0 +2108 @@ impl Driver {
++@@ -2164,0 +2255 @@ impl Driver {
+ +                    self.add_closer_rework_guidance(&fresh, &mut stop);
+-@@ -2128,0 +2220,39 @@ fn same_issue_decision(before: &Issue, after: &Issue, role_key: &str) -> bool {
++@@ -2301,0 +2393,39 @@ fn external_progress_stop(
+ +fn rework_requested_after_closer_started(issue: &Issue, state: &SessionState, round: &str) -> bool {
+ +    if let Some(marker) = engine::progress_get(state, "closer-started-history")
+ +        && let Ok(line_count) = marker.parse::<usize>()
+@@ -154,10 +154,10 @@ index 797e3bc66b33fcc6e11144ee1bf3920f4156e84e..b5ebb3f6c5947d0de73a9b25638a8a78
+ +}
+ +
+ diff --git a/tests/cli.rs b/tests/cli.rs
+-index 4e480778afca7bc13e224a370dca7a5af54bcfbf..019d70940e79f50ce3d6c76f336689683c73d7e6 100644
++index 35773fffdac793c58b6590ca6eb3b97c1406241b..548ce32895b6bcb8e203bef2a5f3d7b0828df7d2 100644
+ --- a/tests/cli.rs
+ +++ b/tests/cli.rs
+-@@ -14120 +14120,9 @@ EOF
++@@ -14145 +14145,9 @@ EOF
+ -    if [ -n "${CRUISE_SKIP_CLOSE:-}" ]; then
+ +    if [ -n "${CRUISE_CLOSER_REWORK:-}" ]; then
+ +      blt rework "$id" --reason "closer: gates failed" >/dev/null
+@@ -168,14 +168,14 @@ index 4e480778afca7bc13e224a370dca7a5af54bcfbf..019d70940e79f50ce3d6c76f33668968
+ +      skip_close=1
+ +    fi
+ +    if [ -n "$skip_close" ]; then
+-@@ -17844,0 +17853,6 @@ fn loop_cruise_stops_when_closer_ends_without_closing() {
++@@ -17869,0 +17878,6 @@ fn loop_cruise_stops_when_closer_ends_without_closing() {
+ +    assert!(
+ +        out.contains(&format!(
+ +            "  Rework: blt rework {id} --reason TEXT sends the issue back to the developer, and the run goes on with the next round.\n"
+ +        )),
+ +        "{out}"
+ +    );
+-@@ -17851,0 +17866,178 @@ fn loop_cruise_stops_when_closer_ends_without_closing() {
++@@ -17876,0 +17891,178 @@ fn loop_cruise_stops_when_closer_ends_without_closing() {
+ +#[cfg(unix)]
+ +#[test]
+ +fn loop_cruise_rework_after_closer_stop_starts_next_round() {

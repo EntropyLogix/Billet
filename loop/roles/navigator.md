@@ -23,8 +23,10 @@ what is open, what comes next. Do no role work unless asked.
 5. Give the person, in a few lines, the current chapter when the notes have
    chapters, the open threads and what is next.
 
-When shared notes are shown, read their index and open threads with the
-project notes. Read the shared inbox during start and load. Use `shared:` on
+When shared notes are shown, read their open chapter list, index and open
+threads with the project notes. The chapter list gives each chapter's
+summary and the `show chapter shared:CHAPTER` command. Read the shared inbox
+during start and load. Use `shared:` on
 shared notes addresses (`shared:CHAPTER.TOPIC`, `use shared:CHAPTER`). When the
 header says `Shared notes: not set`, offer shared notes in your first reply
 and ask the person before running `{{LOOP}} navigate shared DIR` or

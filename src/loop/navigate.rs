@@ -2157,15 +2157,19 @@ impl Nav {
                 .map_err(|_| "shared notes could not be read.".to_string())?;
             if self.has_chapters {
                 let display = self.chapter_label(&current);
-                out.extend_from_slice(&cat(&[
-                    b"Chapter: ",
-                    &display,
-                    b" (",
-                    &chap.about,
-                    b")\n\n--- shared index (",
-                    &display,
-                    b") ---\n\n",
-                ]));
+                out.extend_from_slice(&cat(&[b"Chapter: ", &display, b" (", &chap.about, b")\n"]));
+                let lines: Vec<Vec<u8>> = self
+                    .chapters
+                    .iter()
+                    .filter_map(|name| self.shared_chapter_line(name))
+                    .collect();
+                if !lines.is_empty() {
+                    out.extend_from_slice(b"\n--- shared chapters ---\n\n");
+                    for line in lines {
+                        out.extend_from_slice(&line);
+                    }
+                }
+                out.extend_from_slice(&cat(&[b"\n--- shared index (", &display, b") ---\n\n"]));
             } else {
                 out.extend_from_slice(b"\n--- shared index ---\n\n");
             }
@@ -2501,6 +2505,42 @@ impl Nav {
                 .ok_or_else(|| self.foreign(&file))?
         };
         Ok((about, closed.map(|c| (c.date.clone(), c.summary.clone()))))
+    }
+
+    fn shared_chapter_line(&self, name: &[u8]) -> Option<Vec<u8>> {
+        let dir = self.chapter_dir(name);
+        let file = join(&dir, b"about.md");
+        match fs::read(fsp(&file)) {
+            Ok(bytes) => match model::parse_about(&bytes) {
+                Some((about, None)) => Some(cat(&[
+                    b"- ",
+                    name,
+                    b": ",
+                    &about,
+                    b" (read with ",
+                    &self.loop_name,
+                    b" navigate show chapter shared:",
+                    name,
+                    b")\n",
+                ])),
+                Some((_, Some(_))) => None,
+                None => Some(cat(&[
+                    b"- ",
+                    name,
+                    b": the file ",
+                    &self.show(&file),
+                    b" was not made by blt-loop\n",
+                ])),
+            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound && !is_dir(&dir) => None,
+            Err(_) => Some(cat(&[
+                b"- ",
+                name,
+                b": cannot read ",
+                &self.show(&file),
+                b"\n",
+            ])),
+        }
     }
 
     fn thread_total(&self, name: &[u8]) -> R<Vec<u8>> {

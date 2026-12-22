@@ -81438,6 +81438,146 @@ fn loop_navigator_talk_removes_stale_loop_temp_after_kill() {
 
 #[cfg(unix)]
 #[test]
+fn loop_navigator_shared_start_lists_open_chapters() {
+    let (n, other, shared_dir, _base) = shared_project_pair("navshared-start-chapters");
+    n.ok(&["make"]);
+    n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    let (code, _, err) = n.run_in(&other, &["shared", shared_dir.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{err}");
+
+    let no_chapters = n.run_in(&other, &[]).1;
+    assert!(
+        !no_chapters.contains("--- shared chapters ---"),
+        "{no_chapters}"
+    );
+
+    n.ok(&["chapter", "shared:alpha", "Alpha notes"]);
+    n.ok(&["chapter", "shared:beta", "Beta notes"]);
+    n.ok(&["chapter", "shared:closed", "Closed notes"]);
+    n.ok(&["close", "chapter", "shared:closed", "Finished"]);
+    n.ok(&["use", "shared:alpha"]);
+    n.ok(&["topic", "shared:secret-topic", "Hidden topic summary"]);
+    n.ok(&["decide", "shared:secret-topic", "Hidden decision body"]);
+    let alpha_topic = n.ok(&["show", "shared:alpha.secret-topic"]);
+    assert!(
+        alpha_topic.contains("Hidden decision body"),
+        "{alpha_topic}"
+    );
+
+    let start = n.run_in(&other, &[]).1;
+    let shared = start
+        .split("\n--- shared notes ---\n\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("missing shared notes section: {start}"));
+    let mut lines = shared.lines();
+    assert!(
+        lines.next().is_some_and(|l| l.starts_with("Notes: ")),
+        "{shared}"
+    );
+    assert!(
+        lines
+            .next()
+            .is_some_and(|l| l.starts_with("Chapter: shared:general (")),
+        "{shared}"
+    );
+    assert_eq!(lines.next(), Some(""), "{shared}");
+    assert_eq!(lines.next(), Some("--- shared chapters ---"), "{shared}");
+    let chapters = shared
+        .split("\n\n--- shared chapters ---\n\n")
+        .nth(1)
+        .expect("shared chapter list")
+        .split("\n\n--- shared index (")
+        .next()
+        .unwrap_or_else(|| panic!("missing shared index heading: {start}"));
+    assert_eq!(
+        chapters,
+        "- alpha: Alpha notes (read with blt-loop navigate show chapter shared:alpha)\n\
+         - beta: Beta notes (read with blt-loop navigate show chapter shared:beta)",
+        "{chapters}"
+    );
+    assert!(!start.contains("secret-topic"), "{start}");
+    assert!(!start.contains("Hidden topic summary"), "{start}");
+    assert!(!start.contains("Hidden decision body"), "{start}");
+
+    n.ok(&["close", "chapter", "shared:alpha", "Finished"]);
+    n.ok(&["close", "chapter", "shared:beta", "Finished"]);
+    let all_closed = n.run_in(&other, &[]).1;
+    assert!(
+        all_closed.contains("Chapter: shared:general ("),
+        "{all_closed}"
+    );
+    assert!(
+        !all_closed.contains("--- shared chapters ---"),
+        "{all_closed}"
+    );
+    assert!(
+        all_closed.contains("Unread foreign messages: 0"),
+        "{all_closed}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_shared_start_reports_bad_chapter_about() {
+    let (n, other, shared_dir, _base) = shared_project_pair("navshared-bad-chapter");
+    n.ok(&["make"]);
+    n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    let (code, _, err) = n.run_in(&other, &["shared", shared_dir.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{err}");
+
+    n.ok(&["topic", "shared:home", "Home notes"]);
+    n.ok(&["open", "shared:home", "Keep visible"]);
+    n.ok(&["chapter", "shared:alpha", "Alpha notes"]);
+    n.ok(&["chapter", "shared:gamma", "Gamma notes"]);
+
+    let gamma_about = shared_dir.join("chapters/gamma/about.md");
+    let valid_gamma = fs::read(&gamma_about).unwrap();
+    let assert_shared_kept = |out: &str, reason: &str| {
+        assert!(out.contains("Chapter: shared:general ("), "{out}");
+        assert!(
+            out.contains(
+                "- alpha: Alpha notes (read with blt-loop navigate show chapter shared:alpha)"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("chapters/gamma/about.md"), "{out}");
+        assert!(out.contains(reason), "{out}");
+        assert!(
+            out.contains("--- shared index (shared:general) ---"),
+            "{out}"
+        );
+        assert!(out.contains("shared:general.home"), "{out}");
+        assert!(
+            out.contains("--- shared open threads (shared:general) ---"),
+            "{out}"
+        );
+        assert!(out.contains("Keep visible"), "{out}");
+        assert!(out.contains("Unread foreign messages: 0"), "{out}");
+    };
+
+    fs::write(&gamma_about, b"garbage").unwrap();
+    let (code, out, err) = n.run_in(&other, &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(err, "");
+    assert_shared_kept(&out, "was not made by blt-loop");
+
+    fs::remove_file(&gamma_about).unwrap();
+    let (code, out, err) = n.run_in(&other, &[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(err, "");
+    assert_shared_kept(&out, "cannot read ");
+
+    fs::write(&gamma_about, &valid_gamma).unwrap();
+    fs::set_permissions(&gamma_about, fs::Permissions::from_mode(0o000)).unwrap();
+    let (code, out, err) = n.run_in(&other, &[]);
+    fs::set_permissions(&gamma_about, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(err, "");
+    assert_shared_kept(&out, "cannot read ");
+}
+
+#[cfg(unix)]
+#[test]
 fn loop_navigator_shared_routing_chapters_find_pause_and_next_prefixes() {
     let (n, other, shared_dir, _base) = shared_project_pair("navshared-route");
     n.ok(&["make"]);

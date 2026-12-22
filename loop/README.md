@@ -815,7 +815,9 @@ not protect parallel writers on separate machines.
 
 When shared notes are configured (`blt-loop navigate shared DIR`, or
 `blt-loop navigate shared --no` to refuse), start and load also show their
-index, open threads and unread messages. When project notes exist and shared
+open chapter list, index, open threads and unread messages. Each open chapter
+has its summary and the chapter-read command with `shared:CHAPTER`.
+When project notes exist and shared
 notes are not set (and the loop file is valid), start and load print
 `Shared notes: not set` after `Notes:` with `blt-loop navigate shared DIR` and
 `blt-loop navigate shared --no`. When other projects in the loop file use a

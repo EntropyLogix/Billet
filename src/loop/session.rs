@@ -2018,6 +2018,7 @@ fn session_report(run: &mut Run, dir: &Path) -> ReportResult {
     };
     let live = match session_state::try_lock_session_live_shared(dir) {
         Ok(live) => live,
+        Err(_error) if dir.join("exit").is_file() => session_state::LiveLock::Missing,
         Err(error) => {
             let name = run.state().session_name(dir);
             return ReportResult {
@@ -2267,7 +2268,12 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
                 out.write_all(b"Next: ")?;
                 out.write_all(&next)?;
                 out.write_all(b"\n")?;
-            } else if busy || error {
+            } else if error {
+                let mut next = b"Next: check the session files in ".to_vec();
+                next.extend_from_slice(&path_bytes(&run.state().dir.join("sessions")));
+                out.write_all(&next)?;
+                out.write_all(b"\n")?;
+            } else if busy {
                 let mut next = b"Next: ".to_vec();
                 next.extend_from_slice(&run.loop_name);
                 next.extend_from_slice(b" session wait ");
@@ -2435,7 +2441,27 @@ fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Resul
         }
         Some(guard)
     };
-    let session_lock = session_state::lock_session_live(&found)?;
+    let session_lock = match session_state::lock_session_live(&found) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let message = format!(
+                "the supervised file of {} is missing, so blt-loop cannot resume it.",
+                run.state().session_name(&found)
+            );
+            let mut next = b"check the session files in ".to_vec();
+            next.extend_from_slice(&path_bytes(&run.state().dir.join("sessions")));
+            return crate::refuse(message.as_bytes(), Some(&next));
+        }
+        Err(error) => {
+            let message = format!(
+                "cannot open the supervised file of {} ({error}), so blt-loop cannot resume it.",
+                run.state().session_name(&found)
+            );
+            let mut next = b"check the session files in ".to_vec();
+            next.extend_from_slice(&path_bytes(&run.state().dir.join("sessions")));
+            return crate::refuse(message.as_bytes(), Some(&next));
+        }
+    };
     if session_state::session_process_running(&found) {
         let mut message = b"the session ".to_vec();
         message.extend_from_slice(run.state().session_name(&found).as_bytes());
@@ -2634,14 +2660,41 @@ fn session_stop(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
     for (dir, report_lock) in locked {
         let live = match session_state::try_lock_session_live_shared(&dir) {
             Ok(live) => live,
-            Err(_) => {
+            Err(_error) if dir.join("exit").is_file() => {
                 idle_locks.push(report_lock);
                 continue;
             }
+            Err(error) => {
+                let message = format!(
+                    "cannot check live lock of {} ({error}).",
+                    run.state().session_name(&dir)
+                );
+                let mut next = b"check the session files in ".to_vec();
+                next.extend_from_slice(&path_bytes(&run.state().dir.join("sessions")));
+                return crate::refuse(message.as_bytes(), Some(&next));
+            }
         };
-        if matches!(live, session_state::LiveLock::Held)
-            || session_state::session_process_running(&dir)
-        {
+        let process_running = session_state::session_process_running(&dir);
+        if matches!(live, session_state::LiveLock::Held) && !process_running {
+            if dir.join("exit").is_file() {
+                idle_locks.push(report_lock);
+                continue;
+            }
+            let message = format!(
+                "the session {} is still starting and cannot be stopped yet.",
+                run.state().session_name(&dir)
+            );
+            let mut next = b"wait for it with ".to_vec();
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" session wait ");
+            next.extend_from_slice(run.issue.id.as_bytes());
+            next.extend_from_slice(b", then run ");
+            next.extend_from_slice(&run.loop_name);
+            next.extend_from_slice(b" session stop ");
+            next.extend_from_slice(run.issue.id.as_bytes());
+            return crate::refuse(message.as_bytes(), Some(&next));
+        }
+        if process_running {
             running.push((dir, report_lock, live));
         } else {
             idle_locks.push(report_lock);

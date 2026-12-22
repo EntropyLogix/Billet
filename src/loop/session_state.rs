@@ -242,30 +242,34 @@ pub(crate) enum LiveLock {
     Held,
 }
 
+fn open_supervised(dir: &Path, write: bool) -> io::Result<fs::File> {
+    let path = dir.join("supervised");
+    let meta = fs::metadata(&path)?;
+    if !meta.is_file() {
+        return Err(io::Error::other("supervised is not a regular file"));
+    }
+    let file = fs::OpenOptions::new().read(true).write(write).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("supervised is not a regular file"));
+    }
+    Ok(file)
+}
+
 pub(crate) fn session_held(dir: &Path) -> bool {
-    let Ok(file) = fs::OpenOptions::new()
-        .read(true)
-        .open(dir.join("supervised"))
-    else {
+    let Ok(file) = open_supervised(dir, false) else {
         return false;
     };
     matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
 }
 
 pub(crate) fn lock_session_live(dir: &Path) -> io::Result<fs::File> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(dir.join("supervised"))?;
+    let file = open_supervised(dir, true)?;
     file.lock()?;
     Ok(file)
 }
 
 pub(crate) fn try_lock_session_live_shared(dir: &Path) -> io::Result<LiveLock> {
-    let file = match fs::OpenOptions::new()
-        .read(true)
-        .open(dir.join("supervised"))
-    {
+    let file = match open_supervised(dir, false) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(LiveLock::Missing),
         Err(error) => return Err(error),
@@ -318,11 +322,7 @@ pub(crate) fn write_exit_atomic(dir: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub(crate) fn join_session_live(dir: &Path) -> io::Result<Option<fs::File>> {
-    match fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(dir.join("supervised"))
-    {
+    match open_supervised(dir, true) {
         Ok(file) => {
             file.lock()?;
             Ok(Some(file))
@@ -341,7 +341,13 @@ pub(crate) fn session_failed_start(dir: &Path) -> bool {
         return true;
     }
     match fs::read(exit) {
-        Ok(bytes) => bytes.is_empty() || bytes == b"1\n" || bytes == b"1",
+        Ok(bytes) => {
+            let end = bytes.iter().rposition(|&b| b != b'\n').map_or(0, |i| i + 1);
+            let exit = &bytes[..end];
+            exit.is_empty()
+                || exit == b"1"
+                || (!exit.iter().all(u8::is_ascii_digit) && exit != b"stopped" && exit != b"gone")
+        }
         Err(_) => true,
     }
 }
@@ -1334,7 +1340,7 @@ pub(crate) fn waiting_questions(root: &Path) -> Vec<Waiting> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Issue, SessionState, StartBlock, pid_running, root_hash};
+    use super::{Issue, SessionState, StartBlock, pid_running, root_hash, session_failed_start};
     use crate::issue::TestDir;
     use std::fs;
     use std::io::Write;
@@ -1478,5 +1484,33 @@ mod tests {
         assert!(state.no_extra_auditor_roles());
         fs::write(&state.roles_file, "lead\naudit-bug\n").unwrap();
         assert!(!state.no_extra_auditor_roles());
+    }
+
+    #[test]
+    fn session_failed_start_rejects_bad_exit_text_and_keeps_valid_exits() {
+        let sand = TestDir::new("failed-start-exit");
+        let dir = sand.0.join("session");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(session_failed_start(&dir));
+        for bad in ["", "\n", "1", "1\n", "1\n\n", "incomplete\n", " \n", "-1\n"] {
+            fs::write(dir.join("exit"), bad).unwrap();
+            assert!(
+                session_failed_start(&dir),
+                "expected failed start for {bad:?}"
+            );
+        }
+        for valid in ["0", "0\n", "2\n", "127\n", "stopped\n", "gone\n"] {
+            fs::write(dir.join("exit"), valid).unwrap();
+            assert!(
+                !session_failed_start(&dir),
+                "expected valid exit for {valid:?}"
+            );
+        }
+        fs::write(dir.join("exit"), "incomplete\n").unwrap();
+        fs::write(dir.join("log"), "").unwrap();
+        assert!(!session_failed_start(&dir));
+        fs::remove_file(dir.join("log")).unwrap();
+        fs::write(dir.join("pid"), "123\n").unwrap();
+        assert!(!session_failed_start(&dir));
     }
 }

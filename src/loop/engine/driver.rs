@@ -2020,6 +2020,7 @@ impl Driver {
                         if session_state::session_failed_start(&dir)
                             && !dir.join("engine_done").is_file()
                         {
+                            engine::pause_at_gate("BLT_LOOP_TEST_FAILED_LAUNCH_DONE_GATE");
                             self.mark_done(&dir)?;
                         }
                     }

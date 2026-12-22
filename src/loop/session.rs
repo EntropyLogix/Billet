@@ -2185,11 +2185,7 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
     if !good {
         return Ok(deny(usage, &[]));
     }
-    let limit_text = rest
-        .get(2)
-        .map(|arg| String::from_utf8_lossy(arg.as_encoded_bytes()).into_owned())
-        .filter(|arg| !arg.is_empty())
-        .unwrap_or_else(|| "540".to_string());
+    let limit_text = session_wait_limit_text(rest.get(2));
     if limit_text.bytes().any(|byte| !byte.is_ascii_digit()) {
         return Ok(deny(usage, &[]));
     }
@@ -2304,6 +2300,16 @@ fn session_wait(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<
             std::thread::sleep(sleep_for);
         }
     }
+}
+
+fn session_wait_limit_text(value: Option<&OsString>) -> String {
+    value
+        .map(|arg| String::from_utf8_lossy(arg.as_encoded_bytes()).into_owned())
+        .filter(|arg| !arg.is_empty())
+        .unwrap_or_else(|| {
+            crate::engine::DEFAULT_WAIT_SECONDS_UNDER_TEN_MINUTE_AGENT_FOREGROUND_SHELL_LIMIT
+                .to_string()
+        })
 }
 
 fn session_answer(rest: &[OsString], here: &Path, self_path: &Path) -> io::Result<u8> {
@@ -2846,5 +2852,20 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             message.extend_from_slice(b"\"; use start, one, wait, answer, stop, or probe");
             crate::refuse(&message, None)
         }
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::session_wait_limit_text;
+
+    const EXPECTED_DEFAULT_WAIT_SECONDS: u64 = 9 * 60;
+
+    #[test]
+    fn session_wait_uses_the_named_default_when_timeout_is_omitted() {
+        assert_eq!(
+            session_wait_limit_text(None),
+            EXPECTED_DEFAULT_WAIT_SECONDS.to_string()
+        );
     }
 }

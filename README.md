@@ -755,6 +755,11 @@ the gate.
 [Worktrees](loop/README.md#worktrees) section how blt-loop works with linked git
 worktrees.
 
+The `BLT_LOOP_WAIT` environment variable changes the default wait limit for
+cruise runs. The `BLT_LOOP_CLOSE_WAIT` environment variable changes the default
+wait limit while closing an issue. Both default to 540 seconds, which stays
+below the 10 minute limit of an agent's foreground shell command.
+
 In a fork, `blt-loop contribute ID` sends one closed issue to the upstream
 repository as a pull request, and `blt-loop sync` takes new upstream work and
 gives new numbers to the issues that are only in the fork (see

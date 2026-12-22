@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) const DEFAULT_WAIT_SECONDS_UNDER_TEN_MINUTE_AGENT_FOREGROUND_SHELL_LIMIT: u64 = 540;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Work,
@@ -1627,10 +1629,13 @@ pub(crate) fn pause_before_take(events: &Path) {
 }
 
 pub(crate) fn wait_seconds() -> u64 {
-    env::var("BLT_LOOP_WAIT")
-        .ok()
+    wait_seconds_from(env::var("BLT_LOOP_WAIT").ok().as_deref())
+}
+
+fn wait_seconds_from(value: Option<&str>) -> u64 {
+    value
         .and_then(|text| text.parse::<u64>().ok())
-        .unwrap_or(540)
+        .unwrap_or(DEFAULT_WAIT_SECONDS_UNDER_TEN_MINUTE_AGENT_FOREGROUND_SHELL_LIMIT)
 }
 
 pub(crate) fn read_pid(path: &Path) -> Option<u32> {
@@ -2324,7 +2329,9 @@ fn write_ended_run_file(state: &SessionState) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::new_run_id;
+    use super::{new_run_id, wait_seconds_from};
+
+    const EXPECTED_DEFAULT_WAIT_SECONDS: u64 = 9 * 60;
 
     #[test]
     fn run_ids_are_unique_in_the_same_second() {
@@ -2343,5 +2350,10 @@ mod tests {
             assert_ne!(first_seq, second_seq);
             return;
         }
+    }
+
+    #[test]
+    fn wait_seconds_uses_the_named_default_without_an_environment_value() {
+        assert_eq!(wait_seconds_from(None), EXPECTED_DEFAULT_WAIT_SECONDS);
     }
 }

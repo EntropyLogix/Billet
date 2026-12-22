@@ -125,10 +125,13 @@ fn record_free(record: &Record, root: &Path, blt_dir: Option<&[u8]>, loop_name: 
 }
 
 pub(crate) fn wait_duration() -> Duration {
-    let seconds = env::var("BLT_LOOP_CLOSE_WAIT")
-        .ok()
-        .and_then(|text| text.parse::<u64>().ok())
-        .unwrap_or(540);
+    wait_duration_from(env::var("BLT_LOOP_CLOSE_WAIT").ok().as_deref())
+}
+
+fn wait_duration_from(value: Option<&str>) -> Duration {
+    let seconds = value.and_then(|text| text.parse::<u64>().ok()).unwrap_or(
+        crate::engine::DEFAULT_WAIT_SECONDS_UNDER_TEN_MINUTE_AGENT_FOREGROUND_SHELL_LIMIT,
+    );
     Duration::from_secs(seconds)
 }
 
@@ -297,4 +300,20 @@ pub(crate) fn busy_holder(
 
 pub(crate) fn wait_line(holder: &str) -> String {
     format!("waits for the close of {holder}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wait_duration_from;
+    use std::time::Duration;
+
+    const EXPECTED_DEFAULT_WAIT_SECONDS: u64 = 9 * 60;
+
+    #[test]
+    fn wait_duration_uses_the_named_default_without_an_environment_value() {
+        assert_eq!(
+            wait_duration_from(None),
+            Duration::from_secs(EXPECTED_DEFAULT_WAIT_SECONDS)
+        );
+    }
 }

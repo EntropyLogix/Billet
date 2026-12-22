@@ -22410,12 +22410,10 @@ fn loop_work_engine_saves_a_real_failed_launch_after_info() {
         "{retried}"
     );
     wait_until("second attempt after again", || {
-        fs::read_dir(state.join("sessions"))
-            .map(|list| list.count() == 2)
-            .unwrap_or(false)
+        state.join("sessions/02/info").is_file()
     });
     assert!(state.join("sessions/01/engine_done").is_file());
-    assert!(state.join("sessions/02/info").is_file());
+    assert_eq!(fs::read_dir(state.join("sessions")).unwrap().count(), 2);
 }
 
 #[cfg(unix)]
@@ -37949,10 +37947,16 @@ fn loop_install_and_uninstall() {
             format!("{}/install.sh\n", source.display())
         );
         let usage = Command::new(skill.join("bin/loop"))
+            .env("PATH", &path)
             .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap();
-        assert!(String::from_utf8_lossy(&usage.stdout).contains("blt-loop dev ID "));
+        assert!(
+            usage.status.success()
+                && usage.stderr.is_empty()
+                && String::from_utf8_lossy(&usage.stdout).contains("blt-loop dev ID "),
+            "{usage:?}"
+        );
     }
     assert!(
         source.join("SKILL.md").is_file(),
@@ -38077,11 +38081,14 @@ fn loop_install_and_uninstall() {
     );
     let run = Command::new(other.join("blt-loop"))
         .arg("flow")
+        .env("PATH", &path)
         .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
     assert!(
-        run.status.success() && String::from_utf8_lossy(&run.stdout).contains("| Step |"),
+        run.status.success()
+            && run.stderr.is_empty()
+            && String::from_utf8_lossy(&run.stdout).contains("| Step |"),
         "the linked command finds its skill: {run:?}"
     );
     assert!(
@@ -80361,11 +80368,13 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
     .unwrap();
     fs::set_permissions(&fake_git, fs::Permissions::from_mode(0o755)).unwrap();
     let mut fake_command = n.command(&proj_a, &["topic", "shared:commit-path", "Commit path"]);
-    let mut path_entries = vec![fake_git_dir];
-    path_entries.extend(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    ));
-    fake_command.env("PATH", test_paths::join(path_entries));
+    let path = fake_command
+        .get_envs()
+        .find_map(|(key, value)| (key == "PATH").then_some(value))
+        .flatten()
+        .unwrap()
+        .to_os_string();
+    fake_command.env("PATH", test_paths::prepend_to(&path, &[&fake_git_dir]));
     let (fake_code, fake_output, fake_error) = n.output(fake_command);
     assert_eq!(fake_code, Some(0), "{fake_error}");
     assert!(fake_error.is_empty(), "{fake_error}");

@@ -1926,25 +1926,23 @@ mod tests {
         let dir_mtime = test_dir("replay-mtime");
         let log_mtime = dir_mtime.0.join("log");
         fs::write(&log_mtime, agy).unwrap();
-        #[cfg(unix)]
-        {
-            assert!(
-                process::Command::new("touch")
-                    .args(["-d", "@1797753600"])
-                    .arg(&log_mtime)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-            assert_eq!(
-                super::recorded_time(&log_mtime, after_expiry),
-                1_797_753_600
-            );
-            assert_eq!(
-                super::recorded_time(&log_mtime, 1_797_750_000),
-                1_797_750_000
-            );
-        }
+        fs::File::options()
+            .write(true)
+            .open(&log_mtime)
+            .unwrap()
+            .set_modified(
+                std::time::UNIX_EPOCH
+                    + std::time::Duration::from_secs(u64::try_from(recorded).unwrap()),
+            )
+            .unwrap();
+        assert_eq!(
+            super::recorded_time(&log_mtime, after_expiry),
+            1_797_753_600
+        );
+        assert_eq!(
+            super::recorded_time(&log_mtime, 1_797_750_000),
+            1_797_750_000
+        );
     }
 
     #[test]

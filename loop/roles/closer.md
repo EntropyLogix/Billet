@@ -30,6 +30,8 @@ the person runs `{{LOOP}} close {{ID}}` again; blt-loop then prints only
 the remaining steps. `Start:` above names the first step; each step keeps
 its number.
 
+After the closer stops, `{{BLT}} rework {{ID}} --reason TEXT` sends the issue back to the developer, and the work or cruise run goes on with the next review round.
+
 If blt-loop says the code changed after the closer committed it or does
 not match the last handoff, stop. Tell the person they can run
 `{{LOOP}} accept {{ID}} --reason TEXT` or

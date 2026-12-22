@@ -14142,7 +14142,15 @@ EOF
     fi
     ;;
   closer)
-    if [ -n "${CRUISE_SKIP_CLOSE:-}" ]; then
+    if [ -n "${CRUISE_CLOSER_REWORK:-}" ]; then
+      blt rework "$id" --reason "closer: gates failed" >/dev/null
+      exit 0
+    fi
+    skip_close=${CRUISE_SKIP_CLOSE:-}
+    if [ -e "$FAKE_DIR/skip-closer" ]; then
+      skip_close=1
+    fi
+    if [ -n "$skip_close" ]; then
       echo "closer stopped without closing" >&2
     else
       skip_finish=
@@ -17868,10 +17876,194 @@ fn loop_cruise_stops_when_closer_ends_without_closing() {
     );
     assert!(out.contains("  Log: "), "{out}");
     assert!(
+        out.contains(&format!(
+            "  Rework: blt rework {id} --reason TEXT sends the issue back to the developer, and the run goes on with the next round.\n"
+        )),
+        "{out}"
+    );
+    assert!(
         out.contains("Next: answer each stop above, then run blt-loop navigate cruise again\n"),
         "{out}"
     );
     assert_eq!(show_value(&s.main, &id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_rework_after_closer_stop_starts_next_round() {
+    let s = cruise_setup(
+        "cruise-closer-rework",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise closer rework");
+    cruise_prepare(&s, &id);
+    let first = s.ok(&["navigate", "cruise", &id], &[("CRUISE_SKIP_CLOSE", "1")]);
+    assert!(
+        first.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{first}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "review");
+
+    s.blt_ok(&["rework", &id, "--reason", "the gates failed"]);
+    let second = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        second.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{second}"
+    );
+    assert!(
+        !second.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{second}"
+    );
+    assert_eq!(show_value(&s.main, &id)["status"], "review");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_rework_from_closer_session_starts_next_round() {
+    let s = cruise_setup(
+        "cruise-closer-session-rework",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise closer session rework");
+    cruise_prepare(&s, &id);
+    let out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_CLOSER_REWORK", "1")],
+    );
+    assert!(
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{out}"
+    );
+    assert!(!out.contains(": failed\n"), "{out}");
+    assert!(out.contains(": round limit\n"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_rework_from_closer_session_starts_next_round() {
+    let s = cruise_setup(
+        "work-closer-session-rework",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Work closer session rework");
+    cruise_prepare(&s, &id);
+    s.ok(
+        &["work", &id, "--rounds", "2"],
+        &[("CRUISE_CLOSER_REWORK", "1")],
+    );
+    let wait = work_wait_until(&s, &id, |out| {
+        out.contains(&format!("Stop: {id} round 02: round limit\n"))
+    });
+    assert!(
+        wait.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!("Stop: {id} round 02: round limit\n")),
+        "{wait}"
+    );
+    assert!(wait.contains("  Count: 2 of 2\n"), "{wait}");
+    assert!(
+        !wait.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{wait}"
+    );
+    assert!(!wait.contains(": failed\n"), "{wait}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_rework_after_closer_stop_starts_next_round() {
+    let s = cruise_setup(
+        "work-closer-rework-after-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Work closer rework after stop");
+    cruise_prepare(&s, &id);
+    s.ok(
+        &["work", &id, "--rounds", "2"],
+        &[("CRUISE_SKIP_CLOSE", "1")],
+    );
+    let state = state_dir_of(&s, &id);
+    wait_until("work closer failed stop", || state.join("stop").is_file());
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!("Stop: {id} round 01: failed\n")),
+        "{status}"
+    );
+    s.blt_ok(&["rework", &id, "--reason", "the gates failed"]);
+    let wait = work_wait_until(&s, &id, |out| {
+        out.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        ))
+    });
+    assert!(
+        wait.contains(&format!(
+            "Step: dev {id}, agent claude, round 02, handoff written\n"
+        )),
+        "{wait}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_keeps_failed_closer_stop_for_older_rework() {
+    let s = cruise_setup(
+        "cruise-older-rework-closer-stop",
+        &["claude"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    let id = s.add("Cruise older rework closer stop");
+    cruise_prepare(&s, &id);
+    let first = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_VERDICT_R01", "changes needed")],
+    );
+    assert!(
+        first.contains(&format!("Stop: {id} round 01: changes needed")),
+        "{first}"
+    );
+    fs::write(s.root.join("skip-closer"), b"1\n").unwrap();
+    s.ok(
+        &["answer", &id, "rework", "--reason", "start round 02"],
+        &[],
+    );
+    let second = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        second.contains(&format!("Stop: {id} round 02: failed\n")),
+        "{second}"
+    );
+    let third = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
+    assert!(
+        third.contains(&format!("  {id}  stop: failed\n")),
+        "{third}"
+    );
+    assert!(
+        !third.contains(&format!("Step: dev {id}, agent claude, round 03")),
+        "{third}"
+    );
+    let status = s.ok(&["status", &id], &[]);
+    assert!(
+        status.contains(&format!("Stop: {id} round 02: failed\n")),
+        "{status}"
+    );
+    assert!(
+        !status.contains(&format!("Step: dev {id}, agent claude, round 03")),
+        "{status}"
+    );
 }
 
 #[cfg(unix)]

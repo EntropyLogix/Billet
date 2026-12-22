@@ -183,6 +183,7 @@ impl Driver {
         if self.issues.is_empty() {
             return Ok(true);
         }
+        self.clear_reworked_closer_stop(0)?;
         let state = SessionState::new(&self.issues[0].issue);
         if self.issue_terminal(&state) && state.run_kind() != "work" {
             return Ok(true);
@@ -254,6 +255,9 @@ impl Driver {
                 .min()
                 .unwrap_or(usize::MAX)
         });
+        for idx in 0..self.issues.len() {
+            self.clear_reworked_closer_stop(idx)?;
+        }
         let events = paths.events.clone();
         self.in_own_run(|| -> io::Result<()> {
             for item in &self.issues {
@@ -538,6 +542,43 @@ impl Driver {
         let stop = external_progress_stop(issue, &self.loop_name, &found);
         self.stop_issue(issue, state, events, &stop)?;
         Ok(false)
+    }
+
+    fn clear_reworked_closer_stop(&mut self, idx: usize) -> io::Result<()> {
+        let current = self.issues[idx].issue.clone();
+        let current_state = SessionState::new(&current);
+        let Some(current_stop) = engine::active_stop(&current, &current_state) else {
+            return Ok(());
+        };
+        if current_stop.kind != "failed" || current_stop.role.as_deref() != Some("closer") {
+            return Ok(());
+        }
+        self.reload_issue(idx)?;
+        let issue = self.issues[idx].issue.clone();
+        let state = SessionState::new(&issue);
+        let Some(stop) = engine::active_stop(&issue, &state) else {
+            return Ok(());
+        };
+        if stop.kind != "failed"
+            || stop.role.as_deref() != Some("closer")
+            || !rework_requested_after_closer_started(&issue, &state, &stop.round)
+        {
+            return Ok(());
+        }
+        engine::clear_stop(&state);
+        engine::progress_clear_prefix(&state, "waiting-agent-")?;
+        engine::progress_set(&state, "answered", "1")?;
+        let _ = close_lock::release_run(&issue.root, &issue.id);
+        self.reload_issue(idx)
+    }
+
+    fn add_closer_rework_guidance(&self, issue: &Issue, stop: &mut Stop) {
+        if stop.role.as_deref() == Some("closer") {
+            stop.lines.push(format!(
+                "Rework: blt rework {} --reason TEXT sends the issue back to the developer, and the run goes on with the next round.",
+                issue.id
+            ));
+        }
     }
 
     fn start_due_extras(&mut self, idx: usize, events: &Path) -> io::Result<()> {
@@ -957,6 +998,12 @@ impl Driver {
                 self.reload_issue(idx)?;
                 let issue = self.issues[idx].issue.clone();
                 let state = SessionState::new(&issue);
+                if role == "closer" && rework_requested_after_closer_started(&issue, &state, &round)
+                {
+                    self.mark_done(&dir)?;
+                    let _ = close_lock::release_run(&issue.root, &issue.id);
+                    continue;
+                }
                 let mut stop = engine::answer_stop(
                     &issue,
                     &self.loop_name,
@@ -967,6 +1014,7 @@ impl Driver {
                     &["again", "stop"],
                 );
                 stop.role = Some(role.clone());
+                self.add_closer_rework_guidance(&issue, &mut stop);
                 self.stop_issue(&issue, &state, events, &stop)?;
                 self.mark_done(&dir)?;
                 if role == "closer" {
@@ -995,6 +1043,19 @@ impl Driver {
                 role.as_str()
             };
             let role_present = !engine::table_settings(&table, lookup).is_empty();
+            if role == "closer" && rework_requested_after_closer_started(&issue, &state, &round) {
+                let line = step_text(
+                    engine::role_label(&role),
+                    &issue.id,
+                    &agent,
+                    &round,
+                    "not done",
+                );
+                self.append_events(events, line.as_bytes())?;
+                self.mark_done(&dir)?;
+                let _ = close_lock::release_run(&issue.root, &issue.id);
+                continue;
+            }
             let question_pending = state.question_pending(&issue.root, &dir);
             if question_pending {
                 let question = issue::value(&info, "question").unwrap_or_default();
@@ -1190,6 +1251,7 @@ impl Driver {
                 &["again", "stop"],
             );
             stop.role = Some(role.clone());
+            self.add_closer_rework_guidance(&issue, &mut stop);
             engine::write_stop(&state, &mut stop)?;
             self.append_stop_block(&state, events, &issue.id, &stop)?;
             self.mark_done(&dir)?;
@@ -2063,6 +2125,7 @@ impl Driver {
             } else {
                 None
             };
+            let history_before = issue.history.lines().count();
             let prepared = match session::prepare_engine_role(
                 &mut run,
                 role_key,
@@ -2100,6 +2163,11 @@ impl Driver {
             let prepared = match prepared {
                 Ok(prepared) => prepared,
                 Err(_) => {
+                    if role_key == "closer" && rework_requested_after_line(&fresh, history_before) {
+                        self.mark_failed_start_done(&fresh_state, role_key, &round)?;
+                        let _ = close_lock::release_run(&fresh.root, &fresh.id);
+                        return Ok(false);
+                    }
                     let mut stop = engine::answer_stop(
                         &fresh,
                         &self.loop_name,
@@ -2110,6 +2178,7 @@ impl Driver {
                         &["again", "stop"],
                     );
                     stop.role = Some(role_key.to_string());
+                    self.add_closer_rework_guidance(&fresh, &mut stop);
                     self.stop_issue(&fresh, &fresh_state, events, &stop)?;
                     return Ok(false);
                 }
@@ -2134,6 +2203,13 @@ impl Driver {
                     .filter(|path| path.exists())
                     .collect();
             let sessions_before = fresh_state.session_dirs();
+            if role_key == "closer" {
+                engine::progress_set(
+                    &fresh_state,
+                    "closer-started-history",
+                    &fresh.history.lines().count().to_string(),
+                )?;
+            }
             self.pause_before_launch();
             let started = match session::launch_engine_role(&run, &prepared) {
                 Ok(Ok(started)) => started,
@@ -2152,6 +2228,20 @@ impl Driver {
                     if created_file || created_session {
                         engine::progress_set(&fresh_state, &in_run_key, "1")?;
                     }
+                    let (fresh, fresh_state) = if role_key == "closer" {
+                        self.reload_issue(idx)?;
+                        let reloaded = self.issues[idx].issue.clone();
+                        let reloaded_state = SessionState::new(&reloaded);
+                        if rework_requested_after_closer_started(&reloaded, &reloaded_state, &round)
+                        {
+                            self.mark_failed_start_done(&reloaded_state, role_key, &round)?;
+                            let _ = close_lock::release_run(&reloaded.root, &reloaded.id);
+                            return Ok(false);
+                        }
+                        (reloaded, reloaded_state)
+                    } else {
+                        (fresh, fresh_state)
+                    };
                     let mut stop = engine::answer_stop(
                         &fresh,
                         &self.loop_name,
@@ -2162,6 +2252,7 @@ impl Driver {
                         &["again", "stop"],
                     );
                     stop.role = Some(role_key.to_string());
+                    self.add_closer_rework_guidance(&fresh, &mut stop);
                     self.stop_issue(&fresh, &fresh_state, events, &stop)?;
                     for dir in fresh_state.session_dirs() {
                         if !engine::session_is_foreign(&fresh_state, &dir)
@@ -2297,6 +2388,45 @@ fn external_progress_stop(
     );
     stop.role = Some(found.role.clone());
     stop
+}
+
+fn rework_requested_after_closer_started(issue: &Issue, state: &SessionState, round: &str) -> bool {
+    if let Some(marker) = engine::progress_get(state, "closer-started-history")
+        && let Ok(line_count) = marker.parse::<usize>()
+    {
+        return rework_requested_after_line(issue, line_count);
+    }
+    let started = state
+        .session_dirs()
+        .into_iter()
+        .filter(|dir| {
+            let info = dir.join("info");
+            issue::value(&info, "role").as_deref() == Some("closer")
+                && issue::value(&info, "round").as_deref() == Some(round)
+        })
+        .filter_map(|dir| issue::value(&dir.join("info"), "started"))
+        .filter_map(|value| billet::clock::history_stamp(&value))
+        .max();
+    let Some(started) = started else {
+        return false;
+    };
+    issue.history.lines().any(|line| {
+        let Some((stamp, text)) = history_event(line) else {
+            return false;
+        };
+        stamp > started.as_str() && text.starts_with("rework requested:")
+    })
+}
+
+fn rework_requested_after_line(issue: &Issue, line_count: usize) -> bool {
+    issue.history.lines().skip(line_count).any(|line| {
+        history_event(line).is_some_and(|(_, text)| text.starts_with("rework requested:"))
+    })
+}
+
+fn history_event(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("- ")?;
+    rest.split_once(" UTC ")
 }
 
 fn step_text(role: &str, id: &str, agent: &str, round: &str, result: &str) -> String {

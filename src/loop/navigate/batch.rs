@@ -270,6 +270,18 @@ impl DirLock {
     }
 }
 
+pub(super) struct LoopPin {
+    path: Option<PathBuf>,
+}
+
+impl Drop for LoopPin {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            let _ = remove_file_if(path);
+        }
+    }
+}
+
 pub(super) struct Scope {
     kind: Kind,
     resource: PathBuf,
@@ -410,6 +422,26 @@ impl Scope {
 
     pub(super) fn loop_file(path: &[u8]) -> Result<Scope, AtPath> {
         Self::open(Kind::LoopFile, path, None, true)
+    }
+
+    pub(super) fn current_dir(&self) -> bool {
+        let res = self.res_bytes();
+        Self::select(self.kind, &self.resource, &res).is_some_and(|dir| same_dir(&dir, &self.dir))
+    }
+
+    pub(super) fn pin(&self) -> Result<LoopPin, AtPath> {
+        if self.kind != Kind::LoopFile
+            || self
+                .resource
+                .parent()
+                .is_none_or(|parent| same_dir(&self.dir, parent))
+        {
+            return Ok(LoopPin { path: None });
+        }
+        let res = self.res_bytes();
+        let path = slot_path(&self.dir, Kind::LoopFile, &res, "new");
+        write_slot(&path, b"").map_err(at_path(&path))?;
+        Ok(LoopPin { path: Some(path) })
     }
 
     pub(super) fn pending_reference(path: &[u8]) -> Result<Option<PathBuf>, AtPath> {

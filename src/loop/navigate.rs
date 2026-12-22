@@ -11,7 +11,7 @@ use crate::config::{self, LoopFile, ProjectConfig, SharedNotes};
 use crate::issue;
 use crate::json::J;
 use crate::{os_from_bytes, path_bytes, quote};
-use batch::{AtPath, Batch, Failed, Scope};
+use batch::{AtPath, Batch, Failed, LoopPin, Scope};
 use model::{Chapter, Meta};
 use std::env;
 use std::ffi::OsString;
@@ -580,56 +580,6 @@ fn canonical_resolve(path: &Path, depth: usize) -> Option<PathBuf> {
         }
     }
     (!acc.as_os_str().is_empty()).then_some(acc)
-}
-
-fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
-    let mut cur = path;
-    loop {
-        if cur.is_dir() {
-            return Some(cur.to_path_buf());
-        }
-        cur = cur.parent()?;
-    }
-}
-
-fn git_not_repo(out: &std::process::Output) -> bool {
-    out.status.code() == Some(128) && out.stderr.starts_with(b"fatal: not a git repository")
-}
-
-fn git_worktree(path: &Path) -> bool {
-    let Ok(mut command) = issue::command("git", path) else {
-        return true;
-    };
-    let Ok(out) = command
-        .env("LC_ALL", "C")
-        .arg("-C")
-        .arg(path)
-        .args(["rev-parse", "--show-toplevel"])
-        .stdin(Stdio::null())
-        .output()
-    else {
-        return true;
-    };
-    if out.status.success() || !git_not_repo(&out) {
-        return true;
-    }
-    let Ok(mut command) = issue::command("git", path) else {
-        return true;
-    };
-    let Ok(out) = command
-        .env("LC_ALL", "C")
-        .arg("-C")
-        .arg(path)
-        .args(["rev-parse", "--is-inside-git-dir"])
-        .stdin(Stdio::null())
-        .output()
-    else {
-        return true;
-    };
-    if out.status.success() {
-        return issue::strip_git_terminator(&out.stdout) == b"true";
-    }
-    !git_not_repo(&out)
 }
 
 fn glob_md(dir: &[u8]) -> io::Result<Vec<Vec<u8>>> {
@@ -1586,8 +1536,6 @@ impl Nav {
                 &cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
             ]));
         };
-        let root =
-            crate::paths::canonical(&self.root_path).unwrap_or_else(|_| self.root_path.clone());
         let notes = canonical_allow_missing(&fsp(&self.dir)).unwrap_or_else(|| fsp(&self.dir));
         let loop_path = self
             .loop_file
@@ -1595,21 +1543,9 @@ impl Nav {
             .and_then(|path| canonical_allow_missing(&path));
         let overlaps =
             |other: &Path| real == other || real.starts_with(other) || other.starts_with(&real);
-        if overlaps(&root) || overlaps(&notes) || loop_path.as_deref().is_some_and(overlaps) {
+        if overlaps(&notes) || loop_path.as_deref().is_some_and(overlaps) {
             return Err(deny(&[
-                b"shared notes overlap the project, loop file or project notes.",
-                &cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
-            ]));
-        }
-        let Some(ancestor) = nearest_existing_dir(&real) else {
-            return Err(deny(&[
-                b"cannot read the shared notes path.",
-                &cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
-            ]));
-        };
-        if git_worktree(&ancestor) {
-            return Err(deny(&[
-                b"shared notes cannot be inside a Git worktree.",
+                b"shared notes overlap the loop file or project notes.",
                 &cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
             ]));
         }
@@ -1630,7 +1566,32 @@ impl Nav {
         Ok(())
     }
 
+    fn pin_loop_file(&self) -> R<LoopPin> {
+        let Some(settings) = self.settings.as_ref() else {
+            return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
+        };
+        settings.pin().map_err(|err| {
+            if err.error.kind() == io::ErrorKind::PermissionDenied {
+                let target = self
+                    .loop_file
+                    .fs_path(&self.root_path)
+                    .and_then(|path| canonical_allow_missing(&path))
+                    .and_then(|path| path.parent().map(|parent| path_bytes(parent).into_owned()))
+                    .unwrap_or_else(|| self.loop_file.path.clone());
+                self.write_failed(Failed::At(target))
+            } else {
+                self.write_failed(Failed::Journal(err))
+            }
+        })
+    }
+
     fn write_loop_setting(&mut self, key: &str, value: J) -> R<()> {
+        self.check_loop_file_writable()?;
+        let pin = self.pin_loop_file()?;
+        self.write_loop_setting_pinned(key, value, pin)
+    }
+
+    fn write_loop_setting_pinned(&mut self, key: &str, value: J, pin: LoopPin) -> R<()> {
         self.check_loop_file_writable()?;
         let Some(actual) = self.loop_file.fs_path(&self.root_path) else {
             return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
@@ -1672,6 +1633,7 @@ impl Nav {
             let _ = fs::remove_file(&temp);
             return Err(self.write_failed(Failed::At(self.loop_file.path.clone())));
         }
+        drop(pin);
         self.loop_file.value = Some(root_value);
         self.loop_file.present = true;
         Ok(())
@@ -1701,11 +1663,13 @@ impl Nav {
         self.scope = Some(scope);
         let mut batch = Batch::new();
         let line = self.setup(&mut batch)?;
+        let pin = self.pin_loop_file()?;
         self.commit(&batch)?;
         self.scope.take();
-        self.write_loop_setting(
+        self.write_loop_setting_pinned(
             "shared",
             J::Str(String::from_utf8_lossy(&path).into_owned()),
+            pin,
         )?;
         self.emit(&cat(&[&line, b"\nShared notes: ", &self.shown, b"\n"]));
         Ok(())
@@ -2563,22 +2527,26 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     let path = config::loop_file_path()
         .and_then(|path| real(&path_bytes(&root_path.join(os_from_bytes(&path)))));
     let settings = match path {
-        Some(path) => match Scope::loop_file(&path) {
-            Ok(scope) => Some(scope),
-            Err(err) => match Scope::pending_reference(&path) {
-                Ok(None)
-                    if !placing && err.error.kind() == std::io::ErrorKind::PermissionDenied =>
-                {
-                    None
+        Some(path) => loop {
+            match Scope::loop_file(&path) {
+                Ok(scope) => {
+                    scope.recover_loop().map_err(recovery_failed)?;
+                    if scope.current_dir() {
+                        break Some(scope);
+                    }
                 }
-                _ => return Err(lock_failed(err)),
-            },
+                Err(err) => match Scope::pending_reference(&path) {
+                    Ok(None)
+                        if !placing && err.error.kind() == std::io::ErrorKind::PermissionDenied =>
+                    {
+                        break None;
+                    }
+                    _ => return Err(lock_failed(err)),
+                },
+            }
         },
         None => None,
     };
-    if let Some(scope) = &settings {
-        scope.recover_loop().map_err(recovery_failed)?;
-    }
     let loop_file = config::read_loop_file(&root_path, "");
     let mut nav = Nav {
         root,

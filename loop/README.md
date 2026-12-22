@@ -809,16 +809,20 @@ proposes another session, and goes on only if the person says so.
 
 When shared notes are configured (`blt-loop navigate shared DIR`, or
 `blt-loop navigate shared --no` to refuse), start and load also show their
-index, open threads and unread messages. The `shared:` prefix routes notes
-addresses to the shared notebook (`use shared:CHAPTER`, `find shared:TEXT`,
-`move chapter FROM TO`, `move FROM.TOPIC TO`). Use `find -- TEXT` to search
-project notes for text that starts with `shared:`. A navigator reads the
-shared inbox (`blt-loop navigate inbox [--wait]`) as information only. Set
-talk permission with `blt-loop navigate talk ask|free`. With talk set to
-ask, the navigator asks before `blt-loop navigate say TEXT` and uses
+index, open threads and unread messages. Shared notes may live in any
+directory that does not overlap the project notes or the loop file (also
+inside a Git repository or project checkout). The `shared:` prefix routes
+notes addresses to the shared notebook (`use shared:CHAPTER`,
+`find shared:TEXT`, `move chapter FROM TO`, `move FROM.TOPIC TO`). Use
+`find -- TEXT` to search project notes for text that starts with
+`shared:`. A navigator reads the shared inbox
+(`blt-loop navigate inbox [--wait]`) as information only. Set talk permission
+with `blt-loop navigate talk ask|free`. With talk set to ask, the navigator
+asks before `blt-loop navigate say TEXT` and uses
 `blt-loop navigate say --allow TEXT` for one allowed message. It starts
 `blt-loop navigate inbox --wait` in the background only after the person
-allows it. Shared notes are never committed, and a project pause blocks only
+allows it. blt-loop never commits shared files (the person, or the navigator
+on the person's word, commits them), and a project pause blocks only
 project edits.
 
 `blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak]`

@@ -78755,26 +78755,10 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
     std::os::unix::fs::symlink(&project_notes, &link_inside).unwrap();
     let dangling_inside = base.join("dangling-to-notes");
     std::os::unix::fs::symlink(project_notes.join("nested-missing"), &dangling_inside).unwrap();
-    let linked_wt = base.join("linked-wt");
-    assert!(
-        Command::new("git")
-            .args([
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "wt-branch",
-                linked_wt.to_str().unwrap(),
-            ])
-            .current_dir(&n.main)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let inside_other_missing = other.join("a/b/c/shared");
+    let link_parent = base.join("link-to-project");
+    std::os::unix::fs::symlink(&n.main, &link_parent).unwrap();
     for bad in [
         n.main.to_path_buf(),
-        n.main.join("inside-shared"),
         project_notes.clone(),
         project_notes.join("child"),
         base.clone(),
@@ -78782,14 +78766,12 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         n.loop_file().parent().unwrap().to_path_buf(),
         link_inside,
         dangling_inside,
-        other.clone(),
-        inside_other_missing,
-        linked_wt.join("deep/missing"),
-        n.main.join(".git/sub"),
+        link_parent,
     ] {
         let err = n.refused(&["shared", bad.to_str().unwrap()]);
-        assert!(
-            err.contains("overlap") || err.contains("Git worktree"),
+        assert_eq!(
+            err,
+            "blt-loop: shared notes overlap the loop file or project notes.\nNext: blt-loop navigate shared DIR\n",
             "{bad:?}: {err}"
         );
     }
@@ -78800,11 +78782,19 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
     let placed_inside = placed_notes.join("child");
     let placed_link = base.join("link-to-placed-notes");
     std::os::unix::fs::symlink(&placed_notes, &placed_link).unwrap();
-    for bad in [&placed_notes, &placed_inside, &placed_link] {
+    let base_link = base.join("link-to-base");
+    std::os::unix::fs::symlink(&base, &base_link).unwrap();
+    for bad in [
+        &placed_notes,
+        &placed_inside,
+        &placed_link,
+        &base,
+        &base_link,
+    ] {
         let err = n.refused(&["shared", bad.to_str().unwrap()]);
         assert_eq!(
             err,
-            "blt-loop: shared notes overlap the project, loop file or project notes.\nNext: blt-loop navigate shared DIR\n",
+            "blt-loop: shared notes overlap the loop file or project notes.\nNext: blt-loop navigate shared DIR\n",
             "{bad:?}: {err}"
         );
     }
@@ -79060,64 +79050,194 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
 
 #[cfg(unix)]
 #[test]
-fn loop_navigator_shared_refuses_when_git_fails() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (n, other, shared_dir, base) = shared_project_pair("navshared-git-fail");
-    n.ok(&["make"]);
-    let target = other.join("inside-shared");
-    let other_before = snapshot_tree(&other);
-    let loop_before = fs::read(n.loop_file()).ok();
-    let base_path = std::env::var_os("PATH").unwrap_or_default();
-
-    let cases = [
-        (
-            "fake-git-128",
-            "#!/bin/sh\necho \"fatal: detected dubious ownership in repository\" >&2\nexit 128\n",
-        ),
-        ("fake-git-1", "#!/bin/sh\nexit 1\n"),
-        (
-            "fake-git-second",
-            "#!/bin/sh\ncase \"$*\" in\n  *--show-toplevel*) echo \"fatal: not a git repository (or any of the parent directories): .git\" >&2; exit 128;;\n  *--is-inside-git-dir*) exit 1;;\nesac\nexit 1\n",
-        ),
-        ("fake-git-start-fail", "#!/no/such/blt-test-interpreter\n"),
-    ];
-    for (name, body) in cases {
-        let bin_dir = base.join(name);
-        fs::create_dir_all(&bin_dir).unwrap();
-        let git_bin = bin_dir.join("git");
-        fs::write(&git_bin, body).unwrap();
-        let mut perms = fs::metadata(&git_bin).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&git_bin, perms).unwrap();
-        let path_env =
-            std::env::join_paths(std::iter::once(bin_dir).chain(std::env::split_paths(&base_path)))
-                .unwrap();
-        let mut cmd = n.command(&n.main, &["shared", target.to_str().unwrap()]);
-        cmd.env("PATH", path_env);
-        let out = cmd.output().unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(2), "{name}: {stderr}");
+fn loop_navigator_shared_accepts_git_repo_and_project_checkout_without_committing() {
+    let git_at = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
         assert!(
-            stderr.contains("shared notes cannot be inside a Git worktree.\n"),
-            "{name}: {stderr}"
+            out.status.success(),
+            "git {args:?} at {}: {}",
+            dir.display(),
+            String::from_utf8_lossy(&out.stderr)
         );
-        assert!(
-            stderr.contains("Next: blt-loop navigate shared DIR\n"),
-            "{name}: {stderr}"
-        );
-        assert!(!target.exists(), "{name}: target must not be created");
-        assert_eq!(snapshot_tree(&other), other_before, "{name}: other changed");
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let (n, _git) = Navigator::new("navshared-git-repo");
+    let nav_repo = n.home.join("workspace/Navigator");
+    fs::create_dir_all(&nav_repo).unwrap();
+    git_at(&nav_repo, &["init", "-q", "-b", "main"]);
+    git_at(&nav_repo, &["config", "user.name", "t"]);
+    git_at(&nav_repo, &["config", "user.email", "t@t"]);
+    disable_git_maintenance(&nav_repo);
+    fs::write(nav_repo.join("README.md"), "notes\n").unwrap();
+    git_at(&nav_repo, &["add", "README.md"]);
+    git_at(&nav_repo, &["commit", "-qm", "init"]);
+    let head_before = git_at(&nav_repo, &["rev-parse", "HEAD"]);
+
+    n.ok(&["place", "~/workspace/Navigator/Billet"]);
+    let billet_notes = nav_repo.join("Billet");
+    let sym_billet = n.home.join("sym-billet");
+    std::os::unix::fs::symlink(&billet_notes, &sym_billet).unwrap();
+    let sym_billet_missing = n.home.join("sym-billet-missing");
+    std::os::unix::fs::symlink(billet_notes.join("missing"), &sym_billet_missing).unwrap();
+    let sym_nav_repo = n.home.join("sym-nav-repo");
+    std::os::unix::fs::symlink(&nav_repo, &sym_nav_repo).unwrap();
+    for bad in [
+        "~/workspace/Navigator",
+        "~/workspace/Navigator/Billet",
+        "~/workspace/Navigator/Billet/child",
+        sym_billet.to_str().unwrap(),
+        sym_billet_missing.to_str().unwrap(),
+        sym_nav_repo.to_str().unwrap(),
+    ] {
+        let err = n.refused(&["shared", bad]);
         assert_eq!(
-            fs::read(n.loop_file()).ok(),
-            loop_before,
-            "{name}: loop file changed"
+            err,
+            "blt-loop: shared notes overlap the loop file or project notes.\nNext: blt-loop navigate shared DIR\n",
+            "{bad}: {err}"
         );
     }
 
-    let attached = n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    let attached = n.ok(&["shared", "~/workspace/Navigator/shared"]);
     assert!(attached.contains("Shared notes:"), "{attached}");
+    let shared_dir = nav_repo.join("shared");
     assert!(shared_dir.join("index.md").is_file());
+    assert!(shared_dir.join("open.md").is_file());
+
+    let mut cfg_cmd = loop_command(&n.main, &["config", "--show"], true);
+    cfg_cmd
+        .env("HOME", &n.home)
+        .env("XDG_CONFIG_HOME", n.home.join(".config"))
+        .env("XDG_STATE_HOME", n.home.join(".state"))
+        .env("TMPDIR", &n.temp);
+    let cfg_out = cfg_cmd.output().unwrap();
+    assert_eq!(
+        cfg_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&cfg_out.stderr)
+    );
+    let cfg_stdout = String::from_utf8(cfg_out.stdout).unwrap();
+    assert!(
+        cfg_stdout.contains("Shared notes: ~/workspace/Navigator/shared\n"),
+        "{cfg_stdout}"
+    );
+    assert_eq!(git_at(&nav_repo, &["rev-parse", "HEAD"]), head_before);
+
+    fs::write(
+        n.loop_file(),
+        fs::read_to_string(n.loop_file()).unwrap().replacen(
+            "{\n",
+            "{\n  \"navigator_commit\": \"on\",\n",
+            1,
+        ),
+    )
+    .unwrap();
+    n.ok(&["talk", "free"]);
+
+    for out in [
+        n.ok(&["topic", "shared:rules", "Shared rules"]),
+        n.ok(&["decide", "shared:rules", "Keep shared notes in git"]),
+        n.ok(&["open", "shared:rules", "Push to private remote"]),
+        n.ok(&["say", "shared repo message"]),
+    ] {
+        assert!(!out.contains("Committed:"), "{out}");
+        assert!(!out.contains("Not committed:"), "{out}");
+    }
+    assert_eq!(git_at(&nav_repo, &["rev-parse", "HEAD"]), head_before);
+    let nav_status = git_at(&nav_repo, &["status", "--short"]);
+    assert!(nav_status.contains("shared/"), "{nav_status}");
+
+    let local_topic = n.ok(&["topic", "local-only", "Local topic"]);
+    assert!(!local_topic.contains("Not committed:"), "{local_topic}");
+    let head_after_local = git_at(&nav_repo, &["rev-parse", "HEAD"]);
+    assert_ne!(head_after_local, head_before);
+    let committed_local = git_at(&nav_repo, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(committed_local.contains("Billet/"), "{committed_local}");
+    assert!(!committed_local.contains("shared/"), "{committed_local}");
+    let nav_status_after_local = git_at(&nav_repo, &["status", "--short"]);
+    assert!(
+        nav_status_after_local.contains("shared/"),
+        "{nav_status_after_local}"
+    );
+
+    let moved = n.ok(&["move", "general.local-only", "shared:general"]);
+    assert!(!moved.contains("Not committed:"), "{moved}");
+    assert!(
+        moved.contains("Moved topic general.local-only to shared:general.local-only"),
+        "{moved}"
+    );
+    let head_after_move = git_at(&nav_repo, &["rev-parse", "HEAD"]);
+    assert_ne!(head_after_move, head_after_local);
+    let committed_move = git_at(&nav_repo, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(committed_move.contains("Billet/"), "{committed_move}");
+    assert!(!committed_move.contains("shared/"), "{committed_move}");
+    assert!(shared_dir.join("topics/local-only.md").is_file());
+    let nav_status_after_move = git_at(&nav_repo, &["status", "--short"]);
+    assert!(
+        nav_status_after_move.contains("shared/"),
+        "{nav_status_after_move}"
+    );
+
+    let (n2, other2, _unused_shared, base2) = shared_project_pair("navshared-in-checkout");
+    n2.ok(&["make"]);
+    let linked_wt = base2.join("linked-wt");
+    git_at(
+        &n2.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-branch",
+            linked_wt.to_str().unwrap(),
+        ],
+    );
+    let head_main = git_at(&n2.main, &["rev-parse", "HEAD"]);
+    let head_other = git_at(&other2, &["rev-parse", "HEAD"]);
+
+    fs::create_dir_all(n2.loop_file().parent().unwrap()).unwrap();
+    fs::write(n2.loop_file(), "{\n  \"navigator_commit\": \"on\"\n}\n").unwrap();
+    let inside_shared = n2.main.join("inside-shared");
+    let attached_in = n2.ok(&["shared", inside_shared.to_str().unwrap()]);
+    assert!(attached_in.contains("Shared notes:"), "{attached_in}");
+    assert!(!attached_in.contains("Committed:"), "{attached_in}");
+    assert!(!attached_in.contains("Not committed:"), "{attached_in}");
+    assert!(inside_shared.join("index.md").is_file());
+    assert!(inside_shared.join("open.md").is_file());
+
+    for out in [
+        n2.ok(&["topic", "shared:in-checkout", "Inside checkout"]),
+        n2.ok(&["decide", "shared:in-checkout", "No commit in checkout"]),
+    ] {
+        assert!(!out.contains("Committed:"), "{out}");
+        assert!(!out.contains("Not committed:"), "{out}");
+    }
+    assert_eq!(git_at(&n2.main, &["rev-parse", "HEAD"]), head_main);
+    let main_status = git_at(&n2.main, &["status", "--short"]);
+    assert!(main_status.contains("inside-shared/"), "{main_status}");
+
+    let other_shared = other2.join("a/b/c/shared");
+    let attached_other = n2.ok(&["shared", other_shared.to_str().unwrap()]);
+    assert!(attached_other.contains("Shared notes:"), "{attached_other}");
+    assert!(other_shared.join("index.md").is_file());
+    assert_eq!(git_at(&other2, &["rev-parse", "HEAD"]), head_other);
+
+    let wt_shared = linked_wt.join("deep/missing");
+    let attached_wt = n2.ok(&["shared", wt_shared.to_str().unwrap()]);
+    assert!(attached_wt.contains("Shared notes:"), "{attached_wt}");
+    let wt_topic = n2.ok(&["topic", "shared:in-wt", "In worktree"]);
+    assert!(!wt_topic.contains("Committed:"), "{wt_topic}");
+    assert!(!wt_topic.contains("Not committed:"), "{wt_topic}");
+    assert!(wt_shared.join("index.md").is_file());
+    assert_eq!(git_at(&linked_wt, &["rev-parse", "HEAD"]), head_main);
+    let wt_status = git_at(&linked_wt, &["status", "--short"]);
+    assert!(wt_status.contains("deep/"), "{wt_status}");
 }
 
 #[cfg(unix)]
@@ -79181,6 +79301,7 @@ fn loop_navigator_shared_first_setup_and_concurrent_fresh_config() {
         Some(shared_canon.to_str().unwrap())
     );
     assert_no_note_journals(&n.home);
+    assert!(nav_journals(&[&n.home]).is_empty());
 
     let (n2, other2, _unused_shared, base2) = shared_project_pair("navshared-first-race");
     let fresh_cfg = base2.join("fresh-config");
@@ -79230,6 +79351,243 @@ fn loop_navigator_shared_first_setup_and_concurrent_fresh_config() {
         );
     }
     assert_no_note_journals(&base2);
+    assert!(nav_journals(&[&base2, race_loop_file.parent().unwrap()]).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn loop_navigator_loop_setting_serializes_across_fresh_config_dir() {
+    let (_dir, so) = nav_fault_lib("loopset-fresh");
+    let build_cmd =
+        |n: &Navigator, cfg: &Path, project: &Path, args: &[&str], env_pair: (&str, &str)| {
+            let mut full = vec!["navigate"];
+            full.extend_from_slice(args);
+            let mut command = loop_command(project, &full, true);
+            command
+                .env("HOME", &n.home)
+                .env("XDG_CONFIG_HOME", cfg)
+                .env("XDG_STATE_HOME", n.home.join(".state"))
+                .env("TMPDIR", &n.temp)
+                .env("LD_PRELOAD", test_paths::path_entry(&so))
+                .env(env_pair.0, env_pair.1);
+            command
+        };
+    let read_loop = |loop_file: &Path| -> Value {
+        serde_json::from_slice(&fs::read(loop_file).unwrap()).unwrap()
+    };
+
+    let run_pair = |tag: &str,
+                    inside_shared: bool,
+                    pause_at_shared_index: bool,
+                    args_a: &[&str],
+                    args_b: &[&str]| {
+        let (n, other, _unused_shared, base) = shared_project_pair(tag);
+        let fresh_cfg = base.join("fresh-config");
+        let loop_file = fresh_cfg.join("blt/loop.json");
+        let shared_dir = if inside_shared {
+            fresh_cfg.join("new/shared")
+        } else {
+            base.join("outside-shared")
+        };
+        assert!(!fresh_cfg.exists());
+        assert!(!shared_dir.exists());
+
+        let resolve_args = |args: &[&str]| -> Vec<String> {
+            args.iter()
+                .map(|arg| {
+                    if *arg == "__SHARED__" {
+                        shared_dir.to_string_lossy().into_owned()
+                    } else {
+                        (*arg).to_string()
+                    }
+                })
+                .collect()
+        };
+        let owned_a = resolve_args(args_a);
+        let refs_a: Vec<&str> = owned_a.iter().map(String::as_str).collect();
+        let owned_b = resolve_args(args_b);
+        let refs_b: Vec<&str> = owned_b.iter().map(String::as_str).collect();
+
+        let pause_target = if pause_at_shared_index {
+            shared_dir.join("index.md")
+        } else {
+            loop_file.clone()
+        };
+        let mut p1 = NavChild::spawn(&mut build_cmd(
+            &n,
+            &fresh_cfg,
+            &n.main,
+            &refs_a,
+            ("BLT_TEST_NAV_PAUSE_AT", pause_target.to_str().unwrap()),
+        ));
+        p1.wait_line(b"nav-paused\n");
+        if pause_at_shared_index {
+            assert!(fresh_cfg.is_dir());
+            assert!(!loop_file.parent().unwrap().exists());
+        } else {
+            assert!(loop_file.parent().unwrap().is_dir());
+        }
+        assert!(!loop_file.exists());
+
+        let mut p2 = NavChild::spawn(&mut build_cmd(
+            &n,
+            &fresh_cfg,
+            &other,
+            &refs_b,
+            ("BLT_TEST_NAV_OBSERVE_LOCK", "1"),
+        ));
+        p2.wait_line(b"nav-blocked\n");
+
+        p1.resume();
+        let (code1, out1, err1) = p1.finish();
+        assert_eq!(code1, Some(0), "{tag} p1: {out1}{err1}");
+        let (code2, out2, err2) = p2.finish();
+        assert_eq!(code2, Some(0), "{tag} p2: {out2}{err2}");
+
+        assert!(
+            nav_journals(&[&base, &fresh_cfg, loop_file.parent().unwrap(), &shared_dir]).is_empty()
+        );
+        (n, other, base, shared_dir, read_loop(&loop_file))
+    };
+
+    let (n1, other1, _b1, shared1, json1) = run_pair(
+        "navloopset-shared-in-loop",
+        true,
+        false,
+        &["shared", "__SHARED__"],
+        &["shared", "__SHARED__"],
+    );
+    let shared1_canon = fs::canonicalize(&shared1).unwrap();
+    for project in [n1.main.to_path_buf(), other1] {
+        let key = fs::canonicalize(&project).unwrap();
+        assert_eq!(
+            json1["navigator"][key.to_str().unwrap()]["shared"].as_str(),
+            Some(shared1_canon.to_str().unwrap()),
+            "{json1}"
+        );
+    }
+
+    let (n2, other2, _b2, shared2, json2) = run_pair(
+        "navloopset-shared-in-index",
+        true,
+        true,
+        &["shared", "__SHARED__"],
+        &["shared", "__SHARED__"],
+    );
+    let shared2_canon = fs::canonicalize(&shared2).unwrap();
+    for project in [n2.main.to_path_buf(), other2] {
+        let key = fs::canonicalize(&project).unwrap();
+        assert_eq!(
+            json2["navigator"][key.to_str().unwrap()]["shared"].as_str(),
+            Some(shared2_canon.to_str().unwrap()),
+            "{json2}"
+        );
+    }
+
+    let (n3, other3, _b3, shared3, json3) = run_pair(
+        "navloopset-shared-out",
+        false,
+        false,
+        &["shared", "__SHARED__"],
+        &["shared", "__SHARED__"],
+    );
+    let shared3_canon = fs::canonicalize(&shared3).unwrap();
+    for project in [n3.main.to_path_buf(), other3] {
+        let key = fs::canonicalize(&project).unwrap();
+        assert_eq!(
+            json3["navigator"][key.to_str().unwrap()]["shared"].as_str(),
+            Some(shared3_canon.to_str().unwrap()),
+            "{json3}"
+        );
+    }
+
+    let (n4, other4, _b4, _s4, json4) = run_pair(
+        "navloopset-shared-no",
+        false,
+        false,
+        &["shared", "--no"],
+        &["shared", "--no"],
+    );
+    for project in [n4.main.to_path_buf(), other4] {
+        let key = fs::canonicalize(&project).unwrap();
+        assert_eq!(
+            json4["navigator"][key.to_str().unwrap()]["shared"].as_bool(),
+            Some(false),
+            "{json4}"
+        );
+    }
+
+    let (n5, other5, _b5, _s5, json5) = run_pair(
+        "navloopset-talk",
+        false,
+        false,
+        &["talk", "free"],
+        &["talk", "ask"],
+    );
+    assert_eq!(
+        json5["navigator"][fs::canonicalize(&n5.main).unwrap().to_str().unwrap()]["talk"].as_str(),
+        Some("free"),
+        "{json5}"
+    );
+    assert_eq!(
+        json5["navigator"][fs::canonicalize(&other5).unwrap().to_str().unwrap()]["talk"].as_str(),
+        Some("ask"),
+        "{json5}"
+    );
+
+    let (n6, other6, _unused_shared6, base6) = shared_project_pair("navloopset-kill-recover");
+    let fresh_cfg6 = base6.join("fresh-config");
+    let loop_file6 = fresh_cfg6.join("blt/loop.json");
+    assert!(!fresh_cfg6.exists());
+    let mut p_kill = NavChild::spawn(&mut build_cmd(
+        &n6,
+        &fresh_cfg6,
+        &n6.main,
+        &["shared", "--no"],
+        ("BLT_TEST_NAV_PAUSE_AT", loop_file6.to_str().unwrap()),
+    ));
+    p_kill.wait_line(b"nav-paused\n");
+    assert!(loop_file6.parent().unwrap().is_dir());
+    assert!(!loop_file6.exists());
+    p_kill.kill();
+    assert_eq!(nav_journals(&[&base6]).len(), 1);
+
+    let mut p_rec = NavChild::spawn(&mut build_cmd(
+        &n6,
+        &fresh_cfg6,
+        &n6.main,
+        &["talk", "free"],
+        ("BLT_TEST_NAV_PAUSE_AT", loop_file6.to_str().unwrap()),
+    ));
+    p_rec.wait_line(b"nav-paused\n");
+    assert!(nav_journals(&[&base6]).is_empty());
+
+    let mut p_wait = NavChild::spawn(&mut build_cmd(
+        &n6,
+        &fresh_cfg6,
+        &other6,
+        &["talk", "ask"],
+        ("BLT_TEST_NAV_OBSERVE_LOCK", "1"),
+    ));
+    p_wait.wait_line(b"nav-blocked\n");
+
+    p_rec.resume();
+    let (code_rec, out_rec, err_rec) = p_rec.finish();
+    assert_eq!(code_rec, Some(0), "{out_rec}{err_rec}");
+    let (code_wait, out_wait, err_wait) = p_wait.finish();
+    assert_eq!(code_wait, Some(0), "{out_wait}{err_wait}");
+    let json6 = read_loop(&loop_file6);
+    assert_eq!(
+        json6["navigator"][fs::canonicalize(&n6.main).unwrap().to_str().unwrap()]["talk"].as_str(),
+        Some("free"),
+        "{json6}"
+    );
+    assert_eq!(
+        json6["navigator"][fs::canonicalize(&other6).unwrap().to_str().unwrap()]["talk"].as_str(),
+        Some("ask"),
+        "{json6}"
+    );
+    assert!(nav_journals(&[&base6, loop_file6.parent().unwrap()]).is_empty());
 }
 
 #[cfg(unix)]

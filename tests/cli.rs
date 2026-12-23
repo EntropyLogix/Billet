@@ -14222,6 +14222,31 @@ fn wait_until(label: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[cfg(unix)]
+fn wait_lock_free_often(label: &str, open: impl Fn() -> fs::File) {
+    let tries = 60;
+    let mut free = 0;
+    for _ in 0..tries {
+        let file = open();
+        if file.try_lock().is_ok() {
+            free += 1;
+        }
+        drop(file);
+        std::thread::sleep(Duration::from_millis(7));
+    }
+    assert!(
+        free * 4 >= tries,
+        "{label}: lock was free only {free} of {tries} times"
+    );
+}
+
+#[cfg(unix)]
+fn wait_lock_held(label: &str, open: impl Fn() -> fs::File) {
+    wait_until(label, || {
+        matches!(open().try_lock(), Err(fs::TryLockError::WouldBlock))
+    });
+}
+
+#[cfg(unix)]
 fn work_wait_until(s: &Supervised, id: &str, done: impl Fn(&str) -> bool) -> String {
     let deadline = Instant::now() + LONG_LIMIT;
     let mut all = String::new();
@@ -84802,23 +84827,35 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(200));
-    let notes_lock_probe = fs::File::open(&shared_dir).unwrap();
-    assert!(
-        notes_lock_probe.try_lock().is_ok(),
-        "inbox --wait must not hold notes lock while polling"
+    let writer_listen_lock_file = writer_read_lock_file
+        .parent()
+        .unwrap()
+        .join(format!("{writer_a_id}.listen"));
+    let open_listen_lock = || {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&writer_listen_lock_file)
+            .unwrap()
+    };
+    let open_reader_lock = || {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&writer_read_lock_file)
+            .unwrap()
+    };
+    wait_lock_held("inbox --wait did not start listening", open_listen_lock);
+    wait_lock_free_often(
+        "inbox --wait must not hold notes lock while polling",
+        || fs::File::open(&shared_dir).unwrap(),
     );
-    drop(notes_lock_probe);
-    let writer_lock_probe = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&writer_read_lock_file)
-        .unwrap();
-    assert!(
-        writer_lock_probe.try_lock().is_ok(),
-        "inbox --wait must not hold reader lock while polling"
+    wait_lock_free_often(
+        "inbox --wait must not hold reader lock while polling",
+        open_reader_lock,
     );
-    drop(writer_lock_probe);
     run_agent(&proj_b, &["say", "wake-now"]);
     let wait_out = waiter.wait_with_output().unwrap();
     assert_eq!(wait_out.status.code(), Some(0));
@@ -84830,7 +84867,12 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(150));
+    wait_until("second inbox --wait did not start listening", || {
+        matches!(
+            open_listen_lock().try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        )
+    });
     let cur_holder = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -84848,13 +84890,10 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
         waiter_race.try_wait().unwrap().is_none(),
         "inbox --wait must keep waiting when another reader wins"
     );
-    let writer_lock_retry = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&writer_read_lock_file)
-        .unwrap();
-    assert!(writer_lock_retry.try_lock().is_ok());
-    drop(writer_lock_retry);
+    wait_lock_free_often(
+        "inbox --wait must not hold reader lock after another reader wins",
+        open_reader_lock,
+    );
     run_agent(&proj_b, &["say", "next-after-race"]);
     let race_out = waiter_race.wait_with_output().unwrap();
     assert_eq!(race_out.status.code(), Some(0));

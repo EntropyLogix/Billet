@@ -96,6 +96,9 @@ fn active_agent_sessions(state: &SessionState, agent: &str) -> Option<usize> {
         let Ok(issue) = issue else {
             return None;
         };
+        if issue.file_name() == std::ffi::OsStr::new("navigator") {
+            continue;
+        }
         match issue.file_type() {
             Ok(kind) if kind.is_dir() => {}
             Ok(_) => continue,
@@ -1340,7 +1343,10 @@ pub(crate) fn waiting_questions(root: &Path) -> Vec<Waiting> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Issue, SessionState, StartBlock, pid_running, root_hash, session_failed_start};
+    use super::{
+        Issue, SessionLimits, SessionState, StartBlock, active_agent_sessions, agent_has_room,
+        pid_running, root_hash, session_failed_start,
+    };
     use crate::issue::TestDir;
     use std::fs;
     use std::io::Write;
@@ -1381,6 +1387,73 @@ mod tests {
             dir,
         };
         (issue, state)
+    }
+
+    fn navigator_state(sand: &TestDir) -> (SessionState, std::path::PathBuf) {
+        let project = sand.0.join("state");
+        let state = SessionState {
+            run_file: project.join("012345678a/run"),
+            roles_file: project.join("012345678a/roles"),
+            dir: project.join("012345678a"),
+        };
+        let navigator = project.join("navigator");
+        fs::create_dir_all(&navigator).unwrap();
+        fs::write(navigator.join("sessions"), "claude:nav\t/tmp/nav\n").unwrap();
+        (state, project)
+    }
+
+    #[test]
+    fn session_limit_ignores_the_navigator_sessions_file() {
+        let sand = TestDir::new("navigator-sessions-free");
+        let (state, _) = navigator_state(&sand);
+        let limits = SessionLimits::parse(r#"{"claude": 1}"#);
+        assert_eq!(active_agent_sessions(&state, "claude"), Some(0));
+        assert!(agent_has_room(&state, &limits, "claude"));
+    }
+
+    #[test]
+    fn session_limit_counts_running_issue_sessions_with_a_navigator_sessions_file() {
+        let sand = TestDir::new("navigator-sessions-count");
+        let (state, project) = navigator_state(&sand);
+        let session = project.join("012345678b/sessions/01");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("info"), "agent=claude\n").unwrap();
+        fs::write(session.join("pid"), std::process::id().to_string()).unwrap();
+        let one = SessionLimits::parse(r#"{"claude": 1}"#);
+        let two = SessionLimits::parse(r#"{"claude": 2}"#);
+        assert_eq!(active_agent_sessions(&state, "claude"), Some(1));
+        assert!(!agent_has_room(&state, &one, "claude"));
+        assert!(agent_has_room(&state, &two, "claude"));
+    }
+
+    #[test]
+    fn session_limit_gives_no_room_for_an_issue_with_a_sessions_file() {
+        let sand = TestDir::new("navigator-sessions-file");
+        let (state, project) = navigator_state(&sand);
+        let issue = project.join("012345678b");
+        fs::create_dir_all(&issue).unwrap();
+        fs::write(issue.join("sessions"), "not a directory\n").unwrap();
+        let limits = SessionLimits::parse(r#"{"claude": 1}"#);
+        assert_eq!(active_agent_sessions(&state, "claude"), None);
+        assert!(!agent_has_room(&state, &limits, "claude"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn session_limit_gives_no_room_for_an_issue_with_an_unreadable_sessions_dir() {
+        use std::os::unix::fs::PermissionsExt;
+        let sand = TestDir::new("navigator-sessions-dir");
+        let (state, project) = navigator_state(&sand);
+        let sessions = project.join("012345678b/sessions");
+        let session = sessions.join("01");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("info"), "agent=claude\n").unwrap();
+        fs::write(session.join("pid"), std::process::id().to_string()).unwrap();
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o000)).unwrap();
+        let limits = SessionLimits::parse(r#"{"claude": 1}"#);
+        assert_eq!(active_agent_sessions(&state, "claude"), None);
+        assert!(!agent_has_room(&state, &limits, "claude"));
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[cfg(unix)]

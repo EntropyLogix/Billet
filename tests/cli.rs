@@ -21633,6 +21633,10 @@ fn loop_session_one_profile_and_role_options() {
     let main_profile = profile_json(
         r#"{"agent": "claude", "model": "sonnet", "effort": "medium"}"#,
         "claude",
+    )
+    .replace(
+        r#""designer":"#,
+        r#""sessions": {"claude": 1, "codex": 1}, "designer":"#,
     );
     let alt_profile = profile_json(
         r#"{"agent": "codex", "model": "gpt-alt", "effort": "high"}"#,
@@ -21645,6 +21649,10 @@ fn loop_session_one_profile_and_role_options() {
     .replace(
         r#""closer":"#,
         r#""gate": {"agent": "codex", "model": "gate-alt", "effort": "low"}, "closer":"#,
+    )
+    .replace(
+        r#""designer":"#,
+        r#""sessions": {"claude": 1, "codex": 1}, "designer":"#,
     );
     let loop_json = format!(
         r#"{{"invoke": "session", "supervisor": {{
@@ -21658,6 +21666,7 @@ fn loop_session_one_profile_and_role_options() {
         }}}}"#
     );
     s.write_loop_file(&loop_json);
+    write_navigator_sessions(&s);
 
     s.refused(&["session", "one", &id, "dev", "--profile"], &[], usage);
     s.refused(&["session", "one", &id, "dev", "--profile", ""], &[], usage);
@@ -70972,6 +70981,7 @@ fn loop_engine_session_limit_waits_then_starts() {
     set_profile_value(&s, |profile| {
         profile["supervisor"]["profiles"]["one"]["sessions"] = json!({"claude": 1});
     });
+    write_navigator_sessions(&s);
     let first = s.add("Limit first");
     let second = s.add("Limit second");
     cruise_prepare(&s, &first);
@@ -71401,6 +71411,7 @@ fn loop_engine_session_limit_work_waits_then_starts() {
             "preparation: designer not needed, architect not needed, contract audit not needed, auditors lead: small",
         ]);
     }
+    write_navigator_sessions(&s);
     let header = s.ok(&["work", &first], &[("CRUISE_SLEEP", "dev:2")]);
     assert!(
         header.contains("Stops:   the supervisor answers the stops"),
@@ -71536,6 +71547,7 @@ fn loop_engine_session_limit_counts_manual_session_start() {
     });
     let first = s.add("Engine active");
     cruise_prepare(&s, &first);
+    write_navigator_sessions(&s);
     let header = s.ok(&["work", &first], &[("CRUISE_SLEEP", "dev:30")]);
     assert!(
         header.contains("Stops:   the supervisor answers the stops"),
@@ -72771,6 +72783,17 @@ fn state_root_of(s: &Supervised) -> PathBuf {
 #[cfg(unix)]
 fn state_dir_of(s: &Supervised, id: &str) -> PathBuf {
     state_root_of(s).join(key_of(&s.main, id))
+}
+
+#[cfg(unix)]
+fn write_navigator_sessions(s: &Supervised) {
+    let dir = state_root_of(s).join("navigator");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("sessions"),
+        "claude:nav-session\t/tmp/nav-transcript.jsonl\n",
+    )
+    .unwrap();
 }
 
 #[cfg(unix)]

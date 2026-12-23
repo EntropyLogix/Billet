@@ -5,6 +5,7 @@ mod commit;
 mod edits;
 mod model;
 mod save;
+mod talk;
 mod views;
 
 use crate::config::{self, ChannelSetting, LoopFile, ProjectConfig, SharedNotes};
@@ -747,6 +748,7 @@ struct Nav {
     meta: Option<Meta>,
     shared: bool,
     quiet: bool,
+    talk: Option<Option<talk::TalkOption>>,
 }
 
 fn not_made(path: &[u8], nav: &Nav) -> u8 {
@@ -2260,7 +2262,11 @@ impl Nav {
     }
 
     fn start(&mut self) -> R<()> {
+        let talk = self.talk_before(false)?;
         self.print_start()?;
+        if let Some(talk) = talk {
+            self.emit(talk.as_bytes());
+        }
         if let Some(id) = save::current_session_id() {
             save::mark_start(&self.root_path, &id);
         }
@@ -2723,6 +2729,20 @@ impl Nav {
         Ok(())
     }
 
+    fn talk_option(&self, load: bool) -> Option<talk::TalkOption> {
+        let setting = || {
+            self.loop_file
+                .navigator_load_talk(&self.root)
+                .and_then(|value| talk::parse_option(value.as_bytes()))
+        };
+        match self.talk {
+            Some(Some(option)) => Some(option),
+            Some(None) => Some(setting().unwrap_or(talk::TalkOption::Days(1))),
+            None if load => setting(),
+            None => None,
+        }
+    }
+
     fn commit_command(&mut self) -> R<()> {
         self.need_dir()?;
         self.layout(true)?;
@@ -3000,6 +3020,7 @@ fn load_nav(
         meta: None,
         shared: false,
         quiet: false,
+        talk: None,
     };
     let entry = nav
         .loop_file
@@ -3052,7 +3073,46 @@ fn load_nav(
 }
 
 fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
-    let raw_bytes: Vec<Vec<u8>> = args.iter().map(|a| a.as_encoded_bytes().to_vec()).collect();
+    let input: Vec<Vec<u8>> = args.iter().map(|a| a.as_encoded_bytes().to_vec()).collect();
+    let mut raw_bytes: Vec<Vec<u8>> = Vec::new();
+    let mut talk_value = None;
+    let mut words = input.iter().peekable();
+    while let Some(word) = words.next() {
+        let here = raw_bytes.first().is_none_or(|first| first == b"load");
+        if word != b"--talk" || !here {
+            raw_bytes.push(word.clone());
+            continue;
+        }
+        if talk_value.is_some() {
+            return Err(deny(&[b"--talk is given two times.", USAGE]));
+        }
+        let value = words.next_if(|next| !next.starts_with(b"--"));
+        talk_value = Some(match value {
+            Some(value) => Some(talk::parse_option(value).ok_or_else(|| {
+                deny(&[
+                    &cat(&[
+                        b"unknown --talk value ",
+                        value,
+                        b"; use Nd (N 1 or more) or all.",
+                    ]),
+                    USAGE,
+                ])
+            })?),
+            None => None,
+        });
+    }
+    if talk_value.is_some() && raw_bytes.first().is_some_and(|first| first != b"load") {
+        return Err(deny(&[
+            b"--talk works only with navigate and navigate load.",
+            USAGE,
+        ]));
+    }
+    if talk_value.is_some() && raw_bytes.iter().any(|word| word == b"--list") {
+        return Err(deny(&[
+            b"--talk does not work with navigate load --list.",
+            USAGE,
+        ]));
+    }
     let here = issue::working_dir_and_tools()?;
     let (root_path, blt_dir) = issue::locate(&here)?;
     if let Some((first, rest)) = raw_bytes.split_first()
@@ -3092,6 +3152,7 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
         }
     }
     let mut nav = load_nav(&raw_bytes, self_path, &root_path, blt_dir.as_deref(), false)?;
+    nav.talk = talk_value;
     let channel_command = raw_bytes
         .first()
         .is_some_and(|word| matches!(word.as_slice(), b"say" | b"inbox"));
@@ -3346,6 +3407,7 @@ mod tests {
             meta: None,
             shared: false,
             quiet: false,
+            talk: None,
         }
     }
 

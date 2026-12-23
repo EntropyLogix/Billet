@@ -32843,6 +32843,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "session probe AGENT MODEL EFFORT",
             "navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]]",
             "navigate cruise stop [ID...]",
+            "navigate --talk [Nd|all]",
             "navigate make",
             "navigate place DIR",
             "navigate shared DIR",
@@ -32894,7 +32895,7 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate pause",
             "navigate resume",
             "navigate save [INSTRUCTION]",
-            "navigate load [N]",
+            "navigate load [N] [--talk [Nd|all]]",
             "navigate load --list",
         ]
     );
@@ -57360,7 +57361,9 @@ fn loop_navigator_role_text_and_docs() {
     );
     assert!(flat_role.contains("navigate save"), "{role}");
     assert!(
-        flat_role.contains("tell the person to start a new session with `{{LOOP}} navigate load`."),
+        flat_role.contains(
+            "tell the person to start a new session with `{{LOOP}} navigate load --talk`."
+        ),
         "{role}"
     );
     assert!(
@@ -57373,7 +57376,7 @@ fn loop_navigator_role_text_and_docs() {
         "{role}"
     );
     assert!(
-        flat_role.contains("After a compaction (your agent replaced the earlier talk with a summary), run `{{LOOP}} navigate` again before other work and read its output, as at a start. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
+        flat_role.contains("After a compaction (your agent replaced the earlier talk with a summary), run `{{LOOP}} navigate --talk` before other work and read its output and the talk files it names, as at a start. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
         "{role}"
     );
     let role_profile_at = flat_role
@@ -57516,7 +57519,7 @@ fn loop_navigator_role_text_and_docs() {
         "{nav_out}"
     );
     assert!(
-        flat_nav.contains("After a compaction (your agent replaced the earlier talk with a summary), run `blt-loop navigate` again before other work and read its output, as at a start. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
+        flat_nav.contains("After a compaction (your agent replaced the earlier talk with a summary), run `blt-loop navigate --talk` before other work and read its output and the talk files it names, as at a start. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
         "{nav_out}"
     );
     let nav_profile_at = flat_nav
@@ -57664,7 +57667,7 @@ fn loop_navigator_role_text_and_docs() {
         "CHAPTER.TOPIC",
         "CHAPTER.T3",
         "warns first that role work fills the navigator's context",
-        "After a compaction, the navigator runs `blt-loop navigate` again before other work, reads its output and the decisions that the work needs, and puts this rule in the compaction summary when it helps to write one. The talk goes on: the navigator decides what to tell the person.",
+        "After a compaction, the navigator runs `blt-loop navigate --talk` before other work, reads its output, the talk files and the decisions that the work needs, and puts this rule in the compaction summary when it helps to write one. The talk goes on: the navigator decides what to tell the person.",
         "Set it below the cache time of your model so the cache stays warm and the next call does not pay for the whole context again.",
         "`use general` also fixes a bad `current.md`",
         "Closing or removing the current chapter selects `general`",
@@ -58257,7 +58260,7 @@ fn loop_navigator_brainstorm_list_show_reopen_remove() {
     assert!(shown.contains("State: open"), "{shown}");
     let bad_usage = n.refused_day(&["brainstorm", "pricing", "--history"], day3, None);
     assert!(
-        bad_usage.starts_with("blt-loop: usage: blt-loop navigate, or "),
+        bad_usage.starts_with("blt-loop: usage: blt-loop navigate [--talk [Nd|all]], or "),
         "{bad_usage}"
     );
     assert!(
@@ -58899,7 +58902,7 @@ fn loop_navigator_save_and_load_claude_session() {
     assert!(err.is_empty(), "{err}");
     assert!(out.contains("Saved navigator state 1: "), "{out}");
     assert!(
-        out.contains("Next: start a new session with blt-loop navigate load\n"),
+        out.contains("Next: start a new session with blt-loop navigate load --talk\n"),
         "{out}"
     );
     assert_eq!(
@@ -59030,6 +59033,649 @@ fn loop_navigator_save_and_load_claude_session() {
     assert_eq!(code, Some(0), "{err}");
     assert!(!out.contains("Role:  navigator\n"), "{out}");
     assert_eq!(out, format!("--- saved state 2 ---\n\n{saved2}"), "{out}");
+}
+
+#[cfg(unix)]
+fn talk_transcript(n: &Navigator, sid: &str, lines: &[(&str, &str, &str, &str)]) -> PathBuf {
+    let path = n.home.join(format!("claude/projects/project/{sid}.jsonl"));
+    let records: Vec<Value> = lines
+        .iter()
+        .map(|(id, time, role, text)| {
+            json!({"type": role, "uuid": id, "timestamp": time, "sessionId": sid,
+                   "message": {"role": role, "content": [{"type": "text", "text": text}]}})
+        })
+        .collect();
+    nav_write_jsonl(&path, &records);
+    path
+}
+
+#[cfg(unix)]
+fn talk_run(
+    n: &Navigator,
+    args: &[&str],
+    sid: Option<&str>,
+    extra: &[(&str, &str)],
+) -> (Option<i32>, String, String) {
+    let claude = n.home.join("claude");
+    let mut env = vec![
+        ("TZ", "UTC"),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ];
+    if let Some(sid) = sid {
+        env.push(("CLAUDECODE", "1"));
+        env.push(("CLAUDE_CODE_SESSION_ID", sid));
+    }
+    env.extend_from_slice(extra);
+    nav_run_env(n, args, &env)
+}
+
+#[cfg(unix)]
+fn talk_ok(n: &Navigator, args: &[&str], sid: Option<&str>) -> String {
+    let (code, out, err) = talk_run(n, args, sid, &[]);
+    assert_eq!(code, Some(0), "{args:?}: {err}");
+    assert!(err.is_empty(), "{args:?}: {err}");
+    out
+}
+
+#[cfg(unix)]
+fn talk_state(n: &Navigator) -> PathBuf {
+    let mut found = Vec::new();
+    files_named(&n.home.join(".state"), "sessions", &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    found[0].parent().unwrap().to_path_buf()
+}
+
+#[cfg(unix)]
+fn talk_listed(out: &str) -> Vec<String> {
+    let talk = &out[out
+        .find("\n--- talk ---\n")
+        .unwrap_or_else(|| panic!("{out}"))..];
+    talk.lines()
+        .filter_map(|line| line.strip_prefix("- "))
+        .filter(|line| line.contains("/talks/") && line.ends_with(" lines)"))
+        .map(|line| {
+            let path = &line[..line.find(" (").unwrap()];
+            path.rsplit('/').next().unwrap().to_string()
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_save_writes_private_talk_files_and_registers() {
+    let (n, _git) = Navigator::new("navtalksave");
+    n.ok(&["make"]);
+    let transcript = talk_transcript(
+        &n,
+        "s1",
+        &[
+            ("u1", "2026-12-15T10:00:00Z", "user", "words of day one"),
+            (
+                "a1",
+                "2026-12-15T10:01:00Z",
+                "assistant",
+                "reply of day one",
+            ),
+            ("u2", "2026-12-16T09:30:00Z", "user", "words of day two"),
+        ],
+    );
+    talk_ok(&n, &["save"], Some("s1"));
+    let state = talk_state(&n);
+    assert_eq!(
+        fs::read_to_string(state.join("sessions")).unwrap(),
+        format!("claude:s1\t{}\n", transcript.display())
+    );
+    assert_eq!(mode_of(&state.join("sessions")), 0o600);
+    let talks = state.join("talks");
+    assert_eq!(mode_of(&talks), 0o700);
+    let one = talks.join("2026-12-15-claude-s1.md");
+    let two = talks.join("2026-12-16-claude-s1.md");
+    assert_eq!(
+        fs::read_to_string(&one).unwrap(),
+        "# 2026-12-15\n\n## 10:00 person\nwords of day one\n\n## 10:01 navigator\nreply of day one\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&two).unwrap(),
+        "# 2026-12-16\n\n## 09:30 person\nwords of day two\n"
+    );
+    assert_eq!(mode_of(&one), 0o600);
+    assert_eq!(mode_of(&two), 0o600);
+    for _ in 0..11 {
+        talk_ok(&n, &["save"], Some("s1"));
+    }
+    let mut saved = Vec::new();
+    files_named(&state, "1.txt", &mut saved);
+    assert!(saved.is_empty(), "prune kept state 1");
+    files_named(&state, "12.txt", &mut saved);
+    assert_eq!(saved.len(), 1);
+    assert!(one.is_file() && two.is_file());
+    let names: Vec<String> = fs::read_dir(&talks)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+
+    talk_transcript(
+        &n,
+        "role1",
+        &[("r1", "2026-12-16T11:00:00Z", "user", "role words")],
+    );
+    let (code, _, err) = talk_run(
+        &n,
+        &["save"],
+        Some("role1"),
+        &[("BLT_LOOP_SUPERVISED", "1")],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let (code, _, err) = talk_run(
+        &n,
+        &["load", "--talk"],
+        Some("role1"),
+        &[("BLT_LOOP_SUPERVISED", "1")],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        fs::read_to_string(state.join("sessions")).unwrap(),
+        format!("claude:s1\t{}\n", transcript.display())
+    );
+    assert!(!talks.join("2026-12-16-claude-role1.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_role_session_is_not_started_or_registered() {
+    let (n, _git) = Navigator::new("navtalkrole");
+    n.ok(&["make"]);
+    talk_transcript(
+        &n,
+        "role1",
+        &[("r1", "2026-12-16T11:00:00Z", "user", "role words")],
+    );
+    talk_transcript(
+        &n,
+        "s1",
+        &[("u1", "2026-12-15T10:00:00Z", "user", "person words")],
+    );
+    talk_ok(&n, &["save"], Some("s1"));
+    let state = talk_state(&n);
+    let before = fs::read_to_string(state.join("sessions")).unwrap();
+    let env = [("BLT_LOOP_SUPERVISED", "1")];
+    for args in [&[][..], &["save"], &["load", "--talk"]] {
+        let (code, out, err) = talk_run(&n, args, Some("role1"), &env);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(!out.contains("-role1.md"), "{out}");
+    }
+    assert!(!state.join("started").exists());
+    assert_eq!(fs::read_to_string(state.join("sessions")).unwrap(), before);
+    talk_ok(&n, &["load", "--talk", "all"], None);
+    talk_ok(&n, &["--talk", "all"], None);
+    assert!(!state.join("started").exists());
+    assert_eq!(fs::read_to_string(state.join("sessions")).unwrap(), before);
+    let talks = state.join("talks");
+    if talks.exists() {
+        for entry in fs::read_dir(&talks).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(!name.contains("role1"), "{name}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_options_and_setting() {
+    let (n, _git) = Navigator::new("navtalkopts");
+    n.ok(&["make"]);
+    talk_transcript(
+        &n,
+        "s1",
+        &[
+            ("u1", "2026-12-10T10:00:00Z", "user", "s1 on the tenth"),
+            ("u2", "2026-12-12T09:00:00Z", "user", "s1 on the twelfth"),
+        ],
+    );
+    talk_transcript(
+        &n,
+        "s2",
+        &[
+            ("v1", "2026-12-12T08:00:00Z", "user", "s2 on the twelfth"),
+            ("v2", "2026-12-16T10:00:00Z", "user", "s2 on the sixteenth"),
+        ],
+    );
+    talk_ok(&n, &["save"], Some("s1"));
+    talk_ok(&n, &["save"], Some("s2"));
+    let state = talk_state(&n);
+    let talks = state.join("talks");
+    let file = |name: &str| talks.join(name).display().to_string();
+    let start = talk_ok(&n, &[], None);
+    assert!(!start.contains("--- talk ---"), "{start}");
+    let saved = fs::read_to_string(state.join("2.txt")).unwrap();
+    let plain = talk_ok(&n, &["load"], None);
+    assert_eq!(plain, format!("{start}--- saved state 2 ---\n\n{saved}"));
+
+    let one = talk_ok(&n, &["load", "--talk"], None);
+    assert!(
+        one.starts_with(&format!(
+            "{start}--- saved state 2 ---\n\n{saved}\n--- talk ---\n"
+        )),
+        "{one}"
+    );
+    assert_eq!(talk_listed(&one), ["2026-12-16-claude-s2.md"]);
+    assert!(
+        one.ends_with(&format!(
+            "Older days, not loaded:\n- 2026-12-10: {}\n- 2026-12-12: {}, {}\n",
+            file("2026-12-10-claude-s1.md"),
+            file("2026-12-12-claude-s2.md"),
+            file("2026-12-12-claude-s1.md")
+        )),
+        "{one}"
+    );
+    let section = &one[one.find("\n--- talk ---\n").unwrap()..];
+    for words in ["s1 on the", "s2 on the"] {
+        assert!(!section.contains(words), "{one}");
+    }
+    let total: usize = ["2026-12-16-claude-s2.md"]
+        .iter()
+        .map(|name| fs::read(talks.join(name)).unwrap().len())
+        .sum();
+    assert!(
+        one.contains(&format!("\nTalk: {} KB, 4 lines\n", total.div_ceil(1024))),
+        "{one}"
+    );
+    assert_eq!(talk_ok(&n, &["load", "--talk", "1d"], None), one);
+    assert_eq!(
+        talk_listed(&talk_ok(&n, &["load", "--talk", "2d"], None)),
+        [
+            "2026-12-12-claude-s2.md",
+            "2026-12-12-claude-s1.md",
+            "2026-12-16-claude-s2.md"
+        ]
+    );
+    let every = [
+        "2026-12-10-claude-s1.md",
+        "2026-12-12-claude-s2.md",
+        "2026-12-12-claude-s1.md",
+        "2026-12-16-claude-s2.md",
+    ];
+    for args in [
+        &["load", "--talk", "all"][..],
+        &["load", "2", "--talk", "9d"],
+        &["load", "--talk", "all", "2"],
+    ] {
+        let out = talk_ok(&n, args, None);
+        assert_eq!(talk_listed(&out), every, "{args:?}");
+        assert!(!out.contains("Older days"), "{out}");
+    }
+    let started = talk_ok(&n, &["--talk", "2d"], None);
+    assert!(started.starts_with(&start), "{started}");
+    assert!(!started.contains("--- saved state"), "{started}");
+    assert_eq!(talk_listed(&started).len(), 3);
+
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    let setting = |value: &str| {
+        fs::write(
+            n.loop_file(),
+            json!({"navigator": {n.main.display().to_string(): {"load_talk": value}}}).to_string(),
+        )
+        .unwrap();
+    };
+    setting("2d");
+    let start = talk_ok(&n, &[], None);
+    assert!(!start.contains("--- talk ---"), "{start}");
+    assert_eq!(talk_listed(&talk_ok(&n, &["load"], None)).len(), 3);
+    assert_eq!(
+        talk_listed(&talk_ok(&n, &["load", "--talk"], None)).len(),
+        3
+    );
+    assert_eq!(talk_listed(&talk_ok(&n, &["--talk"], None)).len(), 3);
+    assert_eq!(
+        talk_listed(&talk_ok(&n, &["load", "--talk", "1d"], None)).len(),
+        1
+    );
+    setting("all");
+    assert_eq!(talk_listed(&talk_ok(&n, &["load"], None)), every);
+
+    let (code, out, err) = talk_run(&n, &["load", "--talk", "0d"], None, &[]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(
+        err.starts_with("blt-loop: unknown --talk value 0d; use Nd (N 1 or more) or all.\n"),
+        "{err}"
+    );
+    let (code, out, err) = talk_run(&n, &["--talk", "1d", "show", "x"], None, &[]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(
+        err.starts_with("blt-loop: --talk works only with navigate and navigate load.\n"),
+        "{err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_option_is_strict() {
+    let (n, _git) = Navigator::new("navtalkstrict");
+    n.ok(&["make"]);
+    talk_transcript(&n, "s1", &[("u1", "2026-12-16T10:00:00Z", "user", "words")]);
+    talk_ok(&n, &["save"], Some("s1"));
+    talk_ok(&n, &["save"], Some("s1"));
+    for (args, error) in [
+        (
+            &["load", "--talk", "2"][..],
+            "unknown --talk value 2; use Nd (N 1 or more) or all.",
+        ),
+        (
+            &["--talk", "last"],
+            "unknown --talk value last; use Nd (N 1 or more) or all.",
+        ),
+        (
+            &["--talk", "1D"],
+            "unknown --talk value 1D; use Nd (N 1 or more) or all.",
+        ),
+        (
+            &["load", "--talk", "foo"],
+            "unknown --talk value foo; use Nd (N 1 or more) or all.",
+        ),
+        (
+            &["--talk", "-1d"],
+            "unknown --talk value -1d; use Nd (N 1 or more) or all.",
+        ),
+        (
+            &["--talk", "1d", "--talk", "2d"],
+            "--talk is given two times.",
+        ),
+        (&["load", "--talk", "--talk"], "--talk is given two times."),
+        (
+            &["load", "--list", "--talk", "all"],
+            "--talk does not work with navigate load --list.",
+        ),
+        (
+            &["load", "--talk", "--list"],
+            "--talk does not work with navigate load --list.",
+        ),
+    ] {
+        let (code, out, err) = talk_run(&n, args, None, &[]);
+        assert_eq!(code, Some(2), "{args:?}: {out}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(
+            err.starts_with(&format!("blt-loop: {error}\n")),
+            "{args:?}: {err}"
+        );
+    }
+    let out = talk_ok(&n, &["load", "2", "--talk", "1d"], None);
+    assert!(out.contains("--- talk ---"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_comes_back_after_removal() {
+    let (n, _git) = Navigator::new("navtalkback");
+    n.ok(&["make"]);
+    talk_transcript(&n, "s1", &[("u1", "2026-12-16T10:00:00Z", "user", "words")]);
+    talk_ok(&n, &["save"], Some("s1"));
+    let state = talk_state(&n);
+    let remove = || {
+        fs::remove_dir_all(state.join("talks")).unwrap();
+        fs::remove_file(state.join("sessions")).unwrap();
+        let _ = fs::remove_file(state.join("started"));
+    };
+    remove();
+    talk_ok(&n, &["save"], Some("s1"));
+    assert!(state.join("talks/2026-12-16-claude-s1.md").is_file());
+    remove();
+    let out = talk_ok(&n, &["--talk"], Some("s1"));
+    assert!(talk_listed(&out).is_empty(), "{out}");
+    let out = talk_ok(&n, &["--talk"], Some("s1"));
+    assert_eq!(talk_listed(&out), ["2026-12-16-claude-s1.md"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_keeps_a_register_it_cannot_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (n, _git) = Navigator::new("navtalkunread");
+    n.ok(&["make"]);
+    for sid in ["s1", "s2"] {
+        talk_transcript(&n, sid, &[("u1", "2026-12-16T10:00:00Z", "user", "words")]);
+        talk_ok(&n, &["save"], Some(sid));
+    }
+    let file = talk_state(&n).join("sessions");
+    let before = fs::read(&file).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&file).is_ok() {
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        return;
+    }
+    talk_transcript(&n, "s3", &[("v1", "2026-12-16T11:00:00Z", "user", "new")]);
+    for args in [&["save"][..], &["load"], &["--talk"]] {
+        let (code, out, err) = talk_run(&n, args, Some("s3"), &[]);
+        assert_eq!(code, Some(2), "{args:?}: {out}");
+        assert!(
+            err.starts_with("blt-loop: cannot read or write the navigator talk in "),
+            "{args:?}: {err}"
+        );
+    }
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_without_saved_state_comes_before_next() {
+    let (n, _git) = Navigator::new("navtalknostate");
+    n.ok(&["make"]);
+    assert_eq!(
+        talk_ok(&n, &["load"], None),
+        "No saved navigator states.\nNext: blt-loop navigate save\n"
+    );
+    talk_transcript(
+        &n,
+        "s1",
+        &[("u1", "2026-12-16T10:00:00Z", "user", "never saved words")],
+    );
+    let first = talk_ok(&n, &[], Some("s1"));
+    assert!(!first.contains("--- talk ---"), "{first}");
+    assert!(!talk_state(&n).join("talks").exists());
+    let start = talk_ok(&n, &[], None);
+    let out = talk_ok(&n, &["load", "--talk"], None);
+    assert!(
+        out.starts_with(&format!(
+            "{start}No saved navigator states.\n\n--- talk ---\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.ends_with(" lines)\nNext: blt-loop navigate save\n"),
+        "{out}"
+    );
+    assert_eq!(talk_listed(&out), ["2026-12-16-claude-s1.md"]);
+    assert!(!out.contains("never saved words"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_counts_the_current_session_only_when_registered_before() {
+    let (n, _git) = Navigator::new("navtalknow");
+    n.ok(&["make"]);
+    talk_transcript(
+        &n,
+        "s1",
+        &[("u1", "2026-12-15T10:00:00Z", "user", "old session")],
+    );
+    talk_ok(&n, &["save"], Some("s1"));
+    talk_transcript(
+        &n,
+        "s2",
+        &[("v1", "2026-12-16T10:00:00Z", "user", "own first line")],
+    );
+    let out = talk_ok(&n, &["--talk", "all"], Some("s2"));
+    assert_eq!(talk_listed(&out), ["2026-12-15-claude-s1.md"]);
+    let state = talk_state(&n);
+    let rows = fs::read_to_string(state.join("sessions")).unwrap();
+    assert!(
+        rows.starts_with("claude:s1\t") && rows.contains("\nclaude:s2\t"),
+        "{rows}"
+    );
+    let out = talk_ok(&n, &["--talk", "all"], Some("s2"));
+    assert_eq!(
+        talk_listed(&out),
+        ["2026-12-15-claude-s1.md", "2026-12-16-claude-s2.md"]
+    );
+    talk_transcript(
+        &n,
+        "s4",
+        &[("w1", "2026-12-16T11:00:00Z", "user", "load session")],
+    );
+    talk_ok(&n, &["load"], Some("s4"));
+    let rows = fs::read_to_string(state.join("sessions")).unwrap();
+    assert!(rows.contains("\nclaude:s4\t"), "{rows}");
+
+    fs::remove_file(state.join("sessions")).unwrap();
+    fs::remove_dir_all(state.join("talks")).unwrap();
+    fs::write(state.join("started"), "claude:s1\n").unwrap();
+    talk_transcript(
+        &n,
+        "s3",
+        &[("x1", "2026-12-17T10:00:00Z", "user", "third session")],
+    );
+    let out = talk_ok(&n, &["load", "--talk", "all"], Some("s3"));
+    assert_eq!(talk_listed(&out), ["2026-12-15-claude-s1.md"]);
+    let rows = fs::read_to_string(state.join("sessions")).unwrap();
+    assert!(
+        rows.starts_with("claude:s1\t") && rows.contains("\nclaude:s3\t"),
+        "{rows}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_names_missing_sessions_and_goes_on() {
+    let (n, _git) = Navigator::new("navtalkmissing");
+    n.ok(&["make"]);
+    let good = talk_transcript(
+        &n,
+        "good",
+        &[("g1", "2026-12-16T10:00:00Z", "user", "good words")],
+    );
+    talk_ok(&n, &["save"], Some("good"));
+    let state = talk_state(&n);
+    fs::remove_dir_all(state.join("talks")).unwrap();
+    let bad = talk_transcript(
+        &n,
+        "bad",
+        &[("b1", "2026-12-16T09:00:00Z", "user", "bad words")],
+    );
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = fs::File::open(&bad).is_err();
+    let talks = state.join("talks");
+    fs::create_dir_all(&talks).unwrap();
+    fs::write(
+        talks.join("2026-12-14-claude-kept.md"),
+        "# 2026-12-14\n\n## 10:00 person\nkept\n",
+    )
+    .unwrap();
+    fs::write(
+        state.join("sessions"),
+        format!(
+            "claude:bad\t{}\nopencode:o1\t\nclaude:missing\t/nowhere/missing.jsonl\nclaude:kept\t/nowhere/kept.jsonl\nclaude:good\t{}\n",
+            bad.display(),
+            good.display()
+        ),
+    )
+    .unwrap();
+    let out = talk_ok(&n, &["load", "--talk", "all"], None);
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        talk_listed(&out),
+        ["2026-12-14-claude-kept.md", "2026-12-16-claude-good.md"]
+    );
+    if unreadable {
+        assert!(
+            out.contains("\nMissing: claude:bad: transcript not readable ("),
+            "{out}"
+        );
+    }
+    assert!(
+        out.contains("\nMissing: opencode:o1: no transcript reader for opencode\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\nMissing: claude:missing: no transcript and no talk file\n"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("Missing: claude:kept") && !out.contains("Missing: claude:good"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_days_follow_the_local_time_zone() {
+    let (n, _git) = Navigator::new("navtalktz");
+    n.ok(&["make"]);
+    talk_transcript(
+        &n,
+        "s1",
+        &[
+            ("u1", "2026-03-08T04:30:00Z", "user", "late evening"),
+            ("u2", "2026-03-08T06:30:00Z", "user", "before the change"),
+            ("u3", "2026-03-08T07:30:00Z", "user", "after the change"),
+        ],
+    );
+    let (code, _, err) = talk_run(&n, &["save"], Some("s1"), &[("TZ", "America/New_York")]);
+    assert_eq!(code, Some(0), "{err}");
+    let talks = talk_state(&n).join("talks");
+    assert_eq!(
+        fs::read_to_string(talks.join("2026-03-07-claude-s1.md")).unwrap(),
+        "# 2026-03-07\n\n## 23:30 person\nlate evening\n"
+    );
+    assert_eq!(
+        fs::read_to_string(talks.join("2026-03-08-claude-s1.md")).unwrap(),
+        "# 2026-03-08\n\n## 01:30 person\nbefore the change\n\n## 03:30 person\nafter the change\n"
+    );
+    fs::remove_dir_all(&talks).unwrap();
+    let (code, _, err) = talk_run(&n, &["save"], Some("s1"), &[("TZ", "Europe/Warsaw")]);
+    assert_eq!(code, Some(0), "{err}");
+    let names: Vec<String> = fs::read_dir(&talks)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["2026-03-08-claude-s1.md"]);
+    assert_eq!(
+        fs::read_to_string(talks.join("2026-03-08-claude-s1.md")).unwrap(),
+        "# 2026-03-08\n\n## 05:30 person\nlate evening\n\n## 07:30 person\nbefore the change\n\n## 08:30 person\nafter the change\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_talk_help_and_loop_file_check() {
+    let (n, _git) = Navigator::new("navtalkhelp");
+    for args in [&["--help"][..], &["load", "--help"]] {
+        let out = n.ok(args);
+        assert!(out.contains("[--talk [Nd|all]]"), "{args:?}: {out}");
+        assert!(
+            out.contains("load_talk of the loop file, else 1d"),
+            "{args:?}: {out}"
+        );
+    }
+    n.ok(&["make"]);
+    fs::create_dir_all(n.loop_file().parent().unwrap()).unwrap();
+    fs::write(
+        n.loop_file(),
+        json!({"navigator": {n.main.display().to_string(): {"load_talk": "0d"}}}).to_string(),
+    )
+    .unwrap();
+    let out = n.ok(&[]);
+    assert!(
+        out.contains(".load_talk: unknown value \"0d\"; use \"Nd\" or \"all\"\n"),
+        "{out}"
+    );
 }
 
 #[cfg(unix)]

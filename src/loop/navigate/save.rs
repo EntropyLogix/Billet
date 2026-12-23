@@ -1,4 +1,4 @@
-use super::{Nav, R, cat, deny};
+use super::{Nav, R, cat, deny, talk};
 use crate::session;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -2028,7 +2028,7 @@ fn branch_at(dir: &Path) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn state_dir(root: &Path) -> PathBuf {
+pub(super) fn state_dir(root: &Path) -> PathBuf {
     let scope = crate::session_state::root_hash(root).unwrap_or_else(|| path_hash(root));
     crate::session_state::state_root()
         .join("blt-loop")
@@ -2051,11 +2051,41 @@ pub(super) fn current_session_id() -> Option<String> {
     (!value.is_empty()).then(|| format!("{agent}:{value}"))
 }
 
+pub(super) fn find_transcript(agent: &str, sid: Option<&str>) -> Option<PathBuf> {
+    let current_dir = env::current_dir().unwrap_or_default();
+    match agent {
+        "claude" => find_claude(sid, &current_dir),
+        "codex" => find_codex(sid, &current_dir),
+        "agy" => find_agy(sid, &current_dir),
+        _ => None,
+    }
+}
+
+fn role_session() -> bool {
+    env::var_os("BLT_LOOP_SUPERVISED").is_some_and(|value| value == "1")
+}
+
+pub(super) fn current_session() -> Option<talk::Session> {
+    if role_session() {
+        return None;
+    }
+    let id = current_session_id()?;
+    let (agent, sid) = id.split_once(':')?;
+    Some(talk::Session {
+        agent: agent.to_string(),
+        sid: sid.to_string(),
+        path: find_transcript(agent, Some(sid)).unwrap_or_default(),
+    })
+}
+
 pub(super) fn start_seen(root: &Path, id: &str) -> bool {
     fs::read_to_string(state_dir(root).join("started")).is_ok_and(|text| text.trim() == id)
 }
 
 pub(super) fn mark_start(root: &Path, id: &str) {
+    if role_session() {
+        return;
+    }
     let dir = state_dir(root);
     if fs::create_dir_all(&dir).is_ok() {
         let _ = fs::write(dir.join("started"), format!("{id}\n"));
@@ -2269,6 +2299,17 @@ impl Nav {
                 &cat(&[b"Next: run ", &self.loop_name, b" navigate save"]),
             ]));
         }
+        if !role_session() {
+            let current = talk::Session {
+                agent: agent.clone(),
+                sid: sid.clone(),
+                path: transcript.clone(),
+            };
+            talk::register(&dir, &current)
+                .and_then(|()| talk::registered(&dir))
+                .and_then(|sessions| talk::refresh(&dir, &sessions))
+                .map_err(|error| self.talk_error(&dir, &error))?;
+        }
         let date = billet::clock::now_stamp();
         let mut number = next_number(&dir);
         let path = loop {
@@ -2316,7 +2357,7 @@ impl Nav {
             &shown,
             b"\nNext: start a new session with ",
             &self.loop_name,
-            b" navigate load\n",
+            b" navigate load --talk\n",
         ]);
         self.emit(&message);
         Ok(())
@@ -2353,8 +2394,52 @@ impl Nav {
         Ok(())
     }
 
+    fn talk_error(&self, dir: &Path, error: &io::Error) -> u8 {
+        let message = format!(
+            "cannot read or write the navigator talk in {}: {error}.",
+            dir.display()
+        );
+        deny(&[
+            message.as_bytes(),
+            b"Next: make that directory and its files readable and writable, then run the command again",
+        ])
+    }
+
+    pub(super) fn talk_before(&self, load: bool) -> R<Option<String>> {
+        let dir = state_dir(&self.root_path);
+        let talk = match self.talk_option(load) {
+            Some(option) => {
+                let sessions =
+                    talk::registered(&dir).map_err(|error| self.talk_error(&dir, &error))?;
+                let status = talk::refresh(&dir, &sessions)
+                    .map_err(|error| self.talk_error(&dir, &error))?;
+                Some(talk::section(&dir, &sessions, &status, option))
+            }
+            None => None,
+        };
+        if let Some(current) = current_session() {
+            talk::register(&dir, &current).map_err(|error| self.talk_error(&dir, &error))?;
+        }
+        Ok(talk)
+    }
+
+    fn show_start_once(&mut self) -> R<()> {
+        let session = current_session_id();
+        if session
+            .as_deref()
+            .is_none_or(|id| !start_seen(&self.root_path, id))
+        {
+            self.print_start()?;
+            if let Some(id) = session.as_deref() {
+                mark_start(&self.root_path, id);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn load_state(&mut self, raw: Option<&[u8]>) -> R<()> {
         let dir = state_dir(&self.root_path);
+        let talk = self.talk_before(true)?;
         let mut saved = list_saved(&dir);
         let item = match raw {
             Some(raw) => {
@@ -2382,7 +2467,17 @@ impl Nav {
             }
             None => match saved.pop() {
                 Some(item) => item,
-                None => return self.no_saved_states(),
+                None => {
+                    let Some(talk) = talk else {
+                        return self.no_saved_states();
+                    };
+                    self.show_start_once()?;
+                    self.emit(b"No saved navigator states.\n");
+                    self.emit(talk.as_bytes());
+                    let next = cat(&[b"Next: ", &self.loop_name, b" navigate save\n"]);
+                    self.emit(&next);
+                    return Ok(());
+                }
             },
         };
         let number = item.number;
@@ -2394,20 +2489,14 @@ impl Nav {
                 return Err(deny(&[message.as_bytes(), &next]));
             }
         };
-        let session = current_session_id();
-        let show_start = session
-            .as_deref()
-            .is_none_or(|id| !start_seen(&self.root_path, id));
-        if show_start {
-            self.print_start()?;
-            if let Some(id) = session.as_deref() {
-                mark_start(&self.root_path, id);
-            }
-        }
+        self.show_start_once()?;
         self.emit(format!("--- saved state {number} ---\n\n").as_bytes());
         self.emit(&bytes);
         if !bytes.ends_with(b"\n") {
             self.emit(b"\n");
+        }
+        if let Some(talk) = talk {
+            self.emit(talk.as_bytes());
         }
         Ok(())
     }

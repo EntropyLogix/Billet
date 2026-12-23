@@ -92,6 +92,7 @@ Internal forms, for agents, not for people:
     blt-loop navigate cruise stop [ID...]
                                   navigator: stop the running sessions of
                                   those issues and take them out of the run
+    blt-loop navigate --talk [Nd|all]
     blt-loop navigate make
     blt-loop navigate place DIR
     blt-loop navigate shared DIR
@@ -143,7 +144,7 @@ Internal forms, for agents, not for people:
     blt-loop navigate pause
     blt-loop navigate resume
     blt-loop navigate save [INSTRUCTION]
-    blt-loop navigate load [N]
+    blt-loop navigate load [N] [--talk [Nd|all]]
     blt-loop navigate load --list
 
 When the notes have chapters, give the chapter for each topic and thread.

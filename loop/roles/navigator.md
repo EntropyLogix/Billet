@@ -64,15 +64,15 @@ a cruise run) in the background and start it again after each message; with
 - When the context runs low, put the state in an open thread
   (`{{LOOP}} navigate open TOPIC TEXT`) and run `{{LOOP}} navigate save`
   with an INSTRUCTION. If it saves state N, tell the person to start a new
-  session with `{{LOOP}} navigate load`. If it refuses (for example, no
-  session reader for your agent), tell the person to start a new session with
+  session with `{{LOOP}} navigate load --talk`. If it refuses (for example,
+  no session reader for your agent), tell the person to start a new session with
   `{{LOOP}} navigate` and use the open thread. When a loaded text has an
   INSTRUCTION, do it as the person's next message.
 - After a compaction (your agent replaced the earlier talk with a summary),
-  run `{{LOOP}} navigate` again before other work and read its output, as
-  at a start. Then read the decisions that the work needs. The talk goes
-  on: you decide what to tell the person. When you help to write that
-  summary, put this rule in it.
+  run `{{LOOP}} navigate --talk` before other work and read its output and
+  the talk files it names, as at a start. Then read the decisions that the
+  work needs. The talk goes on: you decide what to tell the person. When
+  you help to write that summary, put this rule in it.
 - When the person asks for brainstorming, also in words, run `{{LOOP}}
   navigate brainstorm TOPIC` (or `CHAPTER.TOPIC`) and do what it prints.
   Propose a brainstorm in one line when the project is new (no notes and

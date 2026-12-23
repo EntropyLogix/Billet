@@ -819,9 +819,9 @@ to the person and gives the exact answer text. It does no role work unless
 the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so. After a
-compaction, the navigator runs `blt-loop navigate` again before other work,
-reads its output and the decisions that the work needs, and puts this rule
-in the compaction summary when it helps to write one. The talk goes on:
+compaction, the navigator runs `blt-loop navigate --talk` before other work,
+reads its output, the talk files and the decisions that the work needs, and
+puts this rule in the compaction summary when it helps to write one. The talk goes on:
 the navigator decides what to tell the person.
 
 Only one machine may write project or shared navigator notes at a time. To
@@ -1082,6 +1082,35 @@ without a session ID prints the start output each time. For example, run
 `blt-loop navigate save INSTRUCTION` with INSTRUCTION set to
 `continue the talk`, then in the new session run the one command
 `blt-loop navigate load`.
+
+The talk with the person lasts over a reset and a compaction.
+`blt-loop navigate`, `navigate load` and `navigate save` add the agent
+session to the file `sessions` in the navigator state directory
+(`$XDG_STATE_HOME/blt-loop/<root hash>/navigator/`). Loop role sessions are
+not added. From the transcripts of Claude Code, Codex and Antigravity, a
+tool writes one file for each local day and session in `talks/` of that
+directory: every word of the person and of the navigator, as written, with
+the time; each run of tool calls is one work line. `save` writes these
+files; each command that gives the talk writes them again.
+
+`blt-loop navigate --talk [Nd|all]` and
+`blt-loop navigate load [N] [--talk [Nd|all]]` also list the talk files:
+`Nd` gives the last N days that have a talk, `all` gives every day. With no
+value, `--talk` uses the `load_talk` setting, else `1d`. The output gives
+the size and path of each file and does not print their text; the
+navigator reads them. Set `"navigator": {"ROOT": {"load_talk": "1d"}}` (or
+`"Nd"`, `"all"`) in the loop file to make `navigate load` with no `--talk`
+give that talk. In a new session the navigator runs
+`blt-loop navigate load --talk`.
+
+The talk files can hold private things. They are not in the repository or
+in the notes, and no command removes them. To remove them, remove the
+`talks/` directory, the `sessions` file and the `started` file. While the
+transcript of the running session is there, its talk comes back: the next
+`save` writes it, and `--talk` writes it after a `navigate` command has put
+the session in the register again. The agents remove their old
+transcripts themselves (Claude Code: the `cleanupPeriodDays` setting,
+default 30 days); the talk files stay.
 
 The notes are plain Markdown files in one directory. Notes can stay in one
 set (`general` in the root directory) or split into chapters under

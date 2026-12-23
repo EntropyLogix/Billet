@@ -815,9 +815,9 @@ the person asks. If a person starts a loop role in the navigator session,
 the navigator warns first that role work fills the navigator's context,
 proposes another session, and goes on only if the person says so. After a
 compaction, the navigator runs `blt-loop navigate` again before other work,
-reads its output and the decisions that the work needs, does not greet
-again or repeat the start report, and puts this rule in the compaction
-summary when it helps to write one.
+reads its output and the decisions that the work needs, and puts this rule
+in the compaction summary when it helps to write one. The talk goes on:
+the navigator decides what to tell the person.
 
 Only one machine may write project or shared navigator notes at a time. To
 hand notes to another machine, stop the navigator, commit and push the notes,
@@ -897,8 +897,9 @@ without it. After MINUTES since the wait started it returns with
 when there is nothing else to print; start the same wait again. When a stop
 waits for an answer, the wake names those issues and does not say that
 nothing needs an answer. The default is 50; `off` never returns for time
-alone. Set it below the cache time of your model. `BLT_LOOP_WAIT` has no
-effect with `--wait`; without `--wait`, it sets the wait limit.
+alone. Set it below the cache time of your model so the cache stays warm
+and the next call does not pay for the whole context again. `BLT_LOOP_WAIT`
+has no effect with `--wait`; without `--wait`, it sets the wait limit.
 
 With `--profile` or `--role` and an ID that is in the run, the command
 changes the choice of that issue. `--role` changes only the roles it names;

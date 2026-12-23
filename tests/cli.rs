@@ -57369,7 +57369,24 @@ fn loop_navigator_role_text_and_docs() {
         "{role}"
     );
     assert!(
-        flat_role.contains("After a compaction (your agent replaced the earlier talk with a summary), run `{{LOOP}} navigate` again before other work and read its output, as at a start. Then read the decisions that the work needs. Do not greet the person again or repeat the start report. When you help to write that summary, put this rule in it."),
+        flat_role.contains("After a compaction (your agent replaced the earlier talk with a summary), run `{{LOOP}} navigate` again before other work and read its output, as at a start. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
+        "{role}"
+    );
+    let role_profile_at = flat_role
+        .find(
+            "`--profile` gives the agents of all roles; `--role` changes only the roles it names.",
+        )
+        .unwrap_or_else(|| panic!("missing profile/role summary in loop/roles/navigator.md"));
+    let role_takes_at = flat_role
+        .find("`--role` takes those names for a role")
+        .unwrap_or_else(|| panic!("missing role names detail in loop/roles/navigator.md"));
+    assert!(role_profile_at < role_takes_at, "{role}");
+    assert!(
+        !flat_role.contains("`--role` keeps the other roles"),
+        "{role}"
+    );
+    assert!(
+        flat_role.contains("prints one `Changed:` line for it; `--profile` starts again with that profile and only the `--role` options of the same command."),
         "{role}"
     );
     assert!(
@@ -57495,7 +57512,24 @@ fn loop_navigator_role_text_and_docs() {
         "{nav_out}"
     );
     assert!(
-        flat_nav.contains("After a compaction (your agent replaced the earlier talk with a summary), run `blt-loop navigate` again before other work and read its output, as at a start. Then read the decisions that the work needs. Do not greet the person again or repeat the start report. When you help to write that summary, put this rule in it."),
+        flat_nav.contains("After a compaction (your agent replaced the earlier talk with a summary), run `blt-loop navigate` again before other work and read its output, as at a start. Then read the decisions that the work needs. The talk goes on: you decide what to tell the person. When you help to write that summary, put this rule in it."),
+        "{nav_out}"
+    );
+    let nav_profile_at = flat_nav
+        .find(
+            "`--profile` gives the agents of all roles; `--role` changes only the roles it names.",
+        )
+        .unwrap_or_else(|| panic!("missing profile/role summary in navigate output"));
+    let nav_takes_at = flat_nav
+        .find("`--role` takes those names for a role")
+        .unwrap_or_else(|| panic!("missing role names detail in navigate output"));
+    assert!(nav_profile_at < nav_takes_at, "{nav_out}");
+    assert!(
+        !flat_nav.contains("`--role` keeps the other roles"),
+        "{nav_out}"
+    );
+    assert!(
+        flat_nav.contains("prints one `Changed:` line for it; `--profile` starts again with that profile and only the `--role` options of the same command."),
         "{nav_out}"
     );
     for dir in ["loop/roles", "loop/templates"] {
@@ -57626,7 +57660,8 @@ fn loop_navigator_role_text_and_docs() {
         "CHAPTER.TOPIC",
         "CHAPTER.T3",
         "warns first that role work fills the navigator's context",
-        "After a compaction, the navigator runs `blt-loop navigate` again before other work, reads its output and the decisions that the work needs, does not greet again or repeat the start report, and puts this rule in the compaction summary when it helps to write one.",
+        "After a compaction, the navigator runs `blt-loop navigate` again before other work, reads its output and the decisions that the work needs, and puts this rule in the compaction summary when it helps to write one. The talk goes on: the navigator decides what to tell the person.",
+        "Set it below the cache time of your model so the cache stays warm and the next call does not pay for the whole context again.",
         "`use general` also fixes a bad `current.md`",
         "Closing or removing the current chapter selects `general`",
         "renaming it writes the new name",
@@ -63719,7 +63754,7 @@ fn loop_accept_changes_needed_refuses_queued_answer() {
             assert_eq!(
                 err,
                 format!(
-                    "blt-loop: the changes needed stop of {id} already has a queued answer: {answer}.\nNext: run blt-loop navigate cruise again\n"
+                    "blt-loop: the changes needed stop of {id} already has an answer: {answer}.\nNext: run blt-loop navigate cruise again\n"
                 ),
                 "{err}"
             );
@@ -80179,7 +80214,7 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
     ] {
         let err = n.refused(args);
         assert_eq!(
-            err, "blt-loop: shared notes are not configured.\nNext: blt-loop navigate shared DIR\n",
+            err, "blt-loop: shared notes are not set.\nNext: blt-loop navigate shared DIR\n",
             "{args:?}: {err}"
         );
     }
@@ -80312,8 +80347,9 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
     );
 
     let ref_say_unset = n.refused(&["say", "needs permission"]);
+    assert!(ref_say_unset.contains("talk is ask."), "{ref_say_unset}");
     assert!(
-        ref_say_unset.contains("talk is set to ask."),
+        ref_say_unset.contains("Next: blt-loop navigate say --allow"),
         "{ref_say_unset}"
     );
     n.ok(&["talk", "free"]);
@@ -80321,7 +80357,7 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
     n.ok(&["talk", "ask"]);
     assert!(config_with_home(&["config", "--show"]).contains("Talk: ask\n"));
     let ref_say = n.refused(&["say", "needs permission"]);
-    assert!(ref_say.contains("talk is set to ask."), "{ref_say}");
+    assert!(ref_say.contains("talk is ask."), "{ref_say}");
     assert!(
         ref_say.contains("Next: blt-loop navigate say --allow"),
         "{ref_say}"
@@ -82275,17 +82311,17 @@ fn loop_navigator_shared_routing_chapters_find_pause_and_next_prefixes() {
         "general.proj-only",
     ]);
     assert!(
-        cross_dec.contains("cannot move decision across notebooks"),
+        cross_dec.contains("cannot move decision between project notes and shared notes."),
         "{cross_dec}"
     );
     let cross_th = n.refused(&["move", "thread", "shared:dest.T1", "general.proj-only"]);
     assert!(
-        cross_th.contains("cannot move thread across notebooks"),
+        cross_th.contains("cannot move thread between project notes and shared notes."),
         "{cross_th}"
     );
     let cross_ren = n.refused(&["rename", "chapter", "shared:dest", "local-dest"]);
     assert!(
-        cross_ren.contains("cannot rename chapter across notebooks"),
+        cross_ren.contains("cannot rename chapter between project notes and shared notes."),
         "{cross_ren}"
     );
 
@@ -82544,7 +82580,8 @@ fn loop_navigator_cross_notebook_moves_renumber_check_links_owners_and_recover()
     ]);
     let chain_err = n.refused(&["move", "shared:alpha.chain-a", "general"]);
     assert!(
-        chain_err.contains("cannot move with cross-notebook decision chain"),
+        chain_err
+            .contains("cannot move: a decision chain would link project notes and shared notes."),
         "{chain_err}"
     );
     assert!(
@@ -82558,7 +82595,7 @@ fn loop_navigator_cross_notebook_moves_renumber_check_links_owners_and_recover()
     n.ok(&["open", "shared:alpha.open-t", "Still open"]);
     let open_err = n.refused(&["move", "shared:alpha.open-t", "general"]);
     assert!(
-        open_err.contains("cannot move with cross-notebook thread link"),
+        open_err.contains("cannot move: a thread would link project notes and shared notes."),
         "{open_err}"
     );
     assert!(shared_dir.join("chapters/alpha/topics/open-t.md").is_file());
@@ -82570,7 +82607,7 @@ fn loop_navigator_cross_notebook_moves_renumber_check_links_owners_and_recover()
     n.ok(&["move", "shared:beta.t", "shared:outside"]);
     let outbound_err = n.refused(&["move", "chapter", "shared:beta", "proj-beta"]);
     assert!(
-        outbound_err.contains("cannot move with cross-notebook thread link"),
+        outbound_err.contains("cannot move: a thread would link project notes and shared notes."),
         "{outbound_err}"
     );
     assert!(shared_dir.join("chapters/beta/about.md").is_file());
@@ -82578,7 +82615,7 @@ fn loop_navigator_cross_notebook_moves_renumber_check_links_owners_and_recover()
 
     let outside_err = n.refused(&["move", "chapter", "shared:outside", "proj-outside"]);
     assert!(
-        outside_err.contains("cannot move with cross-notebook thread link"),
+        outside_err.contains("cannot move: a thread would link project notes and shared notes."),
         "{outside_err}"
     );
     assert!(shared_dir.join("chapters/outside/about.md").is_file());
@@ -82758,7 +82795,8 @@ fn loop_navigator_cross_notebook_moves_renumber_check_links_owners_and_recover()
     fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
     let rm4_err = n.refused(&["move", "shared:rm4.a", "general"]);
     assert!(
-        rm4_err.contains("cannot move with cross-notebook decision chain"),
+        rm4_err
+            .contains("cannot move: a decision chain would link project notes and shared notes."),
         "{rm4_err}"
     );
 
@@ -83310,8 +83348,52 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
     fs::write(&channel_file, format!("{good_channel}not json\n")).unwrap();
     let (code_bad, _, err_bad) = n.run_in(&proj_a, &["inbox"]);
     assert_eq!(code_bad, Some(2));
-    assert!(err_bad.contains("malformed record"), "{err_bad}");
-    assert!(err_bad.contains("Next: inspect or repair"), "{err_bad}");
+    assert!(err_bad.contains("bad record"), "{err_bad}");
+    assert!(err_bad.contains("Next: check or fix"), "{err_bad}");
+    fs::write(
+        &channel_file,
+        "{\"seq\":0,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"zero\"}\n",
+    )
+    .unwrap();
+    let (code_zero, _, err_zero) = n.run_in(&proj_a, &["inbox"]);
+    assert_eq!(code_zero, Some(2));
+    assert!(err_zero.contains("bad record"), "{err_zero}");
+    assert!(
+        err_zero.contains("seq is missing or not a whole number from 1"),
+        "{err_zero}"
+    );
+    assert!(err_zero.contains("Next: check or fix"), "{err_zero}");
+    fs::write(
+        &channel_file,
+        format!(
+            "{good_channel}{{\"seq\":0,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"zero-after\"}}\n"
+        ),
+    )
+    .unwrap();
+    let (code_zero_after, _, err_zero_after) = n.run_in(&proj_a, &["inbox"]);
+    assert_eq!(code_zero_after, Some(2));
+    assert!(err_zero_after.contains("bad record"), "{err_zero_after}");
+    assert!(
+        err_zero_after.contains("seq is missing or not a whole number from 1"),
+        "{err_zero_after}"
+    );
+    assert!(
+        err_zero_after.contains("Next: check or fix"),
+        "{err_zero_after}"
+    );
+    fs::write(
+        &channel_file,
+        "{\"seq\":-1,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"neg\"}\n",
+    )
+    .unwrap();
+    let (code_neg, _, err_neg) = n.run_in(&proj_a, &["inbox"]);
+    assert_eq!(code_neg, Some(2));
+    assert!(err_neg.contains("bad record"), "{err_neg}");
+    assert!(
+        err_neg.contains("seq is missing or not a whole number from 1"),
+        "{err_neg}"
+    );
+    assert!(err_neg.contains("Next: check or fix"), "{err_neg}");
     fs::write(
         &channel_file,
         format!("{good_channel}{{\"seq\":1,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"dup\"}}\n"),
@@ -83319,11 +83401,15 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
     .unwrap();
     let (code_seq, _, err_seq) = n.run_in(&proj_a, &["inbox"]);
     assert_eq!(code_seq, Some(2));
-    assert!(err_seq.contains("malformed record"), "{err_seq}");
+    assert!(err_seq.contains("bad record"), "{err_seq}");
+    assert!(
+        err_seq.contains("seq is not greater than the last"),
+        "{err_seq}"
+    );
     fs::write(&channel_file, good_channel.trim_end_matches('\n')).unwrap();
     let (code_nl, _, err_nl) = n.run_in(&proj_a, &["inbox"]);
     assert_eq!(code_nl, Some(2));
-    assert!(err_nl.contains("malformed record"), "{err_nl}");
+    assert!(err_nl.contains("bad record"), "{err_nl}");
     fs::write(&channel_file, &good_channel).unwrap();
     assert!(run_in(&proj_a, &["inbox"]).is_empty());
 
@@ -83501,7 +83587,7 @@ fn loop_navigator_cruise_reads_shared_channel_and_wakes() {
         .expect("ended cruise must print shared error");
     let bad_next = ended_bad.find("Next: none").unwrap();
     assert!(bad_pos < bad_next, "{ended_bad}");
-    assert!(ended_bad.contains("malformed record"), "{ended_bad}");
+    assert!(ended_bad.contains("bad record"), "{ended_bad}");
     fs::write(&chan_path, saved_chan).unwrap();
 
     let id_gone = s.add("Cruise ended unavailable");

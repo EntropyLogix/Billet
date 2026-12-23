@@ -2678,7 +2678,7 @@ pub(crate) fn wait_work(
                 .as_bytes(),
             );
         } else {
-            out.extend_from_slice(b"waits for the driver to handle the session state\n");
+            out.extend_from_slice(b"waits for the next step\n");
         }
         out.extend_from_slice(
             format!("Next: {loop_cmd} session wait {}\n", run.issue.id).as_bytes(),
@@ -2872,7 +2872,7 @@ fn wait_cruise_issue(run: &mut Run, timeout_secs: u64, signal_mode: SignalMode) 
                 .as_bytes(),
             );
         } else {
-            out.extend_from_slice(b"waits for the driver to handle the session state\n");
+            out.extend_from_slice(b"waits for the next step\n");
         }
         out.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
     }

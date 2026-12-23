@@ -86,9 +86,9 @@ Internal forms, for agents, not for people:
                                   of this command; --parallel N runs up to N
                                   issues at the same time; --rounds N sets the
                                   limits; --allow-peak allows peak hours for
-                                  one run; --wait waits in the background
-                                  until a reason to return, --wake sets the
-                                  minutes (default 50) or off
+                                  one run; --wait waits until there is a
+                                  reason to return; --wake sets the minutes
+                                  (default 50) or off
     blt-loop navigate cruise stop [ID...]
                                   navigator: stop the running sessions of
                                   those issues and take them out of the run

@@ -303,7 +303,9 @@ fn route_request(raw_bytes: &[Vec<u8>]) -> Route {
                 let (old_s, old) = split_shared_arg(&rest[1]);
                 let (new_s, new) = split_shared_arg(&rest[2]);
                 if old_s != new_s {
-                    Route::CrossRefused(b"cannot rename chapter across notebooks")
+                    Route::CrossRefused(
+                        b"cannot rename chapter between project notes and shared notes.",
+                    )
                 } else if old_s {
                     let mut routed = raw_bytes.to_vec();
                     routed[2] = old;
@@ -348,7 +350,9 @@ fn route_request(raw_bytes: &[Vec<u8>]) -> Route {
                 let (from_shared, from) = split_shared_arg(&rest[1]);
                 let (to_shared, to) = split_shared_arg(&rest[3]);
                 if from_shared != to_shared {
-                    Route::CrossRefused(b"cannot move decision across notebooks")
+                    Route::CrossRefused(
+                        b"cannot move decision between project notes and shared notes.",
+                    )
                 } else if from_shared {
                     let mut routed = raw_bytes.to_vec();
                     routed[2] = from;
@@ -362,7 +366,9 @@ fn route_request(raw_bytes: &[Vec<u8>]) -> Route {
                 let (from_shared, from) = split_shared_arg(&rest[1]);
                 let (to_shared, to) = split_shared_arg(&rest[2]);
                 if from_shared != to_shared {
-                    Route::CrossRefused(b"cannot move thread across notebooks")
+                    Route::CrossRefused(
+                        b"cannot move thread between project notes and shared notes.",
+                    )
                 } else if from_shared {
                     let mut routed = raw_bytes.to_vec();
                     routed[2] = from;
@@ -1540,7 +1546,7 @@ impl Nav {
     fn shared_error_lines(&self) -> Option<(Vec<u8>, Vec<u8>)> {
         match self.loop_file.shared_notes(&self.root) {
             SharedNotes::Missing => Some((
-                b"shared notes are not configured.".to_vec(),
+                b"shared notes are not set.".to_vec(),
                 cat(&[b"Next: ", &self.loop_name, b" navigate shared DIR"]),
             )),
             SharedNotes::Refused => Some((
@@ -1796,7 +1802,7 @@ impl Nav {
         let notes = self.channel_notes()?;
         if !allow && self.loop_file.navigator_talk(&self.root).unwrap_or("ask") != "free" {
             return Err(deny(&[
-                b"talk is set to ask.",
+                b"talk is ask.",
                 &self.next(&cat(&[b"say --allow ", &crate::quote(&text, false)])),
             ]));
         }

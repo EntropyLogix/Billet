@@ -871,7 +871,7 @@ pub(crate) fn run(args: &[OsString], self_path: &Path) -> io::Result<u8> {
             && crate::engine::answer_for_changes_needed_stop(&issue, &answer)
         {
             let message = format!(
-                "the changes needed stop of {} already has a queued answer: {}.",
+                "the changes needed stop of {} already has an answer: {}.",
                 issue.id, answer.answer
             );
             return crate::refuse(message.as_bytes(), Some(&answer_next()));

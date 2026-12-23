@@ -144,14 +144,18 @@ fn check_decision_chains(
         .values()
         .any(|&(has_moved, has_unmoved)| has_moved && has_unmoved)
     {
-        return Err(deny(&[b"cannot move with cross-notebook decision chain"]));
+        return Err(deny(&[
+            b"cannot move: a decision chain would link project notes and shared notes.",
+        ]));
     }
     for (from, to) in &source_meta.chain {
         if existing.contains(from)
             && existing.contains(to)
             && moved_numbers.contains(from) != moved_numbers.contains(to)
         {
-            return Err(deny(&[b"cannot move with cross-notebook decision chain"]));
+            return Err(deny(&[
+                b"cannot move: a decision chain would link project notes and shared notes.",
+            ]));
         }
     }
     for chap in source_chaps {
@@ -169,7 +173,9 @@ fn check_decision_chains(
                     continue;
                 }
                 if is_moved != moved_numbers.contains(&replaced_by) {
-                    return Err(deny(&[b"cannot move with cross-notebook decision chain"]));
+                    return Err(deny(&[
+                        b"cannot move: a decision chain would link project notes and shared notes.",
+                    ]));
                 }
             }
         }
@@ -1849,7 +1855,9 @@ impl Nav {
                 && thread.topic == topic
                 && (thread.closed.is_none() || thread.moved_to.is_some())
             {
-                return Err(deny(&[b"cannot move with cross-notebook thread link"]));
+                return Err(deny(&[
+                    b"cannot move: a thread would link project notes and shared notes.",
+                ]));
             }
         }
         for chap in &source_chaps {
@@ -1858,7 +1866,9 @@ impl Nav {
                     && dch == source_chapter
                     && moved_thread_numbers.contains(dn)
                 {
-                    return Err(deny(&[b"cannot move with cross-notebook thread link"]));
+                    return Err(deny(&[
+                        b"cannot move: a thread would link project notes and shared notes.",
+                    ]));
                 }
             }
         }
@@ -1959,9 +1969,10 @@ impl Nav {
             &source_meta,
         );
         let mut destination_batch = Batch::new();
+        let dest_topics = cat(&[&dest_cdir, b"/topics"]);
         destination_batch.mkdir_p(
-            &cat(&[&dest_cdir, b"/topics"]),
-            vec![b"cannot make destination topics".to_vec()],
+            &dest_topics,
+            vec![cat(&[b"cannot make ", &self.show(&dest_topics), b"."])],
         )?;
         destination_batch.write_new(dest_topic, model::topic_bytes(topic, &moved));
         destination_chaps[dst_idx]
@@ -2100,7 +2111,9 @@ impl Nav {
             if let Some((dch, dn)) = &thread.moved_to
                 && !(dch == source_chapter && moved_thread_numbers.contains(dn))
             {
-                return Err(deny(&[b"cannot move with cross-notebook thread link"]));
+                return Err(deny(&[
+                    b"cannot move: a thread would link project notes and shared notes.",
+                ]));
             }
         }
         for (idx, chap) in source_chaps.iter().enumerate() {
@@ -2112,7 +2125,9 @@ impl Nav {
                     && dch == source_chapter
                     && moved_thread_numbers.contains(dn)
                 {
-                    return Err(deny(&[b"cannot move with cross-notebook thread link"]));
+                    return Err(deny(&[
+                        b"cannot move: a thread would link project notes and shared notes.",
+                    ]));
                 }
             }
         }
@@ -2257,9 +2272,10 @@ impl Nav {
             &source_meta,
         );
         let mut destination_batch = Batch::new();
+        let dest_topics = join(&dest_cdir, b"topics");
         destination_batch.mkdir_p(
-            &join(&dest_cdir, b"topics"),
-            vec![b"cannot make destination chapter".to_vec()],
+            &dest_topics,
+            vec![cat(&[b"cannot make ", &self.show(&dest_topics), b"."])],
         )?;
         destination_batch.write_new(
             join(&dest_cdir, b"about.md"),
@@ -2285,7 +2301,7 @@ impl Nav {
         if !source_brainstorms.is_empty() {
             destination_batch.mkdir_p(
                 &dest_bdir,
-                vec![b"cannot make destination brainstorm".to_vec()],
+                vec![cat(&[b"cannot make ", &self.show(&dest_bdir), b"."])],
             )?;
             for entry in &source_brainstorms {
                 let new_file = entry.renamed_file(destination);

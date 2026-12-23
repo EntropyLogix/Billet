@@ -32,7 +32,7 @@ impl ChannelError {
             Self::Lock(text) | Self::Input(text) | Self::Io(text) => text.clone(),
             Self::Malformed(path, reason) => {
                 format!(
-                    "the channel file {} has a malformed record ({reason}).",
+                    "the channel file {} has a bad record ({reason}).",
                     path.display()
                 )
             }
@@ -42,7 +42,7 @@ impl ChannelError {
     pub(crate) fn next(&self) -> Option<String> {
         match self {
             Self::Malformed(path, _) => Some(format!(
-                "Next: inspect or repair {} (one JSON object per line with seq, sender, project, time and text)",
+                "Next: check or fix {} (one JSON object per line with seq, sender, project, time and text)",
                 path.display()
             )),
             _ => None,
@@ -166,11 +166,15 @@ fn parse_line(line: &str, last_seq: u64) -> Result<Message, String> {
     if obj.len() != 5 {
         return Err("record must have exactly seq, sender, project, time and text".to_string());
     }
-    let Some(seq) = obj.get("seq").and_then(serde_json::Value::as_u64) else {
-        return Err("seq is missing or not a positive integer".to_string());
+    let Some(seq) = obj
+        .get("seq")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|&seq| seq >= 1)
+    else {
+        return Err("seq is missing or not a whole number from 1".to_string());
     };
-    if seq == 0 || seq <= last_seq {
-        return Err("seq is not strictly increasing".to_string());
+    if seq <= last_seq {
+        return Err("seq is not greater than the last".to_string());
     }
     let Some(sender) = required_text(obj, "sender") else {
         return Err("sender is missing or not one line".to_string());
@@ -305,9 +309,9 @@ pub(super) fn say(notes: &[u8], root: &Path, text: &[u8]) -> Result<Message, Cha
     let path = channel_path(&notes_bytes);
     let (mut raw, messages) = read_messages(&path)?;
     let last_seq = messages.last().map_or(0, |item| item.seq);
-    let seq = last_seq
-        .checked_add(1)
-        .ok_or_else(|| ChannelError::Input("channel sequence overflow.".to_string()))?;
+    let seq = last_seq.checked_add(1).ok_or_else(|| {
+        ChannelError::Input("channel message number is at its limit.".to_string())
+    })?;
     let canonical_root = crate::paths::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     let sender = sender_id(root);
     let project = canonical_root

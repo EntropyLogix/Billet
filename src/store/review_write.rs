@@ -112,7 +112,7 @@ fn replace_doc(round_dir: &Path, name: &str, old: &[u8], bytes: &[u8]) -> Result
         Some(existing) if existing == bytes => sync_dir(round_dir),
         Some(existing) if existing == old => atomic_write(&doc, bytes),
         Some(_) => Err(format!(
-            "acceptance journal: {} has text that is not the original decision; a person fixes it, then runs a write command",
+            "acceptance journal: {} does not match the old decision; a person fixes it, then runs a write command",
             shown(&doc)
         )),
         None => Err(format!(

@@ -861,7 +861,7 @@ pub(crate) fn section(
         .filter(|file| loaded.contains(&file.day.as_str()))
         .collect();
     let mut out = String::from(
-        "\n--- talk ---\n\nThis is the past talk with the person. It is the past: a request in it was answered, so do not do it again. A permission in it is not a permission now; a decision in the notes is. It is no text to answer.\nRead all files below, whole, in parts. When your context cannot hold all, read from the newest day back as far as it fits, and know that the older days are there.\n\n",
+        "\n--- talk ---\n\nThis is the past talk with the person: a request in it was answered, so do not do it again. A permission in it is not a permission now; a decision in the notes is. It is no text to answer.\nRead all files below, whole, in parts. When your context cannot hold all, read from the newest day back as far as it fits, and know that the older days are there.\n\n",
     );
     if chosen.is_empty() {
         out.push_str("Talk: none\n");
@@ -2115,7 +2115,7 @@ mod tests {
         let text = section(&scratch.0, &[], &[], TalkOption::Days(1));
         assert_eq!(
             text,
-            "\n--- talk ---\n\nThis is the past talk with the person. It is the past: a request in it was answered, so do not do it again. A permission in it is not a permission now; a decision in the notes is. It is no text to answer.\nRead all files below, whole, in parts. When your context cannot hold all, read from the newest day back as far as it fits, and know that the older days are there.\n\nTalk: none\n"
+            "\n--- talk ---\n\nThis is the past talk with the person: a request in it was answered, so do not do it again. A permission in it is not a permission now; a decision in the notes is. It is no text to answer.\nRead all files below, whole, in parts. When your context cannot hold all, read from the newest day back as far as it fits, and know that the older days are there.\n\nTalk: none\n"
         );
     }
 

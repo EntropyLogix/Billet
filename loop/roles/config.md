@@ -12,7 +12,7 @@ with every problem:
 - the optional local loop file `{{LOCAL_LOOP_FILE}}`: project-only
   `supervisor` (`default`, `profiles`, `agents`, each optional); other
   settings stay only in `{{LOOP_FILE}}`. Profiles, named agents and the
-  default are looked up first in `{{LOCAL_LOOP_FILE}}`, then in
+  default come first from `{{LOCAL_LOOP_FILE}}`, then from
   `{{LOOP_FILE}}`; a local entry replaces the whole entry with the same
   name. One of the two files is enough, and `{{LOOP_FILE}}` must be valid
   on its own.
@@ -120,7 +120,7 @@ issue in progress keeps the worktree its handoff records.
   `gate`, `audit`, `lead` or `closer`) in a new run: a list is the order on
   a usage limit, `lead` also sets the contract auditor, `audit=A,B` is one
   extra auditor, `gate=none` turns the gate off and `gate=NAME` turns it on.
-  `receive` uses the default lookup and has no `--profile` option.
+  `receive` uses the default profile and has no `--profile` option.
 - `navigator_commit` is optional: `"on"` commits the navigator notes
   after each notes edit; `"off"` (also with no key) does not. When the
   notes are inside the project repository, the header warns that the

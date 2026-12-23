@@ -1079,10 +1079,11 @@ impl LoopFiles {
         );
         let mut next = b"Next: the person runs ".to_vec();
         next.extend_from_slice(loop_name);
-        next.extend_from_slice(b" config, or corrects the file by hand");
         if self.local.present && self.global.present {
+            next.extend_from_slice(b" config, or corrects a loop file by hand");
             return (detail.into_bytes(), vec![next]);
         }
+        next.extend_from_slice(b" config, or corrects the file by hand");
         let target = if self.local.present {
             &self.local.path
         } else {
@@ -1431,10 +1432,10 @@ fn format_invalid_files(
     if local_problems.is_empty() && global_problems.is_empty() {
         return None;
     }
-    let mut next = b"Next: the person runs ".to_vec();
-    next.extend_from_slice(loop_name);
-    next.extend_from_slice(b" config, or corrects the file by hand");
     if !global_problems.is_empty() && !local_problems.is_empty() {
+        let mut next = b"Next: the person runs ".to_vec();
+        next.extend_from_slice(loop_name);
+        next.extend_from_slice(b" config, or corrects the files by hand");
         let mut message = b"the loop files ".to_vec();
         message.extend_from_slice(local_path);
         message.extend_from_slice(b" and ");
@@ -1452,6 +1453,9 @@ fn format_invalid_files(
         lines.push(next);
         return Some((message, lines));
     }
+    let mut next = b"Next: the person runs ".to_vec();
+    next.extend_from_slice(loop_name);
+    next.extend_from_slice(b" config, or corrects the file by hand");
     let (path, problems) = if !local_problems.is_empty() {
         (local_path, local_problems)
     } else {
@@ -2267,10 +2271,13 @@ fn invalid_settings_tail(
     global_sup: Option<&J>,
     root: &Path,
 ) -> io::Result<()> {
-    parts_line(
-        out,
-        &[b"Profile: none: work refuses the file until its problems are corrected"],
-    )?;
+    let profile_line: &[u8] =
+        if !files.global.problems.is_empty() && !files.local.problems.is_empty() {
+            b"Profile: none: work refuses the files until their problems are corrected"
+        } else {
+            b"Profile: none: work refuses the file until its problems are corrected"
+        };
+    parts_line(out, &[profile_line])?;
     let mut agents = BTreeSet::new();
     let local_sup = files
         .local
@@ -3106,5 +3113,74 @@ mod tests {
                 "root={root} raw={raw}"
             );
         }
+    }
+
+    #[test]
+    fn two_file_refusals_and_settings_use_matching_file_number() {
+        let (both_msg, both_lines) = format_invalid_files(
+            b".blt/loop.json",
+            b"- unknown key \"a\"\n",
+            b"~/.config/blt/loop.json",
+            b"- unknown key \"b\"\n",
+            b"blt-loop",
+        )
+        .unwrap();
+        assert!(String::from_utf8_lossy(&both_msg).contains("the loop files "));
+        assert_eq!(
+            both_lines.last().unwrap().as_slice(),
+            b"Next: the person runs blt-loop config, or corrects the files by hand"
+        );
+
+        let (_, one_lines) = format_invalid_files(
+            b".blt/loop.json",
+            b"",
+            b"~/.config/blt/loop.json",
+            b"- unknown key \"b\"\n",
+            b"blt-loop",
+        )
+        .unwrap();
+        assert_eq!(
+            one_lines.last().unwrap().as_slice(),
+            b"Next: the person runs blt-loop config, or corrects the file by hand"
+        );
+
+        let empty_file = |path: &[u8], present: bool, problems: &[u8]| LoopFile {
+            path: path.to_vec(),
+            present,
+            problems: problems.to_vec(),
+            raw: None,
+            value: None,
+        };
+        let both_present = LoopFiles {
+            local: empty_file(b".blt/loop.json", true, b"- bad local\n"),
+            global: empty_file(b"~/.config/blt/loop.json", true, b"- bad global\n"),
+        };
+        let (_, missing_both) = both_present.missing_profile_refusal("nope", b"blt-loop");
+        assert_eq!(
+            missing_both.last().unwrap().as_slice(),
+            b"Next: the person runs blt-loop config, or corrects a loop file by hand"
+        );
+        let one_present = LoopFiles {
+            local: empty_file(b".blt/loop.json", false, b""),
+            global: empty_file(b"~/.config/blt/loop.json", true, b"- bad global\n"),
+        };
+        let (_, missing_one) = one_present.missing_profile_refusal("nope", b"blt-loop");
+        assert_eq!(
+            missing_one.last().unwrap().as_slice(),
+            b"Next: the person runs blt-loop config, or corrects the file by hand"
+        );
+
+        let mut both_out = Vec::new();
+        invalid_settings_tail(&mut both_out, &both_present, None, Path::new(".")).unwrap();
+        assert!(String::from_utf8_lossy(&both_out).contains(
+            "Profile: none: work refuses the files until their problems are corrected\n"
+        ));
+        let mut one_out = Vec::new();
+        invalid_settings_tail(&mut one_out, &one_present, None, Path::new(".")).unwrap();
+        assert!(
+            String::from_utf8_lossy(&one_out).contains(
+                "Profile: none: work refuses the file until its problems are corrected\n"
+            )
+        );
     }
 }

@@ -139,11 +139,11 @@ the two modes differ only in who answers a stop and in `changes needed`
   role runs in the agent of the supervisor session with its default model
   and effort, and one extra auditor runs. `--profile NAME` chooses another
   profile for a new run; it applies only to the IDs of its command.
-- A project may also have an optional local loop file: `.blt/loop.json`
+- A project may also have a local loop file: `.blt/loop.json`
   in the main checkout (or `loop.json` in `BLT_DIR`). It holds only
   `supervisor`, with optional `default`, `profiles` and `agents`. Other
-  settings stay only in the person's loop file. Never read from a linked
-  worktree or a contribution in `receive`. Search order for `work`,
+  settings stay only in the person's loop file. The local file is never read
+  from a linked worktree or a contribution in `receive`. Search order for `work`,
   `navigate cruise`, `session one` and `receive`:
   - Profile and named agent: first the local file, then the person's file.
     A local entry replaces the whole entry with the same name.
@@ -826,8 +826,8 @@ the navigator decides what to tell the person.
 
 Only one machine may write project or shared navigator notes at a time. To
 hand notes to another machine, stop the navigator, commit and push the notes,
-then pull on the other machine before starting its navigator. The channel has
-one file per writer, so channel files are safe to bring together with Git or
+then pull on the other machine before starting its navigator. Each writer has
+its own files, so channel files are safe to bring together with Git or
 another sync tool. blt-loop does not sync them.
 
 When shared notes are configured (`blt-loop navigate shared DIR`, or
@@ -1087,8 +1087,8 @@ The talk with the person lasts over a reset and a compaction.
 `blt-loop navigate`, `navigate load` and `navigate save` add the agent
 session to the file `sessions` in the navigator state directory
 (`$XDG_STATE_HOME/blt-loop/<root hash>/navigator/`). Loop role sessions are
-not added. From the transcripts of Claude Code, Codex and Antigravity, a
-tool writes one file for each local day and session in `talks/` of that
+not added. From the transcripts of Claude Code, Codex and Antigravity, blt-loop
+writes one file for each local day and session in `talks/` of that
 directory: every word of the person and of the navigator, as written, with
 the time; each run of tool calls is one work line. `save` writes these
 files; each command that gives the talk writes them again.
@@ -1108,7 +1108,7 @@ in the notes, and no command removes them. To remove them, remove the
 `talks/` directory, the `sessions` file and the `started` file. While the
 transcript of the running session is there, its talk comes back: the next
 `save` writes it, and `--talk` writes it after a `navigate` command has put
-the session in the register again. The agents remove their old
+the session in `sessions` again. The agents remove their old
 transcripts themselves (Claude Code: the `cleanupPeriodDays` setting,
 default 30 days); the talk files stay.
 

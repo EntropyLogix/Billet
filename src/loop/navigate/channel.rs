@@ -387,9 +387,13 @@ fn parse_message(line: &[u8], writer: &str, last: u64) -> Result<Message, String
     let seq = object
         .get("n")
         .and_then(Value::as_u64)
-        .ok_or_else(|| "n is missing or not a whole number".to_string())?;
-    if seq != last + 1 {
-        return Err("n is not one more than the previous record".to_string());
+        .filter(|&n| n >= 1)
+        .ok_or_else(|| "n is missing or not a whole number from 1".to_string())?;
+    if last == 0 && seq != 1 {
+        return Err("first n must be 1".to_string());
+    }
+    if last > 0 && Some(seq) != last.checked_add(1) {
+        return Err("n is not one more than the last".to_string());
     }
     let by = valid_text(object.get("by")).ok_or_else(|| "by is missing or invalid".to_string())?;
     if !matches!(by.as_str(), "project" | "person" | "person-through") {
@@ -456,19 +460,20 @@ fn read_writer(path: &Path, writer: &str) -> (Vec<Message>, Option<String>, bool
     (messages, None, false)
 }
 
-fn own_state_reason(path: &Path, warning: Option<&str>) -> String {
+fn own_warning_reason(path: &Path, warning: Option<&str>, fallback: &str) -> String {
     let Some(warning) = warning else {
-        return "bad state".to_string();
+        return fallback.to_string();
     };
     let prefix = format!("Warning: {} ", path.display());
-    warning.strip_prefix(&prefix).unwrap_or(warning).to_string()
+    let rest = warning.strip_prefix(&prefix).unwrap_or(warning);
+    rest.strip_prefix("has a ").unwrap_or(rest).to_string()
 }
 
 fn check_own_state(path: &Path, state: &StateData) -> Result<(), ChannelError> {
     if state.exists && !state.valid {
         return Err(ChannelError::Malformed(
             path.to_path_buf(),
-            own_state_reason(path, state.warning.as_deref()),
+            own_warning_reason(path, state.warning.as_deref(), "bad state"),
         ));
     }
     Ok(())
@@ -863,6 +868,7 @@ fn say_as_at(
                 return Err(ChannelError::Io(format!("cannot read {}.", path.display())));
             }
             if let Some(reason) = warning {
+                let reason = own_warning_reason(&path, Some(&reason), "bad record");
                 return Err(ChannelError::Malformed(path, reason));
             }
             (raw, messages)
@@ -1423,6 +1429,113 @@ mod tests {
         fs::write(&state_a_path, b"{broken").unwrap();
         assert!(say_as_at(&state_root, &dir_bytes, &proj_a, b"nope", "project").is_err());
         assert_eq!(fs::read(&state_a_path).unwrap(), b"{broken");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parse_message_reports_true_n_errors() {
+        let writer = "linux-aaa.123456";
+        assert_eq!(
+            parse_message(
+                br#"{"n":0,"time":"2026-12-23T00:00:01Z","by":"project","project":"p","text":"hi"}"#,
+                writer,
+                0,
+            )
+            .unwrap_err(),
+            "n is missing or not a whole number from 1"
+        );
+        assert_eq!(
+            parse_message(
+                br#"{"n":0,"time":"2026-12-23T00:00:01Z","by":"project","project":"p","text":"hi"}"#,
+                writer,
+                1,
+            )
+            .unwrap_err(),
+            "n is missing or not a whole number from 1"
+        );
+        assert_eq!(
+            parse_message(
+                br#"{"n":-1,"time":"2026-12-23T00:00:01Z","by":"project","project":"p","text":"hi"}"#,
+                writer,
+                0,
+            )
+            .unwrap_err(),
+            "n is missing or not a whole number from 1"
+        );
+        assert_eq!(
+            parse_message(
+                br#"{"n":2,"time":"2026-12-23T00:00:01Z","by":"project","project":"p","text":"hi"}"#,
+                writer,
+                0,
+            )
+            .unwrap_err(),
+            "first n must be 1"
+        );
+        assert_eq!(
+            parse_message(
+                br#"{"n":3,"time":"2026-12-23T00:00:01Z","by":"project","project":"p","text":"hi"}"#,
+                writer,
+                1,
+            )
+            .unwrap_err(),
+            "n is not one more than the last"
+        );
+        assert_eq!(
+            parse_message(
+                br#"{"n":1,"time":"2026-12-23T00:00:01Z","by":"project","project":"p","text":"hi"}"#,
+                writer,
+                1,
+            )
+            .unwrap_err(),
+            "n is not one more than the last"
+        );
+    }
+
+    #[test]
+    fn own_malformed_channel_messages_drop_warning_prefix_and_extra_verb() {
+        let base = std::env::temp_dir().join(format!(
+            "blt-chan-malformed-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let state_root = base.join("state");
+        let chan = base.join("chan");
+        let proj = base.join("proj");
+        fs::create_dir_all(chan.join("channel")).unwrap();
+        fs::create_dir_all(&proj).unwrap();
+        let dir_bytes = path_bytes(&chan).into_owned();
+        let (writer, _) = writer_id_at(&state_root, &proj).unwrap();
+        let (jsonl_path, state_path) = files(&dir_bytes, &writer);
+
+        fs::write(&state_path, b"{broken").unwrap();
+        let state_err = say_as_at(&state_root, &dir_bytes, &proj, b"hi", "project").unwrap_err();
+        assert_eq!(
+            state_err.message(),
+            format!(
+                "the channel file {} has a bad record (bad state).",
+                state_path.display()
+            )
+        );
+        fs::remove_file(&state_path).unwrap();
+
+        fs::write(&jsonl_path, b"{broken\n").unwrap();
+        let jsonl_err = say_as_at(&state_root, &dir_bytes, &proj, b"hi", "project").unwrap_err();
+        let msg = jsonl_err.message();
+        assert!(
+            msg.starts_with(&format!(
+                "the channel file {} has a bad record (line 1: ",
+                jsonl_path.display()
+            )),
+            "{msg}"
+        );
+        assert!(!msg.contains("Warning:"), "{msg}");
+        assert_eq!(
+            msg.matches(&jsonl_path.display().to_string()).count(),
+            1,
+            "{msg}"
+        );
+
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -581,6 +581,27 @@ impl Driver {
         }
     }
 
+    fn gate_busy(&self, issue: &Issue, state: &SessionState) -> bool {
+        !engine::table_settings(&state.table_bytes(), "gate").is_empty()
+            && self.issue_role_busy(state, "gate", &format!("{:02}", issue.rounds))
+    }
+
+    fn gate_ended(&self, issue: &Issue, state: &SessionState) -> bool {
+        if engine::table_settings(&state.table_bytes(), "gate").is_empty() {
+            return true;
+        }
+        !self.gate_busy(issue, state)
+            && matches!(
+                status::gate_verdict_of(issue, issue.rounds).as_deref(),
+                Some("no findings") | Some("changes needed")
+            )
+    }
+
+    fn extras_may_start(&self, issue: &Issue, state: &SessionState) -> bool {
+        self.gate_ended(issue, state)
+            && status::gate_verdict_of(issue, issue.rounds).as_deref() != Some("changes needed")
+    }
+
     fn start_due_extras(&mut self, idx: usize, events: &Path) -> io::Result<()> {
         let issue = self.issues[idx].issue.clone();
         let state = SessionState::new(&issue);
@@ -596,6 +617,9 @@ impl Driver {
         }
         let prepared = status::preparation_note(&issue.notes);
         if prepared.as_deref().and_then(status::prepared_auditors) != Some("extra") {
+            return Ok(());
+        }
+        if !self.extras_may_start(&issue, &state) {
             return Ok(());
         }
         let round = format!("{:02}", issue.rounds);
@@ -1573,27 +1597,23 @@ impl Driver {
                     }
                     return Ok(());
                 }
-                let table = state.table_bytes();
-                if !engine::table_settings(&table, "gate").is_empty() {
-                    let gate_done = matches!(
-                        status::gate_verdict_of(&issue, issue.rounds).as_deref(),
-                        Some("no findings") | Some("changes needed")
-                    );
-                    if !gate_done {
-                        if let Some(stop) = self.fingerprint_stop(&issue) {
-                            self.stop_issue(&issue, &state, events, &stop)?;
-                            return Ok(());
-                        }
-                        self.start_named_role(idx, "gate", events, lock)?;
+                if self.gate_busy(&issue, &state) {
+                    return Ok(());
+                }
+                if !self.gate_ended(&issue, &state) {
+                    if let Some(stop) = self.fingerprint_stop(&issue) {
+                        self.stop_issue(&issue, &state, events, &stop)?;
                         return Ok(());
                     }
+                    self.start_named_role(idx, "gate", events, lock)?;
+                    return Ok(());
                 }
                 let prepared = status::preparation_note(&issue.notes);
                 let choice = prepared
                     .as_deref()
                     .and_then(status::prepared_auditors)
                     .unwrap_or("lead");
-                if choice == "extra" {
+                if choice == "extra" && self.extras_may_start(&issue, &state) {
                     let pending = engine::pending_extra_roles(&issue, &state);
                     if !pending.is_empty() {
                         if let Some(stop) = self.fingerprint_stop(&issue) {

@@ -14061,6 +14061,7 @@ EOF
         blt rework "$id" --reason "round $round: see decision" >/dev/null
       fi
     fi
+    [ -n "${CRUISE_GATE_SLEEP_AFTER:-}" ] && sleep "$CRUISE_GATE_SLEEP_AFTER"
     ;;
   audit-extra)
     docs=$(blt show "$id" | sed -n 's/^Documents: //p' | sed 's/ (none)$//')
@@ -68973,6 +68974,158 @@ fn loop_engine_contract_by_hand_and_audit_limit() {
         "{rest}"
     );
     assert_eq!(show_value(&s2.main, &id2)["status"], "closed");
+}
+
+#[cfg(unix)]
+fn gate_extra_setup(name: &str) -> (Supervised, String) {
+    let s = cruise_setup(
+        name,
+        &["claude", "codex"],
+        r#"{"agent":"claude","model":"m1","effort":"low"}"#,
+    );
+    set_profile_value(&s, |value| {
+        value["supervisor"]["profiles"]["one"]["gate"] =
+            json!({"agent": "codex", "model": "m-gate", "effort": "low"});
+        value["supervisor"]["profiles"]["one"]["audit"]["extra"] =
+            json!([{"agent": "claude", "model": "m-e2", "effort": "low"}]);
+    });
+    let id = s.add("Gate and extra");
+    s.blt_ok(&[
+        "note", &id, "--by", "navigator",
+        "preparation: designer not needed, architect not needed, contract audit not needed, auditors extra: big",
+    ]);
+    (s, id)
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_extra_auditor_starts_only_after_the_gate_has_no_findings() {
+    let (s, id) = gate_extra_setup("cruise-gate-extra-clean");
+    let out = cruise_finish(
+        &s,
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE_SLEEP_AFTER", "3")],
+    );
+    let gate = out
+        .find(&format!(
+            "Step: gate {id}, agent codex, round 01, no findings\n"
+        ))
+        .unwrap_or_else(|| panic!("{out}"));
+    let extra = out
+        .find(&format!(
+            "Step: audit-2 {id}, agent claude, round 01, started\n"
+        ))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(gate < extra, "{out}");
+    assert!(!out.contains("already has the audit report"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_extra_auditor_never_starts_after_the_gate_changes_needed() {
+    let (s, id) = gate_extra_setup("cruise-gate-extra-changes");
+    let gate_line = format!("Step: gate {id}, agent codex, round 01, changes needed\n");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_GATE_VERDICT_R01", "changes needed"),
+            ("CRUISE_GATE_SLEEP_AFTER", "3"),
+        ],
+        |out| out.contains(&gate_line) && !out.ends_with("Next: none\n"),
+    );
+    cruise_stop_or_ended(&s);
+    assert!(out.contains(&gate_line), "{out}");
+    assert!(
+        !out.contains(&format!("Step: audit-2 {id}, agent claude, round 01")),
+        "{out}"
+    );
+    assert!(!out.contains("already has the audit report"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_cruise_extra_auditor_never_starts_while_the_lead_runs_after_the_gate_changes_needed() {
+    let (s, id) = gate_extra_setup("cruise-gate-extra-lead-runs");
+    let gate_line =
+        format!("Step: gate {id}, agent codex, round 01, changes needed, no decision\n");
+    let lead_line = format!("Step: lead {id}, agent claude, round 01");
+    let out = cruise_wait_until(
+        &s,
+        &["navigate", "cruise", &id],
+        &[
+            ("CRUISE_GATE_VERDICT_R01", "changes needed"),
+            ("CRUISE_GATE_NO_DECISION", "1"),
+            ("CRUISE_SLEEP", "lead:4"),
+        ],
+        |out| out.contains(&gate_line) && out.contains(&lead_line),
+    );
+    cruise_stop_or_ended(&s);
+    assert!(out.contains(&gate_line), "{out}");
+    assert!(out.contains(&lead_line), "{out}");
+    assert!(
+        !out.contains(&format!("Step: audit-2 {id}, agent claude, round 01")),
+        "{out}"
+    );
+    assert!(!out.contains("already has the audit report"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_extra_auditor_never_starts_after_the_gate_changes_needed_with_no_decision() {
+    let (s, id) = gate_extra_setup("work-gate-extra-no-decision");
+    s.ok(
+        &["work", &id, "--rounds", "2"],
+        &[
+            ("CRUISE_GATE_VERDICT_R01", "changes needed"),
+            ("CRUISE_GATE_NO_DECISION", "1"),
+        ],
+    );
+    let wait = s.wait_for(&id, &[]);
+    assert!(
+        wait.contains(&format!(
+            "Step: gate {id}, agent codex, round 01, changes needed, no decision\n"
+        )),
+        "{wait}"
+    );
+    assert!(
+        !wait.contains(&format!("Step: audit-2 {id}, agent claude, round 01")),
+        "{wait}"
+    );
+    assert!(
+        wait.contains(&format!("Step: lead {id}, agent claude, round 01")),
+        "{wait}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_work_extra_auditor_starts_only_after_the_gate_has_no_findings() {
+    let (s, id) = gate_extra_setup("work-gate-extra");
+    s.ok(
+        &["work", &id, "--rounds", "2"],
+        &[
+            ("CRUISE_GATE_VERDICT_R01", "changes needed"),
+            ("CRUISE_GATE_SLEEP_AFTER", "3"),
+        ],
+    );
+    let wait = s.wait_for(&id, &[]);
+    assert!(
+        !wait.contains(&format!("Step: audit-2 {id}, agent claude, round 01")),
+        "{wait}"
+    );
+    let gate = wait
+        .find(&format!(
+            "Step: gate {id}, agent codex, round 02, no findings\n"
+        ))
+        .unwrap_or_else(|| panic!("{wait}"));
+    let extra = wait
+        .find(&format!(
+            "Step: audit-2 {id}, agent claude, round 02, started\n"
+        ))
+        .unwrap_or_else(|| panic!("{wait}"));
+    assert!(gate < extra, "{wait}");
+    assert!(!wait.contains("already has the audit report"), "{wait}");
 }
 
 #[cfg(unix)]

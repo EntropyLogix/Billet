@@ -14395,6 +14395,27 @@ fn cruise_finish(s: &Supervised, first: &[&str], env: &[(&str, &str)]) -> String
 }
 
 #[cfg(unix)]
+fn cruise_stop_or_ended(s: &Supervised) {
+    let out = s.run(&["navigate", "cruise", "stop"], &[]);
+    if out.status.success() {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.ends_with("Next: none\n"), "{stdout}");
+        return;
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.code() == Some(2)
+            && out.stdout.is_empty()
+            && stderr.contains("no cruise run is running."),
+        "{out:?}"
+    );
+    let dir = cruise_dir(s);
+    wait_until("a refused stop is only an ended run", || {
+        dir.join("end").is_file() || !dir.join("settings").is_file()
+    });
+}
+
+#[cfg(unix)]
 fn cruise_finish_at(s: &Supervised, first: &[&str], now: &str) -> String {
     let env = [("BLT_LOOP_WAIT", "1"), ("BLT_LOOP_TEST_NOW", now)];
     let mut all = s.ok(first, &env);
@@ -16804,15 +16825,22 @@ fn loop_cruise_peak_hours_close_wait_names_the_next_free_agent() {
         ("BLT_LOOP_TEST_NOW", "2026-12-21T01:30:00Z"),
         ("CRUISE_SLEEP", "closer:3"),
     ];
+    let first_wait =
+        format!("Step: closer {first}, agent codex, round 01, waits for the close of {second}");
+    let second_wait =
+        format!("Step: closer {second}, agent codex, round 01, waits for the close of {first}");
     let out = cruise_wait_until(
         &s,
         &["navigate", "cruise", &first, &second, "--parallel", "2"],
         &env,
-        |out| out.contains("waits for the close of"),
+        |out| {
+            out.lines()
+                .any(|line| line == first_wait || line == second_wait)
+        },
     );
     let line = out
         .lines()
-        .find(|line| line.contains("waits for the close of"))
+        .find(|line| *line == first_wait || *line == second_wait)
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("agent codex"), "{out}");
     assert!(line.starts_with("Step: closer "), "{line}");
@@ -16897,10 +16925,7 @@ fn loop_cruise_peak_hours_starts_a_waiting_auditor_while_another_runs() {
         1,
         "{calls}"
     );
-    if !rest.ends_with("Next: none\n") {
-        let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
-        assert!(stopped.ends_with("Next: none\n"), "{stopped}");
-    }
+    cruise_stop_or_ended(&s);
 }
 
 #[cfg(unix)]
@@ -22949,7 +22974,7 @@ fn loop_cruise_handles_dead_sessions_without_reporting_running() {
         all.push_str(&out);
         if dead
             .iter()
-            .all(|id| state_dir_of(&s, id).join("stop").is_file())
+            .all(|id| all.contains(&format!("Stop: {id} round 01: failed\n")))
         {
             break;
         }
@@ -63972,6 +63997,7 @@ fn engine_start_saved(state: &Path, round: &str) -> bool {
     [&format!("last-round={round}"), "answered=0", "started=1"]
         .iter()
         .all(|want| engine.lines().any(|line| line == *want))
+        && engine.lines().last() == Some("started=1")
 }
 
 #[cfg(unix)]
@@ -68283,7 +68309,7 @@ fn loop_engine_preparation_stop_updates_agents_on_change() {
     });
     let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
     assert!(!calls.contains(&format!("dev codex {id}\n")), "{calls}");
-    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+    cruise_stop_or_ended(&s);
 
     let s = cruise_setup(
         "engine-prep-agents-change-profile",
@@ -68355,7 +68381,7 @@ fn loop_engine_preparation_stop_updates_agents_on_change() {
     });
     let calls = fs::read_to_string(s.root.join("cruise-calls")).unwrap_or_default();
     assert!(!calls.contains(&format!("dev claude {id}\n")), "{calls}");
-    let _ = s.ok(&["navigate", "cruise", "stop"], &[]);
+    cruise_stop_or_ended(&s);
 }
 
 #[cfg(unix)]
@@ -71330,16 +71356,13 @@ fn loop_engine_closer_waits_for_close_lock() {
     accepted_review(&s, &holder);
     let show = s.ok(&["close", &holder], &[]);
     assert!(show.starts_with("Role:  closer\n"), "{show}");
+    let step =
+        format!("Step: closer {first}, agent claude, round 01, waits for the close of {holder}\n");
     let out = cruise_wait_until(&s, &["navigate", "cruise", &first], &[], |out| {
-        out.contains(&format!("  {first}  waits for the close of {holder}\n"))
-            && out.contains(&format!("round 01, waits for the close of {holder}\n"))
+        out.contains(&step)
+            && out.contains(&format!("  {first}  waits for the close of {holder}\n"))
     });
-    assert!(
-        out.contains(&format!(
-            "Step: closer {first}, agent claude, round 01, waits for the close of {holder}\n"
-        )),
-        "{out}"
-    );
+    assert!(out.contains(&step), "{out}");
     assert!(
         out.contains(&format!("  {first}  waits for the close of {holder}\n")),
         "{out}"
@@ -75101,15 +75124,10 @@ fn loop_engine_close_wait_reads_issue_again() {
     assert!(show.starts_with("Role:  closer\n"), "{show}");
     let header = s.ok(&["work", &target], &[]);
     assert!(header.contains("Role:  supervisor\n"), "{header}");
-    let wait = work_wait_until(&s, &target, |out| {
-        out.contains(&format!("waits for the close of {holder}\n"))
-    });
-    assert!(
-        wait.contains(&format!(
-            "Step: closer {target}, agent claude, round 01, waits for the close of {holder}\n"
-        )),
-        "{wait}"
-    );
+    let step =
+        format!("Step: closer {target}, agent claude, round 01, waits for the close of {holder}\n");
+    let wait = work_wait_until(&s, &target, |out| out.contains(&step));
+    assert!(wait.contains(&step), "{wait}");
     s.blt_ok(&["rework", &target, "--reason", "again"]);
     let mut all = String::new();
     for _ in 0..120 {
@@ -76327,7 +76345,7 @@ fn loop_cruise_change_at_stop_and_question() {
             .unwrap_or_default()
             .contains(&format!("lead codex {id}\n"))
     });
-    s.ok(&["navigate", "cruise", "stop"], &[]);
+    cruise_stop_or_ended(&s);
 
     let s = cruise_setup(
         "cruise-change-question",
@@ -76375,7 +76393,7 @@ fn loop_cruise_change_at_stop_and_question() {
             .unwrap_or_default()
             .contains(&format!("lead codex {id}\n"))
     });
-    s.ok(&["navigate", "cruise", "stop"], &[]);
+    cruise_stop_or_ended(&s);
 }
 
 #[cfg(unix)]

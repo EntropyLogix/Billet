@@ -826,13 +826,13 @@ the navigator decides what to tell the person.
 
 Only one machine may write project or shared navigator notes at a time. To
 hand notes to another machine, stop the navigator, commit and push the notes,
-then pull on the other machine before starting its navigator. The note locks
-and `blt-loop navigate inbox --wait` coordinate one machine only, so they do
-not protect parallel writers on separate machines.
+then pull on the other machine before starting its navigator. The channel has
+one file per writer, so channel files are safe to bring together with Git or
+another sync tool. blt-loop does not sync them.
 
 When shared notes are configured (`blt-loop navigate shared DIR`, or
 `blt-loop navigate shared --no` to refuse), start and load also show their
-open chapter list, index, open threads and unread messages. Each open chapter
+open chapter list, index and open threads. Each open chapter
 has its summary and the chapter-read command with `shared:CHAPTER`.
 When project notes exist and shared
 notes are not set (and the loop file is valid), start and load print
@@ -845,15 +845,21 @@ inside a Git repository or project checkout). The `shared:` prefix routes
 notes addresses to the shared notebook (`use shared:CHAPTER`,
 `find shared:TEXT`, `move chapter FROM TO`, `move FROM.TOPIC TO`). Use
 `find -- TEXT` to search project notes for text that starts with
-`shared:`. A navigator reads the shared inbox
-(`blt-loop navigate inbox [--wait]`) as information only. Set talk permission
-with `blt-loop navigate talk ask|free`. With talk set to ask, the navigator
-asks before `blt-loop navigate say TEXT` and uses
-`blt-loop navigate say --allow TEXT` for one allowed message. It starts
-`blt-loop navigate inbox --wait` in the background only after the person
-allows it. blt-loop never commits shared files (the person, or the navigator
+`shared:`. blt-loop never commits shared files (the person, or the navigator
 on the person's word, commits them), and a project pause blocks only
 project edits.
+
+The navigator channel is separate from shared notes. Set it with
+`blt-loop navigate channel DIR`, or refuse it with `blt-loop navigate channel --no`.
+With no option, `blt-loop navigate channel` lists writers, who listens now,
+and unread counts. `blt-loop navigate say TEXT`, `blt-loop navigate say --allow TEXT`,
+`blt-loop navigate say --person TEXT`, and `blt-loop navigate inbox [--wait]` use
+the channel directory. Set talk permission with `blt-loop navigate talk ask|free`:
+with `ask`, a navigator asks before `say --allow TEXT`; direct `say TEXT` from
+the person and `say --person TEXT` need no `--allow`. Set listening with
+`blt-loop navigate listen start|always`: `always` lets the navigator start and
+restart `inbox --wait` (or `cruise --wait` during a cruise run) in the
+background. Start and load show the channel section and unread messages.
 
 `blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]]`
 runs issues in the background engine, in the cruise mode of

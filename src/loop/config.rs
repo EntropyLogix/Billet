@@ -175,6 +175,13 @@ pub enum SharedNotes {
     Path(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChannelSetting {
+    Missing,
+    Refused,
+    Path(String),
+}
+
 impl LoopFile {
     pub fn fs_path(&self, root: &Path) -> Option<PathBuf> {
         (!self.path.is_empty()).then(|| root.join(os_from_bytes(&self.path)))
@@ -714,7 +721,10 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
                         continue;
                     };
                     for (inner, _) in keys {
-                        if !matches!(inner.as_str(), "dir" | "shared" | "talk") {
+                        if !matches!(
+                            inner.as_str(),
+                            "dir" | "shared" | "channel" | "talk" | "listen"
+                        ) {
                             out.push(format!("navigator.{label}: unknown key {}", tojson(inner)));
                         }
                     }
@@ -739,6 +749,22 @@ pub fn loop_problems(value: &J, chosen: &str) -> Vec<String> {
                         out.push(format!(
                             "navigator.{label}.talk: unknown value {}; use \"ask\" or \"free\"",
                             talk.tojson()
+                        ));
+                    }
+                    if let Some(channel) = item.get("channel")
+                        && !(matches!(channel, J::Bool(false))
+                            || channel
+                                .str()
+                                .is_some_and(|text| !text.is_empty() && !json::cntrl(text)))
+                    {
+                        out.push(format!("navigator.{label}.channel: not a path or false"));
+                    }
+                    if let Some(listen) = item.get("listen")
+                        && !(listen.is("start") || listen.is("always"))
+                    {
+                        out.push(format!(
+                            "navigator.{label}.listen: unknown value {}; use \"start\" or \"always\"",
+                            listen.tojson()
                         ));
                     }
                 }
@@ -1150,6 +1176,56 @@ impl LoopFile {
         self.navigator_entry(root)
             .and_then(|entry| entry.get("talk"))
             .and_then(J::str)
+    }
+
+    pub(crate) fn channel(&self, root: &[u8]) -> ChannelSetting {
+        let Some(entry) = self.navigator_entry(root) else {
+            return ChannelSetting::Missing;
+        };
+        match entry.get("channel") {
+            None => ChannelSetting::Missing,
+            Some(J::Bool(false)) => ChannelSetting::Refused,
+            Some(J::Str(path)) if !path.is_empty() => ChannelSetting::Path(path.clone()),
+            _ => ChannelSetting::Missing,
+        }
+    }
+
+    pub(crate) fn navigator_listen_set(&self, root: &[u8]) -> Option<&str> {
+        self.navigator_entry(root)
+            .and_then(|entry| entry.get("listen"))
+            .and_then(J::str)
+    }
+
+    pub(crate) fn navigator_listen(&self, root: &[u8]) -> &str {
+        self.navigator_listen_set(root).unwrap_or("start")
+    }
+
+    pub(crate) fn other_channels(&self, root: &[u8]) -> Vec<String> {
+        let Some(entries) = self
+            .value
+            .as_ref()
+            .and_then(|value| value.get("navigator"))
+            .and_then(J::fields)
+        else {
+            return Vec::new();
+        };
+        let own = String::from_utf8_lossy(root);
+        let mut dirs = BTreeSet::new();
+        for (key, item) in entries {
+            if key == "model" || key == own.as_ref() {
+                continue;
+            }
+            if let Some(path) = item
+                .get("channel")
+                .and_then(J::str)
+                .filter(|path| !path.is_empty())
+            {
+                dirs.insert(normalize_shared_dir(key.as_bytes(), path.as_bytes()));
+            }
+        }
+        dirs.into_iter()
+            .map(|dir| String::from_utf8_lossy(&dir).into_owned())
+            .collect()
     }
 
     pub(crate) fn navigator_commit_on(&self) -> bool {
@@ -2261,6 +2337,17 @@ fn settings_block(
     match file.navigator_talk(&root_bytes) {
         None => parts_line(out, &[b"Talk: ask (not set)"])?,
         Some(value) => parts_line(out, &[b"Talk: ", value.as_bytes()])?,
+    }
+    match file.channel(&root_bytes) {
+        ChannelSetting::Missing => parts_line(out, &[b"Channel: off (not set)"])?,
+        ChannelSetting::Refused => parts_line(out, &[b"Channel: off (refused)"])?,
+        ChannelSetting::Path(path) => {
+            parts_line(out, &[b"Channel: ", &show_path(path.as_bytes())])?
+        }
+    }
+    match file.navigator_listen_set(&root_bytes) {
+        None => parts_line(out, &[b"Listen: start (not set)"])?,
+        Some(value) => parts_line(out, &[b"Listen: ", value.as_bytes()])?,
     }
     parts_line(out, &[b"Stats: ", file.stats_value().as_bytes()])?;
     if warning {

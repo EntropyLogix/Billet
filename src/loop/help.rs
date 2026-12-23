@@ -32,7 +32,7 @@ pub struct Command {
     pub handler: Option<Handler>,
 }
 
-pub const NAVIGATE_USAGE: &str = "usage: blt-loop navigate, or blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] | load --list | shared DIR | shared --no | talk ask|free | say TEXT | say --allow TEXT | inbox [--wait]";
+pub const NAVIGATE_USAGE: &str = "usage: blt-loop navigate, or blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] | load --list | shared DIR | shared --no | channel | channel DIR | channel --no | listen start|always | talk ask|free | say TEXT | say --allow TEXT | say --person TEXT | inbox [--wait]";
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -171,13 +171,23 @@ pub const COMMANDS: &[Command] = &[
         handler: None,
     },
     Command {
+        path: &["navigate", "channel"],
+        usage: "usage: blt-loop navigate channel | blt-loop navigate channel DIR | blt-loop navigate channel --no",
+        handler: None,
+    },
+    Command {
+        path: &["navigate", "listen"],
+        usage: "usage: blt-loop navigate listen start|always",
+        handler: None,
+    },
+    Command {
         path: &["navigate", "talk"],
         usage: "usage: blt-loop navigate talk ask|free",
         handler: None,
     },
     Command {
         path: &["navigate", "say"],
-        usage: "usage: blt-loop navigate say TEXT | blt-loop navigate say --allow TEXT",
+        usage: "usage: blt-loop navigate say TEXT | blt-loop navigate say --allow TEXT | blt-loop navigate say --person TEXT",
         handler: None,
     },
     Command {

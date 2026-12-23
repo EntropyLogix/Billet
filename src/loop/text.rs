@@ -96,9 +96,14 @@ Internal forms, for agents, not for people:
     blt-loop navigate place DIR
     blt-loop navigate shared DIR
     blt-loop navigate shared --no
+    blt-loop navigate channel
+    blt-loop navigate channel DIR
+    blt-loop navigate channel --no
+    blt-loop navigate listen start|always
     blt-loop navigate talk ask|free
     blt-loop navigate say TEXT
     blt-loop navigate say --allow TEXT
+    blt-loop navigate say --person TEXT
     blt-loop navigate inbox [--wait]
     blt-loop navigate commit
     blt-loop navigate chapter NAME TEXT

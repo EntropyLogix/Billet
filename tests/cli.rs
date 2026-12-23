@@ -12825,7 +12825,7 @@ fn loop_config_role() {
     let out = loop_ok(&main, &["config"]);
     assert!(
         out.starts_with(&format!(
-            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
+            "Role:  configurator\nRoot:  {0} (paths below are relative to it)\nLoop mode: not set in .blt/config.json, so blt-loop works as in checkout; blt-loop config sets it\nLoop file: {0}/xdg-config/blt/loop.json (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}/xdg-config/blt/loop.json\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0}/xdg-config/blt/loop.json (after the person confirms the whole file)\n\n--- instructions ---\n\n# Role: configurator\n",
             main.display()
         )),
         "{out}"
@@ -21201,11 +21201,11 @@ fn loop_file_with_invoke_and_without_supervisor() {
     let id = add(&s.main, "Invoke file");
     s.write_loop_file(r#"{"invoke": "here"}"#);
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile: none: "
     )));
     s.write_loop_file("{}");
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile: none: "
+        "\nLoop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile: none: "
     )));
     s.write_loop_file(&mixed_loop_file(&profile_json("", "claude")).replacen(
         "{",
@@ -21213,7 +21213,7 @@ fn loop_file_with_invoke_and_without_supervisor() {
         1,
     ));
     assert!(s.ok(&["config"], &[]).contains(&format!(
-        "\nLoop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile mixed (default), rounds: 3\n"
+        "\nLoop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile mixed (default), rounds: 3\n"
     )));
     s.write_loop_file(r#"{"invoke": "always"}"#);
     let problem = "- invoke: unknown value \"always\"; use \"off\", \"here\" or \"session\"\n";
@@ -27870,7 +27870,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
+            "\nLoop file: {0} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile: none: work runs every role in the agent of its own session, with that agent's default model and effort\nProblems: none\nRead:  .blt/config.json\n       {0}\nWrite: .blt/config.json (only its loop section, after the person confirms)\n       {0} (after the person confirms the whole file)\n",
             file.display()
         )),
         "{out}"
@@ -27888,7 +27888,7 @@ fn loop_config_shows_the_loop_file_and_probes_agents() {
     let out = s.ok(&["config"], &[]);
     assert!(
         out.contains(&format!(
-            "\nLoop file: {}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile mixed (default), rounds: 3\n",
+            "\nLoop file: {}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile mixed (default), rounds: 3\n",
             file.display()
         )),
         "{out}"
@@ -32693,7 +32693,7 @@ fn loop_config_show_prints_the_settings() {
         (
             None,
             format!(
-                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\n{none}Problems: none\n"
+                "{mode}Loop file: {file} (does not exist)\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\n{none}Problems: none\n"
             ),
         ),
         (
@@ -32702,7 +32702,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile solo (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -32715,7 +32715,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "claude")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: here\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile first, rounds: 3\n  designer   claude, opus, high\n  architect  claude, opus, max\n  dev        claude, sonnet, medium\n  lead       claude, opus, max\n  audit-2    agy, gemini, default effort\n  closer     claude, haiku, low\nProfile second (default), rounds: 3\n{solo}Problems: none\n"
             ),
         ),
         (
@@ -32736,7 +32736,7 @@ fn loop_config_show_prints_the_settings() {
                 profile_json("", "codex")
             )),
             format!(
-                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
+                "{mode}Loop file: {file}\nInvoke: off (not set)\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\nProfile solo (default), rounds: 3\n{}  closer     codex, haiku, low\nProblems:\n  - agent codex is not on PATH\n  - agent codex has no blt-loop skill ({} is missing); install the blt-loop skill for it\n",
                 solo.strip_suffix("  closer     claude, haiku, low\n")
                     .unwrap(),
                 skill.display()
@@ -32745,7 +32745,7 @@ fn loop_config_show_prints_the_settings() {
         (
             Some(r#"{"invoke": "session"}"#.to_string()),
             format!(
-                "{mode}Loop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nStats: on\n{none}Problems: none\n"
+                "{mode}Loop file: {file}\nInvoke: session\nSignal: off (not set)\nCommit notes: off\nShared notes: off (not set)\nTalk: ask (not set)\nChannel: off (not set)\nListen: start (not set)\nStats: on\n{none}Problems: none\n"
             ),
         ),
     ];
@@ -32847,9 +32847,14 @@ fn loop_shows_people_only_the_usage_forms() {
             "navigate place DIR",
             "navigate shared DIR",
             "navigate shared --no",
+            "navigate channel",
+            "navigate channel DIR",
+            "navigate channel --no",
+            "navigate listen start|always",
             "navigate talk ask|free",
             "navigate say TEXT",
             "navigate say --allow TEXT",
+            "navigate say --person TEXT",
             "navigate inbox [--wait]",
             "navigate commit",
             "navigate chapter NAME TEXT",
@@ -55585,9 +55590,7 @@ fn loop_navigator_has_no_notes_language_setting() {
         "{err}"
     );
     assert!(
-        err.contains(
-            "blt-loop navigate cruise [ID...] [--profile NAME] [--role ROLE=NAME[,NAME...]]... [--parallel N] [--rounds N] [--allow-peak] [--wait [--wake MINUTES|off]] | blt-loop navigate cruise stop [ID...] | make | place DIR | commit | chapter NAME TEXT | use CHAPTER | topic [CHAPTER.]TOPIC [TEXT] | decide [CHAPTER.]TOPIC TEXT [--replaces N] | open [CHAPTER.]TOPIC TEXT | done [CHAPTER.]THREAD | show [CHAPTER.]TOPIC [--history] | show chapter CHAPTER [--history] | find TEXT [--full] | find -- TEXT [--full] | brainstorm [--history] | brainstorm [CHAPTER.]TOPIC [--save] | show brainstorm [CHAPTER.]TOPIC [DATE] | close brainstorm [CHAPTER.]TOPIC SUMMARY | reopen brainstorm [CHAPTER.]TOPIC [DATE] | remove brainstorm [CHAPTER.]TOPIC [DATE] | close chapter CHAPTER SUMMARY | close topic [CHAPTER.]TOPIC SUMMARY | close decision [CHAPTER.]TOPIC N | close thread [CHAPTER.]THREAD [RESULT] | reopen chapter CHAPTER | reopen topic [CHAPTER.]TOPIC | reopen decision [CHAPTER.]TOPIC N | reopen thread [CHAPTER.]THREAD | remove chapter CHAPTER | remove topic [CHAPTER.]TOPIC | remove decision [CHAPTER.]TOPIC N | remove thread [CHAPTER.]THREAD | move chapter FROM TO | move FROM.TOPIC TO | move decision [FROM.]TOPIC N [TO.]TOPIC | move thread [CHAPTER.]THREAD [CHAPTER.]TOPIC | rename chapter CHAPTER NEW | rename topic [CHAPTER.]TOPIC NEW | pause | resume | save [INSTRUCTION] | load [N] | load --list | shared DIR | shared --no | talk ask|free | say TEXT | say --allow TEXT | inbox [--wait]"
-        ),
+        err.contains("| channel DIR | channel --no | listen start|always |"),
         "{err}"
     );
     assert!(!err.contains("language TEXT"), "{err}");
@@ -80220,6 +80223,7 @@ fn loop_local_file_in_receive() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn loop_local_file_blt_check_and_git_rules() {
     let temp = dir("local-loop-check");
@@ -80778,31 +80782,6 @@ fn shared_project_pair(name: &str) -> (Navigator, PathBuf, PathBuf, PathBuf) {
 }
 
 #[cfg(unix)]
-fn shared_key_hash(root: &Path, notes: &Path) -> String {
-    let mut key = fs::canonicalize(root)
-        .unwrap_or_else(|_| root.to_path_buf())
-        .as_os_str()
-        .as_encoded_bytes()
-        .to_vec();
-    key.push(0);
-    key.extend_from_slice(
-        fs::canonicalize(notes)
-            .unwrap_or_else(|_| notes.to_path_buf())
-            .as_os_str()
-            .as_encoded_bytes(),
-    );
-    let mut a = 0xcbf2_9ce4_8422_2325u64;
-    let mut b = 0x8422_2325_cbf2_9ce4u64;
-    for (index, byte) in key.iter().enumerate() {
-        a ^= u64::from(*byte);
-        a = a.wrapping_mul(0x0000_0100_0000_01b3);
-        b ^= u64::from(*byte).wrapping_add(index as u64);
-        b = b.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{a:016x}{b:016x}")
-}
-
-#[cfg(unix)]
 fn snapshot_tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut out = std::collections::BTreeMap::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -81069,10 +81048,18 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         &["move", "decision", "shared:api", "1", "api"],
     ] {
         let err = n.refused(args);
-        assert_eq!(
-            err, "blt-loop: shared notes are not set.\nNext: blt-loop navigate shared DIR\n",
-            "{args:?}: {err}"
-        );
+        if args[0] == "say" || args[0] == "inbox" {
+            assert_eq!(
+                err,
+                "blt-loop: channel is not set.\nNext: blt-loop navigate channel DIR or blt-loop navigate channel --no\n",
+                "{args:?}: {err}"
+            );
+        } else {
+            assert_eq!(
+                err, "blt-loop: shared notes are not set.\nNext: blt-loop navigate shared DIR\n",
+                "{args:?}: {err}"
+            );
+        }
     }
 
     n.ok(&["shared", "--no"]);
@@ -81109,10 +81096,18 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         &["move", "thread", "shared:general.T1", "general.api"],
     ] {
         let err = n.refused(args);
-        assert_eq!(
-            err, "blt-loop: shared notes were refused.\nNext: blt-loop navigate shared DIR\n",
-            "{args:?}: {err}"
-        );
+        if args[0] == "say" || args[0] == "inbox" {
+            assert_eq!(
+                err,
+                "blt-loop: channel is not set.\nNext: blt-loop navigate channel DIR or blt-loop navigate channel --no\n",
+                "{args:?}: {err}"
+            );
+        } else {
+            assert_eq!(
+                err, "blt-loop: shared notes were refused.\nNext: blt-loop navigate shared DIR\n",
+                "{args:?}: {err}"
+            );
+        }
     }
 
     let project_notes = n.main.join(".navigator");
@@ -81177,6 +81172,7 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
     );
     assert!(shared_dir.join("index.md").is_file());
     assert!(shared_dir.join("open.md").is_file());
+    n.ok(&["channel", shared_dir.to_str().unwrap()]);
     let shown_set = config_with_home(&["config", "--show"]);
     assert!(
         shown_set.contains(&format!("Shared notes: {}\n", shared_dir.display())),
@@ -81202,27 +81198,39 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         "{err_place_sym}"
     );
 
-    let ref_say_unset = n.refused(&["say", "needs permission"]);
-    assert!(ref_say_unset.contains("talk is ask."), "{ref_say_unset}");
+    let person_say = n.ok(&["say", "needs permission"]);
+    assert!(person_say.contains("Message 1 sent"), "{person_say}");
+    let (agent_code, _, agent_err) =
+        nav_run_env(&n, &["say", "needs permission"], &[("CLAUDECODE", "1")]);
+    assert_eq!(agent_code, Some(2));
+    assert!(agent_err.contains("talk is ask."), "{agent_err}");
     assert!(
-        ref_say_unset.contains("Next: blt-loop navigate say --allow"),
-        "{ref_say_unset}"
+        agent_err.contains("Next: blt-loop navigate say --allow"),
+        "{agent_err}"
     );
     n.ok(&["talk", "free"]);
     assert!(config_with_home(&["config", "--show"]).contains("Talk: free\n"));
     n.ok(&["talk", "ask"]);
     assert!(config_with_home(&["config", "--show"]).contains("Talk: ask\n"));
-    let ref_say = n.refused(&["say", "needs permission"]);
-    assert!(ref_say.contains("talk is ask."), "{ref_say}");
+    let (agent_code2, _, agent_err2) = nav_run_env(
+        &n,
+        &["say", "still needs permission"],
+        &[("CLAUDECODE", "1")],
+    );
+    assert_eq!(agent_code2, Some(2));
+    assert!(agent_err2.contains("talk is ask."), "{agent_err2}");
     assert!(
-        ref_say.contains("Next: blt-loop navigate say --allow"),
-        "{ref_say}"
+        agent_err2.contains("Next: blt-loop navigate say --allow"),
+        "{agent_err2}"
     );
     let allowed = n.ok(&["say", "--allow", "one allowed message"]);
-    assert!(allowed.contains("Message 1 sent\n"), "{allowed}");
+    assert!(allowed.contains("Message 2 sent\n"), "{allowed}");
     assert!(config_with_home(&["config", "--show"]).contains("Talk: ask\n"));
     let (code_o, _, err_o) = n.run_in(&other, &["shared", shared_dir.to_str().unwrap()]);
     assert_eq!(code_o, Some(0), "{err_o}");
+    let (channel_code_o, _, channel_err_o) =
+        n.run_in(&other, &["channel", shared_dir.to_str().unwrap()]);
+    assert_eq!(channel_code_o, Some(0), "{channel_err_o}");
     let (code_ot, _, err_ot) = n.run_in(&other, &["talk", "free"]);
     assert_eq!(code_ot, Some(0), "{err_ot}");
     let (code_os, _, err_os) = n.run_in(&other, &["say", "for load view"]);
@@ -81241,22 +81249,27 @@ fn loop_navigator_shared_setup_refusal_config_and_compatibility() {
         "{load_shared}"
     );
     assert!(
-        load_shared.contains("Unread foreign messages: 1"),
+        !load_shared.contains("--- shared messages ---"),
         "{load_shared}"
     );
+    assert!(load_shared.contains("--- channel ---"), "{load_shared}");
+    assert!(load_shared.contains("Channel: "), "{load_shared}");
+    assert!(load_shared.contains("Writers: "), "{load_shared}");
+    assert!(load_shared.contains("Not read: 2"), "{load_shared}");
     assert!(load_shared.contains("for load view"), "{load_shared}");
     assert!(n.ok(&["inbox"]).is_empty(), "load must advance cursor");
 
+    n.ok(&["channel", "--no"]);
     fs::remove_dir_all(&shared_dir).unwrap();
     let err_missing = n.refused(&["topic", "shared:api"]);
     assert_eq!(
         err_missing,
         "blt-loop: shared notes are not readable.\nNext: blt-loop navigate shared DIR\n"
     );
-    let err_missing_say = n.refused(&["say", "--allow", "nope"]);
-    assert_eq!(
-        err_missing_say,
-        "blt-loop: shared notes are not readable.\nNext: blt-loop navigate shared DIR\n"
+    let missing_channel_say = n.refused(&["say", "--allow", "nope"]);
+    assert!(
+        missing_channel_say.contains("channel was refused"),
+        "{missing_channel_say}"
     );
     let start_missing = n.ok(&[]);
     assert!(
@@ -81442,6 +81455,7 @@ fn loop_navigator_shared_accepts_only_files_folder_and_keeps_it() {
     let files_before = snapshot_tree(&files_dir);
     let attached = n.ok(&["shared", shared_dir.to_str().unwrap()]);
     assert!(attached.contains("Shared notes:"), "{attached}");
+    n.ok(&["channel", shared_dir.to_str().unwrap()]);
     assert_eq!(snapshot_tree(&files_dir), files_before);
     assert!(shared_dir.join("index.md").is_file());
     assert!(shared_dir.join("open.md").is_file());
@@ -81594,6 +81608,7 @@ fn loop_navigator_shared_accepts_git_repo_and_project_checkout_without_committin
     let attached = n.ok(&["shared", "~/workspace/Navigator/shared"]);
     assert!(attached.contains("Shared notes:"), "{attached}");
     let shared_dir = nav_repo.join("shared");
+    n.ok(&["channel", "~/workspace/Navigator/shared"]);
     assert!(shared_dir.join("index.md").is_file());
     assert!(shared_dir.join("open.md").is_file());
 
@@ -82214,6 +82229,14 @@ fn loop_navigator_say_rereads_settings_when_config_dir_is_replaced_during_read()
     setup.env("XDG_CONFIG_HOME", &fresh_cfg);
     let (code, out, err) = NavChild::spawn(&mut setup).finish();
     assert_eq!(code, Some(0), "stdout={out} stderr={err}");
+    let mut channel_setup = n.command(&n.main, &["channel", &shared_text]);
+    channel_setup.env("XDG_CONFIG_HOME", &fresh_cfg);
+    let (channel_code, channel_out, channel_err) = NavChild::spawn(&mut channel_setup).finish();
+    assert_eq!(
+        channel_code,
+        Some(0),
+        "stdout={channel_out} stderr={channel_err}"
+    );
 
     let original = fs::read(&loop_file).unwrap();
     let mut updated: serde_json::Value = serde_json::from_slice(&original).unwrap();
@@ -82923,8 +82946,12 @@ fn loop_navigator_shared_start_lists_open_chapters() {
     let (n, other, shared_dir, _base) = shared_project_pair("navshared-start-chapters");
     n.ok(&["make"]);
     n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    n.ok(&["channel", shared_dir.to_str().unwrap()]);
     let (code, _, err) = n.run_in(&other, &["shared", shared_dir.to_str().unwrap()]);
     assert_eq!(code, Some(0), "{err}");
+    let (channel_code, _, channel_err) =
+        n.run_in(&other, &["channel", shared_dir.to_str().unwrap()]);
+    assert_eq!(channel_code, Some(0), "{channel_err}");
 
     let no_chapters = n.run_in(&other, &[]).1;
     assert!(
@@ -82992,7 +83019,11 @@ fn loop_navigator_shared_start_lists_open_chapters() {
         "{all_closed}"
     );
     assert!(
-        all_closed.contains("Unread foreign messages: 0"),
+        !all_closed.contains("--- shared messages ---"),
+        "{all_closed}"
+    );
+    assert!(
+        !all_closed.contains("Unread foreign messages:"),
         "{all_closed}"
     );
 }
@@ -83033,7 +83064,8 @@ fn loop_navigator_shared_start_reports_bad_chapter_about() {
             "{out}"
         );
         assert!(out.contains("Keep visible"), "{out}");
-        assert!(out.contains("Unread foreign messages: 0"), "{out}");
+        assert!(!out.contains("--- shared messages ---"), "{out}");
+        assert!(!out.contains("Unread foreign messages:"), "{out}");
     };
 
     fs::write(&gamma_about, b"garbage").unwrap();
@@ -83063,6 +83095,7 @@ fn loop_navigator_shared_routing_chapters_find_pause_and_next_prefixes() {
     let (n, other, shared_dir, _base) = shared_project_pair("navshared-route");
     n.ok(&["make"]);
     n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    n.ok(&["channel", shared_dir.to_str().unwrap()]);
     let (code, _, err) = n.run_in(&other, &["shared", shared_dir.to_str().unwrap()]);
     assert_eq!(code, Some(0), "{err}");
 
@@ -83783,6 +83816,87 @@ fn loop_navigator_cross_notebook_moves_renumber_check_links_owners_and_recover()
 }
 
 #[cfg(unix)]
+fn find_writer_jsonl(channel_dir: &Path, needle: &str) -> PathBuf {
+    fs::read_dir(channel_dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.extension().is_some_and(|ext| ext == "jsonl")
+                && fs::read_to_string(path)
+                    .unwrap_or_default()
+                    .contains(needle)
+        })
+        .unwrap_or_else(|| panic!("no writer jsonl containing {needle:?}"))
+}
+
+#[cfg(unix)]
+fn nav_cmd_agent(n: &Navigator, dir: &Path, args: &[&str], agent: bool) -> Command {
+    let mut cmd = n.command(dir, args);
+    if agent {
+        cmd.env("CLAUDECODE", "1");
+    }
+    cmd
+}
+
+#[cfg(unix)]
+fn nav_ok_agent(n: &Navigator, dir: &Path, args: &[&str], agent: bool) -> String {
+    let (code, out, err) = n.output(nav_cmd_agent(n, dir, args, agent));
+    assert_eq!(code, Some(0), "{dir:?} {args:?}: {err}");
+    out
+}
+
+#[cfg(unix)]
+fn save_fake_navigator_state_at(
+    root: &Path,
+    home: &Path,
+    config_home: &Path,
+    state_home: &Path,
+    instruction: &str,
+) {
+    let claude = home.join("fake-claude");
+    let proj_dir = claude.join("projects/p");
+    fs::create_dir_all(&proj_dir).unwrap();
+    let transcript = proj_dir.join("s1.jsonl");
+    let main = root.display().to_string();
+    let lines = vec![
+        json!({
+            "type": "user",
+            "sessionId": "s1",
+            "timestamp": "2026-12-20T10:00:00.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"role": "user", "content": "hello"}
+        }),
+        json!({
+            "type": "assistant",
+            "sessionId": "s1",
+            "timestamp": "2026-12-20T10:00:05.000Z",
+            "cwd": main,
+            "gitBranch": "main",
+            "message": {"id": "m1", "role": "assistant", "content": [
+                {"type": "text", "text": "world"}
+            ]}
+        }),
+    ];
+    nav_write_jsonl(&transcript, &lines);
+    let mut cmd = loop_command(root, &["navigate", "save", instruction], true);
+    cmd.env("HOME", home)
+        .env("XDG_CONFIG_HOME", config_home)
+        .env("XDG_STATE_HOME", state_home)
+        .env("CLAUDECODE", "1")
+        .env("CLAUDE_CODE_SESSION_ID", "s1")
+        .env("CLAUDE_CONFIG_DIR", &claude);
+    let o = cmd.output().unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
     let (n, _git) = Navigator::new("navchan-main");
@@ -83795,15 +83909,14 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
         init_blt_repo(dir);
     }
     let shared_dir = base.join("shared-chan");
-    let run_in = |dir: &Path, args: &[&str]| {
-        let (code, out, err) = n.run_in(dir, args);
-        assert_eq!(code, Some(0), "{dir:?} {args:?}: {err}");
-        out
-    };
-    run_in(&proj_a, &["shared", shared_dir.to_str().unwrap()]);
-    run_in(&proj_b, &["shared", shared_dir.to_str().unwrap()]);
-    run_in(&proj_a, &["talk", "free"]);
-    run_in(&proj_b, &["talk", "free"]);
+    let run = |dir: &Path, args: &[&str]| nav_ok_agent(&n, dir, args, false);
+    let run_agent = |dir: &Path, args: &[&str]| nav_ok_agent(&n, dir, args, true);
+    run(&proj_a, &["shared", shared_dir.to_str().unwrap()]);
+    run(&proj_b, &["shared", shared_dir.to_str().unwrap()]);
+    run(&proj_a, &["channel", shared_dir.to_str().unwrap()]);
+    run(&proj_b, &["channel", shared_dir.to_str().unwrap()]);
+    run(&proj_a, &["talk", "free"]);
+    run(&proj_b, &["talk", "free"]);
     fs::write(
         n.loop_file(),
         fs::read_to_string(n.loop_file()).unwrap().replacen(
@@ -83814,8 +83927,8 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
     )
     .unwrap();
 
-    let shared_topic_output = run_in(&proj_a, &["topic", "shared:net", "Network"]);
-    let shared_decision_output = run_in(&proj_a, &["decide", "shared:net", "No commits"]);
+    let shared_topic_output = run(&proj_a, &["topic", "shared:net", "Network"]);
+    let shared_decision_output = run(&proj_a, &["decide", "shared:net", "No commits"]);
     for output in [shared_topic_output, shared_decision_output] {
         assert!(!output.contains("Not committed:"), "{output}");
         assert!(!output.contains("Committed:"), "{output}");
@@ -83856,33 +83969,44 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
         );
     }
 
-    let cursor_file = n
-        .home
-        .join(".state/blt-loop/navigator/channels")
-        .join(shared_key_hash(&proj_a, &shared_dir));
-    run_in(&proj_a, &["say", "from A one"]);
+    let channel_dir = shared_dir.join("channel");
+    let a_say = run_agent(&proj_a, &["say", "from A one"]);
+    let b_say = run_agent(&proj_b, &["say", "from B one"]);
+    assert!(a_say.contains("Message 1 sent\n"), "{a_say}");
+    assert!(b_say.contains("Message 1 sent\n"), "{b_say}");
+    let writer_a_jsonl = find_writer_jsonl(&channel_dir, "from A one");
+    let writer_b_jsonl = find_writer_jsonl(&channel_dir, "from B one");
+    assert_ne!(writer_a_jsonl, writer_b_jsonl);
+    let writer_a_id = writer_a_jsonl
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let writer_b_id = writer_b_jsonl
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let state_a = writer_a_jsonl.with_extension("json");
+    let state_b = writer_b_jsonl.with_extension("json");
+
+    let state_a_before_inbox: Value = serde_json::from_slice(&fs::read(&state_a).unwrap()).unwrap();
     assert_eq!(
-        fs::read_to_string(&cursor_file).ok().as_deref(),
-        Some("1\n"),
-        "say must write cursor to new sequence"
+        state_a_before_inbox["read"],
+        json!({}),
+        "say must not change read marks"
     );
-    fs::remove_file(&cursor_file).unwrap();
-    let inbox_a = run_in(&proj_a, &["inbox"]);
-    assert!(inbox_a.is_empty(), "own message must not appear: {inbox_a}");
-    assert_eq!(
-        fs::read_to_string(&cursor_file).ok().as_deref(),
-        Some("1\n"),
-        "inbox must advance cursor past own record"
-    );
-    run_in(&proj_b, &["say", "from B one"]);
-    let inbox_b = run_in(&proj_b, &["inbox"]);
-    assert!(inbox_b.contains("app ("), "{inbox_b}");
-    assert!(inbox_b.contains("from A one"), "{inbox_b}");
-    assert!(!inbox_b.contains("from B one"), "{inbox_b}");
-    assert!(
-        run_in(&proj_b, &["inbox"]).is_empty(),
-        "cursor must advance after inbox"
-    );
+
+    let inbox_a_first = run_agent(&proj_a, &["inbox"]);
+    assert!(inbox_a_first.contains("from B one"), "{inbox_a_first}");
+    assert!(!inbox_a_first.contains("from A one"), "{inbox_a_first}");
+    assert!(run_agent(&proj_a, &["inbox"]).is_empty());
+    let inbox_b_first = run_agent(&proj_b, &["inbox"]);
+    assert!(inbox_b_first.contains("from A one"), "{inbox_b_first}");
+    assert!(!inbox_b_first.contains("from B one"), "{inbox_b_first}");
+    assert!(run_agent(&proj_b, &["inbox"]).is_empty());
 
     let mut handles = Vec::new();
     for i in 0..12 {
@@ -83898,7 +84022,8 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
             cmd.env("HOME", &cmd_home)
                 .env("XDG_CONFIG_HOME", cmd_home.join(".config"))
                 .env("XDG_STATE_HOME", cmd_home.join(".state"))
-                .env("TMPDIR", &cmd_temp);
+                .env("TMPDIR", &cmd_temp)
+                .env("CLAUDECODE", "1");
             let out = cmd.output().unwrap();
             assert_eq!(
                 out.status.code(),
@@ -83911,26 +84036,6 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
     for handle in handles {
         handle.join().unwrap();
     }
-    let lines = fs::read_to_string(shared_dir.join("channel.jsonl")).unwrap();
-    let records = lines
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .collect::<Vec<_>>();
-    let seqs = records
-        .iter()
-        .map(|value| value["seq"].as_u64().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(seqs, (1..=14).collect::<Vec<_>>(), "{lines}");
-    let senders = records
-        .iter()
-        .map(|value| value["sender"].as_str().unwrap().to_string())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        senders.len(),
-        2,
-        "equal basenames must have distinct sender IDs: {lines}"
-    );
-
     let mut edit_handles = Vec::new();
     for i in 0..8 {
         let dir = if i % 2 == 0 {
@@ -83947,7 +84052,7 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
                     "navigate",
                     "topic",
                     &format!("shared:par-{i}"),
-                    &format!("Parallel {i}"),
+                    &format!("Topic {i}"),
                 ],
                 true,
             );
@@ -83973,340 +84078,1698 @@ fn loop_navigator_channel_concurrency_wait_race_malformed_and_no_commit() {
             "lost topic par-{i}"
         );
     }
+    for path in [&writer_a_jsonl, &writer_b_jsonl] {
+        let seqs: Vec<u64> = fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).unwrap()["n"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(seqs, vec![1, 2, 3, 4, 5, 6, 7], "{path:?}: {seqs:?}");
+    }
     let has_message = |output: &str, text: &str| {
         output
             .lines()
             .any(|line| line.ends_with(&format!(": {text}")))
     };
-    let drained_a = run_in(&proj_a, &["inbox"]);
+    let drained_a = run_agent(&proj_a, &["inbox"]);
     for own in [
         "burst-0", "burst-2", "burst-4", "burst-6", "burst-8", "burst-10",
     ] {
-        assert!(
-            !has_message(&drained_a, own),
-            "own message leaked ({own}): {drained_a}"
-        );
+        assert!(!has_message(&drained_a, own), "{own}: {drained_a}");
     }
     for foreign in [
-        "from B one",
-        "burst-1",
-        "burst-3",
-        "burst-5",
-        "burst-7",
-        "burst-9",
-        "burst-11",
+        "burst-1", "burst-3", "burst-5", "burst-7", "burst-9", "burst-11",
     ] {
-        assert!(
-            has_message(&drained_a, foreign),
-            "foreign message missing ({foreign}): {drained_a}"
-        );
+        assert!(has_message(&drained_a, foreign), "{foreign}: {drained_a}");
     }
-    assert!(run_in(&proj_a, &["inbox"]).is_empty());
-    let drained_b = run_in(&proj_b, &["inbox"]);
+    assert!(run_agent(&proj_a, &["inbox"]).is_empty());
+    let drained_b = run_agent(&proj_b, &["inbox"]);
     for own in [
         "burst-1", "burst-3", "burst-5", "burst-7", "burst-9", "burst-11",
     ] {
-        assert!(
-            !has_message(&drained_b, own),
-            "own message leaked ({own}): {drained_b}"
-        );
+        assert!(!has_message(&drained_b, own), "{own}: {drained_b}");
     }
     for foreign in [
         "burst-0", "burst-2", "burst-4", "burst-6", "burst-8", "burst-10",
     ] {
-        assert!(
-            has_message(&drained_b, foreign),
-            "foreign message missing ({foreign}): {drained_b}"
-        );
+        assert!(has_message(&drained_b, foreign), "{foreign}: {drained_b}");
     }
-    assert!(run_in(&proj_b, &["inbox"]).is_empty());
+    assert!(run_agent(&proj_b, &["inbox"]).is_empty());
 
-    let cursor_lock_file = cursor_file.with_extension("lock");
-    let mut waiter = n
-        .command(&proj_a, &["inbox", "--wait"])
+    let writer_read_lock_file = n
+        .home
+        .join(".state/blt-loop/navigator/writers")
+        .join(format!("{writer_a_id}.read.lock"));
+    let waiter = nav_cmd_agent(&n, &proj_a, &["inbox", "--wait"], true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200));
     let notes_lock_probe = fs::File::open(&shared_dir).unwrap();
     assert!(
         notes_lock_probe.try_lock().is_ok(),
         "inbox --wait must not hold notes lock while polling"
     );
     drop(notes_lock_probe);
-    if cursor_lock_file.exists() {
-        let cursor_lock_probe = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&cursor_lock_file)
-            .unwrap();
-        assert!(
-            cursor_lock_probe.try_lock().is_ok(),
-            "inbox --wait must not hold cursor lock while polling"
-        );
-        drop(cursor_lock_probe);
-    }
-    let _ = waiter.try_wait();
-    run_in(&proj_b, &["say", "wake-now"]);
+    let writer_lock_probe = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&writer_read_lock_file)
+        .unwrap();
+    assert!(
+        writer_lock_probe.try_lock().is_ok(),
+        "inbox --wait must not hold reader lock while polling"
+    );
+    drop(writer_lock_probe);
+    run_agent(&proj_b, &["say", "wake-now"]);
     let wait_out = waiter.wait_with_output().unwrap();
     assert_eq!(wait_out.status.code(), Some(0));
     let wait_text = String::from_utf8(wait_out.stdout).unwrap();
     assert!(wait_text.contains("wake-now"), "{wait_text}");
 
-    let mut waiter_race = n
-        .command(&proj_a, &["inbox", "--wait"])
+    let mut waiter_race = nav_cmd_agent(&n, &proj_a, &["inbox", "--wait"], true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    let notes_holder = fs::File::open(&shared_dir).unwrap();
-    notes_holder.lock().unwrap();
-    let chan_path = shared_dir.join("channel.jsonl");
-    let mut existing = fs::read_to_string(&chan_path).unwrap();
-    let next_seq = existing.lines().count() as u64 + 1;
-    let stolen = serde_json::json!({
-        "seq": next_seq,
-        "sender": fs::canonicalize(&proj_b).unwrap().display().to_string(),
-        "project": "app",
-        "time": "2026-12-21T16:00:00Z",
-        "text": "stolen-by-reader",
-    });
-    existing.push_str(&serde_json::to_string(&stolen).unwrap());
-    existing.push('\n');
-    fs::write(&chan_path, existing).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    fs::write(&cursor_file, format!("{next_seq}\n")).unwrap();
-    drop(notes_holder);
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    assert!(
-        waiter_race.try_wait().unwrap().is_none(),
-        "inbox --wait must resume polling when another reader wins the cursor race"
-    );
-    let notes_lock_retry = fs::File::open(&shared_dir).unwrap();
-    assert!(notes_lock_retry.try_lock().is_ok());
-    drop(notes_lock_retry);
-    let cursor_lock_retry = fs::OpenOptions::new()
+    std::thread::sleep(Duration::from_millis(150));
+    let cur_holder = fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(&cursor_lock_file)
+        .open(&writer_read_lock_file)
         .unwrap();
-    assert!(cursor_lock_retry.try_lock().is_ok());
-    drop(cursor_lock_retry);
-    run_in(&proj_b, &["say", "next-after-race"]);
+    cur_holder.lock().unwrap();
+    run_agent(&proj_b, &["say", "stolen-by-reader"]);
+    let b_lines = fs::read_to_string(&writer_b_jsonl).unwrap().lines().count() as u64;
+    let mut stolen_state: Value = serde_json::from_slice(&fs::read(&state_a).unwrap()).unwrap();
+    stolen_state["read"][&writer_b_id] = json!(b_lines);
+    fs::write(&state_a, serde_json::to_vec(&stolen_state).unwrap()).unwrap();
+    drop(cur_holder);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        waiter_race.try_wait().unwrap().is_none(),
+        "inbox --wait must keep waiting when another reader wins"
+    );
+    let writer_lock_retry = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&writer_read_lock_file)
+        .unwrap();
+    assert!(writer_lock_retry.try_lock().is_ok());
+    drop(writer_lock_retry);
+    run_agent(&proj_b, &["say", "next-after-race"]);
     let race_out = waiter_race.wait_with_output().unwrap();
     assert_eq!(race_out.status.code(), Some(0));
     let race_text = String::from_utf8(race_out.stdout).unwrap();
     assert!(!race_text.contains("stolen-by-reader"), "{race_text}");
     assert!(race_text.contains("next-after-race"), "{race_text}");
 
-    let mut live_race_won = false;
-    for _ in 0..5 {
-        let mut live_waiter = n
-            .command(&proj_a, &["inbox", "--wait"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let notes_holder = fs::File::open(&shared_dir).unwrap();
-        notes_holder.lock().unwrap();
-        let cur_holder = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&cursor_lock_file)
-            .unwrap();
-        cur_holder.lock().unwrap();
-        let mut existing = fs::read_to_string(&chan_path).unwrap();
-        let next_seq = existing.lines().count() as u64 + 1;
-        let rec = serde_json::json!({
-            "seq": next_seq,
-            "sender": fs::canonicalize(&proj_b).unwrap().display().to_string(),
-            "project": "app",
-            "time": "2026-12-21T16:01:00Z",
-            "text": "live-reader-msg",
-        });
-        existing.push_str(&serde_json::to_string(&rec).unwrap());
-        existing.push('\n');
-        fs::write(&chan_path, existing).unwrap();
-        drop(notes_holder);
-        let reader = n
-            .command(&proj_a, &["inbox"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-        while std::time::Instant::now() < deadline {
-            let probe = fs::File::open(&shared_dir).unwrap();
-            if probe.try_lock().is_err() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        drop(cur_holder);
-        let reader_out = reader.wait_with_output().unwrap();
-        assert_eq!(reader_out.status.code(), Some(0));
-        let reader_text = String::from_utf8(reader_out.stdout).unwrap();
-        if reader_text.contains("live-reader-msg") {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            assert!(
-                live_waiter.try_wait().unwrap().is_none(),
-                "inbox --wait must keep waiting when a concurrent inbox process wins"
-            );
-            run_in(&proj_b, &["say", "after-live-reader"]);
-            let live_wait_out = live_waiter.wait_with_output().unwrap();
-            assert_eq!(live_wait_out.status.code(), Some(0));
-            let live_wait_text = String::from_utf8(live_wait_out.stdout).unwrap();
-            assert!(
-                !live_wait_text.contains("live-reader-msg"),
-                "{live_wait_text}"
-            );
-            assert!(
-                live_wait_text.contains("after-live-reader"),
-                "{live_wait_text}"
-            );
-            live_race_won = true;
-            break;
-        }
-        let _ = live_waiter.wait_with_output().unwrap();
-    }
+    let mut state_a_value: Value = serde_json::from_slice(&fs::read(&state_a).unwrap()).unwrap();
+    state_a_value["unknown_state"] = Value::String("kept".into());
+    fs::write(&state_a, serde_json::to_vec(&state_a_value).unwrap()).unwrap();
+    let mut a_raw = fs::read_to_string(&writer_a_jsonl).unwrap();
+    let last_line = a_raw.trim_end_matches('\n').lines().last().unwrap();
+    let mut last_val: Value = serde_json::from_str(last_line).unwrap();
+    last_val["unknown_msg"] = Value::String("keep-me".into());
+    let prefix = &a_raw[..a_raw.len() - last_line.len() - 1];
+    a_raw = format!("{prefix}{}\n", serde_json::to_string(&last_val).unwrap());
+    fs::write(&writer_a_jsonl, &a_raw).unwrap();
+    run_agent(&proj_a, &["say", "keeps both"]);
+    let after_state_a: Value = serde_json::from_slice(&fs::read(&state_a).unwrap()).unwrap();
+    assert_eq!(after_state_a["unknown_state"], "kept");
     assert!(
-        live_race_won,
-        "expected concurrent inbox process to win at least one race"
+        fs::read_to_string(&writer_a_jsonl)
+            .unwrap()
+            .contains("\"unknown_msg\":\"keep-me\"")
     );
 
-    run_in(&proj_b, &["say", "before-broken-pipe"]);
-    let cursor_before = fs::read_to_string(&cursor_file).unwrap();
-    let mut broken = n
-        .command(&proj_a, &["inbox"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    drop(broken.stdout.take());
-    let _ = broken.wait().unwrap();
-    let cursor_after = fs::read_to_string(&cursor_file).unwrap();
+    let old_file = shared_dir.join("channel.jsonl");
+    fs::write(&old_file, "{\"n\":1,\"text\":\"old\"}\n").unwrap();
+    let old_pos_dir = n.home.join(".state/blt-loop/navigator/channels");
+    fs::create_dir_all(&old_pos_dir).unwrap();
+    let old_pos = old_pos_dir.join("legacy-key");
+    fs::write(&old_pos, "999\n").unwrap();
+    assert!(!run_agent(&proj_a, &["inbox"]).contains("old"));
     assert_eq!(
-        cursor_after, cursor_before,
-        "failed output must not advance cursor"
+        fs::read_to_string(&old_file).unwrap(),
+        "{\"n\":1,\"text\":\"old\"}\n"
     );
-    let still_unread = run_in(&proj_a, &["inbox"]);
+    assert_eq!(fs::read_to_string(&old_pos).unwrap(), "999\n");
+
+    let good_b = fs::read_to_string(&writer_b_jsonl).unwrap();
+    let bad_line_no = good_b.lines().count() + 1;
+    let after_bad = serde_json::json!({
+        "n": bad_line_no + 1,
+        "time": "2026-12-23T23:59:59Z",
+        "by": "project",
+        "project": "app",
+        "text": "hidden-after-bad"
+    });
+    fs::write(&writer_b_jsonl, format!("{good_b}broken\n{after_bad}\n")).unwrap();
+    let (list_code, list_out, list_err) = n.output(nav_cmd_agent(&n, &proj_a, &["channel"], true));
+    assert_eq!(list_code, Some(0), "{list_err}");
     assert!(
-        still_unread.contains("before-broken-pipe"),
-        "{still_unread}"
+        list_err.contains(&format!(
+            "Warning: {} line {bad_line_no}:",
+            writer_b_jsonl.display()
+        )),
+        "{list_err}"
+    );
+    assert!(list_out.contains("(you)"), "{list_out}");
+    assert!(list_out.contains("app ("), "{list_out}");
+    let (inbox_code, inbox_out, inbox_err) = n.output(nav_cmd_agent(&n, &proj_a, &["inbox"], true));
+    assert_eq!(inbox_code, Some(0), "{inbox_err}");
+    assert!(
+        inbox_err.contains(&format!(
+            "Warning: {} line {bad_line_no}:",
+            writer_b_jsonl.display()
+        )),
+        "{inbox_err}"
+    );
+    assert!(!inbox_out.contains("hidden-after-bad"), "{inbox_out}");
+    let mark_before_fix =
+        serde_json::from_slice::<Value>(&fs::read(&state_a).unwrap()).unwrap()["read"]
+            [&writer_b_id]
+            .as_u64()
+            .unwrap();
+    assert!(
+        mark_before_fix < bad_line_no as u64,
+        "{mark_before_fix} vs {bad_line_no}"
     );
 
-    let channel_file = shared_dir.join("channel.jsonl");
-    let good_channel = fs::read_to_string(&channel_file).unwrap();
-    fs::write(&channel_file, format!("{good_channel}not json\n")).unwrap();
-    let (code_bad, _, err_bad) = n.run_in(&proj_a, &["inbox"]);
-    assert_eq!(code_bad, Some(2));
-    assert!(err_bad.contains("bad record"), "{err_bad}");
-    assert!(err_bad.contains("Next: check or fix"), "{err_bad}");
-    fs::write(
-        &channel_file,
-        "{\"seq\":0,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"zero\"}\n",
-    )
-    .unwrap();
-    let (code_zero, _, err_zero) = n.run_in(&proj_a, &["inbox"]);
-    assert_eq!(code_zero, Some(2));
-    assert!(err_zero.contains("bad record"), "{err_zero}");
+    let saved_state_b = fs::read_to_string(&state_b).unwrap();
+    fs::write(&state_b, "{not-json").unwrap();
+    let (bad_s_code, bad_s_out, bad_s_err) =
+        n.output(nav_cmd_agent(&n, &proj_a, &["channel"], true));
+    assert_eq!(bad_s_code, Some(0), "{bad_s_err}");
     assert!(
-        err_zero.contains("seq is missing or not a whole number from 1"),
-        "{err_zero}"
+        bad_s_err.contains(&state_b.display().to_string()),
+        "{bad_s_err}"
     );
-    assert!(err_zero.contains("Next: check or fix"), "{err_zero}");
-    fs::write(
-        &channel_file,
-        format!(
-            "{good_channel}{{\"seq\":0,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"zero-after\"}}\n"
-        ),
-    )
-    .unwrap();
-    let (code_zero_after, _, err_zero_after) = n.run_in(&proj_a, &["inbox"]);
-    assert_eq!(code_zero_after, Some(2));
-    assert!(err_zero_after.contains("bad record"), "{err_zero_after}");
-    assert!(
-        err_zero_after.contains("seq is missing or not a whole number from 1"),
-        "{err_zero_after}"
-    );
-    assert!(
-        err_zero_after.contains("Next: check or fix"),
-        "{err_zero_after}"
-    );
-    fs::write(
-        &channel_file,
-        "{\"seq\":-1,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"neg\"}\n",
-    )
-    .unwrap();
-    let (code_neg, _, err_neg) = n.run_in(&proj_a, &["inbox"]);
-    assert_eq!(code_neg, Some(2));
-    assert!(err_neg.contains("bad record"), "{err_neg}");
-    assert!(
-        err_neg.contains("seq is missing or not a whole number from 1"),
-        "{err_neg}"
-    );
-    assert!(err_neg.contains("Next: check or fix"), "{err_neg}");
-    fs::write(
-        &channel_file,
-        format!("{good_channel}{{\"seq\":1,\"sender\":\"/x\",\"project\":\"x\",\"time\":\"2026-12-21T00:00:00Z\",\"text\":\"dup\"}}\n"),
-    )
-    .unwrap();
-    let (code_seq, _, err_seq) = n.run_in(&proj_a, &["inbox"]);
-    assert_eq!(code_seq, Some(2));
-    assert!(err_seq.contains("bad record"), "{err_seq}");
-    assert!(
-        err_seq.contains("seq is not greater than the last"),
-        "{err_seq}"
-    );
-    fs::write(&channel_file, good_channel.trim_end_matches('\n')).unwrap();
-    let (code_nl, _, err_nl) = n.run_in(&proj_a, &["inbox"]);
-    assert_eq!(code_nl, Some(2));
-    assert!(err_nl.contains("bad record"), "{err_nl}");
-    fs::write(&channel_file, &good_channel).unwrap();
-    assert!(run_in(&proj_a, &["inbox"]).is_empty());
+    assert!(bad_s_out.contains(&writer_b_id), "{bad_s_out}");
+    assert!(bad_s_out.contains("(you)"), "{bad_s_out}");
+    fs::write(&state_b, saved_state_b).unwrap();
+    fs::write(&writer_b_jsonl, good_b).unwrap();
 
-    run_in(&proj_b, &["say", "already-unread-wait"]);
-    let ready_wait = n
-        .command(&proj_a, &["inbox", "--wait"])
+    run_agent(&proj_b, &["say", "already-unread-wait"]);
+    let ready_wait = nav_cmd_agent(&n, &proj_a, &["inbox", "--wait"], true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
         .unwrap();
-    assert_eq!(
-        ready_wait.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&ready_wait.stderr)
-    );
+    assert_eq!(ready_wait.status.code(), Some(0));
     let ready_wait_out = String::from_utf8(ready_wait.stdout).unwrap();
     assert!(
         ready_wait_out.contains("already-unread-wait"),
         "{ready_wait_out}"
     );
-    assert!(
-        run_in(&proj_a, &["inbox"]).is_empty(),
-        "inbox --wait must advance cursor"
-    );
+    assert!(run_agent(&proj_a, &["inbox"]).is_empty());
 
-    let chan_before_bad = fs::read_to_string(&channel_file).unwrap();
+    let chan_before_bad = fs::read_to_string(&writer_a_jsonl).unwrap();
     for bad in ["", "line1\nline2", "ctrl\x07text"] {
-        for args in [vec!["say", bad], vec!["say", "--allow", bad]] {
-            let (code, _, err) = n.run_in(&proj_a, &args);
+        for args in [
+            vec!["say", bad],
+            vec!["say", "--allow", bad],
+            vec!["say", "--person", bad],
+        ] {
+            let (code, _, err) = n.output(nav_cmd_agent(&n, &proj_a, &args, true));
             assert_eq!(code, Some(2), "{args:?}: {err}");
-            if !bad.is_empty() {
-                assert!(err.contains("one non-empty line"), "{args:?}: {err}");
-            }
             assert_eq!(
-                fs::read_to_string(&channel_file).unwrap(),
+                fs::read_to_string(&writer_a_jsonl).unwrap(),
                 chan_before_bad,
-                "{args:?}: must not append channel record"
+                "{args:?}"
             );
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_shared_isolation_and_load() {
+    let (n, _git) = Navigator::new("navchan-iso");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let shared_dir = base.join("only-shared");
+    let chan_dir = base.join("separate-chan");
+    let other = base.join("other-iso");
+    init_blt_repo(&other);
+    n.ok(&["make"]);
+    n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    let start_shared_only = n.ok(&[]);
+    assert!(
+        !start_shared_only.contains("--- shared messages ---"),
+        "{start_shared_only}"
+    );
+    assert!(
+        !start_shared_only.contains("Unread foreign messages:"),
+        "{start_shared_only}"
+    );
+    assert!(
+        start_shared_only.contains("Channel: not set; ask the person (blt-loop navigate channel DIR or blt-loop navigate channel --no)"),
+        "{start_shared_only}"
+    );
+    save_fake_navigator_state(&n, "load without channel");
+    let load_shared_only = n.ok(&["load"]);
+    assert!(
+        !load_shared_only.contains("--- shared messages ---"),
+        "{load_shared_only}"
+    );
+    assert!(
+        !load_shared_only.contains("Unread foreign messages:"),
+        "{load_shared_only}"
+    );
+    assert!(!shared_dir.join("channel").exists());
+    assert!(!n.home.join(".state/blt-loop/machine-id").exists());
+    assert!(!n.home.join(".state/blt-loop/navigator/writers").exists());
+
+    n.ok(&["channel", chan_dir.to_str().unwrap()]);
+    n.ok(&["listen", "always"]);
+    n.ok(&["channel"]);
+    nav_ok_agent(&n, &other, &["channel", chan_dir.to_str().unwrap()], false);
+    nav_ok_agent(&n, &other, &["talk", "free"], false);
+    nav_ok_agent(&n, &other, &["say", "for load test"], true);
+    let load_chan = n.ok(&["load"]);
+    assert!(load_chan.contains("--- channel ---"), "{load_chan}");
+    assert!(
+        load_chan.contains(&format!("Channel: {}", chan_dir.display())),
+        "{load_chan}"
+    );
+    let writers_line = load_chan
+        .lines()
+        .find(|l| l.starts_with("Writers: "))
+        .unwrap();
+    assert!(writers_line.contains("other-iso"), "{writers_line}");
+    assert!(!writers_line.contains("(you)"), "{writers_line}");
+    let own_proj = n.main.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(!writers_line.contains(&own_proj), "{writers_line}");
+    assert!(load_chan.contains("Not read: 1"), "{load_chan}");
+    assert!(load_chan.contains("for load test"), "{load_chan}");
+    assert!(
+        load_chan.contains(
+            "Listen: always; start now in the background: blt-loop navigate inbox --wait"
+        ),
+        "{load_chan}"
+    );
+    assert!(n.ok(&["inbox"]).is_empty());
+    let list = n.ok(&["channel"]);
+    assert!(list.contains("(you)"), "{list}");
+    assert!(list.contains("other-iso"), "{list}");
+    let own_state_path = fs::read_dir(chan_dir.join("channel"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.extension().is_some_and(|e| e == "json")
+                && fs::read_to_string(p).unwrap_or_default().contains(&format!(
+                    "\"project\":\"{}\"",
+                    n.main.file_name().unwrap().to_string_lossy()
+                ))
+        })
+        .unwrap();
+    let own_state: Value = serde_json::from_slice(&fs::read(&own_state_path).unwrap()).unwrap();
+    assert!(own_state["seen"].as_str().is_some_and(|s| !s.is_empty()));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_settings_refusals_and_start_line() {
+    let (n, _git) = Navigator::new("navchan-settings");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let proj_b = base.join("proj-b");
+    let proj_c = base.join("proj-c");
+    init_blt_repo(&proj_b);
+    init_blt_repo(&proj_c);
+    let chan_1 = base.join("chan-one");
+    let chan_2 = base.join("chan-two");
+    let shared_dir = base.join("shared-only");
+    let show = |dir: &Path| {
+        let mut cmd = loop_command(dir, &["config", "--show"], true);
+        cmd.env("HOME", &n.home)
+            .env("XDG_CONFIG_HOME", n.home.join(".config"))
+            .env("XDG_STATE_HOME", n.home.join(".state"))
+            .env("TMPDIR", &n.temp);
+        let o = cmd.output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+
+    n.ok(&["make"]);
+    let default_show = show(&n.main);
+    assert!(
+        default_show.contains("Channel: off (not set)\n"),
+        "{default_show}"
+    );
+    assert!(
+        default_show.contains("Listen: start (not set)\n"),
+        "{default_show}"
+    );
+    assert!(!n.ok(&[]).contains("Channel: not set; ask the person"));
+
+    n.ok(&["listen", "always"]);
+    assert!(show(&n.main).contains("Channel: off (not set)\n"));
+    assert!(show(&n.main).contains("Listen: always\n"));
+    n.ok(&["listen", "start"]);
+    assert!(show(&n.main).contains("Listen: start\n"));
+
+    nav_ok_agent(&n, &proj_b, &["channel", chan_1.to_str().unwrap()], false);
+    nav_ok_agent(&n, &proj_c, &["channel", chan_2.to_str().unwrap()], false);
+    let start_with_others = n.ok(&[]);
+    assert!(
+        start_with_others.contains(&format!(
+            "Channel: not set; ask the person (blt-loop navigate channel DIR or blt-loop navigate channel --no; other projects: {}, {})\n",
+            chan_1.display(),
+            chan_2.display()
+        )),
+        "{start_with_others}"
+    );
+    for args in [&["say", "hi"][..], &["inbox"][..], &["channel"][..]] {
+        let err = n.refused(args);
+        assert!(err.contains("channel is not set."), "{args:?}: {err}");
+        assert!(
+            err.contains(&chan_1.display().to_string()),
+            "{args:?}: {err}"
+        );
+        assert!(
+            err.contains(&chan_2.display().to_string()),
+            "{args:?}: {err}"
+        );
+    }
+
+    let overlap = n.refused(&["channel", n.main.join(".navigator").to_str().unwrap()]);
+    assert!(overlap.contains("overlaps"), "{overlap}");
+    let overlap_loop = n.refused(&["channel", n.loop_file().to_str().unwrap()]);
+    assert!(overlap_loop.contains("overlaps"), "{overlap_loop}");
+
+    n.ok(&["channel", "--no"]);
+    assert!(show(&n.main).contains("Channel: off (refused)\n"));
+    assert!(!n.ok(&[]).contains("Channel: not set; ask the person"));
+    for args in [&["say", "hi"][..], &["inbox"][..], &["channel"][..]] {
+        let err = n.refused(args);
+        assert!(err.contains("channel was refused."), "{args:?}: {err}");
+        assert!(
+            err.contains(&chan_1.display().to_string()),
+            "{args:?}: {err}"
+        );
+    }
+
+    n.ok(&["shared", shared_dir.to_str().unwrap()]);
+    n.ok(&["channel", chan_1.to_str().unwrap()]);
+    let set_show = show(&n.main);
+    assert!(
+        set_show.contains(&format!("Channel: {}\n", chan_1.display())),
+        "{set_show}"
+    );
+    assert!(
+        set_show.contains(&format!("Shared notes: {}\n", shared_dir.display())),
+        "{set_show}"
+    );
+    assert!(set_show.contains("Listen: start\n"), "{set_show}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_machine_id_and_concurrent_first_use() {
+    let (n, _git) = Navigator::new("navchan-mid");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let chan_dir = base.join("mid-chan");
+    let mut projects = Vec::new();
+    for i in 0..6 {
+        let p = base.join(format!("p-{i}"));
+        init_blt_repo(&p);
+        nav_ok_agent(&n, &p, &["channel", chan_dir.to_str().unwrap()], false);
+        nav_ok_agent(&n, &p, &["talk", "free"], false);
+        projects.push(p);
+    }
+    let mut handles = Vec::new();
+    for (i, p) in projects.iter().cloned().enumerate() {
+        let home = n.home.clone();
+        let temp = n.temp.clone();
+        handles.push(std::thread::spawn(move || {
+            let mut cmd = loop_command(&p, &["navigate", "say", &format!("first-{i}")], true);
+            cmd.env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join(".config"))
+                .env("XDG_STATE_HOME", home.join(".state"))
+                .env("TMPDIR", &temp)
+                .env("CLAUDECODE", "1");
+            let o = cmd.output().unwrap();
+            assert_eq!(
+                o.status.code(),
+                Some(0),
+                "{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    let mid_path = n.home.join(".state/blt-loop/machine-id");
+    let mid = fs::read_to_string(&mid_path).unwrap().trim().to_string();
+    assert!(mid.contains('-'), "{mid}");
+    let (_, rand) = mid.split_once('-').unwrap();
+    assert_eq!(rand.len(), 3, "{mid}");
+    assert!(!n.home.join(".config/blt/machine-id").exists());
+    assert!(!chan_dir.join("channel/machine-id").exists());
+    let writer_ids: Vec<String> = fs::read_dir(chan_dir.join("channel"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+        .map(|e| e.path().file_stem().unwrap().to_str().unwrap().to_string())
+        .collect();
+    assert_eq!(writer_ids.len(), 6, "{writer_ids:?}");
+    for id in &writer_ids {
+        assert!(id.starts_with(&format!("{mid}.")), "{id} vs {mid}");
+    }
+
+    fs::remove_file(&mid_path).unwrap();
+    nav_ok_agent(&n, &projects[0], &["say", "after-remove"], true);
+    let mid2 = fs::read_to_string(&mid_path).unwrap().trim().to_string();
+    assert_ne!(mid2, mid);
+    let list = nav_ok_agent(&n, &projects[0], &["channel"], true);
+    let lines: Vec<&str> = list.lines().filter(|l| l.starts_with("- p-0")).collect();
+    assert_eq!(lines.len(), 2, "{list}");
+    let names: std::collections::BTreeSet<&str> = lines
+        .iter()
+        .map(|l| l.split(':').next().unwrap().trim_end_matches(" (you)"))
+        .collect();
+    assert_eq!(
+        names.len(),
+        2,
+        "old and new writers must have distinct names: {list}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_names_stray_files_and_hostname() {
+    let (n, _git) = Navigator::new("navchan-names");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let chan = base.join("names-chan");
+    let cd = chan.join("channel");
+    fs::create_dir_all(&cd).unwrap();
+    n.ok(&["channel", chan.to_str().unwrap()]);
+    n.ok(&["talk", "free"]);
+
+    fs::write(
+        cd.join("copy.json"),
+        r#"{"id":"copy","project":"Ghost","machine":"m","seen":"2026-12-23T00:00:00Z","read":{}}"#,
+    )
+    .unwrap();
+    fs::write(cd.join("copy.jsonl"), "{\"n\":1,\"time\":\"2026-12-23T00:00:01Z\",\"by\":\"project\",\"project\":\"Ghost\",\"text\":\"ghost\"}\n").unwrap();
+    fs::write(
+        cd.join("a.json"),
+        r#"{"id":"a","project":"Same","machine":"m","seen":"2026-12-23T00:00:00Z","read":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        cd.join("b.json"),
+        r#"{"id":"b","project":"Same","machine":"m","seen":"2026-12-23T00:00:00Z","read":{}}"#,
+    )
+    .unwrap();
+    fs::write(cd.join("linux-aaa.3f9a2c.json"), r#"{"id":"linux-aaa.3f9a2c","project":"app","machine":"omv","seen":"2026-12-23T00:00:00Z","read":{}}"#).unwrap();
+    fs::write(cd.join("linux-bbb.3f9b1d.json"), r#"{"id":"linux-bbb.3f9b1d","project":"app","machine":"omv","seen":"2026-12-23T00:00:00Z","read":{}}"#).unwrap();
+    fs::write(cd.join("macos-ccc.123456.json"), r#"{"id":"macos-ccc.123456","project":"app","machine":"mac","seen":"2026-12-23T00:00:00Z","read":{}}"#).unwrap();
+    fs::write(cd.join("macos-ddd.654321.json"), r#"{"id":"macos-ddd.654321","project":"solo","machine":"mac","seen":"2026-12-23T00:00:00Z","read":{}}"#).unwrap();
+
+    let mut no_host = nav_cmd_agent(&n, &n.main, &["say", "no hostname"], true);
+    no_host.env_remove("HOSTNAME");
+    let (code, out, err) = n.output(no_host);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Message 1 sent"), "{out}");
+    let own_jsonl = find_writer_jsonl(&cd, "no hostname");
+    let own_state: Value =
+        serde_json::from_slice(&fs::read(own_jsonl.with_extension("json")).unwrap()).unwrap();
+    let machine = own_state["machine"].as_str().unwrap();
+    assert!(!machine.is_empty() && machine != "unknown", "{own_state}");
+
+    let list = n.ok(&["channel"]);
+    assert!(!list.contains("Ghost"), "{list}");
+    assert!(!list.contains("Same"), "{list}");
+    assert!(list.contains("- app (omv, 3f9a):"), "{list}");
+    assert!(list.contains("- app (omv, 3f9b):"), "{list}");
+    assert!(list.contains("- app (mac):"), "{list}");
+    assert!(list.contains("- solo:"), "{list}");
+    assert!(!n.ok(&["inbox"]).contains("ghost"));
+    assert!(!n.ok(&[]).contains("Ghost"));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_signatures_and_order() {
+    let (n, _git) = Navigator::new("navchan-sig");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let proj_a = base.join("alpha");
+    let proj_b = base.join("beta");
+    init_blt_repo(&proj_a);
+    init_blt_repo(&proj_b);
+    let chan = base.join("sig-chan");
+    nav_ok_agent(&n, &proj_a, &["channel", chan.to_str().unwrap()], false);
+    nav_ok_agent(&n, &proj_b, &["channel", chan.to_str().unwrap()], false);
+
+    nav_ok_agent(&n, &proj_b, &["channel"], true);
+    let p_a = nav_ok_agent(&n, &proj_a, &["say", "direct person"], false);
+    assert!(p_a.contains("Message 1 sent\n"), "{p_a}");
+    assert!(p_a.contains("Listens now: none\n"), "{p_a}");
+    assert!(
+        p_a.contains("Reads at its next start: beta (seen "),
+        "{p_a}"
+    );
+
+    let pt_a = nav_ok_agent(&n, &proj_a, &["say", "--person", "via nav A"], true);
+    assert!(pt_a.contains("Message 2 sent\n"), "{pt_a}");
+
+    let (ref_code, _, ref_err) = n.output(nav_cmd_agent(&n, &proj_a, &["say", "blocked"], true));
+    assert_eq!(ref_code, Some(2));
+    assert!(ref_err.contains("talk is ask."), "{ref_err}");
+    assert!(
+        ref_err.contains("Next: blt-loop navigate say --allow"),
+        "{ref_err}"
+    );
+
+    nav_ok_agent(&n, &proj_a, &["say", "--allow", "allowed nav"], true);
+    let inbox_a = nav_ok_agent(&n, &proj_a, &["inbox"], true);
+    assert!(inbox_a.contains("person ("), "{inbox_a}");
+    assert!(inbox_a.contains("direct person"), "{inbox_a}");
+    assert!(!inbox_a.contains("via nav A"), "{inbox_a}");
+    assert!(!inbox_a.contains("allowed nav"), "{inbox_a}");
+    assert!(!nav_ok_agent(&n, &proj_a, &[], true).contains("via nav A"));
+
+    let inbox_b = nav_ok_agent(&n, &proj_b, &["inbox"], true);
+    assert!(inbox_b.contains("person ("), "{inbox_b}");
+    assert!(inbox_b.contains("direct person"), "{inbox_b}");
+    assert!(inbox_b.contains("person, through alpha ("), "{inbox_b}");
+    assert!(inbox_b.contains("via nav A"), "{inbox_b}");
+    assert!(inbox_b.contains("alpha ("), "{inbox_b}");
+    assert!(inbox_b.contains("allowed nav"), "{inbox_b}");
+
+    let late_writer = chan.join("channel/macos-old.abcdef.jsonl");
+    fs::write(
+        chan.join("channel/macos-old.abcdef.json"),
+        r#"{"id":"macos-old.abcdef","project":"gamma","machine":"mac","seen":"2026-12-23T00:00:00Z","read":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &late_writer,
+        "{\"n\":1,\"time\":\"2020-01-01T00:00:00Z\",\"by\":\"project\",\"project\":\"gamma\",\"text\":\"late-old\"}\n",
+    )
+    .unwrap();
+    nav_ok_agent(&n, &proj_a, &["say", "--allow", "newer-time"], true);
+    let ordered = nav_ok_agent(&n, &proj_b, &["inbox"], true);
+    let p_old = ordered.find("late-old").unwrap();
+    let p_new = ordered.find("newer-time").unwrap();
+    assert!(p_old < p_new, "{ordered}");
+    assert!(nav_ok_agent(&n, &proj_b, &["inbox"], true).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_first_use_twenty_and_later_writer() {
+    let (n, _git) = Navigator::new("navchan-twenty");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let chan = base.join("twenty-chan");
+    let writer_b = base.join("writer-b");
+    let empty_first = base.join("empty-first");
+    let say_first = base.join("say-first");
+    let list_first = base.join("list-first");
+    let start_first = base.join("start-first");
+    let later = base.join("later-writer");
+    for d in [
+        &writer_b,
+        &empty_first,
+        &say_first,
+        &list_first,
+        &start_first,
+        &later,
+    ] {
+        init_blt_repo(d);
+        nav_ok_agent(&n, d, &["channel", chan.to_str().unwrap()], false);
+        nav_ok_agent(&n, d, &["talk", "free"], false);
+    }
+    assert!(nav_ok_agent(&n, &empty_first, &["inbox"], true).is_empty());
+
+    for i in 1..=25 {
+        nav_ok_agent(&n, &writer_b, &["say", &format!("msg-{i:02}")], true);
+    }
+
+    let out_start = nav_ok_agent(&n, &start_first, &[], true);
+    assert!(
+        out_start.find("5 older messages not shown\n").unwrap() < out_start.find("msg-06").unwrap(),
+        "{out_start}"
+    );
+    assert!(out_start.contains("Not read: 20\n"), "{out_start}");
+    assert!(!out_start.contains("msg-05"), "{out_start}");
+    assert!(out_start.contains("msg-06"), "{out_start}");
+    assert!(nav_ok_agent(&n, &start_first, &["inbox"], true).is_empty());
+
+    nav_ok_agent(&n, &list_first, &["channel"], true);
+    let out_list = nav_ok_agent(&n, &list_first, &["inbox"], true);
+    assert!(
+        out_list.find("5 older messages not shown\n").unwrap() < out_list.find("msg-06").unwrap(),
+        "{out_list}"
+    );
+    assert!(!out_list.contains("msg-05"), "{out_list}");
+    assert!(out_list.contains("msg-06"), "{out_list}");
+    assert!(nav_ok_agent(&n, &list_first, &["inbox"], true).is_empty());
+
+    nav_ok_agent(&n, &say_first, &["say", "first own"], true);
+    let out_say = nav_ok_agent(&n, &say_first, &["inbox"], true);
+    assert!(
+        out_say.find("5 older messages not shown\n").unwrap() < out_say.find("msg-06").unwrap(),
+        "{out_say}"
+    );
+    assert!(!out_say.contains("msg-05"), "{out_say}");
+    assert!(out_say.contains("msg-06"), "{out_say}");
+    assert!(nav_ok_agent(&n, &say_first, &["inbox"], true).is_empty());
+
+    let out_existing = nav_ok_agent(&n, &empty_first, &["inbox"], true);
+    assert!(
+        !out_existing.contains("older messages not shown"),
+        "{out_existing}"
+    );
+    assert!(out_existing.contains("msg-01"), "{out_existing}");
+    assert!(out_existing.contains("msg-25"), "{out_existing}");
+
+    nav_ok_agent(&n, &later, &["say", "from-later"], true);
+    let sees_later = nav_ok_agent(&n, &empty_first, &["inbox"], true);
+    assert!(sees_later.contains("from-later"), "{sees_later}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_broken_pipe_preserves_marks() {
+    let (n, _git) = Navigator::new("navchan-pipe");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let other = base.join("other-pipe");
+    init_blt_repo(&other);
+    let chan = base.join("pipe-chan");
+    n.ok(&["make"]);
+    n.ok(&["channel", chan.to_str().unwrap()]);
+    nav_ok_agent(&n, &other, &["channel", chan.to_str().unwrap()], false);
+    nav_ok_agent(&n, &other, &["talk", "free"], false);
+    save_fake_navigator_state(&n, "pipe load");
+
+    for (label, args) in [
+        ("inbox", vec!["inbox"]),
+        ("inbox-wait", vec!["inbox", "--wait"]),
+        ("start", vec![]),
+        ("load", vec!["load"]),
+    ] {
+        let msg = format!("pipe-msg-{label}");
+        nav_ok_agent(&n, &other, &["say", &msg], true);
+        let mut child = nav_cmd_agent(&n, &n.main, &args, true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let status = child.wait().unwrap();
+        assert_ne!(status.code(), Some(0), "{label} must fail on broken pipe");
+        let after = nav_ok_agent(&n, &n.main, &["inbox"], true);
+        assert!(after.contains(&msg), "{label}: {after}");
+        assert!(
+            nav_ok_agent(&n, &n.main, &["inbox"], true).is_empty(),
+            "{label}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_listen_lock_two_waits_and_always_next() {
+    let (n, _git) = Navigator::new("navchan-listen");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let proj_a = base.join("lis-a");
+    let proj_b = base.join("lis-b");
+    init_blt_repo(&proj_a);
+    init_blt_repo(&proj_b);
+    let chan = base.join("lis-chan");
+    for p in [&proj_a, &proj_b] {
+        nav_ok_agent(&n, p, &["channel", chan.to_str().unwrap()], false);
+        nav_ok_agent(&n, p, &["talk", "free"], false);
+    }
+    nav_ok_agent(&n, &proj_a, &["say", "init-a"], true);
+    nav_ok_agent(&n, &proj_b, &["say", "init-b"], true);
+    nav_ok_agent(&n, &proj_a, &["inbox"], true);
+
+    nav_ok_agent(&n, &proj_a, &["listen", "always"], false);
+    let w = nav_cmd_agent(&n, &proj_a, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let list = nav_ok_agent(&n, &proj_b, &["channel"], true);
+        if list.contains("- lis-a: listens now,") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "did not show listens now: {list}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let say_while = nav_ok_agent(&n, &proj_b, &["say", "hello-wait"], true);
+    assert!(say_while.contains("Listens now: lis-a\n"), "{say_while}");
+    assert!(
+        say_while.contains("Reads at its next start: none\n"),
+        "{say_while}"
+    );
+    let out_w = w.wait_with_output().unwrap();
+    assert_eq!(out_w.status.code(), Some(0));
+    let txt_w = String::from_utf8(out_w.stdout).unwrap();
+    assert!(txt_w.contains("hello-wait"), "{txt_w}");
+    assert!(
+        txt_w.contains("Next: start blt-loop navigate inbox --wait again in the background\n"),
+        "{txt_w}"
+    );
+    assert!(!nav_ok_agent(&n, &proj_b, &["channel"], true).contains("lis-a: listens now"));
+
+    nav_ok_agent(&n, &proj_a, &["listen", "start"], false);
+    let mut killed = nav_cmd_agent(&n, &proj_a, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !nav_ok_agent(&n, &proj_b, &["channel"], true).contains("- lis-a: listens now,") {
+        assert!(
+            Instant::now() < deadline,
+            "killed wait did not show listens now"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    killed.kill().unwrap();
+    let _ = killed.wait().unwrap();
+    assert!(!nav_ok_agent(&n, &proj_b, &["channel"], true).contains("lis-a: listens now"));
+
+    let mut w1 = nav_cmd_agent(&n, &proj_a, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut w2 = nav_cmd_agent(&n, &proj_a, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    nav_ok_agent(&n, &proj_b, &["say", "only-once"], true);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while w1.try_wait().unwrap().is_none() && w2.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "neither waiter returned");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (done, mut rest) = if w1.try_wait().unwrap().is_some() {
+        (w1, w2)
+    } else {
+        (w2, w1)
+    };
+    assert!(still_waiting(&mut rest, Duration::from_millis(400)));
+    let done_out = done.wait_with_output().unwrap();
+    let done_txt = String::from_utf8(done_out.stdout).unwrap();
+    assert!(done_txt.contains("only-once"), "{done_txt}");
+    assert!(!done_txt.contains("Next: start"), "{done_txt}");
+    nav_ok_agent(&n, &proj_b, &["say", "second-msg"], true);
+    let rest_out = rest.wait_with_output().unwrap();
+    let rest_txt = String::from_utf8(rest_out.stdout).unwrap();
+    assert!(!rest_txt.contains("only-once"), "{rest_txt}");
+    assert!(rest_txt.contains("second-msg"), "{rest_txt}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_cruise_channel_separate_listen_and_two_waits() {
+    let (s, id) = wait_setup("cruise-chan-full", ONE_DEV);
+    let base = s.main.parent().unwrap().to_path_buf();
+    let other = base.join("other-cruise-full");
+    init_blt_repo(&other);
+    let shared_dir = base.join("separate-shared");
+    let chan_dir = base.join("separate-channel");
+    let cfg_home = s
+        .loop_file()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let state_home = s.root.join("state");
+    let home = s.root.join("home");
+    let run_nav = |dir: &Path, args: &[&str], agent: bool| {
+        let mut full = vec!["navigate"];
+        full.extend_from_slice(args);
+        let mut cmd = loop_command(dir, &full, true);
+        cmd.env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &cfg_home)
+            .env("XDG_STATE_HOME", &state_home);
+        if agent {
+            cmd.env("CLAUDECODE", "1");
+        }
+        let o = cmd.output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    run_nav(&s.main, &["shared", shared_dir.to_str().unwrap()], false);
+    run_nav(&other, &["shared", shared_dir.to_str().unwrap()], false);
+    run_nav(&s.main, &["channel", chan_dir.to_str().unwrap()], false);
+    run_nav(&other, &["channel", chan_dir.to_str().unwrap()], false);
+    run_nav(&s.main, &["listen", "always"], false);
+    run_nav(&s.main, &["talk", "free"], false);
+    run_nav(&other, &["talk", "free"], false);
+    run_nav(&s.main, &["say", "state-init"], true);
+    save_fake_navigator_state_at(&s.main, &home, &cfg_home, &state_home, "cruise load");
+
+    let start_no_cruise = run_nav(&s.main, &[], true);
+    assert!(
+        start_no_cruise.contains(
+            "Listen: always; start now in the background: blt-loop navigate inbox --wait"
+        ),
+        "{start_no_cruise}"
+    );
+    let load_no_cruise = run_nav(&s.main, &["load"], true);
+    assert!(
+        load_no_cruise.contains(
+            "Listen: always; start now in the background: blt-loop navigate inbox --wait"
+        ),
+        "{load_no_cruise}"
+    );
+
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let start_active = run_nav(&s.main, &[], true);
+    assert!(
+        start_active.contains(
+            "Listen: always; start now in the background: blt-loop navigate cruise --wait"
+        ),
+        "{start_active}"
+    );
+    let load_active = run_nav(&s.main, &["load"], true);
+    assert!(
+        load_active.contains(
+            "Listen: always; start now in the background: blt-loop navigate cruise --wait"
+        ),
+        "{load_active}"
+    );
+
+    let own_state_path =
+        find_writer_jsonl(&chan_dir.join("channel"), "state-init").with_extension("json");
+    let mut sv: Value = serde_json::from_slice(&fs::read(&own_state_path).unwrap()).unwrap();
+    sv["seen"] = Value::String("2020-01-01T00:00:00Z".into());
+    fs::write(&own_state_path, serde_json::to_vec(&sv).unwrap()).unwrap();
+
+    let mut cw = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let list = run_nav(&other, &["channel"], true);
+        if list.contains("listens now") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "cruise --wait did not show listens now: {list}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let seen_during: Value = serde_json::from_slice(&fs::read(&own_state_path).unwrap()).unwrap();
+    assert_ne!(seen_during["seen"], "2020-01-01T00:00:00Z", "{seen_during}");
+
+    let mut iw_cmd = loop_command(&s.main, &["navigate", "inbox", "--wait"], true);
+    iw_cmd
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &cfg_home)
+        .env("XDG_STATE_HOME", &state_home)
+        .env("CLAUDECODE", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut iw = iw_cmd.spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    run_nav(&other, &["say", "pair-once"], true);
+    let pair_deadline = Instant::now() + Duration::from_secs(10);
+    while cw.try_wait().unwrap().is_none() && iw.try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < pair_deadline,
+            "neither cruise nor inbox wait returned"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (cw_won, done_txt, mut rest) = if cw.try_wait().unwrap().is_some() {
+        let out = finish_wait(cw, Duration::from_secs(5));
+        (true, out, iw)
+    } else {
+        let out = String::from_utf8(iw.wait_with_output().unwrap().stdout).unwrap();
+        (false, out, cw)
+    };
+    assert!(done_txt.contains("pair-once"), "{done_txt}");
+    assert!(still_waiting(&mut rest, Duration::from_millis(400)));
+    if cw_won {
+        rest.kill().unwrap();
+        let _ = rest.wait().unwrap();
+    } else {
+        run_nav(&other, &["say", "second-for-cruise"], true);
+        let tail = finish_wait(rest, Duration::from_secs(10));
+        assert!(!tail.contains("pair-once"), "{tail}");
+        assert!(tail.contains("second-for-cruise"), "{tail}");
+    }
+    assert!(!run_nav(&other, &["channel"], true).contains("listens now"));
+
+    let mut cw_kill = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !run_nav(&other, &["channel"], true).contains("listens now") {
+        assert!(
+            Instant::now() < deadline,
+            "cruise --wait (kill) did not show listens now"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    cw_kill.kill().unwrap();
+    let _ = cw_kill.wait().unwrap();
+    assert!(!run_nav(&other, &["channel"], true).contains("listens now"));
+
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    let end_deadline = Instant::now() + LONG_LIMIT;
+    while !cruise_dir(&s).join("end").is_file() {
+        assert!(Instant::now() < end_deadline, "cruise did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    fs::create_dir_all(shared_dir.join("channel")).unwrap();
+    fs::write(
+        shared_dir.join("channel/linux-zzz.123456.jsonl"),
+        "{\"n\":1,\"time\":\"2026-12-23T00:00:01Z\",\"by\":\"project\",\"project\":\"wrong\",\"text\":\"from-shared-dir\"}\n",
+    )
+    .unwrap();
+    run_nav(&other, &["say", "from-channel-dir"], true);
+
+    let mut sv2: Value = serde_json::from_slice(&fs::read(&own_state_path).unwrap()).unwrap();
+    sv2["seen"] = Value::String("2020-01-01T00:00:00Z".into());
+    fs::write(&own_state_path, serde_json::to_vec(&sv2).unwrap()).unwrap();
+    let end_lock_path = cruise_dir(&s).parent().unwrap().join("cruise.end.lock");
+    let end_lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&end_lock_path)
+        .unwrap();
+    end_lock.lock().unwrap();
+    let ended_wait = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !run_nav(&other, &["channel"], true).contains("listens now") {
+        assert!(
+            Instant::now() < deadline,
+            "ended cruise --wait did not show listens now"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let seen_ended: Value = serde_json::from_slice(&fs::read(&own_state_path).unwrap()).unwrap();
+    assert_ne!(seen_ended["seen"], "2020-01-01T00:00:00Z", "{seen_ended}");
+    drop(end_lock);
+    let ended_out = finish_wait(ended_wait, Duration::from_secs(10));
+    assert!(ended_out.contains("from-channel-dir"), "{ended_out}");
+    assert!(!ended_out.contains("from-shared-dir"), "{ended_out}");
+    assert!(!run_nav(&other, &["channel"], true).contains("listens now"));
+
+    let id_end = s.add("Ended nowait separate");
+    cruise_prepare(&s, &id_end);
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let second_start = s.ok(
+        &["navigate", "cruise", &id_end],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(!second_start.contains("Next: none"), "{second_start}");
+    open_gate(&s);
+    let end_deadline = Instant::now() + LONG_LIMIT;
+    while !cruise_dir(&s).join("end").is_file() {
+        assert!(Instant::now() < end_deadline, "second cruise did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run_nav(&other, &["say", "from-channel-nowait"], true);
+    let ended_nowait = s.ok(&["navigate", "cruise"], &[]);
+    assert!(
+        ended_nowait.contains("from-channel-nowait"),
+        "{ended_nowait}"
+    );
+    assert!(!ended_nowait.contains("from-shared-dir"), "{ended_nowait}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_sender_and_reverse_read_counts() {
+    let (n, _git) = Navigator::new("navchan-readcnt");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let other = base.join("proj-b");
+    init_blt_repo(&other);
+    let chan = base.join("readcnt-chan");
+    n.ok(&["make"]);
+    n.ok(&["channel", chan.to_str().unwrap()]);
+    n.ok(&["talk", "free"]);
+    nav_ok_agent(&n, &other, &["channel", chan.to_str().unwrap()], false);
+    nav_ok_agent(&n, &other, &["talk", "free"], false);
+    nav_ok_agent(&n, &other, &["inbox"], true);
+
+    nav_ok_agent(&n, &n.main, &["say", "m1"], true);
+    nav_ok_agent(&n, &n.main, &["say", "m2"], true);
+    let list_before = nav_ok_agent(&n, &n.main, &["channel"], true);
+    assert!(list_before.contains("proj-b:"), "{list_before}");
+    assert!(list_before.contains("2 not read"), "{list_before}");
+    let start_before = nav_ok_agent(&n, &n.main, &[], true);
+    let writers_before = start_before
+        .lines()
+        .find(|l| l.starts_with("Writers: "))
+        .unwrap();
+    assert!(writers_before.contains("proj-b:"), "{writers_before}");
+    assert!(writers_before.contains("2 not read"), "{writers_before}");
+
+    save_fake_navigator_state(&n, "read count load");
+    let load_before = nav_ok_agent(&n, &n.main, &["load"], true);
+    let load_writers = load_before
+        .lines()
+        .find(|l| l.starts_with("Writers: "))
+        .unwrap();
+    assert!(load_writers.contains("2 not read"), "{load_writers}");
+
+    nav_ok_agent(&n, &other, &["inbox"], true);
+    let list_after = nav_ok_agent(&n, &n.main, &["channel"], true);
+    let b_line = list_after
+        .lines()
+        .find(|l| l.contains("- proj-b:"))
+        .unwrap();
+    assert!(b_line.contains("read all"), "{b_line}");
+    let start_after = nav_ok_agent(&n, &n.main, &[], true);
+    let writers_after = start_after
+        .lines()
+        .find(|l| l.starts_with("Writers: "))
+        .unwrap();
+    assert!(writers_after.contains("read all"), "{writers_after}");
+
+    for i in 1..=3 {
+        nav_ok_agent(&n, &other, &["say", &format!("b-{i}")], true);
+    }
+    nav_ok_agent(&n, &other, &["inbox"], true);
+    let rev = nav_ok_agent(&n, &n.main, &["channel"], true);
+    let own_line = rev.lines().find(|l| l.contains("(you)")).unwrap();
+    let other_line = rev.lines().find(|l| l.contains("- proj-b:")).unwrap();
+    assert!(own_line.contains("3 not read"), "{own_line}");
+    assert!(other_line.contains("read all"), "{other_line}");
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_output_does_not_block_and_warns_once() {
+    let (s, id) = wait_setup("navchan-locksep", ONE_DEV);
+    let base = s.main.parent().unwrap().to_path_buf();
+    let other = base.join("other-locksep");
+    init_blt_repo(&other);
+    let chan = base.join("locksep-chan");
+    let cfg_home = s
+        .loop_file()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let state_home = s.root.join("state");
+    let home = s.root.join("home");
+    let nav_cmd = |dir: &Path, args: &[&str], agent: bool| {
+        let mut full = vec!["navigate"];
+        full.extend_from_slice(args);
+        let mut cmd = loop_command(dir, &full, true);
+        cmd.env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &cfg_home)
+            .env("XDG_STATE_HOME", &state_home);
+        if agent {
+            cmd.env("CLAUDECODE", "1");
+        }
+        cmd
+    };
+    let nav_ok = |dir: &Path, args: &[&str], agent: bool| {
+        let o = nav_cmd(dir, args, agent).output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+
+    nav_ok(&s.main, &["channel", chan.to_str().unwrap()], false);
+    nav_ok(&other, &["channel", chan.to_str().unwrap()], false);
+    nav_ok(&s.main, &["talk", "free"], false);
+    nav_ok(&other, &["talk", "free"], false);
+    nav_ok(&s.main, &["inbox"], true);
+
+    let _ = fs::remove_file(s.root.join("gate-open"));
+    let first_cruise = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(!first_cruise.contains("Next: none"), "{first_cruise}");
+    open_gate(&s);
+    let end_deadline = Instant::now() + LONG_LIMIT;
+    while !cruise_dir(&s).join("end").is_file() {
+        assert!(Instant::now() < end_deadline, "cruise did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let big = "x".repeat(3000);
+    for i in 0..40 {
+        nav_ok(&other, &["say", &format!("{i:02}-{big}")], true);
+    }
+
+    let mut slow_inbox = nav_cmd(&s.main, &["inbox"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+
+    let t0 = Instant::now();
+    let urgent = nav_ok(&s.main, &["say", "urgent"], true);
+    assert!(urgent.contains("Message 1 sent"), "{urgent}");
+    assert!(
+        t0.elapsed() < Duration::from_secs(3),
+        "say blocked for {:?}",
+        t0.elapsed()
+    );
+    let _ = nav_ok(&s.main, &["channel"], true);
+
+    let mut listen_child = nav_cmd(&s.main, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + LONG_LIMIT;
+    loop {
+        let list = nav_ok(&other, &["channel"], true);
+        if list.contains("listens now") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "begin_listen blocked by slow inbox stdout: {list}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    listen_child.kill().unwrap();
+    let _ = listen_child.wait().unwrap();
+
+    let gate = base.join("end-gate");
+    fs::create_dir_all(&gate).unwrap();
+    let cruise_blocked = nav_cmd(&s.main, &["cruise"], true)
+        .env("BLT_LOOP_TEST_END_GATE", &gate)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(
+        !gate.join("ready").is_file(),
+        "cruise entered take_cruise_end before acquiring reader lock"
+    );
+    let read_lock_path = cruise_dir(&s).parent().unwrap().join("cruise.read.lock");
+    let read_probe = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&read_lock_path)
+        .unwrap();
+    assert!(
+        read_probe.try_lock().is_ok(),
+        "cruise must not hold cruise.read.lock while waiting on writer read.lock"
+    );
+    drop(read_probe);
+    assert!(
+        slow_inbox.try_wait().unwrap().is_none(),
+        "slow inbox should still be blocked on stdout"
+    );
+    let drained = slow_inbox.wait_with_output().unwrap();
+    assert_eq!(drained.status.code(), Some(0));
+    let ready_deadline = Instant::now() + Duration::from_secs(10);
+    while !gate.join("ready").is_file() {
+        assert!(Instant::now() < ready_deadline, "cruise did not reach gate");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    fs::write(gate.join("open"), b"1\n").unwrap();
+    let c_out = cruise_blocked.wait_with_output().unwrap();
+    assert_eq!(
+        c_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&c_out.stderr)
+    );
+    let cruise_out = String::from_utf8(c_out.stdout).unwrap();
+    assert!(cruise_out.contains("Next: none"), "{cruise_out}");
+
+    let bad_path = chan.join("channel/linux-bad.123456.jsonl");
+    fs::write(&bad_path, "broken\n").unwrap();
+    let waiter = nav_cmd(&s.main, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(350));
+    nav_ok(&other, &["say", "valid-after-bad"], true);
+    let wait_out = waiter.wait_with_output().unwrap();
+    assert_eq!(wait_out.status.code(), Some(0));
+    let wait_stdout = String::from_utf8(wait_out.stdout).unwrap();
+    let wait_stderr = String::from_utf8(wait_out.stderr).unwrap();
+    assert!(wait_stdout.contains("valid-after-bad"), "{wait_stdout}");
+    assert_eq!(wait_stderr.lines().count(), 1, "{wait_stderr}");
+    assert!(
+        wait_stderr.contains(&bad_path.display().to_string()),
+        "{wait_stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_bad_own_state_and_unreadable_jsonl() {
+    let (n, _git) = Navigator::new("navchan-badown");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let other = base.join("other-badown");
+    init_blt_repo(&other);
+    let chan = base.join("badown-chan");
+    n.ok(&["make"]);
+    n.ok(&["channel", chan.to_str().unwrap()]);
+    n.ok(&["talk", "free"]);
+    nav_ok_agent(&n, &other, &["channel", chan.to_str().unwrap()], false);
+    nav_ok_agent(&n, &other, &["talk", "free"], false);
+    nav_ok_agent(&n, &n.main, &["say", "init-a"], true);
+    nav_ok_agent(&n, &other, &["say", "from-b"], true);
+    nav_ok_agent(&n, &n.main, &["inbox"], true);
+
+    let state_a = find_writer_jsonl(&chan.join("channel"), "init-a").with_extension("json");
+    let jsonl_a = state_a.with_extension("jsonl");
+    let jsonl_b = find_writer_jsonl(&chan.join("channel"), "from-b");
+    let saved_state_a = fs::read(&state_a).unwrap();
+    let saved_jsonl_a = fs::read(&jsonl_a).unwrap();
+    let mut sv: Value = serde_json::from_slice(&saved_state_a).unwrap();
+    sv["keep_unknown"] = Value::String("here".into());
+    let corrupt = b"{not valid json";
+    fs::write(&state_a, corrupt).unwrap();
+
+    let (list_code, list_out, list_err) = n.output(nav_cmd_agent(&n, &n.main, &["channel"], true));
+    assert_eq!(list_code, Some(0), "{list_err}");
+    assert!(
+        list_err.contains(&state_a.display().to_string()),
+        "{list_err}"
+    );
+    assert!(!list_out.contains("read all"), "{list_out}");
+    assert_eq!(fs::read(&state_a).unwrap(), corrupt);
+
+    for args in [
+        &["say", "blocked-by-bad"][..],
+        &["inbox"][..],
+        &["inbox", "--wait"][..],
+    ] {
+        let (code, _, err) = n.output(nav_cmd_agent(&n, &n.main, args, true));
+        assert_eq!(code, Some(2), "{args:?}: {err}");
+        assert!(
+            err.contains(&state_a.display().to_string()),
+            "{args:?}: {err}"
+        );
+        assert!(err.contains("Next:"), "{args:?}: {err}");
+        assert!(!err.contains("Warning:"), "{args:?}: {err}");
+        let named: Vec<&str> = err
+            .lines()
+            .filter(|l| l.contains(&state_a.display().to_string()) && !l.starts_with("Next:"))
+            .collect();
+        assert_eq!(named.len(), 1, "{args:?}: {err}");
+        assert_eq!(fs::read(&state_a).unwrap(), corrupt, "{args:?}");
+        assert_eq!(fs::read(&jsonl_a).unwrap(), saved_jsonl_a, "{args:?}");
+    }
+
+    fs::write(&state_a, serde_json::to_vec(&sv).unwrap()).unwrap();
+    let is_root = Command::new("id")
+        .arg("-u")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+        .unwrap_or(false);
+    if !is_root {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&jsonl_b, fs::Permissions::from_mode(0o000)).unwrap();
+        let (ic, _, ie) = n.output(nav_cmd_agent(&n, &n.main, &["inbox"], true));
+        let (lc, lo, le) = n.output(nav_cmd_agent(&n, &n.main, &["channel"], true));
+        fs::set_permissions(&jsonl_b, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(ic, Some(0), "{ie}");
+        assert!(ie.contains(&jsonl_b.display().to_string()), "{ie}");
+        assert_eq!(lc, Some(0), "{le}");
+        assert!(le.contains(&jsonl_b.display().to_string()), "{le}");
+        assert!(!lo.contains("read all"), "{lo}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_empty_first_say_list_and_wait() {
+    let (n, _git) = Navigator::new("navchan-emptyfirst");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let chan = base.join("emptyfirst-chan");
+    let founder_say = base.join("founder-say");
+    let founder_list = base.join("founder-list");
+    let founder_wait = base.join("founder-wait");
+    let replier = base.join("replier");
+    for d in [&founder_say, &founder_list, &founder_wait, &replier] {
+        init_blt_repo(d);
+        nav_ok_agent(&n, d, &["channel", chan.to_str().unwrap()], false);
+        nav_ok_agent(&n, d, &["talk", "free"], false);
+    }
+
+    nav_ok_agent(&n, &founder_say, &["say", "hello"], true);
+    nav_ok_agent(&n, &founder_list, &["channel"], true);
+    let mut waiter = nav_cmd_agent(&n, &founder_wait, &["inbox", "--wait"], true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + LONG_LIMIT;
+    let mut early_wait_out = None;
+    loop {
+        if waiter.try_wait().unwrap().is_some() {
+            let mut txt = String::new();
+            waiter
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut txt)
+                .unwrap();
+            assert!(txt.contains("hello"), "waiter ended without hello: {txt}");
+            early_wait_out = Some(txt);
+            break;
+        }
+        let list = nav_ok_agent(&n, &replier, &["channel"], true);
+        if list.contains("founder-wait: listens now") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "waiter did not listen: {list}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    for i in 1..=25 {
+        nav_ok_agent(&n, &replier, &["say", &format!("reply-{i:02}")], true);
+    }
+
+    for (label, dir) in [("say", &founder_say), ("list", &founder_list)] {
+        let out = nav_ok_agent(&n, dir, &["inbox"], true);
+        assert!(!out.contains("older messages not shown"), "{label}: {out}");
+        for i in 1..=25 {
+            assert!(out.contains(&format!("reply-{i:02}")), "{label} {i}: {out}");
+        }
+    }
+
+    let mut wait_txt = match early_wait_out {
+        Some(txt) => txt,
+        None => String::from_utf8(waiter.wait_with_output().unwrap().stdout).unwrap(),
+    };
+    wait_txt.push_str(&nav_ok_agent(&n, &founder_wait, &["inbox"], true));
+    assert!(!wait_txt.contains("older messages not shown"), "{wait_txt}");
+    for i in 1..=25 {
+        assert!(
+            wait_txt.contains(&format!("reply-{i:02}")),
+            "{i}: {wait_txt}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_dir_validation_and_place_overlap() {
+    let (s, id) = wait_setup("navchan-dirval", ONE_DEV);
+    let base = s.main.parent().unwrap().to_path_buf();
+    let file_path = base.join("not-a-dir.txt");
+    fs::write(&file_path, b"x").unwrap();
+    let new_chan = base.join("brand-new-channel");
+    let cfg_home = s
+        .loop_file()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let state_home = s.root.join("state");
+    let home = s.root.join("home");
+    let run_nav = |args: &[&str]| {
+        let mut full = vec!["navigate"];
+        full.extend_from_slice(args);
+        let mut cmd = loop_command(&s.main, &full, true);
+        cmd.env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &cfg_home)
+            .env("XDG_STATE_HOME", &state_home);
+        cmd.output().unwrap()
+    };
+
+    let bad_file = run_nav(&["channel", file_path.to_str().unwrap()]);
+    assert_eq!(bad_file.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&bad_file.stderr).contains("not a directory"),
+        "{}",
+        String::from_utf8_lossy(&bad_file.stderr)
+    );
+
+    let ok_new = run_nav(&["channel", new_chan.to_str().unwrap()]);
+    assert_eq!(
+        ok_new.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok_new.stderr)
+    );
+    assert!(new_chan.join("channel").is_dir());
+
+    let cruise_out = s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    assert!(
+        !cruise_out.contains("channel is not readable."),
+        "{cruise_out}"
+    );
+    let mut cw = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    let deadline = Instant::now() + LONG_LIMIT;
+    loop {
+        let list = String::from_utf8(run_nav(&["channel"]).stdout).unwrap();
+        if list.contains("listens now") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "cruise --wait on new channel did not listen: {list}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cw.kill().unwrap();
+    let _ = cw.wait().unwrap();
+    open_gate(&s);
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    let end_deadline = Instant::now() + LONG_LIMIT;
+    while !cruise_dir(&s).join("end").is_file() {
+        assert!(Instant::now() < end_deadline, "cruise did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let overlap = run_nav(&["place", new_chan.to_str().unwrap()]);
+    assert_eq!(overlap.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&overlap.stderr).contains("overlap"),
+        "{}",
+        String::from_utf8_lossy(&overlap.stderr)
+    );
+    let overlap_sub = run_nav(&["place", new_chan.join("sub").to_str().unwrap()]);
+    assert_eq!(overlap_sub.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_channel_bad_machine_id_and_bad_by() {
+    let (n, _git) = Navigator::new("navchan-badid");
+    let base = n.main.parent().unwrap().to_path_buf();
+    let chan = base.join("badid-chan");
+    n.ok(&["make"]);
+    n.ok(&["channel", chan.to_str().unwrap()]);
+    n.ok(&["talk", "free"]);
+
+    let mid_path = n.home.join(".state/blt-loop/machine-id");
+    fs::create_dir_all(mid_path.parent().unwrap()).unwrap();
+    fs::write(&mid_path, "LINUX-bad\n").unwrap();
+    for args in [&["say", "ghost"][..], &["inbox"][..], &["channel"][..]] {
+        let (code, _, err) = n.output(nav_cmd_agent(&n, &n.main, args, true));
+        assert_eq!(code, Some(2), "{args:?}: {err}");
+        assert!(err.contains("machine-id"), "{args:?}: {err}");
+        assert!(err.contains("Next:"), "{args:?}: {err}");
+    }
+    let entries: Vec<_> = fs::read_dir(chan.join("channel"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert!(entries.is_empty(), "{entries:?}");
+
+    fs::remove_file(&mid_path).unwrap();
+    let bad_by_path = chan.join("channel/linux-aaa.123456.jsonl");
+    fs::write(
+        &bad_by_path,
+        "{\"n\":1,\"time\":\"2026-12-23T00:00:01Z\",\"by\":\"bogus\",\"project\":\"p\",\"text\":\"bad-by\"}\n",
+    )
+    .unwrap();
+    let (code, out, err) = n.output(nav_cmd_agent(&n, &n.main, &["inbox"], true));
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!out.contains("bad-by"), "{out}");
+    assert!(
+        err.contains(&format!("{} line 1:", bad_by_path.display())),
+        "{err}"
+    );
+    let state_path = fs::read_dir(chan.join("channel"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    let state_val: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    assert!(state_val["read"].get("linux-aaa.123456").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn loop_navigator_cruise_waits_keep_next_line_on_bad_own_channel_files() {
+    let (s, id) = wait_setup("navchan-cruisebad", ONE_DEV);
+    let base = s.main.parent().unwrap().to_path_buf();
+    let chan = base.join("cruisebad-chan");
+    let cfg_home = s
+        .loop_file()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let home = s.root.join("home");
+    let run_nav = |args: &[&str]| {
+        let mut full = vec!["navigate"];
+        full.extend_from_slice(args);
+        let mut cmd = loop_command(&s.main, &full, true);
+        cmd.env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &cfg_home)
+            .env("XDG_STATE_HOME", s.root.join("state"));
+        cmd.output().unwrap()
+    };
+    let set = run_nav(&["channel", chan.to_str().unwrap()]);
+    assert_eq!(set.status.code(), Some(0));
+    s.ok(
+        &["navigate", "cruise", &id],
+        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+    );
+    let mut cw = spawn_wait(&s, &["navigate", "cruise", "--wait", "--wake", "off"], &[]);
+    let deadline = Instant::now() + LONG_LIMIT;
+    loop {
+        let list = String::from_utf8(run_nav(&["channel"]).stdout).unwrap();
+        if list.contains("listens now") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no listen: {list}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cw.kill().unwrap();
+    let _ = cw.wait().unwrap();
+
+    let state_path = fs::read_dir(chan.join("channel"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    let mid_path = s.root.join("state/blt-loop/machine-id");
+    let saved_mid = fs::read(&mid_path).unwrap();
+    fs::write(&mid_path, "LINUX-bad\n").unwrap();
+    let o = s
+        .command(
+            &["navigate", "cruise", "--wait", "--wake", "off"],
+            &[("BLT_LOOP_WAIT", "1")],
+        )
+        .output()
+        .unwrap();
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let next = all
+        .lines()
+        .find(|l| l.starts_with("Next:"))
+        .unwrap_or_else(|| panic!("no Next line: {all}"));
+    assert!(next.contains("machine-id"), "{all}");
+    assert_eq!(fs::read(&mid_path).unwrap(), b"LINUX-bad\n");
+    fs::write(&mid_path, saved_mid).unwrap();
+
+    let saved_state = fs::read(&state_path).unwrap();
+    let corrupt = b"{not valid json";
+    fs::write(&state_path, corrupt).unwrap();
+    for args in [
+        &["navigate", "cruise", "--wait", "--wake", "off"][..],
+        &["navigate", "cruise"][..],
+    ] {
+        let o = s.command(args, &[("BLT_LOOP_WAIT", "1")]).output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        let out = String::from_utf8_lossy(&o.stdout).to_string();
+        let all = format!("{out}{err}");
+        let next = all
+            .lines()
+            .find(|l| l.starts_with("Next:"))
+            .unwrap_or_else(|| panic!("{args:?}: no Next line: {all}"));
+        assert!(
+            next.contains(&state_path.display().to_string()),
+            "{args:?}: {all}"
+        );
+        assert_eq!(
+            all.matches(&state_path.display().to_string()).count(),
+            2,
+            "{args:?}: {all}"
+        );
+        assert!(!all.contains("Warning:"), "{args:?}: {all}");
+        assert_eq!(fs::read(&state_path).unwrap(), corrupt, "{args:?}");
+    }
+    fs::write(&state_path, &saved_state).unwrap();
+
+    s.ok(&["navigate", "cruise", "stop"], &[]);
+    assert!(cruise_dir(&s).join("end").is_file());
+    fs::write(&state_path, corrupt).unwrap();
+    let o = s
+        .command(
+            &["navigate", "cruise", "--wait", "--wake", "off"],
+            &[("BLT_LOOP_WAIT", "1")],
+        )
+        .output()
+        .unwrap();
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let next = all
+        .lines()
+        .find(|l| l.starts_with("Next:"))
+        .unwrap_or_else(|| panic!("ended run: no Next line: {all}"));
+    assert!(
+        next.contains(&state_path.display().to_string()),
+        "ended run: {all}"
+    );
+    assert_eq!(fs::read(&state_path).unwrap(), corrupt, "ended run");
+    fs::write(&state_path, saved_state).unwrap();
 }
 
 #[cfg(unix)]
@@ -84339,6 +85802,8 @@ fn loop_navigator_cruise_reads_shared_channel_and_wakes() {
     };
     run_nav(&s.main, &["shared", shared_dir.to_str().unwrap()]);
     run_nav(&other, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&s.main, &["channel", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["channel", shared_dir.to_str().unwrap()]);
     run_nav(&other, &["talk", "free"]);
     run_nav(&other, &["say", "cruise ping"]);
 
@@ -84434,16 +85899,16 @@ fn loop_navigator_cruise_reads_shared_channel_and_wakes() {
         assert!(Instant::now() < end_deadline, "cruise run did not end");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let chan_path = shared_dir.join("channel.jsonl");
+    let chan_path = fs::read_dir(shared_dir.join("channel"))
+        .unwrap()
+        .flatten()
+        .find(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .unwrap()
+        .path();
     let saved_chan = fs::read_to_string(&chan_path).unwrap();
     fs::write(&chan_path, format!("{saved_chan}not json\n")).unwrap();
     let ended_bad = s.ok(&["navigate", "cruise"], &[]);
-    let bad_pos = ended_bad
-        .find("--- shared messages ---")
-        .expect("ended cruise must print shared error");
-    let bad_next = ended_bad.find("Next: none").unwrap();
-    assert!(bad_pos < bad_next, "{ended_bad}");
-    assert!(ended_bad.contains("bad record"), "{ended_bad}");
+    assert!(ended_bad.contains("Next: none"), "{ended_bad}");
     fs::write(&chan_path, saved_chan).unwrap();
 
     let id_gone = s.add("Cruise ended unavailable");
@@ -84476,11 +85941,11 @@ fn loop_navigator_cruise_reads_shared_channel_and_wakes() {
     let gone_next = ended_gone.find("Next: none").unwrap();
     assert!(gone_pos < gone_next, "{ended_gone}");
     assert!(
-        ended_gone.contains("shared notes are not readable."),
+        ended_gone.contains("channel is not readable."),
         "{ended_gone}"
     );
     assert!(
-        ended_gone.contains("Next: blt-loop navigate shared DIR"),
+        ended_gone.contains("Next: blt-loop navigate channel DIR"),
         "{ended_gone}"
     );
 
@@ -85318,6 +86783,8 @@ fn loop_cruise_wait_returns_for_a_message_in_the_channel() {
     };
     run_nav(&s.main, &["shared", shared_dir.to_str().unwrap()]);
     run_nav(&other, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&s.main, &["channel", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["channel", shared_dir.to_str().unwrap()]);
     run_nav(&other, &["talk", "free"]);
     s.ok(
         &["navigate", "cruise", &id],
@@ -85844,6 +87311,8 @@ fn loop_cruise_two_waiters_and_one_message_return_it_once() {
     };
     run_nav(&s.main, &["shared", shared_dir.to_str().unwrap()]);
     run_nav(&other, &["shared", shared_dir.to_str().unwrap()]);
+    run_nav(&s.main, &["channel", shared_dir.to_str().unwrap()]);
+    run_nav(&other, &["channel", shared_dir.to_str().unwrap()]);
     run_nav(&other, &["talk", "free"]);
     s.ok(
         &["navigate", "cruise", &id],

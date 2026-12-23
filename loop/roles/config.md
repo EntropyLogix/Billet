@@ -134,7 +134,9 @@ issue in progress keeps the worktree its handoff records.
   number, 1 to 2147483647; default 1800).
 - `navigator` is optional. It holds the notes directory of each project
   and may hold `"model"`: the expected model of the navigator, for example
-  `{"navigator": {"model": "MODEL"}}`. Keep the `navigator` key as it is.
+  `{"navigator": {"model": "MODEL"}}`. Each project entry may also set
+  `"channel"` to a directory or `false`, `"talk"` to `ask` or `free`, and
+  `"listen"` to `start` or `always`. Keep the `navigator` key as it is.
   With no `model`, there is no model check.
 - The supervisor is not in the file; the person chooses its model in their
   own session.

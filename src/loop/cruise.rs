@@ -597,6 +597,23 @@ fn signal_after(
     }
 }
 
+fn take_end_with_channel_lock(
+    root: &Path,
+    shared_dir: &crate::navigate::SharedDir,
+    paths: &engine::CruisePaths,
+    run_id: Option<&str>,
+) -> io::Result<(ChannelReadLock, engine::CruiseEnd)> {
+    let read_lock = match shared_dir {
+        crate::navigate::SharedDir::Ready(_) => Some(crate::navigate::channel::lock_read(root)),
+        _ => None,
+    };
+    let end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
+    Ok((read_lock, end))
+}
+
+type ChannelReadLock =
+    Option<Result<crate::navigate::channel::ReadLock, crate::navigate::channel::ChannelError>>;
+
 fn wait_end_return(
     root: &Path,
     blt_dir: Option<&[u8]>,
@@ -608,27 +625,34 @@ fn wait_end_return(
 ) -> io::Result<u8> {
     let paths = attached.paths;
     let run_id = attached.run_id;
-    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
-    let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
+    let shared_dir = crate::navigate::channel_dir_for_root(root, loop_name);
+    let (read_lock, mut end) = take_end_with_channel_lock(root, &shared_dir, paths, run_id)?;
     if !end.taken {
+        drop(end);
+        drop(read_lock);
         return wait_gone(prefix);
     }
     let batch = end.take_batch();
     let events = batch.text;
     let mut printed_stops = batch.stops;
     let Some(ids) = engine::queue_in_run(paths, run_id, Some(&end))? else {
+        drop(end);
+        drop(read_lock);
         return wait_gone(prefix);
     };
     let stops = run_stops(root, blt_dir, &ids)?;
     let Some((blocks, refs)) = stop_blocks(paths, run_id, Some(&end), &stops, &events)? else {
+        drop(end);
+        drop(read_lock);
         return wait_gone(prefix);
     };
     printed_stops.extend(refs);
     let extra_stop = !blocks.is_empty();
     let mut end_slot = Some(end);
-    let printed = emit_shared(
+    let (printed, warnings) = emit_shared(
         root,
         &shared_dir,
+        read_lock.as_ref(),
         &mut |took| {
             let reasons = return_reasons(&events, took, true, extra_stop);
             let mut out = format!("Reason: {}\n", reasons.join(", ")).into_bytes();
@@ -643,6 +667,9 @@ fn wait_end_return(
                 .map(engine::Printed::Done)
         },
     )?;
+    drop(end_slot);
+    drop(read_lock);
+    crate::navigate::channel::print_warnings(&warnings);
     match printed {
         engine::Printed::Done(new_stop) => {
             signal_after(signal_mode, stop_signaled, new_stop, true);
@@ -675,7 +702,7 @@ fn wait_return(
     } = *env;
     let paths = attached.paths;
     let run_id = attached.run_id;
-    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
+    let shared_dir = crate::navigate::channel_dir_for_root(root, loop_name);
     let Some(ids) = engine::queue_in_run(paths, run_id, None)? else {
         return Ok(None);
     };
@@ -695,9 +722,10 @@ fn wait_return(
     }
     let extra_stop = !blocks.is_empty() || !blocked.is_empty();
     let tail = wait_tail(root, blt_dir, &ids, loop_name, again, !stops.is_empty());
-    let printed = emit_shared(
+    let (printed, warnings) = emit_shared(
         root,
         &shared_dir,
+        None,
         &mut |took| {
             let reasons = return_reasons(events, took, false, extra_stop);
             if reasons.is_empty() {
@@ -720,6 +748,7 @@ fn wait_return(
             )
         },
     )?;
+    crate::navigate::channel::print_warnings(&warnings);
     Ok(match printed {
         engine::Printed::Gone => None,
         engine::Printed::Moved => Some(None),
@@ -742,7 +771,13 @@ fn wait_for_reason(
     let paths = attached.paths;
     let run_id = attached.run_id;
     let started = Instant::now();
-    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
+    let shared_dir = crate::navigate::channel_dir_for_root(root, loop_name);
+    let _channel_listen = match &shared_dir {
+        crate::navigate::SharedDir::Ready(dir) => {
+            Some(crate::navigate::channel::begin_listen(dir, root).map_err(listen_refusal)?)
+        }
+        _ => None,
+    };
     let mut round: u64 = 0;
     let mut known = KnownStates::new();
     loop {
@@ -853,7 +888,13 @@ fn wait_cruise(
     } = attached;
     let timeout = Duration::from_secs(engine::wait_seconds());
     let started = Instant::now();
-    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
+    let shared_dir = crate::navigate::channel_dir_for_root(root, loop_name);
+    let _channel_listen = match &shared_dir {
+        crate::navigate::SharedDir::Ready(dir) => {
+            Some(crate::navigate::channel::begin_listen(dir, root).map_err(listen_refusal)?)
+        }
+        _ => None,
+    };
     let mut seen = Vec::new();
     let mut seen_stops = Vec::new();
     let mut ended = loop {
@@ -907,10 +948,14 @@ fn wait_cruise(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    let mut read_lock = None;
     let mut end_hold = None;
     if ended {
-        let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
+        let (lock, mut end) = take_end_with_channel_lock(root, &shared_dir, paths, run_id)?;
+        read_lock = lock;
         if !end.taken {
+            drop(end);
+            drop(read_lock);
             return engine::print_run_gone(prefix, &seen);
         }
         let batch = end.take_batch();
@@ -919,6 +964,8 @@ fn wait_cruise(
         end_hold = Some(end);
     }
     let Some(ids) = engine::queue_in_run(paths, run_id, end_hold.as_ref())? else {
+        drop(end_hold);
+        drop(read_lock);
         return engine::print_run_gone(prefix, &seen);
     };
     let mut stops = Vec::new();
@@ -943,8 +990,11 @@ fn wait_cruise(
         }
     }
     if !ended && (end_seen || paths.end.is_file()) {
-        let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
+        let (lock, mut end) = take_end_with_channel_lock(root, &shared_dir, paths, run_id)?;
+        read_lock = lock;
         if !end.taken {
+            drop(end);
+            drop(read_lock);
             return engine::print_run_gone(prefix, &seen);
         }
         let batch = end.take_batch();
@@ -995,17 +1045,27 @@ fn wait_cruise(
         tail.extend_from_slice(format!("Next: run {loop_cmd} navigate cruise again\n").as_bytes());
     }
     let mut end_slot = end_hold;
-    let new_stop = emit_cruise_with_shared(root, &shared_dir, &out, &tail, |final_out| {
-        if ended {
-            engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &printed_stops)
-        } else {
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(final_out)?;
-            stdout.flush()?;
-            drop(stdout);
-            Ok(engine::record_in_run(paths, run_id, &printed_stops))
-        }
-    })?;
+    let (new_stop, warnings) = emit_cruise_with_shared(
+        root,
+        &shared_dir,
+        read_lock.as_ref(),
+        &out,
+        &tail,
+        |final_out| {
+            if ended {
+                engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &printed_stops)
+            } else {
+                let mut stdout = io::stdout().lock();
+                stdout.write_all(final_out)?;
+                stdout.flush()?;
+                drop(stdout);
+                Ok(engine::record_in_run(paths, run_id, &printed_stops))
+            }
+        },
+    )?;
+    drop(end_slot);
+    drop(read_lock);
+    crate::navigate::channel::print_warnings(&warnings);
     if let Some(id) = new_stop
         && !*stop_signaled
     {
@@ -1021,21 +1081,24 @@ fn wait_cruise(
 fn emit_shared(
     root: &Path,
     shared_dir: &crate::navigate::SharedDir,
+    read_lock: Option<
+        &Result<crate::navigate::channel::ReadLock, crate::navigate::channel::ChannelError>,
+    >,
     head: &mut dyn FnMut(bool) -> Option<Vec<u8>>,
     tail: &[u8],
     finish_out: &mut dyn FnMut(&[u8]) -> io::Result<engine::Printed>,
-) -> io::Result<engine::Printed> {
+) -> io::Result<(engine::Printed, Vec<String>)> {
     match shared_dir {
         crate::navigate::SharedDir::Unset => {
             let Some(mut final_out) = head(false) else {
-                return Ok(engine::Printed::Moved);
+                return Ok((engine::Printed::Moved, Vec::new()));
             };
             final_out.extend_from_slice(tail);
-            finish_out(&final_out)
+            Ok((finish_out(&final_out)?, Vec::new()))
         }
         crate::navigate::SharedDir::Unavailable(message, next) => {
             let Some(mut final_out) = head(false) else {
-                return Ok(engine::Printed::Moved);
+                return Ok((engine::Printed::Moved, Vec::new()));
             };
             final_out.extend_from_slice(b"--- shared messages ---\n\n");
             final_out.extend_from_slice(message);
@@ -1043,33 +1106,15 @@ fn emit_shared(
             final_out.extend_from_slice(next);
             final_out.push(b'\n');
             final_out.extend_from_slice(tail);
-            finish_out(&final_out)
+            Ok((finish_out(&final_out)?, Vec::new()))
         }
         crate::navigate::SharedDir::Ready(notes) => {
-            let mut write_attempted = false;
-            match crate::navigate::channel::with_unread(notes, root, |messages| {
-                write_attempted = true;
-                let Some(mut final_out) = head(!messages.is_empty()) else {
-                    return Ok(engine::Printed::Moved);
-                };
-                if !messages.is_empty() {
-                    final_out.extend_from_slice(b"--- shared messages ---\n\n");
-                    final_out.extend_from_slice(
-                        format!("Unread foreign messages: {}\n", messages.len()).as_bytes(),
-                    );
-                    for message in messages {
-                        final_out
-                            .extend_from_slice(&crate::navigate::channel::format_message(message));
-                    }
-                }
-                final_out.extend_from_slice(tail);
-                finish_out(&final_out)
-            }) {
-                Ok((_, printed)) => Ok(printed),
-                Err(error) if write_attempted => Err(io::Error::other(error.message())),
-                Err(error) => {
+            let mut owned_lock = None;
+            let lock = match read_lock {
+                Some(Ok(lock)) => lock,
+                Some(Err(error)) => {
                     let Some(mut final_out) = head(true) else {
-                        return Ok(engine::Printed::Moved);
+                        return Ok((engine::Printed::Moved, Vec::new()));
                     };
                     final_out.extend_from_slice(b"--- shared messages ---\n\n");
                     final_out.extend_from_slice(error.message().as_bytes());
@@ -1079,7 +1124,72 @@ fn emit_shared(
                         final_out.push(b'\n');
                     }
                     final_out.extend_from_slice(tail);
-                    finish_out(&final_out)
+                    return Ok((finish_out(&final_out)?, Vec::new()));
+                }
+                None => match crate::navigate::channel::lock_read(root) {
+                    Ok(lock) => {
+                        owned_lock = Some(lock);
+                        owned_lock.as_ref().unwrap()
+                    }
+                    Err(error) => {
+                        let Some(mut final_out) = head(true) else {
+                            return Ok((engine::Printed::Moved, Vec::new()));
+                        };
+                        final_out.extend_from_slice(b"--- shared messages ---\n\n");
+                        final_out.extend_from_slice(error.message().as_bytes());
+                        final_out.push(b'\n');
+                        if let Some(next) = error.next() {
+                            final_out.extend_from_slice(next.as_bytes());
+                            final_out.push(b'\n');
+                        }
+                        final_out.extend_from_slice(tail);
+                        return Ok((finish_out(&final_out)?, Vec::new()));
+                    }
+                },
+            };
+            let mut write_attempted = false;
+            let (result, warnings) =
+                crate::navigate::channel::with_read_held(lock, notes, root, |snapshot| {
+                    write_attempted = true;
+                    let has_chan = !snapshot.messages.is_empty() || snapshot.older > 0;
+                    let Some(mut final_out) = head(has_chan) else {
+                        return Ok((false, engine::Printed::Moved));
+                    };
+                    if has_chan {
+                        final_out.extend_from_slice(b"--- shared messages ---\n\n");
+                        final_out.extend_from_slice(
+                            format!("Unread foreign messages: {}\n", snapshot.messages.len())
+                                .as_bytes(),
+                        );
+                        final_out.extend_from_slice(&crate::navigate::channel::format_messages(
+                            &snapshot.messages,
+                            snapshot.older,
+                        ));
+                    }
+                    final_out.extend_from_slice(tail);
+                    let printed = finish_out(&final_out)?;
+                    Ok((matches!(printed, engine::Printed::Done(_)), printed))
+                });
+            drop(owned_lock);
+            match result {
+                Ok((_, _, printed)) => Ok((printed, warnings)),
+                Err(error) if write_attempted => {
+                    crate::navigate::channel::print_warnings(&warnings);
+                    Err(io::Error::other(error.message()))
+                }
+                Err(error) => {
+                    let Some(mut final_out) = head(true) else {
+                        return Ok((engine::Printed::Moved, warnings));
+                    };
+                    final_out.extend_from_slice(b"--- shared messages ---\n\n");
+                    final_out.extend_from_slice(error.message().as_bytes());
+                    final_out.push(b'\n');
+                    if let Some(next) = error.next() {
+                        final_out.extend_from_slice(next.as_bytes());
+                        final_out.push(b'\n');
+                    }
+                    final_out.extend_from_slice(tail);
+                    Ok((finish_out(&final_out)?, warnings))
                 }
             }
         }
@@ -1089,21 +1199,26 @@ fn emit_shared(
 fn emit_cruise_with_shared(
     root: &Path,
     shared_dir: &crate::navigate::SharedDir,
+    read_lock: Option<
+        &Result<crate::navigate::channel::ReadLock, crate::navigate::channel::ChannelError>,
+    >,
     prefix: &[u8],
     tail: &[u8],
     mut finish_out: impl FnMut(&[u8]) -> io::Result<Option<String>>,
-) -> io::Result<Option<String>> {
-    let printed = emit_shared(
+) -> io::Result<(Option<String>, Vec<String>)> {
+    let (printed, warnings) = emit_shared(
         root,
         shared_dir,
+        read_lock,
         &mut |_| Some(prefix.to_vec()),
         tail,
         &mut |final_out| finish_out(final_out).map(engine::Printed::Done),
     )?;
-    Ok(match printed {
+    let new_stop = match printed {
         engine::Printed::Done(new_stop) => new_stop,
         _ => None,
-    })
+    };
+    Ok((new_stop, warnings))
 }
 
 fn has_stop_line(events: &[u8]) -> bool {
@@ -1118,16 +1233,26 @@ fn ended_run_read(
     signal_mode: SignalMode,
     stop_signaled: &mut bool,
 ) -> io::Result<()> {
-    let shared_dir = crate::navigate::shared_dir_for_root(root, loop_name);
+    let shared_dir = crate::navigate::channel_dir_for_root(root, loop_name);
     let head: &[u8] = b"";
-    let mut end = engine::take_cruise_end(paths, run_id, &paths.offset)?;
+    let (read_lock, mut end) = take_end_with_channel_lock(root, &shared_dir, paths, run_id)?;
     if !end.taken {
-        emit_cruise_with_shared(root, &shared_dir, head, b"Next: none\n", |final_out| {
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(final_out)?;
-            stdout.flush()?;
-            Ok(None)
-        })?;
+        let (_, warnings) = emit_cruise_with_shared(
+            root,
+            &shared_dir,
+            read_lock.as_ref(),
+            head,
+            b"Next: none\n",
+            |final_out| {
+                let mut stdout = io::stdout().lock();
+                stdout.write_all(final_out)?;
+                stdout.flush()?;
+                Ok(None)
+            },
+        )?;
+        drop(end);
+        drop(read_lock);
+        crate::navigate::channel::print_warnings(&warnings);
         return Ok(());
     }
     let batch = end.take_batch();
@@ -1135,10 +1260,17 @@ fn ended_run_read(
     let mut end_slot = Some(end);
     let mut shown = head.to_vec();
     shown.extend_from_slice(&batch.text);
-    let new_stop =
-        emit_cruise_with_shared(root, &shared_dir, &shown, b"Next: none\n", |final_out| {
-            engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &stops)
-        })?;
+    let (new_stop, warnings) = emit_cruise_with_shared(
+        root,
+        &shared_dir,
+        read_lock.as_ref(),
+        &shown,
+        b"Next: none\n",
+        |final_out| engine::finish_cruise_end(end_slot.take().unwrap(), final_out, &stops),
+    )?;
+    drop(end_slot);
+    drop(read_lock);
+    crate::navigate::channel::print_warnings(&warnings);
     if let Some(id) = new_stop
         && !*stop_signaled
     {
@@ -1166,6 +1298,13 @@ fn read_ended_run(
             stop_signaled,
         );
     }
+    let shared_dir = crate::navigate::channel_dir_for_root(context.root, context.loop_name);
+    let _channel_listen = match &shared_dir {
+        crate::navigate::SharedDir::Ready(dir) => Some(
+            crate::navigate::channel::begin_listen(dir, context.root).map_err(listen_refusal)?,
+        ),
+        _ => None,
+    };
     let attached = Attached {
         paths: context.paths,
         run_id,
@@ -2867,6 +3006,13 @@ fn stop_command(args: &[OsString], self_path: &Path) -> io::Result<u8> {
     stdout.write_all(&out)?;
     stdout.flush()?;
     Ok(0)
+}
+
+fn listen_refusal(error: crate::navigate::channel::ChannelError) -> io::Error {
+    match error.next() {
+        Some(next) => io::Error::other(format!("{}\n{next}", error.message())),
+        None => io::Error::other(error.message()),
+    }
 }
 
 #[cfg(test)]

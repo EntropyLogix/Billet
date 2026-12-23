@@ -7,7 +7,7 @@ mod model;
 mod save;
 mod views;
 
-use crate::config::{self, LoopFile, ProjectConfig, SharedNotes};
+use crate::config::{self, ChannelSetting, LoopFile, ProjectConfig, SharedNotes};
 use crate::issue;
 use crate::json::J;
 use crate::{os_from_bytes, path_bytes, quote};
@@ -242,7 +242,7 @@ fn route_request(raw_bytes: &[Vec<u8>]) -> Route {
     let rest = &raw_bytes[1..];
     match first {
         b"make" | b"place" | b"commit" | b"pause" | b"resume" | b"save" | b"load" | b"shared"
-        | b"talk" | b"say" | b"inbox" | b"cruise" => Route::Project,
+        | b"channel" | b"listen" | b"talk" | b"say" | b"inbox" | b"cruise" => Route::Project,
         b"find" => {
             let Some(word) = rest.first() else {
                 return Route::Project;
@@ -516,10 +516,10 @@ pub(crate) enum SharedDir {
     Unavailable(Vec<u8>, Vec<u8>),
 }
 
-pub(crate) fn shared_dir_for_root(root: &Path, loop_name: &[u8]) -> SharedDir {
+pub(crate) fn channel_dir_for_root(root: &Path, loop_name: &[u8]) -> SharedDir {
     let loop_file = config::read_loop_file(root, "");
     let root_bytes = path_bytes(root).into_owned();
-    let SharedNotes::Path(path) = loop_file.shared_notes(&root_bytes) else {
+    let ChannelSetting::Path(path) = loop_file.channel(&root_bytes) else {
         return SharedDir::Unset;
     };
     let entry = slashes(path.as_bytes());
@@ -534,14 +534,14 @@ pub(crate) fn shared_dir_for_root(root: &Path, loop_name: &[u8]) -> SharedDir {
     };
     let Some(real) = canonical_allow_missing(&fsp(&raw)) else {
         return SharedDir::Unavailable(
-            b"shared notes are not readable.".to_vec(),
-            cat(&[b"Next: ", loop_name, b" navigate shared DIR"]),
+            b"channel is not readable.".to_vec(),
+            cat(&[b"Next: ", loop_name, b" navigate channel DIR"]),
         );
     };
     if !real.is_dir() || fs::read_dir(&real).is_err() {
         return SharedDir::Unavailable(
-            b"shared notes are not readable.".to_vec(),
-            cat(&[b"Next: ", loop_name, b" navigate shared DIR"]),
+            b"channel is not readable.".to_vec(),
+            cat(&[b"Next: ", loop_name, b" navigate channel DIR"]),
         );
     }
     SharedDir::Ready(path_bytes(&real).into_owned())
@@ -819,7 +819,7 @@ impl Nav {
     }
 
     fn shared_files_dir(&self, name: &[u8]) -> bool {
-        self.shared && name == b"files" && plain_dir(&join(&self.dir, name))
+        self.shared && (name == b"files" || name == b"channel") && plain_dir(&join(&self.dir, name))
     }
 
     fn shared_new_foreign(&self, path: &[u8]) -> u8 {
@@ -1787,40 +1787,199 @@ impl Nav {
     }
 
     fn channel_notes(&self) -> Result<Vec<u8>, u8> {
-        self.shared_setting()
+        match self.loop_file.channel(&self.root) {
+            ChannelSetting::Missing => Err(deny(&[b"channel is not set.", &self.channel_next()])),
+            ChannelSetting::Refused => Err(deny(&[b"channel was refused.", &self.channel_next()])),
+            ChannelSetting::Path(path) => {
+                let raw = self.path_of(path.as_bytes());
+                let Some(real) = canonical_allow_missing(&fsp(&raw)) else {
+                    return Err(deny(&[b"channel is not readable.", &self.channel_next()]));
+                };
+                Ok(path_bytes(&real).into_owned())
+            }
+        }
+    }
+
+    fn channel_next(&self) -> Vec<u8> {
+        let others = self.loop_file.other_channels(&self.root);
+        let mut next = cat(&[
+            b"Next: ",
+            &self.loop_name,
+            b" navigate channel DIR or ",
+            &self.loop_name,
+            b" navigate channel --no",
+        ]);
+        if !others.is_empty() {
+            next.extend_from_slice(b"; other projects: ");
+            next.extend_from_slice(others.join(", ").as_bytes());
+        }
+        next
+    }
+
+    fn validate_channel_path(&self, raw: &[u8]) -> Result<Vec<u8>, u8> {
+        self.text(raw, b"DIR")?;
+        let path = self.path_of(raw);
+        let Some(real) = canonical_allow_missing(&fsp(&path)) else {
+            return Err(deny(&[
+                b"cannot read the channel path.",
+                &self.channel_next(),
+            ]));
+        };
+        let notes = canonical_allow_missing(&fsp(&self.dir)).unwrap_or_else(|| fsp(&self.dir));
+        let loop_path = self
+            .loop_file
+            .fs_path(&self.root_path)
+            .and_then(|path| canonical_allow_missing(&path));
+        let overlaps =
+            |other: &Path| real == other || real.starts_with(other) || other.starts_with(&real);
+        if overlaps(&notes) || loop_path.as_deref().is_some_and(overlaps) {
+            return Err(deny(&[
+                b"channel overlaps the loop file or project notes.",
+                &self.channel_next(),
+            ]));
+        }
+        if fs::symlink_metadata(&real).is_ok() && !real.is_dir() {
+            return Err(deny(&[
+                b"channel path is not a directory.",
+                &self.channel_next(),
+            ]));
+        }
+        Ok(path_bytes(&real).into_owned())
+    }
+
+    fn channel(&mut self, args: &[&[u8]]) -> R<Setup> {
+        if args.is_empty() {
+            let notes = self.channel_notes()?;
+            self.emit(&cat(&[b"Channel: ", &self.show(&notes), b"\n"]));
+            match channel::writer_status(&notes, &self.root_path) {
+                Ok((lines, warnings)) => {
+                    channel::print_warnings(&warnings);
+                    for line in lines {
+                        self.emit(&cat(&[line.as_bytes(), b"\n"]));
+                    }
+                    return Ok(Setup::Done);
+                }
+                Err(error) => return Err(self.channel_failed(error)),
+            }
+        }
+        if args == [b"--no"] {
+            if matches!(
+                self.write_loop_setting("channel", J::Bool(false))?,
+                Setup::Retry
+            ) {
+                return Ok(Setup::Retry);
+            }
+            self.emit(b"Channel refused\n");
+            return Ok(Setup::Done);
+        }
+        let [raw] = args else {
+            return Err(deny(&[USAGE]));
+        };
+        let path = self.validate_channel_path(raw)?;
+        let channel_dir = fsp(&path).join("channel");
+        fs::create_dir_all(&channel_dir).map_err(|error| {
+            deny(&[
+                format!("cannot make {}: {error}.", channel_dir.display()).as_bytes(),
+                &self.channel_next(),
+            ])
+        })?;
+        if matches!(
+            self.write_loop_setting(
+                "channel",
+                J::Str(String::from_utf8_lossy(&path).into_owned())
+            )?,
+            Setup::Retry
+        ) {
+            return Ok(Setup::Retry);
+        }
+        self.emit(&cat(&[b"Channel: ", &self.show(&path), b"\n"]));
+        Ok(Setup::Done)
+    }
+
+    fn listen(&mut self, args: &[&[u8]]) -> R<Setup> {
+        let value = match args {
+            [b"start"] => "start",
+            [b"always"] => "always",
+            _ => return Err(deny(&[USAGE])),
+        };
+        if matches!(
+            self.write_loop_setting("listen", J::Str(value.to_string()))?,
+            Setup::Retry
+        ) {
+            return Ok(Setup::Retry);
+        }
+        self.emit(&cat(&[b"Listen: ", value.as_bytes(), b"\n"]));
+        Ok(Setup::Done)
     }
 
     fn say(&mut self, args: &[&[u8]], allow: bool) -> R<()> {
-        let text = if allow && args.first().is_some_and(|arg| *arg == b"--allow") {
-            args.get(1..).unwrap_or_default().join(&b" "[..])
+        let (by, text) = if args.first().is_some_and(|arg| *arg == b"--person") {
+            (
+                "person-through",
+                args.get(1..).unwrap_or_default().join(&b" "[..]),
+            )
+        } else if allow && args.first().is_some_and(|arg| *arg == b"--allow") {
+            ("project", args.get(1..).unwrap_or_default().join(&b" "[..]))
+        } else if crate::session::own_agent().is_empty() {
+            ("person", args.join(&b" "[..]))
         } else {
-            args.join(&b" "[..])
+            ("project", args.join(&b" "[..]))
         };
-        if text.is_empty() || (allow && !args.first().is_some_and(|arg| *arg == b"--allow")) {
+        if text.is_empty()
+            || (allow
+                && !args.first().is_some_and(|arg| *arg == b"--allow")
+                && !args.first().is_some_and(|arg| *arg == b"--person"))
+        {
             return Err(deny(&[USAGE]));
         }
         let notes = self.channel_notes()?;
-        if !allow && self.loop_file.navigator_talk(&self.root).unwrap_or("ask") != "free" {
+        if by == "project"
+            && !allow
+            && self.loop_file.navigator_talk(&self.root).unwrap_or("ask") != "free"
+        {
             return Err(deny(&[
                 b"talk is ask.",
                 &self.next(&cat(&[b"say --allow ", &crate::quote(&text, false)])),
             ]));
         }
-        let message = channel::say(&notes, &self.root_path, &text)
+        let message = channel::say_as(&notes, &self.root_path, &text, by)
             .map_err(|error| self.channel_failed(error))?;
         self.emit(&cat(&[
             b"Message ",
             message.seq.to_string().as_bytes(),
             b" sent\n",
         ]));
+        let (listening, others) =
+            channel::say_recipients(&notes, &self.root_path).unwrap_or_default();
+        self.emit(&cat(&[
+            b"Listens now: ",
+            if listening.is_empty() {
+                b"none".to_vec()
+            } else {
+                listening.join(", ").into_bytes()
+            }
+            .as_slice(),
+            b"\n",
+        ]));
+        if others.is_empty() {
+            self.emit(b"Reads at its next start: none\n");
+        } else {
+            let rows = others
+                .iter()
+                .map(|(name, seen)| format!("{name} (seen {seen})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.emit(&cat(&[
+                b"Reads at its next start: ",
+                rows.as_bytes(),
+                b"\n",
+            ]));
+        }
         Ok(())
     }
 
-    fn write_messages(messages: &[channel::Message]) -> io::Result<()> {
-        let mut out = Vec::new();
-        for message in messages {
-            out.extend_from_slice(&channel::format_message(message));
-        }
+    fn write_messages(messages: &[channel::Message], older: usize) -> io::Result<()> {
+        let out = channel::format_messages(messages, older);
         let mut stdout = io::stdout().lock();
         stdout.write_all(&out)?;
         stdout.flush()
@@ -1834,14 +1993,20 @@ impl Nav {
         if args == [b"--wait"] {
             channel::wait_unread(&notes, &self.root_path, Self::write_messages)
                 .map_err(|error| self.channel_failed(error))?;
+            if self.loop_file.navigator_listen(&self.root) == "always" {
+                self.emit(&cat(&[
+                    b"Next: start ",
+                    &self.loop_name,
+                    b" navigate inbox --wait again in the background\n",
+                ]));
+            }
             return Ok(());
         }
-        channel::with_unread(&notes, &self.root_path, |messages| {
-            if messages.is_empty() {
-                Ok(())
-            } else {
-                Self::write_messages(messages)
+        channel::with_read(&notes, &self.root_path, |snapshot| {
+            if !snapshot.messages.is_empty() || snapshot.older > 0 {
+                Self::write_messages(&snapshot.messages, snapshot.older)?;
             }
+            Ok((true, ()))
         })
         .map_err(|error| self.channel_failed(error))?;
         Ok(())
@@ -1907,6 +2072,21 @@ impl Nav {
             {
                 return Err(deny(&[
                     b"the notes cannot overlap shared notes.",
+                    &self.next(b"place DIR"),
+                ]));
+            }
+        }
+        if let ChannelSetting::Path(channel) = self.loop_file.channel(&self.root)
+            && let Some(channel_path) =
+                canonical_allow_missing(&fsp(&self.path_of(channel.as_bytes())))
+        {
+            let candidate = fsp(&self.dir);
+            if channel_path == candidate
+                || channel_path.starts_with(&candidate)
+                || candidate.starts_with(&channel_path)
+            {
+                return Err(deny(&[
+                    b"the notes cannot overlap the channel.",
                     &self.next(b"place DIR"),
                 ]));
             }
@@ -2128,6 +2308,79 @@ impl Nav {
         }
     }
 
+    fn print_channel_start(&mut self) -> R<()> {
+        let configured = self.loop_file.channel(&self.root);
+        let path = match configured {
+            ChannelSetting::Path(path) => self.path_of(path.as_bytes()),
+            ChannelSetting::Refused | ChannelSetting::Missing => {
+                if matches!(configured, ChannelSetting::Missing)
+                    && (matches!(
+                        self.loop_file.shared_notes(&self.root),
+                        SharedNotes::Path(_)
+                    ) || !self.loop_file.other_channels(&self.root).is_empty())
+                {
+                    let others = self.loop_file.other_channels(&self.root);
+                    let mut line = cat(&[
+                        b"Channel: not set; ask the person (",
+                        &self.loop_name,
+                        b" navigate channel DIR or ",
+                        &self.loop_name,
+                        b" navigate channel --no",
+                    ]);
+                    if !others.is_empty() {
+                        line.extend_from_slice(b"; other projects: ");
+                        line.extend_from_slice(others.join(", ").as_bytes());
+                    }
+                    line.extend_from_slice(b")\n");
+                    self.emit(&line);
+                }
+                return Ok(());
+            }
+        };
+        let Some(real) = canonical_allow_missing(&fsp(&path)) else {
+            return Ok(());
+        };
+        let path = path_bytes(&real).into_owned();
+        let shown = self.show(&path);
+        let listen_always = self.loop_file.navigator_listen(&self.root) == "always";
+        let cruise_paths = crate::engine::CruisePaths::new(&self.root_path);
+        let cruise_active = cruise_paths.settings.is_file() && !cruise_paths.end.is_file();
+        let loop_name = self.loop_name.clone();
+        channel::with_read(&path, &self.root_path, |snapshot| {
+            let mut out = cat(&[b"\n--- channel ---\n\nChannel: ", &shown, b"\n"]);
+            out.extend_from_slice(b"Writers: ");
+            if snapshot.other_writers.is_empty() {
+                out.extend_from_slice(b"none");
+            } else {
+                out.extend_from_slice(snapshot.other_writers.join(", ").as_bytes());
+            }
+            out.push(b'\n');
+            out.extend_from_slice(format!("Not read: {}\n", snapshot.messages.len()).as_bytes());
+            out.extend_from_slice(&channel::format_messages(
+                &snapshot.messages,
+                snapshot.older,
+            ));
+            if listen_always {
+                let wait_cmd = if cruise_active {
+                    b" navigate cruise --wait\n".as_slice()
+                } else {
+                    b" navigate inbox --wait\n".as_slice()
+                };
+                out.extend_from_slice(&cat(&[
+                    b"Listen: always; start now in the background: ",
+                    &loop_name,
+                    wait_cmd,
+                ]));
+            }
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(&out)?;
+            stdout.flush()?;
+            Ok((true, ()))
+        })
+        .map_err(|error| self.channel_failed(error))?;
+        Ok(())
+    }
+
     fn print_shared_start(&mut self) -> R<()> {
         if matches!(
             self.loop_file.shared_notes(&self.root),
@@ -2228,31 +2481,7 @@ impl Nav {
         })();
         match loaded {
             Ok(()) => {
-                let channel_result = channel::with_unread(&path, &self.root_path, |messages| {
-                    out.extend_from_slice(b"\n--- shared messages ---\n\n");
-                    out.extend_from_slice(&cat(&[
-                        b"Unread foreign messages: ",
-                        messages.len().to_string().as_bytes(),
-                        b"\n",
-                    ]));
-                    for message in messages {
-                        out.extend_from_slice(&channel::format_message(message));
-                    }
-                    let mut stdout = io::stdout().lock();
-                    stdout.write_all(&out)?;
-                    stdout.flush()
-                });
-                if let Err(error) = channel_result {
-                    out.extend_from_slice(&cat(&[
-                        b"\n--- shared messages ---\n\n",
-                        error.message().as_bytes(),
-                        b"\n",
-                    ]));
-                    if let Some(next) = error.next() {
-                        out.extend_from_slice(&cat(&[next.as_bytes(), b"\n"]));
-                    }
-                    self.emit(&out);
-                }
+                self.emit(&out);
             }
             Err(message) => {
                 out.extend_from_slice(&cat(&[
@@ -2487,6 +2716,7 @@ impl Nav {
         self.emit(&self.render(ROLE.as_bytes()));
         self.emit(b"\n");
         self.print_shared_start()?;
+        self.print_channel_start()?;
         if is_dir(&self.dir) {
             self.status_line();
         }
@@ -2792,12 +3022,15 @@ fn load_nav(
         nav.from = b"default".to_vec();
         join(&nav.root, b".navigator")
     };
-    let settings_command = raw_bytes
-        .first()
-        .is_some_and(|word| matches!(word.as_slice(), b"shared" | b"talk"));
+    let settings_command = raw_bytes.first().is_some_and(|word| {
+        matches!(
+            word.as_slice(),
+            b"shared" | b"channel" | b"listen" | b"talk"
+        )
+    });
     let channel_command = raw_bytes
         .first()
-        .is_some_and(|word| matches!(word.as_slice(), b"say" | b"inbox"));
+        .is_some_and(|word| matches!(word.as_slice(), b"say" | b"inbox" | b"channel"));
     nav.dir = match real(&dir) {
         Some(path) => path,
         None if settings_command || channel_command => canonical_allow_missing(&fsp(&dir))
@@ -2823,13 +3056,20 @@ fn navigate(args: &[OsString], self_path: &Path) -> R<()> {
     let here = issue::working_dir_and_tools()?;
     let (root_path, blt_dir) = issue::locate(&here)?;
     if let Some((first, rest)) = raw_bytes.split_first()
-        && matches!(first.as_slice(), b"shared" | b"talk")
+        && matches!(
+            first.as_slice(),
+            b"shared" | b"channel" | b"listen" | b"talk"
+        )
     {
         let rest: Vec<&[u8]> = rest.iter().map(Vec::as_slice).collect();
         loop {
             let mut nav = load_nav(&raw_bytes, self_path, &root_path, blt_dir.as_deref(), false)?;
             let setup = if first == b"shared" {
                 nav.shared(&rest)?
+            } else if first == b"channel" {
+                nav.channel(&rest)?
+            } else if first == b"listen" {
+                nav.listen(&rest)?
             } else {
                 nav.talk(&rest)?
             };

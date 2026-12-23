@@ -15948,16 +15948,17 @@ fn loop_cruise_replays_unread_devin_limit_with_original_deadline() {
     let s_before = cruise_setup("cruise-devin-replay-before", &["devin", "claude"], dev);
     let id_before = s_before.add("Devin replay before");
     cruise_prepare(&s_before, &id_before);
-    let _ = s_before.ok(
+    let wait_line =
+        format!("Step: dev {id_before}, agent devin, round 01, waits until 2026-12-20 14:16 UTC\n");
+    let _ = cruise_wait_until(
+        &s_before,
         &["navigate", "cruise", &id_before],
         &[
             ("CRUISE_LIMIT_ONCE", "dev:devin"),
             ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
-            ("BLT_LOOP_WAIT", "1"),
         ],
+        |out| out.contains(&wait_line),
     );
-    let wait_line =
-        format!("Step: dev {id_before}, agent devin, round 01, waits until 2026-12-20 14:16 UTC\n");
     let _ = wait_for_events(&s_before, |text| text.contains(&wait_line));
     let pid = fs::read_to_string(cruise_dir(&s_before).join("driver.pid"))
         .unwrap()
@@ -16016,16 +16017,17 @@ fn loop_cruise_replays_unread_devin_limit_with_original_deadline() {
         let s = cruise_setup(name, &["devin", "claude"], dev);
         let id = s.add(name);
         cruise_prepare(&s, &id);
-        let _ = s.ok(
+        let wait_line =
+            format!("Step: dev {id}, agent devin, round 01, waits until 2026-12-20 14:16 UTC\n");
+        let _ = cruise_wait_until(
+            &s,
             &["navigate", "cruise", &id],
             &[
                 ("CRUISE_LIMIT_ONCE", "dev:devin"),
                 ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
-                ("BLT_LOOP_WAIT", "1"),
             ],
+            |out| out.contains(&wait_line),
         );
-        let wait_line =
-            format!("Step: dev {id}, agent devin, round 01, waits until 2026-12-20 14:16 UTC\n");
         let _ = wait_for_events(&s, |text| text.contains(&wait_line));
         let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
             .unwrap()
@@ -16123,14 +16125,16 @@ fn loop_cruise_keeps_unread_agy_limit_when_progress_write_fails() {
     write_script(&s.root.join("bin/agy"), &script);
     let id = s.add("AGY mark write fail");
     cruise_prepare(&s, &id);
-    let _ = s.ok(
+    let started = format!("Step: dev {id}, agent agy, round 01, started\n");
+    let _ = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
         &[
             ("CRUISE_LIMIT", "dev:agy"),
             ("CRUISE_LIMIT_EXIT", "3"),
             ("BLT_LOOP_TEST_NOW", "2026-12-20T14:05:00Z"),
-            ("BLT_LOOP_WAIT", "1"),
         ],
+        |out| out.contains(&started),
     );
     let state = state_dir_of(&s, &id);
     let wait_deadline = Instant::now() + LONG_LIMIT;
@@ -16433,13 +16437,11 @@ fn loop_cruise_peak_hours_keep_a_role_that_started_before_the_peak() {
         ("BLT_LOOP_TEST_NOW", "2026-12-21T00:59:00Z"),
         ("CRUISE_SLEEP", "dev:3"),
     ];
-    let out = s.ok(&["navigate", "cruise", &id], &env);
-    assert!(
-        out.contains(&format!(
-            "Step: dev {id}, agent claude, round 01, started\n"
-        )),
-        "{out}"
-    );
+    let started = format!("Step: dev {id}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(&s, &["navigate", "cruise", &id], &env, |out| {
+        out.contains(&started)
+    });
+    assert!(out.contains(&started), "{out}");
     let pid = fs::read_to_string(cruise_dir(&s).join("driver.pid"))
         .unwrap()
         .trim()
@@ -16970,15 +16972,13 @@ fn loop_cruise_peak_hours_table_shows_no_wait_time_after_the_peak() {
         ("BLT_LOOP_TEST_NOW", "2026-12-21T04:30:00Z"),
         ("CRUISE_SLEEP", "dev:5"),
     ];
-    let table = s.ok(&["navigate", "cruise"], &after);
-    assert!(
-        table.contains(&format!("  {first}  dev, round 01, running (claude)\n")),
-        "{table}"
-    );
-    assert!(
-        table.contains(&format!("  {second}  waits for a free place\n")),
-        "{table}"
-    );
+    let running_row = format!("  {first}  dev, round 01, running (claude)\n");
+    let free_row = format!("  {second}  waits for a free place\n");
+    let (_, table) = cruise_wait_until_parts(&s, &["navigate", "cruise"], &after, |out| {
+        out.contains(&running_row) && out.contains(&free_row)
+    });
+    assert!(table.contains(&running_row), "{table}");
+    assert!(table.contains(&free_row), "{table}");
     assert!(!table.contains("waits until"), "{table}");
     let stopped = s.ok(&["navigate", "cruise", "stop"], &[]);
     assert!(stopped.ends_with("Next: none\n"), "{stopped}");
@@ -17953,13 +17953,11 @@ fn loop_cruise_rework_after_closer_stop_starts_next_round() {
     assert_eq!(show_value(&s.main, &id)["status"], "review");
 
     s.blt_ok(&["rework", &id, "--reason", "the gates failed"]);
-    let second = s.ok(&["navigate", "cruise"], &[("BLT_LOOP_WAIT", "1")]);
-    assert!(
-        second.contains(&format!(
-            "Step: dev {id}, agent claude, round 02, handoff written\n"
-        )),
-        "{second}"
-    );
+    let handoff = format!("Step: dev {id}, agent claude, round 02, handoff written\n");
+    let second = cruise_wait_until(&s, &["navigate", "cruise"], &[], |out| {
+        out.contains(&handoff)
+    });
+    assert!(second.contains(&handoff), "{second}");
     assert!(
         !second.contains(&format!("Stop: {id} round 01: failed\n")),
         "{second}"
@@ -71070,7 +71068,7 @@ fn loop_engine_session_limit_above_one_runs_two_then_waits() {
             "--parallel",
             "3",
         ],
-        &[("CRUISE_SLEEP", "dev:3")],
+        &[("CRUISE_GATE", "dev")],
         |out| {
             out.contains(&format!(
                 "Step: dev {first}, agent claude, round 01, started\n"
@@ -71082,6 +71080,7 @@ fn loop_engine_session_limit_above_one_runs_two_then_waits() {
                 && out.contains(&format!("  {third}  waits for agent claude\n"))
         },
     );
+    open_gate(&s);
     assert!(
         all.contains(&format!(
             "Step: dev {first}, agent claude, round 01, started\n"
@@ -71578,16 +71577,14 @@ fn loop_engine_session_limit_applies_to_an_added_cruise_issue() {
     let second = s.add("Added second");
     cruise_prepare(&s, &first);
     cruise_prepare(&s, &second);
-    let out = s.ok(
+    let started = format!("Step: dev {first}, agent claude, round 01, started\n");
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &first, "--parallel", "2"],
-        &[("CRUISE_SLEEP", "dev:30"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_SLEEP", "dev:30")],
+        |out| out.contains(&started),
     );
-    assert!(
-        out.contains(&format!(
-            "Step: dev {first}, agent claude, round 01, started\n"
-        )),
-        "{out}"
-    );
+    assert!(out.contains(&started), "{out}");
     let added = s.ok(&["navigate", "cruise", &second], &[("BLT_LOOP_WAIT", "1")]);
     assert!(added.contains(&format!("Added:   {second}\n")), "{added}");
     assert!(
@@ -72024,14 +72021,14 @@ fn loop_engine_failed_closer_start_releases_close_lock() {
     let bad_tmp = s.root.join("not-a-dir");
     fs::write(&bad_tmp, b"x\n").unwrap();
     let bad_tmp = bad_tmp.to_string_lossy().into_owned();
-    let out = s.ok(
+    let stop_line = format!("Stop: {running} round 01: failed\n");
+    let out = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &running],
-        &[("TMPDIR", &bad_tmp), ("BLT_LOOP_WAIT", "1")],
+        &[("TMPDIR", &bad_tmp)],
+        |out| out.contains(&stop_line),
     );
-    assert!(
-        out.contains(&format!("Stop: {running} round 01: failed\n")),
-        "{out}"
-    );
+    assert!(out.contains(&stop_line), "{out}");
     assert!(
         !out.contains(&format!(
             "Step: closer {running}, agent claude, round 01, started\n"
@@ -85438,12 +85435,13 @@ fn loop_navigator_channel_broken_pipe_preserves_marks() {
     ] {
         let msg = format!("pipe-msg-{label}");
         nav_ok_agent(&n, &other, &["say", &msg], true);
+        let (closed_reader, writer) = std::io::pipe().unwrap();
+        drop(closed_reader);
         let mut child = nav_cmd_agent(&n, &n.main, &args, true)
-            .stdout(Stdio::piped())
+            .stdout(writer)
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        drop(child.stdout.take());
         let status = child.wait().unwrap();
         assert_ne!(status.code(), Some(0), "{label} must fail on broken pipe");
         let after = nav_ok_agent(&n, &n.main, &["inbox"], true);
@@ -87454,9 +87452,11 @@ fn loop_cruise_wait_returns_for_a_message_in_the_channel() {
 #[test]
 fn loop_cruise_wake_returns_one_line_and_other_steps_come_once_at_the_next_return() {
     let (s, id) = wait_setup("cruise-wait-wake", ONE_DEV);
-    let first = s.ok(
+    let first = cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[("CRUISE_SLEEP", "dev:5"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_SLEEP", "dev:5")],
+        |out| out.contains("round 01, started\n"),
     );
     assert!(first.contains("round 01, started\n"), "{first}");
     let woke = s.ok(
@@ -87671,9 +87671,11 @@ fn append_cruise_event(s: &Supervised, line: &str) {
 #[cfg(unix)]
 fn held_run(name: &str) -> (Supervised, String) {
     let (s, id) = wait_setup(name, ONE_DEV);
-    s.ok(
+    cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| out.contains("round 01, started\n"),
     );
     (s, id)
 }
@@ -88116,9 +88118,11 @@ fn loop_cruise_wait_without_a_stop_calls_blt_only_a_few_times() {
     );
     let (id, trace) = (s.add("Few calls"), s.root.join("blt-trace"));
     cruise_prepare(&s, &id);
-    s.ok(
+    cruise_wait_until(
+        &s,
         &["navigate", "cruise", &id],
-        &[("CRUISE_GATE", "dev"), ("BLT_LOOP_WAIT", "1")],
+        &[("CRUISE_GATE", "dev")],
+        |out| out.contains("round 01, started\n"),
     );
     let out = finish_wait(
         spawn_wait(
